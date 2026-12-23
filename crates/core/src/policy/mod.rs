@@ -9,7 +9,7 @@ mod rules;
 mod says;
 
 use crate::{
-    App, contacts,
+    App, contacts, desktop,
     error::{Result, log},
     mochis, providers,
     router::{Ctx, Routes},
@@ -98,6 +98,9 @@ fn look(app: &'static App) -> Result<Policy> {
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
             tx.then(contacts::switched);
+            if now.forbids(Rule::AgentDesktop) {
+                tx.then(desktop::computer::end_all);
+            }
             settings::ruled(tx, &before, &now)?;
             mochis::mail::look_again(tx)
         })?;

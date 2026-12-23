@@ -2,6 +2,7 @@
 
 mod awake;
 mod changes;
+pub mod computer;
 pub mod desktop;
 mod files;
 mod firewall;
@@ -18,7 +19,7 @@ pub use files::{hold, identity, is_at, is_held, is_only_name, open_up, real};
 pub use firewall::Firewall;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
-pub use processes::{FOLLOWS, end_process};
+pub use processes::{FOLLOWS, end_process, programs};
 pub use screen::{Screen, conpty, open};
 pub use tree::Tree;
 

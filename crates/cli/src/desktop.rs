@@ -1,12 +1,16 @@
-//! `boite desktop`: the desktop of a conversation, and `agent-desktop` on it.
+//! `boite desktop`: the desktop of a conversation, and `agent-desktop` on it, or [what](computer) takes its place.
 
+mod computer;
 mod shared;
 
 use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
+    code,
     desktop::{
-        DesktopSupport, Kind, MARK, Ran, Run, RunParams, Running, Session, Start, StartParams, Status, Stop, Tool,
+        Backend, DesktopSupport, Kind, MARK, Ran, Run, RunParams, Running, Session, Start, StartParams, Status,
+        StatusAnswer, Stop, Tool,
+        computer::{Acting, System},
     },
     threads::ThreadParams,
 };
@@ -65,10 +69,23 @@ pub async fn desktop(boite: Boite) -> Result<Said> {
     }
 }
 
+/// The help of what drives the programs of this conversation.
+pub async fn help(boite: &Boite) -> &'static str {
+    let asked = async { boite.call::<Status>(ThreadParams { thread_id: boite.thread()? }).await };
+    asked.await.ok().as_ref().and_then(acting).map_or(HELP, computer::help)
+}
+
+/// The system of the Codex Computer Use that drives them, when it does.
+fn acting(StatusAnswer { backend, computer_use, .. }: &StatusAnswer) -> Option<System> {
+    computer_use.as_ref()?.support.platform.filter(|_| *backend == Backend::CodexComputerUse)
+}
+
 async fn status(boite: &Boite) -> Result<Said> {
     let answer = boite.call::<Status>(ThreadParams { thread_id: boite.thread()? }).await?;
-    let mut lines = vec!["backend: agent-desktop".to_string()];
-    lines.extend(refusal(&answer.support));
+    let mut lines = backend(&answer);
+    if acting(&answer).is_none() {
+        lines.extend(refusal(&answer.support));
+    }
     match &answer.session {
         Some(session) => lines.extend(told(session)),
         None => lines.push("desktop: not started".into()),
@@ -76,13 +93,36 @@ async fn status(boite: &Boite) -> Result<Said> {
     Said::new(lines, &answer)
 }
 
+fn backend(answer: &StatusAnswer) -> Vec<String> {
+    let mut lines = vec!["backend: agent-desktop".to_string()];
+    let Some(status) = &answer.computer_use else { return lines };
+    if let Some(system) = acting(answer) {
+        let version = status.support.version.as_deref().unwrap_or_default();
+        lines = vec![format!("backend: Codex Computer Use ({system}, {version})")];
+        lines.push(status.broker.map_or(
+            "broker: starts with the first command".into(),
+            |Acting { started_at, calls }| {
+                let s = if calls == 1 { "" } else { "s" };
+                format!("broker: running since {}, {calls} command{s}", started_at.iso())
+            },
+        ));
+    } else if let Some(why) = &status.support.reason {
+        lines.push(format!("Codex Computer Use unavailable: {why}"));
+    }
+    lines
+}
+
 fn refusal(DesktopSupport { support, .. }: &DesktopSupport) -> Option<String> {
     support.reason.as_ref().map(|why| format!("no virtual desktop on this machine: {why}"))
 }
 
 fn told(session: &Session) -> Vec<String> {
-    let hidden = if session.kind == Kind::Windows { "hidden " } else { "" };
-    let mut lines = vec![format!("desktop: {hidden}{} {}x{}", session.display, session.width, session.height)];
+    let Session { kind, display, width, height, .. } = session;
+    let mut lines = vec![match kind {
+        Kind::X11 => format!("desktop: {display} {width}x{height}"),
+        Kind::Windows => format!("desktop: hidden {display} {width}x{height}"),
+        Kind::Session => "desktop: the user's own session (Windows, Codex Computer Use)".into(),
+    }];
     lines.push(if session.apps.is_empty() { "apps: none" } else { "apps:" }.into());
     for Running { pid, exit_code, command, log, .. } in &session.apps {
         let state = exit_code.map_or("running".into(), |code| format!("exited {code}"));
@@ -122,7 +162,7 @@ async fn run(boite: &Boite, rest: &[String]) -> Result<Said> {
 }
 
 async fn variables(boite: &Boite) -> Result<Said> {
-    let mut session = opened(boite, "start").await?;
+    let mut session = opened(boite.call::<Status>(ThreadParams { thread_id: boite.thread()? }).await?, "start")?;
     if session.kind != Kind::X11 {
         bail!("only a Linux desktop is reached by its environment; start the program with boite desktop run");
     }
@@ -135,8 +175,7 @@ async fn variables(boite: &Boite) -> Result<Said> {
     Said::new(lines, &json!({ "env": session.env }))
 }
 
-async fn opened(boite: &Boite, first: &str) -> Result<Session> {
-    let answer = boite.call::<Status>(ThreadParams { thread_id: boite.thread()? }).await?;
+fn opened(answer: StatusAnswer, first: &str) -> Result<Session> {
     if let Some(why) = refusal(&answer.support) {
         bail!(why);
     }
@@ -145,12 +184,28 @@ async fn opened(boite: &Boite, first: &str) -> Result<Session> {
 
 /// One command of `agent-desktop`, with its own output and exit code.
 async fn drive(boite: &Boite, words: &[String]) -> Result<Said> {
-    shared::refuse_always(words)?;
     // After `--` comes a text, never an option.
     let options = || words.iter().take_while(|word| *word != "--");
     let is_guide = GUIDES.contains(&words[0].as_str()) || options().any(|word| word == "--help" || word == "-h");
-    let session = if is_guide { None } else { Some(opened(boite, "run <app> starts one with the app").await?) };
-    let tool = boite.call::<Tool>(ThreadParams { thread_id: boite.thread()? }).await?.path;
+    let asked = ThreadParams { thread_id: boite.thread()? };
+    let session = if is_guide {
+        None
+    } else {
+        let answer = boite.call::<Status>(asked).await?;
+        if let Some(system) = acting(&answer) {
+            return computer::act(boite, system, words).await;
+        }
+        Some(opened(answer, "run <app> starts one with the app")?)
+    };
+    shared::refuse_always(words)?;
+    let tool = match boite.client.call::<Tool>(&asked).await {
+        Ok(tool) => tool.path,
+        // Boite could not bring its own, and the agent may have one.
+        Err(problem) => {
+            let own = host::locate("agent-desktop").filter(|_| problem.code == code::UNAVAILABLE);
+            own.with_context(|| problem.message)?
+        }
+    };
     let mut command = match &session {
         Some(Session { kind: Kind::Windows, display, .. }) => {
             shared::refuse(words)?;

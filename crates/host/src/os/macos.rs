@@ -1,6 +1,7 @@
 //! What only a Mac has.
 
 mod changes;
+pub mod computer;
 pub mod desktop;
 mod events;
 pub mod machine;

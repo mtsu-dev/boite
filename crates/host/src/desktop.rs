@@ -1,6 +1,6 @@
 //! A desktop for programs whose windows nobody is to see: what this system has for it.
 
-pub use crate::os::desktop::way;
+pub use crate::os::{desktop::way, programs};
 use anyhow::Result;
 
 /// How a desktop is made.

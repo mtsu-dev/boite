@@ -5,12 +5,13 @@
 //! conversation, or when a part of it does.
 
 mod alone;
+pub mod computer;
 mod programs;
 mod tool;
 mod x11;
 
 use crate::{
-    App,
+    App, asks,
     error::{Error, Result, log, refuse},
     policy,
     router::{Ctx, Routes},
@@ -21,8 +22,8 @@ use crate::{
 use api::{
     Stopped, ThreadId, Time,
     desktop::{
-        Backend, DesktopSupport, Kind, LONGEST, MARK, Ran, Run, RunParams, SIDES, Session, Start, StartParams, Started,
-        Status, StatusAnswer, Stop, Tool, USUAL, WORDS,
+        Backend, ComputerUse, DesktopSupport, Kind, LONGEST, MARK, Ran, Run, RunParams, SIDES, Session, Start,
+        StartParams, Started, Status, StatusAnswer, Stop, Tool, USUAL, WORDS, computer::System,
     },
     policy::Rule,
     threads::{Thread, ThreadParams},
@@ -48,6 +49,7 @@ pub struct Desktops {
     starts: Turnstile<ThreadId>,
     /// What follows each program until it ends.
     followed: Mutex<HashMap<ChildId, JoinHandle<()>>>,
+    computer: computer::Computer,
 }
 
 /// A desktop that runs, for the core that comes next too.
@@ -111,19 +113,18 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Status, _>(status);
     routes.call::<Start, _>(start);
     routes.call::<Run, _>(run);
-    routes.write::<Stop>(|tx, ThreadParams { thread_id }| {
-        tx.get::<Thread>(thread_id)?;
-        Ok(Stopped { stopped: close(tx, thread_id, |_| true)? })
-    });
+    routes.call::<Stop, _>(stop);
     routes.call::<Tool, _>(tool::tool);
+    routes.call::<ComputerUse, _>(computer::call);
 }
 
-/// What a desktop is made of here, or what stands in the way.
-fn support() -> (DesktopSupport, Option<(Kind, Vec<PathBuf>)>) {
-    let forbidden = "the policy of your organization turns it off, rule agentDesktop";
+/// What a desktop is made of here, or what stands in the way. `system` is that of the [Codex Computer Use](computer)
+/// that acts here: on Windows it uses the real mouse, so its programs are on the desktop of the person.
+fn support(system: Option<System>) -> (DesktopSupport, Option<(Kind, Vec<PathBuf>)>) {
     let is_forbidden = policy::forbids(Rule::AgentDesktop);
-    let way = if is_forbidden { Err(forbidden.into()) } else { host::desktop::way() };
+    let way = if is_forbidden { Err(computer::FORBIDDEN.into()) } else { host::desktop::way() };
     let (reason, missing, found) = match way {
+        _ if !is_forbidden && system == Some(System::Windows) => (None, None, Some((Kind::Session, vec![]))),
         Ok(Way::Hidden) => (None, None, Some((Kind::Windows, vec![]))),
         Ok(Way::Display) => match x11::find() {
             Ok(tools) => (None, None, Some((Kind::X11, tools))),
@@ -145,26 +146,49 @@ fn support() -> (DesktopSupport, Option<(Kind, Vec<PathBuf>)>) {
 }
 
 /// How this machine makes a desktop, for whoever cannot do without.
-fn needed() -> Result<(Kind, Vec<PathBuf>)> {
-    let (support, found) = support();
+async fn needed(app: &'static App) -> Result<(Kind, Vec<PathBuf>)> {
+    let (support, found) = support(computer::acts_here(app).await?);
     let why = support.support.reason.unwrap_or_default();
     found.ok_or_else(|| Error::Refused(format!("There is no desktop on this machine: {why}.")))
 }
 
 async fn status(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<StatusAnswer> {
-    let desktop = app.read(|view| {
-        view.get::<Thread>(thread_id)?;
-        Its::of(view, thread_id)
+    app.read(|view| view.get::<Thread>(thread_id))?;
+    let computer_use = computer::status(app, thread_id).await?;
+    let system = computer_use.as_ref().and_then(|status| status.support.platform);
+    let backend = if system.is_some() { Backend::CodexComputerUse } else { Backend::AgentDesktop };
+    let session = known(app, thread_id, system)?.map(|desktop| desktop.session());
+    Ok(StatusAnswer { support: support(system).0, session, backend, computer_use })
+}
+
+async fn stop(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Stopped> {
+    let is_desktop = app.write(|tx| {
+        tx.get::<Thread>(thread_id)?;
+        close(tx, thread_id, |_| true)
     })?;
-    Ok(StatusAnswer {
-        support: support().0,
-        session: desktop.map(|desktop| desktop.session()),
-        backend: Backend::AgentDesktop,
-    })
+    Ok(Stopped { stopped: computer::stop(app, thread_id).await || is_desktop })
+}
+
+/// The desktop of a conversation. One that was made for the other way to act on it goes: `agent-desktop` must never act
+/// on that of the person, and Codex Computer Use does not see a hidden one.
+fn known(app: &'static App, thread: ThreadId, system: Option<System>) -> Result<Its> {
+    let desktop = app.read(|view| Its::of(view, thread))?;
+    let is_old = |desktop: &Desktop| match desktop.kind {
+        Kind::X11 => false,
+        Kind::Windows => system == Some(System::Windows),
+        Kind::Session => system != Some(System::Windows),
+    };
+    let Some(old) = desktop.as_ref().filter(|desktop| is_old(desktop)) else { return Ok(desktop) };
+    app.write(|tx| close(tx, thread, |now| now.id == old.id))?;
+    Ok(None)
 }
 
 async fn start(Ctx { app, .. }: Ctx, asked: StartParams) -> Result<Started> {
     let size = (asked.width.unwrap_or(USUAL.0), asked.height.unwrap_or(USUAL.1));
+    if (asked.width, asked.height) != (None, None) && needed(app).await?.0 != Kind::X11 {
+        let why = "a size is for a Linux desktop; this one has the size of the screen";
+        return Err(Error::Invalid(why.into()));
+    }
     if !SIDES.contains(&size.0) || !SIDES.contains(&size.1) {
         return Err(Error::Invalid(format!("a desktop is {} to {} pixels on each side", SIDES.start(), SIDES.end())));
     }
@@ -174,14 +198,11 @@ async fn start(Ctx { app, .. }: Ctx, asked: StartParams) -> Result<Started> {
 /// The desktop of a conversation, which is made when it has none.
 async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<Desktop> {
     let _alone = app.desktops.starts.lock(thread).await;
-    let known = app.read(|view| {
-        active(view, thread)?;
-        Its::of(view, thread)
-    })?;
-    if let Some(desktop) = known {
+    app.read(|view| active(view, thread))?;
+    if let Some(desktop) = known(app, thread, computer::acts_here(app).await?)? {
         return Ok(desktop);
     }
-    let (kind, tools) = needed()?;
+    let (kind, tools) = needed(app).await?;
     // Such as `k3v9q2m7x1`: it is in the name of a socket, which is short.
     let id = token::id::<10>("");
     let folder = folder(app, &id);
@@ -190,6 +211,8 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
     let made = match kind {
         Kind::X11 => x11::make(app, &folder, &tools, size, &mut parts).await,
         Kind::Windows => hidden(app, &folder, &id, &mut parts).await,
+        // It is there already, and as large as the screen.
+        Kind::Session => Ok(("session".into(), (0, 0), BTreeMap::new())),
     };
     let children: Vec<_> = parts.iter().map(|part| part.id).collect();
     let saved =
@@ -263,6 +286,7 @@ async fn run(Ctx { app, .. }: Ctx, RunParams { thread_id, command, cwd }: RunPar
 
 /// Ends the desktop of a conversation that is put away.
 pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.then(move |app| computer::forget(app, thread));
     close(tx, thread, |_| true).map(drop)
 }
 
@@ -310,7 +334,7 @@ pub fn recover(app: &'static App, survivors: Vec<host::Status>) -> Result<Vec<ho
                 Its::forget(tx, thread)?;
             }
         }
-        Ok(())
+        asks::own::close_all(tx)
     })?;
     for (thread, desktop) in &kept {
         let mut take = |child| left.remove(&child).map(|status| app.host.adopt(child, 0, status.received));

@@ -112,7 +112,7 @@ pub use browser::{download_name, refusal as browser_refusal};
 pub use settings::experiments::has as has_experiment;
 
 use accounts::logins::Logins;
-use api::{AccountId, ThreadId, git::GitStatus};
+use api::{AccountId, RequestId, ThreadId, git::GitStatus, messages::Decision};
 use awake::Wake;
 use devices::Door;
 use error::{Error, Result};
@@ -136,7 +136,7 @@ use std::{
 use stirred::Stirred;
 use store::Store;
 use tickets::Tickets;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use turns::Sessions;
 
 /// The core. There is one a process, it lives as long as the process does, and everything borrows it.
@@ -184,6 +184,8 @@ pub struct App {
     pools: gateway::quotas::Asking,
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
+    /// Who waits for a card of [Boite itself](asks::own).
+    approvals: Mutex<HashMap<RequestId, oneshot::Sender<Decision>>>,
     /// The conversations on a screen, whose agents are [ready](turns::show).
     ahead: Mutex<turns::Ahead>,
     tickets: Mutex<Tickets>,
@@ -287,6 +289,7 @@ impl App {
             missed: Mutex::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
+            approvals: Mutex::default(),
             ahead: Mutex::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),

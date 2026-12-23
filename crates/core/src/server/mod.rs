@@ -15,7 +15,7 @@ mod who;
 use crate::{
     App, Caller,
     artifacts::views,
-    browser, contacts,
+    browser, contacts, desktop,
     disk::write_private,
     error::{Error, log},
     group::{
@@ -204,6 +204,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     app.hub.lock().close();
     app.secrets.wipe();
     browser::stop(app).await;
+    desktop::computer::close(app).await;
     if ending == Ending::All {
         turns::abandon(app);
         app.host.stop().await;

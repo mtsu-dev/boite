@@ -279,6 +279,16 @@ fn answer(mut args: Args) -> Result<Said> {
         let text = help(args.words.get(1).map(String::as_str))?;
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
+    // Only the core knows what drives the programs.
+    if args.words == ["desktop", "help"] {
+        let text = runtime()?.block_on(async {
+            match connect(&args).await {
+                Ok((client, agent)) => desktop::help(&Boite { args, client, agent }).await,
+                Err(_) => desktop::HELP,
+            }
+        });
+        return Said::new([text.into()], &serde_json::json!({ "help": text }));
+    }
     // `mochi mail help` has a page of its own, unlike the rest of its family.
     if args.words == ["mochi", "mail", "help"] {
         let text = help(Some("mochi mail"))?;

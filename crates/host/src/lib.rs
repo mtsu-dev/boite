@@ -16,6 +16,7 @@
 
 mod client;
 mod command;
+pub mod computer;
 pub mod desktop;
 mod frame;
 mod hand;

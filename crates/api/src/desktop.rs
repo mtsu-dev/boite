@@ -1,5 +1,7 @@
 //! The desktop of a conversation: a screen nobody sees, where an agent runs programs that have windows and drives them
-//! through `agent-desktop`.
+//! through `agent-desktop`. Where its owner wants that, [another](computer) drives those of the person instead.
+
+pub mod computer;
 
 use crate::{AGENT, Stopped, ThreadId, Time, call::methods, none, threads::ThreadParams, windows::Support};
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,8 @@ methods! {
     Stop = "desktop.stop" (ThreadParams) -> Stopped, AGENT;
     /// The `agent-desktop` of Boite, which is downloaded the first time.
     Tool = "desktop.tool" (ThreadParams) -> ToolAnswer, AGENT;
+    /// One action of Codex Computer Use. The first in a program waits for a person to allow it.
+    ComputerUse = "desktop.computerUse" (computer::Params) -> computer::Did, AGENT;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +39,8 @@ pub enum Kind {
     X11,
     /// A hidden desktop in the session of the person.
     Windows,
+    /// The desktop of the person, where Codex Computer Use acts on Windows.
+    Session,
 }
 
 /// What drives the programs.
@@ -42,13 +48,18 @@ pub enum Kind {
 #[serde(rename_all = "kebab-case")]
 pub enum Backend {
     AgentDesktop,
+    CodexComputerUse,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StatusAnswer {
     pub support: DesktopSupport,
     pub session: Option<Session>,
     pub backend: Backend,
+    /// Only while its setting is on: until then nothing of the ChatGPT app is looked at.
+    #[serde(default, skip_serializing_if = "none")]
+    pub computer_use: Option<computer::Status>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,7 +75,7 @@ pub struct DesktopSupport {
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub kind: Kind,
-    /// `:3`, or the name of the hidden desktop.
+    /// `:3`, the name of the hidden desktop, or `session` for that of the person.
     pub display: String,
     pub width: u32,
     pub height: u32,

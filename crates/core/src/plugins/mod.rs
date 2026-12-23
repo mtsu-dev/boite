@@ -53,6 +53,11 @@ pub use gateway::recover;
 pub use manifest::is_id;
 pub use pools::is_held;
 
+/// The Bun that Boite runs scripts with, and what it is told first.
+pub async fn bun(app: &'static App) -> Result<(PathBuf, [String; 2])> {
+    Ok((runtime::bun(app, |_| {}).await?, runtime::flags(app)?))
+}
+
 /// Where the data folder holds something of a plugin: what is installed, what it keeps, and what its gateway keeps.
 pub fn folders(id: &str) -> [PathBuf; 3] {
     [Path::new("plugins").join(id), Path::new("plugin-data").join(id), gateway::place(id)]

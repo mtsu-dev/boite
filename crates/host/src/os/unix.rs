@@ -10,7 +10,7 @@ mod files;
 
 pub use family::Table;
 pub use files::*;
-pub use system::{SIMULATORS, desktop, view};
+pub use system::{SIMULATORS, computer, desktop, view};
 
 use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
@@ -206,6 +206,12 @@ impl Group {
     pub fn inside(&self, table: &Table) -> Vec<Process> {
         self.family.inside(table)
     }
+}
+
+/// Every program that runs on this machine: its number, that of its parent, and its file.
+pub fn programs() -> Vec<(u32, u32, String)> {
+    let shown = system::processes().into_iter().filter_map(system::shown);
+    shown.map(|process| (process.pid, process.parent.unwrap_or_default(), process.program)).collect()
 }
 
 pub fn end_process(pid: u32) {

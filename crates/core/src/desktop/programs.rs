@@ -108,10 +108,12 @@ pub async fn start(
     let command = words::start(&words.join(" "), 200);
     let mut words = words.into_iter();
     let name = words.next().unwrap_or_default();
+    let others = || others(desktop);
     let (program, args) = match desktop.kind {
         Kind::X11 => (name.clone(), words.collect()),
+        Kind::Session => (name.clone(), alone::apart(&name, words.collect(), &desktop.folder(app), others)?),
         Kind::Windows => {
-            let args = alone::apart(&name, words.collect(), &desktop.folder(app))?;
+            let args = alone::apart(&name, words.collect(), &desktop.folder(app), others)?;
             let on = ["desktop-run".into(), desktop.display.clone(), name.clone()];
             (String::new(), on.into_iter().chain(args).collect())
         }
@@ -129,6 +131,22 @@ pub async fn start(
     let exit_code = timeout(A_MOMENT, followed.end()).await.ok();
     let program = Program { child, app: Running { pid, command, started_at, exit_code, log } };
     Ok((program, exit_code.is_none().then_some(followed)))
+}
+
+/// The programs of this machine that were not started on this desktop.
+fn others(desktop: &Desktop) -> Vec<String> {
+    let mut all = host::desktop::programs();
+    let mut own: Vec<_> = desktop.programs.iter().map(|program| &program.app).collect();
+    own.retain(|app| app.exit_code.is_none());
+    let mut own: Vec<_> = own.into_iter().map(|app| app.pid).collect();
+    while let Some(parent) = own.pop() {
+        all.retain(|(pid, its, _)| {
+            let is_own = *pid == parent || *its == parent;
+            own.extend((is_own && *pid != parent).then_some(*pid));
+            !is_own
+        });
+    }
+    all.into_iter().map(|(.., program)| program).collect()
 }
 
 /// What a process of a desktop is told of it.

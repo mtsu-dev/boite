@@ -43,7 +43,7 @@ fn wanted(os: &str, arch: &str) -> Option<&'static [Wanted]> {
 
 pub async fn tool(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<ToolAnswer> {
     app.read(|view| active(view, thread_id))?;
-    needed()?;
+    needed(app).await?;
     let path = installed(app).await.map_err(|error| match error {
         // Whoever has one of their own can go on with it.
         Error::Refused(why) => Error::Unavailable(why),

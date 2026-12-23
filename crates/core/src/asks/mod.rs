@@ -2,6 +2,7 @@
 
 mod cards;
 mod given;
+pub mod own;
 
 pub use cards::{Draw, agreed, answer_alone, draw, take_back, take_over};
 
@@ -201,12 +202,14 @@ fn grant(tx: &mut Tx, held: &Held<Permission>, given: Decision, always: bool) ->
         Decision::Allow => Reply::Allow { always },
         Decision::Deny => Reply::Deny,
     };
-    turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
+    if !own::is_own(held) {
+        turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
+    }
     decide(tx, held, given, false)
 }
 
 /// A conversation has another mode: what waits for a permission that this mode gives or refuses by itself no longer does.
-/// Its questions stay, and so does a command that asks for the rights of the machine's owner.
+/// Its questions stay, and so do what [Boite asks](own) and a command that asks for the rights of the machine's owner.
 pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Result<()> {
     let given = match mode {
         PermissionMode::BypassPermissions | PermissionMode::Yolo => Decision::Allow,
@@ -214,7 +217,7 @@ pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Re
         PermissionMode::Default | PermissionMode::AcceptEdits => return Ok(()),
     };
     let waiting = tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?;
-    for held in waiting.iter().filter(|held| held.asked.tool_name != ROOT_COMMAND) {
+    for held in waiting.iter().filter(|held| held.asked.tool_name != ROOT_COMMAND && !own::is_own(held)) {
         grant(tx, held, given, false)?;
     }
     threads::count_asks(tx, thread)
@@ -233,6 +236,9 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
         }
     })?;
     tx.emit(&Resolved { request_id, thread_id, decision: given });
+    if own::is_own(held) {
+        own::tell(tx, request_id, (!alone).then_some(given));
+    }
     Ok(())
 }
 

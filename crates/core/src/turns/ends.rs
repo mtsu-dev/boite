@@ -17,7 +17,7 @@ use crate::{
     accounts::{set_status, signed_out},
     agent,
     artifacts::answers,
-    asks, background, browser, checkpoints,
+    asks, background, browser, checkpoints, desktop,
     error::Result,
     gateway, goals, letters, logs, messages, mochis, moves, pulls, push, secrets,
     store::Tx,
@@ -175,6 +175,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     tx.then(move |app| {
         logs::turn(&ended);
         app.providers.ended.notify_waiters();
+        desktop::computer::rest(app, thread);
     });
     browser::turn_ends(tx, turn.thread_id);
     tx.emit(&Finished(turn.clone()));
