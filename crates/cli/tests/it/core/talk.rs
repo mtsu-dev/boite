@@ -157,6 +157,8 @@ impl Core {
                 let told = ["id", "status", "execution", "queuedAt", "startedAt", "finishedAt", "error"];
                 said += &format!("\n   {}", told.map(|field| turn[field].to_string()).join(" "));
             }
+            let last: String = self.last_words(thread.id).await.chars().take(600).collect();
+            said += &format!("\n   the last words: {last}");
         }
         said
     }

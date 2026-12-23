@@ -3,8 +3,7 @@
 
 use crate::{
     App,
-    error::Result,
-    error::refuse,
+    error::{Error, Result, refuse},
     providers::{Archive, Format, InstallFile, Shelf, bring},
 };
 use std::{
@@ -98,7 +97,11 @@ pub async fn bun(app: &'static App, heard: impl Fn(f64)) -> Result<PathBuf> {
     };
     let part = shelf.part(&archive)?;
     bring::check_room(NAME, &archive, &part)?;
-    bring::download(NAME, &archive, &part, |came| heard(came as f64 / archive_bytes as f64)).await?;
+    let download = bring::download(NAME, &archive, &part, |came| heard(came as f64 / archive_bytes as f64));
+    if let Err(error) = download.await {
+        let why = error.problem().message;
+        return Err(Error::Unavailable(format!("{NAME}, which this plugin runs with, could not be downloaded: {why}")));
+    }
     bring::check(&archive, &part).await?;
     bring::shelve(shelf, archive, &part).await?;
     Ok(program)

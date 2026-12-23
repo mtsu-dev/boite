@@ -42,6 +42,11 @@ fn runs(listing: &Listing, id: &str) -> bool {
     find(listing, id).unwrap().available
 }
 
+/// How many models an agent lists, beside the one it takes when none is named.
+fn named(listed: &Probed) -> usize {
+    listed.models.read().unwrap().iter().filter(|model| model.id != "default").count()
+}
+
 #[tokio::test]
 async fn an_agent_is_found_wherever_its_file_says() {
     let folder = Folder::new();
@@ -255,9 +260,9 @@ async fn a_list_is_read_again_behind_the_answer_once_something_of_it_changed() {
     let id = core.account("reader").await.unwrap().id;
     let asked = |refresh: bool| json!({ "providerId": "reader", "accountId": id, "refresh": refresh });
     let count = || fs::read_to_string(folder.path().join("asked")).unwrap().lines().count();
-    let look = async |core: &Core| core.ask::<providers::Probe>(asked(false)).await.models.read().unwrap().len();
+    let look = async |core: &Core| named(&core.ask::<providers::Probe>(asked(false)).await);
     let heard = async |core: &mut Core, many: usize| {
-        core.hear::<Probed>(|event| event.account_id == id && event.models.read().unwrap().len() == many).await;
+        core.hear::<Probed>(|event| event.account_id == id && named(event) == many).await;
     };
     assert_eq!((look(&core).await, look(&core).await), (1, 1));
 
@@ -323,13 +328,13 @@ async fn another_release_and_another_shared_file_give_another_list() {
     let mut core = alone(&folder).await;
     let id = add(&core, "reader", true).await.id;
     let asked = json!({ "providerId": "reader", "accountId": id, "refresh": false });
-    let look = async |core: &Core| core.ask::<providers::Probe>(asked.clone()).await.models.read().unwrap().len();
+    let look = async |core: &Core| named(&core.ask::<providers::Probe>(asked.clone()).await);
     let count = || fs::read_to_string(at("asked")).unwrap().lines().count();
     assert_eq!((look(&core).await, look(&core).await, count()), (1, 1, 1));
 
     fs::write(&config, "one two\n").unwrap();
     assert_eq!(look(&core).await, 1);
-    core.hear::<Probed>(|event| event.account_id == id && event.models.read().unwrap().len() == 2).await;
+    core.hear::<Probed>(|event| event.account_id == id && named(event) == 2).await;
     assert_eq!((look(&core).await, count()), (2, 2));
 
     lead("releases/2/reader");

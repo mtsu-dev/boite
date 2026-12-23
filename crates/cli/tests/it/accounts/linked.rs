@@ -60,7 +60,7 @@ async fn antigravity_runs_the_program_of_the_person_for_one_account() {
 
     let probe = |account: &Account| json!({ "providerId": "antigravity", "accountId": account.id, "refresh": true });
     let models = core.ask::<providers::Probe>(probe(&own)).await.models.read().unwrap();
-    assert_eq!(models.iter().map(|model| &*model.id).collect::<Vec<_>>(), ["g"]);
+    assert_eq!(models.iter().map(|model| &*model.id).collect::<Vec<_>>(), ["default", "g"]);
     assert_eq!(started(), "acp true \n", "it signs in by itself, and has its own settings");
     let size = SignInTerminalParams { account_id: own.id, cols: 80, rows: 24 };
     let shell = core.call::<accounts::SignInTerminal>(size).await;

@@ -90,7 +90,7 @@ fn source(db: &Db, kept: &Kept, asked: &Asked) -> Result<Actor> {
         if ThreadRef::new(project.clone(), thread_id.clone()).address != *address {
             refuse!("target.address: expected the selected endpoint public thread address");
         }
-        tier::check_heard(db, Some(&text("source.agent", agent, 200, true)?))?;
+        tier::check_heard(db, None, Some(&text("source.agent", agent, 200, true)?))?;
     }
     Ok(source)
 }
@@ -192,7 +192,7 @@ fn note(app: &'static App, asking: &Asking, method: &str, is_given: bool) -> Res
 fn source_is_heard(db: &Db, who: &Actor) -> Result<()> {
     match who {
         Actor::Human { .. } => Ok(()),
-        Actor::Agent { agent, .. } => tier::check_heard(db, Some(agent)),
+        Actor::Agent { agent, .. } => tier::check_heard(db, None, Some(agent)),
     }
 }
 

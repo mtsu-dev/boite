@@ -335,6 +335,8 @@ fn with_own(provider: &Provider, mut listed: Vec<Model>) -> Vec<Model> {
 fn keep(tx: &mut Tx, account: &Account, models: Option<Vec<Model>>, from: String, sign_in: bool) -> Result<Catalog> {
     let mut kept = Kept { origin: Some(from), ..Kept::of(tx, account.id)? };
     let provider = tx.app.providers.get(&account.provider_id)?;
+    // A gateway alone has no word on the settings of an agent that did not answer.
+    let models = models.map(|listed| with_own(&provider, listed));
     let models = match gateway::of(tx, &provider)? {
         Some(gateway) => {
             kept.own = models.unwrap_or(kept.own);
@@ -345,7 +347,6 @@ fn keep(tx: &mut Tx, account: &Account, models: Option<Vec<Model>>, from: String
             models.unwrap_or_default()
         }
     };
-    let models = with_own(&provider, models);
     let catalog = Catalog { models: Json::new(&kept.with_held(models)), probed_at: tx.now };
     save(tx, account, kept, catalog, sign_in)
 }
