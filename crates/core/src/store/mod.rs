@@ -282,6 +282,7 @@ mod tests {
         writer.checkpoint().unwrap();
         assert!(whole > 3 * SPARE * 4096 / 2 && bytes() < SPARE * 4096 * 11 / 10, "from {whole} to {}", bytes());
         drop(writer);
+        drop(store);
         fs::remove_dir_all(folder).unwrap();
     }
 

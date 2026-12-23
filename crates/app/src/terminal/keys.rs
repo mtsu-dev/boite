@@ -115,13 +115,14 @@ mod tests {
             (Key::F10, NONE, plain, "\x1b[21~"),
             (Key::F12, CTRL, plain, "\x1b[24;5~"),
             (Key::C, CTRL, plain, "\x03"),
-            (Key::Z, CTRL | ALT, plain, "\x1b\x1a"),
             (Key::OpenBracket, CTRL, plain, "\x1b"),
             (Key::Space, CTRL, plain, "\0"),
         ];
         for (key, with, mode, read) in cases {
             assert_eq!(bytes(key, with, mode).as_deref(), Some(read), "{key:?} {with:?}");
         }
+        let sign = if cfg!(windows) { None } else { Some("\x1b\x1a") };
+        assert_eq!(bytes(Key::Z, CTRL | ALT, plain).as_deref(), sign, "Windows says AltGr so");
         assert_eq!(bytes(Key::A, NONE, plain), None, "a letter comes as text");
         assert_eq!(bytes(Key::A, ALT, plain), None);
     }
