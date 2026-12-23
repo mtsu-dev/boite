@@ -28,9 +28,10 @@ pub fn read(instructions: &str) -> Option<(String, Vec<(String, String)>)> {
         return None;
     }
     let domain = |line: &str| {
-        let (from, notebook) = line.strip_prefix("- ")?.strip_suffix("`)")?.split_once(": notebook ")?;
-        let (notebook, same) = notebook.split_once(" (`boite mochi memory --domain ")?;
-        (notebook == same).then(|| (from.to_string(), notebook.to_string()))
+        let line = line.strip_prefix("- ")?.strip_suffix("`)")?;
+        let (named, notebook) = line.rsplit_once(" (`boite mochi memory --domain ")?;
+        let from = named.strip_suffix(notebook)?.strip_suffix(": notebook ")?;
+        Some((from.to_string(), notebook.to_string()))
     };
     let mut domains = vec![];
     let end = loop {

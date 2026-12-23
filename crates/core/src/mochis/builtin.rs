@@ -2,10 +2,10 @@
 //! writes its own words over those of the one before.
 
 use super::{
-    Mochi,
+    Mochi, away,
     facts::{self, Asked},
     folder::{self, FIRST_INSTRUCTIONS, INSTRUCTIONS, MEMORY},
-    profile, remote, routines,
+    profile,
     words::text,
 };
 use crate::{
@@ -194,12 +194,7 @@ pub async fn reset(ctx: Ctx, asked: ResetParams) -> Result<Profile> {
 fn again(tx: &mut Tx, mut mochi: Mochi, own: Draft) -> Result<Profile> {
     let id = mochi.profile.id;
     let own = Draft { pinned: mochi.profile.own.pinned, ..profile::checked(tx, own, Some(&mochi))? };
-    for routine in routines::of(tx, id)? {
-        routines::forget(tx, &routine)?;
-    }
-    for access in remote::of(tx, id)? {
-        remote::forget(tx, access.id)?;
-    }
+    away::forget_wakers(tx, id)?;
     for (file, text) in [(INSTRUCTIONS, FIRST_INSTRUCTIONS), (MEMORY, "")] {
         folder::write(tx, &mochi, file, text)?;
     }

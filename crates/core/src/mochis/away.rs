@@ -158,19 +158,13 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     let thread_id = mochi.thread();
     pass::halt(tx, Some(id))?;
     wakes::remark(tx, thread_id, Text { text: format!("Moved to {machine}"), ..Text::default() })?;
-    for routine in routines::of(tx, id)? {
-        routines::forget(tx, &routine)?;
-    }
-    for access in remote::of(tx, id)? {
-        remote::forget(tx, access.id)?;
-    }
-    for trigger in triggers::of(tx, id)? {
-        triggers::forget(tx, &trigger)?;
-    }
+    forget_wakers(tx, id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1", [id])?;
     tx.execute("DELETE FROM desk WHERE mochi = ?1", [id])?;
     timers::unset(tx, &Timer::Facts(id))?;
-    for kept in ["alone", "heard", "session", "spent", "told", "unread", "woken"] {
+    for kept in [
+        "alone", "heard", "held", "later", "session", "spent", "spotted", "told", "unread", "unseen", "waited", "woken",
+    ] {
         tx.execute("DELETE FROM documents WHERE id = ?1", [format!("{kept}/{thread_id}")])?;
     }
     for kept in ["remembered", "nights"] {
@@ -187,6 +181,20 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
             crate::error::log!("{}: {error}", mochi.brain.display());
         }
     });
+    Ok(())
+}
+
+/// Nothing that its person set up wakes it any more.
+pub fn forget_wakers(tx: &mut Tx, id: MochiId) -> Result<()> {
+    for routine in routines::of(tx, id)? {
+        routines::forget(tx, &routine)?;
+    }
+    for access in remote::of(tx, id)? {
+        remote::forget(tx, access.id)?;
+    }
+    for trigger in triggers::of(tx, id)? {
+        triggers::forget(tx, &trigger)?;
+    }
     Ok(())
 }
 

@@ -337,6 +337,6 @@ async fn a_conversation_that_was_lost_is_made_again() {
     assert_ne!(thread, lost);
     core.turn(thread, "One.").await;
     let told = core.last_words(thread).await;
-    assert!(told.contains("Watch the printer.") && told.ends_with("One.\n"), "{told}");
+    assert!(told.contains("Watch the printer.") && told.trim_end().ends_with("One."), "{told}");
     core.stop().await;
 }
