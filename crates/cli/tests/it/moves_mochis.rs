@@ -1,12 +1,13 @@
 //! A mochi that goes from one machine of a group to another, and comes back: all of it, and once.
 
 use crate::{
-    group::{AsItIs, join},
+    group::join,
     mochis::{born, routine, snapshot},
     moves::Machine,
 };
 use api::{
-    MochiId, ThreadId, messages,
+    MochiId, ThreadId,
+    mails::ProposePlan,
     mochis::{Changed, GetBrain, Status},
     moves, threads, turns,
 };
@@ -86,21 +87,26 @@ async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId
     assert_eq!((moved.agent_id, &moved.machine), (id, &far.id));
     assert_eq!((has(near, id).await, has(far, id).await), (false, true));
     let why = near.core.refused::<turns::Start>(json!({ "threadId": thread, "prompt": "Still there?" })).await;
-    let is_over = ["read-only here", "moved", "archived"].iter().any(|word| why.message.contains(word));
-    assert!(is_over, "{}", why.message);
+    // The Boite before this one calls it archived.
+    assert!(["read-only here", "moved", "archived"].iter().any(|word| why.message.contains(word)), "{}", why.message);
     assert!(!home.exists());
     assert_eq!(files(&brain(far, id).await), before);
     let routines = snapshot(&far.core).await.routines;
     assert!(routines.iter().any(|routine| routine.name == "Look" && routine.agent_id == id), "{routines:?}");
 
     let there: ThreadId = moved.thread_id.parse().unwrap();
-    far.core.subscribe(there).await;
-    far.core.turn(there, "What now?").await;
-    // The Boite before this one lists nothing without a place to begin, and does not say what ran each turn it was given.
-    let said = far.core.ask::<AsItIs<messages::List>>(json!({ "threadId": there, "from": 0 })).await;
-    let told = said["messages"].as_array().unwrap().last().unwrap().to_string();
+    let told = told(far, there).await;
     assert!(told.contains("You moved from"), "{told}");
     there
+}
+
+/// What a mochi is told in its first turn on a machine, which its agent repeats.
+async fn told(far: &mut Machine, there: ThreadId) -> String {
+    far.core.subscribe(there).await;
+    far.core.turn(there, "What now?").await;
+    // As it is: the Boite before this one does not say on what the turns ran that came with a conversation.
+    let opened = far.core.open(there).await;
+    opened["messages"].as_array().unwrap().last().unwrap().to_string()
 }
 
 async fn goes_and_comes_back(from: bool, to: bool) {
@@ -169,10 +175,13 @@ async fn a_mochi_that_changes_on_the_way_is_there_as_it_was_last() {
 
 #[tokio::test]
 async fn a_mochi_at_work_goes_once_it_rests() {
-    let (mut near, far, id, thread) = pair(false, false).await.unwrap();
+    let (mut near, mut far, id, thread) = pair(false, false).await.unwrap();
     let there = json!({ "agentId": id, "machine": far.id });
+    let plan = json!({ "threadId": thread, "name": "Inbox", "prompt": "Look.", "filter": "all" });
+    near.core.ask::<ProposePlan>(plan).await;
     let shown = near.core.ask::<moves::PreviewMochi>(there.clone()).await;
     assert_eq!((shown.brain.files, shown.brain.open_items, shown.problem), (200, 2, None));
+    assert_eq!((shown.left.mailboxes, shown.left.decisions), (1, 1), "a card of a mochi keeps it nowhere");
     let busy = near.core.prompt(thread, "/ask Which paper?").await.id;
     let why = near.core.refused::<moves::MoveMochi>(there.clone()).await;
     assert!(why.message.contains("Ada has a turn running"), "{}", why.message);
@@ -184,6 +193,11 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     assert_eq!(snapshot(&near.core).await.status.iter().find_map(leaving), None);
     near.core.ask::<moves::QueueMochi>(there).await;
     near.core.ask::<turns::Stop>(json!({ "threadId": thread, "expectedTurnId": busy })).await;
-    assert_eq!(near.settled(thread).await["status"], "moved");
+    let moved = near.settled(thread).await;
+    assert_eq!(moved["status"], "moved", "{moved}");
     assert_eq!((has(&near, id).await, has(&far, id).await), (false, true));
+    let mailboxes = [snapshot(&near.core).await.mailboxes, snapshot(&far.core).await.mailboxes].concat();
+    assert!(mailboxes.is_empty(), "its person agrees anew there: {mailboxes:?}");
+    let told = told(&mut far, moved["thread"]["threadId"].as_str().unwrap().parse().unwrap()).await;
+    assert!(told.contains("1 mailbox; 1 decision card") && told.contains("set up again here"), "{told}");
 }

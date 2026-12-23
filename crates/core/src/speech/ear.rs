@@ -2,7 +2,7 @@
 
 use crate::{
     App,
-    error::{Result, refuse},
+    error::{Result, log, refuse},
 };
 use host::{
     Child, Exit, Output, Spec,
@@ -13,6 +13,9 @@ use tokio::sync::{
     mpsc::{self, UnboundedReceiver, UnboundedSender},
     oneshot,
 };
+
+/// How much of what it says before it is ready is worth a line of the log.
+const MOST: usize = 2000;
 
 struct Asked {
     what: What,
@@ -52,6 +55,7 @@ pub fn spec(app: &App, voice: Voice, library: &Path, model: &Path, threads: usiz
 
 /// Waits until the model is there, or says why it never will be.
 pub async fn load(child: &mut Child) -> Result<(), String> {
+    let mut said = vec![];
     loop {
         match child.next().await {
             // Its first line says that and nothing else.
@@ -59,9 +63,14 @@ pub async fn load(child: &mut Child) -> Result<(), String> {
                 child.ack(at + bytes.len() as u64);
                 return Ok(());
             }
-            Output::Exited(exit) => return Err(why(exit).into()),
+            Output::Exited(exit) => {
+                // Nobody has spoken to it yet: only its files can be in what it says.
+                log!("the engine of dictation ended: {}", String::from_utf8_lossy(&said).trim());
+                return Err(why(exit).into());
+            }
             Output::Lost(why) => return Err(why),
-            Output::Started { .. } | Output::Errors(_) => {}
+            Output::Errors(bytes) => said.extend(bytes.iter().take(MOST - said.len())),
+            Output::Started { .. } => {}
         }
     }
 }

@@ -99,7 +99,7 @@ fn questions_that_came_together_are_answered_together() {
     );
     let picked = |labels: &[&str], text: Option<&str>| {
         let option_ids = labels.iter().map(ToString::to_string).collect();
-        Reply::Answered(QuestionAnswer { option_ids, text: text.map(String::from), value: None })
+        Reply::Answered(QuestionAnswer { option_ids, text: text.map(String::from), ..QuestionAnswer::default() })
     };
     let x = || json!({ "questionId": "x", "selectedLabel": "B" });
     let cases = [

@@ -83,7 +83,7 @@ pub fn ticket(tx: &mut Tx, TicketParams { core_id, url }: TicketParams) -> Resul
             let sub = known.map_or_else(|| list_paired(tx, here(), &paired.session.client.name, role), Ok)?;
             (sub, role)
         }
-        Caller::Core | Caller::Owner | Caller::Agent(_) => (format!("core:{own}"), Role::Owner),
+        Caller::Core | Caller::Owner | Caller::Agent(_) | Caller::Plugin(_) => (format!("core:{own}"), Role::Owner),
     };
     let exp = tx.now + TICKET;
     let word = Word {

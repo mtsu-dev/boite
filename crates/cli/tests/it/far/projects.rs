@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::fs;
 
 async fn live(it: Far, there: &Folder) {
-    let site = there.path().canonicalize().unwrap().join("site");
+    let site = host::real(there.path()).unwrap().join("site");
     fs::create_dir(&site).unwrap();
     let asked = |path: Value| json!({ "threadId": it.parent, "path": path, "name": "Website", "machine": it.machine });
     let why = it.near.refused::<AddProject>(asked(json!(site))).await.message;
@@ -73,7 +73,7 @@ async fn an_agent_adds_a_project_elsewhere_within_what_it_may_reach() {
     let folders = [Folder::new(), Folder::new()];
     let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
     it.let_in().await;
-    let site = folders[1].path().canonicalize().unwrap();
+    let site = host::real(folders[1].path()).unwrap();
     let (machine, site) = (it.machine[..8].to_string(), site.to_str().unwrap().to_string());
     let command = format!("/run boite projects add {site} --machine {machine} --name Website");
     let mut ran = async || {

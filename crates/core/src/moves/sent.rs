@@ -11,7 +11,7 @@ use crate::{
     App, agent, drafts,
     error::{Error, Result, refuse},
     group::{self, Member, ask},
-    messages,
+    messages, mochis,
     router::Ctx,
     store::{Db, Tx},
     threads,
@@ -57,12 +57,14 @@ pub fn settled(db: &Tx, thread: ThreadId) -> Result<()> {
     if drafts::waits(db, thread)? {
         refuse!("Send or clear the queued messages before moving this thread");
     }
+    // The card of a mochi waits for as long as its person likes. It stays behind.
+    let goes_on = if mochis::of_thread(db, thread)?.is_some() { agent::works_on } else { agent::goes_on };
     for id in threads::family(db, thread)? {
         if db.one::<i64>("SELECT 1 FROM terminals WHERE thread = ?1", [id])?.is_some() {
             refuse!("Close the open terminals before moving this thread");
         }
         let runs = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused')";
-        if agent::goes_on(db, &db.get(id)?)?.is_some() || db.one::<i64>(runs, [id])?.is_some() {
+        if goes_on(db, &db.get(id)?)?.is_some() || db.one::<i64>(runs, [id])?.is_some() {
             refuse!("Stop the background work, subagents or other move before moving this thread");
         }
     }

@@ -19,7 +19,7 @@ use crate::{
     writing::Writing,
 };
 use account::Counts;
-pub use account::{limits, next_reset};
+pub use account::{is_whole, limits, next_reset};
 use api::{accounts::Window, threads::Phase};
 use asks::Wait;
 pub use past::File;
@@ -56,6 +56,9 @@ pub struct Codex {
     total: Option<Counts>,
     context: u64,
     limits: Vec<Window>,
+    /// The model that answers, when OpenAI itself serves it.
+    #[serde(default)]
+    served: Option<String>,
 }
 
 /// What an answer of Codex is for.
@@ -144,6 +147,7 @@ impl Codex {
             (Asked::Open, Ok(opened)) => {
                 let id = text(&opened["thread"]["id"]);
                 (self.state, self.thread, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
+                self.served = string(&opened["model"]).filter(|_| opened["modelProvider"] == "openai");
                 out.event(Event::Session { id, resume_at: None });
             }
             (Asked::Open, Err(fault)) if fault.message.contains("codex unarchive") => {

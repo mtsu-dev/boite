@@ -1,6 +1,8 @@
 //! What a person says of a mochi: who it is, what it runs on, what it may spend.
 
-use super::{Mochi, household, pass, pictures, put_household, routines, settings, tidy, triggers, wakes, words::text};
+use super::{
+    Mochi, household, mail, pass, pictures, put_household, routines, settings, tidy, triggers, wakes, words::text,
+};
 use crate::{
     error::{Error, Result, refuse},
     providers::models,
@@ -8,7 +10,7 @@ use crate::{
     team, threads, turns,
 };
 use api::{
-    MochiId, MochiSessionId, ThreadId,
+    AccountId, MochiId, MochiSessionId, ThreadId,
     accounts::Account,
     mochis::{
         Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights, SaveParams,
@@ -162,6 +164,15 @@ pub fn on(chosen: team::Chosen, permission_mode: PermissionMode) -> Selection {
     Selection { provider_id, account_id, model, effort, permission_mode }
 }
 
+/// Has one that is awake say who it is, before anything else is said.
+fn introduce(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
+    let began = "SELECT 1 FROM turns WHERE thread = ?1 LIMIT 1";
+    if mochi.profile.own.status == Standing::Active && tx.one::<i64>(began, [mochi.thread()])?.is_none() {
+        turns::go_on(tx, mochi.thread(), Operation::Event, INTRODUCE.into(), "Just created")?;
+    }
+    Ok(())
+}
+
 /// A new one, in a conversation where it introduces itself.
 pub fn born(tx: &mut Tx, draft: Draft) -> Result<Mochi> {
     let own = checked(tx, draft, None)?;
@@ -184,7 +195,7 @@ pub fn born(tx: &mut Tx, draft: Draft) -> Result<Mochi> {
     begin(tx, &mut mochi)?;
     routines::morning(tx, id, None)?;
     tidy::arm(tx)?;
-    turns::go_on(tx, mochi.thread(), Operation::Event, INTRODUCE.into(), "Just created")?;
+    introduce(tx, &mochi)?;
     Ok(mochi)
 }
 
@@ -232,6 +243,9 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
     tx.put(&mochi)?;
     settings::changed(tx, mochi.profile.id)?;
     tx.then(triggers::files::follow);
+    for mailbox in mail::of(tx, mochi.profile.id)? {
+        mail::soon(tx, &mailbox)?;
+    }
     let (own, thread_id) = (&mochi.profile.own, mochi.thread());
     let Some(thread) = tx.find::<Thread>(thread_id)? else { return Ok(mochi.profile) };
     if own.status != Standing::Active {
@@ -248,6 +262,7 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
             thread_id,
             title: Some(own.name.clone()),
             account_id: moves.as_ref().map(|to| to.account_id),
+            require_saved_session: false,
             expected_selection_version: None,
             model: moves.as_ref().map(|to| to.model.clone()),
             effort: moves.as_ref().map(|to| to.effort.clone()),
@@ -255,6 +270,9 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
             permission_mode: moves.as_ref().map(|to| to.permission_mode),
         };
         threads::update(tx, change)?;
+    }
+    if before.status != Standing::Active {
+        introduce(tx, &mochi)?;
     }
     if own.instructions != before.instructions && !archived {
         turns::go_on(tx, thread_id, Operation::Event, INSTRUCTIONS_CHANGED.into(), "Instructions changed")?;
@@ -271,6 +289,27 @@ pub fn allows(db: &Db, mochi: &Mochi, config: &Config, to: &Selection) -> Result
         route.provider_id == to.provider_id && route.account_id == to.account_id && route.model == model
     };
     Ok(is_granted(db, mochi.profile.id, to)? && config.allowed_routes.iter().any(same))
+}
+
+/// Whether a mochi runs on an account, or is allowed to.
+pub fn uses(db: &Db, account: AccountId) -> Result<bool> {
+    let all = db.rows::<Mochi>("", [])?;
+    Ok(all.iter().any(|mochi| {
+        let routes =
+            mochi.config.iter().flat_map(|config| config.allowed_routes.iter().chain(&config.subagents.profiles));
+        mochi.profile.own.selection.account_id == account || routes.into_iter().any(|route| route.account_id == account)
+    }))
+}
+
+/// An account is no more, so it is granted to nobody.
+pub fn revoke(tx: &mut Tx, account: AccountId) -> Result<()> {
+    let mut household = household(tx)?;
+    let before = household.grants.len();
+    household.grants.retain(|grant| grant.account_id != account);
+    if household.grants.len() != before {
+        put_household(tx, &household)?;
+    }
+    Ok(())
 }
 
 pub fn is_granted(db: &Db, mochi: MochiId, to: &Selection) -> Result<bool> {
@@ -321,6 +360,9 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
     config.default_route = runnable(tx, config.default_route, Some(&before.default_route))?;
     if config.allowed_routes.len() > ROUTES {
         refuse!("allowedRoutes: expected at most {ROUTES} routes");
+    }
+    if config.allowed_routes.iter().any(|route| route.name.trim().is_empty()) {
+        refuse!("allowedRoutes.name: expected a name");
     }
     let ids: HashSet<_> = config.allowed_routes.iter().map(|route| &route.id).collect();
     if ids.len() != config.allowed_routes.len() {

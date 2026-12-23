@@ -2,11 +2,12 @@
 
 use crate::{
     AGENT,
-    Audience::Watchers,
+    Audience::{Everyone, Watchers},
     DEVICE, Done, Empty, OWNER, ThreadId, Time,
     call::{events, methods},
+    contacts::{AskParams, Listed, Request},
     group::MachineParams,
-    letters::{Address, Letter, Mode},
+    letters::{Address, End, Letter, Mode},
     none,
     threads::{ThreadParams, ThreadStatus},
 };
@@ -54,14 +55,25 @@ methods! {
     Wait = "collaboration.wait" (WaitParams) -> Arrived, AGENT;
     /// This machine, as another one is told of it.
     Identity = "collaboration.identity" (Empty) -> Peer, OWNER;
-    /// The other machines of the group.
+    /// The machines that are linked to this one by hand. Those of its group are not among them.
     Peers = "collaboration.peers" (Empty) -> Vec<Peer>, OWNER;
-    /// Allows the agents of one to read the conversations of this one, or no longer.
+    /// Links a machine, or changes its link. Of one of the group, this only says whether its agents read the
+    /// conversations of this one.
     Trust = "collaboration.trust" (TrustParams) -> Peer, OWNER;
-    /// They read them no longer. The machine stays in the group.
+    /// Ends a link. One of the group stays in it, and reads the conversations here no longer.
     Untrust = "collaboration.untrust" (MachineParams) -> Done, OWNER;
+    /// The other people that the agent of a conversation may write to.
+    People = "collaboration.contacts" (ThreadParams) -> Vec<Listed>, AGENT;
+    /// Asks one of them for a conversation, a new one or a project.
+    Ask = "collaboration.ask" (AskParams) -> Request, AGENT;
     /// Whether one of them answers now.
     Check = "collaboration.check" (MachineParams) -> Done, OWNER;
+    /// The client that asks reaches another machine, and carries what this one says to it. Or no longer.
+    Register = "collaboration.bridge.register" (RegisterParams) -> Done, OWNER;
+    /// A question that a client carried here from another machine.
+    Forward = "collaboration.bridge.forward" (ForwardParams) -> Carried, OWNER;
+    /// What the machine answered to a question that this client [carried](Carry).
+    Reply = "collaboration.bridge.reply" (ReplyParams) -> Done, OWNER;
     /// The agent of a fork tells that of the conversation it came from what it found.
     MergeBack = "threads.mergeBack" (MergeBackParams) -> Letter, DEVICE | AGENT;
 }
@@ -69,6 +81,8 @@ methods! {
 events! {
     /// The letters of a conversation, or what it allows, are not what they were.
     Changed = "collaboration.changed", |event| Watchers(event.thread_id), DEVICE | AGENT;
+    /// A question for another machine, for the client that carries them there.
+    Carry = "collaboration.bridge.request", |_| Everyone, OWNER;
 }
 
 /// A machine whose agents write to those of this one.
@@ -82,6 +96,50 @@ pub struct Peer {
     /// Whether they read the conversations here.
     #[serde(default, skip_serializing_if = "none")]
     pub read_threads: Option<bool>,
+    /// No address of it is known: only a client reaches it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub via_client: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterParams {
+    pub core_id: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardParams {
+    /// The machine that asks.
+    pub core_id: String,
+    pub body: String,
+    pub signature: String,
+}
+
+/// What a machine answered, with its signature. Whoever carries it is not believed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Carried {
+    pub status: u16,
+    pub body: String,
+    pub signature: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyParams {
+    pub request_id: String,
+    pub response: Carried,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Carry {
+    pub request_id: String,
+    pub from_core_id: String,
+    pub to_core_id: String,
+    pub body: String,
+    pub signature: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,6 +174,9 @@ pub struct Talk {
     pub send_limit: Option<u32>,
     pub wakes: u32,
     pub wake_limit: Option<u32>,
+    /// What it asked of contacts, the oldest first.
+    #[serde(default)]
+    pub requests: Vec<Request>,
 }
 
 /// A letter, and what its other end is to the conversation that looks at it.
@@ -146,7 +207,7 @@ pub enum Relation {
 #[serde(rename_all = "camelCase")]
 pub struct Contact {
     pub core_id: String,
-    pub thread_id: ThreadId,
+    pub thread_id: End,
     pub title: String,
     pub machine: String,
     pub resources: String,

@@ -9,25 +9,12 @@ pub mod view;
 
 pub use changes::Changes;
 pub use network::adapters;
-pub use tree::{Tree, identity};
+pub use tree::Tree;
 
-use super::{Process as Shown, Usage};
-use rustix::process::{Pid, Signal, WaitOptions, getpid, kill_process, set_child_subreaper, waitpid};
-use std::{
-    fs, io, process,
-    sync::{
-        OnceLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
-    },
-    time::Duration,
-};
-use tokio::{
-    process::{Child, Command},
-    signal::unix::{SignalKind, signal},
-};
-
-/// A variable a child hands on to all it starts. It tells whose a process is that left the group and lost its parent.
-const MARK: &str = "BOITE_GROUP";
+use super::{Process as Shown, unix::family::Process};
+use rustix::process::{Pid, WaitOptions, getpid, set_child_subreaper, waitpid};
+use std::{env, fs, io, path::Path, sync::OnceLock, time::Duration};
+use tokio::signal::unix::{SignalKind, signal};
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
 pub const FOLLOWS: (&str, &str, &str) =
@@ -39,6 +26,14 @@ pub const AWAKE: &[&[&str]] = &[
     &["systemd-inhibit", "--what=sleep", "--who=Boite", "--why=Agents are working", "--mode=block"],
     &["systemd-inhibit", "--what=idle", "--who=Boite", "--why=Agents are working", "--mode=block"],
 ];
+
+/// What puts a program in the box of a conversation: this core runs beside the boxes of BoiteOS, not in one.
+pub fn launcher() -> Option<&'static str> {
+    let has_shims = |path| env::split_paths(&path).any(|folder| folder == Path::new("/usr/lib/boiteos/agents/bin"));
+    let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
+    let is_beside = is_set("BOITEOS_AGENTS_SOCKET") || env::var_os("PATH").is_some_and(has_shims);
+    (is_beside && !is_set("BOITEOS_THREAD")).then_some("/usr/bin/os")
+}
 
 /// Has the threads of this process share two pools of memory. The C library gives each thread one of its own, and
 /// every pool keeps the most it ever held: a core that has answered for a while would hold twice what it needs.
@@ -68,38 +63,19 @@ pub fn graphics() -> Option<&'static [&'static str]> {
     })
 }
 
-/// Every process there is, at one moment.
-pub struct Table(Vec<Process>);
-
-#[derive(Clone, Copy, Debug)]
-struct Process {
-    pid: Pid,
-    parent: i32,
-    group: i32,
-    /// Ticks a processor spent on it and on the children it buried.
-    busy: u64,
-    /// The tick it started at: another process may have its number later, never both.
-    born: u64,
-    /// It ended, and its parent has not looked yet.
-    dead: bool,
+pub fn processes() -> Vec<Process> {
+    let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+    entries.filter_map(|entry| of(Pid::from_raw(entry.file_name().to_str()?.parse().ok()?)?)).collect()
 }
 
-impl Table {
-    pub fn read() -> Self {
-        let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
-        Self(entries.filter_map(|entry| process(entry.file_name().to_str()?.parse().ok()?)).collect())
-    }
-}
-
-fn process(pid: i32) -> Option<Process> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    parse(Pid::from_raw(pid)?, &stat)
+pub fn of(pid: Pid) -> Option<Process> {
+    parse(pid, &fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
 /// How this run of a program is told from a later one that was given its number: no step of the clock moves it.
 pub fn start_key() -> Option<String> {
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-    Some(format!("{}:{}", boot.trim(), process(process::id().cast_signed())?.born))
+    Some(format!("{}:{}", boot.trim(), of(getpid())?.born))
 }
 
 /// `42 (name) S 1 42 ...`, where the name may hold anything, spaces and parentheses included.
@@ -111,91 +87,34 @@ fn parse(pid: Pid, stat: &str) -> Option<Process> {
         dead: matches!(fields[0], "Z" | "X"),
         parent: fields.get(1)?.parse().ok()?,
         group: fields.get(2)?.parse().ok()?,
-        busy: (11..=14).filter_map(number).sum(),
+        // The kernel counts for programs in hundredths of a second, whatever it uses itself.
+        busy: Duration::from_millis(10 * (11..=14).filter_map(number).sum::<u64>()),
         born: number(19)?,
     })
 }
 
-/// A child and all that comes from it: its group, and whatever left that group with a session of its own.
-#[derive(Clone, Debug)]
-pub struct Family {
-    leader: Pid,
-    born: u64,
-    mark: String,
+/// Whose child a process becomes once its parent ended: see [`Orphans`].
+pub fn heir() -> i32 {
+    getpid().as_raw_pid()
 }
 
-impl Family {
-    pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
-        static SPAWNED: AtomicU64 = AtomicU64::new(0);
-        let mark = format!("{}-{}", process::id(), SPAWNED.fetch_add(1, Relaxed));
-        let child = command.env(MARK, &mark).spawn()?;
-        let leader = child.id().and_then(|pid| Pid::from_raw(pid as i32)).ok_or(io::ErrorKind::NotFound)?;
-        // When the machine runs out of memory, an agent goes before the rest of what the person has open.
-        let _ = fs::write(format!("/proc/{leader}/oom_score_adj"), "500");
-        let born = process(leader.as_raw_pid()).map_or(0, |process| process.born);
-        Ok((child, Self { leader, born, mark }))
-    }
+/// Whether it was started with this variable.
+pub fn carries(pid: Pid, _leader: i32, mark: &str) -> bool {
+    let environment = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    environment.split(|byte| *byte == 0).any(|variable| variable == mark.as_bytes())
+}
 
-    fn members(&self, Table(all): &Table) -> Vec<Process> {
-        let (own, leader) = (getpid().as_raw_pid(), self.leader.as_raw_pid());
-        // The number of a leader that is gone, and of its group, can be somebody else's by now.
-        let reused = all.iter().any(|process| process.pid == self.leader && process.born != self.born);
-        let mut rest = all.clone();
-        let mut fresh: Vec<_> = rest
-            .extract_if(.., |process| {
-                !reused && (process.pid == self.leader || process.group == leader)
-                    || process.parent == own && self.marked(process.pid)
-            })
-            .collect();
-        let mut found = vec![];
-        while !fresh.is_empty() {
-            let next = rest
-                .extract_if(.., |process| fresh.iter().any(|parent| parent.pid.as_raw_pid() == process.parent))
-                .collect();
-            found.append(&mut fresh);
-            fresh = next;
-        }
-        found.retain(|process| !process.dead);
-        found
-    }
+/// When the machine runs out of memory, an agent goes before the rest of what the person has open.
+pub fn prepare(leader: Pid) {
+    let _ = fs::write(format!("/proc/{leader}/oom_score_adj"), "500");
+}
 
-    fn marked(&self, pid: Pid) -> bool {
-        let environment = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-        let mark = format!("{MARK}={}", self.mark);
-        environment.split(|byte| *byte == 0).any(|variable| variable == mark.as_bytes())
-    }
-
-    /// Whether there was anybody to hear it.
-    pub fn signal(&self, signal: Signal) -> bool {
-        let members = self.members(&Table::read());
-        for process in &members {
-            // One that ended meanwhile needs nothing more.
-            let _ = kill_process(process.pid, signal);
-        }
-        !members.is_empty()
-    }
-
-    pub fn end(&self) {
-        // One that was starting another when it was found has left one more.
-        let _ = (0..20).any(|_| !self.signal(Signal::KILL));
-    }
-
-    pub fn usage(&self, table: &Table) -> Option<Usage> {
-        let members = self.members(table);
-        // The kernel counts for programs in hundredths of a second, whatever it uses itself.
-        let busy = Duration::from_millis(10 * members.iter().map(|process| process.busy).sum::<u64>());
-        let status = |process: &Process| fs::read_to_string(format!("/proc/{}/status", process.pid)).ok();
-        let memory = members.iter().filter_map(|process| memory(&status(process)?)).sum();
-        Some(Usage { processes: members.len() as u32, busy, memory })
-    }
-
-    pub fn inside(&self, table: &Table) -> Vec<Shown> {
-        self.members(table).into_iter().filter_map(shown).collect()
-    }
+pub fn memory(pid: Pid) -> Option<u64> {
+    kept(&fs::read_to_string(format!("/proc/{pid}/status")).ok()?)
 }
 
 /// A process as a person sees it, or `None` once it is gone.
-fn shown(process: Process) -> Option<Shown> {
+pub fn shown(process: Process) -> Option<Shown> {
     static BOOT: OnceLock<u64> = OnceLock::new();
     // Read once, or a clock that is set right would make every process another one.
     let boot = BOOT.get_or_init(|| {
@@ -212,8 +131,8 @@ fn shown(process: Process) -> Option<Shown> {
         program: program.trim_end_matches(" (deleted)").into(),
         line: Some(words.trim_end_matches('\0').replace('\0', " ")).filter(|line| !line.is_empty()),
         since: boot * 1000 + process.born * 10,
-        busy: process.busy * 10,
-        memory: memory(&status)?,
+        busy: process.busy.as_millis() as u64,
+        memory: kept(&status)?,
         peak: kilobytes(&status, "VmHWM:"),
         moved: bytes("rchar:").zip(bytes("wchar:")).map(|(read, wrote)| read + wrote),
         ended: None,
@@ -222,7 +141,7 @@ fn shown(process: Process) -> Option<Shown> {
 
 /// What only this process keeps in memory, and what it shares on purpose. The files it has mapped are left out: they
 /// belong to everybody, and go when the memory is needed.
-fn memory(status: &str) -> Option<u64> {
+fn kept(status: &str) -> Option<u64> {
     Some(kilobytes(status, "RssAnon:")? + kilobytes(status, "RssShmem:").unwrap_or(0))
 }
 
@@ -252,13 +171,18 @@ impl Orphans {
 
     /// Buries the adopted that ended. How one of `ours` did is for whoever waits for it.
     pub fn bury(&self, ours: &[u32]) {
-        let (Table(all), own) = (Table::read(), getpid().as_raw_pid());
-        for process in all.iter().filter(|process| process.dead && process.parent == own) {
-            if !ours.contains(&process.pid.as_raw_pid().cast_unsigned()) {
-                let _ = waitpid(Some(process.pid), WaitOptions::NOHANG);
-            }
+        for pid in children().filter(|pid| !ours.contains(&pid.as_raw_pid().cast_unsigned())) {
+            // Nothing happens to one that runs.
+            let _ = waitpid(Some(pid), WaitOptions::NOHANG);
         }
     }
+}
+
+/// The children of this process: each of its threads has those it started or adopted.
+fn children() -> impl Iterator<Item = Pid> {
+    let threads = fs::read_dir("/proc/self/task").into_iter().flatten().flatten();
+    let lists = threads.filter_map(|thread| fs::read_to_string(thread.path().join("children")).ok());
+    lists.flat_map(|list| list.split(' ').filter_map(|pid| Pid::from_raw(pid.parse().ok()?)).collect::<Vec<_>>())
 }
 
 #[cfg(test)]
@@ -269,6 +193,9 @@ mod tests {
     fn a_name_can_hold_anything() {
         let stat = "42 (a) S (b) Z 7 40 40 0 -1 4194304 121 0 0 0 3 4 5 6 20 0 1 0 24279939 4153344 531";
         let found = parse(Pid::from_raw(42).unwrap(), stat).unwrap();
-        assert_eq!((found.parent, found.group, found.busy, found.born, found.dead), (7, 40, 18, 24_279_939, true));
+        assert_eq!(
+            (found.parent, found.group, found.busy.as_millis(), found.born, found.dead),
+            (7, 40, 180, 24_279_939, true)
+        );
     }
 }

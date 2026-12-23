@@ -17,8 +17,8 @@ use api::{
 
 /// What a step names of what it is to run on.
 pub fn wanted(step: &Step, worktree: bool) -> Wanted {
-    let Step { profile, model, effort, context, .. } = step.clone();
-    Wanted { profile_id: profile, model, effort, speed: None, context, mode: None, worktree }
+    let Step { profile, model, effort, context, project, .. } = step.clone();
+    Wanted { profile_id: profile, model, effort, speed: None, context, mode: None, worktree, project }
 }
 
 /// Starts an execution that waited for its turn, or says in the run why it cannot. Asked twice, it starts once.

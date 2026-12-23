@@ -1,26 +1,26 @@
-//! The other addresses of this machine: open while the owner wants its network to reach it, or a group does, and told
-//! when they change. A group needs the tailnet and the network of the home, and nothing else.
+//! The other addresses of this machine: open while the owner wants its network to reach it, or a group or a contact
+//! does, and told when they change. A group needs the tailnet and the network of the home, and nothing else.
 //!
 //! Each address has a listener of its own beside the one of the loopback, on the same port. So nothing restarts when
 //! the setting or the network changes, and whoever came through a door that closes is sent away.
 
 use super::{Server, Start, magic_dns};
 use crate::{
-    App,
+    App, contacts,
     devices::firewall::{self, Gate},
     error::log,
     group, policy,
     settings::settings,
 };
 use anyhow::{Context, Result};
-use api::{devices::NetworkChanged, policy::Rule};
+use api::{Time, devices::NetworkChanged, policy::Rule};
 use futures_util::{FutureExt, StreamExt};
 use host::network::{Address, Leads};
 use if_watch::tokio::IfWatcher;
 use parking_lot::Mutex;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
-    env,
+    env, mem,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
@@ -70,15 +70,36 @@ pub fn here(address: SocketAddr) -> SocketAddr {
     }
 }
 
+/// What a door lets in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Door {
+    Everybody,
+    /// Contacts of the local network, and what they ask.
+    Contacts,
+}
+
+/// Where contacts of the local network come in.
+#[derive(Default)]
+pub struct Near {
+    pub open: Vec<Ipv4Addr>,
+    /// The firewall of the system is in the way.
+    pub is_shut: bool,
+    /// This core was told where to listen, and opens nothing else.
+    pub is_told: bool,
+}
+
 #[derive(Default)]
 pub struct Reach {
     /// Rung when the settings change, or what the firewall says.
     pub asked: Notify,
     pub gate: Gate,
+    pub contacts: watch::Sender<Near>,
     /// The addresses that are open now, the one to give to a phone first.
     open: Mutex<Vec<(Ipv4Addr, Leads)>>,
     /// What the tailnet calls this machine at an address.
     name: Mutex<Option<(Ipv4Addr, String)>>,
+    /// Every address of this machine but the loopback, open or not.
+    pub own: Mutex<Vec<IpAddr>>,
 }
 
 impl Reach {
@@ -121,14 +142,14 @@ pub struct Listening {
 }
 
 impl Listening {
-    pub fn open(server: &'static Server, listener: TcpListener) -> Self {
+    pub fn open(server: &'static Server, listener: TcpListener, door: Door) -> Self {
         let (open, mut closed) = watch::channel(());
         let mut ending = server.app.ending.subscribe();
         let ended = tokio::spawn(async move {
             loop {
                 tokio::select! {
                     accepted = listener.accept() => match accepted {
-                        Ok((stream, from)) => drop(tokio::spawn(server.connect(stream, from.ip(), closed.clone()))),
+                        Ok((stream, from)) => drop(tokio::spawn(server.connect(stream, from.ip(), closed.clone(), door))),
                         // Too many files are open, most likely: that passes.
                         Err(_) => sleep(BREATH).await,
                     },
@@ -156,7 +177,8 @@ pub async fn follow(server: &'static Server, is_told: bool) {
         Err(error) => return log!("network: its addresses cannot be read: {error}"),
     };
     let mut doors = Doors { server, open: BTreeMap::new(), refused: BTreeSet::new() };
-    let mut told = None;
+    app.reach.contacts.send_modify(|near| near.is_told = is_told);
+    let (mut told, mut is_first) = (None, true);
     let only = server.info.endpoint.host.parse::<IpAddr>().ok().filter(|_| is_told);
     let mut asked = JoinSet::new();
     loop {
@@ -167,16 +189,26 @@ pub async fn follow(server: &'static Server, is_told: bool) {
         let is_group = group::is_in(app) && !policy::forbids(Rule::NetworkGroups);
         let mut open = wanted(app, only, is_group);
         if only.is_none() {
-            doors.set(&open).await;
+            let near = near(app).await;
+            doors.set(&open, near.as_deref().unwrap_or_default()).await;
             open.retain(|(address, _)| doors.open.contains_key(address));
+            app.reach.contacts.send_modify(|now| {
+                now.is_shut = near.is_none();
+                now.open = near.unwrap_or_default();
+                now.open.retain(|address| doors.open.contains_key(address));
+            });
         }
-        open.sort_by_key(|(address, leads)| (is_group && *leads != Leads::Tailnet, rank(*address)));
+        open.sort_by_key(|(address, leads)| (is_group && *leads != Leads::Tailnet, rank(address)));
         let now = Some((addresses, open));
         if now != told {
             let (addresses, open) = now.as_ref().expect("it was just read");
             app.reach.open.lock().clone_from(open);
+            *app.reach.own.lock() = addresses.iter().copied().collect();
             let addresses = addresses.iter().map(ToString::to_string).collect();
             app.hub.lock().emit(&NetworkChanged { addresses });
+            if !mem::take(&mut is_first) {
+                contacts::moved(app);
+            }
             told = now;
             if is_group && asked.is_empty() {
                 asked.spawn(ask(app));
@@ -215,10 +247,11 @@ async fn ask(app: &'static App) {
 }
 
 /// The addresses that are to be open now: every one for the owner's network, those of the tailnet and of the home for a
-/// group.
+/// group, and those of the tailnet for a contact.
 fn wanted(app: &'static App, only: Option<IpAddr>, is_group: bool) -> Vec<(Ipv4Addr, Leads)> {
     let is_home = app.read(|view| settings(view)).is_ok_and(|settings| settings.listen_on_lan);
-    let is_tailnet = is_group && env::var_os("BOITE_TAILNET").is_none_or(|open| open != "0");
+    let is_awaited = || app.read(|view| contacts::is_awaited(view, Time::now())).unwrap_or_default();
+    let is_tailnet = env::var_os("BOITE_TAILNET").is_none_or(|open| open != "0") && (is_group || is_awaited());
     let is_lan = is_group && !policy::forbids(Rule::NetworkLan);
     let is_wanted = |at: &Address| match (only, at.leads) {
         (Some(only), _) => only == at.ip || only.is_unspecified() && !at.ip.is_link_local(),
@@ -234,30 +267,38 @@ fn wanted(app: &'static App, only: Option<IpAddr>, is_group: bool) -> Vec<(Ipv4A
     all.into_iter().filter(is_wanted).map(|at| (at.ip, at.leads)).collect()
 }
 
+/// Those for the contacts of the local network. `None` when the firewall of the system is in the way.
+async fn near(app: &'static App) -> Option<Vec<Ipv4Addr>> {
+    let is_near = app.read(|view| contacts::is_awaited_near(app, view, Time::now())).unwrap_or_default();
+    if is_near { contacts::doors(app).await } else { Some(vec![]) }
+}
+
 /// The addresses that have a listener of their own.
 struct Doors {
     server: &'static Server,
-    open: BTreeMap<Ipv4Addr, Listening>,
+    open: BTreeMap<Ipv4Addr, (Door, Listening)>,
     /// Those that the system did not give, which is said once.
     refused: BTreeSet<Ipv4Addr>,
 }
 
 impl Doors {
-    async fn set(&mut self, wanted: &[(Ipv4Addr, Leads)]) {
-        let is_wanted = |address: &Ipv4Addr| wanted.iter().any(|(wanted, _)| wanted == address);
-        let closed: Vec<_> = self.open.extract_if(.., |address, _| !is_wanted(address)).collect();
-        for (_, door) in closed {
+    async fn set(&mut self, open: &[(Ipv4Addr, Leads)], near: &[Ipv4Addr]) {
+        let near = near.iter().map(|address| (*address, Door::Contacts));
+        let wanted: BTreeMap<_, _> = near.chain(open.iter().map(|(address, _)| (*address, Door::Everybody))).collect();
+        let is_gone = |address: &Ipv4Addr, door: Door| wanted.get(address) != Some(&door);
+        let closed: Vec<_> = self.open.extract_if(.., |address, (door, _)| is_gone(address, *door)).collect();
+        for (_, (_, door)) in closed {
             door.close().await;
         }
-        self.refused.retain(is_wanted);
-        for (address, _) in wanted {
-            let Entry::Vacant(door) = self.open.entry(*address) else { continue };
-            match TcpListener::bind((*address, self.server.info.endpoint.port)).await {
+        self.refused.retain(|address| wanted.contains_key(address));
+        for (address, door) in wanted {
+            let Entry::Vacant(place) = self.open.entry(address) else { continue };
+            match TcpListener::bind((address, self.server.info.endpoint.port)).await {
                 Ok(listener) => {
-                    door.insert(Listening::open(self.server, listener));
-                    self.refused.remove(address);
+                    place.insert((door, Listening::open(self.server, listener, door)));
+                    self.refused.remove(&address);
                 }
-                Err(error) if self.refused.insert(*address) => {
+                Err(error) if self.refused.insert(address) => {
                     log!("network: could not listen on {address}: {error}");
                 }
                 Err(_) => {}
@@ -266,8 +307,13 @@ impl Doors {
     }
 }
 
+/// Whether only the machines of the owner's tailnet reach it. Those of a group find each other there, wherever they are.
+pub fn is_tailnet(address: Ipv4Addr) -> bool {
+    matches!(address.octets(), [100, 64..=127, ..])
+}
+
 /// A box at home gives addresses in 192.168, and containers and virtual machines make theirs in 172.16.
-fn rank(address: Ipv4Addr) -> u8 {
+pub fn rank(address: &Ipv4Addr) -> u8 {
     match address.octets() {
         [192, 168, ..] => 0,
         [10, ..] => 1,

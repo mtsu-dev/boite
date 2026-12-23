@@ -8,7 +8,11 @@ use api::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::{net::TcpStream as Tcp, time::timeout};
+use std::time::Duration;
+use tokio::{
+    net::TcpStream as Tcp,
+    time::{sleep, timeout},
+};
 use yawc::{Frame, OpCode, Options, WebSocket};
 
 /// A tab as the panel of a person shows it.
@@ -20,9 +24,12 @@ struct Panel<'a> {
 }
 
 impl<'a> Panel<'a> {
-    async fn open(core: &'a Core, thread_id: ThreadId) -> Self {
-        let asked = json!({ "threadId": thread_id, "maxWidth": 640 });
-        let path = core.ask::<browser::Stream>(asked).await.path;
+    async fn open(core: &'a Core, thread_id: ThreadId, width: u32) -> Self {
+        let asked = json!({ "threadId": thread_id, "maxWidth": width });
+        let path = match core.ask::<browser::Stream>(asked).await {
+            browser::StreamPath::Open { path } => path,
+            browser::StreamPath::Pull { .. } => panic!("a tab of ours has a stream"),
+        };
         let host = core.url.trim_start_matches("http://");
         let stream = Tcp::connect(host).await.unwrap();
         let address = format!("ws://{host}{path}").parse().unwrap();
@@ -98,7 +105,7 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     let Some(core) = start(&folder).await else { return };
     let (site, thread) = (serve(), core.thread(&folder).await.id);
     act(&core, thread, json!({ "kind": "open", "url": format!("{site}/live") })).await.unwrap();
-    let mut panel = Panel::open(&core, thread).await;
+    let mut panel = Panel::open(&core, thread, 640).await;
     let first = panel.page.clone();
     assert_eq!((first.title.as_str(), first.width, first.sizing), ("Live", 1280, browser::Sizing::Free));
 
@@ -120,7 +127,7 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
 
     // The agent keeps its hands off a page that a person uses.
     let refused = act(&core, thread, json!({ "kind": "press", "key": "a" })).await.unwrap_err();
-    assert!(refused.contains("The user is using browser tab"), "{refused}");
+    assert!(refused.contains("the user is using browser tab"), "{refused}");
 
     panel.input(json!({ "kind": "viewport", "width": 500, "height": 700, "fit": true })).await;
     panel.until(|page| page.width == 500).await;
@@ -129,6 +136,10 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
         serde_json::from_value(json!({ "threadId": thread, "maxWidth": 320, "after": after })).unwrap()
     };
     let browser::FrameAnswer::New(one) = core.call::<browser::Frame>(asked(None)).await else { panic!("a picture") };
+    // The interface waits and asks again when it reads this.
+    let early = core.client.call::<browser::Frame>(&asked(None)).await.unwrap_err();
+    assert!(early.message.contains("wait before requesting"), "{}", early.message);
+    sleep(Duration::from_millis(130)).await;
     let same = core.call::<browser::Frame>(asked(Some(&one.page.id))).await;
     assert!(matches!(same, browser::FrameAnswer::Same { id, .. } if id == one.page.id));
 
@@ -136,8 +147,41 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     panel.input(json!({ "kind": "navigate", "url": format!("{site}/second") })).await;
     panel.until(|page| page.title == "Second").await;
     let refused = panel.try_input(&old, json!({ "kind": "tap", "x": 0.1, "y": 0.1 })).await.unwrap_err();
-    assert!(refused.contains("page changed"), "{refused}");
+    assert!(refused.contains("before interacting"), "{refused}");
     act(&core, thread, json!({ "kind": "close", "manual": true })).await.unwrap();
     while Panel::next(&mut panel.socket).await.is_some() {}
+    core.stop().await;
+}
+
+/// What the head of a JPEG says of its width.
+fn width_of(jpeg: &[u8]) -> u16 {
+    let mut at = 2;
+    loop {
+        let marker = jpeg[at + 1];
+        if (0xc0..=0xc2).contains(&marker) {
+            return u16::from_be_bytes([jpeg[at + 7], jpeg[at + 8]]);
+        }
+        at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    }
+}
+
+#[tokio::test]
+async fn a_wide_page_is_drawn_smaller_while_it_scrolls() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/long", serve()) })).await.unwrap();
+    act(&core, thread, json!({ "kind": "resize", "width": 1920, "height": 1080 })).await.unwrap();
+    let mut panel = Panel::open(&core, thread, 1920).await;
+    while width_of(&panel.picture().await) != 1920 {}
+    loop {
+        panel.input(json!({ "kind": "scroll", "x": 0, "y": 40 })).await;
+        if width_of(&panel.picture().await) == 960 {
+            break;
+        }
+    }
+    // Its size is still that of the page, and once it rests it is sharp again.
+    assert_eq!(panel.page.width, 1920);
+    while width_of(&panel.picture().await) != 1920 {}
     core.stop().await;
 }

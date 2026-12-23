@@ -25,6 +25,13 @@ pub fn note(parcel: &Parcel, from: &str, to: &str, at: Time, brain: Contents) ->
     if !stayed.is_empty() {
         said.push(format!("Stayed on {from}: {}.", stayed.join("; ")));
     }
+    if left.triggers + left.mailboxes > 0 {
+        said.push(
+            "Your triggers and mailboxes were removed there: set up again here those you still need, a mailbox on \
+             the user's card."
+                .into(),
+        );
+    }
     if let Some(folder) = &left.work_folder {
         let (more, files) = (if folder.more { "more than " } else { "" }, counted(folder.files, "file"));
         let (path, size) = (&folder.path, size(folder.bytes));
@@ -65,7 +72,12 @@ fn stayed(left: &Left, machine: &str) -> Vec<String> {
     let some = |count: u64, what: &str, more: &str| (count > 0).then(|| format!("{}{more}", counted(count, what)));
     let desk = format!(" on your desk (watch again those you still need: `boite mochi watch {machine}/<thread-id>`)");
     let removed = " (removed there with their tokens: the owner creates new ones here)";
+    let connectors = " you were given or refused there (those set up here apply)";
     let all = [
+        some(left.triggers, "trigger", ""),
+        some(left.mailboxes, "mailbox", ""),
+        some(left.connectors, "connector", connectors),
+        some(left.decisions, "decision card", ""),
         some(left.remote.unwrap_or_default(), "remote access", removed),
         some(left.threads, "thread", &desk),
         some(left.grants, "account grant", ""),
@@ -76,7 +88,7 @@ fn stayed(left: &Left, machine: &str) -> Vec<String> {
 }
 
 fn counted(count: u64, what: &str) -> String {
-    let many = if what.ends_with('s') { "es" } else { "s" };
+    let many = if what.ends_with(['s', 'x']) { "es" } else { "s" };
     format!("{count} {what}{}", if count == 1 { "" } else { many })
 }
 

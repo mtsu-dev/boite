@@ -9,7 +9,7 @@ use crate::{
     ask::{Question, ask},
     attachments::for_agent,
     error::{Result, log, refuse},
-    messages,
+    import, messages,
     providers::{Provider, models},
     router::Ctx,
     settings::settings,
@@ -66,7 +66,13 @@ pub fn recover(app: &'static App) -> Result<()> {
     app.write(|tx| {
         let unnamed = "SELECT id FROM threads WHERE NOT archived AND data ->> '$.titleState.needsRefinement'";
         let unnamed = tx.all(unnamed, [], |row| row.get(0))?;
-        unnamed.into_iter().try_for_each(|thread| consider(tx, thread))
+        for thread in unnamed {
+            // There is nothing to read yet in one whose words are to come.
+            if !import::is_coming(tx, thread)? {
+                consider(tx, thread)?;
+            }
+        }
+        Ok(())
     })
 }
 
@@ -97,7 +103,7 @@ fn due(db: &Db, thread: ThreadId) -> Result<Option<Job>> {
 
 /// One at a time in a conversation, for as long as there is something to do.
 fn follow(app: &'static App, thread: ThreadId) {
-    if !app.naming.lock().insert(thread) {
+    if !app.naming.lock().insert((thread, false)) {
         return;
     }
     tokio::spawn(async move {
@@ -107,13 +113,13 @@ fn follow(app: &'static App, thread: ThreadId) {
                 let mut naming = app.naming.lock();
                 let job = app.read(|view| due(view, thread));
                 if !matches!(job, Ok(Some(_))) {
-                    naming.remove(&thread);
+                    naming.remove(&(thread, false));
                 }
                 job
             };
             let Ok(Some(job)) = job else { return };
             if let Err(error) = name(app, job).await {
-                app.naming.lock().remove(&thread);
+                app.naming.lock().remove(&(thread, false));
                 return log!("{thread}: could not be named: {error:?}");
             }
         }
@@ -136,15 +142,16 @@ pub async fn retitle(ctx: Ctx, ThreadParams { thread_id }: ThreadParams) -> Resu
             "SELECT seq, turn FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user' ORDER BY seq LIMIT 1";
         let first = view.all(first, [thread_id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, TurnId>(1)?)))?;
         let Some((seq, turn)) = first.into_iter().next() else {
-            refuse!("There is nothing to name this conversation after yet. Send a prompt first.");
+            refuse!({ "threadId": thread_id }, "this thread has no prompt to write a title from");
         };
         Ok((thread, turn, messages::said(view, seq)?.0))
     })?;
-    if !app.naming.lock().insert(thread_id) {
-        refuse!("A title is already being written for this conversation.");
+    // The automatic name may be on its way as well: the one that comes last finds the other and leaves it.
+    if !app.naming.lock().insert((thread_id, true)) {
+        refuse!({ "threadId": thread_id }, "a title is already being written for this thread");
     }
     let said = write_or(app, Job { thread: thread.clone(), first, initial: false }, from_prompt(&prompt)).await;
-    app.naming.lock().remove(&thread_id);
+    app.naming.lock().remove(&(thread_id, true));
     app.write(|tx| save(tx, &thread, said, false))
 }
 

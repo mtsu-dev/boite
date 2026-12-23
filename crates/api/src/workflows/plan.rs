@@ -67,9 +67,10 @@ pub struct Step {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub context: Option<Asked>,
-    /// The machine of the group that it runs on, if that is another one, and the project there.
+    /// The machine of the group that it runs on, if that is another one.
     #[serde(default, skip_serializing_if = "none")]
     pub machine: Option<String>,
+    /// The project it works in there, or where a mochi has it done when that is not in its own folder.
     #[serde(default, skip_serializing_if = "none")]
     pub project: Option<String>,
     /// What its agent is asked, with a hole for each `{{path}}`.

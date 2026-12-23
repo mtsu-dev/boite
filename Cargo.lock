@@ -618,12 +618,14 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "if-addrs",
  "if-watch",
  "image",
  "jiff",
  "parking_lot",
  "percent-encoding",
  "pulldown-cmark",
+ "regex",
  "ring",
  "rusqlite",
  "rustls-native-certs",
@@ -634,6 +636,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "unicode-normalization",
+ "url",
  "x25519-dalek",
  "yawc",
  "zeroize",
@@ -649,6 +652,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.4",
  "if-addrs",
+ "libc",
  "libloading",
  "rustix 1.1.6",
  "serde",
@@ -3363,6 +3367,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3682,6 +3698,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

@@ -4,6 +4,7 @@ use super::{
     plan::{Checked, NAME, wrong},
     values::{holes, is_name},
 };
+use crate::context;
 use api::{
     team::CONVERSATION,
     workflows::{Condition, Repeat, Shape, Step},
@@ -103,6 +104,9 @@ impl Reading<'_> {
         let Ok(context) = context else {
             wrong!("{at}.context: expected a preset name or {{ preset, keep, drop, tools, rules }}")
         };
+        if let Some(Err(error)) = context.clone().map(context::read) {
+            wrong!("{at}.{}", error.problem().message);
+        }
         let profile = profile.filter(|name| name != CONVERSATION || profiles.contains(name));
         let id = self.id.to_string();
         let step = Step {

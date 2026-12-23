@@ -2,18 +2,18 @@
 //! [table](super::operations).
 //!
 //! A question is signed by the machine that asks and sealed for the one it goes to, so neither the way nor the address
-//! has to be trusted. It is done once at most: whoever hears it twice, by two addresses or from somebody who listened,
+//! has to be trusted. Between two that are only [linked](links) it is signed. It is done once at most: whoever hears it twice, by two addresses or from somebody who listened,
 //! answers the first. One that is asked again because its answer got lost is another question, so each of them has to
 //! bear that.
 
 pub use super::operations::*;
 
-use super::{keep, roster, roster::Member, seal, visits};
+use super::{bridge, keep, links, roster, roster::Member, seal, visits};
 use crate::{
     App,
     error::{Error, Result, log},
-    policy,
-    server::{Body, reply, whole},
+    keys, policy,
+    server::{Body, whole},
     token, web,
 };
 use anyhow::{Context, anyhow};
@@ -28,10 +28,7 @@ use hyper::{
 };
 use seal::{Answer, Way};
 use serde::{Deserialize, Serialize};
-use serde_json::{
-    json,
-    value::{RawValue, to_raw_value},
-};
+use serde_json::value::{RawValue, to_raw_value};
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
@@ -39,8 +36,8 @@ pub const ROUTE: &str = "/agent-messages";
 /// The header that says who asks.
 pub const PEER: &str = "x-boite-peer";
 /// How much a question and an answer may weigh.
-const LARGEST: usize = 256 << 10;
-const LARGEST_ANSWER: usize = 4 << 20;
+pub const LARGEST: usize = 256 << 10;
+pub const LARGEST_ANSWER: usize = 4 << 20;
 /// How long an address has to answer, and how long before the next one is tried beside it.
 pub const LIMIT: Duration = Duration::from_secs(8);
 /// What a question comes to that another machine did not hear, for this one is out.
@@ -57,36 +54,113 @@ const LONGEST: u64 = 61_000;
 const GONE: &str = "this machine was removed from the group";
 
 #[derive(Serialize, Deserialize)]
-struct Asked {
+pub struct Asked {
     from: String,
     to: String,
-    at: Time,
-    nonce: String,
-    operation: String,
+    pub at: Time,
+    pub nonce: String,
+    pub operation: String,
     #[serde(default, skip_serializing_if = "api::none")]
     payload: Option<Box<RawValue>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Reply {
-    nonce: String,
+pub struct Reply {
+    pub nonce: String,
     #[serde(default, skip_serializing_if = "api::none")]
-    result: Option<Box<RawValue>>,
+    pub result: Option<Box<RawValue>>,
     #[serde(default, skip_serializing_if = "api::none")]
-    error: Option<String>,
+    pub error: Option<String>,
     /// Whoever asked is out of the group.
     #[serde(default, skip_serializing_if = "api::is_false")]
-    gone: bool,
+    pub gone: bool,
     /// The time there, for one whose clock is off.
     #[serde(default, skip_serializing_if = "api::none")]
-    now: Option<Time>,
+    pub now: Option<Time>,
     /// How long to wait before asking again, for one that asks too much.
     #[serde(default, skip_serializing_if = "api::none")]
-    retry_ms: Option<u64>,
+    pub retry_ms: Option<u64>,
 }
 
-/// Asks another machine of the group. A refusal is its last word. With [`Error::Unavailable`] it may answer later.
+impl Asked {
+    /// A question for the machine `to`, whose clock is `ahead` of this one.
+    pub fn new(app: &App, to: &str, ahead: i64, operation: &str, payload: Box<RawValue>) -> Self {
+        Self {
+            from: app.keys.id.clone(),
+            to: to.into(),
+            at: Time(Time::now().0 + ahead),
+            nonce: token::new(),
+            operation: operation.into(),
+            payload: Some(payload),
+        }
+    }
+
+    /// For the key of the machine it goes to. Gives what opens the answer too.
+    pub fn seal(&self, app: &App, theirs: &str) -> Result<(Vec<u8>, Answer)> {
+        let text = seal::sign(&app.keys, "", &serde_json::to_string(self)?);
+        seal::seal(&text, theirs, Way { from: self.from.clone(), to: self.to.clone() }, None)
+    }
+
+    /// What the machine `from` sealed for this one, and signed with the key `theirs`.
+    pub fn open(app: &App, from: &str, theirs: &str, body: &[u8]) -> Result<(Self, Answer)> {
+        let way = Way { from: from.into(), to: app.keys.id.clone() };
+        let (text, answer) = seal::open(body, &app.keys, way.clone(), None)?;
+        let asked: Self = serde_json::from_str(read(theirs, "", &text)?)?;
+        if asked.goes(&way.from, &way.to) {
+            Ok((asked, answer))
+        } else {
+            Err(anyhow!("it is for another machine").into())
+        }
+    }
+
+    /// What the machine `from` only signed, for all to read.
+    pub fn signed(app: &App, from: &str, theirs: &str, signature: &str, body: &[u8]) -> Result<Self> {
+        let text = std::str::from_utf8(body)?;
+        let asked: Self = serde_json::from_str(text)?;
+        let is_theirs = keys::vouched(theirs, text, signature) && asked.goes(from, &app.keys.id);
+        if is_theirs { Ok(asked) } else { Err(anyhow!("somebody else says it").into()) }
+    }
+
+    fn goes(&self, from: &str, to: &str) -> bool {
+        self.from == from && self.to == to && (1..=100).contains(&self.nonce.len())
+    }
+
+    pub fn body(&self) -> &str {
+        self.payload.as_deref().map_or("null", RawValue::get)
+    }
+
+    /// Whether the clock of whoever asks is with this one.
+    pub fn is_fresh(&self) -> bool {
+        Time::now().0.abs_diff(self.at.0) <= APART.as_millis() as u64
+    }
+
+    /// Whether nobody said this before.
+    pub fn is_first(&self, app: &App) -> bool {
+        app.door.lock().is_new(format!("asked {} {}", self.from, self.nonce), self.at + APART)
+    }
+}
+
+impl Reply {
+    /// The time here, for a question that is not [fresh](Asked::is_fresh).
+    pub fn clock() -> Self {
+        Self { error: Some(CLOCK.into()), now: Some(Time::now()), ..Self::default() }
+    }
+
+    /// What the machine with the key `theirs` answers to the question that this nonce names.
+    pub fn read(theirs: &str, text: &str, nonce: &str) -> anyhow::Result<Self> {
+        Self::of(read(theirs, "", text)?, nonce)
+    }
+
+    /// The same of a text whose signature was looked at.
+    pub fn of(text: &str, nonce: &str) -> anyhow::Result<Self> {
+        let reply: Self = serde_json::from_str(text)?;
+        anyhow::ensure!(reply.nonce == nonce, "it answers another question");
+        Ok(reply)
+    }
+}
+
+/// Asks another machine, of the group or [linked](links). A refusal is its last word. With [`Error::Unavailable`] it may answer later.
 pub async fn ask<O: Operation>(app: &'static App, member: &Member, body: &O::Body) -> Result<O::Answer> {
     ask_within::<O>(app, member, body, LIMIT).await
 }
@@ -98,12 +172,20 @@ pub async fn ask_within<O: Operation>(
     body: &O::Body,
     limit: Duration,
 ) -> Result<O::Answer> {
-    policy::check(Rule::NetworkGroups).map_err(|error| Error::Unavailable(error.problem().message))?;
+    if !member.is_linked() {
+        policy::check(Rule::NetworkGroups).map_err(|error| Error::Unavailable(error.problem().message))?;
+    }
     let (id, name) = (&member.card.core_id, &member.card.name);
     let away = |error| Error::Unavailable(format!("{name} does not answer: {error:#}"));
     let payload = to_raw_value(body)?;
     for _ in 0..2 {
-        let (status, reply) = put(app, member, O::NAME, payload.clone(), limit).await.map_err(away)?;
+        let payload = payload.clone();
+        let said = if member.is_linked() {
+            bridge::put(app, member, O::NAME, payload, limit).await
+        } else {
+            put(app, member, O::NAME, payload, limit).await
+        };
+        let (status, reply) = said.map_err(away)?;
         if status == StatusCode::TOO_MANY_REQUESTS && limit > LIMIT {
             // Nothing was done, and what takes long can wait for the next minute.
             sleep(Duration::from_millis(reply.retry_ms.unwrap_or(LONGEST)).min(Duration::from_millis(LONGEST))).await;
@@ -113,7 +195,7 @@ pub async fn ask_within<O: Operation>(
             app.group.peers.lock().entry(id.clone()).or_default().ahead = now.0 - Time::now().0;
             continue;
         }
-        if reply.gone {
+        if reply.gone && !member.is_linked() {
             return Err(gone(app, member)?);
         }
         visits::heard(app, id)?;
@@ -138,7 +220,8 @@ fn gone(app: &'static App, by: &Member) -> Result<Error> {
     Ok(Error::Refused(OUT.into()))
 }
 
-/// One question to every address of a machine, and the first answer that is its own.
+/// One question to every address of a machine, and the first answer that is its own. An app of the owner that
+/// [carries](bridge) for it is asked last.
 async fn put(
     app: &'static App,
     member: &Member,
@@ -151,17 +234,8 @@ async fn put(
         let peers = app.group.peers.lock();
         peers.get(to).map_or((None, 0), |peer| (peer.address.clone(), peer.ahead))
     };
-    let asked = Asked {
-        from: own.clone(),
-        to: to.clone(),
-        at: Time(Time::now().0 + ahead),
-        nonce: token::new(),
-        operation: operation.into(),
-        payload: Some(payload),
-    };
-    let text = seal::sign(&app.keys, "", &serde_json::to_string(&asked)?);
-    let way = Way { from: own.clone(), to: to.clone() };
-    let sealed = seal::seal(&text, &member.card.sealed, way, None).map_err(Error::into_anyhow)?;
+    let asked = Asked::new(app, to, ahead, operation, payload.clone());
+    let sealed = asked.seal(app, &member.card.sealed).map_err(Error::into_anyhow)?;
     let ((body, answer), nonce) = (&sealed, &asked.nonce);
     let known = app.read(|view| roster(view)).map_err(Error::into_anyhow)?;
     let mut addresses = known.map_or_else(Vec::new, |roster| roster.addresses(to));
@@ -169,12 +243,18 @@ async fn put(
     let tries = addresses.iter().map(|address| async move {
         let request = Request::post(format!("{address}{ROUTE}")).header(PEER, own).body(body.clone())?;
         let (status, text) = send(request, answer, limit).await?;
-        let reply: Reply = serde_json::from_str(read(&member.card.public_key, "", &text)?)?;
-        anyhow::ensure!(reply.nonce == *nonce, "it answers another question");
-        Ok((address, status, reply))
+        let reply = Reply::read(&member.card.public_key, &text, nonce)?;
+        anyhow::Ok((address, status, reply))
     });
-    let first = first(tries.collect(), LATER).await.context("it has no address")?;
-    let (address, status, reply) = first?;
+    let first = first(tries.collect(), LATER).await.context("it has no address").flatten();
+    let (address, status, reply) = match first {
+        Ok(first) => first,
+        Err(error) if app.group.carriers.reach(to) => {
+            let carried = bridge::carry(app, member, operation, payload, limit).await;
+            return carried.map_err(|carried| anyhow!("{error:#}; through the owner app: {carried:#}"));
+        }
+        Err(error) => return Err(error),
+    };
     app.group.peers.lock().entry(to.clone()).or_default().address = Some(address.clone());
     Ok((status, reply))
 }
@@ -216,83 +296,144 @@ pub async fn first<T, E>(tries: Vec<impl Future<Output = Result<T, E>>>, later: 
     }
 }
 
+/// An answer as it goes back.
+pub struct Said {
+    pub status: StatusCode,
+    pub body: Vec<u8>,
+    pub signature: String,
+}
+
+impl Said {
+    /// To whoever proved nothing.
+    fn refused(why: &str) -> Self {
+        Self { status: StatusCode::FORBIDDEN, body: why.into(), signature: String::new() }
+    }
+
+    pub fn reply(self) -> Response<Body> {
+        let kind = if self.signature.is_empty() { "text/plain; charset=utf-8" } else { "application/json" };
+        let response = Response::builder()
+            .status(self.status)
+            .header(CONTENT_TYPE, kind)
+            .header(CACHE_CONTROL, "no-store")
+            .header(seal::SIGNATURE, self.signature);
+        response.body(whole(self.body)).expect("the headers are texts")
+    }
+}
+
 /// A question of a machine that proved who it is.
 pub struct Heard {
     from: Member,
     asked: Asked,
-    answer: Answer,
+    /// What seals the answer, for one that asked sealed.
+    answer: Option<Answer>,
 }
 
 /// Reads a question. Whoever sent it is told nothing more than that until they proved who they are.
 pub async fn hear(app: &'static App, request: Request<Incoming>) -> Result<Heard, Response<Body>> {
-    let refused = |why| reply(StatusCode::FORBIDDEN, &json!({ "error": why }));
+    let refused = |why| Said::refused(why).reply();
     let (head, body) = request.into_parts();
-    let from = named(&head.headers, PEER);
-    let known = app.read(|view| Ok(roster(view)?.and_then(|roster| roster.cores.get(from).cloned())));
-    let Some(from) = known.ok().flatten().filter(|_| is_sealed(&head.headers)) else {
+    let (from, signature) = (named(&head.headers, PEER), named(&head.headers, seal::SIGNATURE));
+    // It is no page.
+    if head.headers.contains_key(ORIGIN) || known(app, from, signature == seal::SEALED).is_none() {
         return Err(refused("unknown peer"));
-    };
-    let Some(body) = whole_body(body, LARGEST).await else { return Err(refused("invalid signed message")) };
-    let way = Way { from: from.card.core_id.clone(), to: app.keys.id.clone() };
-    let opened = seal::open(&body, &app.keys, way.clone(), None).and_then(|(text, answer)| {
-        let asked: Asked = serde_json::from_str(read(&from.card.public_key, "", &text)?)?;
-        let is_ours = asked.from == way.from && asked.to == way.to && asked.nonce.len() <= 100;
-        if is_ours { Ok((asked, answer)) } else { Err(anyhow!("it is for another machine").into()) }
-    });
-    let Ok((asked, answer)) = opened else { return Err(refused("invalid signed message")) };
-    let heard = Heard { from, asked, answer };
-    let now = Time::now();
-    if now.0.abs_diff(heard.asked.at.0) > APART.as_millis() as u64 {
-        let reply = Reply { error: Some(CLOCK.into()), now: Some(now), ..Reply::default() };
-        return Err(heard.sealed(app, StatusCode::CONFLICT, reply));
     }
-    let said = format!("asked {} {}", heard.from.card.core_id, heard.asked.nonce);
-    if !app.door.lock().is_new(said, heard.asked.at + APART) {
-        return Err(refused("invalid signed message"));
+    let Some(body) = whole_body(body, LARGEST).await else { return Err(refused("invalid signed message")) };
+    listen(app, from, signature, &body).map_err(Said::reply)
+}
+
+/// Whoever speaks for a machine, as what it may be heard: as one of the group, even if it was sent away, or as one that
+/// is [linked](links).
+fn known(app: &'static App, id: &str, is_sealed: bool) -> Option<Member> {
+    let known = app.read(|view| {
+        let member = roster(view)?.and_then(|roster| roster.cores.get(id).cloned());
+        let link = links::find(view, id)?.map(Member::linked);
+        Ok(match (member, link) {
+            (Some(member), Some(link)) => Some(if is_sealed && !member.removed { member } else { link }),
+            (member, link) => member.or(link),
+        })
+    });
+    known.ok().flatten().filter(|known| known.is_linked() || !policy::forbids(Rule::NetworkGroups))
+}
+
+/// The same of what somebody else [brought](super::bridge).
+pub fn listen(app: &'static App, from: &str, signature: &str, body: &[u8]) -> Result<Heard, Said> {
+    let is_sealed = signature == seal::SEALED;
+    let Some(from) = known(app, from, is_sealed) else { return Err(Said::refused("unknown peer")) };
+    let (id, key) = (&from.card.core_id, &from.card.public_key);
+    let opened = if is_sealed {
+        Asked::open(app, id, key, body).map(|(asked, answer)| (asked, Some(answer)))
+    } else {
+        Asked::signed(app, id, key, signature, body).map(|asked| (asked, None))
+    };
+    let Ok((asked, answer)) = opened else { return Err(Said::refused("invalid signed message")) };
+    let heard = Heard { from, asked, answer };
+    let refuse =
+        |status, error: &str| Err(heard.say(app, status, Reply { error: Some(error.into()), ..Reply::default() }));
+    if !heard.asked.is_fresh() {
+        return Err(heard.say(app, StatusCode::CONFLICT, Reply::clock()));
+    }
+    if !heard.asked.is_first(app) {
+        return Err(Said::refused("invalid signed message"));
     }
     let wait = app.group.peers.lock().entry(heard.from.card.core_id.clone()).or_default().asked.spend(MOST);
     if let Some(wait) = wait {
         visits::heard(app, &heard.from.card.core_id).unwrap_or_else(|error| log!("group: {error:?}"));
         let retry_ms = Some(wait.as_millis() as u64);
         let reply = Reply { error: Some(TOO_MUCH.into()), retry_ms, ..Reply::default() };
-        return Err(heard.sealed(app, StatusCode::TOO_MANY_REQUESTS, reply));
+        return Err(heard.say(app, StatusCode::TOO_MANY_REQUESTS, reply));
     }
     if heard.from.removed {
         let reply = Reply { error: Some(GONE.into()), gone: true, ..Reply::default() };
-        return Err(heard.sealed(app, StatusCode::GONE, reply));
+        return Err(heard.say(app, StatusCode::GONE, reply));
+    }
+    if !is_sealed && !heard.from.is_linked() {
+        return refuse(StatusCode::BAD_REQUEST, "machines of a group exchange sealed requests only");
     }
     Ok(heard)
 }
 
 impl Heard {
-    pub async fn answer(self, app: &'static App) -> Response<Body> {
-        let body = self.asked.payload.as_deref().map_or("null", RawValue::get);
-        let done = match visits::heard(app, &self.from.card.core_id) {
-            Ok(()) => run(app, self.from.clone(), &self.asked.operation, body).await,
+    pub async fn answer(self, app: &'static App) -> Said {
+        let operation = &self.asked.operation;
+        let allowed = if self.from.is_linked() { links::check_operation(operation) } else { Ok(()) };
+        let done = match allowed.and_then(|()| visits::heard(app, &self.from.card.core_id)) {
+            Ok(()) => run(app, self.from.clone(), operation, self.asked.body()).await,
             Err(error) => Err(error),
         };
         let (status, error) = match done {
-            Ok(result) => return self.sealed(app, StatusCode::OK, Reply { result: Some(result), ..Reply::default() }),
+            Ok(result) => return self.say(app, StatusCode::OK, Reply { result: Some(result), ..Reply::default() }),
             Err(Error::Internal(error)) => {
-                log!("group: {} of {}: {error:?}", self.asked.operation, self.from.card.name);
+                log!("group: {operation} of {}: {error:?}", self.from.card.name);
                 (StatusCode::INTERNAL_SERVER_ERROR, "Machine could not process the request".into())
             }
             Err(error @ Error::Unavailable(_)) => (StatusCode::SERVICE_UNAVAILABLE, error.problem().message),
             Err(error) => (StatusCode::BAD_REQUEST, error.problem().message),
         };
-        self.sealed(app, status, Reply { error: Some(error), ..Reply::default() })
+        self.say(app, status, Reply { error: Some(error), ..Reply::default() })
     }
 
-    fn sealed(&self, app: &App, status: StatusCode, reply: Reply) -> Response<Body> {
+    fn say(&self, app: &App, status: StatusCode, reply: Reply) -> Said {
         let reply = Reply { nonce: self.asked.nonce.clone(), ..reply };
-        sealed(app, status, "", &reply, &self.answer)
+        if let Some(answer) = &self.answer {
+            return Said { status, body: closed(app, "", &reply, answer), signature: seal::SEALED.into() };
+        }
+        let body = serde_json::to_string(&reply).expect("an answer serialises");
+        Said { status, signature: app.keys.sign(&body), body: body.into() }
     }
 }
 
 /// Something only the machine that asked can read.
-pub fn sealed(app: &App, status: StatusCode, kind: &str, reply: &impl Serialize, answer: &Answer) -> Response<Body> {
+pub fn closed(app: &App, kind: &str, reply: &impl Serialize, answer: &Answer) -> Vec<u8> {
     let body = serde_json::to_string(reply).expect("an answer serialises");
-    let body = answer.seal(&seal::sign(&app.keys, kind, &body)).expect("a text of any length can be sealed");
+    answer.seal(&seal::sign(&app.keys, kind, &body)).expect("a text of any length can be sealed")
+}
+
+pub fn sealed(app: &App, status: StatusCode, kind: &str, reply: &impl Serialize, answer: &Answer) -> Response<Body> {
+    answered(status, closed(app, kind, reply, answer))
+}
+
+/// The answer that carries what was [closed].
+pub fn answered(status: StatusCode, body: Vec<u8>) -> Response<Body> {
     let response = Response::builder()
         .status(status)
         .header(CONTENT_TYPE, "application/json")

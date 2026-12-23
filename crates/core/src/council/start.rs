@@ -160,6 +160,7 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
         effort: parent.effort.clone(),
         permission_mode: PermissionMode::Plan,
         incognito_parent: parent.is_private(),
+        parent_is_bot: parent.agent_session_id.is_some(),
         ..threads::blank(now, &account, parent.cwd.clone())
     };
     threads::open_new(tx, &salon)?;

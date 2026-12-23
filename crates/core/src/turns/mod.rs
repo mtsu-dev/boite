@@ -3,11 +3,16 @@
 //! A turn is queued, then [begins](begin) when its conversation is free, then [ends](ends::end). What an agent has to be
 //! told waits in the journal ([`tell`]) until the [`session`] of its conversation hands it over.
 
+mod after;
+mod ahead;
 mod alone;
 mod begin;
+mod clock;
 mod compact;
 mod ends;
+mod left;
 mod limited;
+mod live;
 mod now;
 mod pause;
 mod requests;
@@ -18,24 +23,36 @@ mod session;
 mod stop;
 mod switched;
 
+pub use after::{not_woken, was_accident};
+use after::{review_loss, work_lost};
+pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
+pub use clock::{rest, stand};
 pub use compact::due as compact_if_full;
+pub use ends::Again;
+pub use left::{can_come_back, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
+pub use live::chosen;
 pub use now::{
-    active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
+    active, has_running, is_free, is_quiet, last, last_begun, last_work, programs, running, schedule, shown_last,
+    working,
 };
 pub use pause::{Update, paused, unpause};
-pub use requests::{REPEATED, forget_requests, made, remember, request_in};
-pub use restart::{abandon, recover};
-pub use resume::{due, forget_session, lose_session, take_up};
+pub use requests::{
+    REPEATED, content, forget_requests, made, made_saying, remember, remember_in, remember_saying, request_in, reused,
+};
+pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
+pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
-pub use session::{Sessions, cut, review};
-pub use stop::{make_way, stop, stop_all, stop_one};
+pub use session::{Sessions, cut, lost, review};
+pub use stop::{drop_queued, make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
+    accounts,
     attachments::{for_agent, settle},
-    error::{Result, refuse},
+    contacts,
+    error::{Error, Result, refuse},
     goals, messages, moves, origin,
     providers::models,
     router::Routes,
@@ -44,7 +61,7 @@ use crate::{
     store::{Row, Tx},
     talk,
     threads::{self, UNTITLED},
-    titles,
+    titles, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -59,6 +76,7 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
+use serde_json::json;
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -76,13 +94,41 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start);
+    let ready = |app, asked: &mut StartParams| {
+        worktrees::present(app, asked.thread_id)?;
+        settle(app, &mut asked.attachments, &asked.attachment_ids)
+    };
+    routes.write_after::<Start>(ready, start_now);
     routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
     routes.write::<Resume>(resume::resume);
     routes.write::<CancelRetry>(resume::cancel);
+}
+
+/// The turn a client asks for now. One that runs already is that client's to wait for, or to add to.
+fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
+    let thread_id = asked.thread_id;
+    if let Some(request) = &asked.client_request_id {
+        requests::check_request(request)?;
+        let said = content(&asked.prompt, &asked.attachments);
+        if let Some(turn) = made_saying(tx, Some(&request_in(thread_id, request)), &said)? {
+            return tx.get(turn);
+        }
+    }
+    if tx.app.ending.borrow().is_some() {
+        refuse!("the core is stopping; reconnect before sending another prompt");
+    }
+    let thread = tx.get::<Thread>(thread_id)?;
+    check(tx, &thread, asked.expected_selection_version)?;
+    if !is_free(tx, thread_id)? {
+        let row = threads::row(tx, &thread)?;
+        let data = json!({ "threadId": thread_id, "reason": "turn-in-flight", "thread": row });
+        return Err(Error::Because("this thread already has an in-flight turn".into(), data));
+    }
+    accounts::check_login(tx, thread.account_id)?;
+    start(tx, asked)
 }
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
@@ -114,7 +160,8 @@ fn say_as(
     from: Option<SentFrom>,
 ) -> Result<Turn> {
     let request = asked.client_request_id.map(|request| request_in(asked.thread_id, &request));
-    if let Some(turn) = made(tx, request.as_deref())? {
+    let said = content(&asked.prompt, &asked.attachments);
+    if let Some(turn) = made_saying(tx, request.as_deref(), &said)? {
         return tx.get(turn);
     }
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
@@ -129,11 +176,11 @@ fn say_as(
     goals::prompted(tx, thread.id, &asked.prompt)?;
     pastes::send(tx, &thread, turn.id, typed)?;
     let mut parts = messages::sent(asked.prompt, asked.attachments);
-    origin::sign(&mut parts, from);
+    origin::sign(tx, &mut parts, from);
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
-    remember(tx, request.as_deref(), turn.id)?;
+    remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
     pump(tx, thread.id)?;
     tx.get(turn.id)
 }
@@ -162,7 +209,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     // One that left is archived too, and nobody writes in it here if it is brought back.
     moves::refuse_locked(thread)?;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to write in it.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
@@ -170,6 +217,8 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
+    threads::refuse_accountless(db, thread)?;
+    contacts::refuse_turn(db, thread)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 
@@ -196,6 +245,7 @@ fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
         checkpoint: None,
         quiet: None,
         switched: None,
+        waited: None,
         queue_hold: None,
         execution: Execution { operation, ..execution(thread) },
     }
@@ -216,6 +266,8 @@ pub fn execution(thread: &Thread) -> Execution {
         effective_model: None,
         operation: None,
         automatic: None,
+        opens_request: None,
+        started_on: None,
     }
 }
 
@@ -255,17 +307,24 @@ pub fn add_past(tx: &mut Tx, thread: &Thread, id: TurnId, began: Time, ended: Ti
 }
 
 fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
+    requests::check_request(&asked.client_request_id)?;
     let request = request_in(asked.thread_id, &asked.client_request_id);
-    if made::<TurnId>(tx, Some(&request))?.is_some() {
+    let said = format!("steer {}", content(&asked.prompt, &asked.attachments));
+    if made_saying::<TurnId>(tx, Some(&request), &said)?.is_some() {
         return Ok(Steered { accepted: true });
     }
+    let thread = tx.get::<Thread>(asked.thread_id)?;
+    check(tx, &thread, asked.expected_selection_version)?;
     let turn = tx.get::<Turn>(asked.turn_id)?;
-    if turn.status != TurnStatus::Running {
+    // What a person chose since is for the next one, and so is what they say.
+    let is_for_it = turn.execution.selection_version == thread.selection_version;
+    if turn.status != TurnStatus::Running || !is_for_it {
         return Ok(Steered { accepted: false });
     }
+    moves::said(tx, &thread)?;
     let from = origin::here(tx);
     say_in(tx, &turn, asked.prompt, asked.attachments, from)?;
-    remember(tx, Some(&request), turn.id)?;
+    remember_saying(tx, Some(&request), turn.id, Some(&said))?;
     Ok(Steered { accepted: true })
 }
 
@@ -282,7 +341,7 @@ pub fn say_in(
     pastes::send(tx, &thread, turn.id, &prompt)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
-    origin::sign(&mut parts, from);
+    origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
     add(tx, turn.thread_id, message)
 }

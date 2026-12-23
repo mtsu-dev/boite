@@ -34,7 +34,7 @@ async fn an_agent_adds_a_project_and_groups_it() {
     let project = core.hear::<Added>(|added| added.0.name == "Library").await.0;
     core.finished(turn.id).await;
     let said = core.last_words(thread.id).await;
-    let path = fs::canonicalize(folder.path().join("project/lib")).unwrap();
+    let path = host::real(folder.path().join("project/lib")).unwrap();
     for expected in [
         &format!("project: {}\nname: Library\npath: {}\ngit: no\nAdded. ", project.id, path.display()),
         " \"My games\": \"Library\"\n",
@@ -83,6 +83,7 @@ async fn an_agent_adds_no_project_that_its_user_does_not_let_it() {
         (json!({ "mode": "brief", "resources": "", "remote": false, "paused": false }), "only reach its own project"),
     ] {
         core.ask::<talk::Configure>(json!({ "threadId": thread.id, "config": config })).await;
+        core.rests(thread.id).await;
         core.turn(thread.id, &format!("{add}\n/run boite projects add .")).await;
         let said = core.last_words(thread.id).await;
         assert!(said.contains(why), "{why}: {said}");

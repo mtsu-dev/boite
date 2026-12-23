@@ -21,7 +21,7 @@ const PASSES: Duration = Duration::from_millis(10);
 const PASSES_WITHIN: Duration = Duration::from_secs(5);
 
 pub struct Wire {
-    orders: UnboundedSender<Vec<u8>>,
+    orders: UnboundedSender<String>,
     state: Mutex<State>,
 }
 
@@ -30,10 +30,11 @@ struct State {
     asked: u64,
     waiting: HashMap<u64, oneshot::Sender<Result<Box<RawValue>>>>,
     /// Who hears the events of each session. That of the browser itself has no name.
-    sessions: HashMap<String, UnboundedSender<Event>>,
+    sessions: HashMap<String, Vec<UnboundedSender<Event>>>,
     closed: bool,
 }
 
+#[derive(Clone)]
 pub struct Event {
     pub name: String,
     params: Box<RawValue>,
@@ -65,16 +66,21 @@ struct Fault {
 }
 
 impl Wire {
-    /// Speaks to a browser until its pipe closes, which also closes the channel of every session.
-    pub fn new(
+    /// Gives its orders to `orders`. Whoever carries them says what is [heard](Self::hear) in return.
+    pub fn new(orders: UnboundedSender<String>) -> Arc<Self> {
+        Arc::new(Self { orders, state: Mutex::default() })
+    }
+
+    /// Speaks to a browser until its pipe closes.
+    pub fn piped(
         mut to: impl AsyncWrite + Send + Unpin + 'static,
         from: impl AsyncRead + Send + Unpin + 'static,
     ) -> Arc<Self> {
-        let (orders, mut ordered) = unbounded_channel::<Vec<u8>>();
-        let wire = Arc::new(Self { orders, state: Mutex::default() });
+        let (orders, mut ordered) = unbounded_channel::<String>();
+        let wire = Self::new(orders);
         tokio::spawn(async move {
             while let Some(order) = ordered.recv().await {
-                if to.write_all(&order).await.is_err() {
+                if to.write_all(&(order + "\0").into_bytes()).await.is_err() {
                     break;
                 }
             }
@@ -87,15 +93,20 @@ impl Wire {
                 heard.hear(&said);
                 said.clear();
             }
-            let mut state = heard.state.lock();
-            state.closed = true;
-            state.waiting.clear();
-            state.sessions.clear();
+            heard.close();
         });
         wire
     }
 
-    fn hear(&self, said: &[u8]) {
+    /// Nothing is heard any more: whoever waits for an answer learns so, and so does whoever follows a session.
+    pub fn close(&self) {
+        let mut state = self.state.lock();
+        state.closed = true;
+        state.waiting.clear();
+        state.sessions.clear();
+    }
+
+    pub fn hear(&self, said: &[u8]) {
         let Ok(said) = serde_json::from_slice::<Said>(said) else { return };
         let mut state = self.state.lock();
         if let Some(id) = said.id {
@@ -105,9 +116,12 @@ impl Wire {
             };
             state.waiting.remove(&id).map(|waiting| waiting.send(answer));
         } else if let (Some(name), Some(params)) = (said.method, said.params)
-            && let Some(session) = state.sessions.get(said.session_id.unwrap_or_default())
+            && let Some((first, others)) =
+                state.sessions.get(said.session_id.unwrap_or_default()).and_then(|heard| heard.split_first())
         {
-            let _ = session.send(Event { name: name.into(), params: params.to_owned() });
+            let event = Event { name: name.into(), params: params.to_owned() };
+            others.iter().for_each(|other| drop(other.send(event.clone())));
+            let _ = first.send(event);
             // Whoever listens to a session learns so that it is over.
             if name == "Target.detachedFromTarget" {
                 #[derive(Deserialize)]
@@ -122,12 +136,14 @@ impl Wire {
         }
     }
 
-    /// One of its sessions, and what happens there from now on.
+    /// One of its sessions, and what happens there from now on, for each who asks.
     pub fn session(self: &Arc<Self>, id: &str) -> (Session, UnboundedReceiver<Event>) {
         let (events, heard) = unbounded_channel();
         let mut state = self.state.lock();
         if !state.closed {
-            state.sessions.insert(id.into(), events);
+            let hearers = state.sessions.entry(id.into()).or_default();
+            hearers.retain(|hearer| !hearer.is_closed());
+            hearers.push(events);
         }
         (Session { wire: self.clone(), id: id.into() }, heard)
     }
@@ -183,7 +199,7 @@ impl Session {
             let id = state.asked;
             state.waiting.insert(id, answer);
             // Under the lock, so that orders leave in the order of their numbers.
-            let _ = self.wire.orders.send((order.to_string() + "\0").into_bytes());
+            let _ = self.wire.orders.send(order.to_string());
         }
         answered
     }
@@ -195,6 +211,16 @@ impl Session {
 
     pub fn is(&self, other: &Self) -> bool {
         self.id == other.id
+    }
+
+    /// What the browser said, for one whose orders somebody else carries.
+    pub fn hear(&self, said: &str) {
+        self.wire.hear(said.as_bytes());
+    }
+
+    /// The browser is gone, with every session of it.
+    pub fn close(&self) {
+        self.wire.close();
     }
 
     /// Nothing is heard of it any more.

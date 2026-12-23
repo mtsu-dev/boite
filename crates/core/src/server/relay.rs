@@ -110,7 +110,7 @@ async fn file(way: &Way, request: &Request<Incoming>) -> anyhow::Result<Response
         if let Some(range) = request.headers().get(RANGE) {
             asked = asked.header(RANGE, range);
         }
-        timeout(LIMIT, web::dial(asked.body(vec![])?)).await?
+        timeout(LIMIT, web::dial(asked.body(vec![])?, None)).await?
     });
     let (mut head, body) = answer.await?.into_parts();
     let given = std::mem::take(&mut head.headers);

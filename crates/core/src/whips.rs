@@ -10,7 +10,7 @@ use crate::{
     usage::span,
 };
 use api::{
-    ThreadId, Time,
+    Method, ProjectId, ThreadId, Time,
     threads::Thread,
     whips::{OfModel, OfThread, Record, RecordParams, Recorded, Stats, StatsParams, Tally},
 };
@@ -22,6 +22,17 @@ const RANKED: usize = 10;
 pub fn routes(routes: &mut Routes) {
     routes.write::<Record>(record);
     routes.read::<Stats>(stats);
+}
+
+/// When, and on what: the conversation, its name, its project, its provider and its model.
+pub type Crack = (Time, Option<ThreadId>, Option<String>, Option<ProjectId>, Option<String>, Option<String>);
+
+/// Takes over the tally of the core before this one.
+pub fn take_over(tx: &mut Tx, cracks: &[Crack]) -> Result<()> {
+    let sql = "INSERT INTO whips (at, thread, title, project, provider, model) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+    cracks.iter().try_for_each(|(at, thread, title, project, provider, model)| {
+        tx.execute(sql, (at, thread, title, project, provider, model)).map(drop)
+    })
 }
 
 fn record(tx: &mut Tx, RecordParams { thread_id }: RecordParams) -> Result<Recorded> {
@@ -41,7 +52,7 @@ fn record(tx: &mut Tx, RecordParams { thread_id }: RecordParams) -> Result<Recor
 }
 
 fn stats(view: &View, StatsParams { edges }: StatsParams) -> Result<Tally> {
-    let (from, until) = span(&edges)?;
+    let (from, until) = span(&edges).map_err(|error| error.of_call(Stats::NAME))?;
     let mut buckets = vec![0; edges.len() - 1];
     let mut threads = HashMap::<ThreadId, OfThread>::new();
     let mut models = HashMap::<(String, Option<String>), u64>::new();

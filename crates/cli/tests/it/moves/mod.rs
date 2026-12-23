@@ -4,30 +4,29 @@
 mod projects;
 
 use crate::{
-    core::{Core, Folder, git, repository, soon},
+    core::{Core, Folder, git, repository, script, sh, soon},
     group::{AsItIs, join},
 };
 use api::{
-    ThreadId, composer, moves, settings,
+    ThreadId, composer, moves, questions, settings,
     threads::{self, Thread},
     turns,
 };
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
 /// A git that waits before one command for as long as the test wants, so that a core can end there.
-const GIT: &str = r#"#!/bin/sh
+const GIT: &str = r#"
 hold="$(dirname "$0")/hold"
 if [ -e "$hold" ] && [ ! -e "$hold.reached" ] && printf '%s' "$*" | grep -q -e "$(cat "$hold")"; then
   : > "$hold.reached"
   while [ -e "$hold" ]; do sleep 0.02; done
   [ ! -e "$hold.gone" ] || exit 1
 fi
-exec /usr/bin/git "$@"
+exec "$REAL_GIT" "$@"
 "#;
 
 /// A machine with a clone of the same project.
@@ -41,9 +40,8 @@ pub struct Machine {
 impl Machine {
     pub async fn start(is_shipped: bool) -> Option<Self> {
         let folder = Folder::new();
-        let git = folder.path().join("bin/git");
-        fs::write(&git, GIT).unwrap();
-        fs::set_permissions(git, fs::Permissions::from_mode(0o755)).unwrap();
+        let real = host::locate("git").unwrap();
+        script(&folder.path().join("bin/git"), &GIT.replace("$REAL_GIT", &sh(&real)));
         let core = Self::run(&folder, is_shipped).await?;
         core.ask::<settings::Set>(json!({ "groupThreads": true })).await;
         Some(Self { folder, core, is_shipped, id: String::new() })
@@ -54,7 +52,7 @@ impl Machine {
     }
 
     fn project(&self) -> PathBuf {
-        self.folder.path().canonicalize().unwrap().join("project")
+        host::real(self.folder.path()).unwrap().join("project")
     }
 
     fn hold(&self) -> PathBuf {
@@ -299,7 +297,8 @@ async fn a_core_ends_beside_one_that_did_not_change_yet() {
 async fn a_conversation_leaves_once_its_turn_is_over() {
     let (mut near, far, thread) = pair(false, false).await.unwrap();
     let status = |row: &Value| row["machineMove"]["status"].clone();
-    let slow = near.core.prompt(thread.id, "/ask Which color?").await.id;
+    let slow = near.core.prompt(thread.id, "/ask Which color?").await;
+    near.core.hear::<questions::Asked>(|_| true).await;
     leave(&near, &far, thread.id).await;
     assert_eq!(status(&near.row(thread.id).await), "waiting");
     near.core.ask::<moves::Cancel>(json!({ "threadId": thread.id })).await;
@@ -313,12 +312,11 @@ async fn a_conversation_leaves_once_its_turn_is_over() {
     let nothing = json!({ "section": "inputs", "id": thread.id, "value": null, "expectedRevision": 1 });
     near.core.ask::<composer::Put>(nothing).await;
     leave(&near, &far, thread.id).await;
-    let next = near.core.prompt(thread.id, "And the door?").await.id;
+    near.core.steer(&slow, "And the door?").await;
     assert_eq!(status(&near.row(thread.id).await), Value::Null);
 
     leave(&near, &far, thread.id).await;
-    near.core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": next })).await;
-    near.core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": slow })).await;
+    near.core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": slow.id })).await;
     let moved = near.settled(thread.id).await;
     assert_eq!(moved["status"], "moved", "{moved}");
     // It can be put away like any other.

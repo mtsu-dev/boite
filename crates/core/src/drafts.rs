@@ -133,7 +133,8 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
 /// Refuses what could not be kept, or not be sent later.
 fn check(tx: &Tx, key: &Key, value: &Value) -> Result<()> {
     if key.section == Section::Inputs {
-        let there = "SELECT 1 FROM threads WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE id = ?1";
+        let there = "SELECT 1 FROM threads WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE id = ?1
+                     UNION ALL SELECT 1 FROM shelved WHERE id = ?1";
         if tx.one::<i64>(there, [&key.id])?.is_none() {
             let why = json!({ "field": "composer.id", "reason": "thread-deleted", "threadId": key.id });
             return Err(Error::Gone("This conversation was deleted.".into(), why));
@@ -173,10 +174,10 @@ pub fn files(value: &mut Value) -> impl Iterator<Item = &mut Vec<Named>> {
     std::iter::once(&mut value.input.attachments).chain(queued)
 }
 
-/// Takes over a record of the core before this one. What it would send by itself waits for a person.
-pub fn take_over(tx: &mut Tx, mut record: Record) -> Result<()> {
+/// Takes over a record of the core before this one. Unless it `goes_on`, what it would send by itself waits for a person.
+pub fn take_over(tx: &mut Tx, mut record: Record, goes_on: bool) -> Result<()> {
     if let Some(Value { input, .. }) = &mut record.value {
-        input.paused |= !input.queued.is_empty();
+        input.paused |= !goes_on && !input.queued.is_empty();
     }
     write(tx, &record)
 }

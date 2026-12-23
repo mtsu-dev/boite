@@ -53,7 +53,7 @@ pub fn started_by(db: &Db, thread: ThreadId) -> Result<Option<Address>> {
     let started = Option::<Started>::of(db, thread)?;
     Ok(started.map(|Started { by, machine, .. }| Address {
         core_id: machine.unwrap_or_else(|| HERE.into()),
-        thread_id: by.thread_id,
+        thread_id: by.thread_id.into(),
     }))
 }
 
@@ -106,9 +106,10 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
         permission_mode: Some(from.permission_mode),
         incognito: false,
         context: asked.context,
+        client_request_id: None,
         subscribe: false,
     };
-    let made = threads::create(ctx, new, |tx, id| {
+    let made = threads::create(ctx, new, Some(&from), |tx, id| {
         // The same request may have come twice at once, and the source may have changed meanwhile.
         if turns::made::<ThreadId>(tx, Some(&key))?.is_some() {
             refuse!("agent.spawn: this request is already being served");
@@ -247,7 +248,7 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
     Ok(Spawned {
         thread: threads::one(view, id)?,
         turn_id,
-        address: Address { core_id: HERE.into(), thread_id: id },
+        address: Address { core_id: HERE.into(), thread_id: id.into() },
         project: project.map(|project| project.name).unwrap_or_default(),
         machine: None,
     })
@@ -281,7 +282,7 @@ pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let letter = letters::new(tx, name, Origin::Agent, &thread, starter.as_ref().unwrap_or(&thread), text);
     let letter = match machine {
         Some(core_id) => Letter {
-            to: Address { core_id, thread_id: by.thread_id },
+            to: Address { core_id, thread_id: by.thread_id.into() },
             to_title: by.title,
             to_machine: by.machine.unwrap_or_default(),
             ..letter

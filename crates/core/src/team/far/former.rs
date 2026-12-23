@@ -41,13 +41,23 @@ pub struct Parent {
     stop: Option<i64>,
 }
 
-/// Takes over the children elsewhere of a conversation, which this core does not follow any further than `why` says,
-/// and its parent if it is itself such a child. One that nobody saw start, or that is put away, has nothing to tell; a
-/// step of a workflow is over with that.
-pub fn take_over(tx: &mut Tx, id: ThreadId, children: Vec<Child>, parent: Option<Parent>, why: &str) -> Result<()> {
+/// Takes over the children elsewhere of a conversation, and its parent if it is itself such a child. If there is a reason
+/// `why`, this core does not follow them any further. One that nobody saw start, or that is put away, has nothing to tell;
+/// a step of a workflow is over with that.
+pub fn take_over(
+    tx: &mut Tx,
+    id: ThreadId,
+    children: Vec<Child>,
+    parent: Option<Parent>,
+    why: Option<&str>,
+) -> Result<()> {
     for it in children.into_iter().filter(|child| !child.retired && !child.workflow) {
         let Some(child) = it.child_id else { continue };
-        let state = it.state.map(|state| checked(&it.machine, id, child, cut(tx.now, state, why)?));
+        let now = |state| match why {
+            Some(why) => cut(tx.now, state, why),
+            None => Ok(state),
+        };
+        let state = it.state.map(|state| checked(&it.machine, id, child, now(state)?));
         tx.put(&Away {
             id: format!("{id}:{}", it.request_id),
             parent: id,
