@@ -78,11 +78,14 @@ async fn running(core: &Core, thread: api::ThreadId) -> usize {
     known.iter().filter(|process| process.exited_at.is_none()).count()
 }
 
-/// The processes that work in a folder.
+/// The agents that work in a folder, where Git comes and goes too.
 #[cfg(target_os = "linux")]
 fn at_work(folder: &Path) -> Vec<String> {
     let all = fs::read_dir("/proc").unwrap().flatten();
-    let there = all.filter(|one| fs::read_link(one.path().join("cwd")).is_ok_and(|cwd| cwd == folder));
+    let there = all.filter(|one| {
+        let link = |name: &str| fs::read_link(one.path().join(name)).unwrap_or_default();
+        link("cwd") == folder && link("exe").ends_with("boite")
+    });
     there.map(|one| one.file_name().to_string_lossy().into_owned()).collect()
 }
 
