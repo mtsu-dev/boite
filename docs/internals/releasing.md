@@ -19,21 +19,63 @@ bun run apps/shell/scripts/stage-sidecar.ts
 bun run e2e
 ```
 
-`build:shell` builds the UI and compiles the core through `stage:core`. The
-staging command after it copies that existing core beside the newly built shell;
-it does not compile again. The end-to-end suite refuses missing or stale artifacts.
+`build:shell` builds the UI, and the core through `stage:core`. The staging
+command after it copies that existing core beside the newly built shell; it does
+not compile again. The end-to-end suite refuses missing or stale artifacts.
+
+## Which core is packed
+
+`boite.core` in the root `package.json` names the core of every build. It says
+`rust`, the program of `crates/` ([the Rust core](rust.md)): that is what the
+desktop app, the server archives, the server image and Boite Server on Android
+hold. The other word is `ts`, the core of `packages/core`, kept as the way back.
+Going back is writing `ts` there. The scripts ask
+`scripts/ci/core-kind.ts`; `apps/shell/src-tauri/build.rs` and the `core` stage
+of the `Dockerfile` read the same word. The shell and the installers ask nobody:
+they look at what lies beside them, so one shell starts either core.
+
+What a build with the Rust core holds:
+
+- The core is one program on every system, `boite-core`, with nothing beside it
+  that it needs to run. `apps/shell/scripts/build-core.ts` builds `crates/cli`
+  and puts it in `packages/core/dist`, and `tauri.bundle.rust.conf.json` takes
+  the workers and the `core` directory of the TypeScript core out of the
+  packages. The Windows installer removes those that an older Boite left.
+- CI links the Linux programs in the `manylinux_2_28` images, with the runner's
+  Rust, so that they start wherever glibc is 2.28 or newer. A build on your
+  machine starts on a glibc like yours or newer. `androidCore()` links the
+  phone's with the NDK that `ANDROID_NDK_HOME` names, for Android 7 and later.
+- A release counts its journals from 1000 on (`journal_schema` in `latest.json`):
+  1000 and the number of steps in `crates/core/src/store/mod.rs`. A Rust core is
+  offered to every installed Boite, and a TypeScript one never to the data of a
+  Rust one. So going back is for the next build, not for a machine that has the
+  Rust core already.
+- `server-release.json` in a server archive has the number of the host protocol
+  (`host`): agents outlive an update to a release with the same one.
+- `crate-licenses.txt`, among the files of the interface, has the licence of every
+  crate in the program. `apps/shell/scripts/crate-licenses.ts` writes it, and
+  stops the build at a licence that is not in its list.
+- On Windows the program has the Visual C++ runtime in it (`.cargo/config.toml`), as
+  a clean Windows has none. `build-core.ts` stops at one that asks for it.
+- The program carries no publisher's signature on Windows, so each new one pays
+  the inspection at its first start that Bun's signed runtime does not. The
+  process that holds the agents runs from a copy in the data folder, so that an
+  installer can replace the program while they work.
+
+[The build of the TypeScript core](#the-build-of-the-typescript-core) says what
+`ts` changes.
 
 ## What each step produces
 
 Linux CI also writes a signed `boite-server_<version>_<arch>.zip` for x64 and
-ARM64, containing the compiled core, CLI shim, UI and embedded release version.
+ARM64, containing the core, the CLI shim, the UI and the release version.
 `scripts/ci/server-bundle.ts` creates it and Tauri's signer signs the payload
 with the desktop updater key and release version. Both stable and nightly
 publication require those signatures, include the archives in the checksums,
 and add separate server targets to `latest.json`. Docker images remain separate.
 The same x64 job writes `boite-server_<version>_android.zip` for phones: the
-core's scripts, the UI and the Termux controller, which run on Bun's Android
-build. It is signed and listed the same way, under the `android-aarch64-server`
+core built for Android, the UI and the Termux controller, which runs on Bun's
+Android build. It is signed and listed the same way, under the `android-aarch64-server`
 target ([Android server](android-server.md#releases-and-updates)).
 
 The nightly also attaches the signed native Android app
@@ -52,6 +94,128 @@ its original name ([Android server](android-server.md#publishing-the-app)).
   shell's `frontendDist`, embedded in the executable: the window never asks for
   the `.br` and `.gz` files, which took 2 MB of it. The installed `ui/`
   directory, which the core serves to phones, stays the complete dist.
+- `stage:core` builds the core with `apps/shell/scripts/build-core.ts`, which
+  writes `packages/core/dist/boite-core`, with `.exe` on Windows, then stages it:
+  `apps/shell/scripts/stage-sidecar.ts` puts it and the two `boite` shims
+  (`packages/core/shims`, see [cli.md](cli.md)) where the two things that run them
+  look. The bundler wants `apps/shell/src-tauri/binaries/boite-core-<target triple>`,
+  with `.exe` on Windows, for `bundle.externalBin`, and the shims in that same
+  directory for the resource entries that land them beside the installed core. The
+  end to end suite wants the same files beside
+  `apps/shell/src-tauri/target/release/boite-shell`, with `.exe` on Windows, so the
+  script copies there whenever that executable exists. On Windows it also builds
+  `boite.exe` from `apps/shell/launcher`.
+- `build:shell` runs the Tauri build with the bundle overlay and produces the
+  NSIS installer on Windows, Debian and AppImage packages on Linux, or an
+  application bundle and DMG on macOS. Build on the target OS and architecture;
+  staging supports Windows x64 and Linux/macOS x64 and ARM64. On Apple Silicon,
+  `BOITE_TARGET=x86_64-apple-darwin` builds the Intel core and bundle
+  instead, as CI does.
+
+A published shell is built with fat LTO over one codegen unit:
+`desktop.yml` sets `CARGO_PROFILE_RELEASE_LTO=fat` and
+`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` when `sign-updates` is on, and
+neither otherwise. The core has the release profile of the root `Cargo.toml`
+instead (thin LTO, one codegen unit), which `build-core.ts` keeps these variables
+away from. Local builds and pull requests of the shell keep Cargo's release
+defaults, since that final step is serial ([CI](ci.md#build-cost)). Published
+builds restore a Rust cache of their own, so only the shell crate pays for
+LTO; thin LTO was measured again on 2026-12-04 and kept out for its size. `panic` stays `unwind`, which the update
+commands' `catch_unwind` needs, and nothing is stripped: the Windows symbols
+stay in the PDB beside the build, which a hang dump needs to name the frames.
+To reproduce the shipped executable locally:
+
+```powershell
+$env:CARGO_PROFILE_RELEASE_LTO = 'fat'
+$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
+bun run --cwd apps/shell tauri build --no-bundle
+```
+
+Measured on 2026-10-17 with `bun run --cwd apps/shell tauri build --no-bundle`
+on the same base:
+
+| build | `boite-shell.exe` bytes | embedded `.br`/`.gz` names |
+| --- | ---: | ---: |
+| Cargo defaults, full `packages/ui/dist` | 20,631,552 | 246 |
+| thin LTO, filtered UI | 17,369,088 | 0 |
+| fat LTO, filtered UI | 16,665,088 | 0 |
+
+The thin and fat rows were built with those variables (`thin` for the first).
+
+The shell passes Tauri's resource directory to the core through `BOITE_UI_DIR`,
+so the installed core can serve the phone UI from the macOS application bundle
+and Linux package. An installed Boite needs no Bun: the core brings its own, once,
+for a plugin that needs it ([network flows](network.md)).
+[Build from source](building.md#linux) lists the Linux build packages. The
+Debian package declares `xdg-utils` for opening links. The shell build wrapper
+selects `patchelf` from PATH for linuxdeploy. On ARM64 it leaves the core as it
+was linked, since an RPATH rewrite breaks the ELF load segments of the TypeScript
+one (`patchelf-sidecar.sh`). It expects a core that needs glibc alone, and the Rust
+one needs `libgcc_s.so.1` too: linuxdeploy then prints `unexpected dependency` and
+goes on, with the program untouched. CI compares the packaged core with the original.
+The AppImage bundler downloads AppRun and linuxdeploy from GitHub releases on
+every run. CI retries the bundle up to three times when that download answers a
+5xx (a 500 failed the 2026-10-14 nightly); any other bundling error fails at once.
+
+Portable CI runs `scripts/ci/desktop-smoke.ts` against the Debian package,
+mounted AppImage and macOS application bundle. The AppImage smoke closes the
+shell, checks the PWA, CLI and journal search, then reopens it and checks that
+the shell adopted the original core. The AppImage deploys the core, the
+CLI and the PWA to a versioned directory under its data directory so those files
+survive the end of the mount. Signing, notarization and testing
+on older operating systems remain release prerequisites; a local unsigned
+bundle is not a notarized download. Native notifications and Windows process
+guards are not implemented on Linux or macOS.
+The [architecture](architecture.md#closing-and-restart) describes resident-core
+shutdown. Installed smoke tests use a temporary home, run outside the checkout
+without Bun on PATH, and verify an echo turn executing `boite where`.
+[Platform readiness](portability.md) separates that coverage from native webview,
+notification, provider-login and older-OS checks.
+
+macOS requires 13.0 or newer. The bundle still has the JIT entitlements of the
+[compiled Bun runtime](https://bun.sh/docs/bundler/executables), for a build with
+the TypeScript core. CI starts an ad-hoc signed bundle when Developer ID/notarization credentials are absent.
+
+A shell executable with no installer, for a quick look at the window:
+[the build](building.md#the-build).
+
+## The bundle overlay
+
+`apps/shell/src-tauri/tauri.conf.json` is the base config without a sidecar.
+`tauri.bundle.conf.json` adds `bundle.externalBin` and the resource map for the
+core, CLI shims and built UI. The base can build before the core;
+distributable builds use the overlay. It lists the workers of the TypeScript core
+too: `apps/shell/scripts/tauri.ts` adds `tauri.bundle.rust.conf.json` last, which
+takes them out when the Rust core is packed. In between it adds, on Linux,
+`tauri.bundle.linux.conf.json`, whose `externalBin` lists the `boite-launch` of the
+TypeScript core, and on Windows `tauri.bundle.windows.conf.json`, with `boite.exe`
+and that core's `core/` directory.
+
+```json
+{
+  "bundle": {
+    "externalBin": ["binaries/boite-core"],
+    "resources": {
+      "binaries/jobs-worker.js": "jobs-worker.js",
+      "binaries/guard-worker.js": "guard-worker.js",
+      "binaries/artifact-retention-worker.js": "artifact-retention-worker.js",
+      "binaries/boite": "boite",
+      "binaries/boite.cmd": "boite.cmd",
+      "../../../packages/ui/dist": "ui"
+    }
+  }
+}
+```
+
+CLI `--config` paths resolve from `apps/shell`, while paths inside the configs
+resolve from `src-tauri`. A directory resource preserves its tree under the
+mapped name, giving `ui/index.html`; a glob would flatten it.
+
+## The build of the TypeScript core
+
+`bun run core`, `bun run dev:instance`, the core suite and a build with `ts` in
+`boite.core` use it ([the TypeScript core](development.md#the-typescript-core)).
+
 - `build:core` cleans and writes `packages/core/dist`: `main.js`, `jobs-worker.js`,
   `guard-worker.js`, `artifact-retention-worker.js`, and hashed chunks for the main module and lazy drivers.
   Keep every emitted file together when distributing this bundle. Lazy imports
@@ -98,159 +262,18 @@ its original name ([Android server](android-server.md#publishing-the-app)).
   that is not shipped. `apps/shell/scripts/tauri.ts` adds
   `tauri.bundle.windows.conf.json`, which names the `core` directory as a
   resource, to any Windows build that passes the bundle overlay.
-- `stage:core` builds the core with `apps/shell/scripts/build-core.ts`, then
-  stages it. On Windows that build is `build:core` alone: the sidecar is the
-  runtime, so the compiled `boite-core.exe` was a 105 MB write nothing read.
-  Elsewhere it is `build:core:exe`. It then puts the sidecar, all three workers and the two `boite` shims
-  (`packages/core/shims`, see [cli.md](cli.md)) where the two things that
-  run them look. The bundler wants
-  `apps/shell/src-tauri/binaries/boite-core-<target triple>`, with `.exe` on Windows, for
-  `bundle.externalBin`, plus the workers and the `boite` shims in that same directory for the resource
-  entries that land them beside the installed sidecar. The end to end suite wants
-  the same files beside `apps/shell/src-tauri/target/release/boite-shell`, with
-  `.exe` on Windows, so the script copies there whenever that executable exists.
-  On Linux it also stages `boite-launch`, which `compile.ts` builds beside the
-  core, as `binaries/boite-launch-<target triple>` and beside the shell, mode 755.
-  The Windows shell refuses a sidecar missing any worker and names the missing file.
-- `build:shell` runs the Tauri build with the bundle overlay and produces the
-  NSIS installer on Windows, Debian and AppImage packages on Linux, or an
-  application bundle and DMG on macOS. Build on the target OS and architecture;
-  staging supports Windows x64 and Linux/macOS x64 and ARM64. On Apple Silicon,
-  `BOITE_TARGET=x86_64-apple-darwin` builds the Intel core, sidecar and bundle
-  instead, as CI does.
-
-A published shell is built with fat LTO over one codegen unit:
-`desktop.yml` sets `CARGO_PROFILE_RELEASE_LTO=fat` and
-`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` when `sign-updates` is on, and
-neither otherwise. Local builds and pull requests keep Cargo's release
-defaults, since that final step is serial ([CI](ci.md#build-cost)). Published
-builds restore a Rust cache of their own, so only the shell crate pays for
-LTO; thin LTO was measured again on 2026-12-04 and kept out for its size. `panic` stays `unwind`, which the update
-commands' `catch_unwind` needs, and nothing is stripped: the Windows symbols
-stay in the PDB beside the build, which a hang dump needs to name the frames.
-To reproduce the shipped executable locally:
-
-```powershell
-$env:CARGO_PROFILE_RELEASE_LTO = 'fat'
-$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
-bun run --cwd apps/shell tauri build --no-bundle
-```
-
-Measured on 2026-10-17 with `bun run --cwd apps/shell tauri build --no-bundle`
-on the same base:
-
-| build | `boite-shell.exe` bytes | embedded `.br`/`.gz` names |
-| --- | ---: | ---: |
-| Cargo defaults, full `packages/ui/dist` | 20,631,552 | 246 |
-| thin LTO, filtered UI | 17,369,088 | 0 |
-| fat LTO, filtered UI | 16,665,088 | 0 |
-
-The thin and fat rows were built with those variables (`thin` for the first).
-
-The shell passes Tauri's resource directory to the core through `BOITE_UI_DIR`,
-so the installed core can serve the phone UI from the macOS application bundle
-and Linux package. Windows workers are required only by the Windows shell.
-Neither form of the sidecar needs a separately installed Bun runtime.
-[Build from source](building.md#linux) lists the Linux build packages. The
-Debian package declares `xdg-utils` for opening links. The shell build wrapper
-selects `patchelf` from PATH for linuxdeploy. On ARM64 it preserves the compiled Bun sidecar, whose ELF load
-segments break after an RPATH rewrite. The exception checks that the sidecar
-only needs glibc libraries; CI compares the packaged core with the original.
-The AppImage bundler downloads AppRun and linuxdeploy from GitHub releases on
-every run. CI retries the bundle up to three times when that download answers a
-5xx (a 500 failed the 2026-10-14 nightly); any other bundling error fails at once.
-
-Portable CI runs `scripts/ci/desktop-smoke.ts` against the Debian package,
-mounted AppImage and macOS application bundle. The AppImage smoke closes the
-shell, checks the PWA, CLI and journal search, then reopens it and checks that
-the shell adopted the original core. The AppImage deploys the core, its workers,
-CLI and PWA to a versioned directory under its data directory so those files
-survive the end of the mount. Signing, notarization and testing
-on older operating systems remain release prerequisites; a local unsigned
-bundle is not a notarized download. Native notifications and Windows process
-guards are not implemented on Linux or macOS.
-The [architecture](architecture.md#closing-and-restart) describes resident-core
-shutdown. Installed smoke tests use a temporary home, run outside the checkout
-without Bun on PATH, and verify an echo turn executing `boite where`.
-[Platform readiness](portability.md) separates that coverage from native webview,
-notification, provider-login and older-OS checks.
-
-macOS requires 13.0 or newer and includes the JIT entitlements needed by the
-[compiled Bun runtime](https://bun.sh/docs/bundler/executables). CI starts an
-ad-hoc signed bundle when Developer ID/notarization credentials are absent.
-
-A shell executable with no installer, for a quick look at the window:
-[the build](building.md#the-build).
-
-## The bundle overlay
-
-`apps/shell/src-tauri/tauri.conf.json` is the base config without a sidecar.
-`tauri.bundle.conf.json` adds `bundle.externalBin` and the resource map for the
-core, Windows workers, CLI shims and built UI. The base can build before core
-compilation; distributable builds use the overlay. On Linux
-`apps/shell/scripts/tauri.ts` adds `tauri.bundle.linux.conf.json` after it, whose
-`externalBin` also lists `binaries/boite-launch`: the core looks for its launcher
-only beside its own executable, which a resource never reaches on Linux.
-
-```json
-{
-  "bundle": {
-    "externalBin": ["binaries/boite-core"],
-    "resources": {
-      "binaries/jobs-worker.js": "jobs-worker.js",
-      "binaries/guard-worker.js": "guard-worker.js",
-      "binaries/artifact-retention-worker.js": "artifact-retention-worker.js",
-      "binaries/boite": "boite",
-      "binaries/boite.cmd": "boite.cmd",
-      "../../../packages/ui/dist": "ui"
-    }
-  }
-}
-```
-
-CLI `--config` paths resolve from `apps/shell`, while paths inside the configs
-resolve from `src-tauri`. A directory resource preserves its tree under the
-mapped name, giving `ui/index.html`; a glob would flatten it. Windows adds a
-separate resource overlay for the split `core/` JavaScript bundle and
-`boite.exe`.
-
-## Which core is packed
-
-`boite.core` in the root `package.json` names the core of every build: `rust`,
-the program of `crates/` ([the Rust core](rust.md)), or `ts`, the one of
-`packages/core`. Going back is writing `ts` there. The scripts ask
-`scripts/ci/core-kind.ts`; `apps/shell/src-tauri/build.rs` and the `core` stage
-of the `Dockerfile` read the same word. The shell and the installers ask nobody:
-they look at what lies beside them, so one shell starts either core.
-
-What this page says of Bun's runtime, the `core` directory, the workers and
-`boite-launch` is about `ts`. With `rust`:
-
-- The sidecar is one program on every system, under the same name,
-  `boite-core`, which makes it a core without another word. `build-core.ts`
-  builds `crates/cli` and puts it where the compiled core would be, and
-  `tauri.bundle.rust.conf.json` takes the workers and the `core` directory out
-  of the packages. The Windows installer removes those of the Boite before it.
-- CI links the Linux programs in the `manylinux_2_28` images, with the runner's
-  Rust, so that they start wherever glibc is 2.28 or newer. A build on your
-  machine starts on a glibc like yours or newer. `androidCore()` links the
-  phone's with the NDK that `ANDROID_NDK_HOME` names, for Android 7 and later.
-- A release counts its journals from 1000 on (`journal_schema` in `latest.json`):
-  1000 and the number of steps in `crates/core/src/store/mod.rs`. A Rust core is
-  offered to every installed Boite, and a TypeScript one never to the data of a
-  Rust one. So going back is for the next build, not for a machine that has the
-  Rust core already.
-- `server-release.json` in a server archive has the number of the host protocol
-  (`host`): agents outlive an update to a release with the same one.
-- `crate-licenses.txt`, among the files of the interface, has the licence of every
-  crate in the program. `apps/shell/scripts/crate-licenses.ts` writes it, and
-  stops the build at a licence that is not in its list.
-- On Windows the program has the Visual C++ runtime in it (`.cargo/config.toml`), as
-  a clean Windows has none. `build-core.ts` stops at one that asks for it.
-- The program carries no publisher's signature on Windows, so each new one pays
-  the inspection at its first start that Bun's signed runtime does not. The
-  process that holds the agents runs from a copy in the data folder, so that an
-  installer can replace the program while they work.
+- With `ts`, `stage:core` runs `build:core` alone on Windows, where the sidecar is
+  the runtime, and `build:core:exe` elsewhere. It stages the workers beside the
+  sidecar, and on Linux `boite-launch`, which `compile.ts` builds beside the core,
+  as `binaries/boite-launch-<target triple>` and beside the shell, mode 755: that
+  core looks for its launcher only beside its own executable. The Windows shell
+  refuses a sidecar of that core that misses a worker, and names the file.
+- Installed on Windows, that core has `core/` beside it (`main.js` and its lazy
+  chunks), `jobs-worker.js`, without which the trace reports `poll` instead of
+  `events`, `guard-worker.js`, the focus guard and the audio mute, and
+  `artifact-retention-worker.js`, the journal's reader. `boite-core.exe` is then
+  Bun: a subcommand goes after the bundle, as in
+  `boite-core.exe core\main.js pair --owner`.
 
 ## Channels
 
@@ -442,15 +465,8 @@ name is `Boite`. The install is per user and asks for no elevation.
 
 - `boite-shell.exe`, the window and the tray icon (`boite-dev-shell.exe` in
   `%LOCALAPPDATA%\Boite Dev`).
-- `boite-core.exe`, the sidecar it starts: Bun's baseline runtime under the core's name.
-  Run by hand with no script it is `bun`, so a subcommand goes after the bundle:
-  `boite-core.exe core\main.js pair --owner`.
-- `core/`, the bundled core that runtime runs: `main.js` and its lazy chunks.
-- `jobs-worker.js`, beside the core because that is where the core looks for it.
-  Without it the trace reports `poll` instead of `events`.
-- `guard-worker.js`, the focus guard and the audio mute.
-- `artifact-retention-worker.js`, the journal's reader: the background scan for unused
-  deliverables and the chat scan of `boite threads find`.
+- `boite-core.exe`, the core. It takes the subcommands of `boite` too, as in
+  `boite-core.exe pair --owner`.
 - `boite` and `boite.cmd`, the CLI shims the core puts on an agent's PATH; each
   invokes the adjacent core's CLI entry ([cli.md](cli.md)).
 - `boite.exe`, the same CLI without cmd.exe, which Windows finds first; built
@@ -458,23 +474,24 @@ name is `Boite`. The install is per user and asks for no elevation.
   the installer moves aside a copy an agent's command still holds.
 - `ui/`, the same build a phone gets over the pairing link.
 
-`core/` and `ui/` hold only the current build. Their file names carry a hash,
-and the template only copies files and deletes the ones a build lists, so each
-update used to leave the previous build's chunks beside the new ones and an
+`ui/` holds only the current build, and so does the `core/` of a TypeScript core.
+Their file names carry a hash, and the template only copies files and deletes the
+ones a build lists, so each update used to leave the previous build's chunks beside the new ones and an
 uninstall left them all: an install updated since 2026-09-28 held 3,614 files
 and 243 MB, about 108 MB of them stale. Once the core of that install has
 stopped, the installer hook moves both directories aside to `core.previous` and
 `ui.previous` before the copy, deletes them when the install completes and puts
 them back when it fails (a full disk halfway through), so the previous core
-still finds its chunks (`windows/hooks.nsh`). The uninstall hook removes both
-directories, once before the template's deletions and once after, since
+still finds its files (`windows/hooks.nsh`). An install of the Rust core over a
+TypeScript one leaves no `core/` and deletes its workers. The uninstall hook
+removes both directories, once before the template's deletions and once after, since
 `RMDir /r` skips a file still held open without failing; what is still held
 then goes at the next restart where Windows allows it. Nothing else in the
 install directory is touched.
 
-The installer packs with zlib, not Tauri's default LZMA: it is 70 MB rather
-than 55 MB, and it writes the files in 2.3 seconds rather than 5.2 on the
-machine measured, which is time an in-app update spends with no window
+The installer packs with zlib, not Tauri's default LZMA. Measured with the
+TypeScript core, it is 70 MB rather than 55 MB, and it writes the files in 2.3
+seconds rather than 5.2, which is time an in-app update spends with no window
 ([app update restart](performance.md#app-update-restart)).
 
 The identifier is fresh, so Boite installs beside Boite Legacy rather than over
@@ -493,13 +510,15 @@ Core lookup order:
 
 1. `BOITE_CORE_COMMAND`, split on whitespace. This is the override the tests and
    the bench use.
-2. `boite-core.exe` beside the shell executable, given `core/main.js` as its
-   script when that file is beside it too. This is the installed case, and
-   it is also what the end to end suite drives, which is why a stale staged
-   sidecar is refused rather than tolerated.
+2. `boite-core`, `boite-core.exe` on Windows, beside the shell executable. This is
+   the installed case, and it is also what the end to end suite drives, which is why
+   a stale staged core is refused rather than tolerated. When `core/main.js` is
+   beside it too, the program is Bun and that file is its script: the TypeScript
+   core on Windows.
 3. `packages/core/dist/main.js` through bun, when a repository root is found
-   above the executable. The development case with a built bundle.
-4. `packages/core/src/main.ts` through bun. The development case without one.
+   above the executable, then `packages/core/src/main.ts`. Both are the TypeScript
+   core: a shell built from source runs the Rust one only once it was staged
+   ([staging the sidecar](development.md#staging-the-sidecar)).
 
 ## Installed-shell diagnostics
 
@@ -589,8 +608,12 @@ with the same command and the same cleanup.
 
 The version lives in the root `package.json`, each workspace package,
 `apps/shell/src-tauri/Cargo.toml` and `apps/shell/src-tauri/tauri.conf.json`.
-Update them together and refresh the package entry in `Cargo.lock` in the same
-release commit.
+Update them together and refresh the package entry in
+`apps/shell/src-tauri/Cargo.lock` in the same release commit.
+
+The core says the version of the root `package.json`: `build-core.ts` hands it to
+Cargo as `BOITE_VERSION`. The one in the root `Cargo.toml` is that of a core built
+with `cargo` alone, and no release reads it.
 
 ## Before handing a build to anyone
 
