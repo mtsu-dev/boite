@@ -2,7 +2,7 @@
 
 A headless core runs agents under its own user account, with that account's
 logins and files. Desktop and phone clients connect through
-[pairing](phone.md#pairing); they do not execute agents locally.
+[pairing](phone.md#adding-a-phone); they do not execute agents locally.
 
 ## Docker
 
@@ -652,7 +652,7 @@ Paste the link into Settings, Machines and updates, Add machine. Full control
 permits
 accounts, projects, settings and further pairing. Removing the local connection
 forgets its key; revoking it on the server invalidates it. [Machines](machines.md)
-owns routing/reconnection and [phone pairing](phone.md#pairing) owns grant
+owns routing/reconnection and [phone pairing](phone.md#adding-a-phone) owns grant
 exchange, roles, hashing and revocation.
 
 ## What changes when the core is elsewhere
