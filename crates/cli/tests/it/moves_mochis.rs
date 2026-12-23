@@ -86,7 +86,8 @@ async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId
     assert_eq!((moved.agent_id, &moved.machine), (id, &far.id));
     assert_eq!((has(near, id).await, has(far, id).await), (false, true));
     let why = near.core.refused::<turns::Start>(json!({ "threadId": thread, "prompt": "Still there?" })).await;
-    assert!(why.message.contains("read-only here") || why.message.contains("moved"), "{}", why.message);
+    // The Boite before this one calls it archived.
+    assert!(["read-only here", "moved", "archived"].iter().any(|word| why.message.contains(word)), "{}", why.message);
     assert!(!home.exists());
     assert_eq!(files(&brain(far, id).await), before);
     let routines = snapshot(&far.core).await.routines;
