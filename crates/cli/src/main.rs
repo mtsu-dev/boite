@@ -34,8 +34,12 @@ mod workflow;
 
 use anyhow::Result;
 use boite_core::update;
-use std::{env, path::Path, process::ExitCode};
+use std::{env, io, path::Path, process::ExitCode, time::Duration};
 use tokio::runtime::Builder;
+
+/// How long a thread that something blocks may go on once the work is done. That is enough for the rest of a file. On
+/// Windows such a thread also reads what a program writes, for as long as that runs.
+const LEAVES: Duration = Duration::from_secs(3);
 
 const USAGE: &str = "\
 Usage: boite <command>, or boite help for those of agents and their owner
@@ -88,5 +92,30 @@ fn main() -> ExitCode {
 }
 
 fn host(folder: &Path) -> Result<()> {
-    Builder::new_current_thread().enable_all().build()?.block_on(host::server::run(folder))
+    until_done(&mut Builder::new_current_thread(), host::server::run(folder))?
+}
+
+/// Does all the work of a program that ends with it, whatever still blocks a thread then.
+fn until_done<T>(threads: &mut Builder, work: impl Future<Output = T>) -> io::Result<T> {
+    let runtime = threads.enable_all().build()?;
+    let done = runtime.block_on(work);
+    runtime.shutdown_timeout(LEAVES);
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{thread::sleep, time::Instant};
+
+    #[test]
+    fn a_thread_that_something_blocks_holds_no_program_back() {
+        let began = Instant::now();
+        let work = async {
+            tokio::task::spawn_blocking(|| sleep(Duration::from_secs(60)));
+            "done"
+        };
+        assert_eq!(until_done(&mut Builder::new_current_thread(), work).unwrap(), "done");
+        assert!(began.elapsed() < Duration::from_secs(30));
+    }
 }
