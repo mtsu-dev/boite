@@ -47,6 +47,7 @@ import { JobWakes } from './threads/job-wakes.ts';
 import { RootRequests } from './boiteos/root-requests.ts';
 import { ThreadSnoozes } from './threads/snoozes.ts';
 import { AttachmentUploads } from './attachment-uploads.ts';
+import { scheduleHistoryErase } from './journal/thread-erase.ts';
 import { scheduleThreadDeletionRetention } from './threads/deletion-retention.ts';
 import { describeStall, LoopWatch } from './loop-watch.ts';
 import { Transcripts } from './transcripts/engine.ts';
@@ -558,6 +559,7 @@ export class Core {
     this.accounts.recheckSignedOut();
     this.loopWatch.start();
     this.#stopDeletionRetention = scheduleThreadDeletionRetention(this, options.retentionPassMs);
+    this.#stopHistoryErase = scheduleHistoryErase(this.journal, this.journal.ahead, message => this.log('error', message));
     this.#stopDoneRetention = scheduleDoneRetention(this);
     // A sandbox started before a rollback may still hold the data it moved aside (`stale-binds.ts`).
     this.#stopStaleBinds = watchStaleDataBinds(this.procs.platform.staleDataBinds, this.dataDir, (level, message, context) => this.logs[level](message, context));
@@ -598,7 +600,7 @@ export class Core {
       catch (error) { this.log('warn', `async answer recovery failed: ${String(error)}`); }
       void this.threads.spawns.recoverResults().catch(error => this.log('warn', `thread result recovery failed: ${String(error)}`));
     });
-    queueMicrotask(() => this.composer.start());
+    queueMicrotask(() => this.journal.unattended.run('queued messages', () => this.composer.start()));
     this.brain.start();
     this.mergedPrAsk = new MergedPrAsk(this, this.pullRequests);
     this.mergedPrAsk.start();
@@ -720,6 +722,7 @@ export class Core {
   #stopMoves: () => void;
   #stopSearchBackfill: () => void;
   #stopDeletionRetention: () => void;
+  #stopHistoryErase: () => void;
   #stopDoneRetention: () => Promise<void>;
   #stopStaleBinds: () => void = () => undefined;
   #stopTranscripts: () => Promise<void>;
@@ -820,6 +823,7 @@ export class Core {
     this.#stopMoves();
     this.#stopSearchBackfill();
     this.#stopDeletionRetention();
+    this.#stopHistoryErase();
     this.loopWatch.stop();
     await this.stopArtifactRetention();
     if (!this.journal.isClosed()) {

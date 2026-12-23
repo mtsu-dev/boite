@@ -342,7 +342,9 @@ tests that failed at least three first attempts. A fixed test leaves the list;
 In the merge queue (`BOITE_TEST_RETRY=failed`, set by `ci.yml` on
 `merge_group`), every failed test its runner names gets that one retry, listed
 or not: alone in a fresh process in the core suite and the E2E shards, in
-place in the UI suite (`retry` in `vitest.config.ts`). More than five failures
+place in the UI suite (`retry` in `vitest.config.ts`). bun prints `(unnamed)`
+for a `beforeAll` or `afterAll` that failed, which no `-t` pattern selects: the
+whole file then runs again, every test of it. More than five failures
 in a core file or an E2E shard, a crash or a timed-out file still fail at
 once, and so does a test that fails its retry or that the retry did not run
 again: the job passes only when each one passed there. A test outside the list

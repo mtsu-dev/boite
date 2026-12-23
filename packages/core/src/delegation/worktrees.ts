@@ -160,7 +160,11 @@ export class ChildWorktrees {
     if (compute?.stopping || compute && ['cancelled', 'revoked'].includes(compute.job.status)) return null;
     const record = this.get(threadId);
     if (!record || record.state !== 'active') return null;
-    const job = this.#inspect(threadId, record).finally(() => {
+    // Several callers wait for it unawaited, and a rejection there ends the core. An outcome that could not be saved
+    // leaves the record active: the next turn's end settles it.
+    const job = this.#inspect(threadId, record).catch(error => {
+      this.#core.log('warn', `subagent worktree ${threadId}: ${messageOf(error)}`);
+    }).finally(() => {
       this.#settling.delete(threadId);
       this.#changed(threadId);
     });

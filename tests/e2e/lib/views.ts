@@ -47,7 +47,7 @@ export async function openProjectFilter(page: BrowserPage, prefix = ''): Promise
   await page.waitFor(`document.querySelector('[data-testid=${prefix}project-filter-menu]')`);
 }
 
-/** Add a project, the display menu's last row. */
+/** Add a project, the last row of the sidebar's display menu; a phone has it in its New menu. */
 export async function clickAddProject(page: BrowserPage): Promise<void> {
   await openDisplayOptions(page);
   await page.click('[data-testid=grouping-options-menu] [data-testid=add-project]');

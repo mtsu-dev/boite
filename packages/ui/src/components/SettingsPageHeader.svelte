@@ -74,10 +74,11 @@
   .heading:not(.mobile) .page-scope.picks { padding: 0; border-color: transparent; }
   .mobile { flex: 1; align-items: stretch; }
   .mobile .title, .section .title { font-size: var(--text-md); font-weight: 600; line-height: inherit; letter-spacing: inherit; }
-  .mobile.quota .title { margin-right: 54px; }
+  .mobile.quota { margin-right: 54px; }
   /* Limits adds the pin's square beside the refresh (LimitsPage.svelte). */
-  .mobile.quota.limits .title { margin-right: 100px; }
-  .mobile .page-scope { min-width: 0; margin: 2px 0 0; color: var(--color-subtle); line-height: 1.3; }
+  .mobile.quota.limits { margin-right: 100px; }
+  /* Short of room, the machine's pill takes the next line whole rather than squeeze the words before it. */
+  .mobile .page-scope { flex-wrap: wrap; min-width: 0; margin: 2px 0 0; gap: 2px 6px; color: var(--color-subtle); line-height: 1.3; }
   .page-scope > .ui-label { min-width: 0; overflow-wrap: anywhere; }
   .machine-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   .page-scope > :global(svg) { flex: none; }

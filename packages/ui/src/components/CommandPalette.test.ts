@@ -8,7 +8,7 @@ import { Store, store as primaryStore } from '../lib/store.svelte';
 import * as palette from '../lib/palette';
 import * as themePresets from '../lib/theme-presets';
 import { followDesktopOf, setExperiment } from '../lib/experiments';
-import { seedPaletteQuery } from '../lib/palette-typeahead';
+import { holdPaletteKeys } from '../lib/palette-typeahead';
 import { strings } from '../lib/strings';
 import { workspace } from '../lib/workspace.svelte';
 
@@ -742,9 +742,10 @@ test('each colour theme is a row under its own heading, the one in use checked, 
   expect(store.paletteOpen).toBe(false);
 });
 
-test('a long query is held to the words the search reads, typed, pasted or carried in', async () => {
+test('a long query is held to the words the search reads, typed, pasted or held on its way', async () => {
   const long = 'zebra '.repeat(500);
-  seedPaletteQuery(long);
+  holdPaletteKeys(() => true, () => {});
+  for (const letter of long) window.dispatchEvent(new KeyboardEvent('keydown', { key: letter }));
   store.paletteOpen = true;
   flushSync();
   await tick(); await tick();

@@ -1,5 +1,6 @@
 import type { AccountId, DelegationConfig, ProviderId, SchedulerState, ThreadId, Timestamp, Turn, TurnId } from '@boite/contracts';
 import type { Core } from './core.ts';
+import { journalLocked } from './errors.ts';
 import { logMessageOf } from './log-errors.ts';
 import { waitForVersion } from './providers/versions.ts';
 
@@ -15,6 +16,8 @@ interface Entry {
   reportedQueued: boolean;
   queueHold?: Turn['queueHold'];
   recovering?: true;
+  /** Its start met a held journal lock: it waits for the next try. */
+  locked?: true;
   /** Why the turn last waited, so the log says it once per change rather than on every pump. */
   waiting?: string;
 }
@@ -157,6 +160,7 @@ export class Scheduler {
   /** Why a queued turn cannot start now, in words; null when it can. */
   #waitReason(entry: Entry, configs: Map<ThreadId, DelegationConfig>): string | null {
     if (entry.queueHold) return `held until the user resumes it (${entry.queueHold.reason})`;
+    if (entry.locked) return 'the journal is locked';
     if (entry.recovering && !this.#startupReady) return 'the core is starting';
     if (!this.#core.delegation.canRun(entry.threadId, entry.parentThreadId, configs)) return 'its team or parent is paused';
     if (this.#core.plugins.blocksAccount(entry.accountId)) return 'a plugin is changing the saved login of its account';
@@ -177,10 +181,19 @@ export class Scheduler {
   #start(entry: Entry): void {
     this.#recordQueued(entry);
     const done = this.#core.threads.runTurn(entry.turnId, entry.threadId).catch(error => {
-      if (!this.#core.journal.isClosed()) this.#core.log('error', `turn finalization failed: ${logMessageOf(error)}`, { source: 'scheduler', event: 'turn.finalization-failed', threadId: entry.threadId, turnId: entry.turnId });
+      if (this.#core.journal.isClosed()) return;
+      // Still queued: no agent has it, and it starts again once the journal's lock is gone.
+      if (journalLocked(error) && this.#core.journal.getTurn(entry.turnId)?.status === 'queued') this.#queue.set(entry.turnId, { ...entry, locked: true });
+      else this.#core.log('error', `turn finalization failed: ${logMessageOf(error)}`, { source: 'scheduler', event: 'turn.finalization-failed', threadId: entry.threadId, turnId: entry.turnId });
     }).finally(() => {
       this.running.delete(entry.threadId);
       if (this.#core.journal.isClosed()) return;
+      if (this.#queue.get(entry.turnId)?.locked) this.#core.journal.unattended.run('turn start', () => {
+        const held = this.#queue.get(entry.turnId);
+        if (held === undefined) return;
+        delete held.locked;
+        this.#pump([held]);
+      });
       this.#pump();
       this.#emitUpdated();
     });

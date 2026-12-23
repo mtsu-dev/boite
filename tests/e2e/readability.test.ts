@@ -92,7 +92,7 @@ test('connecting another machine keeps thread rows at their single-machine heigh
   await page.waitFor(`Array.from(document.querySelectorAll('${id('thread-row')}')).every(e => {
     const card = e.closest('.thread'), machines = Array.from(card.querySelectorAll('.machine'));
     return !card.querySelector('${id('project-tile')}') && !!card.querySelector('${id('thread-where')} ${id('thread-project')}')?.textContent.trim()
-      && machines.length === (e.dataset.machineId === 'local' ? 0 : 1) && machines.every(m => m.textContent.trim() === '' && m.getAttribute('aria-label') === 'on Builder');
+      && machines.length === (e.dataset.machineId === 'local' ? 0 : 1) && machines.every(m => m.textContent.trim() === '' && m.getAttribute('aria-label') === 'Builder');
   })`);
   await openProjectFilter(page);
   await page.evaluate(`Array.from(document.querySelectorAll('${id('project-filter-menu')} [data-value]')).find(e => { if (e.dataset.value === 'all') return false; const [machine, project] = JSON.parse(e.dataset.value); return JSON.stringify(machine).includes('Builder') && project === 'p-notes'; }).click()`);

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { COUNCIL_AUTHOR, COUNCIL_DEFAULT_EFFORT, COUNCIL_DEFAULT_MODELS, COUNCIL_LEGACY_SUMMARY, COUNCIL_LIMITS, COUNCIL_OWNER, COUNCIL_SYSTEM, councilHandles, councilMention, councilNames, councilNearestEffort, councilOver, councilSplitEffort, councilTable, threadActive } from '@boite/contracts';
 import type { Council, CouncilMember, CouncilPost, CouncilReadOnly, CouncilStatus, Message, Principal, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { invalidParams, messageOf, notFound, refused } from '../errors.ts';
+import { invalidParams, journalLocked, messageOf, notFound, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { isAgentHeld } from '../agents/runtime.ts';
 import { assertDriverRunnable } from '../drivers/index.ts';
@@ -121,7 +121,9 @@ export class CouncilStore {
     this.#off = core.bus.onCommitted((name, payload) => {
       if (this.#gone) return;
       try {
-        if (name === 'turn.finished') this.#turnFinished(payload as Turn);
+        // A member's answer met by a held journal lock is read once the lock is gone.
+        if (name === 'turn.finished' && this.#children.has((payload as Turn).threadId)) this.#timed('council member', `council after ${name}`, () => this.#turnFinished(payload as Turn));
+        else if (name === 'turn.finished') this.#turnFinished(payload as Turn);
         else if (name === 'thread.updated') {
           const thread = payload as ThreadSummary;
           if (this.#waiting.has(thread.id)) this.#wake(thread.id);
@@ -524,22 +526,20 @@ export class CouncilStore {
     // What the parent says changed stays in the salon unless it asked to send it: the members judge the work as it stands.
     const changes = council.internal.toldRound === round ? posts.findLast(post => post.author === COUNCIL_AUTHOR)?.text ?? null : null;
     const owner = posts.filter(post => post.author === COUNCIL_OWNER && (post.to === null || post.to === memberId)).map(post => post.text);
-    // Its last turn is still stopping (a closed round, a deadline): it is asked once that ends (`#wake`).
-    if (this.#core.threads.isBusy(member.threadId)) {
-      this.#waiting.add(member.threadId);
-      this.#mutate(id, current => { current.internal.turns[memberId] = STARTING; });
-      return;
-    }
-    this.#waiting.delete(member.threadId);
-    this.#mutate(id, current => { current.internal.turns[memberId] = STARTING; });
+    const { threadId } = member;
     try {
-      const turn = this.#core.threads.startTurn(member.threadId, { prompt: roundPrompt(council, member, round, changes, owner), display: `Council round ${round}` }, { kind: 'delegation' });
-      this.#mutate(id, current => {
-        const now = current.members.find(m => m.id === memberId);
-        if (current.round !== round || !now?.pending || current.internal.turns[memberId] !== STARTING) return false;
-        current.internal.turns[memberId] = turn.id;
-      });
+      this.#mutate(id, current => { current.internal.turns[memberId] = STARTING; });
+      // Its last turn is still stopping (a closed round, a deadline): it is asked once that ends (`#wake`).
+      if (this.#core.threads.isBusy(threadId)) { this.#waiting.add(threadId); return; }
+      this.#waiting.delete(threadId);
+      // Recorded in the commit that queues the turn: a failed write leaves neither, and no member is asked twice.
+      this.#core.threads.startTurn(threadId, { prompt: roundPrompt(council, member, round, changes, owner), display: `Council round ${round}` }, { kind: 'delegation' }, { persistAdmission: turn => {
+        this.#mutate(id, current => { current.internal.turns[memberId] = turn.id; });
+        return () => {};
+      } });
     } catch (error) {
+      // A held journal lock is not the member's silence: it is asked once the lock is gone.
+      if (journalLocked(error)) return this.#timed('council round', `council member ${threadId}`, () => this.#ask(id, memberId, round));
       this.#absent(id, memberId, round, `could not start: ${messageOf(error)}`);
     }
   }
@@ -547,28 +547,28 @@ export class CouncilStore {
   /** A member whose question waited for its stopping turn is asked once that thread is free. */
   #wake(threadId: string): void {
     if (!this.#waiting.has(threadId) || this.#core.threads.isBusy(threadId)) return;
-    this.#waiting.delete(threadId);
     const councilId = this.#children.get(threadId);
     const council = councilId ? this.#load(councilId) : null;
     const member = council?.members.find(m => m.threadId === threadId);
-    if (!council || !member?.pending || council.status !== 'running' || council.internal.turns[member.id] !== STARTING) return;
-    this.#ask(council.id, member.id, council.round);
+    // `#ask` takes it off the list itself: a write that meets a lock leaves it there for the next try.
+    if (!council || !member?.pending || council.status !== 'running' || council.internal.turns[member.id] !== STARTING) this.#waiting.delete(threadId);
+    else this.#ask(council.id, member.id, council.round);
   }
 
   #absent(id: string, memberId: string, round: number, why: string): void {
-    let name = '';
-    const council = this.#mutate(id, current => {
-      const member = current.members.find(m => m.id === memberId);
-      if (current.round !== round || !member?.pending) return false;
+    // With its line, so a try that comes after a held lock finds both missing.
+    const absent = this.#core.journal.db.transaction(() => {
+      const council = this.#load(id), member = council?.members.find(m => m.id === memberId);
+      if (!council || council.round !== round || !member?.pending) return false;
       member.pending = false;
       if (!member.absent.includes(round)) member.absent.push(round);
       member.scores[round - 1] = null;
-      current.internal.turns[memberId] = null;
-      name = member.name;
-    });
-    if (!name || !council) return;
-    this.#system(id, round, `${name} did not answer round ${round}: ${why}.`);
-    this.#settleSoon(id);
+      council.internal.turns[memberId] = null;
+      this.#save(council);
+      this.#system(id, round, `${member.name} did not answer round ${round}: ${why}.`);
+      return true;
+    })();
+    if (absent) this.#settleSoon(id);
   }
 
   /** Every member still asked stops: what it wrote so far, on its own background work, is its answer, or it is absent from the round. */
@@ -586,10 +586,16 @@ export class CouncilStore {
     if (council.roundDeadline === null || this.#gone) return;
     const timer = setTimeout(() => {
       this.#timers.delete(council.id);
-      try { this.#deadline(council.id); } catch (error) { this.#core.log('warn', `council ${council.id} deadline: ${messageOf(error)}`); }
+      this.#timed('council deadline', `council ${council.id} deadline`, () => this.#deadline(council.id));
     }, Math.max(0, council.roundDeadline - Date.now()));
     timer.unref?.();
     this.#timers.set(council.id, timer);
+  }
+  /** What a timer starts: a held journal lock puts it off and it runs again, any other error is logged. */
+  #timed(what: string, who: string, work: () => void): void {
+    this.#core.journal.unattended.run(what, () => {
+      try { if (!this.#gone) work(); } catch (error) { if (journalLocked(error)) throw error; this.#core.log('warn', `${who}: ${messageOf(error)}`); }
+    });
   }
   #disarm(id: string): void {
     const timer = this.#timers.get(id);
@@ -607,10 +613,7 @@ export class CouncilStore {
 
   /** Looks again once the current call is over: a turn may end inside the start that asked it. */
   #settleSoon(id: string): void {
-    setTimeout(() => {
-      if (this.#gone) return;
-      try { this.#closeRound(id, true); } catch (error) { this.#core.log('warn', `council ${id}: ${messageOf(error)}`); }
-    }, 0).unref?.();
+    setTimeout(() => this.#timed('council round', `council ${id}`, () => this.#closeRound(id, true)), 0).unref?.();
   }
 
   /**
@@ -643,12 +646,12 @@ export class CouncilStore {
     const councilId = this.#children.get(turn.threadId);
     if (!councilId) {
       // The parent finished a turn of its own: answers held for it may go now.
-      if (this.#undelivered.has(turn.threadId)) setTimeout(() => { if (!this.#gone) this.#deliverAll(turn.threadId); }, 0).unref?.();
+      if (this.#undelivered.has(turn.threadId)) setTimeout(() => this.#core.journal.unattended.run('council answers', () => { if (!this.#gone) this.#deliverAll(turn.threadId); }), 0).unref?.();
       return;
     }
     const end = childEnd(this.#core, turn);
     if (end.kind === 'maintenance') return;
-    if (this.#waiting.has(turn.threadId)) setTimeout(() => { if (!this.#gone) this.#wake(turn.threadId); }, 0).unref?.();
+    if (this.#waiting.has(turn.threadId)) setTimeout(() => this.#core.journal.unattended.run('council round', () => { if (!this.#gone) this.#wake(turn.threadId); }), 0).unref?.();
     const council = this.#load(councilId);
     if (!council) return;
     // A restart handoff stopped it on purpose, or left it open for this core's recovery to close: the member is asked again (`resumeAfterRestart`).
@@ -689,8 +692,7 @@ export class CouncilStore {
     clearTimeout(this.#graces.get(threadId));
     const timer = setTimeout(() => {
       this.#graces.delete(threadId);
-      const thread = this.#gone ? null : this.#core.journal.getThread(threadId);
-      try { if (thread) this.#watchBackground(thread); } catch (error) { this.#core.log('warn', `council member ${threadId}: ${messageOf(error)}`); }
+      this.#timed('council round', `council member ${threadId}`, () => { const thread = this.#core.journal.getThread(threadId); if (thread) this.#watchBackground(thread); });
     }, Math.max(0, until - Date.now()));
     timer.unref?.();
     this.#graces.set(threadId, timer);
@@ -700,8 +702,8 @@ export class CouncilStore {
   #settle(council: Stored, member: CouncilMember, why: string): void {
     const said = member.threadId ? this.#said(council, member.threadId) : null;
     if (!said?.text) return this.#absent(council.id, member.id, council.round, why);
-    this.#record(council, member, said);
-    this.#system(council.id, council.round, `${member.name} did not finish round ${council.round}: ${why}. Its answer is what it wrote before.`);
+    const line = `${member.name} did not finish round ${council.round}: ${why}. Its answer is what it wrote before.`;
+    this.#core.journal.db.transaction(() => { this.#record(council, member, said); this.#system(council.id, council.round, line); })();
   }
 
   #record(council: Stored, member: CouncilMember, said: { text: string; turnIds: string[] }): void {
@@ -779,7 +781,7 @@ export class CouncilStore {
   }
 
   #deliverSoon(id: string): void {
-    if (!this.#gone) setTimeout(() => { if (!this.#gone) this.#deliver(id); }, 0).unref?.();
+    if (!this.#gone) setTimeout(() => this.#core.journal.unattended.run('council answers', () => { if (!this.#gone) this.#deliver(id); }), 0).unref?.();
   }
   #deliverAll(parentId: string): void {
     for (const council of this.#where(`parent_thread_id = ? AND ${UNDELIVERED}`, parentId)) this.#deliver(council.id);
@@ -814,15 +816,16 @@ export class CouncilStore {
     const parent = this.#core.journal.getThread(council.parentThreadId);
     const delivered = () => {
       this.#mutate(id, current => { if (current.delivered) return false; current.delivered = true; });
-      if (!this.#where(`parent_thread_id = ? AND ${UNDELIVERED}`, council.parentThreadId).length) this.#undelivered.delete(council.parentThreadId);
+      return () => { if (!this.#where(`parent_thread_id = ? AND ${UNDELIVERED}`, council.parentThreadId).length) this.#undelivered.delete(council.parentThreadId); };
     };
-    if (!parent || parent.archived) return delivered();
+    if (!parent || parent.archived) return delivered()();
     if (threadActive(parent.status)) { this.#core.threads.cacheKeepalive.yieldTo(parent.id); return; }
     try {
       // Asked between turns, the round's report is not the last request's work: the wait before it counts nothing.
-      this.#core.threads.startTurn(parent.id, this.#message(council), { kind: 'delegation', ...(council.internal.atRest ? { opensRequest: true as const } : {}) });
-      delivered();
+      this.#core.threads.startTurn(parent.id, this.#message(council), { kind: 'delegation', ...(council.internal.atRest ? { opensRequest: true as const } : {}) },
+        { persistAdmission: delivered }); // In the commit that queues the turn: a failed write leaves neither, and no answer goes twice.
     } catch (error) {
+      if (journalLocked(error)) return this.#deliverSoon(id);
       if (isAgentHeld(error)) this.#core.agentRuntime.whenAdmitted(parent.id, `council:${id}`, () => this.#deliver(id));
       this.#core.log('warn', `council ${id} answers not delivered: ${messageOf(error)}`);
     }

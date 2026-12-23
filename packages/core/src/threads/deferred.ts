@@ -1,7 +1,7 @@
 import type { Message, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { TurnHandle } from '../drivers/types.ts';
-import { messageOf } from '../errors.ts';
+import { journalLocked, messageOf } from '../errors.ts';
 import { isAgentHeld } from '../agents/runtime.ts';
 import type { ThreadStore } from '../threads.ts';
 import { MemoryNotices } from './memory-notices.ts';
@@ -166,10 +166,13 @@ export class DeferredInput {
   #recordAnswer(threadId: ThreadId, turnId: string, text: string, createdAt: number, consume: () => void): number {
     const core = this.#core;
     const message: Message = { id: newId('msg_'), threadId, turnId, role: 'user', state: 'complete', createdAt, parts: [{ type: 'text', text }] };
-    core.journal.append({ type: 'message.started', threadId, version: 1, payload: message }, () => {
+    core.bus.afterCommit(() => core.journal.append({ type: 'message.started', threadId, version: 1, payload: message }, () => {
       core.journal.putMessage(message);
       consume();
-    });
+      // An answer that joins a running turn is his next message, as it is when it starts a turn: a pause the core
+      // applied ends in the same commit, or a lock met between the two would have the recorded answer sent again.
+      core.coordination.resumeForUser(threadId);
+    }));
     core.bus.emit('message.started', message);
     core.bus.emit('message.completed', { threadId, messageId: message.id, state: 'complete' });
     return createdAt;
@@ -255,6 +258,16 @@ export class DeferredInput {
     return text.length > 0 ? `${text}\n\n` : '';
   }
 
+  /** Opens the turn a busy thread or a held journal lock put off. A prompt accepted meanwhile took its output and left nothing here. */
+  wakePending(threadId: ThreadId): void {
+    this.#core.journal.unattended.run('background wake', () => {
+      const text = this.pendingWakes.get(threadId);
+      if (text === undefined) return;
+      this.pendingWakes.delete(threadId);
+      this.wake(threadId, text);
+    });
+  }
+
   /**
    * The agent went on by itself once the turn ended: a background shell it
    * started finished. A turn opens for what it writes next; when the thread is
@@ -268,9 +281,16 @@ export class DeferredInput {
       this.pendingWakes.set(threadId, text);
       return;
     }
+    let admitted = false;
     try {
-      this.#threads.startTurn(threadId, display === undefined ? text : { prompt: text, display }, { kind: 'background' });
+      this.#threads.startTurn(threadId, display === undefined ? text : { prompt: text, display }, { kind: 'background' }, { persistAdmission: () => () => { admitted = true; } });
     } catch (error) {
+      // A held journal lock puts the turn off.
+      if (journalLocked(error) && !admitted) {
+        this.pendingWakes.set(threadId, text);
+        this.wakePending(threadId);
+        return;
+      }
       if (isAgentHeld(error)) {
         this.#heldWakes.set(threadId, [...this.#heldWakes.get(threadId) ?? [], text]);
         this.#core.agentRuntime.whenAdmitted(threadId, 'background', () => {

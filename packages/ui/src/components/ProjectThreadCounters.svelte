@@ -27,11 +27,11 @@
    * project's name keeps its room. Wide enough, both stay in the head.
    * `worded`: a phone's list, where no pointer shows a tooltip, writes Done and Archived beside their marks.
    */
-  let { entry, working, controls, collapsed = false, searching = false, away = false, waiting = 0, failed = 0, listed = 0, place = 'head', worded = false }: {
-    entry: ProjectEntry; working: number; controls: string; collapsed?: boolean; searching?: boolean; away?: boolean; waiting?: number; failed?: number; listed?: number; place?: 'head' | 'fold' | 'archived'; worded?: boolean;
+  let { entry, working, controls, collapsed = false, away = false, waiting = 0, failed = 0, listed = 0, place = 'head', worded = false }: {
+    entry: ProjectEntry; working: number; controls: string; collapsed?: boolean; away?: boolean; waiting?: number; failed?: number; listed?: number; place?: 'head' | 'fold' | 'archived'; worded?: boolean;
   } = $props();
   const grouped = $derived(recentPreferences.groupWorking);
-  const open = $derived(!collapsed && !searching && projectGroupOpen(entry, 'working'));
+  const open = $derived(!collapsed && projectGroupOpen(entry, 'working'));
   const failOnly = $derived(failed > 0 && failed >= waiting);
   const name = $derived(projectName(entry.project));
   const waitingLabel = $derived(fill(
@@ -49,7 +49,7 @@
 {#snippet workingCounter(fold: boolean)}
   <button type="button" class={fold ? 'ghost fold-toggle working-fold' : 'ghost counter working worded'} class:yields={!fold && waiting > 0 && grouped && !collapsed} class:away class:active={open && grouped}
     data-testid={fold ? 'project-working-fold-toggle' : 'project-working-toggle'} data-count={working}
-    title={workingLabel} aria-label={workingLabel} aria-expanded={grouped ? open : undefined} aria-controls={grouped ? `${controls}-working` : undefined} disabled={searching || !grouped}
+    title={workingLabel} aria-label={workingLabel} aria-expanded={grouped ? open : undefined} aria-controls={grouped ? `${controls}-working` : undefined} disabled={!grouped}
     onclick={() => toggleProjectGroup(entry, 'working', collapsed)}>
     <span class="mark-word"><span class="work-ring" aria-hidden="true"></span><span class="ui-label word">{strings.sidebar.workingThreads}</span></span><span class="ui-label count">{formatCount(working)}</span>
   </button>

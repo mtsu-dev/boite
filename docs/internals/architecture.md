@@ -128,7 +128,8 @@ projection changes commit in one transaction. Events have versions but are not
 replayed to rebuild the tables. Retention runs one minute after startup and
 daily. Its first ticks build the planner statistics a migration left missing,
 one `ANALYZE` per indexed table that has none, reading about 400 rows per index;
-the open itself analyzes nothing. It then deletes events older than 30 days in
+the open itself analyzes nothing. The tables behind the search index are left
+out: no plan uses their statistics, and `ANALYZE` reads them whole. It then deletes events older than 30 days in
 paced batches while retaining the latest agents revision, and after each prune
 it rebuilds the statistics that prune made stale, the same way. An
 event-retention error keeps the pending statement and pass state for a retry
@@ -161,6 +162,25 @@ written in the transaction of the event that asks or closes it, so its card
 comes back at startup after its events are pruned (schema 45 fills it once from
 the events still kept).
 
+Another connection can hold the write lock: the checkpoint Worker while it
+truncates the WAL, or a tool that opened the file. A transaction takes the lock
+before its first read (`lockFirst` in `journal/write-lock.ts`), because SQLite
+skips `busy_timeout` when a transaction that already read asks to write. A
+throw from a timer, a microtask or a native callback reaches nobody and stops
+the core, so journal work started there goes through `journal.unattended`. It
+tries the lock without waiting. While the lock is held the work has not begun:
+it stays in memory, in order, and is tried again every 200 ms, with one
+`core.log` error once the lock has lasted 5 s. Only a held lock is waited for;
+any other error still stops the core.
+
+A lock taken after that try makes the work run again from the start, so a
+`catch` inside it lets a held lock through (`journalLocked` in `errors.ts`) or
+puts the work back itself. Work that opens a turn records what the turn
+delivers (a wake, a subagent's result, a council's answers) through
+`persistAdmission`, in the commit that queues the turn: a separate write after
+`startTurn` could fail alone and send it twice. A turn whose start meets the lock
+stays queued, with no agent launched, and starts once the lock is gone.
+
 The blur a deferred picture is drawn with before its bytes arrive is a
 `media_previews` row, keyed by message and part, and the light WebP copy the
 timeline draws is a `media_displays` row, both with no event: they are made
@@ -185,8 +205,10 @@ outputs under 32 KiB inline and every `part_blobs` value as text. Three minutes
 after startup the core brings them to the current shape in ticks 250 ms apart
 (`journal/retention.ts`): it moves values one message per tick, then outputs,
 recodes `part_blobs` rows and moves the pictures of `documents` written inline.
-While a message streams, which on a core with many agents is always, it rests 50
-times what its last tick took, so it holds the loop 2 % of the time at most. It
+The [read-ahead Worker](#reading-ahead) reads a message's row before the tick
+does. While a message streams, which on a core with many agents is always, it
+rests 50 times what its last tick held the loop, 2 % of the time at most, and at
+least as long as the tick lasted, Worker included. It
 records where each pass stopped in a setting (`part-blobs:moved-through`,
 `part-blobs:outputs-moved-through`, `part-blobs:recoded-through`,
 `part-blobs:pictures-moved-through`). A finished pass is never scanned again.
@@ -217,7 +239,8 @@ the file, since the core still opens its journal before it writes
 replaced at once. The
 window says the history is being compacted. From then on the compaction ticks
 give free pages back with `PRAGMA incremental_vacuum`, down to 16 MiB kept for
-later writes, and no VACUUM is needed again. The VACUUM runs before the
+later writes, and no VACUUM is needed again. A tick moves pages one by one and
+stops at the first one past 40 ms. The VACUUM runs before the
 journal opens because its copy takes the journal's place: `VACUUM INTO` reads
 one snapshot, so a copy made beside a live core would leave out the writes
 committed while it ran. A VACUUM that does not finish (an
@@ -284,7 +307,16 @@ Deletion stops a conversation and its children before hiding them behind durable
 markers. Restore retains history and previous archive flags without restarting
 agents. The default deletion retention is 30 days; `threadDeletionRetentionDays`
 accepts 0 to 3650, with 0 disabling automatic purge. Startup and minute passes
-purge expired families transactionally. Reads and restoration also check expiry.
+purge expired families, one per turn of the event loop, each checked again when
+its turn comes: a family restored meanwhile stays. One transaction removes the
+family's threads, turns, settings and trash markers and keeps its usage; from
+then on it is gone for everyone. A history that fits one slice (64 rows and 512
+KiB) goes with it. A longer one is named by a `thread-erase:<thread id>` setting,
+and its messages, values, events and trace follow one slice per transaction, 50
+ms apart (`journal/thread-erase.ts`). The setting goes with the last slice, so a
+core stopped in between takes the rest up 30 s after its next start. A row's size
+comes from its header, or from its value read whole on an SQLite before 3.43,
+which has no `octet_length`. Reads and restoration also check expiry.
 A removed project's pending deletions expire on their own schedule. Files, worktrees and branches
 stay on disk; the
 [settled worktree cleanup](development.md#settled-worktree-cleanup) later removes
@@ -385,6 +417,38 @@ rewind left it; it then writes the files as the removed turns left them,
 inserts the same rows at the end of the thread, gives back the session the cut
 dropped under a new generation and emits `message.restored`. The next turn of
 the thread, any other rewind of it and a core restart end the hold.
+
+### Reading ahead
+
+A message row past one page is a chain of 4 KiB pages that SQLite reads one
+after the other, 2,600 for a 10 MB row, and a column stored after `parts`
+(`state`, `created_at`) sits behind all of them. On a journal larger than the
+machine's memory each page can wait for the disk. `journal/read-ahead.ts` has a
+Worker read the rows first on a read-only connection, one per read; the core
+then runs its own statement, which finds the pages in the system's cache. Only
+that statement decides and writes, so an answer is never older than the journal,
+and a Worker that is late, fails or is absent costs time, not correctness. It
+starts at the first read and ends after 15 s without one. A read not over after
+60 s is left to the core, with those that wait behind it, and no other is sent
+until it ends: the Worker cannot stop inside a read.
+
+A journal has two of them. `ahead` serves the background passes: the purge, its
+slices and the old values. `pages` serves what someone waits for. A request on a
+conversation (`threads.get`, `messages.list`, `threads.stats`,
+`delegation.get`, `files.changes`, `files.changeDiff`, `threads.fork`,
+`threads.rewind`) asks it for its rows once one of them held the loop 250 ms
+since the core started (`server/cold-reads.ts`): until then no request waits for
+a Worker. The handler itself stays synchronous, so a snapshot still leaves in
+the tick it was read in, with the text still in memory, and the frames a
+connection sent after it wait their turn.
+
+Reading another agent's conversation always asks for its rows first. Permission
+is checked before they are asked for, and again once they are read, on the state
+of that moment. The Worker and the page take the same walk: the rows of the
+conversation from its end, in the order they were written, until the page is
+full. An older page skips the rows written since by the date the search
+index keeps, and reads a row's own only for a message that is not in it. Only
+the messages shown are read whole.
 
 ## The scheduler tracks independent turns
 

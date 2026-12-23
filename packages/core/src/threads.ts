@@ -18,7 +18,7 @@ import type {
   Thread,
   ThreadId,
   ThreadRewind, ThreadUnrewind,
-  ThreadSummary, Turn, TurnId,
+  DeletedThreadSummary, ThreadSummary, Turn, TurnId,
   TurnInFlightData,
 } from '@boite/contracts';
 import type { Core } from './core.ts';
@@ -65,7 +65,7 @@ import { ProgressState } from './threads/progress.ts';
 import { BackgroundLosses } from './threads/background-loss.ts';
 import { eraseIncognito } from './threads/incognito.ts';
 import { AccountSessions } from './threads/account-sessions.ts';
-import { purgeExpiredThreads } from './threads/deletion-retention.ts';
+import { listDeletedThreads, purgeExpiredThreads } from './threads/deletion-retention.ts';
 import { ThreadCreation } from './threads/creation.ts';
 import { accountRemoved, stayOnAccount } from './threads/account-fallback.ts';
 import { requireAgent } from './threads/agentless.ts';
@@ -544,8 +544,8 @@ export class ThreadStore {
   }
 
   restoreDeleted(threadId: ThreadId): ThreadSummary {
-    this.purgeDeleted();
-    const root = this.#core.journal.listDeletedThreads().find(t => t.id === threadId);
+    this.purgeDeleted(threadId);
+    const root = this.listDeleted().find(t => t.id === threadId);
     if (!root) throw notFound(`threadId: no recoverable deletion for ${threadId}`, { threadId });
     if (root.projectId !== null) this.#core.projects.require(root.projectId);
     const ids = this.#core.journal.append(
@@ -558,7 +558,9 @@ export class ThreadStore {
     return this.#withLoad(this.require(threadId));
   }
 
-  purgeDeleted(): void { purgeExpiredThreads(this.#core); }
+  listDeleted(): DeletedThreadSummary[] { return listDeletedThreads(this.#core); }
+  /** Purges the expired families, or `rootId`'s alone if it expired. */
+  purgeDeleted(rootId?: ThreadId): void { purgeExpiredThreads(this.#core, rootId); }
 
   pin(threadId: ThreadId, pinned: boolean): ThreadSummary {
     this.machineMoves.assertManageable(threadId);
@@ -728,7 +730,7 @@ export class ThreadStore {
           this.#core.journal.putMessage(message);
           if (moved) this.#core.journal.deleteSetting(`${MOVE_NOTE_PREFIX}${threadId}`);
           if (clientRequestId) this.#core.journal.putTurnRequest(threadId, clientRequestId, fingerprint, turn.id, message.id);
-          admitted = persistAdmission?.();
+          admitted = persistAdmission?.(turn);
         });
         const dismissal = !activity && !operation ? this.#core.activity.prepareUserPrompt(threadId, !nativeCommandPrompt(prompt)) : undefined;
         this.#core.bus.emit('message.started', message);
@@ -736,6 +738,9 @@ export class ThreadStore {
         // A status that stays queued tells nobody: the row still loses its pending move note.
         if (moved && this.#core.journal.getThread(threadId)?.status === 'queued') this.#core.bus.emit('thread.updated', this.#withLoad(this.require(threadId)));
         markQueued(this.#core, threadId);
+        // His own message, a resume or a parent's message to its subagent puts the agent back to work,
+        // so a pause the core left on Stop, a failure or a restart ends with it; the owner's stays.
+        if (!activity && !startedBy && (!operation || operation === 'resume' || (operation === 'delegation' && thread.parentThreadId))) this.#core.coordination.resumeForUser(threadId);
         return { reservation, dismissal, admitted };
       }).immediate();
       // Nothing in memory consumes the wake or resumes the agent until the prompt exists on disk.
@@ -745,9 +750,6 @@ export class ThreadStore {
       // A turn of the user's own, once accepted, takes whatever the agent wrote by itself first; a keepalive leaves it for the next.
       if (operation !== 'background' && operation !== 'keepalive') this.deferred.pendingWakes.delete(threadId);
       accepted.dismissal?.();
-      // His own message, a resume or a parent's message to its subagent puts the agent back to work,
-      // so a pause the core left on Stop, a failure or a restart ends with it; the owner's stays.
-      if (!activity && !startedBy && (!operation || operation === 'resume' || (operation === 'delegation' && thread.parentThreadId))) this.#core.coordination.resumeForUser(threadId);
     });
     this.autoCompact.cancel(threadId);
     this.cacheKeepalive.cancel(threadId);

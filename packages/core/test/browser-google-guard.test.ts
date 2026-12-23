@@ -1,6 +1,7 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import type { BrowserAction } from '@boite/contracts';
+import { Cdp } from '../src/browser/cdp.ts';
 import { refuseConsolePicture, throwWithoutGoogleClient, withoutGoogleClient } from '../src/browser/google-guard.ts';
 import { createBrowserFixture } from './browser/fixture.ts';
 import { thrown } from './settle.ts';
@@ -73,6 +74,14 @@ const TICKING = '<title>Ticking</title><div id=box style="width:80px;height:80px
 browserFixture.real('no picture of a Google Cloud console page reaches the agent: no screenshot, no take started there, none that passed through one', async () => {
   const site = Bun.serve({ hostname: '127.0.0.1', port: 0, tls: selfSignedTls(), fetch: () => new Response(TICKING, { headers: { 'content-type': 'text/html' } }) });
   const host = await browserFixture.fakeHost('shell', ['--host-resolver-rules=MAP console.cloud.google.com 127.0.0.1, MAP console.developers.google.com 127.0.0.1', '--ignore-certificate-errors']);
+  // While `late` is a list, pictures wait in it: a busy encoder sends those of a page once the tab has left it.
+  let late: (() => void)[] | null = null;
+  const on = Cdp.prototype.on;
+  const pictures = spyOn(Cdp.prototype, 'on').mockImplementation(function (this: Cdp, method, listener) {
+    return on.call(this, method, method !== 'Page.screencastFrame' ? listener : (...picture) => {
+      if (late) late.push(() => listener(...picture)); else listener(...picture);
+    });
+  });
   try {
     await host.app.call('browser.hostAttach', {});
     const { agent, threadId } = browserFixture;
@@ -97,6 +106,16 @@ browserFixture.real('no picture of a Google Cloud console page reaches the agent
     await Bun.sleep(500);
     expect(await thrown(command({ kind: 'recording-stop' }))).toThrow('Google Cloud console');
     expect(await thrown(command({ kind: 'recording-stop' }))).toThrow('no browser recording has started');
+    // The same when every picture of the console comes after the tab left it.
+    await command({ kind: 'recording-start' });
+    late = [];
+    await command({ kind: 'navigate', url: cloud });
+    await Bun.sleep(1000);
+    await command({ kind: 'navigate', url: page });
+    const delayed = late; late = null;
+    for (const deliver of delayed) deliver();
+    await Bun.sleep(500);
+    expect(await thrown(command({ kind: 'recording-stop' }))).toThrow('Google Cloud console');
     // One that stops on the console.
     await command({ kind: 'recording-start' });
     await Bun.sleep(500);
@@ -115,8 +134,11 @@ browserFixture.real('no picture of a Google Cloud console page reaches the agent
     await Bun.sleep(1000);
     const { recording, tabId } = await command({ kind: 'recording-stop' });
     expect(recording!.frames).toBeGreaterThan(0);
+    // Finished, it outlives a visit to the console.
+    await command({ kind: 'navigate', url: cloud });
+    expect((await agent.call('browser.command', { threadId, tabId, action: { kind: 'recording-read', recordingId: recording!.id, offset: 0, maxBytes: 1024 } })).value).toMatchObject({ nextOffset: 1024 });
     await agent.call('browser.command', { threadId, tabId, action: { kind: 'recording-discard', recordingId: recording!.id } });
-  } finally { await host.close(); site.stop(true); }
+  } finally { pictures.mockRestore(); await host.close(); site.stop(true); }
 }, 150_000);
 
 browserFixture.real('the client file Google\'s console downloads is sealed: no agent reads it or its name, and only the core takes it, once', async () => {

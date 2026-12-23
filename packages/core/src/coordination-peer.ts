@@ -8,7 +8,7 @@ import { CLOCK_ERROR } from './peer-clock.ts';
 import { verify } from 'node:crypto';
 import type { AgentContact, AgentLetter, CoordinationPeer } from '@boite/contracts';
 import { text } from './coordination-letter.ts';
-import { checkRemoteContact, PARTIAL, readTranscript, searchContacts, searchWords, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
+import { checkRemoteContact, PARTIAL, readTranscript, searchContacts, searchWords, transcriptAhead, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
 import { boundedBody, BOT_OPERATIONS, HANDOVER_HELD, RATE_ERROR, type BotOperation, type Envelope } from './coordination-wire.ts';
 import { pack, SEALED, sealResponse, unpack, type Sealing } from './group/seal.ts';
 import type { Core } from './core.ts';
@@ -20,6 +20,15 @@ import { machineSettingChanged, readMachineSetting } from './threads/group-spawn
 import { policedRoutes } from './coordination-group.ts';
 import { awaitingImport, heldLetter } from './contacts/handover.ts';
 import { assertContacts, contactsPeerRefusal } from './contacts/switch.ts';
+
+/**
+ * How many requests a minute one machine may have answered. An agent that
+ * lists or searches every reachable conversation spends about ten: the
+ * directory, the contacts behind the member and each of their lists. A machine
+ * of the group works for the same owner and may hold dozens of agents; a
+ * contact, or a machine linked by hand, asks for itself.
+ */
+export const REQUESTS_PER_MINUTE = { member: 600, other: 120 };
 
 /** What the desk reads of the coordination it answers for. */
 export interface PeerSide {
@@ -69,6 +78,7 @@ export class PeerDesk {
     // These HTTP requests bypass the owner RPC gate, including ones carried by an existing link.
     try { policedRoutes(this.#core, peer); }
     catch { return new Response('forbidden', { status: 403 }); }
+    const quota = this.#core.group.peers().some(member => member.coreId === peer.coreId) ? REQUESTS_PER_MINUTE.member : REQUESTS_PER_MINUTE.other;
     let envelope: Envelope;
     let sealing: Sealing | null = null;
     try {
@@ -97,7 +107,7 @@ export class PeerDesk {
       this.rates.set(peer.coreId, rate);
       // Remembered before the quota decides, so a request recorded and sent again never spends the member's allowance, in this minute or,
       // turned away here, in the next. Up to three times the quota by name; past that by date, nothing as old being taken again: bounded either way.
-      if (++rate.count <= 360) this.nonces.set(key, now);
+      if (++rate.count <= quota * 3) this.nonces.set(key, now);
       else rate.floor = Math.max(rate.floor ?? 0, envelope.at);
       // A member that sent a signed request is up, even past its quota: the next tick offers it the roster, whatever its wait.
       this.#core.group.backoff.heard(peer.coreId);
@@ -106,7 +116,7 @@ export class PeerDesk {
       // And its copy of the contacts, when it is behind.
       this.#core.contacts.members.heard(peer.coreId);
       // When its minute ends, signed with the refusal: the member can wait it out rather than ask again at once.
-      if (rate.count > 120) return this.#signed({ nonce: envelope.nonce, error: RATE_ERROR, retryMs: rate.since + 60_001 - now }, 429, sealing);
+      if (rate.count > quota) return this.#signed({ nonce: envelope.nonce, error: RATE_ERROR, retryMs: rate.since + 60_001 - now }, 429, sealing);
     } catch { return new Response('invalid signed message', { status: 403 }); }
     const groupOnly = envelope.operation === 'group.sync' || envelope.operation === 'group.push' || envelope.operation === 'contact.route' || envelope.operation === 'contact.hand'
       || envelope.operation.startsWith('thread.') || envelope.operation === 'project.add' || envelope.operation.startsWith('delegation.') || envelope.operation.startsWith('setting.') || envelope.operation.startsWith('bot.'); // the group's own: sealed, from a member
@@ -167,9 +177,16 @@ export class PeerDesk {
         } else if (envelope.operation === 'read') {
           if (!currentPeer.readThreads) throw refused('agents on this machine are not allowed to read conversations; enable their access in Machines on the destination');
           const { threadId, ...query } = readParams(envelope.payload);
-          const entry = this.#side.directory().find(a => a.threadId === threadId) ?? this.#side.readable(threadId);
-          if (!entry) throw refused('read.threadId: not a thread open to other machines');
-          result = readTranscript(this.#core.journal.db, threadId, entry, query, id => this.#core.journal.streamingMessage(id));
+          const opened = (): AgentContact => {
+            if (this.#side.trusted().find(p => p.coreId === peer.coreId)?.readThreads !== true) throw refused('peer permission revoked');
+            const entry = this.#side.directory().find(a => a.threadId === threadId) ?? this.#side.readable(threadId);
+            if (!entry) throw refused('read.threadId: not a thread open to other machines');
+            return entry;
+          };
+          opened();
+          await transcriptAhead(this.#core.journal.pages, threadId, query);
+          // The pages came off this thread: a revoke or a thread closed meanwhile wins.
+          result = readTranscript(this.#core.journal.db, threadId, opened(), query, id => this.#core.journal.streamingMessage(id));
         } else if (envelope.operation === 'receipt') result = this.receipt(peer.coreId, envelope.payload);
         else if (envelope.operation === 'group.sync') result = this.#core.group.receive(peer, envelope.payload);
         else if (envelope.operation === 'group.push') result = this.#core.push.relayed(peer, envelope.payload);

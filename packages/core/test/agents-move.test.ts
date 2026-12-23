@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Database } from 'bun:sqlite';
 import { AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, type AgentProfile, type CoordinationPeer } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { MEMORY_ARCHIVE } from '../src/agents/context.ts';
@@ -593,6 +594,28 @@ test('a waiting move whose answer is lost stays waiting, says so once, and finis
   const lines = desk.core.journal.listMessages(threadId).map(m => String((m.parts[0] as { text?: string }).text ?? ''));
   expect(lines.filter(line => line.startsWith('Not moved yet:'))).toHaveLength(1);
   expect(pc.core.workforce.records.list('profile').filter(p => p.id === agent.id)).toHaveLength(1);
+}, 60_000);
+
+test('a journal lock taken once the mochi\'s records are gone from here leaves no part of the move undone', async () => {
+  const { desk, owner, pcId } = await group();
+  const { agent } = await makeAgent(desk, owner);
+  const { db } = desk.core.journal;
+  const other = new Database(db.filename);
+  const forget = desk.core.agentRuntime.forget.bind(desk.core.agentRuntime);
+  const met = spyOn(desk.core.agentRuntime, 'forget').mockImplementationOnce(agentId => {
+    forget(agentId);
+    db.exec('PRAGMA busy_timeout = 20');
+    other.exec('BEGIN IMMEDIATE');
+    setTimeout(() => { other.close(); db.exec('PRAGMA busy_timeout = 5000'); }, 400);
+  });
+  await owner.call('agents.move.queue', { agentId: agent.id, machine: pcId, requestId: 'locked-1' });
+  await waitFor(() => desk.core.journal.getSetting('agents:moved-out:locked-1') !== undefined, 10_000);
+  expect(met).toHaveBeenCalled();
+  expect(desk.core.journal.getSetting('agents:moving-out:locked-1')).toBeUndefined();
+  expect(desk.core.journal.getSetting(`agents:move-queued:${agent.id}`)).toBeUndefined();
+  expect(desk.core.workforce.moves.moving(agent.id)).toBe(false);
+  expect(existsSync(desk.core.workforce.resident.brainPath(agent.id))).toBe(false);
+  expect(await owner.call('agents.move', { agentId: agent.id, machine: pcId, requestId: 'locked-1' })).toMatchObject({ agentId: agent.id, machine: pcId });
 }, 60_000);
 
 test('a waiting move outlives a restart of the machine the mochi leaves', async () => {
