@@ -14,6 +14,7 @@ use crate::{
 use api::{
     ThreadId,
     letters::{Letter, Origin},
+    moves::MachineMove,
     threads::Thread,
     turns::{Operation, Turn, TurnStatus},
     wakes::{JobWake, JobWakeParams, Outcome},
@@ -49,6 +50,9 @@ fn take(tx: &mut Tx, JobWakeParams { thread_id, job, text }: JobWakeParams) -> R
     }
     if team::step(tx, thread.id)?.is_some() || team::council(tx, thread.id)?.is_some() {
         return ignored("a workflow step or a reviewer answers its run once");
+    }
+    if matches!(thread.machine_move, Some(MachineMove::Moved { .. })) {
+        return ignored("the thread moved to another machine");
     }
     if talk::is_held(tx, thread.id)? || thread.parent_thread_id.is_some() && team::is_held(tx, &thread)? {
         return ignored("the thread is paused");
