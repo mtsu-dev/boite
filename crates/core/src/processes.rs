@@ -8,7 +8,6 @@
 use crate::{
     App,
     error::Result,
-    logs::story,
     router::{Ctx, Routes},
     secrets::mask::Known,
     store::{Document, Tx},
@@ -17,37 +16,17 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    logs::Level,
     resources::ProcessRecord,
     threads::Thread,
-    trace::{Exited, FocusPushed, Get, MOST, Muted, Started},
+    trace::{Exited, Get, MOST, Started},
 };
 use host::{Measure, Process};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// How much of its command line a process keeps: enough to tell two of them apart.
 const LINE: usize = 400;
 /// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between.
 const DRIFT: u64 = 2000;
-
-/// What the guard of the screen and of the sound did to a program of an agent. `window` is the title of the one that was
-/// put behind again, with whether what the person had in front is back there. None: its sound was muted.
-#[expect(dead_code, reason = "the guard of the screen and the sound calls it, and is not here yet")]
-pub fn guarded(app: &App, thread_id: ThreadId, pid: u32, window: Option<(String, bool)>) {
-    let at = Time::now();
-    let (event, message) = match &window {
-        Some((_, restored)) => {
-            ("process.focus-pushed", format!("a window of pid {pid} was pushed back; restored={restored}"))
-        }
-        None => ("process.muted", format!("the audio of pid {pid} is muted")),
-    };
-    story::about(thread_id, Level::Info, ("process", event), message, Value::Null);
-    match window {
-        Some((title, restored)) => app.hub.lock().emit(&FocusPushed { thread_id, pid, title, restored, at }),
-        None => app.hub.lock().emit(&Muted { thread_id, pid, at }),
-    }
-}
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|Ctx { app, .. }, asked| async move {
