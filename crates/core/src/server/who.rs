@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     Caller,
+    agent::door,
     devices::{self, Known},
     error::{Error, Result},
     group, plugins,
@@ -127,7 +128,7 @@ impl Server {
             return Ok(Some(Caller::Owner));
         }
         self.app.read(|view| {
-            let agent = view.one("SELECT id FROM runs WHERE token = ?1", [key])?;
+            let agent = door::holder(view, key)?;
             Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?).or_else(|| plugins::holder(self.app, key)))
         })
     }
