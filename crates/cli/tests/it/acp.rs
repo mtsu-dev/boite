@@ -48,6 +48,8 @@ impl Scene {
                 "limit": { "context": context, "output": 8000 } })
         };
         let config = json!({
+            // It writes this line itself where it is missing, and a file that changed is read by a new process.
+            "$schema": "https://opencode.ai/config.json",
             "autoupdate": false,
             "permission": { "bash": "ask", "shell": "ask", "edit": "allow" },
             "model": "stage/one",
@@ -59,9 +61,12 @@ impl Scene {
                 "models": { "one": model(100_000), "two": model(50_000) },
             } },
         });
+        // In a file: what Boite has to tell it is in its environment.
+        let settings = if is_first { ".config/opencode" } else { ".config/opencode-v2/opencode" };
+        crate::core::write(folder.path(), &format!("{settings}/opencode.json"), config.to_string());
         // Version 1 would fill its new settings folder with 170 MB of packages.
         let offline = "OPENCODE_DISABLE_MODELS_FETCH=1 npm_config_registry=http://127.0.0.1:9";
-        let text = format!("export {offline} OPENCODE_CONFIG_CONTENT='{config}'\nexec '{}' \"$@\"", real.display());
+        let text = format!("export {offline}\nexec '{}' \"$@\"", real.display());
         crate::core::script(&folder.path().join("bin").join(name), &text);
         Some(Self { folder, stage, provider })
     }

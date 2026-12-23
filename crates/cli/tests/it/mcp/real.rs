@@ -44,10 +44,10 @@ async fn codex_calls_a_tool() {
 
 #[tokio::test]
 async fn opencode_calls_a_tool() {
-    // All the servers are behind one tool. Version 1 has it by its name, and version 2 calls it from a program: each
-    // refuses the other's call.
+    // Version 1 has all the servers behind one tool. Version 2 finds the tools of each by itself, and calls them from a
+    // program. Each refuses the other's call.
     let read = json!({ "server": "notes", "tool": "read_note", "arguments": { "title": "one" } });
-    let program = json!({ "code": format!("return await tools.mcp.call({read})") });
+    let program = json!({ "code": r#"return await tools["boite-managed-notes"].read_note({ title: "one" })"# });
     let calls = [vec![Say::Call("mcp_call", read)], vec![Say::Call("execute", program)]];
     let script = calls.into_iter().chain([vec![Say::Text("It says 1789.")]]);
     let Some(scene) = acp::Scene::open("opencode", script).await else { return };
