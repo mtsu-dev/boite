@@ -288,32 +288,6 @@ async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Res
     }
 }
 
-/// The model that does small things for the core: the newest of the smallest family an account has. `None` leaves it to
-/// the agent.
-pub fn small(db: &Db, provider: &Provider, protocol: Protocol, account: AccountId) -> Result<Option<String>> {
-    let (families, otherwise): (&[&str], _) = match protocol {
-        Protocol::Claude => (&["haiku"], "haiku"),
-        Protocol::Codex => (&["luna", "mini"], "gpt-6-luna"),
-        Protocol::Acp | Protocol::Echo | Protocol::Muse => return Ok(None),
-    };
-    let listed = kept(db, account)?.map(|kept| kept.models.read()).transpose()?;
-    let listed = listed.unwrap_or_else(|| provider.models.clone());
-    let of = |family: &&str| newest(&listed, |id| id.split('-').any(|word| word == *family));
-    Ok(Some(families.iter().find_map(of).unwrap_or(otherwise).into()))
-}
-
-/// The newest of the models that `is_one` says yes to, but for a variant such as `[1m]`.
-pub fn newest<'a>(listed: impl IntoIterator<Item = &'a Model>, is_one: impl Fn(&str) -> bool) -> Option<&'a str> {
-    let ids = listed.into_iter().map(|model| &*model.id);
-    ids.filter(|id| !id.contains('[') && is_one(id)).max_by_key(|id| version(id))
-}
-
-/// The numbers in the name of a model, but for the date of its release.
-fn version(id: &str) -> Vec<u32> {
-    let numbers = id.split(|letter: char| !letter.is_ascii_digit()).filter(|number| number.len() != 8);
-    numbers.filter_map(|number| number.parse().ok()).collect()
-}
-
 /// A conversation listed them as it started. Claude Code puts the model it is started on in that list, whether it still
 /// offers it or not.
 pub fn heard(tx: &mut Tx, account: &Account, models: Vec<Model>, on: Option<&str>) -> Result<()> {
@@ -376,14 +350,8 @@ pub fn drop_changed(tx: &mut Tx, before: &[Arc<Provider>], now: &[Arc<Provider>]
 
 #[cfg(test)]
 mod tests {
-    use super::{Kept, version};
+    use super::Kept;
     use api::providers::{Choice, Efforts, Model};
-
-    #[test]
-    fn a_later_model_has_a_larger_number() {
-        assert!(version("claude-haiku-5-5") > version("claude-haiku-4-5-20251001"));
-        assert!(version("gpt-6-luna") > version("gpt-5.6-luna"));
-    }
 
     #[test]
     fn a_held_model_is_an_older_one_or_fills_what_the_list_does_not_say() {

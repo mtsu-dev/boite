@@ -6,6 +6,7 @@
 pub mod identity;
 pub mod linked;
 pub mod logins;
+mod remove;
 pub mod share;
 mod standing;
 
@@ -14,18 +15,16 @@ pub use standing::{session_file, standing, status};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    gateway, limits, mochis,
+    gateway, limits,
     providers::{self, Provider, behind, models},
     router::{Ctx, Routes},
     store::{Db, Row, Tx},
-    token, turns,
+    token,
 };
 use agents::{Env, Protocol, Session};
 use api::{
-    AccountId, DONE, Done, Time,
-    accounts::{
-        self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, Removed, RenameParams, Updated,
-    },
+    AccountId, Time,
+    accounts::{self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, RenameParams, Updated},
     threads::Thread,
 };
 use serde_json::json;
@@ -73,7 +72,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<accounts::Check, _>(|Ctx { app, .. }, CheckParams { account_id, refresh }| async move {
         if refresh { identity::check(app, account_id).await } else { app.write(|tx| look(tx, account_id, false)) }
     });
-    routes.call::<accounts::Remove, _>(remove);
+    routes.call::<accounts::Remove, _>(remove::remove);
     logins::routes(routes);
 }
 
@@ -337,74 +336,4 @@ pub fn changed_hands(tx: &mut Tx, which: impl Fn(&Account) -> bool) -> Result<()
         }
     }
     limits::tell(tx)
-}
-
-/// The account goes with its login. Its conversations stay, and wait for another.
-async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
-    let app = ctx.app;
-    app.read(|view| removable(view, id))?;
-    logins::cancel(app, id).await?;
-    let _left = app.errands.clear(id).await;
-    let is_linked = app.write(|tx| {
-        // Something may have begun meanwhile.
-        let account = removable(tx, id)?;
-        let is_linked = linked::is_it(&account);
-        if is_linked {
-            linked::keep(tx, None)?;
-        } else if account.isolation_dir.is_none() {
-            let mut removed: BTreeSet<String> = tx.document(REMOVED)?;
-            removed.insert(account.provider_id.clone());
-            tx.put_document(REMOVED, &removed)?;
-        }
-        forget(tx, &account)?;
-        // An idle agent still has the login.
-        turns::let_go(tx, "providerId", &account.provider_id)?;
-        Ok(is_linked)
-    })?;
-    if is_linked {
-        spawn_blocking(move || providers::reload(app)).await??;
-    }
-    // Never what the row says: a folder of ours, or none. The folders it shares are links, which go alone.
-    let folder = folder(app, id);
-    let place = folder.display().to_string();
-    if let Err(error) = spawn_blocking(move || host::remove_folder(&folder)).await? {
-        refuse!("The account is removed, but {place} could not be deleted: {error}");
-    }
-    Ok(DONE)
-}
-
-/// Only an account that nothing runs on can go.
-fn removable(db: &Db, id: AccountId) -> Result<Account> {
-    let account = db.get::<Account>(id)?;
-    if mochis::uses(db, id)? {
-        refuse!(
-            { "accountId": id },
-            "this account is used by a mochi; choose another account in its settings first"
-        );
-    }
-    let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
-                AND data ->> '$.execution.accountId' = ?1 LIMIT 1";
-    if db.one::<i64>(busy, [id])?.is_some() {
-        refuse!(
-            { "accountId": id },
-            "this account is running a turn; stop it or wait for it before removing the account"
-        );
-    }
-    Ok(account)
-}
-
-/// Takes an account and all that is known of it out of the journal.
-fn forget(tx: &mut Tx, account: &Account) -> Result<()> {
-    let account_id = account.id;
-    tx.remove::<Account>(account_id)?;
-    if let Some(home) = &account.isolation_dir {
-        tx.app.missed.lock().remove(Path::new(home));
-    }
-    tx.app.checks.refusals.lock().remove(&account_id);
-    forget_refusal(tx, account_id)?;
-    limits::forget(tx, account_id, true)?;
-    models::forget(tx, account_id)?;
-    mochis::revoke(tx, account_id)?;
-    tx.emit(&Removed { account_id });
-    Ok(())
 }

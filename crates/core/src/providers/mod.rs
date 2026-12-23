@@ -12,6 +12,7 @@ pub mod models;
 pub mod newest;
 mod origin;
 mod provider;
+pub mod small;
 pub mod updates;
 
 use crate::{
