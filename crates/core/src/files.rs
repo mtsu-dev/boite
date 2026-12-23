@@ -1,7 +1,7 @@
 //! The files of the folder a conversation works in: listed, read and saved, and never one outside of it.
 
 mod kinds;
-mod place;
+pub mod place;
 mod sides;
 
 pub use kinds::mime;

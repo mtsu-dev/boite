@@ -105,7 +105,8 @@ fn status(app: &'static App) -> Result<Status> {
             provider_id: provider.id.clone(),
             name: provider.name.clone(),
             runs_hooks,
-            reports: runs_hooks && matches!(provider.protocol, Some(Protocol::Claude | Protocol::Codex)),
+            reports: runs_hooks
+                && matches!(provider.protocol, Some(Protocol::Claude | Protocol::Codex | Protocol::Dsh)),
             sources: provider.hook_sources.iter().filter(|_| runs_hooks).map(|from| source(&provider, from)).collect(),
             accounts: own.filter_map(|account| shared(&provider, account)).collect(),
             counts: counts.get(&provider.id).copied().unwrap_or_default(),

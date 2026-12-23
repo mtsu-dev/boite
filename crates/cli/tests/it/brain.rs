@@ -107,6 +107,10 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
     core.turn(thread, "Two").await;
     let said = told(&folder, thread);
     assert!(said.contains("Never say please.") && !said.contains("You run in Boite"), "{said}");
+    // Of others that can work for it, an agent is told once somebody asks for that.
+    assert!(!said.contains("boite delegate"), "{said}");
+    core.turn(thread, "Have a Subagent look").await;
+    assert!(told(&folder, thread).contains("boite delegate spawn"));
 
     // A person calls the skill that agents are not told of.
     let commands = json!(core.call::<Commands>(Empty {}).await);

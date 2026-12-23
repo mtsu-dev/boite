@@ -25,6 +25,19 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     fs::rename(part, path)
 }
 
+/// Writes the files that a process starts with, unless they are there. One that holds a secret is for this user alone.
+pub fn write_all(files: &[(String, String)], secret: impl Fn(&str) -> Option<String>) -> io::Result<()> {
+    for (path, text) in files {
+        let path = Path::new(path);
+        match secret(text) {
+            Some(text) => write_private(path, text.as_bytes())?,
+            None if fs::read_to_string(path).is_ok_and(|known| known == *text) => {}
+            None => write_whole(path, text)?,
+        }
+    }
+    Ok(())
+}
+
 fn part(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{}.part", path.file_name().unwrap_or_default().to_string_lossy()))
 }

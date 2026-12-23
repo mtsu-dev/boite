@@ -1,7 +1,12 @@
 //! What has to happen to an agent at some moment, if nothing else does before.
 
 use super::agent::Agent;
-use crate::{error::Result, settings::settings};
+use crate::{
+    error::Result,
+    settings::settings,
+    turns::ends::{Again, End},
+};
+use agents::Out;
 use api::threads::Thread;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -22,6 +27,8 @@ pub enum Due {
     Show,
     /// It worked, nobody asked for more, and it has been kept ready long enough.
     Close,
+    /// It never got ready for its turn.
+    GiveUp,
     /// It did not do as it was told.
     Kill,
 }
@@ -38,13 +45,19 @@ impl Agent {
         }
         if self.run.turn.is_some() {
             self.close_at = None;
+            let step = self.codec.unanswered();
+            if self.opening.as_ref().map(|(step, _)| step) != step.as_ref().map(|(step, _)| step) {
+                self.opening = step.map(|(step, limit)| (step, now + limit));
+            }
             if self.run.interrupted {
                 self.kill_at.get_or_insert(if self.codec.hears() { now + STOPS } else { now });
             }
         } else {
-            self.kill_at = None;
+            (self.kill_at, self.opening) = (None, None);
             if !self.run.background.is_empty() {
                 self.close_at = None;
+            } else if self.codec.is_spent() {
+                self.close_at = Some(now);
             } else if self.close_at.is_none() {
                 let minutes = self.app.read(|view| {
                     let private = view.get::<Thread>(self.run.thread)?.is_private();
@@ -58,7 +71,13 @@ impl Agent {
     }
 
     pub fn next_due(&self) -> (Instant, Due) {
-        let dues = [(self.show_at, Due::Show), (self.close_at, Due::Close), (self.kill_at, Due::Kill)];
+        let gives_up = self.opening.as_ref().map(|(_, at)| *at);
+        let dues = [
+            (self.show_at, Due::Show),
+            (self.close_at, Due::Close),
+            (gives_up, Due::GiveUp),
+            (self.kill_at, Due::Kill),
+        ];
         let first = dues.into_iter().filter_map(|(at, due)| Some((at?, due))).min_by_key(|(at, _)| *at);
         first.unwrap_or((Instant::now() + Duration::from_secs(3600), Due::Nothing))
     }
@@ -75,6 +94,25 @@ impl Agent {
                 self.hand_over()?;
                 if self.run.turn.is_none() {
                     self.close();
+                }
+            }
+            Due::GiveUp => {
+                let mut goes_on = false;
+                self.commit(|_, codec, _| {
+                    let mut out = Out::default();
+                    goes_on = codec.late(&mut out);
+                    Ok(out)
+                })?;
+                if !goes_on {
+                    if let Some((step, limit)) = self.codec.unanswered()
+                        && let Some(turn) = self.run.turn
+                    {
+                        let why = format!("{step} within {} s", limit.as_secs());
+                        self.app.write(|tx| self.run.end(tx, turn, End::Cut { why, again: Again::IfAsked }))?;
+                    }
+                    self.close();
+                    self.opening = None;
+                    self.child.kill(PATIENCE / 5);
                 }
             }
             Due::Kill => {

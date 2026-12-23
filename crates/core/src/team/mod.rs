@@ -12,14 +12,16 @@ mod ends;
 pub mod far;
 mod guide;
 mod models;
+mod natives;
 mod parent;
 mod pause;
+mod programs;
 mod spawn;
 mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use ends::{ask_final, ended, recover, settle, work_ended};
-pub use guide::guide;
+pub use guide::{guide, is_wanted};
 pub use models::{Chosen, choose_for, known};
 pub use pause::{let_read, stopped, unpause, wrote_since};
 pub use spawn::{For, OFF, Ready, Wanted, born, prepare};

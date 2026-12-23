@@ -155,6 +155,7 @@ pub fn launch(session: &Session) -> Launch {
         program: session.program.clone(),
         args: vec!["echo".into()],
         env: set.into_iter().filter(|(_, value)| value.is_some()).map(|(key, value)| (key.into(), value)).collect(),
+        ..Launch::default()
     }
 }
 
@@ -176,13 +177,13 @@ pub struct Echo {
 const WINDOW: Option<u64> = Some(2000);
 
 /// Whether nothing is to be asked in this mode.
-fn trusts(session: &Session) -> bool {
-    matches!(session.permission_mode, PermissionMode::Yolo | PermissionMode::BypassPermissions)
+fn trusts(mode: PermissionMode) -> bool {
+    matches!(mode, PermissionMode::Yolo | PermissionMode::BypassPermissions)
 }
 
 impl Echo {
     pub fn open(session: &Session, _: &mut Out) -> Self {
-        Self { trusted: trusts(session), ..Self::default() }
+        Self { trusted: trusts(session.permission_mode), ..Self::default() }
     }
 
     fn usage(&self, words: u64) -> Event {
@@ -233,7 +234,13 @@ impl Codec for Echo {
                     out.event(Event::Context { tokens, window: WINDOW });
                 }
                 let trigger = if asked { Trigger::Manual } else { Trigger::Auto };
-                Event::part(Part::Compaction { trigger, pre_tokens: before, post_tokens: after, summary: None })
+                Event::part(Part::Compaction {
+                    trigger,
+                    pre_tokens: before,
+                    post_tokens: after,
+                    summary: None,
+                    background: None,
+                })
             }
             Output::Left(work) => Event::Background(
                 work.into_iter()
@@ -305,9 +312,19 @@ impl Codec for Echo {
 
     /// Neither its effort nor its speed changes what it says, and it asks before its calls or not as it is told last.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
-        self.trusted = trusts(to);
+        self.trusted = trusts(to.permission_mode);
         let Session { permission_mode, effort, speed, .. } = to.clone();
         Session { permission_mode, effort, speed, ..from.clone() } == *to
+    }
+
+    fn retune(&mut self, _: &Session, to: &Session, out: &mut Out) {
+        out.event(Event::Effort(to.effort.clone()));
+        out.event(Event::Speed(to.speed.clone()));
+    }
+
+    fn allow(&mut self, mode: PermissionMode, _: &mut Out) -> bool {
+        self.trusted = trusts(mode);
+        true
     }
 
     fn steers(&self) -> bool {

@@ -43,8 +43,9 @@ pub enum Again {
     IfAsked,
 }
 
-pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<()> {
-    let turn = tx.edit(turn, |turn: &mut Turn| {
+/// What the agent used so far in a turn is of that turn.
+pub(super) fn count(tx: &mut Tx, turn: TurnId, usage: Option<Usage>) -> Result<Turn> {
+    tx.edit(turn, |turn: &mut Turn| {
         turn.usage = match (turn.usage.take(), usage) {
             (Some(before), Some(more)) => Some(before + more),
             (before, more) => before.or(more),
@@ -52,7 +53,11 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         if let Some(usage) = &mut turn.usage {
             usage.buckets = Some(1);
         }
-    })?;
+    })
+}
+
+pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<()> {
+    let turn = count(tx, turn, usage)?;
     let account = turn.execution.account_id;
     match end {
         End::Said(Outcome::Done) => {
@@ -96,7 +101,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
 }
 
 /// The agent is done with what it was told, and the turn is not over.
-fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
+pub(super) fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
     asks::withdraw(tx, turn.thread_id, None)?;
     messages::close(tx, turn.id, MessageState::Complete)
 }

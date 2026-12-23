@@ -1,14 +1,15 @@
 //! What is said in a conversation: messages, made of parts.
 
 mod files;
+mod news;
 
 pub use files::*;
+pub use news::*;
 
 use crate::{
-    Audience::Watchers,
     CouncilId, DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
-    call::{events, methods},
+    call::methods,
     hooks,
     json::split,
     none,
@@ -16,6 +17,7 @@ use crate::{
     secrets::{CardStatus, Lifetime},
     settings::Language,
     steps::Deed,
+    team::NativeUpdate,
     turns::Turn,
     windows,
 };
@@ -138,6 +140,9 @@ pub enum Part {
         post_tokens: Option<u64>,
         #[serde(default, skip_serializing_if = "none")]
         summary: Option<String>,
+        /// It was made while the agent worked on.
+        #[serde(default, skip_serializing_if = "none")]
+        background: Option<bool>,
     },
     Notice {
         notice: Value,
@@ -240,6 +245,9 @@ pub struct Tool {
     /// How many it read or changed, for the copies that leave them out.
     #[serde(default, skip_serializing_if = "none")]
     pub lines: Option<u32>,
+    /// What it says of the agents it started or looked at, when it says so in as many words.
+    #[serde(default, skip_serializing_if = "none")]
+    pub native_agents: Option<Vec<NativeUpdate>>,
     /// Only on a command the person ran.
     #[serde(default, skip_serializing_if = "none")]
     pub user_run: Option<UserRun>,
@@ -366,42 +374,4 @@ pub struct PartParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ThinkingAnswer {
     pub text: String,
-}
-
-events! {
-    Started = "message.started", |event| Watchers(event.0.head.thread_id), DEVICE;
-    /// Text added at the end of a text or thinking part.
-    Delta = "message.delta", |event| Watchers(event.thread_id), DEVICE;
-    /// A part appeared, or changed as a whole.
-    PartChanged = "message.part", |event| Watchers(event.thread_id), DEVICE;
-    Completed = "message.completed", |event| Watchers(event.thread_id), DEVICE;
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Started(pub Message);
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Delta {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub part_index: usize,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PartChanged {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub part_index: usize,
-    pub part: Json<Part>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Completed {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub state: MessageState,
 }

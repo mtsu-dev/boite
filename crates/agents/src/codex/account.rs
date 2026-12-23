@@ -1,68 +1,54 @@
-//! What Codex counts and offers: tokens, the plan's limits, models and skills. And what its failures call for.
+//! What Codex counts and offers: tokens, models and skills. And what the person might say next.
 
-use super::{Asked, Codex};
+use super::{Asked, Codex, Prediction, State};
 use crate::{
-    Event, Failure, Out, Outcome,
-    read::{list, string, text},
+    Event, Out, Outcome,
+    read::{list, string, text, words},
 };
 use api::{
-    Time,
-    accounts::{CreditKind, Credits, Limits, ResetCredits, Window},
     providers::{Choice, Efforts, Model},
     threads,
     turns::Usage,
 };
 use serde_json::{Value, json};
-use std::array::from_fn;
+use std::{array::from_fn, collections::BTreeMap, mem::take};
+
+/// It lists its models a page at a time. More of them than this is no list any more.
+const LISTED: usize = 1000;
 
 /// Tokens as Codex counts them: the input, what of it the cache had, what of it the cache took, and the output.
 pub(super) type Counts = [u64; 4];
 
-fn counts(usage: &Value) -> Counts {
+pub(super) fn counts(usage: &Value) -> Counts {
     ["inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "outputTokens"]
         .map(|key| usage[key].as_u64().unwrap_or_default())
 }
 
+fn used([input, read, written, output_tokens]: Counts) -> Usage {
+    Usage {
+        input_tokens: input.saturating_sub(read + written),
+        output_tokens,
+        cache_read_tokens: read,
+        cache_write_tokens: written,
+        ..Usage::default()
+    }
+}
+
 impl Codex {
     /// Codex tells what the conversation used and what its last request did, sometimes twice.
-    pub(super) fn usage(&mut self, usage: &Value, is_current: bool, out: &mut Out) {
+    pub(super) fn usage(&mut self, params: &Value, is_current: bool, out: &mut Out) {
+        let usage = &params["tokenUsage"];
         let (total, last) = (counts(&usage["total"]), counts(&usage["last"]));
         let before = self.total.replace(total).filter(|before| before.iter().zip(&total).all(|(old, new)| old <= new));
         let grown = before.map_or(last, |before| from_fn(|kind| total[kind] - before[kind]));
         if is_current {
             self.turn.used = from_fn(|kind| self.turn.used[kind] + grown[kind]);
-            let [input, read, written, output_tokens] = self.turn.used;
-            out.event(Event::Usage(Usage {
-                input_tokens: input.saturating_sub(read + written),
-                output_tokens,
-                cache_read_tokens: read,
-                cache_write_tokens: written,
-                ..Usage::default()
-            }));
+            out.event(Event::Usage(used(self.turn.used)));
+        } else if self.ended.is_some() && self.ended.as_deref() == params["turnId"].as_str() && grown != [0; 4] {
+            out.event(Event::Late(used(grown)));
         }
-        // The requests that write a summary do not show what the window will hold. The recount after them, which counts
-        // no request, does.
-        let tokens = usage["last"]["totalTokens"].as_u64().unwrap_or_default();
-        if tokens > 0 && (self.turn.compacting.is_none() || last == Counts::default()) {
-            self.context = tokens;
+        if let Some(tokens) = self.gauge.take(usage, params["turnId"].as_str()) {
             out.event(Event::Context { tokens, window: usage["modelContextWindow"].as_u64() });
-        }
-    }
-
-    /// Codex leaves out the windows that did not change.
-    pub(super) fn limits(&mut self, seen: &Value, out: &mut Out) {
-        // Some models have a limit of their own, which is not the plan's.
-        if seen["limitId"].as_str().is_some_and(|id| id != "codex") {
-            return;
-        }
-        let known = |id: &str| self.limits.iter().find(|window| window.id == id).cloned();
-        let windows = [("primary", 300), ("secondary", 10_080)]
-            .into_iter()
-            .filter_map(|(id, usual)| window(id, usual, &seen[id]).or_else(|| known(id)))
-            .collect::<Vec<_>>();
-        if windows != self.limits {
-            self.limits.clone_from(&windows);
-            out.event(Event::Limits(Limits { windows, ..Limits::default() }));
         }
     }
 
@@ -75,74 +61,69 @@ impl Codex {
     pub(super) fn skills_listed(&mut self, listed: &Value, out: &mut Out) {
         let folders = list(&listed["data"]);
         let skills = folders.flat_map(|folder| list(&folder["skills"]));
-        let mut commands = Vec::<threads::Command>::new();
-        for skill in skills.filter(|skill| skill["enabled"] == true) {
-            let name = text(&skill["name"]);
-            if !commands.iter().any(|command| command.name == name) {
+        let (mut commands, mut files) = (vec![], BTreeMap::new());
+        for skill in skills.filter(|skill| skill["enabled"] != false) {
+            let (name, path) = (text(&skill["name"]), words(&skill["path"]));
+            // One that a menu cannot write is not in it.
+            let is_word = !name.is_empty() && name.chars().all(|it| it.is_ascii_alphanumeric() || "_:-".contains(it));
+            if is_word && !path.is_empty() && !files.contains_key(&name) {
+                files.insert(name.clone(), path.into());
                 let short =
                     [&skill["interface"]["shortDescription"], &skill["shortDescription"], &skill["description"]];
-                let description = short.into_iter().find_map(Value::as_str).map(String::from);
+                let description = short.into_iter().map(words).find(|said| !said.is_empty()).map(String::from);
                 commands.push(threads::Command { name, description, hint: None });
             }
         }
-        self.skills = Some(commands.iter().map(|command| command.name.clone()).collect());
+        self.skills = Some(files);
         out.event(Event::Commands(commands));
     }
-}
 
-/// What Codex answers when it is asked for the limits of its account.
-pub fn limits(said: &Value) -> Limits {
-    let each = &said["rateLimitsByLimitId"];
-    let plan = if each["codex"].is_object() { &each["codex"] } else { &said["rateLimits"] };
-    let windows = |seen: &Value| -> Vec<Window> {
-        let short = if matches!(seen["planType"].as_str(), Some("free" | "go")) { 43_200 } else { 300 };
-        let both = [("primary", short), ("secondary", 10_080)];
-        both.into_iter().filter_map(|(id, usual)| window(id, usual, &seen[id])).collect()
-    };
-    let is_spark = |id: &str, seen: &Value| {
-        let name = format!("{id} {}", text(&seen["limitName"])).to_lowercase();
-        id != "codex" && (name.contains("spark") || name.contains("bengalfox"))
-    };
-    let spark = each.as_object().into_iter().flatten().find(|(id, seen)| is_spark(id, seen));
-    let spark = spark.map(|(_, seen)| windows(seen)).filter(|windows| !windows.is_empty());
-    let count = said["rateLimitResetCredits"]["availableCount"].as_u64().and_then(|count| count.try_into().ok());
-    let next = || next_reset(said).and_then(|reset| reset["expiresAt"].as_i64()).map(|at| Time(at * 1000));
-    let credits = &plan["credits"];
-    Limits {
-        windows: windows(plan),
-        scoped_windows: spark.map(|windows| [("spark".into(), windows)].into()),
-        reset_credits: count.map(|available_count| ResetCredits { available_count, next_expires_at: next() }),
-        credits: credits.is_object().then(|| Credits {
-            kind: CreditKind::Balance,
-            enabled: None,
-            // It writes a number of dollars as a text.
-            remaining: credits["balance"].as_f64().or_else(|| credits["balance"].as_str()?.parse().ok()),
-            limit: None,
-            unlimited: credits["unlimited"] == true,
-        }),
+    pub(super) fn list_models(&mut self, after: Option<&str>, out: &mut Out) {
+        let page = after.map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
+        self.rpc.ask(out, "model/list", page, Asked::Models);
     }
-}
 
-/// The reset in reserve that is the first to be lost.
-pub fn next_reset(said: &Value) -> Option<&Value> {
-    let resets = list(&said["rateLimitResetCredits"]["credits"]);
-    let ready = resets.filter(|reset| reset["status"] == "available" && reset["resetType"] == "codexRateLimits");
-    ready.min_by_key(|reset| reset["expiresAt"].as_i64().unwrap_or(i64::MAX))
-}
+    pub(super) fn models_listed(&mut self, listed: &Value, out: &mut Out) {
+        self.models.extend(list(&listed["data"]).map(model));
+        let hears = |model: &&Value| list(&model["inputModalities"]).any(|kind| kind == "audio");
+        self.listeners.extend(list(&listed["data"]).filter(hears).map(|model| text(&model["id"])));
+        match listed["nextCursor"].as_str() {
+            Some(next) if self.models.len() < LISTED && list(&listed["data"]).next().is_some() => {
+                self.list_models(Some(next), out);
+            }
+            _ => self.models_known(out),
+        }
+    }
 
-fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
-    let used_percent = seen["usedPercent"].as_f64()?.clamp(0.0, 100.0);
-    let label = match seen["windowDurationMins"].as_u64().unwrap_or(usual) {
-        43_200.. => "Monthly".into(),
-        10_080.. => "Weekly".into(),
-        minutes => format!("{} hours", minutes / 60),
-    };
-    let resets_at = seen["resetsAt"].as_i64().map(|seconds| Time(seconds * 1000));
-    Some(Window { id: id.into(), label, used_percent, resets_at, primary: None, outside_percent: None })
-}
+    /// The list is whole, or as much of it as there will be.
+    pub(super) fn models_known(&mut self, out: &mut Out) {
+        if !self.models.is_empty() {
+            out.event(Event::Models(take(&mut self.models)));
+        }
+    }
 
-pub(super) fn models(listed: &Value) -> Vec<Model> {
-    list(&listed["data"]).map(model).collect()
+    /// Asks what the person might say next, which is no request of its own for the model.
+    pub(super) fn predict(&mut self, outcome: &Outcome, turn: String, out: &mut Out) {
+        if *outcome != Outcome::Done || !self.session.predicts || self.prediction == Prediction::Never {
+            return;
+        }
+        let about = json!({ "threadId": self.thread, "sourceTurnId": turn });
+        self.rpc.ask(out, "thread/prediction/request", about, Asked::Prediction);
+        self.prediction = Prediction::After(turn);
+    }
+
+    pub(super) fn predicted(&mut self, told: &Value, out: &mut Out) {
+        let is_it = matches!(&self.prediction, Prediction::After(turn) if told["sourceTurnId"] == **turn);
+        if !is_it {
+            return;
+        }
+        self.prediction = Prediction::None;
+        let said = words(&told["result"]["text"]);
+        // Somebody spoke already.
+        if told["result"]["type"] == "completed" && !said.trim().is_empty() && self.state == State::Ready {
+            out.event(Event::Suggestion(said.into()));
+        }
+    }
 }
 
 fn model(model: &Value) -> Model {
@@ -160,38 +141,9 @@ fn model(model: &Value) -> Model {
         id: text(&model["id"]),
         name: text(&model["displayName"]),
         default: model["isDefault"] == true,
-        legacy: false,
         effort: (!levels.is_empty()).then_some(Efforts { levels, default }),
         speeds: choices("serviceTiers", "id"),
         images: model["inputModalities"].as_array().filter(|takes| !takes.contains(&"image".into())).map(|_| false),
+        ..Model::default()
     }
-}
-
-/// What a failure calls for: its code says, or else the sentence Codex writes for that code.
-pub(super) fn failed(error: &Value, limits: &[Window]) -> Outcome {
-    let message = error["message"].as_str().unwrap_or("the codex agent failed the turn").to_string();
-    let info = &error["codexErrorInfo"];
-    let code = info.as_str().unwrap_or_default();
-    let status = info.as_object().and_then(|info| info.values().next()?["httpStatusCode"].as_u64());
-    let says = |sign: &str| message.contains(sign);
-    // Of a key, a project, an organization or a gateway. Its message is not read for when that ends: whoever runs the
-    // gateway writes it, and the others name no time.
-    let is_limit = code == "usageLimitExceeded" || code.ends_with("SpendLimitExceeded");
-    let why = if is_limit || says("hit your usage limit") {
-        // Of two windows that are spent, the one that comes back last is the one that blocks.
-        let spent = limits.iter().filter(|window| window.used_percent >= 100.0);
-        Failure::Limit { resets_at: spent.filter_map(|window| window.resets_at).max().map(|time| time.0) }
-    } else if code == "unauthorized" || status == Some(401) || says("401 Unauthorized") {
-        Failure::SignedOut
-    } else if ["serverOverloaded", "rateLimitExceeded", "internalServerError"].contains(&code)
-        || status.is_some_and(|status| status == 429 || status >= 500)
-        || says("Selected model is at capacity")
-    {
-        Failure::Busy
-    } else if says("no rollout found") || says("thread not found") {
-        Failure::Lost
-    } else {
-        Failure::Other
-    };
-    Outcome::Failed { why, message }
 }

@@ -19,6 +19,7 @@ use crate::{
     App, accounts, background,
     error::{Error, Result, log},
     guide, mcp, mochis,
+    providers::{codex, dsh, pi},
     store::{Db, Tx},
 };
 use agent::Agent;
@@ -88,6 +89,15 @@ pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
 }
 
+/// Ends the agent of a conversation at once, whatever it does, and its turn with the reason.
+pub fn expel(app: &'static App, thread: ThreadId, why: &str) -> Result<()> {
+    // Its task first, as above.
+    if let Some(followed) = app.sessions.lock().remove(&thread) {
+        followed.leave();
+    }
+    app.write(|tx| lost(tx, thread, why, Again::IfAsked))
+}
+
 /// Starts the task of a conversation, which stays to see it end. Whoever calls this holds the lock of the list of
 /// sessions, so there never are two of them.
 pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> Followed {
@@ -123,13 +133,15 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
     let waits = retries || running.as_ref().map_or(Ok(false), |turn| pause::holds(tx, turn.id))?;
     match tx.find::<Run>(thread) {
         Ok(Some(mut run)) => {
-            let child = run.child;
-            tx.then(move |app| app.host.discard(child));
             background::lose(tx, thread, &mut run.background, BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
             }
+            tx.then(move |app| {
+                app.host.discard(run.child);
+                dsh::clear(&run);
+            });
         }
         Ok(None) => {}
         Err(error) => log!("{thread}: what is known of its agent makes no sense: {error:?}"),
@@ -159,21 +171,33 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
     let session = Session {
-        cwd: thread.cwd,
+        cwd: thread.cwd.clone(),
         model: execution.model,
         effort: execution.effort,
         speed: execution.speed,
         permission_mode: execution.permission_mode,
-        resume: thread.session_id,
-        resume_at: thread.session_resume_at,
+        resume: thread.session_id.clone(),
+        resume_at: thread.session_resume_at.clone(),
         instructions,
         private,
-        context: thread.context_mode,
+        context: thread.context_mode.clone(),
         mochi,
         servers,
         ..Session::default()
     };
-    accounts::outfit(app, db, &account, session)
+    let (protocol, mut session, mut env) = accounts::outfit(app, db, &account, session)?;
+    match protocol {
+        Protocol::Codex => {
+            codex::complete(db, &*app.providers.get(&account.provider_id)?, &thread, &mut session, &mut env)?;
+        }
+        Protocol::Pi => pi::complete(app, db, &thread, &account, &mut session)?,
+        Protocol::Dsh => {
+            dsh::complete(app, db, &*app.providers.get(&account.provider_id)?, &thread, &mut session)?;
+        }
+        Protocol::Muse => session.release = app.providers.get(&account.provider_id)?.version().map(Into::into),
+        _ => {}
+    }
+    Ok((protocol, session, env))
 }
 
 /// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, the

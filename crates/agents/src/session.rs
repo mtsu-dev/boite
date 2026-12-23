@@ -1,6 +1,9 @@
 //! What an agent starts with.
 
-use api::{context::ContextMode, threads::PermissionMode};
+use api::{
+    context::ContextMode,
+    threads::{self, PermissionMode},
+};
 use serde::{Deserialize, Serialize};
 
 /// What an agent is started with.
@@ -10,6 +13,8 @@ pub struct Session {
     /// The agent's executable, and the arguments its file asks for.
     pub program: String,
     pub args: Vec<String>,
+    /// The version of that, for an agent that is started otherwise from one on, and once it is known.
+    pub release: Option<String>,
     pub cwd: String,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -35,9 +40,67 @@ pub struct Session {
     pub mochi: bool,
     /// The MCP servers it has through Boite.
     pub servers: Vec<Server>,
+    /// What to call the conversation, when it begins and its agent lets Boite name it.
+    pub name: Option<String>,
+    /// The folder such an agent writes this conversation in, and the one for [what it starts with](Launch::files).
+    pub kept: Option<String>,
+    pub additions: String,
+    /// Who serves the model, where its name alone does not tell.
+    pub vendor: Option<String>,
+    /// Of the files the agent reads only as it starts. Another one once they are not the same any more.
+    pub edition: Option<String>,
+    /// When it makes its conversation shorter by itself, where Boite says so.
+    pub compaction: Option<Compaction>,
+    /// What runs the hooks of the person in an agent that has none of its own.
+    pub bridges: Vec<Bridge>,
+    /// The address at which the core asks the model for an agent that has no key.
+    pub relay: Option<String>,
+    /// Its calls say in a few words what they are for.
+    pub summaries: bool,
+    /// How full its window was when the last process ended, for an agent that repeats old counts.
+    pub measured: Option<threads::Context>,
+    /// It is a person who goes on with this conversation, and who wants to be told what they might say next.
+    pub predicts: bool,
+    /// Why the model that was [wanted first](crate::Protocol::lacks_model) did not answer. The one it runs in its place
+    /// has to be one it lists.
+    pub instead: Option<String>,
+}
+
+/// The rules of the person for a conversation that is full.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Compaction {
+    /// How full it gets.
+    pub tokens: Option<u64>,
+    /// The summary is made while the agent works on.
+    pub background: bool,
+    /// How full the window is when that begins, in percent, for an agent that is told so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts_at: Option<u8>,
+    /// What the person wants a summary to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
+impl Compaction {
+    /// The rules as an addition of Boite to an agent reads them. The rest are the choices of Boite: when the copy that
+    /// is summed up is taken, how much may come after it, and how often and how long that is tried.
+    pub fn told(&self) -> serde_json::Value {
+        let ratios = serde_json::json!({ "startRatio": 0.8, "minTokens": 64_000, "tailTokens": 30_000,
+            "tailShare": 0.25, "maxFailures": 2, "timeoutMs": 300_000 });
+        let mut told = serde_json::json!({ "tokens": self.tokens, "background": self.background, "ratios": ratios });
+        if let Some(summary) = &self.summary {
+            told["instructions"] = summary.clone().into();
+        }
+        told
+    }
 }
 
 impl Session {
+    /// Whether its [context](Self::context) goes without a part of what the person set up.
+    pub fn lacks(&self, part: impl Fn(&ContextMode) -> bool) -> bool {
+        self.context.as_ref().is_some_and(|context| !part(context))
+    }
+
     /// The model to ask for. `default` is Boite's word for the one of the person's own configuration.
     pub fn asked_model(&self) -> Option<&str> {
         self.model.as_deref().filter(|model| *model != "default")
@@ -53,6 +116,14 @@ pub struct Server {
     pub edition: u64,
 }
 
+/// A module that runs the hooks which `rules` lists, as another agent would.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bridge {
+    pub name: String,
+    pub module: String,
+    pub rules: String,
+}
+
 /// What stands for the token of an agent in all that a codec writes, and is as long. Nobody but the agent gets the real
 /// one: the journal keeps what is written.
 pub const TOKEN: &str = "{{ the token that Boite gave to the agent it starts here }}-----";
@@ -63,6 +134,8 @@ pub struct Launch {
     pub program: String,
     pub args: Vec<String>,
     pub env: Env,
+    /// What has to be there first, by its path.
+    pub files: Vec<(String, String)>,
 }
 
 /// Variables to set, or to remove with `None`.

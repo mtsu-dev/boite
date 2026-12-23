@@ -93,7 +93,8 @@ impl Agent {
             Some("started") => progress(Phase::Compacting, None),
             Some("completed") => {
                 let trigger = if compaction["reason"] == "manual" { Trigger::Manual } else { Trigger::Auto };
-                let part = Part::Compaction { trigger, pre_tokens: None, post_tokens: None, summary: None };
+                let part =
+                    Part::Compaction { trigger, pre_tokens: None, post_tokens: None, summary: None, background: None };
                 Some(Event::part(part))
             }
             _ => progress(Phase::Retrying, Some(meta["opencode/retry"]["error"]["message"].as_str()?.into())),

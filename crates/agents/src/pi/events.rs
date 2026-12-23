@@ -1,0 +1,232 @@
+//! What pi tells by itself, and what that makes of the turn.
+
+use super::{Asked, Pi, State, asks::is_past};
+use crate::{
+    Background, Event, Out,
+    read::{list, string, text, words},
+};
+use api::{
+    messages::{Part, Tool, ToolStatus, Trigger},
+    threads::{BackgroundKind, Phase},
+    turns::Usage,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// A call that runs. Its end does not say again what it was asked.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Call {
+    name: String,
+    input: Value,
+}
+
+/// What the extension of Boite says of the level: the one the arguments name, and the one that came with another model.
+const LAUNCHED: &str = "boite:launch-thinking-level";
+const LEVEL: &str = "boite:model-thinking-level";
+/// What pi says of an agent beside the conversation that is done.
+const REPORT: &str = "subagent-notification";
+
+impl Pi {
+    pub(super) fn event(&mut self, told: &Value, out: &mut Out) {
+        self.beside(told, out);
+        if is_past(told) {
+            self.expire(out);
+        }
+        match words(&told["type"]) {
+            "extension_ui_request" => self.dialog(told, out),
+            "agent_settled" => self.settle(out),
+            // An extension can change it too.
+            "thinking_level_changed" => self.level = string(&told["level"]).or(self.level.take()),
+            _ if !self.is_busy() => {}
+            "message_update" => {
+                let piece = &told["assistantMessageEvent"];
+                match words(&piece["type"]) {
+                    "text_delta" => out.event(Event::Text(text(&piece["delta"]))),
+                    "thinking_delta" => out.event(Event::Thinking(text(&piece["delta"]))),
+                    _ => {}
+                }
+            }
+            "tool_execution_start" => self.calls(told, out),
+            "tool_execution_end" => self.called(told, out),
+            "message_end" if told["message"]["role"] == "assistant" => self.answered(&told["message"], out),
+            "auto_retry_start" => {
+                let count = |value: &Value| value.as_u64().map_or("?".into(), |count| count.to_string());
+                let detail = format!("{}/{}", count(&told["attempt"]), count(&told["maxAttempts"]));
+                out.event(Event::Progress { phase: Phase::Retrying, detail: Some(detail) });
+            }
+            "auto_retry_end" => {
+                out.event(Event::phase(Phase::Working));
+                if told["success"] == false {
+                    let why = string(&told["finalError"]).filter(|why| !why.is_empty()).or(self.turn.error.take());
+                    self.turn.error = why.or(Some("pi gave up retrying the request".into()));
+                }
+            }
+            "compaction_start" => out.event(Event::phase(Phase::Compacting)),
+            // The one that was asked for is told in the answer to that.
+            "compaction_end" if told["reason"] != "manual" && told["aborted"] != true && told["result"].is_object() => {
+                self.uses(&told["result"]["usage"], out);
+                self.summed(&told["result"], true, out);
+            }
+            // The one that Boite made beside the work comes as any entry of an extension.
+            "entry_appended" if told["entry"]["type"] == "compaction" && is_beside(&told["entry"]) => {
+                self.uses(&told["entry"]["usage"], out);
+                self.summed(&told["entry"], true, out);
+            }
+            _ => {}
+        }
+    }
+
+    fn is_busy(&self) -> bool {
+        matches!(self.state, State::Starting | State::Running | State::Compacting)
+    }
+
+    fn calls(&mut self, told: &Value, out: &mut Out) {
+        let (id, name, input) = (text(&told["toolCallId"]), text(&told["toolName"]), told["args"].clone());
+        if !id.is_empty() {
+            self.turn.calls.insert(id.clone(), Call { name: name.clone(), input: input.clone() });
+            out.event(Event::tool(Tool { tool_id: id, name, input, ..Tool::default() }));
+        }
+    }
+
+    fn called(&mut self, told: &Value, out: &mut Out) {
+        let id = text(&told["toolCallId"]);
+        if id.is_empty() {
+            return;
+        }
+        let known = self.turn.calls.remove(&id);
+        let (name, input) = known.map_or((text(&told["toolName"]), Value::Null), |call| (call.name, call.input));
+        let status = if told["isError"] == true { ToolStatus::Error } else { ToolStatus::Done };
+        out.event(Event::tool(Tool {
+            tool_id: id,
+            name,
+            input,
+            output: shown(&told["result"]),
+            status,
+            ..Tool::default()
+        }));
+    }
+
+    fn answered(&mut self, message: &Value, out: &mut Out) {
+        let used = &message["usage"];
+        self.uses(used, out);
+        let cut = ["error", "aborted"].iter().any(|reason| message["stopReason"] == *reason);
+        let counts = ["input", "output", "cacheRead", "cacheWrite"].map(|name| used[name].as_u64().unwrap_or_default());
+        let tokens = counts.iter().sum();
+        if self.turn.is_shorter && !cut && tokens > 0 {
+            self.turn.is_shorter = false;
+            out.event(Event::Context { tokens, window: self.model["contextWindow"].as_u64() });
+        }
+        // pi may ask again by itself, so this is not the end yet.
+        self.turn.error = (message["stopReason"] == "error")
+            .then(|| string(&message["errorMessage"]).unwrap_or("the pi agent failed the turn".into()));
+    }
+
+    /// pi counts each request, and a turn is all of them.
+    pub(super) fn uses(&mut self, used: &Value, out: &mut Out) {
+        if !used.is_object() {
+            return;
+        }
+        let count = |name: &str| used[name].as_u64().unwrap_or_default();
+        let (written, hour) = (count("cacheWrite"), count("cacheWrite1h"));
+        let used = Usage {
+            input_tokens: count("input"),
+            output_tokens: count("output"),
+            cache_read_tokens: count("cacheRead"),
+            cache_write_tokens: written,
+            cache_write_hour_tokens: Some(hour.min(written)).filter(|hour| *hour > 0),
+            cost_usd_equivalent: used["cost"]["total"].as_f64(),
+            buckets: None,
+        };
+        self.turn.used = self.turn.used + used;
+        out.event(Event::Usage(self.turn.used));
+    }
+
+    /// The conversation is shorter. How much is left is only known once a request has it.
+    pub(super) fn summed(&mut self, told: &Value, is_auto: bool, out: &mut Out) {
+        self.turn.is_shorter = true;
+        out.event(Event::part(Part::Compaction {
+            trigger: if is_auto { Trigger::Auto } else { Trigger::Manual },
+            pre_tokens: told["tokensBefore"].as_u64(),
+            post_tokens: told["estimatedTokensAfter"].as_u64(),
+            summary: None,
+            background: is_beside(told).then_some(true),
+        }));
+    }
+
+    /// An agent of an extension works on after the call that started it. pi has no word for that but what the call says.
+    fn beside(&mut self, told: &Value, out: &mut Out) {
+        let count = self.beside.len();
+        let message = &told["message"];
+        let is_report = told["type"] == "message_start" && message["customType"] == REPORT;
+        if told["type"] == "tool_execution_end" && told["isError"] != true {
+            let details = &told["result"]["details"];
+            let agent = text(&details["agentId"]);
+            match words(&details["status"]) {
+                _ if agent.is_empty() => {}
+                "background" => {
+                    let input = self.turn.calls.get(words(&told["toolCallId"])).map(|call| &call.input);
+                    let told = [&details["description"], input.map_or(&Value::Null, |input| &input["description"])];
+                    let told = told.into_iter().map(words).find(|told| !told.is_empty());
+                    self.beside.insert(agent.clone(), told.map_or(agent, String::from));
+                }
+                "completed" | "error" | "stopped" | "aborted" => drop(self.beside.remove(&agent)),
+                _ => {}
+            }
+        } else if is_report {
+            let details = &message["details"];
+            for agent in [details].into_iter().chain(list(&details["others"])) {
+                self.beside.remove(words(&agent["id"]));
+            }
+        }
+        if self.beside.len() != count {
+            let agent = |(id, description): (&String, &String)| Background {
+                id: id.clone(),
+                kind: BackgroundKind::Agent,
+                description: description.clone(),
+                tool_id: None,
+            };
+            out.event(Event::Background(self.beside.iter().map(agent).collect()));
+        }
+        // It answers that by itself, unless it only keeps it for the next prompt.
+        if is_report && self.state == State::Ready {
+            self.state = State::Running;
+            out.event(Event::Begin { text: "Background work finished".into(), label: None });
+            self.order("get_state", json!({}), Asked::Idle, out);
+        }
+    }
+
+    /// What an extension of Boite says to it, and to nobody else.
+    pub(super) fn status(&mut self, told: &Value) {
+        let says = words(&told["statusText"]);
+        match words(&told["statusKey"]) {
+            LAUNCHED if self.state == State::Opening => return self.launched = Some(says.into()),
+            LEVEL => {}
+            _ => return,
+        }
+        let Ok(told) = serde_json::from_str::<Value>(says) else { return };
+        if self.model["provider"] == told["provider"] && self.model["id"] == told["id"] {
+            self.level = string(&told["level"]).or(self.level.take());
+            for name in ["reasoning", "thinkingLevelMap"] {
+                self.model[name] = told[name].clone();
+            }
+        }
+    }
+}
+
+/// Whether the summary was made while the agent worked on, by the extension of Boite.
+fn is_beside(told: &Value) -> bool {
+    told["details"]["boiteBackground"] == true
+}
+
+/// What a call came to: the texts of it, and a word for each thing that is none.
+fn shown(result: &Value) -> Option<String> {
+    let Some(blocks) = result["content"].as_array() else {
+        return string(result).or_else(|| (!result.is_null()).then(|| result.to_string()));
+    };
+    let block = |block: &Value| match words(&block["type"]) {
+        "text" => text(&block["text"]),
+        "" => "[content]".into(),
+        kind => format!("[{kind}]"),
+    };
+    (!blocks.is_empty()).then(|| blocks.iter().map(block).collect::<Vec<_>>().join("\n"))
+}

@@ -114,6 +114,12 @@ pub struct Execution {
     pub session_id: Option<String>,
     pub session_generation: u64,
     pub selection_version: u64,
+    /// `true` for one that was sent with choices of its own: what the conversation changes to is not for it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub frozen_selection: Option<bool>,
+    /// What it began with, once it changed on the way.
+    #[serde(default, skip_serializing_if = "none")]
+    pub started_on: Option<Began>,
     /// The model that answered, when it is not the one asked for.
     #[serde(default, skip_serializing_if = "none")]
     pub effective_model: Option<String>,
@@ -123,6 +129,12 @@ pub struct Execution {
     /// `true` for a compaction nobody asked for.
     #[serde(default, skip_serializing_if = "none")]
     pub automatic: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Began {
+    pub effort: Option<String>,
+    pub speed: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -49,7 +49,7 @@ const OPEN: [&str; 8] = ["gpt-oss", "kimi", "qwen", "llama", "deepseek", "mistra
 impl Gateway {
     /// Whether Boite reads its list. The others have it from the gateway themselves.
     pub fn lists(&self) -> bool {
-        !matches!(self.way, Way::Grok | Way::Antigravity)
+        !matches!(self.way, Way::Grok | Way::Antigravity | Way::Dsh)
     }
 
     /// Asks it for its models, and keeps them.
@@ -91,7 +91,7 @@ impl Gateway {
                 Way::OpenCode | Way::OpenCode2 => {
                     vendor.is_none_or(|vendor| vendor == Vendor::Meta) && has("openai").unwrap_or(true)
                 }
-                Way::Grok | Way::Antigravity => false,
+                Way::Grok | Way::Antigravity | Way::Dsh => false,
             }
     }
 
@@ -148,7 +148,7 @@ impl Gateway {
                     effort.default = None;
                 }
             }
-            Way::Codex | Way::Grok | Way::Antigravity => {
+            Way::Codex | Way::Grok | Way::Antigravity | Way::Dsh => {
                 if let Some(effort) = &mut model.effort {
                     let level = effort.levels.iter().find(|level| level.id == "high").or(effort.levels.first());
                     effort.default = effort.default.take().or_else(|| level.map(|level| level.id.clone()));

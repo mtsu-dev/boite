@@ -72,7 +72,7 @@ pub struct Acp {
 }
 
 pub fn launch(session: &Session) -> Launch {
-    Launch { program: session.program.clone(), args: Agent::of(&session.program).args(session), env: vec![] }
+    Launch { program: session.program.clone(), args: Agent::of(&session.program).args(session), ..Launch::default() }
 }
 
 impl Acp {

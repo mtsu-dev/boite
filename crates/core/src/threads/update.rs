@@ -26,17 +26,27 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     if let Some(account) = &account {
         refuse_busy(tx, &thread)?;
         let provider = tx.app.providers.get(&account.provider_id)?;
-        if let Some(context) = &thread.context_mode {
-            context::check(&provider, context)?;
+        if thread.provider_id != provider.id {
+            let from = tx
+                .app
+                .providers
+                .get(&thread.provider_id)
+                .map_or_else(|_| thread.provider_id.clone(), |known| known.name.clone());
+            let fits = context::on(&provider, thread.context_mode.clone(), &from)?;
+            tx.edit(thread.id, |thread: &mut Thread| thread.context_mode = fits)?;
         }
         usual = provider.default_model();
         turns::review(tx, thread.id);
     }
-    let seen = thread.selection_version;
+    let (seen, before) = (thread.selection_version, thread.permission_mode);
     let thread = tx.edit(thread.id, |thread: &mut Thread| choose(thread, asked, account, usual))?;
     if thread.selection_version != seen {
         turns::moved(tx, &thread)?;
     }
+    if thread.permission_mode != before {
+        turns::permit(tx, &thread)?;
+    }
+    turns::review(tx, thread.id);
     let thread = tx.get::<Thread>(thread.id)?;
     row(tx, &thread)
 }
@@ -66,6 +76,12 @@ fn choose(thread: &mut Thread, asked: UpdateParams, account: Option<Account>, us
         if let Some(given) = given {
             *field = given;
         }
+    }
+    // How much another model holds is for that one to say.
+    if before.1 != thread.model
+        && let Some(context) = &mut thread.context
+    {
+        context.window = None;
     }
     if before != selection(thread) {
         thread.selection_version += 1;

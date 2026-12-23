@@ -1,7 +1,8 @@
 //! What Boite knows of each agent's own protocol, and nothing else.
 //!
 //! A [`Codec`] turns the lines an agent writes into [`Event`]s, and the core's [`Command`]s into lines for the
-//! agent. It starts no process, reads no file and knows no clock: the same input always gives the same output.
+//! agent. It starts no process and keeps no clock: the same input gives the same output, but for the time it tells an
+//! agent that asks, and for the efforts that Muse only writes in a file of its own.
 //! A test replays a recorded conversation through it, and a core that restarted replays what it had not saved.
 //!
 //! A new agent is one file here: `launch`, `open` and a [`Codec`], added to [`Protocol`]. Those that speak JSON-RPC
@@ -12,22 +13,26 @@ pub mod claude;
 pub mod codex;
 mod command;
 mod deeds;
+pub mod dsh;
 pub mod echo;
 mod event;
 mod hooks;
 pub mod muse;
 pub mod past;
+pub mod pi;
 mod read;
 pub mod rpc;
 mod session;
 mod writing;
 
+use api::threads::PermissionMode;
 pub use command::{Attachment, Command, Prompt, Reply};
 pub use deeds::describe;
 pub use event::{About, Ask, Background, Event, Failure, Out, Outcome, PartEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use session::{Env, Launch, Server, Session, TOKEN};
+pub use session::{Bridge, Compaction, Env, Launch, Server, Session, TOKEN};
+use std::time::Duration;
 
 /// One conversation with one agent process.
 pub trait Codec: Send {
@@ -43,6 +48,19 @@ pub trait Codec: Send {
         false
     }
 
+    /// Moves the turn that runs to the effort and the speed of `to`, as far as the agent can. What it has from then on
+    /// comes back as [`Event::Effort`] and [`Event::Speed`]. The rest is for the next turn.
+    fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
+        let _ = (from, to, out);
+    }
+
+    /// Whether the turn that runs has this permission mode, once the agent has read what this adds to `out`. If not, it
+    /// is stopped and goes on with the mode of a new prompt.
+    fn allow(&mut self, mode: PermissionMode, out: &mut Out) -> bool {
+        let _ = (mode, out);
+        false
+    }
+
     /// Whether the agent hears a [`Command::Interrupt`] now. One that does not is ended instead.
     fn hears(&self) -> bool {
         true
@@ -51,6 +69,23 @@ pub trait Codec: Send {
     /// Whether the agent hears a [`Command::Steer`] before its turn ends. If not, it is kept for the next one.
     fn steers(&self) -> bool {
         true
+    }
+
+    /// Whether nothing more comes of the process: another one has the next prompt.
+    fn is_spent(&self) -> bool {
+        false
+    }
+
+    /// What the agent has yet to answer before it can take a turn, in the words of a failure, and how long it is waited
+    /// for.
+    fn unanswered(&self) -> Option<(String, Duration)> {
+        None
+    }
+
+    /// That time is over. Whether it can do without the answer: if not, it is ended.
+    fn late(&mut self, out: &mut Out) -> bool {
+        let _ = out;
+        false
     }
 
     /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.
@@ -66,17 +101,21 @@ pub enum Protocol {
     Claude,
     #[serde(rename = "codex-appserver")]
     Codex,
+    #[serde(rename = "dsh")]
+    Dsh,
     #[serde(rename = "echo")]
     Echo,
     #[serde(rename = "muse")]
     Muse,
+    #[serde(rename = "pi")]
+    Pi,
 }
 
 impl Protocol {
     /// Whether it can go on from a [point](Session::resume_at) of a conversation. The others are told what was said.
     pub fn goes_back(self) -> bool {
         match self {
-            Self::Claude | Self::Codex | Self::Echo | Self::Muse => true,
+            Self::Claude | Self::Codex | Self::Dsh | Self::Echo | Self::Muse | Self::Pi => true,
             Self::Acp => false,
         }
     }
@@ -84,17 +123,30 @@ impl Protocol {
     /// Whether it can be asked something [without its tools](Session::bare).
     pub fn answers_bare(self) -> bool {
         match self {
-            Self::Claude | Self::Codex | Self::Echo => true,
+            Self::Claude | Self::Codex | Self::Dsh | Self::Echo | Self::Pi => true,
             // Nothing in it takes the tools from an agent.
             Self::Acp | Self::Muse => false,
         }
+    }
+
+    /// Whether an agent that ended before it said a word can be started again as it was: Codex cannot open its journal
+    /// while another one brings it up to date.
+    pub fn starts_again(self, code: Option<i32>, said: &str) -> bool {
+        const LOCKED: &str = "failed to initialize sqlite state runtime";
+        self == Self::Codex && code == Some(1) && said.to_lowercase().contains(LOCKED)
+    }
+
+    /// Whether it did not answer a [bare](Session::bare) question only because its model needs something of the person's.
+    /// The one it runs by itself can then answer.
+    pub fn lacks_model(self, session: &Session, why: &str) -> bool {
+        self == Self::Pi && pi::lacks_model(session, why)
     }
 
     /// Whether a session has a place for [instructions](Session::instructions). They go before a prompt otherwise.
     pub fn takes_instructions(self) -> bool {
         match self {
             Self::Claude | Self::Codex | Self::Echo => true,
-            Self::Acp | Self::Muse => false,
+            Self::Acp | Self::Dsh | Self::Muse | Self::Pi => false,
         }
     }
 
@@ -103,7 +155,7 @@ impl Protocol {
         match self {
             Self::Claude => Some(Box::<claude::File>::default()),
             Self::Codex => Some(Box::<codex::File>::default()),
-            Self::Acp | Self::Echo | Self::Muse => None,
+            Self::Acp | Self::Dsh | Self::Echo | Self::Muse | Self::Pi => None,
         }
     }
 
@@ -112,8 +164,10 @@ impl Protocol {
             Self::Acp => acp::launch(session),
             Self::Claude => claude::launch(session),
             Self::Codex => codex::launch(session),
+            Self::Dsh => dsh::launch(session),
             Self::Echo => echo::launch(session),
             Self::Muse => muse::launch(session),
+            Self::Pi => pi::launch(session),
         }
     }
 
@@ -123,8 +177,10 @@ impl Protocol {
             Self::Acp => Box::new(acp::Acp::open(session, out)),
             Self::Claude => Box::new(claude::Claude::open(session, out)),
             Self::Codex => Box::new(codex::Codex::open(session, out)),
+            Self::Dsh => Box::new(dsh::Dsh::open(session, out)),
             Self::Echo => Box::new(echo::Echo::open(session, out)),
             Self::Muse => Box::new(muse::Muse::open(session, out)),
+            Self::Pi => Box::new(pi::Pi::open(session, out)),
         }
     }
 
@@ -134,14 +190,16 @@ impl Protocol {
             Self::Acp => Box::new(serde_json::from_value::<acp::Acp>(saved)?),
             Self::Claude => Box::new(serde_json::from_value::<claude::Claude>(saved)?),
             Self::Codex => Box::new(serde_json::from_value::<codex::Codex>(saved)?),
+            Self::Dsh => Box::new(serde_json::from_value::<dsh::Dsh>(saved)?),
             Self::Echo => Box::new(serde_json::from_value::<echo::Echo>(saved)?),
             Self::Muse => Box::new(serde_json::from_value::<muse::Muse>(saved)?),
+            Self::Pi => Box::new(serde_json::from_value::<pi::Pi>(saved)?),
         })
     }
 }
 
 /// Never the same twice, even from another process: an agent drops an order it has seen before.
-fn uuid(version: char) -> String {
+pub fn uuid(version: char) -> String {
     let id = api::random::<32>("").map(|letter| char::from(b"0123456789abcdef"[usize::from(letter % 16)]));
     let part = |range: std::ops::Range<usize>| id[range].iter().collect::<String>();
     format!("{}-{}-{version}{}-a{}-{}", part(0..8), part(8..12), part(13..16), part(17..20), part(20..32))

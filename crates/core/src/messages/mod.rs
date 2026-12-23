@@ -239,7 +239,7 @@ pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     unpack(&head, body)
 }
 
-fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
+pub fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
     Ok(match body {
         Some(body) => serde_json::from_slice(&zstd::decode_all(&*body)?)?,
         None => serde_json::from_str(head)?,

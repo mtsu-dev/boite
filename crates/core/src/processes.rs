@@ -10,7 +10,7 @@ use crate::{
     error::Result,
     router::{Ctx, Routes},
     secrets::mask::Known,
-    store::{Document, Tx},
+    store::{Db, Document, Tx},
     turns::Run,
     veil::clean,
 };
@@ -78,6 +78,11 @@ pub fn end(tx: &mut Tx, thread: ThreadId, pid: u32, code: Option<i32>) -> Result
         trace.put(tx, thread)?;
     }
     Ok(())
+}
+
+/// The processes of a conversation as they were last looked at, the last that started first.
+pub fn known(db: &Db, thread: ThreadId) -> Result<Vec<ProcessRecord>> {
+    Ok(Trace::of(db, thread)?.0)
 }
 
 /// [Notes](note) what a look at an agent shows, unless it is gone since.

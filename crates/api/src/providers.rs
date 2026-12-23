@@ -134,6 +134,9 @@ pub struct Model {
     /// `false` for one that sees none, whatever its agent does.
     #[serde(default, skip_serializing_if = "none")]
     pub images: Option<bool>,
+    /// One that hands each request to another model, which is not known before.
+    #[serde(default, rename = "virtual", skip_serializing_if = "none")]
+    pub routes: Option<bool>,
 }
 
 /// How hard a model can be asked to think.

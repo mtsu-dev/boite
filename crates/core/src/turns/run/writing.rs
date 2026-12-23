@@ -296,14 +296,16 @@ impl Run {
         Ok(())
     }
 
-    pub(super) fn part(&mut self, tx: &mut Tx, part: &Part) -> Result<()> {
+    pub(super) fn part(&mut self, tx: &mut Tx, mut part: Part) -> Result<()> {
         let place = self.next(tx)?;
-        self.put(tx, place, part)?;
-        if let Part::Compaction { .. } = part {
+        let measured = self.context.as_ref().filter(|context| context.pending.is_none()).map(|context| context.tokens);
+        if let Part::Compaction { pre_tokens, post_tokens, .. } = &mut part {
+            *pre_tokens = pre_tokens.or(measured);
+            self.shortened(tx, *pre_tokens, *post_tokens)?;
             mochis::compacted(tx, self.thread)?;
             guide::compacted(tx, self.thread)?;
         }
-        Ok(())
+        self.put(tx, place, &part)
     }
 
     pub(super) fn ask(&mut self, tx: &mut Tx, turn: TurnId, ask: Ask) -> Result<()> {

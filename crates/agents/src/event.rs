@@ -58,6 +58,9 @@ pub enum Event {
         id: String,
         resume_at: Option<String>,
     },
+    /// The file the conversation is in now that the turn is over. Its last line says where to [go on
+    /// from](crate::Session::resume_at).
+    Wrote(String),
     /// More of the answer.
     Text(String),
     /// More of the reasoning.
@@ -81,6 +84,17 @@ pub enum Event {
     Hook(Ran),
     /// The agent waits for an answer: [`Command::Answer`](crate::Command::Answer) with the same `id`.
     Ask(Box<Ask>),
+    /// The same for a file it wants to write, which the person allows without being asked as long as it is one of the
+    /// folder. Where its path leads is for the core to see.
+    Edit {
+        ask: Box<Ask>,
+        path: String,
+    },
+    /// It asks and works on: the answer is a prompt.
+    Question {
+        text: String,
+        options: Vec<QuestionOption>,
+    },
     /// It no longer waits for that one.
     Withdraw(String),
     /// What it is busy with.
@@ -90,13 +104,22 @@ pub enum Event {
     },
     /// What the turn used so far, in total.
     Usage(Usage),
+    /// What was not in it yet when the turn before this moment ended.
+    Late(Usage),
     /// How full the window is.
     Context {
         tokens: u64,
         window: Option<u64>,
     },
+    /// What the conversation has used, said while nothing tells how full its window is: the next process knows an old
+    /// count by it.
+    Billed(u64),
     /// The model that answers, when it is not the one asked for.
     Model(String),
+    /// How hard the turn thinks from here on, as it was [asked to](crate::Codec::retune).
+    Effort(Option<String>),
+    /// The same for its speed.
+    Speed(Option<String>),
     Commands(Vec<threads::Command>),
     /// The models it offers this account, when its provider's file does not say.
     Models(Vec<Model>),

@@ -1,6 +1,6 @@
 //! What Muse tells by itself, and what that makes of the turn.
 
-use super::{Muse, State, account};
+use super::{Muse, State, Turn, account};
 use crate::{
     Command, Event, Failure, Out, Outcome,
     read::{list, string, task, text},
@@ -15,11 +15,18 @@ impl Muse {
             return;
         }
         let running = if let State::Running(turn) = &self.state { Some(turn.as_str()) } else { None };
-        let is_current = running.is_some() && is_ours(&params["turnId"], running);
+        let turns = [&params["turnId"], &params["item"]["turnId"]];
+        let is_current = running.is_some() && turns.into_iter().all(|turn| is_ours(turn, running));
         match method {
-            // Nothing was seen of the plan yet.
-            "usage/changed" if params["observedAtMs"] == 0 => {}
-            "usage/changed" => out.event(Event::Limits(account::limits(params))),
+            "usage/changed" => {
+                let seen = params["observedAtMs"].as_u64().unwrap_or_default();
+                let limits = account::limits(params);
+                // It is 0 until something was seen of the plan.
+                if seen > 0 && seen >= self.seen && !limits.windows.is_empty() {
+                    self.seen = seen;
+                    out.event(Event::Limits(limits));
+                }
+            }
             "session/modelChanged" => self.model = text(&params["modelId"]),
             "session/approvalModeChanged" => self.mode = text(&params["mode"]),
             "session/contextUsage" => {
@@ -28,14 +35,15 @@ impl Muse {
                 out.event(Event::Context { tokens, window: self.window });
             }
             "session/closed" => {
-                let message = format!("Muse closed the conversation: {}", text(&params["reason"]));
+                let reason = string(&params["reason"]).unwrap_or_else(|| "no reason given".into());
+                let message = format!("Muse closed the session: {reason}");
                 let is_idle = matches!(self.state, State::Ready | State::Shut);
                 self.state = State::Shut;
                 if !is_idle {
                     self.end(Outcome::Failed { why: Failure::Other, message }, out);
                 }
             }
-            "turn/started" => self.started(text(&params["turnId"])),
+            "turn/started" => self.started(text(&params["turnId"]), out),
             "item/started" | "item/updated" | "item/completed" if params["item"]["kind"] == "compaction" => {
                 self.compaction(&params["item"], out);
             }
@@ -60,8 +68,12 @@ impl Muse {
         }
     }
 
-    /// One that Muse starts by itself is not what the person waits for.
-    fn started(&mut self, turn: String) {
+    fn started(&mut self, turn: String, out: &mut Out) {
+        // It starts one by itself, for something it watches or that was to happen now.
+        if self.state == State::Ready {
+            (self.state, self.turn) = (State::Running(turn), Turn::default());
+            return out.event(Event::Begin { text: "Background work finished".into(), label: None });
+        }
         let goes_on = self.turn.added.iter().any(|added| added.order == turn);
         if self.state != State::Starting || !goes_on && turn != self.turn.order {
             return;
@@ -79,6 +91,11 @@ impl Muse {
             Some("cancelled") => Outcome::Stopped,
             _ => account::failed(&params["error"], &text(&params["reason"])),
         };
+        // What it says of the whole turn is what counts.
+        if params["usage"].is_object() {
+            self.turn.used = account::used(&params["usage"]);
+            out.event(Event::Usage(self.turn.used));
+        }
         if end == Outcome::Done {
             let point = string(&params["turnId"]);
             out.event(Event::Session { id: self.name.clone().unwrap_or_default(), resume_at: point });

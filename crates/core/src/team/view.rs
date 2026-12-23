@@ -1,6 +1,6 @@
 //! A team as it is read: whole, one child, one result, or what there is to wait for.
 
-use super::{Given, Left, asking::need, child, children, ends::LONGEST, far, is_at_work};
+use super::{Given, Left, asking::need, child, children, ends::LONGEST, far, is_at_work, natives};
 use crate::{
     asks, council,
     error::{Result, refuse},
@@ -46,7 +46,7 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
         settlement,
         config: Config::of(view, root)?,
         agents: children.iter().map(|child| member(view, child)).collect::<Result<_>>()?,
-        native_agents: vec![],
+        native_agents: natives::all(view, root)?,
         messages: letters::all(view, latest, (root, LETTERS))?,
         turns_used,
         usage,

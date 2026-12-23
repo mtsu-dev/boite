@@ -273,6 +273,7 @@ fn a_context_leaves_out_what_it_does_not_keep() {
         hooks: false,
         tools: Some(vec!["Bash".into(), "Read".into()]),
         rules: None,
+        partly: vec![],
     };
     let (args, marks) = started(Some(light.clone()));
     assert!(args.contains("--tools Bash,Read --strict-mcp-config --settings"), "{args}");

@@ -8,6 +8,7 @@ mod begin;
 mod compact;
 mod ends;
 mod limited;
+mod live;
 mod now;
 mod pause;
 mod requests;
@@ -22,6 +23,7 @@ pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_let
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
 pub use limited::{forget_limits, freed, moved};
+pub use live::permit;
 pub use now::{
     active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
 };
@@ -30,7 +32,7 @@ pub use requests::{REPEATED, forget_requests, made, remember, request_in};
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;
-pub use session::{Sessions, cut, review};
+pub use session::{Sessions, cut, expel, review};
 pub use stop::{make_way, stop, stop_all, stop_one};
 
 use crate::{
@@ -123,7 +125,8 @@ fn say_as(
     }
     check(tx, &thread, asked.expected_selection_version)?;
     check_images(tx, &thread, &asked.attachments)?;
-    let turn = new_turn(&thread, tx.now, None);
+    let mut turn = new_turn(&thread, tx.now, None);
+    turn.execution.frozen_selection = choice.map(|_| true);
     threads::forget_rewound(tx, thread.id)?;
     self::asked(tx, thread.id, &asked.prompt)?;
     goals::prompted(tx, thread.id, &asked.prompt)?;
@@ -134,8 +137,10 @@ fn say_as(
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
     remember(tx, request.as_deref(), turn.id)?;
+    // As it was sent: an event says that it began.
+    let sent = tx.get(turn.id)?;
     pump(tx, thread.id)?;
-    tx.get(turn.id)
+    Ok(sent)
 }
 
 /// A person asks for something. A conversation is called by the first of it until it has a name.
@@ -213,6 +218,8 @@ pub fn execution(thread: &Thread) -> Execution {
         session_id: thread.session_id.clone(),
         session_generation: thread.session_generation,
         selection_version: thread.selection_version,
+        frozen_selection: None,
+        started_on: None,
         effective_model: None,
         operation: None,
         automatic: None,
@@ -277,9 +284,22 @@ pub fn say_in(
     attachments: Vec<Attachment>,
     from: Option<SentFrom>,
 ) -> Result<()> {
+    let typed = prompt.clone();
+    say_in_as(tx, turn, prompt, &typed, attachments, from)
+}
+
+/// The same for what a person only `typed` a part of.
+pub fn say_in_as(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    typed: &str,
+    attachments: Vec<Attachment>,
+    from: Option<SentFrom>,
+) -> Result<()> {
     let thread = tx.get(turn.thread_id)?;
     check_images(tx, &thread, &attachments)?;
-    pastes::send(tx, &thread, turn.id, &prompt)?;
+    pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
     origin::sign(&mut parts, from);

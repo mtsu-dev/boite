@@ -194,11 +194,20 @@ pub enum PermissionMode {
 }
 
 /// How full the model's window is.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Context {
     pub tokens: u64,
     pub window: Option<u64>,
     pub at: Time,
+    /// The agent made its conversation shorter and has not said what is left. `tokens` is then 0 and says nothing.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pending: Option<bool>,
+    /// What there was before that. An agent that says as much again may only repeat itself.
+    #[serde(default, skip_serializing_if = "none")]
+    pub before: Option<u64>,
+    /// What the conversation had used by then, as the agent counts it. A reading with the same count is an old one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub billed: Option<u64>,
 }
 
 /// What the processes of a conversation use.

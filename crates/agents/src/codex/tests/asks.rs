@@ -51,3 +51,20 @@ fn a_request_waits_for_its_answer() {
     let answers = json!({ "answers": { "a": { "answers": ["x", "more"] }, "b": { "answers": [] } } });
     assert_eq!(sent[0]["result"], answers);
 }
+
+#[test]
+fn a_stop_answers_whatever_waits() {
+    let ask = |id: u64, method: &str, params: Value| json!({ "id": id, "method": method, "params": params });
+    let mut talk = Talk::running(Session::default());
+    let questions = json!([{ "id": "a", "question": "A?" }, { "id": "b", "question": "B?" }]);
+    talk.hear([
+        ask(7, "item/commandExecution/requestApproval", json!({ "command": "rm" })),
+        ask(8, "mcpServer/elicitation/request", json!({ "serverName": "s", "mode": "form", "message": "Go?" })),
+        ask(9, "item/tool/requestUserInput", json!({ "questions": questions })),
+    ]);
+    let (_, sent) = talk.tell(Command::Interrupt);
+    let answers = sent.iter().map(|said| (said["id"].as_u64().unwrap(), &said["result"])).collect::<Vec<_>>();
+    let (word, call, none) = (json!({ "decision": "cancel" }), json!({ "action": "cancel" }), json!({ "answers": {} }));
+    assert_eq!(answers[..3], [(7, &word), (8, &call), (9, &none)]);
+    assert_eq!((sent.len(), &sent[3]["method"]), (4, &json!("turn/interrupt")));
+}

@@ -7,20 +7,21 @@ mod writing;
 
 use super::{
     alone,
-    ends::{End, end, give_back},
-    last_begun,
+    ends::{End, count, end, give_back},
+    last_begun, live, tell,
 };
 use crate::{
     asks, background,
     error::Result,
+    files::place,
     hooks, limits, processes,
-    providers::models,
+    providers::{models, pi},
     store::{Document, Row, Tx},
     tasks,
     threads::{self, Slash},
     token,
 };
-use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
+use agents::{Codec, Command, Env, Event, Out, Outcome, Protocol, Reply, Session};
 use api::{
     ThreadId, Time, TurnId,
     accounts::Account,
@@ -33,6 +34,7 @@ use api::{
 use host::ChildId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::{mem::take, path::Path};
 use writing::Writing;
 
 #[derive(Serialize, Deserialize)]
@@ -62,11 +64,19 @@ pub struct Run {
     /// The turn it works on.
     pub turn: Option<TurnId>,
     pub interrupted: bool,
+    /// It is interrupted only to go on with another permission mode.
+    #[serde(default)]
+    pub moves: bool,
+    /// The effort and the speed of the conversation when it last looked, in this turn.
+    #[serde(default)]
+    pub tuned: Option<(Option<String>, Option<String>)>,
     /// What it left running, which keeps it open.
     #[serde(default)]
     pub background: Vec<BackgroundRecord>,
     writing: Option<Writing>,
     usage: Option<Usage>,
+    /// The turn that ended last, which may still be counted.
+    last: Option<TurnId>,
     context: Option<Context>,
     /// The context its conversation shows.
     context_shown: u64,
@@ -77,6 +87,11 @@ pub struct Run {
     /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
+}
+
+/// What of a session makes another process of it when it changes.
+fn lasting(session: Session) -> Session {
+    Session { name: None, resume: None, resume_at: None, measured: None, ..session }
 }
 
 fn hash(env: &Env) -> String {
@@ -109,7 +124,7 @@ impl Run {
             generation: thread.session_generation,
             token,
             protocol,
-            session: Session { resume: None, resume_at: None, ..session },
+            session: lasting(session),
             env: hash(env),
             codec,
             read: 0,
@@ -119,11 +134,14 @@ impl Run {
             turn: None,
             between: None,
             interrupted: false,
+            moves: false,
+            tuned: None,
             background: vec![],
             writing: None,
             usage: None,
-            context: None,
-            context_shown: 0,
+            last: None,
+            context: thread.context.clone(),
+            context_shown: thread.context.as_ref().map_or(0, |context| context.tokens),
             phase: None,
             resume_at: None,
         }
@@ -137,10 +155,13 @@ impl Run {
         (protocol, session, env): (Protocol, Session, Env),
         out: &mut Out,
     ) -> bool {
-        let wanted = Session { resume: None, resume_at: None, ..session };
+        let wanted = lasting(session);
         let is_near = protocol == self.protocol && hash(&env) == self.env;
-        let takes = is_near && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
+        let takes =
+            is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
+            let is_same = wanted.model == self.session.model;
+            self.context.iter_mut().filter(|_| !is_same).for_each(|context| context.window = None);
             self.session = wanted;
         }
         takes
@@ -150,6 +171,11 @@ impl Run {
         let thread_id = self.thread;
         match (event, self.turn) {
             (Event::Session { id, resume_at }, _) => self.name(tx, id, resume_at),
+            (Event::Wrote(file), _) => {
+                let id = tx.get::<Thread>(thread_id)?.session_id;
+                self.resume_at = pi::last_entry(&self.session, id.as_deref(), &file);
+                Ok(())
+            }
             (Event::Commands(commands), _) => {
                 let slash = Slash(commands);
                 slash.put(tx, thread_id)?;
@@ -174,6 +200,15 @@ impl Run {
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
+            (Event::Context { tokens, window }, _) => self.measured(tx, tokens, window),
+            (Event::Billed(sum), _) => {
+                let Some(context) = self.context.as_mut().filter(|context| context.pending.is_some()) else {
+                    return Ok(());
+                };
+                context.billed = Some(sum);
+                tx.edit(thread_id, |thread: &mut Thread| thread.context = self.context.clone()).map(drop)
+            }
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
@@ -195,8 +230,14 @@ impl Run {
                 self.output(&tx.app.secrets.known, tool_id, text);
                 Ok(())
             }
-            (Event::Part(part), _) => self.part(tx, &part.0),
+            (Event::Part(part), _) => self.part(tx, part.0),
             (Event::Ask(ask), Some(turn)) => self.ask(tx, turn, *ask),
+            (Event::Edit { ask, path }, Some(turn)) => {
+                if !place::takes(Path::new(&tx.get::<Thread>(thread_id)?.cwd), &path) {
+                    return self.ask(tx, turn, *ask);
+                }
+                tell(tx, thread_id, &Command::Answer { ask: ask.id, reply: Reply::Allow { always: false } })
+            }
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
                 threads::count_asks(tx, thread_id)
@@ -212,12 +253,9 @@ impl Run {
                 self.usage = Some(usage);
                 Ok(())
             }
-            (Event::Context { tokens, window }, _) => {
-                self.context = Some(Context { tokens, window, at: tx.now });
-                // Every answer moves it a little. The row follows by steps that someone could see.
-                let moved = tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100;
-                if moved { self.show_context(tx) } else { Ok(()) }
-            }
+            (Event::Effort(effort), Some(turn)) => live::took(self, tx, turn, |session| session.effort = effort),
+            (Event::Speed(speed), Some(turn)) => live::took(self, tx, turn, |session| session.speed = speed),
+            (Event::Question { text, options }, _) => asks::mention(tx, thread_id, text, options),
             (Event::Model(model), Some(turn)) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model)).map(drop)
             }
@@ -264,6 +302,25 @@ impl Run {
         }
     }
 
+    /// How full the window is, as the agent says. One that says no window means the one it had.
+    fn measured(&mut self, tx: &mut Tx, tokens: u64, window: Option<u64>) -> Result<()> {
+        let window = window.or(self.context.as_ref().and_then(|known| known.window));
+        self.context = Some(Context { tokens, window, at: tx.now, ..Context::default() });
+        // Every answer moves it a little. The row follows by steps that someone could see.
+        let moved = tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100;
+        if moved { self.show_context(tx) } else { Ok(()) }
+    }
+
+    /// The conversation is shorter from here on. What is left of it is not known until the agent measures it.
+    fn shortened(&mut self, tx: &mut Tx, before: Option<u64>, after: Option<u64>) -> Result<()> {
+        let known = self.context.take().unwrap_or_default();
+        let (tokens, before) = (after.unwrap_or_default(), before.or(known.before).filter(|_| after.is_none()));
+        let pending = after.is_none().then_some(true);
+        self.context_shown = tokens;
+        self.context = Some(Context { tokens, window: known.window, at: tx.now, pending, before, billed: None });
+        tx.edit(self.thread, |thread: &mut Thread| thread.context = self.context.clone()).map(drop)
+    }
+
     fn show_context(&mut self, tx: &mut Tx) -> Result<()> {
         if let Some(context) = self.context.clone().filter(|context| context.tokens != self.context_shown) {
             self.context_shown = context.tokens;
@@ -287,12 +344,17 @@ impl Run {
         }
         // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
         let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
-        let stops = self.interrupted || tx.one::<i64>(untold, [self.thread])?.is_some();
+        let was_stopped = tx.one::<i64>(untold, [self.thread])?.is_some();
+        let stops = self.interrupted || was_stopped;
         let how = match how {
             End::Said(Outcome::Failed { .. }) | End::Cut { .. } if stops => End::Said(Outcome::Stopped),
             how => how,
         };
-        (self.turn, self.phase, self.interrupted) = (None, None, false);
+        (self.turn, self.phase, self.interrupted, self.tuned) = (None, None, false, None);
+        self.last = Some(turn);
+        if take(&mut self.moves) && !was_stopped && matches!(how, End::Said(Outcome::Stopped)) {
+            return live::go_on(tx, turn, self.usage.take());
+        }
         end(tx, turn, how, self.usage.take())
     }
 

@@ -13,28 +13,34 @@ use api::{
     turns::Usage,
 };
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The efforts of a model that does not say.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 impl Muse {
-    /// What one request used. Its input counts what the cache had of it.
+    /// What one more request used.
     pub(super) fn usage(&mut self, told: &Value, out: &mut Out) {
-        let count = |name: &str| told["usage"][name].as_u64().unwrap_or_default();
-        let (read, written) = (count("cacheReadTokens"), count("cacheWriteTokens"));
-        let used = &mut self.turn.used;
-        *used = Usage {
-            input_tokens: used.input_tokens + count("inputTokens").saturating_sub(read + written),
-            output_tokens: used.output_tokens + count("outputTokens"),
-            cache_read_tokens: used.cache_read_tokens + read,
-            cache_write_tokens: used.cache_write_tokens + written,
-            ..Usage::default()
-        };
-        out.event(Event::Usage(*used));
+        self.turn.used = self.turn.used + used(&told["usage"]);
+        out.event(Event::Usage(self.turn.used));
         // It measures the window itself only when it knows its size.
         if let Some(tokens) = told["totalTokens"].as_u64().filter(|_| self.window.is_none()) {
             out.event(Event::Context { tokens, window: None });
         }
+    }
+}
+
+/// Tokens, as Muse counts them: its input has what the cache had of it.
+pub(super) fn used(told: &Value) -> Usage {
+    let count = |name: &str| told[name].as_u64();
+    let read = count("cacheReadTokens").or(count("cachedTokens")).unwrap_or_default();
+    let written = count("cacheWriteTokens").unwrap_or_default();
+    Usage {
+        input_tokens: count("inputTokens").unwrap_or_default().saturating_sub(read + written),
+        output_tokens: count("outputTokens").unwrap_or_default(),
+        cache_read_tokens: read,
+        cache_write_tokens: written,
+        ..Usage::default()
     }
 }
 
@@ -59,26 +65,27 @@ pub(super) fn limits(seen: &Value) -> Limits {
 }
 
 /// Muse lists nothing until somebody is signed in. The model of the person's own settings is always there.
-pub(super) fn models(listed: &Value) -> Vec<Model> {
+pub(super) fn models(listed: &Value, efforts: &BTreeMap<String, Vec<Choice>>) -> Vec<Model> {
     let listed = list(&listed["models"]);
     let is_shown = |row: &&Value| row["providerId"].is_null() || row["providerId"] == MAKER;
     let own = Model { id: "default".into(), name: "Muse default".into(), ..Model::default() };
-    let mut models: Vec<Model> = [own].into_iter().chain(listed.filter(is_shown).map(model)).collect();
+    let mut models: Vec<Model> =
+        [own].into_iter().chain(listed.filter(is_shown).map(|row| model(row, efforts))).collect();
     models[0].default = !models.iter().any(|model| model.default);
     models
 }
 
-fn model(row: &Value) -> Model {
+fn model(row: &Value, efforts: &BTreeMap<String, Vec<Choice>>) -> Model {
     let id = text(&row["modelId"]);
-    let tiers = row["variants"].as_array().filter(|tiers| !tiers.is_empty());
-    let tiers = tiers.map(|tiers| tiers.iter().filter_map(Value::as_str).collect()).unwrap_or(EFFORTS.to_vec());
-    let default = [row["defaultReasoningEffort"].as_str(), Some("high"), tiers.first().copied()];
-    let default = default.into_iter().flatten().find(|tier| tiers.contains(tier)).map(String::from);
+    let levels = efforts.get(&id).cloned().unwrap_or_else(|| EFFORTS.map(Choice::named).into());
+    let is_there = |tier: &&str| levels.iter().any(|level| level.id == *tier);
+    let default = ["high", "medium"].into_iter().find(is_there).or(levels.first().map(|level| &*level.id));
+    let default = default.map(String::from);
     Model {
         name: name(&id, row["displayLabel"].as_str()),
         id,
         default: row["isDefault"] == true,
-        effort: Some(Efforts { levels: tiers.into_iter().map(Choice::named).collect(), default }),
+        effort: Some(Efforts { levels, default }),
         ..Model::default()
     }
 }

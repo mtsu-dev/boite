@@ -17,7 +17,7 @@ use crate::{
     browser,
     disk::write_private,
     error::{Error, log},
-    group,
+    gateway, group,
     import::Import,
     incognito, logs, mcp,
     mochis::{self, triggers::webhook},
@@ -252,6 +252,7 @@ impl Server {
             (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
+            (&Method::POST, path) if path.starts_with(gateway::dsh::DOOR) => self.dsh(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let headers = request.headers();
                 let Some(mut answer) = tickets::answer(self.app, &path[tickets::ROUTE.len()..], headers).await else {
@@ -310,6 +311,16 @@ impl Server {
             knock.refused().await;
         }
         refusal
+    }
+
+    /// An agent of this machine asks for its model.
+    async fn dsh(&self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let near = self.origin(request.headers(), from).is_none();
+        let holder = |token: &str| match self.holder(token).ok()?? {
+            Caller::Agent(thread) if near => Some(thread),
+            _ => None,
+        };
+        gateway::dsh::answer(self.app, request, holder).await
     }
 
     /// An agent of this machine speaks to its MCP servers.

@@ -10,6 +10,7 @@ use crate::{
     workflows,
 };
 use api::{
+    ThreadId,
     team::{Config, Profile},
     threads::Thread,
 };
@@ -28,6 +29,42 @@ const REST: &str =
     parallel children distinct files, or --worktree (a branch from your last commit; its result names it).
 - Results return as messages: keep working or end your turn, never poll. Follow: boite delegate list; steer with boite \
     send <id> <text>; boite delegate stop|resume [id].";
+
+/// The words of a request to have others work, in the languages the app speaks.
+const ASKED: [&str; 17] = [
+    "delegat",
+    "delegu",
+    "délégu",
+    "délègu",
+    "delègu",
+    "subagent",
+    "sub-agent",
+    "sous-agent",
+    "parall",
+    "team of agents",
+    "equipe d'agents",
+    "équipe d'agents",
+    "council",
+    "conseil d",
+    "debat",
+    "débat",
+    "workflow",
+];
+
+/// Whether a conversation ever was about having others work.
+pub fn is_wanted(db: &Db, thread: ThreadId) -> Result<bool> {
+    let said = db.all(
+        "SELECT head ->> 'text' FROM messages JOIN parts ON message = messages.seq
+         WHERE thread = ?1 AND data ->> 'role' = 'user' AND head ->> 'type' = 'text'",
+        [thread],
+        |row| row.get::<_, Option<String>>(0),
+    )?;
+    let is_about = |text: &String| {
+        let text = text.to_lowercase();
+        ASKED.iter().any(|word| text.contains(word))
+    };
+    Ok(said.iter().flatten().any(is_about))
+}
 
 /// Nothing for a subagent, which has none and is told so with its task, but for one that sits on a council or looks for
 /// a mochi.

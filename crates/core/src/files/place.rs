@@ -104,6 +104,13 @@ pub fn existing(cwd: &Path, path: &str) -> Result<(Found, Metadata)> {
     Ok((Found { absolute: real, ..found }, metadata))
 }
 
+/// Whether a file that an agent writes is one of the folder, wherever the links of its path lead. A link to nothing leads
+/// nobody knows where, and the folder itself is no file.
+pub fn takes(cwd: &Path, path: &str) -> bool {
+    let is_new = |found: &Found| found.absolute.symlink_metadata().is_err();
+    inside(cwd, path).is_ok_and(|found| !found.relative.is_empty() && (is_new(&found) || existing(cwd, path).is_ok()))
+}
+
 fn real(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.into())
 }

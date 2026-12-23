@@ -132,10 +132,10 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
         hooks: false,
         tools: Some(vec![]),
         rules: None,
+        partly: vec![],
     };
-    let has_none = context::check(&provider, &bare).is_ok();
-    let mode = if has_none { PermissionMode::DontAsk } else { PermissionMode::Plan };
-    Ok(team::Ready::beside(&parent, runs_on, has_none.then_some(bare), mode))
+    let mode = if context::leaves_all(&provider) { PermissionMode::DontAsk } else { PermissionMode::Plan };
+    Ok(team::Ready::beside(&parent, runs_on, Some(bare), mode))
 }
 
 /// Starts one. Its conversation has a title, and a person sees a label in the place of its `prompt`.

@@ -24,6 +24,8 @@ mod designs;
 mod desktop;
 mod devices;
 mod drafts;
+#[cfg(target_os = "linux")]
+mod dsh;
 mod echo;
 mod far;
 mod gateway;
@@ -36,6 +38,7 @@ mod installs;
 mod internet;
 mod letters;
 mod limits;
+mod live;
 mod logs;
 #[cfg(unix)]
 mod mcp;
@@ -54,6 +57,8 @@ mod moves_mochis;
 #[cfg(unix)]
 mod muse;
 mod outside;
+#[cfg(unix)]
+mod pi;
 #[cfg(unix)]
 mod policy;
 #[cfg(unix)]

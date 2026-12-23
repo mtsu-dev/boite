@@ -101,7 +101,7 @@ pub fn launch(session: &Session) -> Launch {
     if !keeps(session, |context| context.instructions) {
         env.push(("CLAUDE_CODE_DISABLE_CLAUDE_MDS".into(), Some("1".into())));
     }
-    Launch { program: session.program.clone(), args, env }
+    Launch { program: session.program.clone(), args, env, ..Launch::default() }
 }
 
 /// Whether the program starts with a part of what the person set up.
@@ -284,10 +284,28 @@ impl Codec for Claude {
         }
         self.ultrathink = to.effort.as_deref() == Some(ULTRATHINK);
         if from.permission_mode != to.permission_mode {
-            self.always.clear();
-            self.mode = to.permission_mode;
-            self.settle_mode(out);
+            self.allow(to.permission_mode, out);
         }
+        true
+    }
+
+    /// It reads its flags before each request. A word of the prompt cannot be taken back, and nothing but a new turn
+    /// makes it fast.
+    fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
+        if from.effort != to.effort && to.effort.as_deref() != Some(ULTRATHINK) {
+            request(out, &json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": level(to) } }));
+            out.event(Event::Effort(to.effort.clone()));
+        }
+        if from.speed != to.speed && !fast(to) {
+            request(out, &json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": false } }));
+            out.event(Event::Speed(to.speed.clone()));
+        }
+    }
+
+    fn allow(&mut self, mode: PermissionMode, out: &mut Out) -> bool {
+        self.always.clear();
+        self.mode = mode;
+        self.settle_mode(out);
         true
     }
 

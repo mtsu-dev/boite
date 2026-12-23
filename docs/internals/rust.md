@@ -354,9 +354,15 @@ write: the host keeps it until the journal has it.
   is no limit across conversations.
 - An agent stays warm after its turn. A setting that changed goes to it through
   `Codec::adapt`, or a new process resumes its session.
+- An effort, a speed or a permission mode that changes while a turn runs goes to
+  its agent at once (`turns/live.rs`, `Codec::retune`, `Codec::allow`). One that
+  cannot take the mode is stopped and goes on with the same turn. A card that the
+  new mode answers is answered.
 - A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
   The core waits for an agent that has no room, tells a conversation again to
-  one that lost it, and leaves the rest to `turns/resume.rs` or to a person.
+  one that lost it, starts one again that could not open its own database
+  (`Protocol::starts_again`), and leaves the rest to `turns/resume.rs` or to a
+  person.
 - What a person adds to a turn goes to its agent (`Command::Steer`) when the
   agent takes it (`Codec::steers`). If not, or if it gives it back
   (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
@@ -530,6 +536,28 @@ merges.
   (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
   does not open a conversation with a key it cannot read, so a new one waits for
   the release that `initialize` says it is.
+- Muse Code says the efforts of its models only in a catalog of its own folder
+  (`muse/catalog.rs`). Words added to one of its turns that it did not read before
+  the end start another turn by themselves: for Boite, the turn goes on.
+- pi keeps a conversation in a file that Boite names, so the core finds where to
+  go on from and copies one up to there (`core/src/providers/pi.rs`). An order of
+  pi comes back with its number, and a run is over at `agent_settled`, never
+  before. An extension can take a prompt for itself, and then there is no run.
+- DeepSeek Harness has one model, which the core asks in its place
+  (`gateway/dsh.rs`): the agent holds no key, and an answer that the plan did not
+  pay for ends its process. It starts only behind a fence of the system
+  (`core/src/providers/dsh.rs`, `host/src/os/*/fence.rs`): Landlock and a filter of
+  system calls on Linux, `sandbox-exec` on macOS. Where there is none, it does not
+  start.
+- What an agent has to answer before its first turn has a time to do so
+  (`Codec::unanswered`), after which it goes on without it (`Codec::late`) or is
+  ended.
+- Codex sends an old count again whenever it likes, and bills the requests that
+  write a summary. `codex/gauge.rs` tells which count is what the window holds,
+  and what a new process has to know of it is kept with the conversation.
+- An agent that an agent starts by its own means is told of by the call that did
+  it (`team/natives.rs`), or is a program of its own that its command line gives
+  away (`team/programs.rs`). Boite shows how it does and can do nothing with it.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.
 

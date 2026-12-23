@@ -12,7 +12,7 @@ use crate::{
     router::Ctx,
     store::{Db, Document, Tx},
 };
-use agents::{Event, Protocol, Session};
+use agents::{Event, Outcome, Protocol, Session};
 use api::{
     AccountId, Json, Time,
     accounts::Account,
@@ -105,6 +105,9 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
         refuse!("The account {} is not one of {}.", account.label, provider.name);
     }
     provider.runnable()?;
+    if provider.protocol == Some(Protocol::Dsh) {
+        gateway::dsh::check(app, &provider).await?;
+    }
     if are_named(&provider) {
         return Ok(Catalog { models: Json::new(&provider.models), probed_at: Time::now() });
     }
@@ -193,8 +196,10 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
 async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
     let mut agent = Apart::start(app, account, Session { model, ..Session::default() })?;
     loop {
-        if let Event::Models(models) = agent.next().await? {
-            return Ok(models);
+        match agent.next().await? {
+            Event::Models(models) => return Ok(models),
+            Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
+            _ => {}
         }
     }
 }
@@ -205,7 +210,7 @@ pub fn small(db: &Db, provider: &Provider, protocol: Protocol, account: AccountI
     let (families, otherwise): (&[&str], _) = match protocol {
         Protocol::Claude => (&["haiku"], "haiku"),
         Protocol::Codex => (&["luna", "mini"], "gpt-6-luna"),
-        Protocol::Acp | Protocol::Echo | Protocol::Muse => return Ok(None),
+        Protocol::Acp | Protocol::Dsh | Protocol::Echo | Protocol::Muse | Protocol::Pi => return Ok(None),
     };
     let listed = kept(db, account)?.map(|kept| kept.models.read()).transpose()?;
     let listed = listed.unwrap_or_else(|| provider.models.clone());

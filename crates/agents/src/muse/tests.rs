@@ -1,4 +1,6 @@
 mod asks;
+mod opening;
+mod shown;
 
 use super::*;
 use crate::{About, Ask, PartEvent, Reply};
@@ -106,11 +108,13 @@ fn a_conversation_opens_and_takes_one_prompt_after_another() {
     let start = &asked[1]["params"];
     assert_eq!((&start["workspaceRoot"], &start["approvalMode"]), (&json!("/p"), &json!("denyUnmatched")));
     assert_eq!((&start["modelId"], &start["providerId"]), (&json!("m"), &json!("meta")));
+    assert_eq!(start["sessionId"].as_str().map(str::len), Some(36), "Boite names the conversation");
     assert_eq!(events[0], Event::Session { id: "s".into(), resume_at: None });
     assert!(matches!(&events[1], Event::Models(models) if models.len() == 1), "{events:?}");
     for told in ["go", "go on"] {
         let (_, asked) = talk.tell(prompt(told));
         assert_eq!(asked[0]["params"]["input"], json!([{ "type": "text", "text": told }]));
+        assert_eq!(asked[0]["params"]["displayText"], told);
         let turn = text(&asked[0]["params"]["commandId"]);
         let (events, _) = talk.hear([notice("turn/started", json!({ "turnId": turn })), over(&turn, "completed")]);
         assert_eq!(events, [point(&turn), Event::Done(Outcome::Done)]);
@@ -120,7 +124,7 @@ fn a_conversation_opens_and_takes_one_prompt_after_another() {
     talk.tell(prompt("go"));
     let (events, _) = talk.hear([answer(1, json!({ "schema": { "version": 2 } }))]);
     let [Event::Done(Outcome::Failed { message, .. })] = &events[..] else { panic!("{events:?}") };
-    assert_eq!(message, "Muse speaks version 2 of its protocol, and Boite version 1. Update Muse Code or Boite.");
+    assert_eq!(message, "The Muse host speaks MSP envelope version 2, and Boite version 1. Update Muse Code or Boite.");
 }
 
 #[test]
@@ -154,6 +158,11 @@ fn a_turn_shows_everything_once() {
             "item/started",
             json!({ "sessionId": "s", "turnId": "another", "item": { "kind": "agentMessage",
             "itemId": "x", "text": "of another turn" } }),
+        ),
+        notice(
+            "item/started",
+            json!({ "sessionId": "s", "item": { "kind": "agentMessage", "itemId": "y", "turnId": "another",
+            "text": "of another turn too" } }),
         ),
         notice("session/tokenUsage", used.clone()),
         notice("session/tokenUsage", used),
@@ -288,8 +297,13 @@ fn the_next_prompt_waits_for_a_summary() {
         notice("item/completed", json!({ "sessionId": "s", "turnId": "the last one", "item": item }))
     };
     let part = |part| Event::Part(Box::new(PartEvent(part)));
-    let compacted =
-        Part::Compaction { trigger: Trigger::Manual, pre_tokens: Some(900), post_tokens: Some(100), summary: None };
+    let compacted = Part::Compaction {
+        trigger: Trigger::Manual,
+        pre_tokens: Some(900),
+        post_tokens: Some(100),
+        summary: None,
+        background: None,
+    };
     let (mut talk, ..) = Talk::open(in_mode(PermissionMode::Default));
     assert_eq!(methods(&talk.tell(Command::Compact).1), ["session/compact"]);
     assert!(!talk.0.steers());
@@ -341,32 +355,10 @@ fn a_failure_calls_for_something() {
     let (events, _) = talk.hear([refusal(&asked[1], "sessionNotFound")]);
     assert!(matches!(&events[..], [Event::Done(Outcome::Failed { why: Failure::Lost, .. })]), "{events:?}");
 
-    // Muse closes it in the middle of a turn, and opens it again for the next.
+    // Muse closes it in the middle of a turn, and another process opens it again for the next.
     let (mut talk, _) = Talk::running(in_mode(PermissionMode::Default));
     let (events, _) = talk.hear([notice("session/closed", json!({ "sessionId": "s", "reason": "idle" }))]);
-    assert!(matches!(&events[..], [Event::Done(Outcome::Failed { .. })]), "{events:?}");
-    assert_eq!(methods(&talk.tell(prompt("go")).1), ["session/resume"]);
-}
-
-#[test]
-fn what_an_account_has_is_shown_in_words() {
-    let row = |id: &str, label: &str| json!({ "modelId": id, "displayLabel": label, "providerId": "meta" });
-    let mut spark = row("muse-spark-1.3", "muse-spark-1.3");
-    (spark["variants"], spark["defaultReasoningEffort"]) = (json!(["minimal", "low"]), json!("low"));
-    let foreign = json!({ "modelId": "x", "displayLabel": "X", "providerId": "other" });
-    let models = account::models(&json!({ "models": [spark, row("m", "Em"), foreign] }));
-    let shown: Vec<_> = models.iter().map(|model| (&*model.id, &*model.name, model.default)).collect();
-    let expected = [("default", "Muse default", true), ("muse-spark-1.3", "Muse Spark 1.3", false), ("m", "Em", false)];
-    assert_eq!(shown, expected);
-    let efforts = |at: usize| {
-        let efforts = models[at].effort.as_ref().unwrap();
-        (efforts.levels.len(), efforts.default.as_deref())
-    };
-    assert_eq!((efforts(1), efforts(2)), ((2, Some("low")), (5, Some("high"))));
-
-    let window =
-        |used: f64, minutes: Value| json!({ "usedPercent": used, "windowDurationMins": minutes, "resetsAtMs": 7 });
-    let limits = account::limits(&json!({ "window": window(12.5, json!(300)), "weekly": window(130.0, Value::Null) }));
-    let shown: Vec<_> = limits.windows.iter().map(|window| (&*window.label, window.used_percent)).collect();
-    assert_eq!(shown, [("5 hours", 12.5), ("Weekly", 100.0)]);
+    let [Event::Done(Outcome::Failed { message, .. })] = &events[..] else { panic!("{events:?}") };
+    assert_eq!(message, "Muse closed the session: idle");
+    assert!(talk.0.is_spent());
 }

@@ -2,10 +2,12 @@
 
 use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
-    App, agent, attachments, background, drafts,
+    App, agent, attachments, background,
+    disk::write_all,
+    drafts,
     error::{Error, Result},
     memory, moves, processes,
-    providers::updates,
+    providers::{dsh, pi, updates},
     secrets::mask::Mask,
     settings::settings,
     store::Tx,
@@ -14,12 +16,12 @@ use crate::{
         active,
         alone::slip_letters,
         ends::{Again, End},
-        pause,
+        live, pause, resume,
         run::Run,
     },
     words,
 };
-use agents::{Codec, Command, Out, TOKEN};
+use agents::{Codec, Command, Env, Out, Protocol, Session, TOKEN};
 use api::{
     ThreadId,
     threads::{BackgroundEnd, Thread},
@@ -55,6 +57,8 @@ pub struct Agent {
     pub digested: Instant,
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
+    /// What it has yet to answer before its first turn, and until when that is waited for.
+    pub opening: Option<(String, Instant)>,
     pub kill_at: Option<Instant>,
     /// Its input is closed: it takes no other prompt.
     pub closed: bool,
@@ -78,7 +82,7 @@ impl Agent {
             if about.is_private() && about.session_id.is_some() {
                 retell(tx, thread, first)?;
             }
-            let (protocol, session, env) = wanted(app, tx, thread)?;
+            let (protocol, session, env) = beginning(app, tx, thread, first)?;
             let codec = protocol.open(&session, &mut out);
             let launch = protocol.launch(&session);
             let child = Host::new_child()?;
@@ -91,6 +95,11 @@ impl Agent {
                 memory: memory::quota(&settings(tx)?),
                 ..Spec::default()
             };
+            let spec = match protocol {
+                Protocol::Dsh => dsh::enclose(app, tx, &tx.get(thread)?, &session, spec)?,
+                _ => spec,
+            };
+            write_all(&launch.files, |text| text.contains(TOKEN).then(|| text.replace(TOKEN, &token)))?;
             let codec_now = codec.save();
             let run = Run::new(&tx.get(thread)?, child, token::hash(&token), protocol, session, &env, codec_now);
             // The journal knows the process before there is one, so no core can lose sight of it.
@@ -144,6 +153,7 @@ impl Agent {
             digested: Instant::now(),
             show_at: None,
             close_at: None,
+            opening: None,
             kill_at: None,
             closed: false,
         }
@@ -182,7 +192,7 @@ impl Agent {
                         background::cancel(tx, run.thread, &mut run.background)?;
                         continue;
                     }
-                    Command::Interrupt => run.interrupted = true,
+                    Command::Interrupt => (run.interrupted, run.moves) = (true, false),
                     // It stays, for the turn or for the next.
                     Command::Steer(_) if run.turn.is_none() || !codec.steers() => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}
@@ -197,6 +207,9 @@ impl Agent {
                 && let Some(letters) = slip_letters(tx, &thread, turn)?
             {
                 codec.command(letters, &mut out);
+            }
+            if !full {
+                live::follow(run, codec, tx, &mut out)?;
             }
             Ok(out)
         })?;
@@ -267,7 +280,7 @@ impl Agent {
     }
 
     /// Makes what the codec answers true: in the journal, for the clients, then for the agent.
-    fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
+    pub(super) fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
         let (app, acked) = (self.app, self.acked);
         let Self { run, codec, .. } = self;
         let (saved, stdin) = app.write(|tx| {
@@ -329,22 +342,27 @@ impl Agent {
         }
         let exit = self.exit.unwrap_or_default();
         self.complaint += &self.mask.rest(&self.app.secrets.known);
-        let complaint = self.complaint.trim();
+        let complaint = dsh::explain(self.complaint.trim());
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
         let again = if vanished { Again::Alone } else { Again::IfAsked };
         self.app.write(|tx| {
             background::lose(tx, self.run.thread, &mut self.run.background, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
-                let how = exit.code.map(|code| format!("code {code}"));
-                let why = match how.or_else(|| exit.signal.map(|signal| format!("signal {signal}"))) {
-                    Some(how) if complaint.is_empty() => {
-                        format!("The agent ended before its answer did, with {how}.")
-                    }
-                    Some(how) => format!("The agent ended with {how}: {complaint}"),
-                    None => format!("The agent could not run: {complaint}"),
+                let how = match (exit.code, exit.signal) {
+                    (Some(code), _) => format!("exited with code {code}"),
+                    (None, Some(signal)) => format!("was ended by signal {signal}"),
+                    (None, None) => "could not run".into(),
                 };
-                self.run.end(tx, turn, End::Cut { why, again })?;
+                let said = if complaint.is_empty() { String::new() } else { format!(": {complaint}") };
+                let why = format!("the {} agent {how}{said}", tx.get::<Thread>(self.run.thread)?.provider_id);
+                let is_unborn = (self.run.read == 0 || self.codec.unanswered().is_some()) && !self.run.interrupted;
+                if !is_unborn
+                    || !self.run.protocol.starts_again(exit.code, &complaint)
+                    || !resume::start_again(tx, turn)?
+                {
+                    self.run.end(tx, turn, End::Cut { why, again })?;
+                }
             }
             if let Ok(pid) = self.process {
                 processes::end(tx, self.run.thread, pid, exit.code)?;
@@ -352,8 +370,27 @@ impl Agent {
             Run::forget(tx, self.run.thread)
         })?;
         self.child.forget();
+        dsh::clear(&self.run);
         Ok(())
     }
+}
+
+/// What an agent is started with for the prompt at `first`. pi goes on only from where a conversation ends, so one that
+/// goes back is copied up to there, or else told what was said.
+fn beginning(app: &App, tx: &mut Tx, thread: ThreadId, first: i64) -> Result<(Protocol, Session, Env)> {
+    let (protocol, mut session, env) = wanted(app, tx, thread)?;
+    if protocol != Protocol::Pi || session.resume_at.is_none() {
+        return Ok((protocol, session, env));
+    }
+    let Some(copy) = pi::branch(&session)? else {
+        retell(tx, thread, first)?;
+        return wanted(app, tx, thread);
+    };
+    (session.resume, session.resume_at) = (Some(copy.clone()), None);
+    tx.edit(thread, |thread: &mut Thread| {
+        (thread.session_id, thread.session_resume_at) = (Some(copy), None);
+    })?;
+    Ok((protocol, session, env))
 }
 
 /// The token of an agent, which any core of this folder finds again without having kept it.
