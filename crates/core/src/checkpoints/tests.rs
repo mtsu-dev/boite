@@ -242,9 +242,14 @@ async fn a_project_inside_a_repository_has_its_own_files_only() {
 async fn nothing_goes_back_where_git_cannot_say_what_it_did() {
     let many = "B=$(git rev-parse HEAD); PULL; git reset -q --mixed $B; for i in $(seq 63); do git commit -q --allow-empty -m $i; done";
     let broken = "rm -rf .git; printf 'gitdir: /nowhere' > .git; printf a > app.ts";
-    for (name, turn) in [("many", many), ("broken", broken)] {
+    // The person's own work comes back, and git cannot list what is put aside before that nor after.
+    let popped = "cp stashed .git/refs/stash; rm stashed; git stash pop -q; echo 1111111111111111111111111111111111111111 > .git/refs/stash";
+    let aside = "printf kept > app.ts; git stash push -q; cp .git/refs/stash stashed
+        echo 1111111111111111111111111111111111111111 > .git/refs/stash";
+    for (name, before, turn) in [("many", "", many), ("broken", "", broken), ("stash", aside, popped)] {
         let place = Place::new(name);
         place.run(BASE);
+        place.run(before);
         let (repository, noted) = place.turn(&turn.replace("PULL", PULL)).await;
         assert!(noted.reason.is_some(), "{name}");
         taken_back(&repository, &[noted]).await.unwrap_err();

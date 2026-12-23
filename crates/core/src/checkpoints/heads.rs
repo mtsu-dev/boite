@@ -19,7 +19,7 @@ use std::{
 use tokio::{
     fs::{self, File},
     io::{AsyncReadExt, AsyncSeekExt},
-    try_join,
+    join,
 };
 
 /// More moves than this in one turn, or a longer log, are not read, and the turn keeps its files.
@@ -35,8 +35,8 @@ pub struct Head {
     /// How long the log of its moves is, in bytes. Refs that are in a table have no such file, and entries are counted.
     log: u64,
     in_table: bool,
-    /// What is put aside, the newest first: the commit, and when and why.
-    stash: Vec<String>,
+    /// What is put aside, the newest first: the commit, and when and why. None where git could not list it.
+    stash: Option<Vec<String>>,
 }
 
 /// The files of a turn that git changed too, by their names in the folder.
@@ -65,7 +65,8 @@ impl Head {
         let known = ["rev-parse", "--git-path", "logs/HEAD", "--show-ref-format", "HEAD"];
         // Without the check of signatures, which runs a program of the repository.
         let entries = ["stash", "list", "--no-show-signature", "--date=raw", "--format=%H%x09%gd%x09%gs"];
-        let (known, stash) = try_join!(git.finish(known, &[]), git.finish(entries, &[]))?;
+        let (known, stash) = join!(git.finish(known, &[]), git.finish(entries, &[]));
+        let known = known?;
         let said = String::from_utf8_lossy(&known.stdout).into_owned();
         let mut lines = said.lines();
         // Before the first commit, it says these two and fails.
@@ -80,10 +81,8 @@ impl Head {
         if commit.is_empty() && git.ask(["symbolic-ref", "--quiet", "HEAD"]).await?.is_none() {
             refuse!("HEAD names no commit and no branch.");
         }
-        if !stash.status.success() {
-            refuse!("Git could not list what is in the stash.");
-        }
-        let stash = String::from_utf8_lossy(&stash.stdout).lines().map(Into::into).collect();
+        let stash = stash.ok().filter(|stash| stash.status.success());
+        let stash = stash.map(|stash| String::from_utf8_lossy(&stash.stdout).lines().map(Into::into).collect());
         let in_table = format == "reftable";
         let log = if !in_table {
             fs::metadata(folder.join(log)).await.map_or(0, |log| log.len())
@@ -98,7 +97,7 @@ impl Head {
 
     /// How a repository begins that is made during a turn.
     pub fn before_any(&self) -> Self {
-        Self { in_table: self.in_table, ..Self::default() }
+        Self { in_table: self.in_table, stash: Some(vec![]), ..Self::default() }
     }
 
     fn moved(&self, after: &Self) -> bool {
@@ -113,13 +112,16 @@ pub async fn brought(
     tree: &str,
     changed: &HashMap<String, Option<Change>>,
 ) -> Result<Brought> {
+    let (Some(aside), Some(left)) = (&before.stash, &after.stash) else {
+        refuse!("Git could not list what is in the stash, so nobody knows what came back out of it.");
+    };
     let git = repository.theirs();
     let mut brought = if before.moved(after) {
         moved(repository, &git, (before, after), tree, changed).await?
     } else {
         Brought::default()
     };
-    for commit in dropped(&before.stash, &after.stash) {
+    for commit in dropped(aside, left) {
         let kept = format!("{commit}^1");
         let compare = ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--relative", &kept, commit];
         // It has the files git did not know only when it was told to take them.
