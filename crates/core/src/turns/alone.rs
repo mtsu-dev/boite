@@ -2,8 +2,8 @@
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
 use super::{
-    active, after::is_after_error, asked, check, check_images, clock, has_running, is_ping, new_turn, pump, resume,
-    review, run::Run, running, say, shown_last, started, stop, warm,
+    active, after::is_after_error, asked, check, check_images, clock, has_running, is_ping, new_turn, picked, pump,
+    resume, review, run::Run, running, say, shown_last, started, stop, warm,
 };
 use crate::{
     error::Result,
@@ -21,6 +21,7 @@ use agents::{Command, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
+    composer::Choice,
     letters::{Letter, Origin},
     messages::{Attachment, Head, MessageState, Part, Role, Text},
     threads::{Thread, Wake},
@@ -70,21 +71,26 @@ pub fn go_on(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, 
     pump(tx, thread)
 }
 
-/// A turn of a goal or a loop. It says what a person would type, and its agent is [told](goals::told) more.
+/// A turn of a goal or a loop, on what that was written for if a person said so. It says what a person would type, and
+/// its agent is [told](goals::told) more.
 pub fn go_on_alone(
     tx: &mut Tx,
     thread: &Thread,
     own: ActivityTurn,
     said: String,
     files: Vec<Attachment>,
+    choice: Option<Choice>,
 ) -> Result<Turn> {
-    check(tx, thread, None)?;
-    check_images(tx, thread, &files)?;
+    let (mut on, is_chosen) = (thread.clone(), choice.is_some());
+    choice.map_or(Ok(()), |choice| picked::be_on(tx, &mut on, choice))?;
+    check(tx, &on, None)?;
+    check_images(tx, &on, &files)?;
     threads::forget_rewound(tx, thread.id)?;
     if own.iteration == 1 {
         asked(tx, thread.id, goals::task(own.kind, &said))?;
     }
-    let turn = new_turn(thread, tx.now, None);
+    let mut turn = new_turn(&on, tx.now, None);
+    turn.execution.frozen_selection = is_chosen.then_some(true);
     let mut parts = messages::sent(said, files);
     if let Some(Part::Text(text)) = parts.first_mut() {
         text.activity = Some(own);

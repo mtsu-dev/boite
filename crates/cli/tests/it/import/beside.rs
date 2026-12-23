@@ -204,9 +204,9 @@ async fn what_was_known_of_the_logins_is_known() {
     core.stop().await;
 }
 
-/// What a loop was given goes with its first turn, which had not begun.
+/// What a loop was given goes with its first turn, which had not begun, and that runs on what it was written for.
 #[tokio::test]
-async fn the_files_of_a_loop_wait_for_its_first_turn() {
+async fn what_goes_with_a_loop_waits_for_its_first_turn() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
     let thread = before.thread(1, 900);
@@ -218,10 +218,14 @@ async fn the_files_of_a_loop_wait_for_its_first_turn() {
     let file = |name: &str, data: &str| json!({ "kind": "image", "mimeType": "image/png", "data": data, "name": name });
     let files = json!([file("plant.png", PIXEL), file("lost.png", "upload:nowhere:lost.png")]);
     before.keep(&format!("activity-input:{thread}"), &json!({ "loop": files }));
+    let choice = json!({ "providerId": "echo", "accountId": ACCOUNT, "permissionMode": "default", "model": null,
+        "effort": "low", "speed": null });
+    before.keep(&format!("activity-choice:{thread}"), &json!({ "loop": choice }));
     before.left();
 
     let core = Core::start(&folder).await;
     until(&core, thread, "it ran once", |turns| turns.len() == 2 && turns[1].finished_at.is_some()).await;
+    assert_eq!(turns(&core, thread).await[1].execution.effort.as_deref(), Some("low"));
     let said = core.messages(thread).await;
     let asked = said.iter().find(|said| words(&said.parts).contains("water it")).unwrap();
     let images = asked.parts.iter().filter(|part| matches!(part.read(), Ok(Part::Image(_)))).count();

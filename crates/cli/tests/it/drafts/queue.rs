@@ -11,7 +11,7 @@ use api::{
     composer::{self, Section, Standing},
     messages::{Part, Role},
     permissions,
-    threads::{self, PermissionMode, ThreadParams},
+    threads::{self, PermissionMode, Thread, ThreadParams},
     turns::{self, ToolCompleted, TurnStatus},
 };
 
@@ -119,17 +119,24 @@ async fn what_cannot_leave_stays_and_says_why() {
 async fn a_loop_begins_when_its_turn_comes() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
-    let thread = core.thread(&folder).await.id;
+    let Thread { id: thread, account_id, model, effort, .. } = core.thread(&folder).await;
     let input = key(Section::Inputs, thread);
     let running = core.busy(thread).await;
     let mut first = item("a", "/loop 2x look");
     first["attachments"] = json!([keep(&core, note("The door is green.")).await]);
+    first["choice"] = json!({ "providerId": "echo", "accountId": account_id, "permissionMode": "default",
+        "model": model, "effort": "low" });
     put(&core.client, &input, 0, written("", json!([first, item("b", "And you?")]))).await;
     core.stop_turn(&running).await;
     // What a person asks for goes before the next one of the loop.
+    let mut efforts = vec![];
     for _ in 0..3 {
-        assert_eq!(core.next_finished().await.status, TurnStatus::Done);
+        let turn = core.next_finished().await;
+        assert_eq!(turn.status, TurnStatus::Done);
+        efforts.push(turn.execution.effort);
     }
+    let low = Some("low".to_string());
+    assert_eq!(efforts, [low.clone(), effort, low], "all of a loop runs on what it was written for");
     let said = core.messages(thread).await;
     let asked = said.iter().filter(|said| said.head.role != Role::Assistant).map(|said| words(&said.parts));
     let asked = asked.map(|said| said.lines().next().unwrap_or_default().to_string()).collect::<Vec<_>>();

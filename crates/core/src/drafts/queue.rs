@@ -151,7 +151,7 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
     let made = match Typed::read(&first.text) {
         Some(Err(lacking)) => refuse!("{lacking}"),
         Some(Ok(_)) if !references.is_empty() => refuse!("Activity commands do not accept page references."),
-        Some(Ok(typed)) => begin(tx, thread_id, typed, attachments)?.to_string(),
+        Some(Ok(typed)) => begin(tx, thread_id, typed, attachments, choice(first))?.to_string(),
         None => {
             let said = StartParams {
                 thread_id,
@@ -276,12 +276,18 @@ pub fn catch_up(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 }
 
 /// Sets a goal or a loop, which makes its own turns. Gives the conversation that has it.
-fn begin(tx: &mut Tx, thread_id: ThreadId, typed: Typed, attachments: Vec<Attachment>) -> Result<ThreadId> {
+fn begin(
+    tx: &mut Tx,
+    thread_id: ThreadId,
+    typed: Typed,
+    attachments: Vec<Attachment>,
+    choice: Option<&Choice>,
+) -> Result<ThreadId> {
     let (goal, r#loop) = match typed {
         Typed::Goal(goal) => (Some(Some(goal)), None),
         Typed::Loop(it) => (None, Some(Some(it))),
     };
-    goals::set(tx, SetActivityParams { thread_id, goal, r#loop, attachments })?;
+    goals::set_on(tx, SetActivityParams { thread_id, goal, r#loop, attachments }, choice)?;
     Ok(thread_id)
 }
 
