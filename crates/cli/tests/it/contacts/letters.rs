@@ -4,7 +4,9 @@ use super::{Person, meet};
 use crate::{core::Core, group::AsItIs};
 use api::{
     Empty, ThreadId,
-    contacts::{CancelRequest, CloseProject, Configure, Decide, DecideMail, Get, OpenProject, SendHuman, Updated},
+    contacts::{
+        CancelRequest, CloseProject, Configure, Decide, DecideMail, Get, OpenProject, Remove, SendHuman, Updated,
+    },
     messages,
     talk::{self, Ask, Changed, ListContacts, People, Read, Search},
     threads::ThreadParams,
@@ -217,6 +219,19 @@ async fn ask(host: Person, mut guest: Person) {
     bob.core().ask::<AsItIs<CancelRequest>>(json!({ "id": asked["id"] })).await;
     let ended = |it: &Value| it["text"] != "Never mind" || it["status"] == "cancelled";
     ada.until(|state| state["requests"].as_array().unwrap().iter().all(ended)).await;
+
+    // Nothing is left of what was asked of somebody who is no contact any more, and the conversation shows that.
+    if bob.person.is_shipped {
+        return;
+    }
+    let thread = bob.thread;
+    bob.core().rests(thread).await;
+    bob.core().subscribe(thread).await;
+    bob.person.core.heard();
+    bob.core().ask::<AsItIs<Remove>>(json!({ "coreId": host_id })).await;
+    bob.person.core.hear::<Changed>(|event| event.thread_id == thread).await;
+    let talk = bob.core().call::<AsItIs<talk::Get>>(bob.at()).await;
+    assert!(!talk.to_string().contains("Never mind"), "{talk}");
 }
 
 #[tokio::test]
