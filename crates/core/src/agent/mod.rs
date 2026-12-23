@@ -3,6 +3,7 @@
 
 mod change;
 mod done;
+pub mod door;
 mod model;
 mod projects;
 mod start;
