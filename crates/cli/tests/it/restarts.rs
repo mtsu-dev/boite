@@ -1,7 +1,7 @@
 //! The core ends in the middle of something, and another one takes its place.
 
 use crate::{
-    core::{Core, Folder, holds, runs, soon},
+    core::{Core, Folder, holds, runs, script, sh, soon, write},
     team::{alone, spawn},
 };
 use api::{
@@ -33,6 +33,30 @@ async fn an_agent_outlives_its_core() {
     assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, words, "every word, once");
     core.stop().await;
+}
+
+/// The desktop app reads the output of its core to the end.
+#[tokio::test]
+async fn what_a_core_leaves_behind_holds_none_of_its_output() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (thread, other) = (core.thread(&folder).await, core.thread(&folder).await);
+    core.prompt(thread.id, "/ask still there?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    core.crash().await;
+
+    // The next one finds the host there, and starts a git that goes on without it.
+    let (holds, runs) = (folder.path().join("holds"), folder.path().join("runs"));
+    let git = format!("touch '{}'\nwhile [ -f '{}' ]; do sleep 0.1; done", sh(&runs), sh(&holds));
+    script(&folder.path().join("bin/git"), &git);
+    write(folder.path(), "holds", "");
+    let core = Core::start(&folder).await;
+    core.prompt(other.id, "hello").await;
+    soon("git runs", async || runs.exists()).await;
+    core.crash().await;
+
+    std::fs::remove_file(holds).unwrap();
+    Core::start(&folder).await.stop().await;
 }
 
 #[tokio::test]

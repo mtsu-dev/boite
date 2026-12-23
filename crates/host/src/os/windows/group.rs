@@ -44,9 +44,10 @@ pub struct Group {
 impl Group {
     /// Starts it, as an agent that somebody keeps or as anything else.
     pub fn spawn(command: &mut Command, agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
-        // It runs nothing before it is in its job, or what it starts first would be out of it.
-        let child = command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED).spawn()?;
         let group = Self::new()?;
+        // It runs nothing before it is in its job, or what it starts first would be out of it. A core that ends in
+        // between leaves it so for good.
+        let child = command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED).spawn()?;
         let process = child.raw_handle().ok_or(io::ErrorKind::NotFound)?;
         if let Some((keeper, whose)) = agent {
             // A job goes into another by its first process, which has to be in that one before.

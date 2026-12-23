@@ -72,6 +72,9 @@ pub type Stream = UnixStream;
 
 pub const NO_BROWSER: &str = "true";
 
+/// A program has only the outputs it is given here.
+pub fn own_output() {}
+
 /// A library, with those beside it that it needs: where it looks for them is written in it.
 ///
 /// # Safety
