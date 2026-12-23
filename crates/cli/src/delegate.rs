@@ -11,12 +11,12 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use api::{
     ThreadId, Time,
-    council::{AboutParams as CouncilsParams, List as Councils, Status},
+    council::{List as Councils, Status},
     team::{
         CONVERSATION, Get, ListModels, MemberParams, ModelsParams, OWNER_DEFAULT, ReadResult, ResultParams, ResumeTeam,
         Send, SendParams, Settlement, Spawn, StopTeam, Wait, WaitParams,
     },
-    threads::ThreadParams,
+    threads::{AboutParams as CouncilsParams, ThreadParams},
     workflows::{self, RunStatus},
 };
 use serde_json::{Map, Value, json};
