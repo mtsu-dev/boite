@@ -202,7 +202,7 @@ async fn a_wake_that_fails_is_told_again_later() {
     let mut core = alone(&folder).await;
     let (id, _) = born(&mut core, &folder, "Pixel").await;
     // It says nothing before it fails: one that began to answer was told.
-    let silent = "/say Never said.\n/fail No paper.";
+    let silent = "/fail No paper.\n/say Never said.";
     let due = routine(&core, id, json!({ "kind": "interval", "everyMinutes": 60 }), silent).await;
     let of = |snapshot: &Snapshot| snapshot.routines.iter().find(|routine| routine.id == due.id).cloned().unwrap();
     let mut core = back_later(core, &folder, &missed(&due)).await;

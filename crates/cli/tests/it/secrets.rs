@@ -320,11 +320,11 @@ async fn a_pasted_key_goes_with_the_prompt_that_names_it() {
     let running = start(&core, thread.id, "/ask ready?").await.unwrap();
     let asked = core.hear::<Asked>(|_| true).await.0;
     let next = paste(&core, json!({ "threadId": thread.id }), "turn").await;
-    let queued = start(&core, thread.id, &using(&next)).await.unwrap();
+    core.queue_up(thread.id, &using(&next)).await;
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
     core.reply(&asked, "yes").await;
     core.finished(running.id).await;
-    core.finished(queued.id).await;
+    core.next_end(thread.id).await;
     assert_eq!(core.last_words(thread.id).await, "ran\n");
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
     core.stop().await;

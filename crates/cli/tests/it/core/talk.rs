@@ -1,14 +1,15 @@
 //! What tests do with a conversation.
 
-use super::{Core, Folder};
+use super::{Core, Folder, soon};
 use api::{
     Json, ProjectId, RequestId, ThreadId, TurnId,
     accounts::{self, Account},
+    composer,
     messages::{self, Decision, Light, Message, Part, Role, Tool},
     permissions::{self, Permission},
     projects,
     questions::{self, Question, QuestionAnswer},
-    threads::{self, SubscribeParams, Thread, ThreadParams, Updated},
+    threads::{self, SubscribeParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -105,6 +106,22 @@ impl Core {
     pub async fn prompt_as(&self, request: &str, thread_id: ThreadId, prompt: &str) -> Turn {
         let params = json!({ "threadId": thread_id, "prompt": prompt, "clientRequestId": request });
         self.ask::<turns::Start>(params).await
+    }
+
+    /// A prompt for a conversation at work, which goes once that is over.
+    pub async fn queue_up(&self, thread: ThreadId, prompt: &str) {
+        let asked = json!({ "threadId": thread, "prompt": prompt, "clientRequestId": TurnId::new() });
+        assert_eq!(self.ask::<composer::Enqueue>(asked).await.status, composer::Standing::Queued);
+    }
+
+    /// The next turn that ends in a conversation.
+    pub async fn next_end(&mut self, thread: ThreadId) -> Turn {
+        self.hear::<turns::Finished>(|event| event.0.thread_id == thread).await.0
+    }
+
+    /// Waits until a conversation has nothing to do, not even what others wrote to it.
+    pub async fn rests(&self, thread: ThreadId) {
+        soon("it rests", async || self.row(thread).await.status == ThreadStatus::Idle).await;
     }
 
     /// A prompt, and its turn once that is over.
