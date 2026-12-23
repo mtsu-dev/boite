@@ -187,6 +187,12 @@ pub fn may_reach(db: &Db, known: &Known, thread: &Thread, from: &End) -> Result<
     {
         return Ok(true);
     }
+    // It may have written before that, or since.
+    if let Some(project) = thread.project_id
+        && barred::is_barred(db, &known.core_id, &project.to_string())?
+    {
+        return Ok(false);
+    }
     let recent: Recent = db.document(RECENT)?;
     let wrote = recent.get(&thread.id.to_string()).and_then(|contacts| contacts.get(&known.core_id));
     Ok(wrote.is_some_and(|wrote| Time::now() < *wrote + HEARS))
