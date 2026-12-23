@@ -10,10 +10,10 @@ use crate::{
     work::Source,
 };
 use api::{
-    Empty, MessageId, Method, ProjectId, ThreadId, accounts,
+    ById, Empty, MessageId, Method, ProjectId, ThreadId, accounts,
     composer::{Key, ListPage, PageParams},
     installs, keybindings,
-    mcp::{Listed, ServerParams, Standing},
+    mcp::{Listed, Standing},
     messages::{self, Part},
     mochis, permissions, projects, providers, pulls, questions, settings,
     steps::{Steps, StepsParams},
@@ -30,13 +30,13 @@ impl App {
         self.link.keep::<accounts::List>(Empty {}, Change::Accounts);
         self.link.keep::<providers::List>(Empty {}, |listing| Change::Providers(readable(&listing.loaded)));
         self.link.keep::<settings::Get>(Empty {}, |settings| Change::Settings(Box::new(settings)));
-        self.link.keep::<permissions::List>(permissions::ListParams::default(), Change::Permissions);
-        self.link.keep::<questions::List>(permissions::ListParams::default(), Change::Questions);
+        self.link.keep::<permissions::List>(api::threads::AboutParams::default(), Change::Permissions);
+        self.link.keep::<questions::List>(api::threads::AboutParams::default(), Change::Questions);
         self.link.keep::<keybindings::Get>(Empty {}, Change::Keys);
         for errand in [
             Ask::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
-            Ask::learn::<update::Get>(update::StatusParams { refresh: false }),
-            Ask::learn::<installs::Updates>(installs::UpdatesParams { refresh: false }),
+            Ask::learn::<update::Get>(api::Refresh { refresh: false }),
+            Ask::learn::<installs::Updates>(api::Refresh { refresh: false }),
         ] {
             errand.run(&self.link);
         }
@@ -68,7 +68,7 @@ impl App {
     /// Where the sign-in of each server stands, which has a question of its own.
     pub(super) fn signs(&self, all: &Listed) {
         for server in all.servers.iter().filter(|server| signs::has(server)) {
-            let params = ServerParams { id: server.id.clone() };
+            let params = ById { id: server.id.clone() };
             self.link.keep::<Standing>(params, Change::Sign);
         }
     }
@@ -141,7 +141,9 @@ impl App {
 
     /// Asks who works for a conversation.
     pub(super) fn team(&self, thread_id: ThreadId) {
-        self.link.ask::<team::Get>(team::GetParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
+        self.link.ask::<team::Get>(api::threads::ThreadParams { thread_id }, move |team| {
+            News::Team(thread_id, Box::new(team))
+        });
     }
 
     /// Asks what each of them did since they were given work.

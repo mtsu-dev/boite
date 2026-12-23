@@ -15,9 +15,10 @@ use crate::{
 use api::{
     CouncilId,
     council::{
-        AUTHOR, Changed, CloseRound, Council, CouncilParams, Get, List, ListParams, OWNER, OwnParams, Post, Status,
-        Stop, Write, WriteParams,
+        AUTHOR, Changed, CloseRound, Council, CouncilParams, Get, List, OWNER, OwnParams, Post, Status, Stop, Write,
+        WriteParams,
     },
+    threads::AboutParams,
 };
 use client::Told;
 use egui::{Rect, Ui, UiBuilder, vec2};
@@ -50,7 +51,7 @@ impl Councils {
 
 impl Pane for Councils {
     fn ask(&mut self, asks: &Asks) {
-        asks.ask::<Self, List>(ListParams { thread_id: Some(asks.thread) }, |pane, known, asks| {
+        asks.ask::<Self, List>(AboutParams { thread_id: Some(asks.thread) }, |pane, known, asks| {
             known.iter().flat_map(|known| &known.councils).for_each(|council| Self::read(asks, council.id));
             pane.known = Some(known.map(|known| known.councils));
             pane.revision += 1;

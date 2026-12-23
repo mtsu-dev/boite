@@ -12,7 +12,10 @@ use crate::{
     sheet::Look,
     texts::{EDIT, REMOVE, Text},
 };
-use api::mcp::{List, Listed, Preset, Probe, Save, Scope, Server, ServerParams, Test, Toggle, ToggleParams, Way};
+use api::{
+    ById,
+    mcp::{List, Listed, Preset, Probe, Save, Scope, Server, Test, Toggle, ToggleParams, Way},
+};
 use edit::Edit;
 use egui::{Rect, vec2};
 pub use entry::typed;
@@ -138,13 +141,13 @@ impl Servers {
         if button(form.ui, set, first, (&server.id, words.say(test)), Look::Bare) && !is_busy {
             self.tested = Some(server.id.clone());
             form.orders.push(Order::Unlearn(|facts| facts.forget::<Test>()));
-            form.orders.push(Order::learn::<Test>(ServerParams { id: server.id.clone() }));
+            form.orders.push(Order::learn::<Test>(ById { id: server.id.clone() }));
         }
         if button(form.ui, set, second, (&server.id, words.say(EDIT)), Look::Bare) {
             self.write(form, Edit::of(server));
         }
         if sure_button(form.ui, set, third, (&server.id, words.say(REMOVE))) {
-            form.orders.push(Order::change::<api::mcp::Remove>(ServerParams { id: server.id.clone() }));
+            form.orders.push(Order::change::<api::mcp::Remove>(ById { id: server.id.clone() }));
         }
     }
 

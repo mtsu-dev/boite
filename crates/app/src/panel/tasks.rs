@@ -18,7 +18,7 @@ use api::{
     activity::{ActivityKind, Control, ControlActivity, ControlParams, Course, CourseStatus},
     messages::{Part, ToolParams, ToolPart},
     pulls::{PullRequestWatch, Unwatch, WatchParams},
-    resources::{KillTree, KillTreeParams},
+    resources::KillTree,
     threads::{BackgroundKind, BackgroundTask, TaskStatus, ThreadParams},
     todos::{self, Todo, TodoStatus},
 };
@@ -216,7 +216,7 @@ fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashM
         rows.row(Row {
             mark: Some(Mark::Icon(icon::SQUARE, theme.muted)),
             title: words.say(STOP_PROCESSES).into(),
-            order: Some(Order::tell::<KillTree>(KillTreeParams { thread_id })),
+            order: Some(Order::tell::<KillTree>(ThreadParams { thread_id })),
             quiet: true,
             ..Row::default()
         });

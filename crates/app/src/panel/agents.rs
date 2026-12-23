@@ -14,10 +14,10 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    team::{self, Child, GetParams, MemberParams, Need, ReadResult, ResultParams, StopTeam},
-    threads::Thread,
+    team::{self, Child, MemberParams, Need, ReadResult, ResultParams, StopTeam},
+    threads::{Thread, ThreadParams},
     turns::Turn,
-    workflows::{self, Action, Control, ControlParams, List, ListParams, Run, RunStatus, StepStatus},
+    workflows::{self, Action, Control, ControlParams, List, Run, RunStatus, StepStatus},
 };
 use client::Told;
 use egui::Ui;
@@ -47,7 +47,7 @@ pub struct Agents {
 
 impl Agents {
     fn runs(asks: &Asks) {
-        asks.ask::<Self, List>(ListParams { thread_id: asks.thread }, |pane, runs, _| {
+        asks.ask::<Self, List>(ThreadParams { thread_id: asks.thread }, |pane, runs, _| {
             pane.runs = runs.unwrap_or_default();
             pane.revision += 1;
         });
@@ -71,7 +71,7 @@ impl Agents {
 impl Pane for Agents {
     fn ask(&mut self, asks: &Asks) {
         self.root = Some(asks.thread);
-        asks.ask::<Self, team::Get>(GetParams { thread_id: asks.thread }, |pane, team, _| {
+        asks.ask::<Self, team::Get>(ThreadParams { thread_id: asks.thread }, |pane, team, _| {
             match team {
                 Ok(team) => {
                     let known = team.agents.into_iter().filter_map(|child| Some((child.thread.read().ok()?, child)));

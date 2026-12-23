@@ -6,8 +6,9 @@ use crate::{
     sheet::Look,
     texts::{CANCEL, CONNECT, COPY, SIGN_IN_PAGE, Text},
 };
-use api::mcp::{
-    Client, Complete, CompleteParams, Disconnect, Server, ServerParams, SignIn, SignInState, Start, StartParams, Way,
+use api::{
+    ById,
+    mcp::{Client, Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Start, StartParams, Way},
 };
 
 const NOT_YET: Text = Text("Not connected", "Pas encore connecté");
@@ -131,5 +132,5 @@ fn begin(server: &Server, client: Option<Client>) -> Order {
 }
 
 fn end(server: &Server) -> Order {
-    Order::sign::<Disconnect>(ServerParams { id: server.id.clone() })
+    Order::sign::<Disconnect>(ById { id: server.id.clone() })
 }

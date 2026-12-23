@@ -141,17 +141,16 @@ impl Page {
         match self {
             Self::Home | Self::General | Self::Appearance | Self::Experiments => Vec::new(),
             Self::Keyboard => vec![Ask::learn::<api::keybindings::Get>(Empty {})],
-            Self::Accounts => vec![Ask::learn::<installs::Updates>(installs::UpdatesParams { refresh: false })],
+            Self::Accounts => vec![Ask::learn::<installs::Updates>(api::Refresh { refresh: false })],
             Self::Limits => {
                 vec![Ask::learn::<api::accounts::Quotas>(QuotasParams { refresh: true, request_id: None })]
             }
             Self::Usage => vec![Ask::learn::<api::usage::History>(others::month())],
             Self::Mcp => vec![Ask::learn::<api::mcp::List>(Empty {})],
             Self::Brain => vec![Ask::learn::<api::brain::Get>(Empty {}), Ask::learn::<api::hooks::Read>(Empty {})],
-            Self::Machines => vec![
-                Ask::learn::<api::group::Get>(Empty {}),
-                Ask::learn::<update::Get>(update::StatusParams { refresh: true }),
-            ],
+            Self::Machines => {
+                vec![Ask::learn::<api::group::Get>(Empty {}), Ask::learn::<update::Get>(api::Refresh { refresh: true })]
+            }
             Self::Advanced => vec![machine()],
             Self::Resources => vec![machine(), Ask::learn::<resources::List>(Empty {})],
             Self::Diagnostics => vec![Ask::learn::<api::logs::Logs>(Default::default())],

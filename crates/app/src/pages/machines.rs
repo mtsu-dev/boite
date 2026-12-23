@@ -11,10 +11,10 @@ use crate::{
     updates,
 };
 use api::{
-    Empty, Time,
+    ById, Empty, Time,
     group::{
-        AddDevice, CancelDevice, CancelParams, Device, DeviceLink, DeviceParams, Get, Group, Join, JoinParams, Leave,
-        Machine, MachineParams, NameParams, Remove, Rename, RevokeDevice,
+        AddDevice, CancelDevice, CancelParams, Device, DeviceLink, Get, Group, Join, JoinParams, Leave, Machine,
+        MachineParams, NameParams, Remove, Rename, RevokeDevice,
     },
 };
 use egui::{Color32, Key, Rect, Role, Sense, WidgetInfo, vec2};
@@ -176,7 +176,7 @@ fn device(form: &mut Form, group: &Group, one: &Device) {
     let added = one.added_at.map(|at| words.fill(ADDED, day(at)));
     let added = [added, by].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let legacy = (one.legacy == Some(true)).then(|| words.say(LEGACY).to_string());
-    let order = Order::change::<RevokeDevice>(DeviceParams { id: one.id.clone() });
+    let order = Order::change::<RevokeDevice>(ById { id: one.id.clone() });
     row(form, (&one.id, &one.name), [Some(added).filter(|added| !added.is_empty()), Some(seen), legacy], Some(order));
 }
 

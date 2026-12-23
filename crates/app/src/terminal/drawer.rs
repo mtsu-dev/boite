@@ -19,7 +19,8 @@ use crate::{
 use alacritty_terminal::term::TermMode;
 use api::{
     ThreadId,
-    terminals::{Close, List, ListParams, Terminal, TerminalId, TerminalParams},
+    terminals::{Close, List, Terminal, TerminalId, TerminalParams},
+    threads::ThreadParams,
 };
 use egui::{Context, CursorIcon, Event, Id, Key, Modifiers, Rect, Sense, StrokeKind, Ui, UiBuilder, lerp, pos2, vec2};
 
@@ -186,7 +187,7 @@ impl Drawer {
             StrokeKind::Inside,
         );
         if !std::mem::replace(&mut self.asked, true) {
-            orders.push(Order::ask::<List>(ListParams { thread_id: thread }, move |list| News::Shells(thread, list)));
+            orders.push(Order::ask::<List>(ThreadParams { thread_id: thread }, move |list| News::Shells(thread, list)));
         }
         edge(ui, view, ground, &mut decks.tall);
         if self.running.is_none() {

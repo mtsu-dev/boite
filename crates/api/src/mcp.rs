@@ -289,7 +289,3 @@ pub struct CompleteParams {
     pub id: String,
     pub callback: String,
 }
-
-// For the callers that have not moved yet.
-pub type ServerParams = ById;
-pub type ConnectorsParams = MochiParams;

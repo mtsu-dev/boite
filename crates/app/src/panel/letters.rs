@@ -13,7 +13,8 @@ use crate::{
 use api::{
     ThreadId,
     letters::Letter,
-    talk::{Changed, Get, Of, Talk},
+    talk::{Changed, Get, Talk},
+    threads::ThreadParams,
 };
 use client::Told;
 use egui::Ui;
@@ -37,7 +38,7 @@ pub struct Letters {
 
 impl Pane for Letters {
     fn ask(&mut self, asks: &Asks) {
-        asks.ask::<Self, Get>(Of { thread_id: asks.thread }, |pane, talk, _| {
+        asks.ask::<Self, Get>(ThreadParams { thread_id: asks.thread }, |pane, talk, _| {
             pane.talk = Some(talk);
             pane.revision += 1;
         });

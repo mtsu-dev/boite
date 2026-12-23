@@ -14,9 +14,9 @@ use crate::{
 use api::{
     ThreadId,
     browser::{
-        self, Changed, Direction, Frame, FrameAnswer, FrameParams, Gesture, Input, InputParams, Point, Status,
-        StatusParams, Tabs,
+        self, Changed, Direction, Frame, FrameAnswer, FrameParams, Gesture, Input, InputParams, Point, Status, Tabs,
     },
+    threads::ThreadParams,
 };
 use client::Told;
 use egui::{
@@ -184,7 +184,7 @@ impl Browser {
 impl Pane for Browser {
     fn ask(&mut self, asks: &Asks) {
         (self.thread, self.asked, self.run) = (Some(asks.thread), false, self.run + 1);
-        asks.ask::<Self, Status>(StatusParams { thread_id: asks.thread }, |pane, tabs, asks| pane.put(tabs, asks));
+        asks.ask::<Self, Status>(ThreadParams { thread_id: asks.thread }, |pane, tabs, asks| pane.put(tabs, asks));
     }
 
     fn told(&mut self, told: &Told, asks: &Asks) {

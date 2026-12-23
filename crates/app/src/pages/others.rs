@@ -13,12 +13,12 @@ use crate::{
     words::Words,
 };
 use api::{
-    Method, Time,
+    Method, Refresh, Time,
     brain::{self, Config},
     installs, keybindings,
     logs::{self, Level},
     resources,
-    update::{self, Phase, StatusParams},
+    update::{self, Phase},
     usage::{self, HistoryParams},
 };
 use egui::{Rect, vec2};
@@ -188,8 +188,8 @@ fn boite(form: &mut Form, status: &update::Status) {
             form.orders.push(Order::tell::<update::Install>(update::InstallParams { version }));
         }
     } else if form.button(words.say(LOOK), "", words.say(LOOK), Look::Outline) {
-        form.orders.push(Order::learn::<update::Get>(StatusParams { refresh: true }));
-        form.orders.push(Order::learn::<installs::Updates>(installs::UpdatesParams { refresh: true }));
+        form.orders.push(Order::learn::<update::Get>(Refresh { refresh: true }));
+        form.orders.push(Order::learn::<installs::Updates>(api::Refresh { refresh: true }));
     }
     if status.blocked.is_some() {
         form.note(words.say(BLOCKED), form.view.set.theme.muted);
@@ -219,8 +219,9 @@ fn running(form: &mut Form, all: &[resources::ThreadResources]) {
         let said = format!("{} · {} {}", words.weight(load.memory_bytes), load.processes, words.say(PROCESSES));
         form.part(one.thread_id, true, |form| {
             if form.sure(&format!("{} · {said}", one.title), words.say(KILL)) {
-                form.orders
-                    .push(Order::change::<resources::KillTree>(resources::KillTreeParams { thread_id: one.thread_id }));
+                form.orders.push(Order::change::<resources::KillTree>(api::threads::ThreadParams {
+                    thread_id: one.thread_id,
+                }));
             }
         });
     }

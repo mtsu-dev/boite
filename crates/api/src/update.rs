@@ -214,6 +214,3 @@ pub struct AppChanged {
 pub struct AppWanted {
     pub version: String,
 }
-
-// For the callers that have not moved yet.
-pub type StatusParams = Refresh;

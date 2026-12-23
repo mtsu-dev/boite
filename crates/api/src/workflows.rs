@@ -321,6 +321,3 @@ pub struct Changed {
     pub thread_id: ThreadId,
     pub run_id: RunId,
 }
-
-// For the callers that have not moved yet.
-pub type ListParams = ThreadParams;

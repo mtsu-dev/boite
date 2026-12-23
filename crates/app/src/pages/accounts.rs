@@ -109,7 +109,8 @@ fn known(form: &mut Form, agent: &Provider) {
         && form.button(&under, "", words.say(UPDATE), Look::Primary)
         && newer.state != UpdateState::Updating
     {
-        form.orders.push(Order::tell::<installs::Update>(installs::Named { provider_id: agent.id.clone() }));
+        form.orders
+            .push(Order::tell::<installs::Update>(api::installs::ProviderParams { provider_id: agent.id.clone() }));
     }
     for account in &accounts {
         self::account(form, account);
@@ -125,7 +126,8 @@ fn known(form: &mut Form, agent: &Provider) {
     if let Some(InstallState::Installed { .. }) = agent.install
         && form.sure(words.say(RELEASE), words.say(UNINSTALL))
     {
-        form.orders.push(Order::tell::<installs::Uninstall>(installs::Named { provider_id: agent.id.clone() }));
+        form.orders
+            .push(Order::tell::<installs::Uninstall>(api::installs::ProviderParams { provider_id: agent.id.clone() }));
     }
 }
 
@@ -221,7 +223,7 @@ fn missing(form: &mut Form, agent: &Provider) {
         let wide = crate::form::button_wide(set, words.say(INSTALL));
         let place = rect.with_min_x(rect.right() - wide);
         if crate::form::button(form.ui, set, place, (&agent.name, words.say(INSTALL)), Look::Outline) {
-            form.orders.push(Order::tell::<installs::Install>(installs::Named { provider_id }));
+            form.orders.push(Order::tell::<installs::Install>(api::installs::ProviderParams { provider_id }));
         }
     }
     if let Some(error) = error {
