@@ -1,9 +1,9 @@
 //! A pass: work for a mochi in a conversation beside its own, that nobody watches.
 //!
-//! It is a child, like those of a [`team`](crate::team), with a purpose. It has nobody to ask, it may
-//! [read](refuse_call) and not act, or [call nothing](is_sealed) where it only answers. Its time is bounded, and what it
-//! says at its end comes back here, once. Then its conversation is put away. What it changed in the folder of its mochi
-//! is [put back](put_back): only the core writes there for it.
+//! It is a child, like those of a [`team`], with a purpose. It has nobody to ask. It may [read](refuse_call) and not
+//! act, or [call nothing](team::is_sealed) where it only answers. Its time is bounded, and what it says at its end comes
+//! back here, once. Then its conversation is put away. What it changed in the folder of its mochi is
+//! [put back](put_back): only the core writes there for it.
 
 use super::{
     Mochi, apart,
@@ -161,7 +161,7 @@ pub fn begin(
     prompt: String,
 ) -> Result<Turn> {
     let parent = tx.get::<Thread>(mochi.thread())?;
-    let child = team::born(tx, &parent, ready, title, label.clone(), team::For::Pass)?;
+    let child = team::born(tx, &parent, ready, title, label.clone(), team::For::Pass { sealed: !purpose.acts() })?;
     let turn = turns::add_alone(tx, child.id, Operation::Delegation, prompt, &label)?;
     let (at, limit) = (tx.now, purpose.limit());
     tx.put(&Pass { thread: child.id, mochi: mochi.profile.id, turn: turn.id, at, purpose, files })?;
@@ -178,11 +178,6 @@ pub fn of(db: &Db, mochi: MochiId) -> Result<Vec<Pass>> {
 /// Whether one runs in a conversation.
 pub fn runs(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(db.find::<Pass>(thread)?.is_some())
-}
-
-/// Whether one runs in a conversation that is a question and its answer: its token opens nothing.
-pub fn is_sealed(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(db.find::<Pass>(thread)?.is_some_and(|pass| !pass.purpose.acts()))
 }
 
 /// Whether one runs that writes the memory of a mochi.
@@ -206,7 +201,7 @@ pub fn reader(db: &Db, thread: ThreadId) -> Result<ThreadId> {
     }
 }
 
-/// What the agent of a routine may call: it looks and does not act.
+/// What the agent of a routine may call, once its conversation was brought back too: it looks and does not act.
 const READS: &[&str] = &[
     "agents.snapshot",
     "agents.brain.get",
@@ -236,7 +231,7 @@ const READS: &[&str] = &[
 ];
 
 pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
-    if !runs(db, from)? || READS.contains(&method) {
+    if !team::is_pass(db, from)? || READS.contains(&method) {
         return Ok(());
     }
     let instead = match method {

@@ -12,7 +12,7 @@ use api::{
     mochis::{GetBrain, NewSession, PassStatus, Save, Snapshot, Who},
     notebooks::{ListTidies, Note, TidyStatus, UndoTidy},
     routines::{Checkpoints, Noticed, Outcome, Routine, Run, Save as SaveRoutine},
-    threads::Thread,
+    threads::{Archive, Thread},
     turns::{Finished, Operation},
 };
 use client::Client;
@@ -109,8 +109,8 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
     core.stop().await;
 }
 
-/// One over the memory reads what others wrote, and has to call nothing: whoever has its token gets in no more than a
-/// stranger.
+/// One over the memory reads what others wrote and has to call nothing: whoever has its token gets in no more than a
+/// stranger, now and once a person brought its conversation back.
 #[tokio::test]
 async fn the_token_of_a_pass_that_only_answers_opens_nothing() {
     let folder = Folder::new();
@@ -123,23 +123,25 @@ async fn the_token_of_a_pass_that_only_answers_opens_nothing() {
     let path = folder.path().join("token");
     soon("a token", async || path.exists()).await;
     let token = fs::read_to_string(path).unwrap().trim().to_string();
-    let gets_in = async || Client::connect(&core.url, &token, "boite").await.is_ok();
-    assert!(gets_in().await, "a routine looks around");
-
-    // The same one, for another purpose.
-    let becomes = |purpose: Value| {
-        let sql = "UPDATE passes SET data = json_set(data, '$.purpose', json(?1)) WHERE id = ?2";
-        assert_eq!(folder.journal().execute(sql, [purpose.to_string(), thread.to_string()]).unwrap(), 1);
+    // It looks around. The same one, if it only answered:
+    let seal = |sealed: bool| {
+        let sql = "UPDATE documents SET data = json_set(data, '$.sealed', json(?1)) WHERE id = 'child/' || ?2";
+        assert_eq!(folder.journal().execute(sql, [sealed.to_string(), thread.to_string()]).unwrap(), 1);
     };
-    for purpose in [json!({ "Memory": { "said": [], "first": null } }), json!({ "Tidy": { "said": [], "until": 0 } })] {
-        becomes(purpose.clone());
-        assert!(!gets_in().await, "{purpose}");
+    for sealed in [false, true] {
+        seal(sealed);
+        assert_eq!(Client::connect(&core.url, &token, "boite").await.is_err(), sealed);
     }
-    becomes(json!({ "Routine": look.id }));
-    assert!(gets_in().await);
     go(&folder);
     until(&mut core, |shown| shown.status[0].passes.is_empty()).await;
-    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "its conversation is put away");
+
+    core.ask::<Archive>(json!({ "threadId": thread, "archived": false })).await;
+    core.subscribe(thread).await;
+    let token = core.answer(thread, "/run printenv BOITE_AGENT_TOKEN").await.trim().to_string();
+    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "it stays shut");
+    seal(false);
+    let told = core.answer(thread, "/run boite ask Really? 2>&1").await;
+    assert!(told.contains("nobody answers a pass"), "{told}");
     core.stop().await;
 }
 
@@ -284,6 +286,8 @@ async fn its_memory_learns_from_what_was_said_and_keeps_only_the_words_it_was_to
     // It has no tool, and nobody is asked: its conversation is put away.
     let child: Thread = serde_json::from_value(core.open(last.thread_id).await).unwrap();
     assert!(child.archived && child.context_mode.is_some_and(|mode| mode.tools == Some(vec![])));
+    let sealed = format!("SELECT data ->> '$.sealed' FROM documents WHERE id = 'child/{}'", last.thread_id);
+    assert_eq!(count(&folder, &sealed), 1);
 
     // One that forgets nearly everything is refused, and one that is too long is asked for less, once.
     let long = "The tray is grey. ".repeat(100);

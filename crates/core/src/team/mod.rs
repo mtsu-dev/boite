@@ -87,6 +87,9 @@ pub struct Given {
     /// Whether it is a pass of a mochi, whose core waits for it.
     #[serde(default)]
     pass: bool,
+    /// Whether that pass only answers.
+    #[serde(default)]
+    sealed: bool,
     /// What its worktree had that was new, when it last ended.
     left: Option<Left>,
 }
@@ -124,6 +127,16 @@ pub fn council(db: &Db, child: ThreadId) -> Result<Option<CouncilId>> {
 pub fn is_unattended(db: &Db, child: ThreadId) -> Result<bool> {
     let given = Given::of(db, child)?;
     Ok(given.pass || given.council.is_some())
+}
+
+/// Whether a conversation is that of a pass, or was.
+pub fn is_pass(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(Given::of(db, child)?.pass)
+}
+
+/// Whether its token opens nothing, though a person brought it back since: that of a pass that only answers.
+pub fn is_sealed(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(Given::of(db, child)?.sealed)
 }
 
 /// Whether a conversation may have children at all.
