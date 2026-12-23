@@ -50,7 +50,10 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         provider_id: thread.provider_id,
         protocol: protocol.and_then(|protocol| json!(protocol).as_str().map(Into::into)),
         selection_version: thread.selection_version,
-        steering: capability(known, ready.or((!running).then_some(Reason::NotRunning))),
+        steering: capability(
+            provider.as_ref().is_some_and(|provider| provider.steers()),
+            ready.or((!running).then_some(Reason::NotRunning)),
+        ),
         compaction: capability(known, idle.or(thread.session_id.is_none().then_some(Reason::NoSession))),
         images: capability(sees, if running { ready } else { idle }),
         plan: capability(can("planMode"), idle),

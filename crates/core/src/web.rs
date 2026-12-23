@@ -3,7 +3,7 @@
 use crate::error::{self, refuse};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
@@ -70,7 +70,10 @@ pub async fn whole(
 ) -> Result<Response<Bytes>> {
     let answer = timeout(limit, async {
         let (head, body) = answer.await?.into_parts();
-        let body = Limited::new(body, largest).collect().await.map_err(|error| anyhow!(error))?;
+        let body = Limited::new(body, largest).collect().await.map_err(|error| {
+            // Boxed, nobody could tell it from the others.
+            error.downcast::<LengthLimitError>().map_or_else(|error| anyhow!(error), |error| anyhow!(*error))
+        })?;
         Ok(Response::from_parts(head, body.to_bytes()))
     });
     answer.await.map_err(|_| anyhow!("it took too long")).flatten()

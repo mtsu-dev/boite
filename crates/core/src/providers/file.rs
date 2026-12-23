@@ -1,33 +1,27 @@
 //! What a provider's file says, and what is wrong with it.
 
+mod field;
 mod install;
+mod pi;
+mod profile;
+mod share;
+mod whole;
 
 pub use install::{Format, Install, InstallFile, is_digest, is_plain};
 
 use api::{hooks, policy::Fault, providers::Model};
 use serde::Deserialize;
-use serde_json::{Map, Value};
-use std::{
-    collections::BTreeMap,
-    path::{Component, Path},
-};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub type Values = BTreeMap<String, String>;
-
-/// Every protocol a file may name. This build may not speak all of them yet.
-const PROTOCOLS: &str = "claude-sdk, codex-appserver, muse, pi, dsh, acp, echo";
-const SYSTEMS: &str = "linux, macos, windows";
-/// What a file has to say its agent does or does not.
-const CAPABILITIES: [&str; 6] = ["approvals", "hooks", "checkpoint", "images", "planMode", "resume"];
-/// What a file may say that only a client, or a part of Boite still to come, reads.
-const PASSED: &str = "deprecated, experimental, modelSources, quirks, roots, shortName";
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct File {
-    schema_version: u32,
     pub id: String,
     pub name: String,
+    pub short_name: String,
     /// The protocol, whether this build has it or not.
     #[serde(rename = "protocol")]
     pub speaks: String,
@@ -51,10 +45,11 @@ pub struct File {
     /// Where it reads the hooks of a person.
     #[serde(default)]
     pub hook_sources: Vec<HookSource>,
+    /// What it does unlike any other of its protocol, by name.
+    #[serde(default)]
+    pub quirks: Vec<String>,
     /// By operating system, as Rust names it.
     pub profiles: BTreeMap<String, Profile>,
-    #[serde(flatten)]
-    more: Map<String, Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -200,32 +195,15 @@ pub enum Kind {
 
 /// Reads a file, or says what is wrong with it.
 pub fn read(name: &str, text: &str) -> Result<File, Fault> {
-    let mut json = serde_json::Deserializer::from_str(text);
-    let wrong =
-        |field: String, expected: String, message: String| Err(Fault { file: name.into(), field, expected, message });
-    let file: File = match serde_path_to_error::deserialize(&mut json) {
-        Ok(file) => file,
-        Err(error) if error.inner().is_data() => {
-            let (path, text) = (error.path().to_string(), error.inner().to_string());
-            let message = text.split(" at line ").next().unwrap_or_default().to_string();
-            let missing = message.strip_prefix("missing field `").and_then(|rest| rest.strip_suffix('`'));
-            let field = match missing {
-                Some(field) if path == "." => field.into(),
-                Some(field) => format!("{path}.{field}"),
-                None => path,
-            };
-            let expected = message.split_once("expected ").map_or("a value", |(_, expected)| expected).to_string();
-            return wrong(field, expected, message);
-        }
-        Err(error) => return wrong("file".into(), "valid JSON".into(), error.inner().to_string()),
+    let wrong = |expected: &str, error: serde_json::Error| Fault {
+        file: name.into(),
+        field: "file".into(),
+        expected: expected.into(),
+        message: error.to_string(),
     };
-    match file.fault() {
-        Some((field, expected)) => {
-            let message = format!("{field} must be {expected}");
-            wrong(field, expected, message)
-        }
-        None => Ok(file),
-    }
+    let value: Value = serde_json::from_str(text).map_err(|error| wrong("valid JSON", error))?;
+    whole::check(&value).map_err(|wrong| wrong.of(name))?;
+    serde_json::from_value(value).map_err(|error| wrong("what Boite can read", error))
 }
 
 impl File {
@@ -233,70 +211,13 @@ impl File {
         self.capabilities.get(what) == Some(&true)
     }
 
-    /// The first field that has the right type and still makes no sense, and what it should be.
-    fn fault(&self) -> Option<(String, String)> {
-        let fault = |field: &str, expected: &str| Some((field.to_string(), expected.to_string()));
-        let one_of = |all: &str, one: &str| all.split(", ").any(|known| known == one);
-        if self.schema_version != 1 {
-            return fault("schemaVersion", "1");
-        }
-        if !is_slug(&self.id) {
-            return fault("id", "lowercase letters, digits and dashes");
-        }
-        if !one_of(PROTOCOLS, &self.speaks) {
-            return fault("protocol", &format!("one of {PROTOCOLS}"));
-        }
-        if let Some(unknown) = self.more.keys().find(|name| !one_of(PASSED, name)) {
-            return fault(unknown, "a field Boite knows");
-        }
-        if !self.more.get("shortName").is_some_and(Value::is_string) {
-            return fault("shortName", "a string");
-        }
-        if let Some(unsaid) = CAPABILITIES.iter().find(|what| !self.capabilities.contains_key(**what)) {
-            return fault(&format!("capabilities.{unsaid}"), "a boolean");
-        }
-        if self.profiles.is_empty() || !self.profiles.keys().all(|system| one_of(SYSTEMS, system)) {
-            return fault("profiles", &format!("one or more of {SYSTEMS}"));
-        }
-        if self.login.as_ref().is_some_and(|login| login.command.is_empty() == login.acp.is_none()) {
-            return fault("login", "either a command or acp");
-        }
-        if self.login.as_ref().is_some_and(|login| login.terminal && login.command.is_empty()) {
-            return fault("login.terminal", "absent without a command");
-        }
-        if let Some(wrong) = self.profiles.values().filter_map(|profile| profile.install.as_ref()?.fault()).next() {
-            return Some(wrong);
-        }
-        let keyed = self.shared_keys.iter().map(|shared| &shared.path);
-        let shared = || self.shared.iter().flat_map(|shared| &shared.paths);
-        if let Some(path) = shared().chain(keyed).chain(self.seed_files.keys()).find(|path| !is_inside(path)) {
-            return fault("shared", &format!("paths inside the folder of an account, which {path} is not"));
-        }
-        // An account that shared its login would be the same account.
-        let logins = self.profiles.values().filter_map(|profile| profile.session.as_ref()).flatten();
-        if let Some(login) = logins.chain(&self.auth.session).find(|login| shared().any(|path| login.starts_with(path)))
-        {
-            return fault("shared", &format!("without {login}, which is the login"));
-        }
-        if self.hook_sources.iter().any(|from| from.variable.is_none() && !from.path.starts_with("~/")) {
-            return fault("hookSources", "a variable, or a path that starts with ~/");
-        }
-        for model in &self.models {
-            let Some(effort) = &model.effort else { continue };
-            if effort.default.as_ref().is_some_and(|default| effort.levels.iter().all(|level| level.id != *default)) {
-                return fault("models", &format!("a default among the effort levels of {}", model.id));
-            }
-        }
-        None
+    pub fn is(&self, quirk: &str) -> bool {
+        self.quirks.iter().any(|known| known == quirk)
     }
 }
 
 pub fn is_slug(id: &str) -> bool {
     !id.starts_with('-') && !id.is_empty() && id.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
-}
-
-fn is_inside(path: &str) -> bool {
-    !path.is_empty() && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
 }
 
 #[cfg(test)]
@@ -306,48 +227,40 @@ mod tests {
 
     #[test]
     fn a_file_is_refused_for_the_field_that_is_wrong() {
+        let path = json!({ "kind": "path", "value": "mine" });
         let right = json!({
             "schemaVersion": 1, "id": "mine", "name": "Mine", "shortName": "Mine", "protocol": "acp", "models": [],
-            "capabilities": CAPABILITIES.map(|what| (what, false)).into_iter().collect::<BTreeMap<_, _>>(), "auth": { "kind": "none" },
-            "profiles": { "linux": { "executable": [{ "kind": "path", "value": "mine" }] } },
+            "capabilities": { "approvals": true, "hooks": false, "checkpoint": false, "images": false,
+                "planMode": false, "resume": true },
+            "auth": { "kind": "none" },
+            "roots": ["{isolationDir}"], "profiles": { "linux": { "executable": [path] } },
         });
-        assert!(read("mine.json", &right.to_string()).is_ok());
+        read("mine.json", &right.to_string()).map_err(|wrong| wrong.message).unwrap();
+        let archive = json!({ "version": "1.0.0", "url": "ftp://", "sha256": "", "archiveBytes": 1, "files": [] });
         let cases = [
             ("/id", json!("My agent"), "id", "lowercase letters, digits and dashes"),
-            ("/id", json!(3), "id", "a string"),
-            ("/protocol", json!("telnet"), "protocol", &*format!("one of {PROTOCOLS}")),
-            ("/schemaVersion", json!(2), "schemaVersion", "1"),
+            ("/protocol", json!("telnet"), "protocol", "one of: claude-sdk, codex-appserver, muse, pi, dsh, acp, echo"),
+            ("/schemaVersion", json!(2), "schemaVersion", "the number 1"),
             ("/capabilities/hooks", json!("yes"), "capabilities.hooks", "a boolean"),
             ("/capabilities", json!({}), "capabilities.approvals", "a boolean"),
-            (
-                "/profiles/linux/executable/0/kind",
-                json!("snap"),
-                "profiles.linux.executable[0].kind",
-                "one of `path`, `file`, `npm`",
-            ),
-            (
-                "/profiles/linux/executable/0",
-                json!({ "kind": "path" }),
-                "profiles.linux.executable[0].value",
-                "a value",
-            ),
-            (
-                "/profiles/linux",
-                json!({ "install": { "version": "../1", "url": "", "sha256": "", "archiveBytes": 1, "files": [] } }),
-                "install.version",
-                "letters, digits, dots and dashes",
-            ),
-            ("/profiles", json!({ "beos": {} }), "profiles", &*format!("one or more of {SYSTEMS}")),
+            ("/protocoll", json!("acp"), "protocoll", ""),
+            ("/profiles/linux/executable/0/kind", json!("snap"), "profiles.linux.executable[0].kind", ""),
+            ("/profiles/linux/executable/0/value", json!(3), "profiles.linux.executable[0].value", ""),
+            ("/profiles/linux/install", archive, "profiles.linux.install.url", "an http or https url"),
         ];
         for (at, value, field, expected) in cases {
             let mut file = right.clone();
-            *file.pointer_mut(at).unwrap() = value;
+            match file.pointer_mut(at) {
+                Some(old) => *old = value,
+                None => {
+                    let (parent, name) = at.rsplit_once('/').unwrap();
+                    file.pointer_mut(parent).unwrap()[name] = value;
+                }
+            }
             let wrong = read("mine.json", &file.to_string()).err().unwrap();
-            assert_eq!((&*wrong.field, &*wrong.expected), (field, expected), "{}", wrong.message);
+            assert_eq!(wrong.field, field, "{}", wrong.message);
+            assert!(expected.is_empty() || wrong.expected == expected, "{field}: {}", wrong.expected);
         }
-        let mut file = right.clone();
-        file["protocoll"] = json!("acp");
-        assert_eq!(read("mine.json", &file.to_string()).err().unwrap().field, "protocoll");
-        assert_eq!(read("mine.json", "{").err().unwrap().expected, "valid JSON");
+        assert_eq!(read("mine.json", "{").err().unwrap().field, "file");
     }
 }

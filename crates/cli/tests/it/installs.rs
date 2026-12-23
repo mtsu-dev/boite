@@ -186,7 +186,8 @@ async fn nothing_but_the_announced_release_is_installed() {
         offer(&folder, id, "1.0.0", archive, *size, more.clone());
         internet.put(&format!("dl.test/{id}-1.0.0"), archive.clone());
     }
-    offer(&folder, "elsewhere", "1.0.0", &good, size, json!({ "arch": "pdp11" }));
+    let other = if std::env::consts::ARCH == "x86_64" { "arm64" } else { "x64" };
+    offer(&folder, "elsewhere", "1.0.0", &good, size, json!({ "arch": other }));
     let mut core = internet.core(&folder).await;
     for (id, .., expected) in &cases {
         install(&core, id).await;

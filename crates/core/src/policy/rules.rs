@@ -225,7 +225,7 @@ impl Rules {
         }
         // The interface looks for these words, and takes the key and the file out of them.
         let message = format!("{what}{verb} blocked by your organization's policy, key {rule} in {}", self.file);
-        Error::Because(message, data)
+        if is_agent { Error::Away(message, data) } else { Error::Because(message, data) }
     }
 }
 

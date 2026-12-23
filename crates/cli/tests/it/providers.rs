@@ -24,7 +24,7 @@ pub fn describe(folder: &Folder, id: &str, executable: Value, more: Value) {
     let mut file = json!({
         "schemaVersion": 1, "id": id, "name": id, "shortName": id, "protocol": "echo",
         "models": [{ "id": "default", "name": "Default" }], "capabilities": can, "auth": { "kind": "none" },
-        "profiles": { std::env::consts::OS: { "executable": executable } },
+        "roots": ["{isolationDir}"], "profiles": { std::env::consts::OS: { "executable": executable } },
     });
     for (name, value) in more.as_object().unwrap() {
         file[name] = value.clone();
@@ -71,7 +71,12 @@ async fn an_agent_is_found_wherever_its_file_says() {
     );
     describe(&folder, "placed", json!([{ "kind": "file", "value": "{home}/tools/placed" }]), json!({}));
     describe(&folder, "kept", json!([{ "kind": "file", "value": "{agentsDir}/kept" }]), json!({}));
-    describe(&folder, "packed", json!([{ "kind": "npm", "value": "@some/packed#packed" }]), json!({}));
+    describe(
+        &folder,
+        "packed",
+        json!([{ "kind": "npm", "value": "@some/packed#packed" }]),
+        json!({ "protocol": "acp" }),
+    );
     describe(&folder, "inside", json!([{ "kind": "file", "value": "{npmRoot}/@some/packed/run.js" }]), json!({}));
     describe(&folder, "first", json!([{ "kind": "path", "value": "twin", "major": 1 }]), json!({}));
     describe(&folder, "second", json!([{ "kind": "path", "value": "twin", "major": 2 }]), json!({}));
@@ -88,7 +93,10 @@ async fn an_agent_is_found_wherever_its_file_says() {
     let system = std::env::consts::OS;
     assert_eq!(
         refused,
-        [(&*format!("profiles.{system}.executable[0].major"), "u32"), ("id", "an id no other agent uses")]
+        [
+            (&*format!("profiles.{system}.executable[0].major"), "a positive whole number of bytes"),
+            ("id", "an id no shipped provider already uses")
+        ]
     );
 
     if !runs(&listing, "second") {

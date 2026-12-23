@@ -32,7 +32,8 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     script(&folder.path().join("bin/tool"), &format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_boite")));
     describe(&folder, "one", json!([]), profiles.clone());
     describe(&folder, "two", json!([]), profiles);
-    offer(&folder, "three", "1.0.0", &program("three"), 1, json!({ "format": "binary" }));
+    let three = program("three");
+    offer(&folder, "three", "1.0.0", &three, three.len(), json!({ "format": "binary" }));
     let at = |inside: &str| folder.path().join(inside).to_string_lossy().into_owned();
     let env = [("HOME", at("home")), ("PATH", at("bin")), ("BOITE_POLICY_FILE", at("policy.json"))];
     let mut core = Core::start_with(&folder, env).await;
