@@ -9,7 +9,7 @@ use crate::{
 use api::{
     MochiId,
     brain::Configure,
-    mochis::{GetBrain, PassStatus, Save, Snapshot, Who},
+    mochis::{GetBrain, NewSession, PassStatus, Save, Snapshot, Who},
     notebooks::{ListTidies, Note, TidyStatus, UndoTidy},
     routines::{Checkpoints, Noticed, Outcome, Routine, Run, Save as SaveRoutine},
     threads::Thread,
@@ -319,5 +319,29 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     assert!(said.contains("put back: MEMORY.md, OPEN.md, memories-archive.md") && said.contains("undone on"), "{said}");
     assert_eq!(memory(&path), "# Printer\n- It is grey.\n- The ink is low.\n");
     assert_eq!((fs::read_to_string(format!("{path}/OPEN.md")).unwrap(), archive()), (old.into(), String::new()));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_mochi_that_is_put_away_at_birth_introduces_itself_later() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let other = core.thread(&folder).await;
+    let value = json!({ "name": "Ink", "instructions": "/slow 0", "status": "paused", "selection": {
+        "providerId": other.provider_id, "accountId": other.account_id, "model": other.model, "permissionMode": "default" } });
+    let born = core.ask::<Save>(json!({ "value": value })).await;
+    let thread = snapshot(&core).await.sessions[0].thread_id;
+    core.ask::<NewSession>(json!({ "agentId": born.id, "note": "Next: the changelog." })).await;
+    let shown = core.open(thread).await;
+    assert_eq!(shown["turns"], json!([]), "it was told to introduce itself");
+    assert_eq!(
+        shown["messages"][0]["parts"][0]["newConversation"],
+        json!({ "by": "user", "note": "Next: the changelog." })
+    );
+
+    let awake = json!({ "id": born.id, "expectedRevision": born.revision, "value": { "status": "active" } });
+    core.ask::<Save>(awake).await;
+    let (_, told) = woken(&mut core, thread, Operation::Event).await;
+    assert!(told.starts_with("You were just created."), "{told}");
     core.stop().await;
 }
