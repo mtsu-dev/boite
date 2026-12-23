@@ -16,7 +16,7 @@ use crate::{
     turns, workflows,
 };
 use api::{
-    ThreadId,
+    ThreadId, Time,
     projects::Project,
     pulls::{LinkedPullRequest, PullState},
     threads::Thread,
@@ -27,7 +27,7 @@ use std::time::Duration;
 
 /// Long enough for whoever merged to write something first.
 const WAIT: Duration = Duration::from_secs(60);
-/// An agent that ended longer ago would read all of it again for one line.
+/// How long an agent that says nothing of its cache is taken to have one after its last turn.
 const RECENT: Duration = Duration::from_secs(60 * 60);
 const RULE: &str = "Run `boite thread done` now, unless the user still needs something new from this thread (a result \
                     they have not seen, a failure, a decision to make, a build or change to try, something asked or \
@@ -79,11 +79,18 @@ fn is_wanted(db: &Db, thread: &Thread) -> Result<bool> {
     Ok(db.find::<Project>(project)?.is_some_and(wants))
 }
 
-/// Whether its agent ended well, and not long ago.
-fn is_recent(tx: &Tx, thread: ThreadId) -> Result<bool> {
-    let last = tx.rows::<Turn>("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [thread])?.pop();
+/// Whether its agent ended well and still has all of it at hand.
+fn is_ready(tx: &Tx, thread: &Thread) -> Result<bool> {
+    let last = tx.rows::<Turn>("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [thread.id])?.pop();
     let ended = last.filter(|turn| turn.status == TurnStatus::Done).and_then(|turn| turn.finished_at);
-    Ok(ended.is_some_and(|at| at + RECENT > tx.now))
+    Ok(ended.is_some_and(|at| is_warm(thread, at, tx.now)))
+}
+
+/// An agent whose provider forgot the conversation would read all of it again for one line.
+fn is_warm(thread: &Thread, ended: Time, now: Time) -> bool {
+    let Some(cache) = &thread.prompt_cache else { return ended + RECENT > now };
+    let is_its_own = cache.model == thread.model && cache.account_id == thread.account_id;
+    is_its_own && cache.at + Duration::from_secs(cache.ttl_seconds.into()) > now
 }
 
 /// Whether something goes on in it, or waits for a person.
@@ -127,7 +134,7 @@ pub fn hint(tx: &mut Tx, thread: &Thread, pulls: &mut Pulls) -> Result<Option<St
 
 pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(id)? else { return Ok(()) };
-    if !is_wanted(tx, &thread)? || threads::is_busy(tx, id)? || !is_recent(tx, id)? {
+    if !is_wanted(tx, &thread)? || threads::is_busy(tx, id)? || !is_ready(tx, &thread)? {
         // The end of a turn has it looked at again.
         return Ok(());
     }
@@ -194,4 +201,50 @@ async fn tip(thread: &Thread, branch: &str) -> Result<Option<String>> {
         }
     }
     Ok(tip.filter(|_| is_there))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::threads::blank;
+    use api::{
+        AccountId,
+        accounts::{Account, AccountStatus},
+        threads::{CacheSource, PromptCache},
+    };
+
+    #[test]
+    fn an_agent_is_asked_while_it_has_the_conversation_at_hand() {
+        let (now, account) = (Time(10_000_000), AccountId::new());
+        let mut thread = blank(
+            now,
+            &Account {
+                id: account,
+                provider_id: "echo".into(),
+                label: "Echo".into(),
+                isolation_dir: None,
+                status: AccountStatus::Ok,
+                identity: None,
+                created_at: now,
+                login_revision: None,
+            },
+            "/".into(),
+        );
+        let ago = |seconds: u64| now - Duration::from_secs(seconds);
+        assert_eq!([3599, 3601].map(|seconds| is_warm(&thread, ago(seconds), now)), [true, false]);
+
+        let mut with = |seconds: u64, model: Option<&str>| {
+            thread.prompt_cache = Some(PromptCache {
+                at: ago(seconds),
+                ttl_seconds: 300,
+                max_seconds: None,
+                source: CacheSource::Reported,
+                read_tokens: 0,
+                model: model.map(Into::into),
+                account_id: account,
+            });
+            is_warm(&thread, ago(1), now)
+        };
+        assert_eq!([with(299, None), with(301, None), with(10, Some("another"))], [true, false, false]);
+    }
 }
