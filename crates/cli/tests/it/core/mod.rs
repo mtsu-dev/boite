@@ -114,15 +114,15 @@ impl Core {
         if program.exists() { Some(Self::run(command, folder, env.chain(own)).await) } else { None }
     }
 
-    async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
+    /// What it has of the machine: a folder of the test, and nothing of whoever runs it.
+    fn alone<'a>(command: &mut Command, folder: &Folder, env: impl IntoIterator<Item = (&'a str, String)>) {
         let home = folder.home();
         // Windows finds its folder for the data of programs in there, and Chrome starts for nobody who has none.
         fs::create_dir_all(home.join(if cfg!(windows) { "AppData/Local" } else { "" })).unwrap();
-        let is_new = !folder.data().join("boite.db").exists();
         for name in PROFILES {
             command.env_remove(name);
         }
-        let mut process = command
+        command
             .env("BOITE_DATA_DIR", folder.data())
             .env("BOITE_ECHO", "1")
             .env("BOITE_WEB", "127.0.0.1:9")
@@ -140,10 +140,13 @@ impl Core {
             // How much of the disk is free here says nothing.
             .env("BOITE_SPARE_DISK", "0")
             .envs(env)
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
+            .kill_on_drop(true);
+    }
+
+    async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
+        let is_new = !folder.data().join("boite.db").exists();
+        Self::alone(&mut command, folder, env);
+        let mut process = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
         let ready = timeout(PATIENCE, lines.next_line()).await.expect("a core starts at once").unwrap();
         assert!(ready.expect("it says it is ready").starts_with("boite-core ready http://"));
@@ -156,6 +159,29 @@ impl Core {
         }
         let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
         Self { process: Some(process), said: lines, url, token, client, events }
+    }
+
+    /// Has the power go `after` so long, wherever the core is then: with it goes all that it started.
+    #[cfg(target_os = "linux")]
+    pub async fn cut(folder: &Folder, after: Duration) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
+        Self::alone(command.args(["core", "--port", "0"]), folder, []);
+        let mut process = command.stdout(Stdio::null()).spawn().unwrap();
+        sleep(after).await;
+        let of_it = format!("BOITE_DATA_DIR={}\0", folder.data().display());
+        let is_of_it = |pid: &String| {
+            fs::read(format!("/proc/{pid}/environ"))
+                .is_ok_and(|env| env.windows(of_it.len()).any(|some| some == of_it.as_bytes()))
+        };
+        loop {
+            let all = fs::read_dir("/proc").unwrap().filter_map(|file| file.unwrap().file_name().into_string().ok());
+            let all = all.filter(is_of_it).collect::<Vec<_>>();
+            if all.is_empty() {
+                break;
+            }
+            std::process::Command::new("kill").arg("-9").args(all).status().unwrap();
+        }
+        process.wait().await.unwrap();
     }
 
     /// Where the core of a folder is, and the token of its owner.

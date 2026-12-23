@@ -389,6 +389,7 @@ The document `imported:<id>` says how far each is (`marks.rs`): `0` is a row
 without words, `1` one in the trash whose turns are here, and a later time is all
 of it. So a core that is cut anywhere goes on at the next start, and one that has
 it all (`imported`) opens the old journal only to see that nothing was added.
+`it/import/cut.rs` kills one at ten moments of its first start.
 When it was, because a person had gone back, what went on only there comes, what
 was deleted, restored or packed there is so here, and what went on in both stays
 as it is here.
