@@ -240,6 +240,13 @@ to the next core ([agent updates](agent-updates.md#restarts)). Waiting for idle 
 machine with an agent working for hours on "Waiting for work to finish" for
 good.
 
+With [the Rust core](rust.md#the-next-boite) no other job takes part from here
+on, and nothing is copied: the process of the service becomes the new core, or
+the old one again, and turns go on meanwhile. What follows, down to the commands
+of the terminal, is how the TypeScript core does it, also when what it installs
+is the Rust one. The first Rust core that stays removes the backup of that
+update.
+
 An independent systemd user job survives the core's shutdown. After the core
 stops, it backs up the installation and the data directory, switches the
 staged installation into place, and restarts the same service. The data
@@ -502,6 +509,11 @@ missing, since no agent can then reach the panel or the task list.
 ```
 
 The Job Object and focus guard workers are Windows only and are not needed here.
+
+[The Rust core](releasing.md#which-core-is-packed) goes in the same three
+places: `bun apps/shell/scripts/build-core.ts` writes it to
+`packages/core/dist/boite-core`, for the machine it is built on, and the shim is
+`packages/core/shims/boite`.
 
 ## Running it
 

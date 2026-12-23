@@ -1,7 +1,7 @@
 //! The mochis as their person sees them.
 
 use super::{
-    Household, Mochi, desk, household, memory, pass, remote, root, routines, wakes,
+    Household, Mochi, desk, household, mail, memory, pass, remote, root, routines, triggers, wakes,
     words::{line, start},
 };
 use crate::{
@@ -37,11 +37,15 @@ pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
         limits,
         entrusted: desk::entrusted(view, None)?,
         brain_root: root(view, view.app)?,
+        triggers: vec![],
+        mailboxes: vec![],
     };
     for mochi in mochis {
         let own = routines::of(view, mochi.profile.id)?;
         shown.status.push(status(view, &mochi, &own, limits.paused, now)?);
         shown.routines.extend(own);
+        shown.triggers.extend(triggers::of(view, mochi.profile.id)?);
+        shown.mailboxes.extend(mail::of(view, mochi.profile.id)?);
         // One that is asked for only a desk, or none, spares the others.
         if asked.desk.is_none_or(|only: Option<MochiId>| only == Some(mochi.profile.id)) {
             for followed in desk::of(view, &mochi, now)? {

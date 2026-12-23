@@ -7,7 +7,7 @@ use crate::{
     facts::Facts,
     form::{Field, Form},
     sheet::Look,
-    texts::Text,
+    texts::{COPY, REMOVE, Text},
     words::Words,
 };
 use api::remote::{Access, AccessParams, Draft, Outcome, Remove, Rotate, Save, SaveParams, Try, Went};
@@ -28,7 +28,6 @@ const TOKEN_HINT: Text = Text(
     "Copy this token now: Boite shows it once. In the outside agent's MCP connector, add the header Authorization: Bearer followed by the token.",
     "Copiez ce jeton maintenant\u{a0}: Boite ne l'affiche qu'une fois. Dans le connecteur MCP de l'agent extérieur, ajoutez l'en-tête Authorization: Bearer suivi du jeton.",
 );
-const COPY: Text = Text("Copy", "Copier");
 const HIDE: Text = Text("Hide token", "Masquer le jeton");
 const URL: Text = Text("Notify URL", "URL de notification");
 const URL_HINT: Text = Text(
@@ -45,7 +44,6 @@ const CLEAR: Text = Text("Clear", "Effacer");
 const ON_REPLY: Text = Text("Notify when a reply is ready", "Prévenir quand une réponse est prête");
 const TEST: Text = Text("Test notice", "Tester la notification");
 const ROTATE: Text = Text("Rotate token", "Renouveler le jeton");
-const REMOVE: Text = Text("Remove", "Supprimer");
 const NO_CALL: Text = Text("No call yet", "Aucun appel pour l'instant");
 
 pub fn show(form: &mut Form, here: &Here) {

@@ -7,7 +7,8 @@ use crate::{
     logo,
     popover::Popover,
     sheet::{Look, press},
-    texts::Text,
+    store::Store,
+    texts::{FAILED, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -21,7 +22,6 @@ pub const TITLE: Text = Text("Updates", "Mises à jour");
 const TRIGGER: Text = Text("Updates available", "Mises à jour disponibles");
 const BUSY: Text = Text("Updating", "Mise à jour en cours");
 pub const ALL: Text = Text("Update all", "Tout mettre à jour");
-pub const FAILED: Text = Text("Failed", "Échec");
 const WAITS: Text = Text("Waits for work to finish", "Attend la fin du travail");
 const RESTARTS: Text = Text("Restarting", "Redémarrage");
 
@@ -59,13 +59,23 @@ fn of_agent(agent: &AgentUpdate) -> Option<Line<'_>> {
     Some(Line { provider: &agent.provider_id, name: &agent.name, from, to, state, why: agent.message.as_deref() })
 }
 
+/// What the core says of itself, when it can update itself, and of each agent.
+fn known(store: &Store) -> (Option<&Status>, &[AgentUpdate]) {
+    let boite = store.facts.known::<update::Get>().filter(|status| status.mode == update::Mode::Systemd);
+    (boite, store.facts.known::<installs::Updates>().map_or(&[], |agents| agents))
+}
+
+/// How many programs have something newer.
+pub fn count(store: &Store) -> usize {
+    let (boite, agents) = known(store);
+    usize::from(boite.and_then(of_boite).is_some()) + agents.iter().filter_map(of_agent).count()
+}
+
 /// The button, whose middle is there, when there is something to say. Says whether there is.
 pub fn show(ui: &Ui, view: &View, center: Pos2, orders: &mut Vec<Order>) -> bool {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let boite = view.store.facts.known::<update::Get>().filter(|status| status.mode == update::Mode::Systemd);
-    let agents = view.store.facts.known::<installs::Updates>().map_or(&[][..], |agents| agents);
-    let mut lines: Vec<_> = boite.and_then(of_boite).into_iter().collect();
-    lines.extend(agents.iter().filter_map(of_agent));
+    let (boite, agents) = known(view.store);
+    let lines: Vec<_> = boite.and_then(of_boite).into_iter().chain(agents.iter().filter_map(of_agent)).collect();
     if lines.is_empty() {
         return false;
     }
@@ -85,6 +95,7 @@ pub fn show(ui: &Ui, view: &View, center: Pos2, orders: &mut Vec<Order>) -> bool
         let all = EverythingParams {
             agents: left.map(|agent| agent.provider_id.clone()).collect(),
             server: server.and_then(|status| status.version.clone()),
+            app: None,
         };
         if all.agents.is_empty() && all.server.is_none() {
             return;

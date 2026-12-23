@@ -9,13 +9,23 @@ methods! {
     Read = "speech.status" (Empty) -> Status, DEVICE;
     ReadConfig = "speech.config" (Empty) -> Config, OWNER;
     Configure = "speech.configure" (ConfigureParams) -> Status, OWNER;
-    /// A model of Boite's own. There is none yet, and it says what to do instead.
+    /// Brings a model and what runs it, then uses it. The answer comes at once, and the status says how far it is.
     Install = "speech.install" (InstallParams) -> Status, OWNER;
+    /// Gives up the model that is on its way, or the one that has just come.
+    InstallCancel = "speech.installCancel" (Empty) -> Status, OWNER;
+    /// Without a model, all of them and what runs them.
+    Uninstall = "speech.uninstall" (UninstallParams) -> Status, OWNER;
     /// Somebody begins to speak: the program reads its model meanwhile.
     Warm = "speech.warm" (Empty) -> Done, DEVICE;
     /// One at a time for each connection.
     Transcribe = "speech.transcribe" (TranscribeParams) -> Heard, DEVICE;
     Cancel = "speech.cancel" (CancelParams) -> Done, DEVICE;
+    /// A recording that is written down while it is made, for a model that can.
+    StreamStart = "speech.streamStart" (StreamParams) -> Done, DEVICE;
+    /// Two seconds at most, each with the number after the last. The answer is the text so far.
+    StreamChunk = "speech.streamChunk" (ChunkParams) -> Written, DEVICE;
+    /// The rest, if there is any. The answer is the whole text.
+    StreamFinish = "speech.streamFinish" (ChunkParams) -> Written, DEVICE;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +57,7 @@ pub struct Config {
     pub executable: String,
     /// The file it listens with.
     pub model_path: String,
-    /// A model of Boite's own, where the path names none.
+    /// A model of Boite's own, where the path names none. Whoever leaves it out keeps the one there is.
     #[serde(default)]
     pub model: String,
 }
@@ -64,12 +74,19 @@ pub struct ConfigureParams {
     pub openrouter_key: Option<Typed>,
 }
 
+/// One of them, or none for the model in use.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InstallParams {
     #[serde(default, skip_serializing_if = "none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UninstallParams {
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
 }
 
 /// What a service made of the key that is kept.
@@ -100,18 +117,72 @@ pub struct Status {
     pub models: Models,
 }
 
-/// The models of Boite's own: none, and none on its way.
+/// The models of Boite's own, and the one on its way.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Models {
-    pub models: [(); 0],
+    pub models: Vec<Model>,
     pub installing: bool,
     pub downloading: Option<String>,
     pub downloaded_bytes: u64,
+    /// Zero until the server of a link has said it.
     pub total_bytes: u64,
+    /// Boite has what runs the model in use on this machine, there or to be brought.
     pub can_install_runtime: bool,
+    /// What runs it answers slower than the one there is now.
     pub runtime_outdated: bool,
+    /// The engine in use writes a recording down while it is made.
     pub streaming: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub id: String,
+    pub kind: Kind,
+    pub name: String,
+    /// Zero while it is not known.
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "none")]
+    pub tier: Option<Tier>,
+    /// Where one that was added from a link came from.
+    #[serde(default, skip_serializing_if = "none")]
+    pub host: Option<String>,
+    pub installed: bool,
+    /// Whisper without.
+    #[serde(default, skip_serializing_if = "none")]
+    pub backend: Option<Backend>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub streaming: Option<bool>,
+    /// Kept for those who chose it once.
+    #[serde(default, skip_serializing_if = "none")]
+    pub legacy: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Catalogue,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Tier {
+    Fast,
+    Balanced,
+    Accurate,
+    /// The text comes while the person speaks.
+    Live,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Backend {
+    Whistle,
+    Nemotron,
+    Parakeet,
+    Cohere,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -127,6 +198,9 @@ pub struct TranscribeParams {
     /// What a preview of the same recording heard.
     #[serde(default, skip_serializing_if = "none")]
     pub language: Option<String>,
+    /// The one the interface speaks, two letters, for a model that has to be told and was not.
+    #[serde(default, skip_serializing_if = "none")]
+    pub app_language: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,4 +214,28 @@ pub struct Heard {
 #[serde(rename_all = "camelCase")]
 pub struct CancelParams {
     pub request_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamParams {
+    pub request_id: String,
+    pub revision: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkParams {
+    pub request_id: String,
+    pub revision: String,
+    pub sequence: i64,
+    /// As in a transcription, and as short as it is.
+    #[serde(default, skip_serializing_if = "none")]
+    pub audio: Option<String>,
+}
+
+/// What a recording says so far.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Written {
+    pub text: String,
 }

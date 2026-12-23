@@ -103,6 +103,10 @@ ids! {
     RoutineId = "agt_routine_";
     /// The way of an outside agent to it.
     RemoteId = "agt_remote_";
+    /// Something outside that wakes it.
+    TriggerId = "agt_trigger_";
+    /// Mail that it reads.
+    MailboxId = "agt_mailbox_";
 }
 
 #[cfg(test)]

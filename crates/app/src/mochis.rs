@@ -49,7 +49,9 @@ pub struct Here<'a> {
 
 impl<'a> View<'a> {
     pub fn mochi(&self) -> Option<Here<'a>> {
-        let Shown::Thread(thread) = self.shown else { return None };
+        let Shown::Thread(thread) = self.shown else {
+            return None;
+        };
         Here::of(self.store, thread)
     }
 }

@@ -103,7 +103,7 @@ test('docs-only changes keep the cheap check path', () => {
 });
 
 test('what only the repository checks run selects no other job', () => {
-  for (const file of ['.oxlintrc.json', '.github/workflows/nightly.yml', '.github/workflows/mobile.yml', '.github/workflows/release.yml', 'scripts/ci/required-checks.test.ts', 'scripts/ci/nightly-retry.ts', 'scripts/ci/changelog.ts', 'apps/mobile/src-tauri/gen/android/app/build.gradle.kts', 'crates/core/src/lib.rs', 'Cargo.lock']) {
+  for (const file of ['.oxlintrc.json', '.github/workflows/nightly.yml', '.github/workflows/mobile.yml', '.github/workflows/release.yml', 'scripts/ci/required-checks.test.ts', 'scripts/ci/nightly-retry.ts', 'scripts/ci/changelog.ts', 'apps/mobile/src-tauri/gen/android/app/build.gradle.kts', 'crates/core/tests/it/main.rs', 'crates/app/src/app.rs']) {
     expect(needsCodeChecks([file]), file).toBe(false);
     expect(needsNativeWindows([file]), file).toBe(false);
   }
@@ -112,6 +112,13 @@ test('what only the repository checks run selects no other job', () => {
   // What a ci run executes, the selection itself and a shared manifest keep every check.
   for (const file of [...CI_WORKFLOWS.filter((path) => !path.endsWith('android-server.yml')), 'scripts/ci/changes.test.ts', 'apps/mobile/package.json']) {
     expect(Object.values(affectedChecks([file])).every(Boolean), file).toBe(true);
+  }
+});
+
+test('a change of the Rust core builds what holds it, once the packages do', () => {
+  for (const file of ['crates/core/src/lib.rs', 'crates/cli/src/main.rs', 'Cargo.lock']) {
+    expect(affectedChecks([file], true), file).toEqual({ ...none, desktop: true, shellRust: true, server: true });
+    expect(affectedChecks([file], false), file).toEqual(none);
   }
 });
 

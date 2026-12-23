@@ -399,6 +399,10 @@ another file and is left alone. The stop script opens no window. Once the core
 is stopped, the install hook removes the install's `core/` and `ui/`
 directories before the copy, and the uninstall hook removes them as well, so
 no earlier build's hashed chunks remain ([releasing](releasing.md#what-the-installer-holds)).
+[The Rust core](rust.md#the-next-boite) is the same file at the same place and
+answers the same requests. What outlives it on Windows, the host of the agents
+and their terminals, runs from a copy in the data folder, so the installer finds
+nothing of the install in use.
 `scripts/ci/installer-hooks.test.ts` builds the
 hooks into the generated installer script and runs them over a shell that
 restarts its core; it needs a Windows `build:shell` first. Local runs skip without fixtures;

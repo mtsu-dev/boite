@@ -4,7 +4,7 @@
 //! [wakes](super::wakes) its mochi, or waits for its next turn.
 
 use super::{
-    Mochi, routines,
+    Mochi, routines, triggers,
     wakes::{consider, remark},
     words::{cut, text},
 };
@@ -15,7 +15,7 @@ use crate::{
     store::{Db, Document, Tx},
 };
 use api::{
-    MochiId, ThreadId, TurnId,
+    MochiId, ThreadId, Time, TurnId,
     messages::Text,
     mochis::{TellParams, Told},
 };
@@ -64,6 +64,8 @@ pub struct Waiting {
     pub key: String,
     pub text: String,
     pub needs: bool,
+    /// When it may be told.
+    pub at: Time,
 }
 
 impl Waiting {
@@ -74,8 +76,8 @@ impl Waiting {
 
 /// Those that `which` holds for, as they came.
 pub fn of(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Waiting>> {
-    let sql = format!("SELECT key, text, needs FROM facts WHERE {which} ORDER BY at, rowid");
-    db.all(&sql, [id], |row| Ok(Waiting { key: row.get(0)?, text: row.get(1)?, needs: row.get(2)? }))
+    let sql = format!("SELECT key, text, needs, at FROM facts WHERE {which} ORDER BY at, rowid");
+    db.all(&sql, [id], |row| Ok(Waiting { key: row.get(0)?, text: row.get(1)?, needs: row.get(2)?, at: row.get(3)? }))
 }
 
 /// What woke a mochi in one hour of the clock, by its conversation.
@@ -93,10 +95,10 @@ impl Document for Heard {
 }
 
 /// Whether a mochi can hear of one more event this hour. One that takes the place of another costs nothing, and a
-/// routine is no event.
+/// routine is no event. A trigger has a pace of its own.
 fn has_room(tx: &mut Tx, id: MochiId, fact: &Fact) -> Result<bool> {
     let known = "SELECT 1 FROM facts WHERE mochi = ?1 AND key = ?2 AND wakes AND turn IS NULL";
-    let is_free = fact.waits || routines::of_key(&fact.key).is_some();
+    let is_free = fact.waits || routines::of_key(&fact.key).is_some() || triggers::is_one(&fact.key);
     if is_free || tx.one::<i64>(known, (id, &fact.key))?.is_some() {
         return Ok(true);
     }

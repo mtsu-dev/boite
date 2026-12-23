@@ -1,6 +1,7 @@
 //! Reads settings, and says which one is wrong. Each has [its own rule](api::rules); what is here is about several
 //! at once.
 
+use crate::error::misread;
 use api::settings::{AutoCompact, ProxyKind, ProxyMode, Settings, UserAgentMode, WorktreeStorage};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -32,13 +33,13 @@ pub struct Wrong {
 
 fn wrong<T>(field: impl Into<String>, expected: &str) -> Result<T, Wrong> {
     let field = field.into();
-    Err(Wrong { message: format!("{field} must be {expected}."), field })
+    Err(Wrong { message: format!("{field} must be {expected}"), field })
 }
 
 pub fn read(chosen: &Map<String, Value>) -> Result<Settings, Wrong> {
     let mut settings: Settings = serde_path_to_error::deserialize(chosen).map_err(|error| {
         let field = error.path().to_string();
-        Wrong { message: format!("{field}: {}.", error.inner()), field }
+        Wrong { message: misread(&field, &error.inner().to_string()), field }
     })?;
     if let Some(rule) = &mut settings.auto_compact {
         compacts("autoCompact", rule)?;
