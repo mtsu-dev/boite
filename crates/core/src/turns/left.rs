@@ -142,9 +142,12 @@ pub fn can_come_back(db: &Db, thread: &Thread, account: &Account) -> Result<bool
 /// A conversation moves to another account, before it is said so in its row. Gives what makes `thread` go on there.
 pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&mut Thread) + use<>> {
     let mut left = Left::of(tx, thread.id)?;
+    // Upkeep answers nothing, and what was stopped before it is still to be told.
     let answered =
         "SELECT id FROM turns WHERE thread = ?1 AND status = 'done' AND data ->> '$.execution.accountId' = ?2
-                    AND data ->> '$.execution.sessionGeneration' >= ?3 ORDER BY queued DESC, rowid DESC LIMIT 1";
+                    AND data ->> '$.execution.sessionGeneration' >= ?3
+                    AND ifnull(data ->> '$.execution.operation', '') NOT IN ('compact', 'keepalive')
+                    ORDER BY queued DESC, rowid DESC LIMIT 1";
     let after = match left.missed(thread) {
         Some(after) => Some(after),
         None => tx.one::<TurnId>(answered, (thread.id, thread.account_id, left.since as i64))?,

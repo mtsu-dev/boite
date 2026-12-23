@@ -8,7 +8,7 @@ use api::{
     branches::{PointParams, Rewind, RewindParams},
     messages::Role,
     questions::Asked,
-    threads::{AfterSwitch, PreviewAccountSwitch, SwitchParams, Update},
+    threads::{AfterSwitch, Compact, PreviewAccountSwitch, SwitchParams, Update},
     turns::{Given, Steer, Switched, TurnStatus},
 };
 use serde_json::json;
@@ -88,6 +88,24 @@ async fn what_an_account_missed_is_told_until_it_answers() {
     assert_eq!((told.turn_id, told.switched.unwrap().handover.unwrap().session), (turn.id, Given::Fresh));
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     holds(&core.last_words(thread).await, &[ALL, "User: blue widgets", "\nback"]);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_summary_is_no_answer_to_what_was_cut_before_it() {
+    let folder = Folder::new();
+    let (mut core, thread, first, second) = begin(&folder).await;
+    core.turn(thread, "blue widgets").await;
+    let cut = core.prompt(thread, "/ask Which one?").await;
+    core.hear::<Asked>(|_| true).await;
+    core.stop_turn(&cut).await;
+    let compact = core.ask::<Compact>(json!({ "threadId": thread })).await;
+    assert_eq!(core.finished(compact.id).await.status, TurnStatus::Done);
+    core.change(thread, json!({ "accountId": second })).await;
+    core.change(thread, json!({ "accountId": first })).await;
+    let told = core.answer(thread, "back").await;
+    holds(&told, &["User: /ask Which one?", "\nback"]);
+    assert!(!told.contains("blue widgets"), "it answered that one: {told}");
     core.stop().await;
 }
 
