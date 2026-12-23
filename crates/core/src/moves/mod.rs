@@ -38,6 +38,7 @@ use crate::{
     group::{self, Member},
     messages::{self, Place},
     router::Routes,
+    snooze,
     store::{Db, Row, Tx},
     threads, token, turns,
 };
@@ -121,6 +122,10 @@ pub fn came_in(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 fn put(tx: &mut Tx, now: &Move) -> Result<()> {
     tx.put(now)?;
+    if matches!(now.state, State::Moving { .. } | State::Confirming { .. }) {
+        // It is listed where it goes, and nobody would come back to it here.
+        snooze::end(tx, now.thread)?;
+    }
     let shown = Some(now.state.clone());
     tx.edit(now.thread, |thread: &mut Thread| thread.machine_move = shown).map(drop)
 }

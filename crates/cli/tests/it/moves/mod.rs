@@ -8,7 +8,7 @@ use crate::{
     group::{AsItIs, join},
 };
 use api::{
-    ThreadId, composer, moves, questions, settings,
+    ThreadId, Time, composer, moves, questions, settings,
     threads::{self, Thread},
     turns,
 };
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{MAIN_SEPARATOR, Path, PathBuf},
+    time::Duration,
 };
 
 /// A git that waits before one command for as long as the test wants, so that a core can end there.
@@ -205,8 +206,11 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
 
 async fn goes(from: bool, to: bool) {
     let Some((mut near, mut far, thread)) = pair(from, to).await else { return };
+    let until = Some(Time::now() + Duration::from_secs(3600));
+    near.core.call::<threads::Snooze>(threads::SnoozeParams { thread_id: thread.id, until }).await;
     leave(&near, &far, thread.id).await;
     let moved = near.settled(thread.id).await;
+    assert_eq!(near.row(thread.id).await["snoozedUntil"], Value::Null, "nobody comes back to it here");
     arrived(&near, &mut far, thread.id, &moved).await;
     assert_eq!((near.live().await.len(), far.live().await.len()), (0, 1));
 }
