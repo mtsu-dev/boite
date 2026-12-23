@@ -263,17 +263,17 @@ The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
   not run it, so read it on a pull request before queueing.
 - `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
   the program selects the desktop jobs, which pack it and open the installed
-  package, the server images and `Bundle size`.
+  package, the server images, `Bundle size`, and the E2E shards and the stress
+  job, which start the program that `Build core` makes.
 
-The Core tests of `ci.yml`, the E2E shards, the stress job and the contract
-scenarios start the TypeScript core of `packages/core`, the way back. Green there
-says nothing of the core that ships. The interface they test is the one that
-ships.
+The Core tests of `ci.yml` and the contract scenarios start the TypeScript core
+of `packages/core`, the way back. Green there says nothing of the core that ships.
 
 | Work of `rust.yml` | Where | What it holds back |
 | --- | --- | --- |
-| `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a release |
-| `cargo test --workspace`: the crates, and the whole program at work with a data folder of its own | Linux x64, Windows x64, macOS arm64 | a release |
+| `Rust core (checks)`: `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a release |
+| `Rust core (Windows x64 checks)`: the same clippy there | Windows x64 | a release |
+| `cargo test --workspace`: the crates, and the whole program at work with a data folder of its own, in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a release |
 | `scripts/port/wire.ts`: all that these tests heard, against `packages/contracts` | Linux x64 | a release |
 | `scripts/port/update.ts`: a server of the TypeScript core updates itself to this one, and goes back | Linux x64 | a release |
 | The program asks for no Visual C++ runtime, which a clean Windows does not have | Windows x64 | a release |
