@@ -36,7 +36,7 @@ impl Core {
         self.call::<branches::Rewind>(RewindParams { point, keep: true }).await
     }
 
-    async fn unrewind(&self, thread_id: ThreadId, message_id: MessageId) -> Option<branches::Unrewound> {
+    pub async fn unrewind(&self, thread_id: ThreadId, message_id: MessageId) -> Option<branches::Unrewound> {
         self.client.call::<branches::Unrewind>(&PointParams { thread_id, message_id }).await.ok()
     }
 

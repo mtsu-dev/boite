@@ -777,6 +777,11 @@ merges.
   that ends meanwhile starts both again.
 - A rewind takes the files back with the messages, all or none: one that changed
   since is a refusal, and a write that fails puts back what was written.
+- The turns of the Boite before have their copies as that one kept them: a list
+  of files for each turn and their contents, in `<data>/checkpoints/<conversation>`.
+  A rewind that reaches such a turn first makes the same two trees of them
+  (`checkpoints/old.rs`), so there is one way back. The copies go with their
+  conversation.
 - A worktree goes only when nothing in it is missing elsewhere. What a person
   removes by force is first kept as a commit under `refs/boite/kept/`.
 
