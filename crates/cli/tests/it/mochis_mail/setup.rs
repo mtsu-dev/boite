@@ -256,7 +256,7 @@ async fn a_refusal_says_which_field_of_the_form_it_is_about() {
     ] {
         let refused = core.refused::<Connect>(json!({ "agentId": mochi, "client": client })).await;
         assert!(refused.message.starts_with(begins) && !refused.message.contains(secret), "{}", refused.message);
-        assert_eq!(refused.data.unwrap()["field"], "client");
+        assert_eq!((refused.code, &refused.data.unwrap()["field"]), (api::code::INVALID_PARAMS, &json!("client")));
     }
     assert!(snapshot(&core).await.mailboxes.is_empty());
     let refused = core.refused::<Connect>(json!({ "agentId": mochi })).await.data.unwrap();

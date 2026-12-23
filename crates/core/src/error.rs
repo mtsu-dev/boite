@@ -61,7 +61,9 @@ impl Error {
 
     pub fn problem(&self) -> Problem {
         let (code, message) = match self {
-            Self::Refused(message) if field(message).is_some_and(|(_, expected)| expected.is_some()) => {
+            Self::Refused(message) | Self::Because(message, _)
+                if field(message).is_some_and(|(_, expected)| expected.is_some()) =>
+            {
                 (code::INVALID_PARAMS, message.as_str())
             }
             Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
@@ -190,6 +192,8 @@ mod tests {
             [code("limit: expected 1 to 200"), code("enabled must be a boolean"), code("limit: 9 is over it")],
             [code::INVALID_PARAMS, code::INVALID_PARAMS, code::REFUSED]
         );
+        let because = Error::Because("client.id: expected digits".into(), json!({ "field": "client" })).problem();
+        assert_eq!((because.code, because.data), (code::INVALID_PARAMS, Some(json!({ "field": "client" }))));
         assert_eq!(data(Error::missing("conversation", "thr_x")), Some(json!({ "threadId": "thr_x" })));
         assert_eq!(data(Error::missing("file", "notes.md")), None);
     }
