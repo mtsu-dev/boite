@@ -7,7 +7,9 @@ test('a slow statement is named by its verb and its table, never by what it was 
   expect(statementName('\n  insert or replace into "part_blobs" (a) VALUES (?)')).toBe('sql insert part_blobs');
   expect(statementName('UPDATE turns SET status = ?')).toBe('sql update turns');
   expect(statementName('PRAGMA incremental_vacuum(3)')).toBe('sql pragma incremental_vacuum');
-  expect(statementName('ANALYZE "main"."turns"')).toBe('sql analyze main');
+  expect(statementName('ANALYZE "main"."turns"')).toBe('sql analyze turns');
+  expect(statementName('ANALYZE turns')).toBe('sql analyze turns');
+  expect(statementName('SELECT 1 FROM main.messages')).toBe('sql select messages');
   expect(statementName('SELECT 1')).toBe('sql select');
   expect(statementName('')).toBe('sql statement');
 });

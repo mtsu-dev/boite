@@ -3,10 +3,14 @@ import type { Database, Statement } from 'bun:sqlite';
 /** A statement shorter than this is not looked at: `LoopWatch.note` drops it too. */
 const SLOW_MS = 50;
 
-/** What a statement does and to which table: `sql select messages`. Never a value: those are bound, and only a name is read here. */
+/**
+ * What a statement does and to which table: `sql select messages`, without the
+ * schema it may name first (`"main"."messages"`). Never a value: those are
+ * bound, and only a name is read here.
+ */
 export function statementName(sql: string): string {
   const [, verb = 'statement'] = /^\s*([a-z]+)/i.exec(sql) ?? [];
-  const [, table = ''] = /\b(?:from|into|update|pragma|analyze|table)\s+"?([a-z_]\w*)/i.exec(sql) ?? [];
+  const [, table = ''] = /\b(?:from|into|update|pragma|analyze|table)\s+(?:"?[a-z_]\w*"?\.)?"?([a-z_]\w*)/i.exec(sql) ?? [];
   return `sql ${verb.toLowerCase()}${table === '' ? '' : ` ${table.toLowerCase()}`}`;
 }
 
