@@ -23,7 +23,6 @@ mod claude;
 mod codex;
 mod commands;
 mod computer;
-#[cfg(unix)]
 mod contacts;
 mod conversations;
 mod core;
