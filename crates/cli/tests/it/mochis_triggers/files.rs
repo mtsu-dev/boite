@@ -8,7 +8,7 @@ use crate::{
 };
 use api::triggers::{Outcome, Save, Unwatched};
 use serde_json::{Value, json};
-use std::{fs, mem::replace, path::Path};
+use std::{fs, path::Path};
 
 #[tokio::test]
 async fn files_that_change_together_are_told_together() {
@@ -20,7 +20,15 @@ async fn files_that_change_together_are_told_together() {
     write(&at, "src/first.rs", "");
     let source = json!({ "kind": "file", "projectId": project, "patterns": ["src/**/*.rs", "*.md"], "debounceMs": 50 });
     let own = format!("/slow 20\nLook at this.\n/run touch {}/src/own.rs", at.display());
-    let trigger = made(&core, mochi, source, json!({ "prompt": own })).await.trigger;
+    // It is silent for longer than such a turn takes on a slow machine.
+    let more = json!({ "prompt": own, "cooldownSeconds": 4 });
+    let trigger = made(&core, mochi, source, more).await.trigger;
+    // macOS tells late of what a turn wrote, which may be after its end.
+    let others = |told: Value| {
+        let mut paths = told["paths"].as_array().unwrap().clone();
+        paths.retain(|path| !cfg!(target_os = "macos") || path != "src/own.rs");
+        paths
+    };
     let listens = async |core: &mut Core, name: &str| {
         soon("it listens", async || {
             write(&at, name, "x");
@@ -31,25 +39,15 @@ async fn files_that_change_together_are_told_together() {
     };
     assert_eq!(listens(&mut core, "src/on.rs").await, json!({ "kind": "file", "paths": ["src/on.rs"] }));
 
-    // It is silent for a second, and what comes meanwhile is gathered. A machine with much to do may be past it by now.
-    let before = the(&snapshot(&core).await, &trigger).last_outcome_at;
+    // What comes while it is silent is gathered.
     write(&at, "src/deep/new/b.rs", "x");
     for name in ["src/target/no.rs", "src/secret.rs", "src/no.txt", "deep/no.md"] {
         write(&at, name, "x");
     }
-    until(&mut core, |shown| {
-        let now = the(shown, &trigger);
-        now.last_outcome == Some(Outcome::Queued) || now.last_outcome_at > before
-    })
-    .await;
+    came_to(&mut core, &trigger, Outcome::Queued).await;
     fs::rename(at.join("src/first.rs"), at.join("src/second.rs")).unwrap();
     write(&at, "a.md", "x");
-    let mut paths = told(&mut core, thread).await.1["paths"].as_array().unwrap().clone();
-    if paths == ["src/deep/new/b.rs"] {
-        // That second was over before all of it was written: the machine has much to do.
-        paths.extend(told(&mut core, thread).await.1["paths"].as_array().unwrap().clone());
-        paths.sort_by_key(Value::to_string);
-    }
+    let paths = others(told(&mut core, thread).await.1);
     assert_eq!(paths, ["a.md", "src/deep/new/b.rs", "src/first.rs", "src/second.rs"]);
     assert!(at.join("src/own.rs").exists(), "what it wrote itself is not told");
 
@@ -58,18 +56,12 @@ async fn files_that_change_together_are_told_together() {
     let off = core.ask::<Save>(changed(&trigger, trigger.revision, json!({ "enabled": false }))).await.trigger;
     write(&at, "src/unseen.rs", "x");
     core.ask::<Save>(changed(&off, off.revision, json!({ "enabled": true }))).await;
-    // macOS tells late of what its own turn wrote. That may wake it first, and what is written meanwhile is its own.
-    let (mut last, mut paths) = (off.last_fired_at, vec![]);
-    while !paths.contains(&json!("src/back.rs")) {
-        soon("it listens again", async || {
-            write(&at, "src/back.rs", "x");
-            let fired = the(&snapshot(&core).await, &trigger).last_fired_at;
-            fired > replace(&mut last, fired)
-        })
-        .await;
-        paths = told(&mut core, thread).await.1["paths"].as_array().unwrap().clone();
-        assert!(paths == ["src/back.rs"] || paths == ["src/own.rs"], "{paths:?}");
-    }
+    soon("it listens again", async || {
+        write(&at, "src/back.rs", "x");
+        the(&snapshot(&core).await, &trigger).last_fired_at > off.last_fired_at
+    })
+    .await;
+    assert_eq!(others(told(&mut core, thread).await.1), ["src/back.rs"]);
     core.stop().await;
 }
 
