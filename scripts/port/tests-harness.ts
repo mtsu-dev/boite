@@ -6,13 +6,13 @@ import * as bun from 'bun:test';
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_AGENT_DEFAULTS } from '../../packages/contracts/src/index.ts';
+import { OPEN_AGENT_DEFAULTS, type RpcMethodName, type RpcMethods } from '../../packages/contracts/src/index.ts';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
-import { Inside, coreOf, type Far } from './tests-answers.ts';
-import { play, setDriver } from './tests-driver.ts';
+import { Inside, coreOf, shownInPart, type Far } from './tests-answers.ts';
+import { isPlayed, kept, play, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
 
 const PROGRAM = process.env.BOITE_TEST_CORE as string;
@@ -66,11 +66,21 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const forget = process.env.BOITE_TEST_PLAYS === undefined ? undefined : play(dataDir, PROGRAM, (id) => {
     const thread = isStopped ? null : core.journal.getThread(id);
     const turn = core.journal.lastTurn(id);
-    return thread === null || turn === null ? undefined : { thread, turn };
+    if (thread === null || turn === null) return undefined;
+    const prompt = Array.from(core.journal.walkTurnMessages(id, turn.id)).filter((message) => message.role === 'user');
+    return { thread, turn, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
   });
   const log = join(dataDir, 'core.log');
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
-    env: { ...process.env, ...(forget === undefined ? {} : { BOITE_ECHO: undefined }), BOITE_WEB: `127.0.0.1:${web.port}`, BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'), BOITE_HOST_ALONE: '10' },
+    env: {
+      ...process.env,
+      ...(forget === undefined ? {} : { BOITE_ECHO: undefined }),
+      BOITE_WEB: `127.0.0.1:${web.port}`,
+      BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'),
+      BOITE_HOST_ALONE: '10',
+      // The test agent of the TypeScript core says 16 letters every 5 ms, this one a word at a time.
+      BOITE_ECHO_PACE: '2',
+    },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: openSync(log, 'a'),
@@ -83,6 +93,17 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const open = async (): Promise<CoreClient> => {
     const client = await connect(url, token);
     clients.push(client);
+    if (forget === undefined) return client;
+    // The TypeScript core has asked the driver when it answers, this one starts the agent meanwhile.
+    const call = client.call.bind(client);
+    client.call = (async (method: RpcMethodName, params: never) => {
+      const result = await call(method, params);
+      const thread = method === 'delegation.spawn' ? (result as RpcMethods['delegation.spawn']['result']).thread.id
+        : ['turns.start', 'threads.compact'].includes(method) ? (params as { threadId: string }).threadId : undefined;
+      const isAwaited = (id: string): boolean => !isPlayed(id) && ['queued', 'running'].includes(core.journal.lastTurn(id)?.status ?? '');
+      for (const until = Date.now() + 1000; thread !== undefined && Date.now() < until && isAwaited(thread);) await Bun.sleep(5);
+      return result;
+    }) as typeof client.call;
     return client;
   };
   let isStopped = false;
@@ -111,12 +132,14 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const far: Far = {
     dataDir,
     now(method, params) {
-      if (isStopped) throw new Inside(`${method} of a core that has stopped`);
+      // One that ends as it was asked to has no answers left, where the true one still is in the test's own process.
+      if (isStopped || program.exitCode === 0) throw new Inside(`${method} of a core that has stopped`);
       return askNow({ url, token, method, params }) as never;
     },
     client: open,
     info: setup.core,
     url,
+    isAtWork: isPlayed,
     stop: end,
   };
 
@@ -174,20 +197,33 @@ function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
 /** How many cores are up, and whether this test had any. */
 let up = 0;
 let isAsked = false;
-bun.beforeEach(() => { isAsked = up > 0; });
+let putBack: (() => void) | undefined;
+bun.beforeEach(() => {
+  isAsked = up > 0;
+  putBack = kept();
+});
 bun.afterEach(() => {
+  putBack?.();
   if (!isAsked) console.error('inside: this test starts no core');
 });
 
 /** What a test puts in place of a function of the TypeScript core, or of its clock, changes nothing in another one. */
+/** The true one, taken before `bun:test` is replaced: `bun.spyOn` is ours after that, and would call itself for ever. */
+const spyOnOf = bun.spyOn;
 const spyOn = ((target: object, name: string) => {
-  if (target === globalThis || target === console) return bun.spyOn(target as typeof console, name as 'log');
+  if (target === globalThis || target === console) return spyOnOf(target as typeof console, name as 'log');
   throw new Inside(`spyOn(${target === Date ? 'Date' : target.constructor?.name ?? 'core'}, '${name}')`);
 }) as typeof bun.spyOn;
 const setSystemTime = (time?: Date | number): typeof bun.jest => {
   if (time !== undefined) throw new Inside('setSystemTime()');
   return bun.jest;
 };
+
+const { structuredClone } = globalThis;
+globalThis.structuredClone = ((value: unknown, options?: StructuredSerializeOptions) => {
+  if (typeof value === 'object' && value !== null && shownInPart.has(value)) throw new Inside('a copy of a record of the core');
+  return structuredClone(value, options);
+}) as typeof structuredClone;
 
 const stands = async (path: string, module: object): Promise<void> => { await bun.mock.module(path, () => module); };
 const tests = join(import.meta.dir, '../../packages/core');

@@ -127,7 +127,7 @@ and quota probes, Codex title generation).
   counting and the ledger (dedupe of skips, the 50-run cap, the 500-character
   reason).
 - `bun test packages/core/test/claude.hooks.test.ts` and `-t "codex hooks"` in
-  `codex.test.ts`: a blocked prompt draws the line in the thread and counts in
+  `codex-turns.test.ts`: a blocked prompt draws the line in the thread and counts in
   `hooks.status`, on a fake SDK and a fake app-server.
 
 These use fake SDK/app-server fixtures. Native hook-report compatibility still
