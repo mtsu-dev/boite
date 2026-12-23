@@ -410,7 +410,8 @@ mod tests {
         let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].into_iter().flat_map(named);
         for told in all.chain(named(OF_MOCHI).filter(own)).chain(named(SKILLS)) {
             // A line may tell of two commands: `mochi watch|unwatch <thread-id>`.
-            let nth = |nth| told.split(' ').map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
+            let words = || told.split(' ').filter(|word| !word.starts_with("--"));
+            let nth = |nth| words().map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
             let two: [Vec<String>; 2] = [nth(0), nth(1)];
             assert!(told == "help" || two.iter().all(|words| is_command(words)), "boite {told}");
         }
