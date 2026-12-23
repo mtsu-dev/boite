@@ -13,6 +13,7 @@ use api::{
     installs::{Install, Update, Updates},
     policy::{self, Policy, Rule},
     providers, settings, turns,
+    update::Everything,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -43,14 +44,19 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     core.turn(thread.id, "hello").await;
 
     // It counts as soon as it is written, and is told as soon as somebody looks.
-    decide(r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off" }, "telemetry": false }"#);
+    decide(
+        r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off", "app": "off" }, "telemetry": false }"#,
+    );
     let prompt = json!({ "threadId": thread.id, "prompt": "again" });
     let (message, data) = refused::<turns::Start>(&core, prompt.clone()).await;
     assert!(message.starts_with("one is blocked by your organization's policy"), "{message}");
     assert_eq!(data, json!({ "disabled": true, "policy": "providers.allow", "file": at("policy.json") }));
     let Policy { locked, values, problems, .. } = core.call::<policy::Get>(Empty {}).await;
-    assert_eq!(locked, [Rule::UpdatesAgents, Rule::ProvidersAllow]);
-    assert_eq!(json!(values), json!({ "providers": { "allow": ["two"] }, "updates": { "agents": "off" } }));
+    assert_eq!(locked, [Rule::UpdatesApp, Rule::UpdatesAgents, Rule::ProvidersAllow]);
+    assert_eq!(
+        json!(values),
+        json!({ "providers": { "allow": ["two"] }, "updates": { "agents": "off", "app": "off" } })
+    );
     assert_eq!(problems.iter().map(|problem| &*problem.field).collect::<Vec<_>>(), ["telemetry"]);
     let listing = core.hear::<providers::Updated>(|event| listed(&event.0, "one")["enabled"] == false).await.0;
     assert_eq!(listed(&listing, "one")["policy"]["policy"], "providers.allow");
@@ -62,6 +68,9 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     assert_eq!(refused::<providers::SetEnabled>(&core, one).await.1["policy"], "providers.allow");
     assert_eq!(refused::<Install>(&core, json!({ "providerId": "three" })).await.1["policy"], "providers.allow");
     assert_eq!(refused::<Update>(&core, json!({ "providerId": "two" })).await.1["policy"], "updates.agents");
+    let everything = async |what: Value| refused::<Everything>(&core, what).await.1["policy"].clone();
+    assert_eq!(everything(json!({ "agents": ["two"], "app": "9.9.9" })).await, "updates.agents");
+    assert_eq!(everything(json!({ "agents": [], "app": "9.9.9" })).await, "updates.app");
     let rows = core.call::<Updates>(Refresh { refresh: true }).await;
     assert_eq!(rows.iter().map(|row| (&*row.provider_id, row.checked_at)).collect::<Vec<_>>(), [("two", None)]);
 

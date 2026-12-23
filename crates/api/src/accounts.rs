@@ -12,7 +12,7 @@ use crate::{
     terminals::TerminalState,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
-use serde_json::Number;
+use serde_json::{Number, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -223,10 +223,16 @@ pub struct ConfigureQuotaParams {
 #[serde(rename_all = "camelCase")]
 pub struct SetAlertParams {
     pub account_id: String,
+    #[serde(deserialize_with = "period")]
     pub period: Period,
     /// The highest first.
     #[serde(deserialize_with = "shares")]
     pub thresholds: Vec<u8>,
+}
+
+fn period<'de, D: Deserializer<'de>>(from: D) -> Result<Period, D::Error> {
+    let period = Value::deserialize(from).and_then(|period| Period::deserialize(period).map_err(D::Error::custom));
+    period.map_err(|_| D::Error::custom("another value, expected one of fiveHour, weekly"))
 }
 
 /// How many shares one period can have.
