@@ -315,3 +315,33 @@ test('an agent\'s Done met by a lock before any of its writes puts the thread in
   expect(met.length).toBeGreaterThanOrEqual(4);
   expect(ends).toEqual(met.map(({ mark }) => [mark, true, ['Put in Done by its agent.']]));
 }, 60_000);
+
+// Stop, a restart or a failed wake pauses the thread, and his answer ends that pause: both are the same commit.
+test('an answer the running turn takes, met by a lock before any of its writes, is recorded once and ends the pause', async () => {
+  const s = await setup();
+  const { coordination, threads, journal } = s.core;
+  const said: [string, number, boolean][] = [];
+  for (const hold of ['write', 'work'] as const) for (let at = 1; ; at += 1) {
+    const mark = `mark-${hold}-${at}-`;
+    const thread = await s.thread();
+    const finish = await s.busy(thread);
+    coordination.pause(thread);
+    expect(coordination.config(thread).paused).toBe(true);
+    threads.deferred.deliverAnswer(thread, mark);
+    const now: Midway = midway = { thread, mark, what: null, child: false, at, hold, seen: 0, entered: true, over: false, lock: null };
+    inside = true;
+    try { threads.deferred.takeForRunningTurn(thread); } catch (error) { expect(String(error)).toContain('locked'); }
+    inside = false;
+    free();
+    midway = null;
+    // The agent's next tool asks again.
+    threads.deferred.takeForRunningTurn(thread);
+    finish();
+    await s.idle(thread);
+    const recorded = journal.listMessages(thread).filter(message => message.role === 'user' && JSON.stringify(message.parts).includes(mark));
+    said.push([mark, recorded.length, coordination.config(thread).paused]);
+    if (now.seen < at) break;
+  }
+  expect(said.length).toBeGreaterThanOrEqual(4);
+  expect(said).toEqual(said.map(([mark]) => [mark, 1, false]));
+}, 60_000);

@@ -166,14 +166,15 @@ export class DeferredInput {
   #recordAnswer(threadId: ThreadId, turnId: string, text: string, createdAt: number, consume: () => void): number {
     const core = this.#core;
     const message: Message = { id: newId('msg_'), threadId, turnId, role: 'user', state: 'complete', createdAt, parts: [{ type: 'text', text }] };
-    core.journal.append({ type: 'message.started', threadId, version: 1, payload: message }, () => {
+    core.bus.afterCommit(() => core.journal.append({ type: 'message.started', threadId, version: 1, payload: message }, () => {
       core.journal.putMessage(message);
       consume();
-    });
+      // An answer that joins a running turn is his next message, as it is when it starts a turn: a pause the core
+      // applied ends in the same commit, or a lock met between the two would have the recorded answer sent again.
+      core.coordination.resumeForUser(threadId);
+    }));
     core.bus.emit('message.started', message);
     core.bus.emit('message.completed', { threadId, messageId: message.id, state: 'complete' });
-    // An answer that joins a running turn is his next message, as it is when it starts a turn.
-    core.coordination.resumeForUser(threadId);
     return createdAt;
   }
 
