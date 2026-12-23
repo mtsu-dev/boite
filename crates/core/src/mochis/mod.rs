@@ -19,7 +19,7 @@ mod desk;
 mod facts;
 mod folder;
 mod followed;
-mod mail;
+pub mod mail;
 mod memory;
 pub mod moved;
 mod notebooks;
@@ -50,6 +50,7 @@ pub use alone::said_go;
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
+pub use facts::Fact;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
 pub use profile::{check_pick, may_run, revoke, set_limits, uses};
@@ -167,6 +168,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Tell>(facts::from_outside);
     remote::routes(routes);
     triggers::routes(routes);
+    mail::routes(routes);
     routes.write::<routine::Save>(routines::save);
     routes.write::<routine::Remove>(routines::remove);
     routes.write::<routine::Run>(routines::run);
@@ -344,11 +346,16 @@ pub struct Former {
     pub grants: Vec<Grant>,
     pub remotes: Vec<remote::Former>,
     pub triggers: Vec<(Trigger, Option<String>)>,
+    pub mailboxes: Vec<mail::Former>,
+    /// What it was yet to be told.
+    pub facts: Vec<Fact>,
 }
 
-/// Its routines wait for a person to turn them on: that Boite may still run them.
-pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
-    let Former { profile, session, config, routines, brain, grants, remotes, triggers } = former;
+/// Unless it `goes_on` here, its routines and what wakes it wait for a person to turn them on: that Boite may still run
+/// them.
+pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
+    let Former { profile, session, config, routines, brain, grants, remotes, triggers, mailboxes, facts } = former;
+    let id = profile.id;
     if tx.find::<Mochi>(profile.id)?.is_some() {
         return Ok(());
     }
@@ -358,9 +365,16 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     }
     tx.put(&Mochi { profile, session, config, brain })?;
     tidy::arm(tx)?;
-    remotes.into_iter().try_for_each(|former| remote::take_over(tx, former))?;
-    triggers.into_iter().try_for_each(|former| triggers::take_over(tx, former))?;
-    routines.into_iter().try_for_each(|routine| tx.put(&Routine { enabled: false, next_at: None, ..routine }))
+    remotes.into_iter().try_for_each(|former| remote::take_over(tx, former, goes_on))?;
+    triggers.into_iter().try_for_each(|former| triggers::take_over(tx, former, goes_on))?;
+    mailboxes.into_iter().try_for_each(|former| mail::take_over(tx, former, goes_on))?;
+    for routine in routines {
+        let next_at = routine.next_at.filter(|_| goes_on);
+        let routine = Routine { enabled: routine.enabled && goes_on, next_at, ..routine };
+        tx.put(&routine)?;
+        next_at.map_or(Ok(()), |_| routines::arm(tx, &routine))?;
+    }
+    if goes_on { facts.into_iter().try_for_each(|fact| facts::tell(tx, id, fact)) } else { Ok(()) }
 }
 
 /// What a change tells the clients, once however many mochis it touched.

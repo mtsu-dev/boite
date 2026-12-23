@@ -115,7 +115,7 @@ async fn antigravity_keeps_a_home_of_its_own_for_each_gateway() {
     let said = folder.path().join("said");
     let at = folder.data().join("agents/antigravity");
     let release = at.join("releases/1.0.0");
-    crate::providers::script(&release.join("agy_acp_server.par"), &format!("export -p > {}\nexit 1", said.display()));
+    crate::core::script(&release.join("agy_acp_server.par"), &format!("export -p > {}\nexit 1", said.display()));
     let whole = r#"{ "version": "1.0.0", "files": ["agy_acp_server.par"], "installedAt": 1 }"#;
     fs::write(release.join(".install-complete.json"), whole).unwrap();
     host::link_folder(&release, &at.join("current")).unwrap();
@@ -150,7 +150,7 @@ async fn muse_goes_through_a_gateway_that_has_a_plan_of_meta() {
     let (folder, gateway) = (Folder::new(), Stage::open([]).await);
     let said = folder.path().join("said");
     let program = folder.path().join("home/.local/bin/muse");
-    crate::providers::script(&program, &format!("export -p > {}\nexit 1", said.display()));
+    crate::core::script(&program, &format!("export -p > {}\nexit 1", said.display()));
     let plans = |provider: &str| {
         let seat = json!({ "id": "seat", "label": "Subscription", "accounts": 1, "status": "ready", "windows": [], "credits": [] });
         json!({ "providers": [{ "provider": provider, "name": "Muse", "entries": [seat] }] })

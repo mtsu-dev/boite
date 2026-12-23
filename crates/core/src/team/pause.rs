@@ -1,6 +1,6 @@
 //! Stopping a team and letting it go on. A pause says who made it, and so who may lift it.
 
-use super::{changed, child, children, far, is_at_work, is_child, near, put_config};
+use super::{changed, child, children, far, is_at_work, is_child, near, paused, put_config};
 use crate::{
     Caller, council,
     error::{Result, refuse},
@@ -166,11 +166,7 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
             continue;
         };
         if let Some(why) = cut_short(&member, &turn) {
-            let lead = format!(
-                "Continue your task from where your last turn stopped ({why}). Check what is already done before redoing \
-                 anything, then finish and end with your result."
-            );
-            turns::take_up(tx, &member, &turn, &lead, "Continues its task")?;
+            take_up(tx, &member, &turn, &why)?;
             agents.push(member.id);
         }
     }
@@ -178,6 +174,28 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
     let_read(tx, root)?;
     changed(tx, root);
     Ok(Resumed { unpaused, agents, runs })
+}
+
+/// A child whose background work ended under it goes on with its task, unless its team stands still.
+pub fn go_on(tx: &mut Tx, child: &Thread) -> Result<()> {
+    let (Some(root), Some(turn)) = (child.parent_thread_id, turns::last(tx, child.id)?) else { return Ok(()) };
+    let is_cut = matches!(child.background_wait, Some(BackgroundWait::Interrupted { .. }));
+    if !is_cut || paused(tx, root)?.is_some() {
+        return Ok(());
+    }
+    if let Some(why) = cut_short(child, &turn) {
+        take_up(tx, child, &turn, &why)?;
+    }
+    changed(tx, root);
+    Ok(())
+}
+
+fn take_up(tx: &mut Tx, child: &Thread, turn: &Turn, why: &str) -> Result<()> {
+    let lead = format!(
+        "Continue your task from where your last turn stopped ({why}). Check what is already done before redoing \
+         anything, then finish and end with your result."
+    );
+    turns::take_up(tx, child, turn, &lead, "Continues its task").map(drop)
 }
 
 /// What kept a child at rest from its result, if something did.

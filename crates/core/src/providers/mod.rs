@@ -116,7 +116,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Skip>(updates::skip);
 }
 
-/// Makes a change and reads the files again, which is too slow for a socket.
+/// Makes a change and reads the files again. Whoever asked has the programs that are right only in a certain version too.
 async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 'static) -> Result<Listing> {
     let app = ctx.app;
     spawn_blocking(move || {
@@ -137,6 +137,32 @@ async fn settle(app: &App) {
 
 /// Reads every file and looks for every agent, and gives a login to those that have none yet.
 pub fn reload(app: &'static App) -> Result<()> {
+    let unsure = read_again(app)?;
+    if unsure.is_empty() {
+        hear(app);
+        return Ok(());
+    }
+    app.providers.learning.send_modify(|under_way| *under_way += 1);
+    tokio::spawn(async move {
+        if let Err(error) = learn(app, unsure).await {
+            log!("versions of the agents: {error:?}");
+        }
+        app.providers.learning.send_modify(|under_way| *under_way -= 1);
+        hear(app);
+    });
+    Ok(())
+}
+
+/// Has the log say what changed, once every program has said its version.
+fn hear(app: &App) {
+    if *app.providers.learning.borrow() == 0 {
+        let now = app.providers.now.lock().clone();
+        app.providers.heard.lock().tell(&now);
+    }
+}
+
+/// The same as [`reload`], and gives the programs to ask for their versions.
+fn read_again(app: &'static App) -> Result<Vec<Unsure>> {
     let reading = app.providers.reading.lock();
     let (switches, versions, linked) =
         app.read(|view| Ok((view.document(SWITCHES)?, view.document(VERSIONS)?, linked::program(view)?)))?;
@@ -149,23 +175,11 @@ pub fn reload(app: &'static App) -> Result<()> {
         tell(tx)?;
         models::drop_changed(tx, &before.all, &now.all)?;
         for provider in now.all.iter().filter(|provider| provider.is_on().is_err()) {
-            turns::let_go(tx, &provider.id)?;
+            turns::let_go(tx, "providerId", &provider.id)?;
         }
         Ok(())
     })?;
-    let unsure = app.providers.unsure();
-    if !unsure.is_empty() {
-        app.providers.learning.send_modify(|under_way| *under_way += 1);
-        tokio::spawn(async move {
-            if let Err(error) = learn(app, unsure).await {
-                log!("versions of the agents: {error:?}");
-            }
-            app.providers.learning.send_modify(|under_way| *under_way -= 1);
-        });
-    } else if *app.providers.learning.borrow() == 0 {
-        app.providers.heard.lock().tell(&now);
-    }
-    Ok(())
+    Ok(app.providers.unsure())
 }
 
 /// Asks programs for their versions, and reads the files again with what they said. When one is not the right one, that
@@ -179,22 +193,29 @@ async fn learn(app: &'static App, mut unsure: Vec<Unsure>) -> Result<()> {
             return Ok(());
         }
         let said = unsure.into_iter().map(find::ask).collect::<JoinSet<_>>().join_all().await;
-        remember(app, said.into_iter().flatten().collect()).await?;
-        unsure = app.providers.unsure();
+        let again = move || {
+            keep(app, said.into_iter().flatten().collect())?;
+            read_again(app)
+        };
+        unsure = spawn_blocking(again).await??;
     }
 }
 
 /// Keeps what programs said of their versions, and reads the files again with that.
 async fn remember(app: &'static App, said: Vec<(String, Version)>) -> Result<()> {
     spawn_blocking(move || {
-        app.write(|tx| {
-            let mut versions: Versions = tx.document(VERSIONS)?;
-            versions.extend(said);
-            tx.put_document(VERSIONS, &versions)
-        })?;
+        keep(app, said)?;
         reload(app)
     })
     .await?
+}
+
+fn keep(app: &'static App, said: Vec<(String, Version)>) -> Result<()> {
+    app.write(|tx| {
+        let mut versions: Versions = tx.document(VERSIONS)?;
+        versions.extend(said);
+        tx.put_document(VERSIONS, &versions)
+    })
 }
 
 impl Providers {

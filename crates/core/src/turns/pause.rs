@@ -94,7 +94,9 @@ fn go_on(tx: &mut Tx, turn: &Turn, update: Update) -> Result<()> {
     let (mut text, label) = words(&name(tx, turn), update);
     say(tx, turn, Role::System, &[Part::Text(labelled(text.clone(), &label))])?;
     // What it left running may have gone with its process.
-    if let Some(lost) = background::take_loss(tx, turn.thread_id)? {
+    if background::owes_loss(tx, turn.thread_id)?
+        && let Some(lost) = background::say_loss(tx, turn)?
+    {
         text = format!("{text}\n\n{lost}");
     }
     tell(tx, turn.thread_id, &Command::Prompt(Prompt { text, ..Prompt::default() }))

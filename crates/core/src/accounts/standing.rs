@@ -11,6 +11,12 @@ use api::accounts::AccountStatus;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
+/// The first file an agent keeps its login in, from its folder.
+pub fn session_file(provider: &Provider) -> Option<&str> {
+    let own = provider.profile.session.as_ref().filter(|files| !files.is_empty());
+    own.unwrap_or(&provider.auth.session).first().map(String::as_str)
+}
+
 /// Whether an agent can work with a login. Whoever the gateway serves needs none.
 pub fn standing(db: &Db, provider: &Provider, folder: Option<&str>) -> Result<AccountStatus> {
     if linked::is_for(&provider.id, folder) {

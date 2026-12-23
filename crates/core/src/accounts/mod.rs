@@ -9,11 +9,10 @@ pub mod logins;
 pub mod share;
 mod standing;
 
-pub use standing::{standing, status};
+pub use standing::{session_file, standing, status};
 
 use crate::{
     App,
-    disk::delete_folder,
     error::{Error, Result, log, refuse},
     gateway, limits, mochis,
     providers::{self, Provider, behind, models},
@@ -29,6 +28,7 @@ use api::{
     },
     threads::Thread,
 };
+use serde_json::json;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -114,9 +114,9 @@ pub fn start(app: &'static App) -> Result<()> {
         }
         Ok(gone)
     })?;
-    tokio::spawn(async move {
+    spawn_blocking(move || {
         for account in gone {
-            if let Err(error) = delete_folder(&folder(app, account.id)).await {
+            if let Err(error) = host::remove_folder(&folder(app, account.id)) {
                 log!("the folder of account {}: {error}", account.id);
             }
         }
@@ -264,6 +264,20 @@ fn look(tx: &mut Tx, id: AccountId, anew: bool) -> Result<Account> {
     tx.get(id)
 }
 
+/// Refuses work for an account that is signed out. Somebody may have signed in with the agent itself since the last look.
+pub fn check_login(tx: &mut Tx, id: AccountId) -> Result<()> {
+    if tx.get::<Account>(id)?.status != AccountStatus::Unauthenticated {
+        return Ok(());
+    }
+    let Account { label, provider_id, status, .. } = look(tx, id, false)?;
+    if status != AccountStatus::Unauthenticated {
+        return Ok(());
+    }
+    let name = tx.app.providers.get(&provider_id)?.name.clone();
+    let data = json!({ "accountId": id, "providerId": provider_id, "providerName": name });
+    Err(Error::Away(format!("the account {label} is not logged in"), data))
+}
+
 /// What is known now of the login of an account.
 pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<()> {
     if let Some(account) = tx.find::<Account>(id)?.filter(|account| account.status != status) {
@@ -313,6 +327,18 @@ fn forget_refusal(tx: &mut Tx, id: AccountId) -> Result<()> {
     Ok(())
 }
 
+/// Another login took the place of the one that these accounts had.
+pub fn changed_hands(tx: &mut Tx, which: impl Fn(&Account) -> bool) -> Result<()> {
+    for account in tx.rows::<Account>("", [])?.iter().filter(|account| which(account)) {
+        if let Ok(provider) = tx.app.providers.get(&account.provider_id) {
+            let found = standing(tx, &provider, account.isolation_dir.as_deref())?;
+            connect(tx, account.id, found)?;
+            models::forget(tx, account.id)?;
+        }
+    }
+    limits::tell(tx)
+}
+
 /// The account goes with its login. Its conversations stay, and wait for another.
 async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
     let app = ctx.app;
@@ -332,7 +358,7 @@ async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
         }
         forget(tx, &account)?;
         // An idle agent still has the login.
-        turns::let_go(tx, &account.provider_id)?;
+        turns::let_go(tx, "providerId", &account.provider_id)?;
         Ok(is_linked)
     })?;
     if is_linked {
@@ -340,8 +366,9 @@ async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
     }
     // Never what the row says: a folder of ours, or none. The folders it shares are links, which go alone.
     let folder = folder(app, id);
-    if let Err(error) = delete_folder(&folder).await {
-        refuse!("The account is removed, but {} could not be deleted: {error}", folder.display());
+    let place = folder.display().to_string();
+    if let Err(error) = spawn_blocking(move || host::remove_folder(&folder)).await? {
+        refuse!("The account is removed, but {place} could not be deleted: {error}");
     }
     Ok(DONE)
 }

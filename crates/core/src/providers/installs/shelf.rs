@@ -207,10 +207,10 @@ impl Shelf {
             log!("{} is a link, so nothing behind it is deleted", link.display());
             return true;
         }
-        let Ok(used) = self.current().canonicalize() else { return true };
+        let Ok(used) = host::real(self.current()) else { return true };
         let mut is_done = true;
         for path in all(&self.releases) {
-            let is_used = path.canonicalize().is_ok_and(|path| path == used) && !is_link(&path);
+            let is_used = host::real(&path).is_ok_and(|path| path == used) && !is_link(&path);
             if is_used {
                 continue;
             }

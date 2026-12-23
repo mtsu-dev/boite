@@ -19,6 +19,7 @@ mod background;
 mod brain;
 mod browser;
 mod checkpoints;
+mod contacts;
 mod context;
 mod council;
 mod designs;
@@ -57,6 +58,8 @@ mod moves;
 mod origin;
 mod outside;
 mod panel;
+mod panel_apps;
+mod plugins;
 mod policy;
 mod presence;
 mod prices;
@@ -104,6 +107,8 @@ mod words;
 mod workflows;
 mod worktrees;
 
+pub use browser::{download_name, refusal as browser_refusal};
+
 use accounts::logins::Logins;
 use api::{ThreadId, git::GitStatus};
 use awake::Wake;
@@ -112,7 +117,7 @@ use error::{Error, Result};
 use find::Names;
 use host::{Host, Status};
 use hub::Hub;
-use import::{Import, Old};
+use import::{Coming, Import};
 use keys::Keys;
 use parking_lot::Mutex;
 use prices::Prices;
@@ -140,10 +145,15 @@ pub struct App {
     program: PathBuf,
     /// Where it listens, for the agents of this machine.
     url: String,
+    /// What the owner proves who they are with.
+    token: String,
     /// Which of the Boites of this machine it is.
     channel: String,
     store: Store,
+    /// What was said before this core was here, and is not here yet.
+    coming: Coming,
     keys: Keys,
+    contacts: contacts::Live,
     group: group::Live,
     keybindings: keybindings::Told,
     hub: Hub,
@@ -172,8 +182,11 @@ pub struct App {
     pools: gateway::quotas::Asking,
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
+    /// The conversations on a screen, whose agents are [ready](turns::show).
+    ahead: Mutex<turns::Ahead>,
     tickets: Mutex<Tickets>,
     designs: designs::Designs,
+    panel_apps: panel_apps::Live,
     blocks: Mutex<artifacts::views::Blocks>,
     previews: Mutex<artifacts::previews::Previews>,
     /// The state of a repository and the files of a project, for as long as somebody asks.
@@ -183,15 +196,19 @@ pub struct App {
     pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
+    /// Logins of this machine are being given to a gateway.
+    handing: tokio::sync::Mutex<()>,
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
+    /// Conversations being made, by the name of what asked for them.
+    creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
     /// One change at a time of the [folder of instructions](brain) and of what leads to it.
     brain: tokio::sync::Mutex<()>,
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
-    naming: Mutex<HashSet<ThreadId>>,
+    naming: Mutex<HashSet<(ThreadId, bool)>>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
@@ -206,6 +223,7 @@ pub struct App {
     /// The webhooks that are being read, and the files that a trigger watches.
     readers: mochis::triggers::webhook::Readers,
     watches: mochis::triggers::files::Watches,
+    mail: mochis::mail::Live,
     browsers: browser::Browsers,
     windows: windows::Windows,
     desktops: desktop::Desktops,
@@ -214,6 +232,7 @@ pub struct App {
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
+    plugins: plugins::Plugins,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
@@ -224,24 +243,29 @@ impl App {
     pub async fn open(
         dir: &Path,
         program: &Path,
-        url: String,
+        (url, token): (String, String),
         channel: String,
         import: Option<Import<'_>>,
     ) -> anyhow::Result<&'static Self> {
         let store = Store::open(&dir.join("boite.db")).map_err(Error::into_anyhow)?;
         // Whoever knows this core by its key would not know it by another.
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
-        let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(Error::into_anyhow)?;
-        let before = import.filter(|import| import.identity).map(|import| import.folder);
-        let keys = Keys::load(dir, before, is_known.is_some())?;
+        let here = store.reader().map_err(Error::into_anyhow)?;
+        let is_known = here.one::<i64>(known, []).map_err(Error::into_anyhow)?.is_some();
+        let before = import.map(|import| import::keys(import, &here, is_known)).transpose()?.flatten();
+        drop(here);
+        let keys = Keys::load(dir, before, is_known)?;
         let (host, survivors) = Host::hold(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
             program: program.into(),
             url,
+            token,
             channel,
             store,
+            coming: Coming::default(),
             keys,
+            contacts: contacts::Live::default(),
             group: group::Live::default(),
             keybindings: keybindings::Told::default(),
             hub: Hub::default(),
@@ -260,18 +284,22 @@ impl App {
             missed: Mutex::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
+            ahead: Mutex::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),
             limits: limits::Asking::default(),
             pools: gateway::quotas::Asking::default(),
             designs: Mutex::default(),
+            panel_apps: panel_apps::Live::default(),
             blocks: Mutex::default(),
             previews: Mutex::default(),
             statuses: Shared::default(),
             names: Shared::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
+            handing: tokio::sync::Mutex::default(),
             heavy: Mutex::default(),
+            creating: Turnstile::default(),
             asides: Mutex::default(),
             brain: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),
@@ -286,11 +314,13 @@ impl App {
             remote_calls: Mutex::default(),
             readers: mochis::triggers::webhook::Readers::default(),
             watches: Mutex::default(),
+            mail: mochis::mail::Live::default(),
             browsers: browser::Browsers::default(),
             windows: windows::Windows::default(),
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program, dir),
+            plugins: plugins::Plugins::default(),
             incoming: Mutex::default(),
             packing: Mutex::default(),
         }));
@@ -305,12 +335,13 @@ impl App {
         mcp::start(self)?;
         speech::open(self);
         // Its accounts first: an agent that has one needs no other.
-        let old = import.map(|import| Old::open(self, import)).transpose()?;
+        let old = import::open(self, import)?;
         providers::installs::settle(&self.dir);
         providers::reload(self)?;
         accounts::start(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
+        let survivors = plugins::recover(self, survivors)?;
         let survivors = providers::updates::recover(self, survivors)?;
         turns::recover(self, survivors)?;
         agent::distrust(self)?;
@@ -329,10 +360,14 @@ impl App {
         push::start(self);
         team::recover(self)?;
         group::start(self)?;
+        contacts::start(self)?;
         moves::start(self)?;
         timers::start(self)?;
+        plugins::start(self);
+        panel_apps::start(self);
         mochis::triggers::files::follow(self);
-        old.map_or(Ok(()), Old::start)
+        mochis::mail::start(self)?;
+        import::start(self, old)
     }
 }
 
@@ -349,8 +384,10 @@ fn routes() -> Routes {
     awake::routes(&mut routes);
     brain::routes(&mut routes);
     browser::routes(&mut routes);
+    contacts::routes(&mut routes);
     council::routes(&mut routes);
     designs::routes(&mut routes);
+    panel_apps::routes(&mut routes);
     desktop::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);
@@ -373,6 +410,7 @@ fn routes() -> Routes {
     moves::routes(&mut routes);
     outside::routes(&mut routes);
     panel::routes(&mut routes);
+    plugins::routes(&mut routes);
     policy::routes(&mut routes);
     processes::routes(&mut routes);
     projects::routes(&mut routes);

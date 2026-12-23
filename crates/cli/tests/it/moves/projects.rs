@@ -3,8 +3,8 @@
 use crate::core::{Core, Folder, git, repository};
 use api::{
     moves, projects,
+    questions::Asked,
     threads::{self, Thread},
-    turns,
 };
 use serde_json::json;
 use std::{fs, path::Path};
@@ -34,6 +34,7 @@ async fn a_conversation_goes_on_in_another_project() {
         async |core: &Core| core.ask::<threads::Get>(json!({ "threadId": thread.id })).await.read().unwrap().thread;
     let asked = json!({ "threadId": thread.id, "projectId": shop.id });
     let busy = core.prompt(thread.id, "/ask Which color?").await.id;
+    let question = core.hear::<Asked>(|_| true).await.0;
     core.ask::<moves::Move>(asked.clone()).await;
     assert_eq!(row(&core).await.pending_move.unwrap().project, "shop");
     core.ask::<moves::MoveCancel>(json!({ "threadId": thread.id })).await;
@@ -41,9 +42,10 @@ async fn a_conversation_goes_on_in_another_project() {
 
     // What waits to be said is said there.
     core.ask::<moves::Move>(asked).await;
-    let next = core.prompt(thread.id, "And the door?").await.id;
-    core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": busy })).await;
-    core.finished(next).await;
+    core.queue_up(thread.id, "And the door?").await;
+    core.reply(&question, "Red").await;
+    core.finished(busy).await;
+    core.next_end(thread.id).await;
     let now = row(&core).await;
     assert_eq!((now.project_id, now.pending_move, now.move_note), (Some(shop.id), None, None));
     assert!(core.last_words(thread.id).await.contains("This thread moved from project project"));

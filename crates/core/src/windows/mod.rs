@@ -87,7 +87,7 @@ async fn list(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) ->
 fn active(app: &'static App, thread: ThreadId) -> Result<Thread> {
     let thread = app.read(|view| view.get::<Thread>(thread))?;
     if thread.archived {
-        refuse!("This conversation is archived: a window is only looked at for one that is open.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived: a window is only looked at for one that is open.");
     }
     Ok(thread)
 }

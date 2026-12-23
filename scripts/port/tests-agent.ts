@@ -10,7 +10,8 @@ const [socket, program] = process.argv.slice(2) as [string, string];
 const link = connect(socket);
 link.on('error', () => process.exit(1));
 link.on('close', () => process.exit(0));
-link.write(`${JSON.stringify({ thread: process.env.BOITE_THREAD_ID, isBare: process.env.BOITE_ECHO_BARE !== undefined })}\n`);
+const { BOITE_THREAD_ID: thread, BOITE_ECHO_BARE: bare, BOITE_ECHO_TOLD: told } = process.env;
+link.write(`${JSON.stringify({ thread, isBare: bare !== undefined, told })}\n`);
 link.once('data', (first) => {
   if (first.toString() === 'real\n') {
     link.removeAllListeners('close');

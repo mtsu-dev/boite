@@ -39,7 +39,7 @@ impl Document for Attempt {
 
 /// Names a login by its folder.
 fn login(home: PathBuf) -> String {
-    let folder = fs::canonicalize(&home).unwrap_or(home);
+    let folder = host::real(&home).unwrap_or(home);
     token::hash(folder.to_string_lossy().as_bytes())
 }
 

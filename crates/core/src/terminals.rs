@@ -143,7 +143,7 @@ fn size(cols: u16, rows: u16) -> Result<Size> {
 fn open(app: &'static App, client: ClientId, asked: &OpenParams) -> Result<()> {
     let size = size(asked.cols, asked.rows)?;
     attach(app, client, named(asked)?, size, || {
-        let (spec, shell) = shell::spec(app, size)?;
+        let (spec, shell) = shell::spec(app, size, Some(asked.thread_id))?;
         Ok((Spec { cwd: app.read(|view| place(view, asked.thread_id))?, ..spec }, shell))
     })
 }
@@ -189,7 +189,10 @@ fn attach(
 fn place(db: &Db, thread: ThreadId) -> Result<String> {
     let thread = db.get::<Thread>(thread)?;
     if thread.archived {
-        refuse!("This conversation is archived. Restore it to use its terminals.");
+        refuse!(
+            { "threadId": thread.id, "field": "archived", "expected": false },
+            "This conversation is archived. Restore it to use its terminals."
+        );
     }
     moves::refuse_locked(&thread)?;
     if !Path::new(&thread.cwd).is_dir() {
@@ -372,8 +375,8 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) {
 
 async fn history(Ctx { app, .. }: Ctx, TerminalParams { id }: TerminalParams) -> Result<HistoryAnswer> {
     let saved = app.read(|view| view.get::<Saved>(id))?;
-    let read = || saved.history.map(|file| shell::history(Path::new(&file), saved.shell.kind)).unwrap_or_default();
-    Ok(HistoryAnswer { commands: read() })
+    let file = saved.history.map(Into::into).or_else(|| shell::usual_history(&saved.shell));
+    Ok(HistoryAnswer { commands: file.map(|file| shell::history(&file, saved.shell.kind)).unwrap_or_default() })
 }
 
 #[cfg(test)]

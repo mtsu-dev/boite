@@ -1,9 +1,9 @@
-//! Dictation: with the services that this test plays, and on Unix with programs that listen.
+//! Dictation: with the services that this test plays, and with programs that listen.
 
 mod engine;
 mod models;
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, script, soon};
 use api::{
     Callers, Empty, Method, OWNER,
     speech::{
@@ -13,10 +13,11 @@ use api::{
 };
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
+    time::sleep,
 };
 
 const KEY: &str = "fixture-key-of-groq";
@@ -196,7 +197,7 @@ async fn a_dictation_ends_with_its_own_connection_only() {
     let (_, _, mut to) = asked(&service).await;
     // The same name on another connection is another dictation.
     core.call::<Cancel>(CancelParams { request_id: "one".into() }).await;
-    let waits = tokio::time::timeout(std::time::Duration::from_millis(200), to.read(&mut [0])).await;
+    let waits = tokio::time::timeout(Duration::from_millis(200), to.read(&mut [0])).await;
     assert!(waits.is_err(), "it is still wanted");
     asks.abort();
     drop(events);
@@ -230,23 +231,16 @@ async fn a_choice_that_makes_no_sense_waits_for_another_one() {
     core.stop().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_program_of_this_machine_hears_a_dictation() {
     use api::speech::Warm;
-    use std::{fs::File, io::BufRead, os::unix::fs::PermissionsExt, process::Command};
-    use tokio::task::spawn_blocking;
 
     let folder = Folder::new();
     let place = folder.path().join("whisper");
+    let write = |name: &str, text: &str| script(&place.join(name), text);
     fs::create_dir(&place).unwrap();
-    let write = |name: &str, script: &str| {
-        let file = place.join(name);
-        fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        file
-    };
-    let model = write("model.bin", "");
+    let model = place.join("model.bin");
+    fs::write(&model, "").unwrap();
     let one = "cat > \"$0.heard\"; echo 'auto-detected language: fr (p = 0.9)' >&2; echo \" Bonjour\"; echo \" $*\"";
     let program = write("whisper-cli", one);
     let core = Core::start(&folder).await;
@@ -260,18 +254,15 @@ async fn a_program_of_this_machine_hears_a_dictation() {
     assert!(heard.text.contains("-l auto") && heard.text.ends_with("-ac 114"), "{}", heard.text);
     assert_eq!(fs::read(place.join("whisper-cli.heard")).unwrap(), silence(16_000));
 
-    // The server beside it is better: it keeps its model. The pipe it speaks to is open for as long as it runs.
-    let server = write("whisper-server", "exec 3> \"$0.said\"; echo \"$@\" >&3; exec sleep 600");
-    let said = place.join("whisper-server.said");
-    assert!(Command::new("mkfifo").arg(&said).status().unwrap().success());
+    // The server beside it is better: it keeps its model. It says what it was told, and that it lives.
+    write("whisper-server", "echo \"$@\" > \"$0.said\"; while echo >> \"$0.lives\"; do sleep 0.05; done");
     core.call::<Warm>(Empty {}).await;
-    let (args, mut life) = spawn_blocking(move || {
-        let (mut said, mut args) = (std::io::BufReader::new(File::open(said).unwrap()), String::new());
-        said.read_line(&mut args).unwrap();
-        (args, said)
+    let mut args = String::new();
+    soon("the server starts", async || {
+        args = fs::read_to_string(place.join("whisper-server.said")).unwrap_or_default();
+        args.ends_with('\n')
     })
-    .await
-    .unwrap();
+    .await;
     let after = |name: &str| args.split(' ').skip_while(|arg| *arg != name).nth(1).unwrap().trim().to_string();
     let listener = TcpListener::bind(format!("127.0.0.1:{}", after("--port"))).await.unwrap();
     for id in ["two", "three"] {
@@ -286,11 +277,16 @@ async fn a_program_of_this_machine_hears_a_dictation() {
         assert_eq!(heard, Heard { text: "Bonjour".into(), language: Some("french".into()) });
     }
     configure(&core, json!({ "engine": "api" })).await.unwrap();
-    let end = spawn_blocking(move || life.read_line(&mut String::new()).unwrap()).await.unwrap();
-    assert_eq!(end, 0, "the server ended");
+    let lives = || fs::metadata(place.join("whisper-server.lives")).map_or(0, |file| file.len());
+    soon("the server ends", async || {
+        let before = lives();
+        sleep(Duration::from_millis(500)).await;
+        lives() == before
+    })
+    .await;
 
     // One that cannot start says why.
-    fs::write(&server, "#!/bin/sh\necho 'error: failed to load the model' >&2\nexit 1\n").unwrap();
+    write("whisper-server", "echo 'error: failed to load the model' >&2; exit 1");
     let status = configure(&core, json!({ "engine": "local" })).await.unwrap();
     let refused = core.client.call::<Transcribe>(&dictation(&status, "four")).await.unwrap_err().message;
     assert_eq!(refused, "whisper-server could not load model.bin: error: failed to load the model.");

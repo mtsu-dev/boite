@@ -38,7 +38,7 @@ pub fn check_room(name: &str, install: &Install, part: &Path) -> Result<()> {
     let unpacked = if install.is_program() { 0 } else { install.files.iter().map(|file| file.bytes).sum() };
     let needed = install.archive_bytes.saturating_sub(there) + unpacked + MARGIN;
     match part.parent().and_then(host::room) {
-        Some(free) if free < needed => refuse!(
+        Some((free, _)) if free < needed => refuse!(
             { "providerId": name, "neededBytes": needed, "freeBytes": free },
             "not enough free space for {name}: {} needed, {} free",
             megabytes(needed),

@@ -1,9 +1,9 @@
 //! What an administrator lets a machine run.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, script},
     installs::{listed, offer, program},
-    providers::{describe, script},
+    providers::describe,
 };
 use api::{
     Empty, Method, Refresh, ThreadId,

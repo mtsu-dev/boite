@@ -3,8 +3,7 @@
 mod others;
 
 use crate::{
-    core::{Core, Folder},
-    providers::script,
+    core::{Core, Folder, script},
     stage::Stage,
 };
 use api::{
@@ -252,6 +251,10 @@ async fn a_conversation_held_by_a_limit_goes_on_where_there_is_room() {
     assert_eq!(row.recovery.unwrap().detail, None, "nobody knows when, and nobody chose anything");
 
     let claude_account = core.account("claude").await.unwrap().id;
+    let model = |id: &str| json!({ "id": id, "name": id });
+    let listed = json!({ "catalog": { "models": [model("sonnet"), model("opus")], "probedAt": Time::now() } });
+    let sql = "INSERT INTO documents (id, data) VALUES ('models/' || ?1, ?2) ON CONFLICT DO UPDATE SET data = ?2";
+    machine.folder.journal().execute(sql, [claude_account.to_string(), listed.to_string()]).unwrap();
     let preview = threads::SwitchParams { thread_id: thread.id, account_id: claude_account };
     assert_eq!(core.call::<threads::PreviewAccountSwitch>(preview).await.session, threads::AfterSwitch::Fresh);
     let change = |what: Value| {

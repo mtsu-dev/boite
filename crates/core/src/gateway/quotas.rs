@@ -46,6 +46,11 @@ fn last(db: &Db, to: &Address) -> Result<Kept> {
     Ok(if kept.route == route { kept } else { Kept { route, pools, asked: None } })
 }
 
+/// It started again: what it said before is asked again.
+pub fn forget(tx: &mut Tx) -> Result<()> {
+    tx.put_document(DOCUMENT, &Kept::default())
+}
+
 /// What it said last, without asking.
 pub fn kept(db: &Db) -> Result<Pools> {
     Ok(match address(db)? {

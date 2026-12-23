@@ -85,6 +85,21 @@ pub struct Files {
     /// Because an agent works there.
     #[serde(default, skip_serializing_if = "none")]
     pub busy: Option<bool>,
+    /// Those that git itself changed meanwhile, which stay as they are and do not count.
+    #[serde(default, skip_serializing_if = "none")]
+    pub git: Option<GitFiles>,
+}
+
+/// Files that a pull, a checkout or a rebase changed during the turns that went.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFiles {
+    /// Only git changed them.
+    pub kept: usize,
+    /// Somebody else changed them too.
+    pub refused: usize,
+    /// The first of these, from the folder of the conversation.
+    pub refused_paths: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

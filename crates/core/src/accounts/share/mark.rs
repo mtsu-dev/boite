@@ -69,7 +69,7 @@ impl Mark {
     fn link(&mut self, from: &Path, to: &Path, place: String) -> io::Result<()> {
         if let Some(now) = look(to, false)? {
             let is_link = now.is_symlink();
-            if !is_link || fs::canonicalize(to).ok() != fs::canonicalize(from).ok() {
+            if !is_link || host::real(to).ok() != host::real(from).ok() {
                 self.clear(to, &place, is_link)?;
             }
         }

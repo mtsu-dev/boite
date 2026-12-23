@@ -4,7 +4,13 @@ use crate::tab::Tab;
 use anyhow::{Context, Result, bail};
 use api::browser::{Button, Modifier};
 use serde_json::{Value, json};
-use std::ops::RangeInclusive;
+use std::{
+    f64::consts::PI,
+    hash::{BuildHasher, Hasher, RandomState},
+    ops::RangeInclusive,
+    time::Duration,
+};
+use tokio::time::sleep;
 
 /// A text longer than this is put in at once, as if pasted.
 const TYPED: usize = 200;
@@ -22,6 +28,22 @@ pub fn bits(modifiers: &[Modifier]) -> u32 {
         Modifier::Shift => SHIFT,
     };
     modifiers.iter().map(bit).fold(0, |all, one| all | one)
+}
+
+/// A button, and its bit among those that are pressed.
+pub fn name_of(button: Button) -> (&'static str, u32) {
+    match button {
+        Button::Left => ("left", 1),
+        Button::Right => ("right", 2),
+        Button::Middle => ("middle", 4),
+        Button::Back => ("back", 8),
+        Button::Forward => ("forward", 16),
+    }
+}
+
+/// Any number from 0 to 1. A map of the standard library begins with one that nobody guesses.
+pub fn chance() -> f64 {
+    RandomState::new().build_hasher().finish() as f64 / u64::MAX as f64
 }
 
 /// A key as a page is told it.
@@ -137,18 +159,33 @@ impl Tab {
         held: u32,
     ) -> Result<()> {
         self.mouse("mouseMoved", x, y, json!({ "modifiers": held })).await?;
-        let (name, pressed) = match button {
-            Button::Left => ("left", 1),
-            Button::Right => ("right", 2),
-            Button::Middle => ("middle", 4),
-            Button::Back => ("back", 8),
-            Button::Forward => ("forward", 16),
-        };
+        let (name, pressed) = name_of(button);
         for nth in clicks {
             let mut event = json!({ "button": name, "buttons": pressed, "clickCount": nth, "modifiers": held });
             self.mouse("mousePressed", x, y, event.clone()).await?;
+            // No press of a hand is over at once.
+            sleep(Duration::from_secs_f64(chance().mul_add(0.04, 0.03))).await;
             event["buttons"] = 0.into();
-            self.mouse("mouseReleased", x, y, event).await?;
+            let released = self.mouse("mouseReleased", x, y, event).await;
+            // A window that closes itself on a click does not say that it had it.
+            if self.page().lost.is_none() {
+                released?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the pointer near a place as a hand does: in a few steps, on a slight curve from where it was.
+    pub(crate) async fn approach(&self, x: f64, y: f64) -> Result<()> {
+        let from = self.pointer.lock().replace((x, y));
+        let from = from.unwrap_or_else(|| (chance().mul_add(300.0, x - 150.0), chance().mul_add(120.0, y + 120.0)));
+        let (steps, bend) = (3 + (chance() * 3.0) as u32, chance().mul_add(40.0, -20.0));
+        for step in 1..steps {
+            let part = f64::from(step) / f64::from(steps);
+            let (ease, arc) = (part * part * 2.0_f64.mul_add(-part, 3.0), (PI * part).sin() * bend);
+            let (x, y) = ((x - from.0).mul_add(ease, from.0) + arc, (y - from.1).mul_add(ease, from.1) - arc);
+            self.mouse("mouseMoved", x.max(0.0), y.max(0.0), json!({})).await?;
+            sleep(Duration::from_secs_f64(chance().mul_add(0.01, 0.008))).await;
         }
         Ok(())
     }

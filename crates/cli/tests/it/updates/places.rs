@@ -2,10 +2,10 @@
 
 use super::{named, refresh, row, seen};
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, script},
     installs::tgz,
     internet::Internet,
-    providers::{describe, script},
+    providers::describe,
 };
 use api::installs::{AgentUpdate, Route, Skip, SkipParams, Update, UpdateState};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -83,7 +83,7 @@ async fn a_copy_that_no_installer_brought_is_replaced_by_the_program_of_the_rele
 #[tokio::test]
 async fn agents_of_a_phone_are_updated_by_its_package_manager() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
-    let home = folder.path().join("home").canonicalize().unwrap_or_else(|_| folder.path().join("home"));
+    let home = host::real(folder.path().join("home")).unwrap_or_else(|_| folder.path().join("home"));
     let log = || fs::read_to_string(home.join("log")).unwrap_or_default();
     let at = home.display();
     for id in ["one", "two"] {
@@ -91,7 +91,7 @@ async fn agents_of_a_phone_are_updated_by_its_package_manager() {
         fs::write(home.join(id), "1.0.0").unwrap();
         let info = home.join("var/lib/dpkg/info");
         fs::create_dir_all(&info).unwrap();
-        let real = home.canonicalize().unwrap().join("bin").join(id);
+        let real = host::real(&home).unwrap().join("bin").join(id);
         // The name of a package is not always that of its program.
         fs::write(info.join(format!("agent-{id}.list")), format!("/.\n{}\n", real.display())).unwrap();
         let place = json!({ "kind": "file", "value": format!("{{home}}/bin/{id}") });

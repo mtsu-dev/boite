@@ -2,8 +2,8 @@
 
 use super::{add, agent, list, of};
 use crate::{
-    core::{Core, Folder, soon},
-    providers::{alone, script},
+    core::{Core, Folder, script, soon},
+    providers::alone,
 };
 use api::accounts::{self, Account, AccountStatus, CheckParams, Updated};
 use serde_json::{Value, json};

@@ -13,6 +13,7 @@ use api::{
     },
     threads::AboutParams,
 };
+use jiff::{Timestamp, tz::TimeZone};
 use std::{env, ffi::OsString, path::absolute};
 
 pub async fn list(boite: Boite) -> Result<Said> {
@@ -25,13 +26,21 @@ pub async fn list(boite: Boite) -> Result<Said> {
 }
 
 fn line(SecretHeld { r#ref, name, lifetime, expires_at, uses, .. }: &SecretHeld) -> String {
-    let left = expires_at.map(|end| format!(", {} minutes left", (end - Time::now()).as_secs().div_ceil(60)));
+    let until = expires_at.map(|end| format!(", until {}", local(end)));
     let used = match uses {
         0 => "not used yet".into(),
         1 => "used once".into(),
         times => format!("used {times} times"),
     };
-    format!("{ref} {name}: {}{}; {used}", note(*lifetime), left.unwrap_or_default())
+    format!("{ref} {name}: {}{}; {used}", note(*lifetime), until.unwrap_or_default())
+}
+
+/// When it is, for who reads it here: the day only if it is another one.
+fn local(time: Time) -> String {
+    let zone = TimeZone::system();
+    let at = Timestamp::from_millisecond(time.0).unwrap_or_default().to_zoned(zone.clone());
+    let is_today = at.date() == Timestamp::now().to_zoned(zone).date();
+    at.strftime(if is_today { "%H:%M" } else { "%Y-%m-%d %H:%M" }).to_string()
 }
 
 fn note(lifetime: Lifetime) -> &'static str {
@@ -60,7 +69,8 @@ pub async fn ask(boite: Boite) -> Result<Said> {
         reason: reason.into(),
         placeholder: boite.args.text("--placeholder").map(Into::into),
         timeout_minutes: boite.args.value("--timeout")?,
-        request_id: None,
+        request_id: boite.args.value("--request-id")?,
+        replace: false,
     };
     let answer = boite.call::<Ask>(asked).await?;
     let outcome = match (answer.outcome, &answer.r#ref) {
@@ -114,7 +124,7 @@ async fn r#use(boite: &Boite, door: Door) -> Result<Used> {
 }
 
 fn reference(boite: &Boite) -> Result<SecretRef> {
-    boite.word(0, "the reference of a key")?.parse().map_err(Error::msg)
+    boite.word(0, "the reference of a key")?.parse().map_err(|error| Error::msg(format!("ref: {error}")))
 }
 
 /// What was typed after the reference, to run here and with what is set here.

@@ -4,6 +4,7 @@ use super::{
     Provider, file,
     find::{Search, Versions},
     local,
+    provider::Source,
 };
 use crate::{App, accounts::linked, error::log};
 use api::policy::Fault;
@@ -52,7 +53,7 @@ impl Loaded {
                 Ok(file) => {
                     let switch = switches.get(&file.id).copied();
                     let linked = linked.filter(|_| linked::is_for(&file.id, None)).cloned();
-                    let provider = Provider::new(app, own, file, switch, linked, &text, &search, &key);
+                    let provider = Provider::new(app, Source { own, file, text }, switch, linked, &search, &key);
                     loaded.all.push(Arc::new(provider));
                 }
                 Err(rejected) => loaded.rejected.push(rejected),

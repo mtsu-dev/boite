@@ -162,7 +162,7 @@ impl Release {
     ) -> Result<()> {
         let folder = self.program.parent().unwrap_or(&self.program);
         for (folder, times) in [(&*app.dir, 2), (folder, 1)] {
-            if let (Some(size), Some(free)) = (size, host::room(folder))
+            if let (Some(size), Some((free, _))) = (size, host::room(folder))
                 && free < size * times + MARGIN
             {
                 let (needed, free, folder) = (size * times + MARGIN, free >> 20, folder.display());

@@ -128,6 +128,7 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
     let twice = core.ask::<Write>(json!({ "councilId": council.id, "text": note, "id": "cpo_1" })).await;
     assert_eq!((post.to.as_deref(), post.round, post.seq), (Some("p2"), 2, twice.seq));
     let typed = format!("/run boite delegate council again {} Renamed all. --send-changes", council.id);
+    core.rests(id).await;
     core.prompt(id, &typed).await;
     let (council, letter) = told(&mut core, &council, 2).await;
     holds(&letter, &["Rounds: 2", "| SMALL (Score:8/10) | 8/10 | 8/10 |"]);
@@ -147,6 +148,7 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
         "list" => "/run boite delegate list".into(),
         line => format!("/run boite delegate {line} {}", council.id),
     });
+    core.rests(id).await;
     core.turn(id, &lines.join("\n")).await;
     holds(
         &core.last_words(id).await,
@@ -165,11 +167,13 @@ async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
     let at = |inside: &str| folder.path().join(inside);
     // Agents that are there and signed in. What they list is written for them, and none of them answers.
     let release = at("data/agents/antigravity/releases/1.0.0");
-    for program in ["bin/claude", "bin/codex", "data/agents/antigravity/releases/1.0.0/agy_acp_server.par"] {
-        crate::providers::script(&at(program), "");
+    let antigravity = if cfg!(windows) { "agy_acp_server" } else { "agy_acp_server.par" };
+    for program in [at("bin/claude"), at("bin/codex"), release.join(antigravity)] {
+        crate::core::script(&program, "");
     }
-    let whole = r#"{ "version": "1.0.0", "files": ["agy_acp_server.par"], "installedAt": 1 }"#;
-    fs::write(release.join(".install-complete.json"), whole).unwrap();
+    let files = [format!("{antigravity}{}", std::env::consts::EXE_SUFFIX)];
+    let whole = json!({ "version": "1.0.0", "files": files, "installedAt": 1 });
+    fs::write(release.join(".install-complete.json"), whole.to_string()).unwrap();
     host::link_folder(&release, &at("data/agents/antigravity/current")).unwrap();
     let sign_in = |login: &Path| {
         fs::create_dir_all(login.parent().unwrap()).unwrap();

@@ -152,8 +152,18 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
             return wrong(&field, "a non-empty string", format!("the value of {name} is empty or not text"));
         }
     }
-    if !(if is_path(&command) { Path::new(&command).is_file() } else { host::locate(&command).is_some() }) {
-        let message = format!("Boite cannot find {command} on this machine");
+    let found = match is_path(&command) {
+        true => Path::new(&command).is_file().then_some(()).ok_or(None),
+        false => host::locate_program(&command).map(drop),
+    };
+    if let Err(script) = found {
+        let message = match script {
+            Some(script) => {
+                let script = script.display();
+                format!("{command} on PATH is the launcher script {script}: enter the program it starts")
+            }
+            None => format!("Boite cannot find {command} on this machine"),
+        };
         return wrong("command", "a program this machine can start", message);
     }
     Ok(LocalAgent { name, command, args, env })

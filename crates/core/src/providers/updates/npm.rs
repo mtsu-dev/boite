@@ -186,7 +186,7 @@ mod tests {
         fs::write(&program, "old").unwrap();
         let about = r#"{"name":"@some/agent","version":"1.2.0","bin":{"some":"bin/it"}}"#;
         fs::write(made.join("lib/node_modules/@some/agent/package.json"), about).unwrap();
-        let program = program.canonicalize().unwrap().to_string_lossy().into_owned();
+        let program = host::real(program).unwrap().to_string_lossy().into_owned();
         let package = Package::of(&program).unwrap();
         assert_eq!((&*package.name, package.version.as_deref()), ("@some/agent", Some("1.2.0")));
         assert!(package.has(&program) && !package.has("/bin/sh"));

@@ -18,6 +18,7 @@ use api::{
     accounts::Account,
     installs::CatalogsDropped,
     providers::{Catalog, Model, ProbeParams, Probed},
+    threads::Thread,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -97,6 +98,22 @@ pub fn are_named(provider: &Provider) -> bool {
     provider.models.iter().any(|model| model.id != "default")
 }
 
+/// Refuses what the account of a conversation does not have, once its agent listed what it has.
+pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>) -> Result<()> {
+    let provider = db.app.providers.get(&thread.provider_id)?;
+    let Some(listed) = offered(db, &provider, thread.account_id)? else { return Ok(()) };
+    let found = listed.iter().find(|one| model.map_or(one.default, |model| one.id == model));
+    if found.is_none() && model.is_some() {
+        refuse!("the provider does not offer this model");
+    }
+    let levels = found.and_then(|found| found.effort.as_ref()).map(|efforts| &efforts.levels);
+    let is_known = |effort: &str| levels.is_some_and(|levels| levels.iter().any(|level| level.id == effort));
+    if found.is_some() && effort.is_some_and(|effort| !is_known(effort)) {
+        refuse!("the model does not offer this reasoning effort");
+    }
+    Ok(())
+}
+
 /// The models of an account, or `None` for as long as its agent has not listed them.
 pub fn offered(db: &Db, provider: &Provider, account: AccountId) -> Result<Option<Vec<Model>>> {
     if are_named(provider) {
@@ -113,12 +130,11 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     if account.provider_id != provider.id {
         refuse!("The account {} is not one of {}.", account.label, provider.name);
     }
+    provider.is_on()?;
+    // The gateway that serves an agent says its models without it.
     if gateway::is_needed(&provider) {
         gateway::check(app, &provider, asked.refresh).await?;
-    }
-    provider.is_on()?;
-    // The gateway that serves an agent lists models without it.
-    if !app.read(|view| gateway::of(view, &provider))?.is_some_and(|gateway| gateway.lists()) {
+    } else if !app.read(|view| gateway::of(view, &provider))?.is_some_and(|gateway| gateway.lists()) {
         provider.runnable()?;
     }
     if are_named(&provider) {

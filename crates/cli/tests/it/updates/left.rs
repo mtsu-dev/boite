@@ -2,9 +2,10 @@
 
 use super::{is_time, named, row, seen};
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, script, soon},
     internet::Internet,
-    providers::{describe, script},
+    providers::describe,
+    team,
 };
 use api::{
     Refresh, ThreadId,
@@ -83,5 +84,28 @@ async fn an_update_by_itself_waits_for_what_agents_left_running() {
     let messages = core.messages(thread).await;
     let note = messages.iter().find(|message| json!(message.parts[0])["text"] == said).expect("it is said");
     assert_eq!(json!(note.parts[0])["displayText"], "Background work ended by the solo update");
+    // The new program is given what the old one left, without anybody asking.
+    let review = format!("{said}\n\nReview the unfinished background work");
+    soon("it looks at what is left", async || core.last_words(thread).await.starts_with(&review)).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_subagent_whose_work_an_update_ended_goes_on_with_its_task() {
+    let folder = Folder::new();
+    let core = start(&folder).await;
+    core.set(json!({ "autoUpdateHarnesses": false })).await;
+    fs::write(folder.path().join("go"), "").unwrap();
+    let parent = core.thread_with(&folder, "solo").await.id;
+    let child = team::spawn(&core, parent, "/leave 60000 the checks\nstarted").await;
+    let waits = async || core.open(child).await["backgroundWait"]["state"] == "waiting";
+    soon("it waits for the checks", waits).await;
+    assert!(row(&core.call::<Updates>(Refresh { refresh: true }).await, "solo").pending);
+    core.call::<Update>(named("solo")).await;
+    let lead = "Continue your task from where your last turn stopped (its background work ended without waking it).";
+    soon("it goes on", async || core.last_words(child).await.contains(lead)).await;
+    // Its parent hears of the result alone, not of an interruption that is over.
+    let told = core.messages(parent).await;
+    assert!(!told.iter().any(|message| json!(message.parts).to_string().contains("interrupted")), "{told:?}");
     core.stop().await;
 }

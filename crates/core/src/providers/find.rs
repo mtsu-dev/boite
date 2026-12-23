@@ -118,13 +118,13 @@ impl<'a> Search<'a> {
     /// The first place of a file that leads to a program.
     pub fn find(&self, profile: &Profile, places: &Places) -> Found {
         let detect = &profile.detect;
-        if detect.command.as_deref().is_some_and(|name| host::locate(name).is_none())
+        if detect.command.as_deref().is_some_and(|name| profile.locate(name).is_err())
             || detect.file.as_deref().is_some_and(|file| self.file(file, places).is_none())
         {
             return Found::default();
         }
         for place in &profile.executable {
-            let Some(program) = self.look(place, places) else { continue };
+            let Some(program) = self.look(profile, place, places) else { continue };
             let date = date(program.shown());
             let known = self.versions.get(program.shown());
             let version = known.filter(|version| version.date == date.unwrap_or(Time(0))).cloned();
@@ -144,9 +144,9 @@ impl<'a> Search<'a> {
         Found::default()
     }
 
-    fn look(&self, place: &Place, places: &Places) -> Option<Program> {
+    fn look(&self, profile: &Profile, place: &Place, places: &Places) -> Option<Program> {
         let path = match place.kind {
-            Kind::Path => host::locate(&place.value)?,
+            Kind::Path => profile.locate(&place.value).ok()?,
             Kind::File => self.file(&place.value, places)?,
             Kind::Npm => return self.package(&place.value),
         };
@@ -193,10 +193,9 @@ impl<'a> Search<'a> {
 
 /// Whether a program is [the shim](SHIM) of an agent that this machine does not have.
 fn stands_for_none(program: &Path, shim: &Path, folders: &[PathBuf]) -> bool {
-    let is_shim =
-        |path: &Path| shim.canonicalize().is_ok_and(|shim| path.canonicalize().is_ok_and(|path| path == shim));
+    let is_shim = |path: &Path| host::real(shim).is_ok_and(|shim| host::real(path).is_ok_and(|path| path == shim));
     let (true, Some(own), Some(name)) = (is_shim(program), program.parent(), program.file_name()) else { return false };
-    let is_own = |folder: &PathBuf| folder.canonicalize().ok() == own.canonicalize().ok();
+    let is_own = |folder: &PathBuf| host::real(folder).ok() == host::real(own).ok();
     let after = folders.iter().rposition(is_own).map_or(0, |at| at + 1);
     !folders[after..].iter().map(|folder| folder.join(name)).any(|path| path.is_file() && !is_shim(&path))
 }
@@ -207,7 +206,7 @@ fn packages() -> Vec<PathBuf> {
     let home = env::home_dir().unwrap_or_default();
     let prefix = var("npm_config_prefix").or_else(|| var("NPM_CONFIG_PREFIX"));
     let beside = ["npm", "node"].into_iter().filter_map(|name| {
-        let folder = host::locate(name)?.canonicalize().ok()?.parent()?.to_path_buf();
+        let folder = host::real(host::locate(name)?).ok()?.parent()?.to_path_buf();
         Some([folder.join("node_modules"), folder.join("../lib/node_modules")])
     });
     let pnpm = [
@@ -236,10 +235,9 @@ fn date(path: &str) -> Option<Time> {
     Some(Time(since.as_millis() as i64))
 }
 
-/// Where the links to a program lead. The long form that Windows gives such a path is one that npm does not take.
+/// Where the links to a program lead.
 pub fn real(program: &str) -> PathBuf {
-    let real = Path::new(program).canonicalize().unwrap_or_else(|_| program.into());
-    real.to_str().and_then(|real| real.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(real)
+    host::real(program).unwrap_or_else(|_| program.into())
 }
 
 pub fn version_args(args: Vec<String>) -> Vec<String> {

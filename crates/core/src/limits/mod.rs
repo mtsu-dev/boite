@@ -31,14 +31,12 @@ use api::{
     AccountId, Method, Time,
     accounts::{
         Account, ConfigureQuota, ConfigureQuotaParams, CreditKind, Credits, Limits, Observation, Quota, QuotaProgress,
-        QuotaStatus, Quotas, QuotasParams, QuotasUpdated, ResetOutcome, ResetQuota, SetAlert, Window,
+        QuotaStatus, Quotas, QuotasParams, QuotasUpdated, ResetOutcome, ResetQuota, SetAlert,
     },
     policy::Rule,
 };
 use futures_util::future::try_join_all;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
     env,
@@ -174,18 +172,6 @@ fn is_something(limits: &Limits) -> bool {
         || limits.reset_credits.is_some()
         || limits.credits.as_ref().is_some_and(is_paid)
         || limits.scoped_windows.iter().flatten().any(|(_, windows)| !windows.is_empty())
-}
-
-/// A window as most providers tell of one: its end in seconds, in milliseconds or as a date.
-fn window(id: &str, label: &str, used: f64, end: &Value) -> Window {
-    let resets_at = match end {
-        Value::Number(at) => at.as_f64().map(|at| if at < 1e12 { at * 1000.0 } else { at } as i64),
-        Value::String(at) => at.parse::<Timestamp>().ok().map(Timestamp::as_millisecond),
-        _ => None,
-    };
-    let used_percent = used.clamp(0.0, 100.0);
-    let (id, label, resets_at) = (id.into(), label.into(), resets_at.map(Time));
-    Window { id, label, used_percent, resets_at, primary: None, outside_percent: None }
 }
 
 /// A variable as the agent of an account has it.
@@ -347,7 +333,8 @@ fn is_unwanted(db: &Db, account: AccountId) -> Result<bool> {
     Ok(db.document::<BTreeSet<AccountId>>(OFF)?.contains(&account))
 }
 
-fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
+/// Every account as it was last read.
+pub fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
     let mut rows = match quotas::rows(db)? {
         Some(rows) => rows,
         None => {

@@ -128,7 +128,7 @@ async fn until_gone(app: &'static App, id: &str) -> Result<()> {
     loop {
         let mut ended = pin!(app.providers.ended.notified());
         ended.as_mut().enable();
-        if app.write(|tx| turns::let_go(tx, id))? == 0 {
+        if app.write(|tx| turns::let_go(tx, "providerId", id))? == 0 {
             return Ok(());
         }
         ended.await;

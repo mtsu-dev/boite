@@ -16,7 +16,7 @@ use std::{
 /// What all of it is now. No file is read: each stands for where it leads, its size and its dates.
 pub fn origin(provider: &Provider, account: &Account) -> String {
     let files: Vec<_> = programs(provider, account).into_iter().chain(sources(provider, account)).collect();
-    let as_they_are = files.iter().map(|file| (file, file.canonicalize().ok(), host::stamp(file)));
+    let as_they_are = files.iter().map(|file| (file, host::real(file).ok(), host::stamp(file)));
     token::hex(Sha256::digest(format!("{} {:?}", provider.text, as_they_are.collect::<Vec<_>>())))
 }
 

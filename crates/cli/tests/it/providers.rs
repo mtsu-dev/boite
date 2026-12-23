@@ -1,20 +1,13 @@
 //! What this machine can run: agents of every kind, played by scripts in a folder of the test.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, script, sh};
 use api::{
     AccountId, Empty, code, messages,
     providers::{self, Listing, Probed, Provider},
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
-use std::{fs, path::Path};
-
-/// A program of the test, in shell.
-pub fn script(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
-    host::make_program(path).unwrap();
-}
+use std::{env::consts::EXE_SUFFIX, fs};
 
 /// A file of the person's own, with what `more` says besides or instead.
 pub fn describe(folder: &Folder, id: &str, executable: Value, more: Value) {
@@ -56,29 +49,29 @@ async fn an_agent_is_found_wherever_its_file_says() {
     script(&at("bin/named"), "");
     script(&at("bin/node"), "");
     script(&at("home/tools/placed"), "");
-    script(&at("data/agents/kept/releases/1.0.0/kept"), "");
-    let whole = r#"{ "version": "1.0.0", "files": ["kept"], "installedAt": 1 }"#;
-    fs::write(at("data/agents/kept/releases/1.0.0/.install-complete.json"), whole).unwrap();
-    host::link_folder(&at("data/agents/kept/releases/1.0.0"), &at("data/agents/kept/current")).unwrap();
-    script(&at("npm/lib/node_modules/@some/packed/run.js"), "");
+    let kept = at("data/agents/kept/releases/1.0.0");
+    script(&kept.join("kept"), "");
+    let whole = json!({ "version": "1.0.0", "files": [format!("kept{EXE_SUFFIX}")], "installedAt": 1 });
+    fs::write(kept.join(".install-complete.json"), whole.to_string()).unwrap();
+    host::link_folder(&kept, &at("data/agents/kept/current")).unwrap();
+    fs::create_dir_all(at("npm/lib/node_modules/@some/packed")).unwrap();
+    fs::write(at("npm/lib/node_modules/@some/packed/run.js"), "").unwrap();
+    host::make_program(&at("npm/lib/node_modules/@some/packed/run.js")).unwrap();
     let package = json!({ "name": "@some/packed", "bin": { "packed": "./run.js" } });
     fs::write(at("npm/lib/node_modules/@some/packed/package.json"), package.to_string()).unwrap();
+    let placed_in = |program: &str| format!("{program}{}", EXE_SUFFIX);
     // Two programs that go by the same name, one for each major version.
-    script(&at("bin/twin"), &format!("echo asked >> {}; echo twin 2.1.0", at("asked").display()));
+    script(&at("bin/twin"), &format!("echo asked >> '{}'; echo twin 2.1.0", sh(&at("asked"))));
     describe(
         &folder,
         "named",
         json!([{ "kind": "path", "value": "nowhere" }, { "kind": "path", "value": "named" }]),
         json!({}),
     );
-    describe(&folder, "placed", json!([{ "kind": "file", "value": "{home}/tools/placed" }]), json!({}));
-    describe(&folder, "kept", json!([{ "kind": "file", "value": "{agentsDir}/kept" }]), json!({}));
-    describe(
-        &folder,
-        "packed",
-        json!([{ "kind": "npm", "value": "@some/packed#packed" }]),
-        json!({ "protocol": "acp" }),
-    );
+    describe(&folder, "placed", json!([{ "kind": "file", "value": placed_in("{home}/tools/placed") }]), json!({}));
+    describe(&folder, "kept", json!([{ "kind": "file", "value": placed_in("{agentsDir}/kept") }]), json!({}));
+    let packed = json!([{ "kind": "npm", "value": "@some/packed#packed" }]);
+    describe(&folder, "packed", packed, json!({ "protocol": "acp" }));
     describe(&folder, "inside", json!([{ "kind": "file", "value": "{npmRoot}/@some/packed/run.js" }]), json!({}));
     describe(&folder, "first", json!([{ "kind": "path", "value": "twin", "major": 1 }]), json!({}));
     describe(&folder, "second", json!([{ "kind": "path", "value": "twin", "major": 2 }]), json!({}));
@@ -123,8 +116,7 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let turn = core.prompt(thread.id, "/slow 200\none two three four").await;
     core.hear::<messages::Delta>(|_| true).await;
 
-    script(&folder.path().join("mine"), "");
-    let mine = folder.path().join("mine").to_string_lossy().into_owned();
+    let mine = script(&folder.path().join("mine"), "").to_string_lossy().into_owned();
     let agent = providers::LocalAgent { name: "My agent".into(), command: mine, ..Default::default() };
     let added = core.call::<providers::AddLocal>(agent.clone()).await;
     assert_eq!(added.provider_id, "my-agent");
@@ -152,6 +144,8 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let start = json!({ "threadId": thread.id, "prompt": "again" });
     let refused = core.refused::<api::turns::Start>(start).await;
     assert!(refused.message.contains("turned off"), "{}", refused.message);
+    let can = core.ask::<api::capabilities::Get>(json!({ "threadId": thread.id })).await;
+    assert_eq!(can.images.reason, Some(api::capabilities::Reason::ProviderDisabled));
     core.call::<providers::SetEnabled>(switch(true)).await;
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
 
@@ -167,8 +161,9 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
 async fn a_conversation_that_names_no_model_runs_on_the_usual_one() {
     let folder = Folder::new();
     let model = |id: &str, usual: bool| json!({ "id": id, "name": id, "default": usual });
-    describe(&folder, "painter", json!([]), json!({ "models": [model("tiny", false), model("broad", true)] }));
-    describe(&folder, "poet", json!([]), json!({ "models": [model("ode", false), model("haiku", false)] }));
+    let boite = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    describe(&folder, "painter", boite.clone(), json!({ "models": [model("tiny", false), model("broad", true)] }));
+    describe(&folder, "poet", boite, json!({ "models": [model("ode", false), model("haiku", false)] }));
     let core = Core::start(&folder).await;
     let made = core.thread_with(&folder, "painter").await;
     assert_eq!(made.model.as_deref(), Some("broad"));

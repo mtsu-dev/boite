@@ -1,7 +1,10 @@
 //! What xAI says of the credits of a Grok account, for the login that Grok keeps in its folder. That login lives a few
 //! hours, and is renewed here as Grok itself renews it.
 
-use super::{page, variable, window};
+use super::{
+    page::{self, window},
+    variable,
+};
 use crate::{
     App,
     disk::write_private,
@@ -33,7 +36,7 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
         None => env::home_dir().unwrap_or_default().join(".grok"),
     };
     // Two accounts can be links to one folder, and a login that is renewed twice at once is lost.
-    let Ok(file) = fs::canonicalize(root.join("auth.json")) else { return unread() };
+    let Ok(file) = host::real(root.join("auth.json")) else { return unread() };
     let read = |token: Token| async move {
         page::read("Grok", PAGE, &token.key, Some(("x-xai-token-auth", "xai-grok-cli"))).await.map(|said| (token, said))
     };

@@ -2,8 +2,8 @@
 
 use super::{add, list, of};
 use crate::{
-    core::{Core, Folder},
-    providers::{alone, script},
+    core::{Core, Folder, script},
+    providers::alone,
 };
 use api::{
     accounts::{self, Account, AccountStatus, SignInTerminalParams},

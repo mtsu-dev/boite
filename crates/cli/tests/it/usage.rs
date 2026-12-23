@@ -39,9 +39,9 @@ async fn what_was_spent_is_known_even_of_what_is_gone() {
     let folder = Folder::new();
     let internet = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let web = || [("BOITE_WEB", internet.local_addr().unwrap().to_string())];
+    folder.offers("maker", &["brand-new-1-20261201"]);
     let mut core = Core::start_with(&folder, web()).await;
-    let id = core.thread(&folder).await.id;
-    core.change(id, json!({ "model": "brand-new-1-20261201" })).await;
+    let id = core.thread_with(&folder, "maker").await.id;
     let turn = core.turn(id, "one two three").await;
     let used = turn.usage.expect("the agent says what it used");
     // A sum has no word for how the numbers of a turn are to be read.

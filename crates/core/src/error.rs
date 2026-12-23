@@ -20,6 +20,8 @@ pub enum Error {
     Unknown(String),
     /// Whoever asks did not show who they are.
     Unauthorized(String),
+    /// The same, for a caller that acts on it.
+    Closed(String, Value),
     /// A device that was let in once and is not any more, with our signature for it to believe that.
     Removed(Value),
     /// This core is in no group, so it knows no device: said to one that has a key, with our signature.
@@ -84,13 +86,15 @@ impl Error {
 
     pub fn problem(&self) -> Problem {
         let (code, message) = match self {
-            Self::Refused(message) if field(message).is_some_and(|(_, expected)| expected.is_some()) => {
+            Self::Refused(message) | Self::Because(message, _)
+                if field(message).is_some_and(|(_, expected)| expected.is_some()) =>
+            {
                 (code::INVALID_PARAMS, message.as_str())
             }
             Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
-            Self::Unauthorized(message) => (code::UNAUTHORIZED, message.as_str()),
+            Self::Unauthorized(message) | Self::Closed(message, _) => (code::UNAUTHORIZED, message.as_str()),
             Self::Removed(proof) => {
                 let message = "This device was removed. Pair it again.".into();
                 return Problem { code: code::UNAUTHORIZED, message, data: Some(proof.clone()) };
@@ -104,9 +108,11 @@ impl Error {
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
         let data = match self {
-            Self::Because(_, data) | Self::Gone(_, data) | Self::Wrong(_, data) | Self::Away(_, data) => {
-                Some(data.clone())
-            }
+            Self::Because(_, data)
+            | Self::Gone(_, data)
+            | Self::Closed(_, data)
+            | Self::Wrong(_, data)
+            | Self::Away(_, data) => Some(data.clone()),
             Self::Refused(message) | Self::Invalid(message) => named(message),
             _ => None,
         };
@@ -232,6 +238,8 @@ mod tests {
             [code("limit: expected 1 to 200"), code("enabled must be a boolean"), code("limit: 9 is over it")],
             [code::INVALID_PARAMS, code::INVALID_PARAMS, code::REFUSED]
         );
+        let because = Error::Because("client.id: expected digits".into(), json!({ "field": "client" })).problem();
+        assert_eq!((because.code, because.data), (code::INVALID_PARAMS, Some(json!({ "field": "client" }))));
         assert_eq!(data(Error::missing("conversation", "thr_x")), Some(json!({ "threadId": "thr_x" })));
         assert_eq!(data(Error::missing("file", "notes.md")), None);
     }

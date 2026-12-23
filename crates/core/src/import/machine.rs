@@ -1,27 +1,42 @@
 //! What comes in of the machine: its settings, its agents, the devices it let in, what is being written for conversations
 //! that do not exist yet, and what was spent in those that are gone.
 //!
-//! The old Boite may still run beside this one. So whatever opens this machine to others, shares something or acts on
-//! what both have stays off until a person turns it on here, and the log says what that is.
+//! On a trial the old Boite may still run beside this one. So whatever opens this machine to others, shares something or
+//! acts on what both have stays off until a person turns it on here, and the log says what that is.
 
-use super::{Old, is_new, mark, rows};
+use super::{
+    Import, JOURNAL, Mode, Old, journal,
+    marks::{is_here, is_new, mark},
+    rows,
+};
 use crate::{
     accounts::linked,
     brain,
     devices::{self, Paired},
-    error::{Result, log},
-    gateway, group, limits, mochis, moves, providers, settings,
-    store::Tx,
+    error::{Error, Result, log},
+    gateway,
+    group::{
+        self, links,
+        readers::{self, Granted},
+    },
+    keys::Former,
+    limits, mochis, moves, providers, settings,
+    store::{Db, Tx},
     token, transcripts,
+    whips::{self, Crack},
+    workflows,
 };
 use api::{
     AccountId, Time,
     brain::{AutoPull, Config},
     mochis::Limits,
+    talk::Peer,
+    workflows::Template,
 };
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Map, Value, json, value::RawValue};
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 /// The settings that stay off.
 const HELD: [&str; 11] = [
@@ -39,21 +54,27 @@ const HELD: [&str; 11] = [
 ];
 
 /// The devices that have a token of this machine. One with a key comes back by itself, if this core takes the place of
-/// the old one in its group. The other machines of the group have a row as well, which leads nowhere here.
+/// the old one in its group. The other machines of the group have a row as well, which leads nowhere here. Where the
+/// notifications of a device go only means something to who has the keys that they were asked for with, `?1`.
 const DEVICES: &str = "
     SELECT json_object('id', id, 'client', json_object('name', client_name, 'version', client_version),
-      'role', role, 'createdAt', created_at, 'lastSeenAt', last_seen_at, 'current', json('false'), 'key', token_hash)
+      'role', role, 'createdAt', created_at, 'lastSeenAt', last_seen_at, 'current', json('false'), 'key', token_hash,
+      'push', json((SELECT one.value FROM settings, json_each(settings.value) AS one
+        WHERE ?1 AND settings.key = 'web-push.subscriptions' AND one.key = sessions.id)))
     FROM sessions WHERE id NOT IN (SELECT names.key FROM settings, json_each(settings.value) AS names
       WHERE settings.key = 'group:sessions')";
 
+const WHIPS: &str = "SELECT json_array(at, thread_id, title, project_id, provider_id, model) FROM whips ORDER BY at";
+const TEMPLATES: &str = "SELECT data FROM workflow_templates ORDER BY rowid";
+/// How long a person can go back to that Boite without losing the end of what an agent remembers.
+const RETURN: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// The turns that no conversation has any more, and those of the ones that stay there, as `usage::keep` leaves a turn.
-fn spent() -> String {
-    let usage = rows::used("provider");
+fn spent(goes_on: bool) -> String {
+    let (usage, comes) = (rows::used("provider"), rows::thread_ids(goes_on));
     format!(
         "WITH left_there AS (SELECT threads.id, provider_id, model
-             FROM threads LEFT JOIN projects ON projects.id = project_id
-             WHERE NOT coalesce(incognito, 0)
-               AND (removed_at IS NOT NULL OR threads.id IN (SELECT thread_id FROM thread_deletions))),
+             FROM threads WHERE NOT coalesce(incognito, 0) AND id NOT IN ({comes})),
            spent AS (SELECT finished_at, usage, provider_id AS provider, model FROM removed_turn_usage
              UNION ALL
              SELECT finished_at, usage, iif(execution IS NULL, provider_id, execution ->> 'providerId'),
@@ -70,12 +91,12 @@ impl Old {
         let (chosen, mut held) = self.chosen()?;
         // Connected and told to the agents, as there. The links in their profiles are still those of the old Boite.
         let mut folder = self.setting::<Option<Config>>("brain")?;
-        if let Some(config) = &mut folder {
+        if let Some(config) = folder.as_mut().filter(|_| !self.goes_on()) {
             held.extend((config.global_instructions.take() == Some(true)).then_some("brain.globalInstructions"));
             let pulls = config.auto_pull.take().filter(|pull| *pull != AutoPull::default());
             held.extend(pulls.map(|_| "brain.autoPull"));
         }
-        if self.lives_on {
+        if self.lives_on() {
             held.extend(["autoRemoveWorktrees", "mochis"]);
         }
         let switches = self.setting::<BTreeMap<String, bool>>("provider-switches")?;
@@ -85,20 +106,30 @@ impl Old {
         let key = key.map_or(Value::Null, |text| json!({ "text": text, "revision": token::new() }));
         let linked = self.setting::<Option<String>>(linked::PROGRAM)?;
         let resets = self.setting::<BTreeMap<String, Value>>("quota-reset-attempts")?;
-        let devices = self.beside::<Paired>("a paired device", DEVICES, [])?;
+        let token = json!(self.setting::<Option<String>>("subscription-proxy-management-token")?);
+        let devices = self.beside::<Paired>("a paired device", DEVICES, [self.mode != Mode::Trial])?;
+        let paused = self.setting::<Option<Limits>>("agents:limits")?.unwrap_or(Limits { paused: false });
+        let whips = self.beside::<Crack>("a crack of the whip", WHIPS, [])?;
+        let templates = self.beside::<Template>("a workflow that was kept", TEMPLATES, [])?;
+        // That Boite reads what its agents wrote as they left it: until it is sure to stay away, all of it stays so.
+        let packs = if self.goes_on() { RETURN } else { transcripts::DAY };
         self.app.write(|tx| {
             if is_new(tx, "settings")? {
                 under(tx, settings::DOCUMENT, chosen.into())?;
-                transcripts::chosen(tx, transcripts::DAY)?;
+                transcripts::chosen(tx, packs)?;
                 under(tx, providers::SWITCHES, json!(switches))?;
                 under(tx, limits::OFF, json!(unasked))?;
                 under(tx, brain::KEPT, json!(folder))?;
                 under(tx, gateway::KEY, key)?;
+                under(tx, gateway::TOKEN, token)?;
                 under(tx, linked::PROGRAM, json!(linked))?;
                 limits::reset::take_over(tx, resets)?;
-                if self.lives_on {
-                    // Their folders are the same: two nights at once would write the same memory.
-                    mochis::set_limits(tx, Limits { paused: true })?;
+                whips::take_over(tx, &whips)?;
+                workflows::take_over_templates(tx, templates)?;
+                // Their folders are the same: two nights at once would write the same memory.
+                let limits = if self.lives_on() { Limits { paused: true } } else { paused };
+                if limits.paused {
+                    mochis::set_limits(tx, limits)?;
                 }
                 self.agents()?;
                 self.releases();
@@ -124,9 +155,13 @@ impl Old {
         self.rows::<String>(drafts, [])?.iter().try_for_each(|id| self.draft("drafts", id))
     }
 
-    /// The group that the machine is in, which goes on with this core in its place.
+    /// The machines that are linked to this one by hand, and the group that it is in: both go on with this core in its
+    /// place.
     pub(super) fn group(&self) -> Result<()> {
+        let links = self.setting::<Vec<Peer>>("coordination:peers")?;
+        self.app.write(|tx| if is_new(tx, "links")? { links::take_over(tx, links) } else { Ok(()) })?;
         let Some(roster) = self.setting::<Option<group::Roster>>("group")? else { return Ok(()) };
+        let readers = self.setting::<BTreeMap<String, Granted>>("coordination:group-reads")?;
         let answers = "SELECT json_array(key, json(value)) FROM settings
             WHERE key LIKE 'thread-machine-receipt:%' OR key LIKE 'agents:moved-in:%'";
         let answers = self.beside::<(String, Value)>("an answer to a machine", answers, [])?;
@@ -135,6 +170,7 @@ impl Old {
                 return Ok(());
             }
             group::take_over(tx, &roster)?;
+            readers::take_over(tx, readers)?;
             answers.into_iter().try_for_each(|(name, answer)| moves::answered(tx, &name, answer))
         })
     }
@@ -143,12 +179,13 @@ impl Old {
     fn chosen(&self) -> Result<(Map<String, Value>, Vec<&'static str>)> {
         let mut chosen = self.setting::<Map<String, Value>>("settings")?;
         let mut held = vec![];
-        for name in HELD {
+        for name in HELD.into_iter().filter(|_| !self.goes_on()) {
             let value = chosen.remove(name).unwrap_or_default();
             held.extend((!value.is_null() && value != json!(false)).then_some(name));
         }
-        // This build runs no gateway of its own.
-        if chosen.get("subscriptionProxy").is_some_and(|proxy| proxy["mode"] == "local") {
+        // The gateway of this machine: two would spend the same logins.
+        let is_here = chosen.get("subscriptionProxy").is_some_and(|proxy| proxy["mode"] == "local");
+        if is_here && self.lives_on() {
             chosen.remove("subscriptionProxy");
             held.push("subscriptionProxy");
         }
@@ -157,6 +194,9 @@ impl Old {
 
     /// The agents that a person described, a file each.
     fn agents(&self) -> Result<()> {
+        if self.goes_on() {
+            return Ok(());
+        }
         let ours = self.app.dir.join("providers");
         for file in fs::read_dir(self.folder.join("providers")).into_iter().flatten() {
             let file = file?.path();
@@ -189,13 +229,39 @@ impl Old {
         if self.app.read(|view| Ok(view.document::<Option<Time>>(&mark("spent"))?.is_some()))? {
             return Ok(());
         }
-        let turns = self.beside::<Box<RawValue>>("what a turn used", &spent(), [])?;
+        let turns = self.beside::<Box<RawValue>>("what a turn used", &spent(self.goes_on()), [])?;
         self.app.write(|tx| {
             is_new(tx, "spent")?;
             let sql = "INSERT INTO turns (data) VALUES (?1)";
             turns.iter().try_for_each(|turn| tx.execute(sql, [turn.get()]).map(drop))
         })
     }
+}
+
+/// The keys of that Boite, for a core that goes on under its name. In its own folder this one may be `known` already, or
+/// the first to need a name. One that is there and cannot be read stops the first start: the devices and the other
+/// machines would never know this one again.
+pub fn keys(Import { folder, mode }: Import, here: &Db, is_known: bool) -> anyhow::Result<Option<Former>> {
+    if mode == Mode::Trial || mode == Mode::Next && is_known {
+        return Ok(None);
+    }
+    let former = push_keys(folder).map_err(Error::into_anyhow).and_then(|push| Former::read(folder, push));
+    match former {
+        Err(error) if mode == Mode::Next && is_here(here).map_err(Error::into_anyhow)? => {
+            log!("import: it keeps its own keys: {error:?}");
+            Ok(None)
+        }
+        Ok(former) if mode == Mode::Machine => former.named().map(Some),
+        former => former.map(Some),
+    }
+}
+
+/// Those that push services know it by, if any device has its notifications.
+fn push_keys(folder: &Path) -> Result<Option<(String, String)>> {
+    let Some(db) = journal(&folder.join(JOURNAL))? else { return Ok(None) };
+    let sql = "SELECT value ->> 'publicKey', value ->> 'privateKey' FROM settings WHERE key = 'web-push.keys'";
+    let keys = db.query_row(sql, [], |row| Ok(row.get::<_, Option<_>>(0)?.zip(row.get(1)?))).optional()?;
+    Ok(keys.flatten())
 }
 
 /// Writes a document of the old Boite under what was chosen here already.

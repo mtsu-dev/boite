@@ -62,8 +62,13 @@ pub fn usual(variable: &str) -> Option<PathBuf> {
     }
     let home = env::home_dir()?;
     let known: Vec<_> =
-        HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| home.join(inside)).collect();
+        HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| under(&home, inside)).collect();
     known.iter().find(|folder| folder.exists()).or(known.last()).cloned()
+}
+
+/// A folder in another, as the system writes it: its path is looked for in files, and given to agents.
+fn under(folder: &Path, inside: &str) -> PathBuf {
+    inside.split('/').fold(folder.into(), |folder: PathBuf, name| folder.join(name))
 }
 
 /// What a variable is set to for the agent.

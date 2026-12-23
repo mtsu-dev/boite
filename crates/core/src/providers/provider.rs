@@ -56,6 +56,14 @@ pub fn is_on_host() -> bool {
     env::var("BOITE_HOST_AGENTS").as_deref() != Ok("0")
 }
 
+/// The file of a provider, before anything is looked for on this machine.
+pub struct Source {
+    /// Where it is, unless it came with this program.
+    pub own: Option<PathBuf>,
+    pub file: File,
+    pub text: String,
+}
+
 impl Provider {
     /// What a conversation runs on that names no model. `None` while its agent has not said which there are.
     pub fn default_model(&self) -> Option<String> {
@@ -63,14 +71,11 @@ impl Provider {
         Some(model.id.clone())
     }
 
-    /// `text` is what `file` was read from.
     pub fn new(
         app: &App,
-        own: Option<PathBuf>,
-        mut file: File,
+        Source { own, mut file, text }: Source,
         switch: Option<bool>,
         linked: Option<String>,
-        text: &str,
         search: &Search,
         key: &str,
     ) -> Self {
@@ -82,7 +87,7 @@ impl Provider {
         };
         let places = Places::new(folder.as_deref(), &app.program);
         let profile = file.profiles.remove(env::consts::OS).unwrap_or_default();
-        let said: Map<String, Value> = serde_json::from_str(text).expect("it was just read");
+        let said: Map<String, Value> = serde_json::from_str(&text).expect("it was just read");
         let enabled = switch.unwrap_or(said.get("experimental") != Some(&json!(true)));
         let protocol = serde_json::from_value(json!(file.speaks)).ok();
         // The echo is this program itself, unless its file names another.
@@ -98,20 +103,8 @@ impl Provider {
         let script = found.program.iter().filter_map(|program| program.script.clone());
         let args = script.chain(profile.launch.args.iter().cloned()).collect();
         let shown = Json::trusted("{}".into());
-        let mut provider = Self {
-            file,
-            profile,
-            places,
-            release,
-            own,
-            enabled,
-            protocol,
-            found,
-            linked,
-            args,
-            shown,
-            text: text.into(),
-        };
+        let mut provider =
+            Self { file, profile, places, release, own, enabled, protocol, found, linked, args, shown, text };
         // A file may hold what only its owner reads. Its digest alone would let a device test guesses of it.
         let revision = token::hash(format!("{key}{}", Value::Object(said.clone())));
         provider.shown = provider.show(said, &revision[..16], folder.map(|folder| (folder, shelf.current())));
@@ -210,17 +203,26 @@ impl Provider {
         if self.enabled {
             return Ok(());
         }
-        let message =
-            format!("{} is turned off on this machine. Turn it on in Settings > Providers to use it.", self.name);
-        Err(Error::Away(message, json!({ "providerId": self.id, "disabled": true })))
+        // The interface looks for these words and says them in its own language.
+        let off = format!("{} is turned off on this machine. Turn it on in Settings > Providers to use it", self.name);
+        Err(Error::Away(off, json!({ "providerId": self.id, "disabled": true })))
     }
 
     pub fn installed(&self) -> Result<&Program> {
         self.is_on()?;
-        self.found.program.as_ref().ok_or_else(|| {
-            let message = format!("{} is not installed on this machine.", self.name);
-            Error::Away(message, json!({ "providerId": self.id, "executable": null }))
-        })
+        if let Some(program) = &self.found.program {
+            return Ok(program);
+        }
+        let away = format!("{} is not installed on this machine", self.name);
+        let Some(script) = self.profile.script() else {
+            return Err(Error::Away(away + ".", json!({ "providerId": self.id, "executable": null })));
+        };
+        let script = script.display().to_string();
+        let why = format!(
+            "{away}: PATH has only the launcher script {script}, which Boite cannot start. Install the agent's own \
+             program, or let Boite install it."
+        );
+        Err(Error::Away(why, json!({ "providerId": self.id, "executable": null, "launcherScript": script })))
     }
 
     /// Whether a command that starts with `name` is one of its program.

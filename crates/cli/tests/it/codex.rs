@@ -47,6 +47,8 @@ impl Set {
         fs::create_dir_all(folder.path().join("codex")).unwrap();
         fs::create_dir_all(folder.path().join("tmp")).unwrap();
         fs::write(folder.path().join("codex/config.toml"), config).unwrap();
+        // The core refuses an account without its login.
+        fs::write(folder.path().join("codex/auth.json"), "{}").unwrap();
         Some(Self { folder, stage })
     }
 
@@ -150,9 +152,11 @@ async fn codex_edits_asks_and_changes_its_ways() {
     core.decide(Decision::Deny).await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     assert_eq!(asked.text, "Which one?");
-    let answer = questions::QuestionAnswer { option_ids: vec![asked.options[1].id.clone()], text: None, value: None };
-    core.call::<questions::Answer>(questions::AnswerParams { thread_id: thread.id, question_id: asked.id, answer })
-        .await;
+    let answer = questions::QuestionAnswer {
+        option_ids: vec![asked.options[1].id.clone()],
+        ..questions::QuestionAnswer::default()
+    };
+    core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, asked.id, answer)).await;
     core.done(turn.id).await;
     let calls = tools(core.parts(thread.id).await);
     let calls = calls.iter().map(|call| (call.status, call.output.as_deref())).collect::<Vec<_>>();

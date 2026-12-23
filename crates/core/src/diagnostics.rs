@@ -17,10 +17,10 @@ use crate::{
     veil::{Veil, clean},
 };
 use api::{
-    Empty, ThreadId, Time,
+    ThreadId, Time,
     logs::{
-        Environment, Export, ExportFile, ExportParams, Exported, ExportedFile, Issue, Logs, LogsParams, Origin, Query,
-        Read, Record, Report, ReportParams, Reported, Scope, Summarize, Summary, SummaryParams,
+        Environment, Export, ExportFile, ExportParams, Exported, ExportedFile, Issue, Logs, LogsParams, NoChoice,
+        Origin, Query, Read, Record, Report, ReportParams, Reported, Scope, Summarize, Summary, SummaryParams,
     },
     threads::Thread,
     trace::Vigil,
@@ -43,7 +43,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Logs, _>(lines);
     routes.call::<Summarize, _>(|ctx, asked| async move { Ok(Told::of(ctx, asked, None, MOST).await?.summary) });
     routes.call::<Export, _>(export);
-    routes.call::<ExportFile, _>(|ctx, _: Empty| async move {
+    routes.call::<ExportFile, _>(|ctx, NoChoice {}| async move {
         let Exported { name, bytes, path, .. } = export(ctx, ExportParams::default()).await?;
         let Some(path) = path else { refuse!("The report could not be saved on this machine.") };
         Ok(ExportedFile { name, bytes, url: tickets::open(ctx.app, path.into(), "text/plain; charset=utf-8") })
