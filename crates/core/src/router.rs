@@ -13,11 +13,17 @@ use crate::{
     App,
     error::{Error, Result, log, misread, refuse},
     hub::{ClientId, Frame, To},
-    mochis, policy,
+    mochis, plugins, policy,
     store::{Tx, View},
     stub,
 };
-use api::{Method, Request, SessionId, ThreadId, devices::Role, policy::Rule, secrets};
+use api::{
+    Method, Request, SessionId, ThreadId,
+    devices::Role,
+    plugins::{GetSettings, permissions::Permissions},
+    policy::Rule,
+    secrets,
+};
 use futures_util::{FutureExt, future::BoxFuture};
 use serde::Serialize;
 use serde_json::{
@@ -41,6 +47,15 @@ pub enum Caller {
     Paired(SessionId, Role),
     /// The agent of a conversation.
     Agent(ThreadId),
+    /// A program of a plugin.
+    Plugin(Plugin),
+}
+
+/// A plugin, and what it may do for as long as its token is good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub id: &'static str,
+    pub granted: Permissions,
 }
 
 impl Caller {
@@ -49,6 +64,8 @@ impl Caller {
             Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
             Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
             Self::Agent(_) => callers & api::AGENT != 0,
+            // Its permissions name what it may call and hear.
+            Self::Plugin(_) => false,
         }
     }
 
@@ -240,7 +257,12 @@ fn named(params: Option<&RawValue>) -> Option<ThreadId> {
 impl App {
     /// Refuses what is not for its caller.
     fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
-        if !caller.may(route.callers) {
+        if let Caller::Plugin(plugin) = caller {
+            // Whose settings it asks for is looked at with the answer.
+            if method != GetSettings::NAME {
+                plugins::check(plugin, method, params)?;
+            }
+        } else if !caller.may(route.callers) {
             if !caller.is_agent() {
                 refuse!({ "method": method }, "{method} is for the owner only");
             }

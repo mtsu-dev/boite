@@ -4,7 +4,7 @@ use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
     App, agent, attachments, background, checkpoints, drafts,
     error::{Error, Result},
-    memory, moves, processes,
+    memory, moves, plugins, processes,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
@@ -164,6 +164,7 @@ impl Agent {
             full = full || is_old && !stays;
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
+            full = full || rests && plugins::is_held(tx, tx.app, thread.account_id)?;
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;

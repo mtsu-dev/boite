@@ -31,8 +31,13 @@ use std::{
 /// What makes a journal, in order: the first step from nothing, each other from the version before it. Once a person
 /// lives on this core, none of them changes any more: a new shape is one more file at the end, an `include_str!` each,
 /// as `scripts/ci/core-kind.ts` counts them.
-const STEPS: &[&str] =
-    &[include_str!("schema.sql"), include_str!("wakers.sql"), include_str!("shelved.sql"), include_str!("names.sql")];
+const STEPS: &[&str] = &[
+    include_str!("schema.sql"),
+    include_str!("wakers.sql"),
+    include_str!("shelved.sql"),
+    include_str!("names.sql"),
+    include_str!("panel_apps.sql"),
+];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
 /// How many pages of 4 KiB the file keeps for what is written next, when something large was erased. The others go back

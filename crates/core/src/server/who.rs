@@ -5,7 +5,7 @@ use crate::{
     Caller,
     devices::{self, Known},
     error::{Error, Result},
-    group,
+    group, plugins,
     settings::settings,
     token,
 };
@@ -106,7 +106,7 @@ impl Server {
         }
         self.app.read(|view| {
             let agent = view.one("SELECT id FROM runs WHERE token = ?1", [key])?;
-            Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?))
+            Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?).or_else(|| plugins::holder(self.app, key)))
         })
     }
 }

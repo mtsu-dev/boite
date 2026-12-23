@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     context,
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     messages,
     providers::models,
     store::{Db, Row, Tx},

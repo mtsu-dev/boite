@@ -27,6 +27,7 @@ mod wire;
 
 pub use act::act;
 pub use chrome::{Begun, Chrome, Progress, Told};
+pub use masks::masked_body;
 pub use program::{Named, VARIABLE, find};
 pub use record::Take;
 pub use screen::{Picture, Screen};

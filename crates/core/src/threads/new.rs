@@ -4,7 +4,7 @@ use super::{UNTITLED, one, request::Request, row, selection};
 use crate::{
     App, context,
     error::{Error, Result},
-    incognito, projects,
+    incognito, plugins, projects,
     providers::Provider,
     router::Ctx,
     store::{Db, Tx, View},
@@ -147,6 +147,7 @@ pub(super) fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Ma
         branch: own.map(|made| made.branch.clone()),
         branch_naming_pending: made_up,
         worktree_start: own.map(|made| made.start.clone()),
+        created_by: plugins::actor(tx),
         ..blank(tx.now, &account, cwd)
     };
     let row = open_new(tx, &thread)?;
@@ -193,6 +194,8 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         first_unread_message_id: None,
         archived: false,
         pinned: false,
+        archive_reason: None,
+        created_by: None,
         done_at: None,
         agent_done_at: None,
         archived_at: None,

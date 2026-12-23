@@ -69,15 +69,24 @@ pub async fn open(boite: Boite) -> Result<Said> {
 
 async fn ask(boite: &Boite, about: impl FnOnce(RequestParams) -> RequestParams) -> Result<Said> {
     let (reason, thread_id) = (reason(boite)?, boite.thread()?);
-    let asked =
-        about(RequestParams { thread_id, reason, key: None, value: None, page: None, section: None, machine: None });
+    let nothing = RequestParams {
+        thread_id,
+        reason,
+        key: None,
+        value: None,
+        page: None,
+        section: None,
+        plugin: None,
+        machine: None,
+    };
+    let asked = about(nothing);
     let answer = boite.call::<Request>(asked).await?;
     let card = match &answer.setting {
         SettingAsk::Change { key, value, previous, machine, .. } => {
             let place = machine.as_ref().map(|machine| format!(" on {}", machine.name)).unwrap_or_default();
             format!("change: {key} {previous} -> {value}{place}")
         }
-        SettingAsk::Open { page, section } => {
+        SettingAsk::Open { page, section, .. } => {
             let section = section.as_ref().map(|section| format!("#{section}")).unwrap_or_default();
             format!("card: opens Settings at {page}{section}")
         }

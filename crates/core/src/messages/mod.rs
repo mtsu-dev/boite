@@ -306,6 +306,7 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     let thread = tx.get::<Thread>(head.thread_id)?;
     let is_new = thread.session_id.is_none();
     text = brain::expand(tx, head.thread_id, text)?;
+    text = crate::plugins::expand(tx.app, tx, head.thread_id, text)?;
     // A command of the agent has to come first.
     if !text.starts_with('/') {
         text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;

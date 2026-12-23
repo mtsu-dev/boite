@@ -3,7 +3,7 @@
 use crate::{
     App, brain, context,
     error::{Error, Result},
-    mochis,
+    mochis, panel_apps, plugins,
     settings::settings,
     store::{Db, Document, Tx},
     talk, team, token,
@@ -59,7 +59,7 @@ pub const OF_MOCHI: &str = include_str!("mochis/guide.md");
 
 /// All that the agent of a conversation is told beside its task: the rules of the conversation, then the rest unless it
 /// starts without.
-pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
+pub fn instructions(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     let context = thread.context_mode.as_ref();
     let guide = if context.is_none_or(|context| context.guides) { guide(app, db, thread)? } else { String::new() };
     Ok(context::instructions(context, guide))
@@ -67,7 +67,7 @@ pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
 
 /// What Boite says, and the [brain](crate::brain) of the person. Its place in a team is told whatever they left out, and
 /// a mochi has a brain of its own, on its passes too.
-fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
+fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     let team = team::guide(db, thread)?.unwrap_or_default();
     if thread.agent_session_id.is_some() {
         return Ok(OF_MOCHI.to_string() + &team);
@@ -77,9 +77,10 @@ fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
         return Ok(shared + &team);
     }
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
+    let plugins = plugins::guide(app, db)? + &panel_apps::guide(db, thread)?;
     let own = if team::is_child(db, thread)? { "" } else { OWN };
     let talk = if talk::config(db, thread.id)?.mode == Mode::Off { "" } else { TALK };
-    Ok([INSTRUCTIONS, own, talk, incidents, &shared, &team].concat())
+    Ok([INSTRUCTIONS, own, talk, incidents, &plugins, &shared, &team].concat())
 }
 
 /// The instructions that a session was given with a prompt.

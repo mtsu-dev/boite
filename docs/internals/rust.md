@@ -125,6 +125,10 @@ counted. What is sent, and how a person turns it off, is in
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
 | The mail of a mochi (`mochis/mail/`) | every 15 seconds while a trigger reads a mailbox | `mailTriggers`, `mcp` |
+| A plugin, its versions and its repository (`plugins/{download,source}.rs`) | at a click, and once a day for the versions of those that are there | `plugins.install`, `plugins.recommended` |
+| Bun, once (`plugins/runtime.rs`) | when a plugin that needs it is installed, started or taken over | `plugins.install` |
+| Douane on this machine (`gateway/local.rs`) | while its plugin runs; never leaves the machine | `gateway` |
+| A source of a panel app at an address (`panel_apps/sources.rs`) | every minute, once its person allowed it and while it shows | `previews.remoteResources` |
 | Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, the other one after it where the person allowed that | `dictation` |
 | A model of dictation and what runs it (`speech/install.rs`) | when the owner picks one or gives a link | `dictation` |
 
@@ -299,7 +303,8 @@ In the order in which it happens:
 2. Before the core serves (`machine.rs`, `lists.rs`, `next.rs`): accounts,
    projects, those that were taken off the list, settings, devices with their
    tokens and notifications, the keys, the group, mochis with all that wakes
-   them, MCP servers, and a row for every conversation, with its turns. What an
+   them, MCP servers, plugins with what they keep, may do and were set to
+   (`plugins.rs`), and a row for every conversation, with its turns. What an
    incognito conversation left on the disk goes now if that Boite had no time to.
    Meanwhile `core.starting.json` tells the desktop app to go on waiting.
 3. Then, on a thread of its own, what was said in each: first those with
@@ -362,6 +367,8 @@ back, since the old Boite may be at work (`Mode::Trial`):
   there is stopped here, a goal or a loop is paused, the routines and triggers
   of a mochi are off, and so are the MCP servers and the ways of outside agents
   to a mochi. Queued prompts wait, and a letter on its way has expired.
+- Plugins are off, and so is a gateway of this machine: two programs that answer
+  for one bot would answer twice.
 - What both have on the disk is left to the old one: the mochis are paused,
   since two nights would write the same memory, and the projects keep the
   worktrees of archived conversations.
@@ -708,6 +715,33 @@ places where the Boite before this one had them: nobody downloads one twice.
   end, a word of its owner, the end of their connection, or three minutes.
 - Giving up a transcription leaves the model where it is. The process looks
   between two pieces whether anybody still waits.
+
+## What people add
+
+How a plugin is written is in [plugins](plugins.md). What the core does for one is in `plugins/`:
+
+- `disk.rs` is what is installed: a folder with a record, `installed.json`, the same as the one of the TypeScript core.
+  `choices.rs` is what its owner chose, a document. All the rest is `State`, in memory.
+- A plugin is a caller of its own, `Caller::Plugin`. `access.rs` gives each a token for as long as it is on, and says
+  which methods and events its permissions open (`api::plugins::permissions`, held against the contract by a test).
+  A changed permission takes the token back and closes what it opened.
+- `programs.rs` runs a service or a desktop app, `gateway.rs` a gateway. A program that fails comes back after 2, 10
+  and 30 seconds, and the fourth time in five minutes it stays down. A gateway outlives the core as an agent does, and
+  the next core adopts it.
+- A plugin written for Bun runs on the release of `packageManager` in `package.json`. `runtime.rs` holds its checksum
+  for each platform, downloads it once for whoever has such a plugin, and nobody else.
+- `pools.rs` gives an agent the login that a pool lends. A change waits until the agents that rest are gone, and
+  holds the turns that would begin meanwhile (`is_held`).
+
+A Douane on this machine is that plugin. `gateway/local.rs` keeps the address of the settings right and makes one key
+for Boite, `gateway/hand.rs` moves logins into it: a client hears what could move and what happened, never a value.
+
+A page of the panel (`panel_apps/`) belongs to the conversation of the agent that keeps it. Each change names the
+version it was made from. `Live` reads its sources while a page may show: files every five seconds, addresses every
+minute, conversations as they change. No source is read before a person allowed that very one.
+
+What the tests of plugins put in place of the world: `BOITE_WEB`, `BOITE_BUN=<file>`, and in a debug build
+`BOITE_RECOMMENDED=<file>` for the recommended list and `BOITE_GIT=<folder>` for the repositories.
 
 ## What it cost and what went wrong
 

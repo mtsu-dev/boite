@@ -86,6 +86,7 @@ pub const THREAD: &str = "
       'accountId', account_id, 'model', model, 'effort', effort, 'speed', speed, 'permissionMode', permission_mode,
       'cwd', cwd, 'branch', branch, 'worktreeStart', json(worktree_start),
       'worktreeRemoved', json((SELECT value FROM settings WHERE key = 'worktree-removed:' || id)),
+      'createdBy', json((SELECT value FROM settings WHERE key = 'created-by:' || id)),
       'folderGone', json((SELECT value FROM settings WHERE key = 'folder-gone:' || id)),
       'selectionVersion', selection_version, 'sessionId', session_id, 'sessionGeneration', session_generation,
       'sessionResumeAt', session_resume_at, 'status', iif(status = 'error', 'error', 'idle'),

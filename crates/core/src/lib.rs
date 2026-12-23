@@ -57,6 +57,8 @@ mod moves;
 mod origin;
 mod outside;
 mod panel;
+mod panel_apps;
+mod plugins;
 mod policy;
 mod presence;
 mod prices;
@@ -142,6 +144,8 @@ pub struct App {
     program: PathBuf,
     /// Where it listens, for the agents of this machine.
     url: String,
+    /// What the owner proves who they are with.
+    token: String,
     /// Which of the Boites of this machine it is.
     channel: String,
     store: Store,
@@ -173,6 +177,7 @@ pub struct App {
     sessions: Mutex<Sessions>,
     tickets: Mutex<Tickets>,
     designs: designs::Designs,
+    panel_apps: panel_apps::Live,
     blocks: Mutex<artifacts::views::Blocks>,
     previews: Mutex<artifacts::previews::Previews>,
     /// The state of a repository and the files of a project, for as long as somebody asks.
@@ -182,6 +187,8 @@ pub struct App {
     pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
+    /// Logins of this machine are being given to a gateway.
+    handing: tokio::sync::Mutex<()>,
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
     /// Conversations being made, by the name of what asked for them.
@@ -216,6 +223,7 @@ pub struct App {
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
+    plugins: plugins::Plugins,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
@@ -226,7 +234,7 @@ impl App {
     pub async fn open(
         dir: &Path,
         program: &Path,
-        url: String,
+        (url, token): (String, String),
         channel: String,
         import: Option<Import<'_>>,
     ) -> anyhow::Result<&'static Self> {
@@ -245,6 +253,7 @@ impl App {
             dir: dir.into(),
             program: program.into(),
             url,
+            token,
             channel,
             store,
             coming: Coming::default(),
@@ -269,12 +278,14 @@ impl App {
             limits: Shared::default(),
             pools: Shared::default(),
             designs: Mutex::default(),
+            panel_apps: panel_apps::Live::default(),
             blocks: Mutex::default(),
             previews: Mutex::default(),
             statuses: Shared::default(),
             names: Shared::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
+            handing: tokio::sync::Mutex::default(),
             heavy: Mutex::default(),
             creating: Turnstile::default(),
             asides: Mutex::default(),
@@ -297,6 +308,7 @@ impl App {
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program, dir),
+            plugins: plugins::Plugins::default(),
             incoming: Mutex::default(),
             packing: Mutex::default(),
         }));
@@ -315,6 +327,7 @@ impl App {
         providers::reload(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
+        let survivors = plugins::recover(self, survivors)?;
         let survivors = providers::updates::recover(self, survivors)?;
         turns::recover(self, survivors)?;
         secrets::recover(self)?;
@@ -334,6 +347,8 @@ impl App {
         group::start(self)?;
         moves::start(self)?;
         timers::start(self)?;
+        plugins::start(self);
+        panel_apps::start(self);
         mochis::triggers::files::follow(self);
         mochis::mail::start(self)?;
         old.map_or(Ok(()), Old::start)
@@ -355,6 +370,7 @@ fn routes() -> Routes {
     browser::routes(&mut routes);
     council::routes(&mut routes);
     designs::routes(&mut routes);
+    panel_apps::routes(&mut routes);
     desktop::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);
@@ -377,6 +393,7 @@ fn routes() -> Routes {
     moves::routes(&mut routes);
     outside::routes(&mut routes);
     panel::routes(&mut routes);
+    plugins::routes(&mut routes);
     policy::routes(&mut routes);
     processes::routes(&mut routes);
     projects::routes(&mut routes);

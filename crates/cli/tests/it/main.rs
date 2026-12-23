@@ -58,6 +58,9 @@ mod moves_mochis;
 #[cfg(unix)]
 mod muse;
 mod outside;
+mod panel_apps;
+#[cfg(unix)]
+mod plugins;
 #[cfg(unix)]
 mod policy;
 #[cfg(unix)]

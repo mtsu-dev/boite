@@ -109,6 +109,15 @@ pub fn check(rule: Rule) -> Result<()> {
     if rules.forbids(rule) { Err(rules.refusal(rule)) } else { Ok(()) }
 }
 
+/// Refuses a gateway at an address that a rule does not allow.
+pub fn check_gateway(address: &str) -> Result<()> {
+    let rules = read();
+    match rules.gateway(address) {
+        Some(rule) => Err(rules.refusal(rule)),
+        None => Ok(()),
+    }
+}
+
 /// Refuses to have a recording leave this machine. Dictation that is off and dictation that stays here both do.
 pub fn check_sound() -> Result<()> {
     let rules = read();
