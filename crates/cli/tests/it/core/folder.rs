@@ -40,6 +40,11 @@ impl Folder {
         self.0.join("data")
     }
 
+    /// The machine went down with the core that just crashed: nothing the host started is left.
+    pub fn goes_down(&self) {
+        self.journal().execute("UPDATE runs SET data = json_set(data, '$.child', 1)", []).unwrap();
+    }
+
     /// The home folder of whoever its core works for.
     pub fn home(&self) -> PathBuf {
         self.0.join("home")

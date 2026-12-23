@@ -228,8 +228,7 @@ async fn what_an_accident_cut_goes_on_alone() {
     let turn = core.prompt(thread.id, "/slow 60000\nfar away").await;
     core.hear::<PartChanged>(|_| true).await;
     core.crash().await;
-    // The machine went down with it: nothing the host started is left.
-    folder.journal().execute("UPDATE runs SET data = json_set(data, '$.child', 1)", []).unwrap();
+    folder.goes_down();
     let mut core = Core::reopen(&folder, thread.id).await;
     let cut = core.row(thread.id).await;
     let recovery = cut.recovery.unwrap();

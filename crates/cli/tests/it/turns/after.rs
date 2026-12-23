@@ -5,9 +5,9 @@ use crate::core::{Core, Folder, soon, words};
 use api::{
     ThreadId,
     branches::{PointParams, Rewind, RewindParams},
-    messages::Role,
+    messages::{PartChanged, Role},
     threads::ThreadParams,
-    turns::{CancelRetry, Operation, Retry, RetryKind, Turn, TurnStatus},
+    turns::{CancelRetry, Finished, Operation, Retry, RetryKind, Started, Turn, TurnStatus},
 };
 use serde_json::json;
 
@@ -135,8 +135,7 @@ async fn work_that_a_crash_cut_is_looked_at() {
     let thread = core.thread(&folder).await.id;
     core.turn(thread, "/leave 60000 the build\nstarted").await;
     core.crash().await;
-    // The machine went down with it: nothing the host started is left.
-    folder.journal().execute("UPDATE runs SET data = json_set(data, '$.child', 1)", []).unwrap();
+    folder.goes_down();
     let core = Core::reopen(&folder, thread).await;
     let (_, told, label) = nth(&core, thread, 2).await;
     let lead = "Background work you started (the build) ended without waking you: Boite or the PC restarted. Check";
@@ -144,6 +143,31 @@ async fn work_that_a_crash_cut_is_looked_at() {
     assert_eq!(label, "Resumed after background work was interrupted");
     assert!(!core.last_words(thread).await.contains("[Boite:"), "it is told of it once");
     core.stop().await;
+}
+
+#[tokio::test]
+async fn a_letter_that_a_crash_cut_is_not_lost() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    // One that fails over it is not asked again: nobody waits for that.
+    core.prompt(one, &format!("/run boite send {other} [error]")).await;
+    let failed = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
+    assert_eq!((failed.execution.operation, failed.status), (Some(Operation::Coordination), TurnStatus::Error));
+    assert_eq!(core.row(other).await.retry, None);
+
+    let sends = core.prompt(one, &format!("/run boite send {other} The door is open [sleep:60000]")).await;
+    let cut = core.hear::<Started>(|event| event.0.thread_id == other).await.0;
+    core.hear::<PartChanged>(|event| event.thread_id == other).await;
+    core.finished_since(&sends).await;
+    core.crash().await;
+    folder.goes_down();
+    let mut core = Core::reopen(&folder, other).await;
+    let next = core.hear::<Started>(|event| event.0.thread_id == other && event.0.id != cut.id).await.0;
+    assert_eq!(next.execution.operation, Some(Operation::Resume));
+    let said = core.messages(other).await.into_iter().rfind(|said| said.head.role == Role::System).unwrap();
+    assert!(words(&said.parts).starts_with("Boite stopped unexpectedly"), "its agent has read the letter: {said:?}");
+    core.crash().await;
 }
 
 #[tokio::test]

@@ -75,18 +75,19 @@ impl Cause {
 /// Plans to go on after a turn that was cut, unless it was often enough in a row.
 pub fn go_on_after(tx: &mut Tx, turn: &Turn, cause: Cause) -> Result<()> {
     let (id, thread) = (turn.thread_id, tx.get::<Thread>(turn.thread_id)?);
-    let upkeep = [Operation::Compact, Operation::Coordination, Operation::Keepalive];
+    let is_back = matches!(cause, Cause::Crash | Cause::Work(_, Interruption::CoreRestarted));
+    let is_worth_it = match turn.execution.operation {
+        Some(Operation::Compact | Operation::Keepalive) => false,
+        // It failed over a letter that nobody waits for. Cut by the core, it did not, and no letter is sent twice.
+        Some(Operation::Coordination) => is_back,
+        _ => true,
+    };
     let Trouble { cut, review, .. } = Trouble::of(tx, id)?;
     // Whoever started a subagent hears how it failed, and says what is next.
     let is_theirs = cause != Cause::Crash && team::is_child(tx, &thread)?;
-    if thread.archived
-        || is_theirs
-        || review == Some(turn.id)
-        || turn.execution.operation.is_some_and(|operation| upkeep.contains(&operation))
-    {
+    if thread.archived || is_theirs || review == Some(turn.id) || !is_worth_it {
         return Ok(());
     }
-    let is_back = matches!(cause, Cause::Crash | Cause::Work(_, Interruption::CoreRestarted));
     let Some(delay) = TRIES.get(cut).map(|delay| if is_back { BACK } else { *delay }) else {
         note(tx, id, |trouble| (trouble.cut, trouble.cause) = (0, None))?;
         return tx
