@@ -105,43 +105,47 @@ of leaving an unanswered request behind.
 ## The journal is the truth, the tables are a projection
 
 `bun:sqlite` uses WAL mode with SQLite's automatic checkpoint off
-(`journal/wal-checkpoints.ts`). A Worker with its own connection, started at
-the first checkpoint after a write, runs a passive checkpoint once the WAL
-passes 4 MiB and truncates it after 30 s without writes. The main thread
-checkpoints when the Worker is unavailable or when the WAL reaches 16 MiB
-because writes kept landing during the Worker's passes, and it truncates the
-WAL at close. The main connection caches up to 64 MiB of pages
-(`journal/statements.ts`): SQLite's default 2 MiB is less than one thread list
-on a journal of a few thousand threads, and a machine short of memory reads
-those file pages from the disk on the event loop
-(`bench/results/2026-10-28-journal-cache.md`).
-A write that binds more than 64 KiB, such as a message's parts,
-runs on a statement finalized after use (`journal/statements.ts`): a cached
-statement keeps its last bound values alive. An append to
-`events(id, thread_id, ts, type, version, payload)` and its projection changes
-commit in one transaction. Events have versions but are not replayed to rebuild
-the tables. Retention runs one minute after startup and daily. Its first ticks
-build the planner statistics a migration left missing, one `ANALYZE` per indexed
-table that has none, reading about 400 rows per index; the open itself analyzes
-nothing. It then deletes events older than 30 days in paced batches while
-retaining the latest agents revision, and after each prune it rebuilds the
-statistics that prune made stale, the same way.
-An event-retention error keeps the pending statement and pass state for a
-retry after 30 s. Waiting for the WAL to catch up uses the same delay before
-any statistics or pruning work, without changing the batch size. Stopping
-retention or closing the journal prevents further ticks.
-Project removal sets `projects.removed_at`, archives the project's saved threads
-and hides the project and its threads from the app's lists. Saved turns still
-count toward usage totals. Their ranking entries stay available to the owner
-and return to paired devices with the project.
-Adding the same folder again clears
+(`journal/wal-checkpoints.ts`). A Worker with its own connection, started at the
+first checkpoint after a write, runs a passive checkpoint once the WAL passes 4
+MiB and truncates it after 30 s without writes. The truncation takes the write
+lock, so the Worker asks for it only when its passive pass copied the whole WAL
+and no write landed meanwhile. The main thread checkpoints when the Worker is
+unavailable or when the WAL reaches 16 MiB because writes kept landing during
+the Worker's passes, and it truncates the WAL at close. The time the main thread
+was held does not count as time without writes. The Worker never waits for a
+lock: a truncation that meets a reader gives way and is tried again. The main
+connection waits up to 60 s for one (`busy_timeout`), because a write that gives
+up throws inside a timer, which stops the core and every turn with it; its own
+checkpoints wait 5 s at most. It caches up to 64
+MiB of pages (`journal/statements.ts`): SQLite's default 2 MiB is less than one
+thread list on a journal of a few thousand threads, and a machine short of
+memory reads those file pages from the disk on the event loop
+(`bench/results/2026-10-28-journal-cache.md`). A write that binds more than 64
+KiB, such as a message's parts, runs on a statement finalized after use
+(`journal/statements.ts`): a cached statement keeps its last bound values alive.
+An append to `events(id, thread_id, ts, type, version, payload)` and its
+projection changes commit in one transaction. Events have versions but are not
+replayed to rebuild the tables. Retention runs one minute after startup and
+daily. Its first ticks build the planner statistics a migration left missing,
+one `ANALYZE` per indexed table that has none, reading about 400 rows per index;
+the open itself analyzes nothing. It then deletes events older than 30 days in
+paced batches while retaining the latest agents revision, and after each prune
+it rebuilds the statistics that prune made stale, the same way. An
+event-retention error keeps the pending statement and pass state for a retry
+after 30 s. Waiting for the WAL to catch up uses the same delay before any
+statistics or pruning work, without changing the batch size. Stopping retention
+or closing the journal prevents further ticks. Project removal sets
+`projects.removed_at`, archives the project's saved threads and hides the
+project and its threads from the app's lists. Saved turns still count toward
+usage totals. Their ranking entries stay available to the owner and return to
+paired devices with the project. Adding the same folder again clears
 `removed_at` and reopens the saved threads that were open. Removal erases
-incognito threads and their transcripts, as on any close.
-Foreign keys are disabled, so a purge clears thread-keyed tables explicitly.
-The purge of deleted conversations first keeps each finished turn's time,
-provider, model and usage in `removed_turn_usage`, so
-[`usage.history`](usage.md#usagehistory) still counts them.
-A newer journal schema is refused before writing, with the file and both versions.
+incognito threads and their transcripts, as on any close. Foreign keys are
+disabled, so a purge clears thread-keyed tables explicitly. The purge of deleted
+conversations first keeps each finished turn's time, provider, model and usage
+in `removed_turn_usage`, so [`usage.history`](usage.md#usagehistory) still
+counts them. A newer journal schema is refused before writing, with the file and
+both versions.
 
 `message.part` and `artifact.published` events are not written: the message row
 holds the content and nothing reads them back. Those already stored, from
@@ -162,36 +166,40 @@ The blur a deferred picture is drawn with before its bytes arrive is a
 timeline draws is a `media_displays` row, both with no event: they are made
 again from the message when missing ([performance](performance.md)).
 
-A tool output of 4 KiB or more, and a tool input text, file or image of 32 KiB
-or more, is stored in `part_blobs`, one row per value, and its part in the
-message row names it under `$blob`. A value UTF-8 cannot hold as it is (an
-unpaired surrogate) stays inline, where JSON keeps it as an escape. A value is stored as zstd (`codec` 1) when
-that saves at least 5 %, else as text (`codec` 0); `chars` holds its length in
-characters, and a compressed tool output keeps its first 1,024 characters as
-text in `preview`. Journal reads put the values back. A page asked with
-`compactTools` reads whole a finished tool's output of up to 16 KiB; past that
-it reads only `preview` (or the first 1,024 characters of a text value), and
-sends them only for a call that failed or was refused; its resume proof hashes
-a digest of the whole value. A streaming message stores only the
-parts that changed since its last committed write, and a value whose digest
-matches the stored one is not written again. Rows written before schema
-31 kept their values inline, and before schema 37 kept tool outputs under
-32 KiB inline and every `part_blobs` value as text. Three minutes after startup
-the core brings them to the current shape in ticks 250 ms apart
-(`journal/retention.ts`): it moves values one message per tick, then outputs
-and recodes `part_blobs` rows, pauses while a message streams, and records
-where each pass stopped in a setting (`part-blobs:moved-through`,
-`part-blobs:outputs-moved-through`, `part-blobs:recoded-through`). A finished
-pass is never scanned again. Each step sizes its batch to the time its last
-tick took, aiming at 40 ms, and compresses on Bun's thread pool
-(`Bun.zstdCompress`) before a write guarded on the row it read, so a write
-made meanwhile wins, and a row is written only under the id and thread it was
-read with. A tick is skipped while the WAL is over twice its 4 MiB limit, so
-the passes give the checkpoints room before the WAL reaches 16 MiB, where the
-main thread checkpoints it. The check comes before a tick, not during it: a
-tick that writes more than the room left, such as one value larger than its
-byte budget, can still cross that mark. The idle truncation empties the WAL
-with no further write, on the Worker or on the main thread without one.
+A tool output of 4 KiB or more, a tool input text, file or image of 32 KiB or
+more, and a picture of 32 KiB or more in a tool's `documents` are stored in
+`part_blobs`, one row per value, and the part in the message row names each
+under `$blob`. A document's diff stays in the row. A value UTF-8 cannot hold as
+it is (an unpaired surrogate) stays inline, where JSON keeps it as an escape. A
+value is stored as zstd (`codec` 1) when that saves at least 5 %, else as text
+(`codec` 0); `chars` holds its length in characters, and a compressed tool
+output keeps its first 1,024 characters as text in `preview`. Journal reads put
+the values back. A page asked with `compactTools` reads whole a finished tool's
+output of up to 16 KiB; past that it reads only `preview` (or the first 1,024
+characters of a text value), and sends them only for a call that failed or was
+refused; its resume proof hashes a digest of the whole value. A streaming
+message stores only the parts that changed since its last committed write, and a
+value whose digest matches the stored one is not written again. Rows written
+before schema 31 kept their values inline, and before schema 37 kept tool
+outputs under 32 KiB inline and every `part_blobs` value as text. Three minutes
+after startup the core brings them to the current shape in ticks 250 ms apart
+(`journal/retention.ts`): it moves values one message per tick, then outputs,
+recodes `part_blobs` rows and moves the pictures of `documents` written inline.
+While a message streams, which on a core with many agents is always, it rests 50
+times what its last tick took, so it holds the loop 2 % of the time at most. It
+records where each pass stopped in a setting (`part-blobs:moved-through`,
+`part-blobs:outputs-moved-through`, `part-blobs:recoded-through`,
+`part-blobs:pictures-moved-through`). A finished pass is never scanned again.
+Each step sizes its batch to the time its last tick took, aiming at 40 ms, and
+compresses on Bun's thread pool (`Bun.zstdCompress`) before a write guarded on
+the row it read, so a write made meanwhile wins, and a row is written only under
+the id and thread it was read with. A tick is skipped while the WAL is over
+twice its 4 MiB limit, so the passes give the checkpoints room before the WAL
+reaches 16 MiB, where the main thread checkpoints it. The check comes before a
+tick, not during it: a tick that writes more than the room left, such as one
+value larger than its byte budget, can still cross that mark. The idle
+truncation empties the WAL with no further write, on the Worker or on the main
+thread without one.
 
 A new journal is created in incremental auto-vacuum, so it gives free pages
 back from its first compaction ticks. A journal created before that gets its
@@ -244,12 +252,17 @@ memory and overlay stored rows on reads. Writes normally happen at most every
 turn end, explicit persistence and close. A timed write puts only the changed
 parts in `streaming_parts`, one row per part; the message row is written whole
 on completion, at turn end, at close and every 30 seconds while the message
-streams, so a raw SQL reader of `messages.parts` lags by up to 30 seconds. At
-startup the core folds any `streaming_parts` rows a stopped core left into
-their messages. While writes succeed, a crash can lose the last write window. Failed background writes retain dirty parts and retry
-with exponential backoff up to 5 seconds. Buffered deltas for completed messages
-are dropped after three failed flushes, with a diagnostic. Thread activity is a
-settings row; detected project icons are derived rows that can be rebuilt.
+streams, so a raw SQL reader of `messages.parts`, such as the search inside a
+chat, lags by about that much. A row whose write is slow waits longer, a
+thousand times what it took, up to 10 minutes, and a commit that spent 50 ms on
+whole rows leaves the others for the next: after a stall they are all due at
+once. At startup the core folds any
+`streaming_parts` rows a stopped core left into their messages. While writes
+succeed, a crash can lose the last write window. Failed background writes retain
+dirty parts and retry with exponential backoff up to 5 seconds. Buffered deltas
+for completed messages are dropped after three failed flushes, with a
+diagnostic. Thread activity is a settings row; detected project icons are
+derived rows that can be rebuilt.
 
 Terminal persistence retries independently of provider execution. The scheduler
 keeps the turn until its terminal transaction commits, retaining the original

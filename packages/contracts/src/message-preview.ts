@@ -83,7 +83,7 @@ export function inputPreview(value: unknown, budget = TOOL_INPUT_PREVIEW_CHARS):
 }
 
 /** Characters of content the documents carry: texts and base64. */
-function documentChars(documents: readonly ToolDocument[]): number {
+export function documentChars(documents: readonly ToolDocument[]): number {
   let total = 0;
   for (const doc of documents) {
     total += doc.kind === 'diff' ? doc.oldText.length + doc.newText.length + doc.path.length
@@ -93,7 +93,7 @@ function documentChars(documents: readonly ToolDocument[]): number {
 }
 
 /** What a folded card shows of a document: its kind, path, title or caption, not its content. */
-function documentStub(doc: ToolDocument): ToolDocument {
+export function documentStub(doc: ToolDocument): ToolDocument {
   if (doc.kind === 'diff') return { kind: 'diff', path: doc.path, oldText: '', newText: '' };
   if (doc.kind === 'markdown') return { kind: 'markdown', title: doc.title, text: '' };
   return { kind: 'image', mimeType: doc.mimeType, data: '', alt: doc.alt };

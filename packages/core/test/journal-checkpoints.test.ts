@@ -1,10 +1,11 @@
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Journal } from '../src/journal.ts';
 import { compactionSteps, ONE_TIME_PASSES, pruneEventsOnce } from '../src/journal/retention.ts';
-import type { WalCheckpointOptions } from '../src/journal/wal-checkpoints.ts';
+import type { CheckpointWorker, WalCheckpointOptions } from '../src/journal/wal-checkpoints.ts';
 
 let dir: string;
 let file: string;
@@ -176,3 +177,60 @@ for (const [name, options] of [['the Worker', {}], ['this thread, without a Work
     expect((target.db.query('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n).toBe(0);
   });
 }
+
+test('the time the loop was held counts neither as a quiet journal nor as a Worker that stopped answering', async () => {
+  const asked: string[] = [];
+  const worker: CheckpointWorker = { onmessage: null, onerror: null, terminate() {}, postMessage({ mode, state }) {
+    asked.push(mode);
+    Atomics.store(state, 0, 0);
+    worker.onmessage?.({ data: { busy: 0, log: 0, checkpointed: 0 } } as MessageEvent);
+  } };
+  const target = open({ tickMs: 20, idleMs: 250, limitBytes: 64 * 1024 * 1024, worker: () => worker });
+  write(target, 1);
+  await Bun.sleep(60);
+  Bun.sleepSync(400);
+  await Bun.sleep(60);
+  // 400 ms without a write, but none could have come: writes were waiting behind the stall.
+  expect(asked).toEqual([]);
+  await Bun.sleep(400);
+  expect(asked).toEqual(['TRUNCATE']);
+  expect(errors).toEqual([]);
+});
+
+test('a truncation that meets a reader gives way at once, writes go on, and it is tried again', async () => {
+  const target = open({ idleMs: 0, limitBytes: 64 * 1024 * 1024 });
+  const truncate = async () => { target.checkpoints!.tick(); await settle(target); };
+  write(target, 1);
+  const reader = new Database(file, { readonly: true });
+  try {
+    // The Worker copies the whole WAL, then may not empty it: the reader is in it.
+    reader.run('BEGIN');
+    expect(reader.query('SELECT count(*) AS n FROM messages').get()).toEqual({ n: 1 });
+    await truncate();
+    expect(walBytes()).toBeGreaterThan(0);
+    write(target, 2);
+    // From here on the reader keeps an older state than the WAL holds, so part of it stays to copy.
+    await truncate();
+    expect(walBytes()).toBeGreaterThan(0);
+    write(target, 3);
+    expect(reader.query('SELECT count(*) AS n FROM messages').get()).toEqual({ n: 1 });
+    reader.run('COMMIT');
+    await truncate();
+    expect(walBytes()).toBe(0);
+  } finally { reader.close(); }
+  expect(target.checkpoints!.ran).toEqual({ worker: 3, main: 0 });
+  expect(errors).toEqual([]);
+});
+
+test('a write waits a minute for the checkpoint Worker, a checkpoint on the main thread five seconds for a reader', () => {
+  const target = open({ idleMs: 0, worker: () => { throw new Error('no Worker here'); } });
+  expect(target.db.query('PRAGMA busy_timeout').get()).toEqual({ timeout: 60_000 });
+  write(target, 1);
+  const run = spyOn(target.db, 'run');
+  try {
+    target.checkpoints!.tick();
+    expect(target.checkpoints!.ran.main).toBe(1);
+    expect(run.mock.calls.map(([sql]) => sql)).toEqual(['PRAGMA busy_timeout = 5000', 'PRAGMA busy_timeout = 60000']);
+  } finally { run.mockRestore(); }
+  expect(target.db.query('PRAGMA busy_timeout').get()).toEqual({ timeout: 60_000 });
+});
