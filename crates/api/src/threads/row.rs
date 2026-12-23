@@ -300,8 +300,12 @@ pub struct Progress {
     pub turn_id: TurnId,
     pub phase: Phase,
     pub detail: Option<String>,
+    /// When something of it last showed.
     pub at: Time,
     pub since: Time,
+    /// When its provider last answered, with something that shows or not.
+    #[serde(default)]
+    pub provider_at: Time,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -119,6 +119,8 @@ pub enum Event {
         phase: Phase,
         detail: Option<String>,
     },
+    /// Its provider answers, though nothing of it may show.
+    Heard,
     /// What the turn used so far, in total.
     Usage(Usage),
     /// What was not in it yet when the turn before this moment ended.

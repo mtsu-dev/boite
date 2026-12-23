@@ -61,7 +61,7 @@ impl Run {
         };
         let yielded = take(&mut self.yields) && !self.interrupted && !is_asked && !starts_over;
         let how = if yielded { self.gives_way(tx, turn, how)? } else { how };
-        (self.turn, self.phase, self.interrupted, self.tuned) = (None, None, false, None);
+        (self.turn, self.progress, self.interrupted, self.tuned) = (None, None, false, None);
         self.last = Some(turn);
         end(tx, turn, how, self.usage.take())
     }
