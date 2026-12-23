@@ -79,13 +79,14 @@ impl About {
 impl Folder {
     fn of(program: &Path) -> Option<Self> {
         let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
-        if !cfg!(unix) || !is_set("INVOCATION_ID") || is_set("BOITE_UI_DIR") || is_set("BOITE_CLI_DIR") {
+        // What systemd tells a service.
+        if !is_set("INVOCATION_ID") || is_set("BOITE_UI_DIR") || is_set("BOITE_CLI_DIR") {
             return None;
         }
         let folder = program.parent()?;
         // A link belongs to whoever turns it.
         let is_whole = program.ends_with(PROGRAM)
-            && program.canonicalize().is_ok_and(|real| real == program)
+            && host::real(program).is_ok_and(|real| real == program)
             && ["boite", "ui/index.html"].iter().all(|file| folder.join(file).is_file());
         let can_go = || host::can_write(folder) && folder.parent().is_some_and(host::can_write);
         (is_whole && can_go()).then(|| Self(folder.into()))
@@ -122,7 +123,7 @@ impl Folder {
         // What came of this one goes on. The rest is of others.
         for path in fs::read_dir(&bench)?.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>()? {
             match path {
-                path if path == part => {}
+                path if path == part || path == part.with_added_extension("json") => {}
                 path if path.is_dir() => fs::remove_dir_all(path)?,
                 path => fs::remove_file(path)?,
             }
@@ -154,7 +155,7 @@ impl Folder {
                 Ok(about)
             });
             // Whatever is wrong with it now stays wrong.
-            fs::remove_file(part)?;
+            bring::drop_part(&part)?;
             Ok(done?)
         })
         .await?
@@ -163,14 +164,22 @@ impl Folder {
     /// This one stays, so what it came from goes.
     pub fn clear(&self) {
         remove(&self.bench());
-        // Copies of all the data, which the Boite before this one made for each update.
+    }
+
+    /// The Boite of before this program made a copy of all the data for each update.
+    pub fn drop_copies(&self) {
         let folder = self.0.clone();
         spawn_blocking(move || {
             let Some(beside) = folder.parent().and_then(|parent| fs::read_dir(parent).ok()) else { return };
             for path in beside.flatten().map(|entry| entry.path()) {
-                let is_backup =
-                    path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(".boite-backup-"));
-                let said = fs::read(path.join("backup.json")).ok().filter(|_| is_backup);
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let Some(id) = name.strip_prefix(".boite-backup-") else { continue };
+                // Until it is done with that update, it goes back to this when it does not like what it sees.
+                let work = path.with_file_name(format!(".boite-update-{id}"));
+                if work.exists() && !work.join("finished").exists() {
+                    continue;
+                }
+                let said = fs::read(path.join("backup.json")).ok();
                 let said = said.and_then(|text| serde_json::from_slice::<Value>(&text).ok()).unwrap_or_default();
                 if said["installation"].as_str().is_some_and(|of| Path::new(of) == folder) {
                     remove(&path);

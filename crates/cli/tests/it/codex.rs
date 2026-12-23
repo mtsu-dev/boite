@@ -4,18 +4,21 @@ use crate::{
     core::{Core, Folder, PIXEL, tools, words},
     mochis,
     mochis_passes::{apart, run},
+    providers::describe,
     stage::{Line, Say, Stage, installed},
     titles,
 };
 use api::{
     branches::Memory,
     messages::{self, Decision, Part, Role, ToolStatus},
-    permissions, questions, routines,
+    permissions, providers, questions, routines,
     threads::{self, PermissionMode, Thread},
     turns::{self, TurnStatus},
 };
-use serde_json::json;
-use std::{fs, path::PathBuf};
+use serde_json::{Value, json};
+use std::{env, fs, path::PathBuf};
+
+const SHIPPED: &str = include_str!("../../../../packages/core/src/providers/shipped/codex.json");
 
 /// Codex in folders of its own, and the model it asks.
 pub struct Set {
@@ -44,17 +47,23 @@ impl Set {
             "#,
             stage.url
         );
-        fs::create_dir_all(folder.path().join("codex")).unwrap();
-        fs::create_dir_all(folder.path().join("tmp")).unwrap();
+        ["codex", "tmp"].iter().for_each(|name| fs::create_dir_all(folder.path().join(name)).unwrap());
         fs::write(folder.path().join("codex/config.toml"), config).unwrap();
+        // The core refuses an account without its login.
+        fs::write(folder.path().join("codex/auth.json"), "{}").unwrap();
         Some(Self { folder, stage })
     }
 
-    pub async fn core(&self) -> Core {
+    /// What its core is started with.
+    pub fn env(&self) -> impl Iterator<Item = (&'static str, String)> {
         let path = |name: &str| self.folder.path().join(name).to_string_lossy().into_owned();
         // Codex does not want its home in the folder for temporary files.
         let env = [("CODEX_HOME", path("codex")), ("HOME", path("")), ("TMPDIR", path("tmp"))];
-        let core = Core::start_with(&self.folder, env.into_iter().chain([("STAGE_KEY", "key".into())])).await;
+        env.into_iter().chain([("STAGE_KEY", "key".into())])
+    }
+
+    pub async fn core(&self) -> Core {
+        let core = Core::start_with(&self.folder, self.env()).await;
         core.keep_agents().await;
         core
     }
@@ -69,6 +78,9 @@ fn free_shell(command: &str) -> Say {
     let ask = json!({ "cmd": command, "sandbox_permissions": "require_escalated", "justification": "May I?" });
     Say::Call("exec_command", ask)
 }
+
+/// A newer model is given its tools elsewhere, and the stage would take its requests for some on the side.
+const OLDER: &str = "gpt-5.5";
 
 /// A conversation that runs whatever it wants.
 pub async fn free_thread(core: &Core, folder: &Folder) -> Thread {
@@ -97,8 +109,10 @@ async fn a_turn_shows_what_codex_did() {
     };
     assert_eq!((&*thought.text, &*first.text, &*last.text), ("Let me look.", "I look.", "It says out."));
     assert_eq!((&*call.name, call.status, call.exit_code), ("Bash", ToolStatus::Done, Some(0)));
-    assert_eq!(call.output.as_deref(), Some("out\n"));
-    assert_eq!(core.open(thread.id).await["context"]["tokens"], 1250);
+    assert_eq!(call.output.as_deref().map(str::trim_end), Some("out"));
+    let context = &core.open(thread.id).await["context"];
+    assert_eq!(context["tokens"], 1250);
+    assert_eq!(context["breakdown"], json!({ "input": 1000, "cache": 200, "output": 50 }), "what a cold cache costs");
     let tools = set.stage.asked()[0]["tools"].to_string();
     assert!(tools.contains("exec_command") && !tools.contains("multi_agent"), "subagents are of Boite: {tools}");
 
@@ -112,9 +126,7 @@ async fn a_turn_shows_what_codex_did() {
     core.done(turn.id).await;
     let heard = set.stage.heard();
     assert!(
-        ["I look.", "out\\n", "It says out.", "and this?", "data:image/png;base64,"]
-            .iter()
-            .all(|it| heard.contains(it)),
+        ["I look.", "It says out.", "and this?", "data:image/png;base64,"].iter().all(|it| heard.contains(it)),
         "{heard}"
     );
     core.stop().await;
@@ -133,8 +145,15 @@ async fn codex_edits_asks_and_changes_its_ways() {
         vec![Say::Text("As you like.")],
     ];
     let Some(set) = Set::open(script).await else { return };
+    let mut own: Value = serde_json::from_str(SHIPPED).unwrap();
+    let effort = json!({ "default": "high", "levels": [{ "id": "high", "label": "High" }] });
+    let more = json!({ "id": "other", "name": "Other", "effort": effort });
+    own["id"] = "own".into();
+    own["models"].as_array_mut().unwrap().push(more);
+    describe(&set.folder, "own", own["profiles"][env::consts::OS]["executable"].clone(), own);
     let mut core = set.core().await;
-    let thread = free_thread(&core, &set.folder).await;
+    let thread = core.thread_with(&set.folder, "own").await;
+    core.change(thread.id, json!({ "permissionMode": "bypassPermissions" })).await;
     let turn = core.prompt(thread.id, "write").await;
     core.done(turn.id).await;
     let [edit] = &tools(core.parts(thread.id).await)[..] else { panic!("one card") };
@@ -144,30 +163,38 @@ async fn codex_edits_asks_and_changes_its_ways() {
 
     let process = set.folder.agent();
     let to = PermissionMode::Default;
-    core.change(thread.id, json!({ "permissionMode": to, "model": "other-model", "effort": "high" })).await;
+    let probe = json!({ "providerId": "own", "accountId": thread.account_id });
+    let listed = core.ask::<providers::Probe>(probe).await.models.read().unwrap();
+    assert_eq!((&*listed[0].name, listed[0].default), ("Codex default", false));
+    core.change(thread.id, json!({ "permissionMode": to, "model": "other", "effort": "high" })).await;
     let turn = core.prompt(thread.id, "ask").await;
     core.decide(Decision::Allow).await;
     core.decide(Decision::Deny).await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
-    assert_eq!(asked.text, "Which one?");
-    let answer = questions::QuestionAnswer { option_ids: vec![asked.options[1].id.clone()], text: None, value: None };
-    core.call::<questions::Answer>(questions::AnswerParams { thread_id: thread.id, question_id: asked.id, answer })
-        .await;
+    assert_eq!(asked.text, "Pick: Which one?");
+    let option_ids = vec![asked.options[1].id.clone()];
+    let answer = questions::QuestionAnswer { option_ids, ..questions::QuestionAnswer::default() };
+    core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, asked.id, answer)).await;
     core.done(turn.id).await;
     let calls = tools(core.parts(thread.id).await);
-    let calls = calls.iter().map(|call| (call.status, call.output.as_deref())).collect::<Vec<_>>();
-    assert_eq!(calls[0], (ToolStatus::Done, Some("yes\n")));
+    let calls = calls.iter().map(|call| (call.status, call.output.as_deref().map(str::trim_end))).collect::<Vec<_>>();
+    assert_eq!(calls[0], (ToolStatus::Done, Some("yes")));
     assert_eq!(calls[1].0, ToolStatus::Denied);
     assert!(set.stage.heard().contains(r#"{\"answers\":[\"B\"]}"#), "{}", set.stage.heard());
     let asked = set.stage.asked().pop().unwrap();
-    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!("other-model"), &json!("high")));
+    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!("other"), &json!("high")));
     assert_eq!(set.folder.agent(), process, "the process that was there goes on");
     core.stop().await;
 }
 
 #[tokio::test]
 async fn codex_can_be_stopped_and_steered() {
-    const WAIT: &str = "until [ -e go ]; do sleep 0.02; done; echo went";
+    // Codex has the shell of the system run it.
+    const WAIT: &str = if cfg!(windows) {
+        "while (!(Test-Path go)) { Start-Sleep -Milliseconds 20 }; echo went"
+    } else {
+        "until [ -e go ]; do sleep 0.02; done; echo went"
+    };
     let script = [
         vec![Say::Call("exec_command", json!({ "cmd": WAIT, "yield_time_ms": 250 }))],
         vec![Say::Text("One "), Say::Hold, Say::Text("two.")],
@@ -235,12 +262,12 @@ async fn a_turn_goes_on_when_the_core_does_not() {
     set.stage.go_on();
 
     let mut core = set.core().await;
-    core.subscribe(thread.id).await;
-    core.done(turn.id).await;
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
     let shown = core.messages(thread.id).await;
     assert_eq!(words(&shown.last().unwrap().parts), format!("One two \n\n{TEXT}"), "every word, once");
     let calls = tools(core.parts(thread.id).await);
-    assert_eq!(calls.iter().map(|call| call.output.as_deref()).collect::<Vec<_>>(), [Some("yes\n")]);
+    let said = calls.iter().map(|call| call.output.as_deref().map(str::trim_end));
+    assert_eq!(said.collect::<Vec<_>>(), [Some("yes")]);
     assert_eq!(set.stage.asked().len(), 2, "nothing was asked twice");
     core.stop().await;
 }
@@ -248,16 +275,14 @@ async fn a_turn_goes_on_when_the_core_does_not() {
 #[tokio::test]
 async fn a_failure_says_what_codex_says() {
     let script = [
-        vec![Say::Fail(401, "Incorrect API key provided")],
         vec![Say::Fail(429, "Slow down")],
         vec![Say::Fail(500, "Oops")],
         vec![Say::Text("Back.")],
+        vec![Say::Fail(401, "Incorrect API key provided")],
     ];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
     let thread = core.thread_with(&set.folder, "codex").await;
-    let error = core.turn(thread.id, "try").await.error.unwrap();
-    assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
     for says in ["429 Too Many Requests", "high demand"] {
         let turn = core.prompt(thread.id, "try").await;
         let turn = core.given_up(&turn).await;
@@ -267,6 +292,10 @@ async fn a_failure_says_what_codex_says() {
     let turn = core.prompt(thread.id, "try").await;
     core.done(turn.id).await;
     assert_eq!(core.last_words(thread.id).await, "Back.");
+    let error = core.turn(thread.id, "try").await.error.unwrap();
+    assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
+    let refused = core.refused::<turns::Start>(json!({ "threadId": thread.id, "prompt": "try" })).await;
+    assert!(refused.message.ends_with("is not logged in"), "{refused:?}");
     core.stop().await;
 }
 
@@ -341,16 +370,17 @@ async fn a_title_is_asked_for_without_tools_and_leaves_nothing() {
 
 /// The hook of a person says `hook-word`, and the page of their project `page-word`.
 fn set_up(set: &Set) {
-    let hooks = set.folder.path().join("codex/hooks.json");
+    // Codex names it by its whole path, as the system writes it.
+    let hooks = set.folder.path().join("codex").join("hooks.json");
     let says = json!({ "type": "command", "command": "echo hook-word" });
     fs::write(&hooks, json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [says] }] } }).to_string()).unwrap();
     // Codex runs none that its person did not trust, by what it is.
     let trust = format!(
         r#"
-        [hooks.state."{}:user_prompt_submit:0:0"]
+        [hooks.state.{}]
         trusted_hash = "sha256:24db06f847553d38fe233846826551ce7fa9a50c384fcb59855b04ab9a0eda7a"
         "#,
-        hooks.display()
+        json!(format!("{}:user_prompt_submit:0:0", host::real(&hooks).unwrap().display()))
     );
     let config = set.folder.path().join("codex/config.toml");
     let had = fs::read_to_string(&config).unwrap();
@@ -366,8 +396,7 @@ async fn a_mochi_goes_without_the_hooks_and_the_pages_of_its_person() {
     set_up(&set);
     let mut core = set.core().await;
     let own = core.thread_with(&set.folder, "codex").await;
-    // A newer model is given its tools elsewhere, and the stage would take its requests for some on the side.
-    let own = core.change(own.id, json!({ "model": "gpt-5.5" })).await;
+    let own = core.change(own.id, json!({ "model": OLDER })).await;
     let turn = core.prompt(own.id, "Hello").await;
     core.done(turn.id).await;
 

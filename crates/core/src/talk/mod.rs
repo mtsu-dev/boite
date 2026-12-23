@@ -5,7 +5,7 @@
 //! a [`team`](crate::team). What is said is a [letter](letters) like theirs, and [`post`] writes it.
 
 pub mod abroad;
-mod directory;
+pub mod directory;
 mod letter;
 pub mod mail;
 pub mod read;
@@ -13,48 +13,53 @@ mod send;
 mod wait;
 
 pub use directory::last_completed;
-pub use letter::prompt;
-pub use send::post;
+pub use letter::{agent, prompt};
+pub use send::{FRESH, post, send};
 pub use wait::{Waiting, is_awaited};
 
 use crate::{
-    App, Caller,
+    App,
     agent::started_by,
+    contacts,
     error::{Result, refuse},
-    letters, mochis,
+    group, letters,
+    mochis::{self, afar::here as stewards},
     router::Routes,
     settings::settings,
     store::{Db, Document, Tx},
-    wakes,
+    turns, wakes,
 };
+pub use api::talk::Config;
 use api::{
     ThreadId, Time,
-    letters::{Address, HERE, Letter, Mode},
+    letters::{Address, HERE, Letter, LetterStatus, Mode, Origin},
     settings::Reach,
     talk::{
-        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
-        Search, Seen, Send, Talk, Unarchive, Wait,
+        Changed, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation, Search, Seen,
+        Send, Talk, Unarchive, Wait,
     },
     threads::{Thread, ThreadParams},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+const OFF: &str = "Coordination disabled";
+const NEAR: &str = "Cross-project or cross-machine coordination disabled";
 const HOUR: Duration = Duration::from_secs(60 * 60);
 /// How many letters a person sees.
 const SHOWN: u32 = 100;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<Get>(|view, ThreadParams { thread_id }| Ok(told(view.app, view.caller, talk(view, thread_id)?)));
+    routes.read::<Get>(|view, ThreadParams { thread_id }| Ok(told(view.app, talk(view, thread_id)?)));
     routes.write::<Configure>(configure);
     routes.call::<ListContacts, _>(abroad::directory);
     routes.read::<ListArchived>(directory::archived);
     routes.write::<Unarchive>(directory::unarchive);
     routes.call::<Search, _>(abroad::search);
     routes.call::<Read, _>(abroad::read);
-    routes.write::<Send>(send::send);
+    routes.write::<Send>(|tx, asked| send(tx, asked, Origin::Agent).map(|letter| signed(tx.app, letter)));
     routes.call::<Wait, _>(wait::wait);
-    routes.write::<MergeBack>(send::merge_back);
+    routes.write::<MergeBack>(|tx, asked| send::merge_back(tx, asked).map(|letter| signed(tx.app, letter)));
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -74,6 +79,11 @@ fn keep(tx: &mut Tx, thread: ThreadId, kept: &Kept) -> Result<()> {
     kept.put(tx, thread)?;
     changed(tx, thread);
     Ok(())
+}
+
+/// Takes over what a conversation allowed in the core before this one.
+pub fn take_over(tx: &mut Tx, thread: ThreadId, config: Config, stopped: bool) -> Result<()> {
+    Kept { stopped: stopped && config.paused, config }.put(tx, thread)
 }
 
 pub fn config(db: &Db, thread: ThreadId) -> Result<Config> {
@@ -96,17 +106,39 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
     if config.paused {
         wakes::forget(tx, thread_id)?;
     }
+    let (is_off, is_near) = (config.mode == Mode::Off, !config.remote);
     keep(tx, thread_id, &Kept { config, stopped: false })?;
-    // What it no longer hears is not heard later either.
-    for letter in letters::all(tx, "WHERE reader = ?1 AND status = 'queued'", [thread_id])? {
-        if !letters::is_family(&letter)
-            && let Some(why) = kept_out(tx, &letter, &tx.get(thread_id)?)?
-        {
-            letters::reject(tx, &letter, &why)?;
+    letters::recall(tx, thread_id)?;
+    if is_off || is_near {
+        // What it no longer hears or says is not heard later either.
+        close(tx, thread_id, if is_off { OFF } else { NEAR })?;
+    }
+    turns::read_letters(tx, thread_id)?;
+    Ok(told(tx.app, talk(tx, thread_id)?))
+}
+
+/// Rejects the letters on their way from and to a conversation that may be so no longer.
+fn close(tx: &mut Tx, thread: ThreadId, why: &str) -> Result<()> {
+    let open = "WHERE (reader = ?1 OR sender = ?1) AND status IN ('queued', 'received', 'uncertain') ORDER BY seq";
+    let mut open = letters::all(tx, open, [thread])?;
+    open.retain(|letter| !letters::is_family(letter));
+    for letter in open {
+        let reader = letter.to.thread_id.thread().filter(|_| letter.to.core_id == HERE);
+        let is_out = match reader.map(|id| tx.find::<Thread>(id)).transpose()?.flatten() {
+            Some(to) => kept_out(tx, &letter, &to)?.is_some(),
+            None => true,
+        };
+        if !is_out {
+            continue;
+        }
+        if let Some(reader) = reader {
+            letters::recall(tx, reader)?;
+        }
+        if letters::find(tx, &letter.id)?.is_some_and(|letter| letter.status != LetterStatus::Uncertain) {
+            letters::reject(tx, &letter, why)?;
         }
     }
-    crate::turns::read_letters(tx, thread_id)?;
-    Ok(told(tx.app, tx.caller, talk(tx, thread_id)?))
+    Ok(())
 }
 
 /// A person stopped its agent: letters do not wake it before that person writes again.
@@ -139,16 +171,30 @@ pub fn refusal(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
     }
     let (own, theirs) = (config(db, from)?, config(db, to.id)?);
     match sender.filter(|_| own.mode != Mode::Off && theirs.mode != Mode::Off) {
-        Some(sender) => Ok(may_reach(&sender, &own, to, &theirs, reach(db)?).map(Into::into)),
-        None => Ok(Some("recipient is unavailable or coordination is disabled".into())),
+        Some(sender) => Ok(may_reach(&sender, &own, to, &theirs, reach(db, from)?).map(Into::into)),
+        None => Ok(Some(NOWHERE.into())),
     }
+}
+
+/// Whether a mochi of another machine wrote it, which looks after the projects here.
+fn is_stewards(letter: &Letter) -> bool {
+    letter.origin == Origin::Resident && letter.from.core_id != HERE
 }
 
 /// The same for a letter that came, from here or from another machine.
 fn kept_out(db: &Db, letter: &Letter, to: &Thread) -> Result<Option<String>> {
     let from = &letter.from;
+    if contacts::is_outside(letter) {
+        return Ok(contacts::kept_out(db, letter, to)?.map(Into::into));
+    }
+    if is_stewards(letter) {
+        return Ok((!stewards::covers(db, &from.core_id, &from.thread_id, to)?).then(|| NOWHERE.into()));
+    }
     if from.core_id == HERE {
-        return refusal(db, from.thread_id, to);
+        return match from.thread_id.thread() {
+            Some(from) => refusal(db, from, to),
+            None => Ok(Some(NOWHERE.into())),
+        };
     }
     Ok(abroad::refusal(db, to, &from.core_id)?.map(Into::into))
 }
@@ -166,38 +212,67 @@ fn may_reach(from: &Thread, own: &Config, to: &Thread, theirs: &Config, reach: R
     }
 }
 
-const OUT_OF_REACH: &str = "the setting coordinationReach is \"project\" on this machine, which keeps this thread from \
-    another project of this machine; ask the owner to open it with: boite settings request coordinationReach machine \
-    --why \"<reason>\"";
+const NOWHERE: &str = "recipient is unavailable or coordination is disabled";
 
-fn reach(db: &Db) -> Result<Reach> {
-    Ok(settings(db)?.coordination_reach)
+/// Why the setting keeps a conversation from another one, and what the agent may ask the owner for.
+macro_rules! out_of_reach {
+    ($now:literal, $from:literal, $wanted:literal) => {
+        concat!(
+            "the setting coordinationReach is \"",
+            $now,
+            "\" on this machine, which keeps this thread from ",
+            $from,
+            "; ask the owner to open it with: boite settings request coordinationReach ",
+            $wanted,
+            " --why \"<reason>\""
+        )
+    };
+}
+pub(crate) use out_of_reach;
+const OUT_OF_REACH: &str = out_of_reach!("project", "another project of this machine", "machine");
+
+/// How far the agent of a conversation reaches. That of the Operator speaks for the others, under the rules of contacts.
+fn reach(db: &Db, from: ThreadId) -> Result<Reach> {
+    Ok(if contacts::is_operator(db, from)? { Reach::Group } else { settings(db)?.coordination_reach })
 }
 
 /// Whether an agent may read a letter now. One it may not read waits, until it goes stale.
-pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
-    let (from, to) = (letter.from.thread_id, letter.to.thread_id);
-    let config = config(db, to)?;
+pub fn is_open(db: &Db, app: &App, letter: &Letter) -> Result<bool> {
+    let Some(to) = letter.to.thread_id.thread() else { return Ok(false) };
+    let (config, to) = (config(db, to)?, db.get::<Thread>(to)?);
+    if contacts::is_outside(letter) {
+        return Ok(!config.paused && config.mode != Mode::Off && contacts::is_open(db, app, letter, &to)?);
+    }
+    let from = letter.from.thread_id.thread();
+    // A mochi reaches what it looks after, whatever that one allows to agents.
+    if is_stewards(letter) {
+        return stewards::covers(db, &letter.from.core_id, &letter.from.thread_id, &to);
+    }
+    if letter.origin == Origin::Resident {
+        return from.map_or(Ok(false), |from| mochis::leads(db, from, &to));
+    }
     // The start of a conversation was allowed, and its answer is no new contact.
-    let answers = letter.id == crate::agent::note_letter(from);
-    let is_on = config.mode != Mode::Off || mochis::leads(db, from, &db.get(to)?)?;
-    Ok(!config.paused && is_on && (answers || kept_out(db, letter, &db.get(to)?)?.is_none()))
+    let answers = from.is_some_and(|from| letter.id == crate::agent::note_letter(from));
+    Ok(!config.paused && config.mode != Mode::Off && (answers || kept_out(db, letter, &to)?.is_none()))
 }
 
 /// What the other end of a letter is to a conversation.
-fn relation(db: &Db, own: &Thread, core: &str, other: ThreadId) -> Result<Relation> {
-    if core != HERE {
-        return Ok(Relation::Machine);
-    }
+fn relation(db: &Db, own: &Thread, core: &str, other: Option<ThreadId>) -> Result<Relation> {
+    // A contact does not name its conversation.
+    let Some(other) = other else { return Ok(Relation::Machine) };
     let peer = db.find::<Thread>(other)?;
-    Ok(if started_by(db, own.id)? == Some(other) {
+    Ok(if started_by(db, own.id)? == Some(Address { core_id: core.into(), thread_id: other.into() }) {
         Relation::Starter
-    } else if started_by(db, other)? == Some(own.id) {
+    } else if started_by(db, other)? == Some(Address { core_id: HERE.into(), thread_id: own.id.into() }) {
         Relation::Started
+    } else if core != HERE {
+        Relation::Machine
     } else if own.parent_thread_id == Some(other) {
         Relation::Parent
     } else if peer.as_ref().is_some_and(|peer| peer.parent_thread_id == Some(own.id)) {
         Relation::Child
+    } else if mochis::leads(db, other, own)? {
+        Relation::Resident
     } else if peer.is_some_and(|peer| peer.project_id == own.project_id) {
         Relation::Project
     } else {
@@ -208,8 +283,8 @@ fn relation(db: &Db, own: &Thread, core: &str, other: ThreadId) -> Result<Relati
 fn seen(db: &Db, own: &Thread, letter: Letter) -> Result<Seen> {
     let (from, to) = (&letter.from, &letter.to);
     let (core, other) =
-        if from.thread_id == own.id { (&to.core_id, to.thread_id) } else { (&from.core_id, from.thread_id) };
-    Ok(Seen { relation: relation(db, own, core, other)?, letter })
+        if from.thread_id == own.id { (&to.core_id, &to.thread_id) } else { (&from.core_id, &from.thread_id) };
+    Ok(Seen { relation: Some(relation(db, own, core, other.thread())?), letter })
 }
 
 fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
@@ -218,34 +293,47 @@ fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
     let mut letters = letters::all(db, shown, (id, api::letters::NEVER, SHOWN))?;
     letters.reverse();
     let hour = Time::now() - HOUR;
-    let count = |end: &str| {
-        let sql = format!(
-            "SELECT count(*) FROM letters WHERE {end} = ?1 AND data ->> 'createdAt' > ?2 AND data ->> 'expiresAt' < ?3"
-        );
-        db.one::<u32>(&sql, (id, hour, api::letters::NEVER)).map(Option::unwrap_or_default)
-    };
+    let count = |sql: &str| db.one::<u32>(sql, (id, hour)).map(Option::unwrap_or_default);
     Ok(Talk {
-        own: Address { core_id: HERE.into(), thread_id: id },
+        own: Address { core_id: HERE.into(), thread_id: id.into() },
         auto_paused: config.paused && stopped,
         config,
         messages: letters.into_iter().map(|letter| seen(db, &thread, letter)).collect::<Result<_>>()?,
-        sent: count("sender")?,
+        sent: count(
+            // What the core wrote of its own has no end.
+            "SELECT count(*) FROM letters WHERE sender = ?1 AND data ->> 'createdAt' > ?2
+                AND data ->> 'expiresAt' < 9007199254740991",
+        )?,
         send_limit: None,
-        wakes: count("reader")?,
+        wakes: count(
+            "SELECT count(*) FROM turns WHERE thread = ?1 AND data ->> 'queuedAt' > ?2
+                       AND data -> 'execution' ->> 'operation' = 'coordination'",
+        )?,
         wake_limit: None,
+        requests: contacts::requests(db, id)?,
     })
 }
 
-fn told(app: &App, caller: Caller, mut talk: Talk) -> Talk {
-    let ends = talk.messages.iter_mut().flat_map(|seen| [&mut seen.letter.from.core_id, &mut seen.letter.to.core_id]);
-    name_us(app, caller, ends.chain([&mut talk.own.core_id]));
-    talk
+fn told(app: &App, talk: Talk) -> Talk {
+    let sign = |seen: Seen| Seen { letter: signed(app, seen.letter), ..seen };
+    Talk {
+        own: Address { core_id: app.keys.id.clone(), ..talk.own },
+        messages: talk.messages.into_iter().map(sign).collect(),
+        ..talk
+    }
 }
 
-/// An app has several machines and knows each by its id. An agent has one, which it reads as [`HERE`].
-fn name_us<'a>(app: &App, caller: Caller, ids: impl Iterator<Item = &'a mut String>) {
-    if !caller.is_agent() {
-        ids.filter(|id| *id == HERE).for_each(|id| id.clone_from(&app.keys.id));
+fn signed(app: &App, mut letter: Letter) -> Letter {
+    name_us(app, &mut letter.from.core_id, &mut letter.from.machine);
+    name_us(app, &mut letter.to.core_id, &mut letter.to_machine);
+    letter
+}
+
+/// This core writes itself down as [`HERE`]. Whoever reads an address is given its id, which is good on every machine.
+fn name_us(app: &App, core_id: &mut String, machine: &mut String) {
+    if core_id == HERE {
+        core_id.clone_from(&app.keys.id);
+        *machine = group::own_name();
     }
 }
 

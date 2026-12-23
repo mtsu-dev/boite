@@ -2,41 +2,66 @@
 
 mod awake;
 mod changes;
+pub mod computer;
 pub mod desktop;
+mod files;
 mod firewall;
+mod frames;
+mod git;
+mod gpus;
 mod group;
+mod keeper;
+mod look;
 pub mod machine;
 mod processes;
+mod sandbox;
 mod screen;
+mod shell;
+mod sound;
 mod tree;
 pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
-pub use firewall::Firewall;
-pub use group::{Group, Orphans, Table};
+pub use files::{
+    documents, hold, identity, identity_of, is_at, is_held, is_only_name, new_file, open_file, open_up, real, stamp,
+};
+pub use firewall::{Firewall, adapters};
+pub use git::git;
+pub use group::{Group, METERS, Orphans, Table, traffic};
+pub use keeper::Keeper;
+pub use look::{look, look_at, make_file, open_itself};
 pub use machine::room;
-pub use processes::{FOLLOWS, end_process};
+pub use processes::{FOLLOWS, end_process, programs};
+pub use sandbox::{Walls, place};
 pub use screen::{Screen, conpty, open};
-pub use tree::{Tree, identity};
+pub use shell::{sandbox_path, shell};
+pub use tree::Tree;
 
 use super::{Driven, short_name};
-use crate::{command::locate, frame::Exit};
+use crate::frame::Exit;
 use anyhow::{Context, Result};
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsString,
+    fs,
+    future::Future as _,
+    io,
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
+    pin::pin,
     process::{ExitStatus, Stdio},
     ptr::null_mut,
+    task::{self, Poll, Waker},
     time::UNIX_EPOCH,
 };
 use tokio::{
     net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
     process::Command,
+    signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation},
+    Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, MAX_PATH, SetHandleInformation},
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
@@ -47,11 +72,37 @@ use windows_sys::Win32::{
 
 pub type Stream = NamedPipeClient;
 
+/// Nothing here keeps conversations apart.
+pub fn launcher() -> Option<&'static str> {
+    None
+}
+
+/// Every program finds them by itself.
+pub fn certificates() -> Option<String> {
+    None
+}
+
+/// What the launcher of another system says of itself.
+pub struct Report;
+
+impl Report {
+    pub fn open(_: &mut Command) -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    pub fn read(self) -> String {
+        String::new()
+    }
+}
+
 /// Quoted for Python, which is what reads it: a link holds `&`, and `cmd` would take what follows for a command.
 pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"'"#;
 
 /// The system does that well by itself.
 pub fn share_memory() {}
+
+/// Programs here do not read one.
+pub fn name_locale() {}
 
 /// A library, with those beside it that it needs: without the flag Windows takes the ones of its own folder first, and
 /// it has an older ONNX Runtime there.
@@ -66,6 +117,11 @@ pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Er
 /// The system says when a process started, which is enough to know it again.
 pub fn start_key() -> Option<String> {
     None
+}
+
+/// Nothing of this system keeps a program that runs others from the files of whoever started it.
+pub fn fence(_fence: &super::Fence) -> Result<super::Fenced, String> {
+    Err("dsh requires an OS boundary for credential isolation on this machine".into())
 }
 
 /// A folder nobody but this user can look into, as every folder of a profile is.
@@ -83,15 +139,48 @@ pub fn private_file(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
 }
 
+/// Whether it is a file. The folder it is in says who can read it.
+pub fn is_private_file(path: &Path) -> io::Result<bool> {
+    Ok(fs::symlink_metadata(path)?.is_file())
+}
+
 /// A path as another program wrote it: programs that write bytes write UTF-8.
 pub fn path_of(bytes: &[u8]) -> PathBuf {
     String::from_utf8_lossy(bytes).into_owned().into()
 }
 
+/// A path as paths are compared.
+pub fn compared(path: &str) -> String {
+    path.to_lowercase()
+}
+
+/// Waits until this process is asked to end. Whether that is the wish of a person, at its console or by closing it, and
+/// not of the machine, which goes off.
+pub async fn told_to_end() -> bool {
+    let heard = "a console can be heard";
+    let (mut machine, mut console) = (ctrl_shutdown().expect(heard), ctrl_close().expect(heard));
+    let (mut key, mut other) = (ctrl_c().expect(heard), ctrl_break().expect(heard));
+    tokio::select! {
+        _ = machine.recv() => false,
+        _ = console.recv() => true,
+        _ = key.recv() => true,
+        _ = other.recv() => true,
+    }
+}
+
 /// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     let mut command = std::process::Command::new("cmd");
-    command.args(["/d", "/c", "mklink", "/J"]).arg(to).arg(from).creation_flags(CREATE_NO_WINDOW);
+    // `mklink` takes what follows a `/` for an option. Between quotes, or a name with an `&` would be a command of its
+    // own.
+    let quoted = |path: &Path| {
+        let mut text = OsString::from("\"");
+        text.push(path.components().collect::<PathBuf>());
+        text.push("\"");
+        text
+    };
+    command.args(["/d", "/c", "mklink", "/J"]).raw_arg(quoted(to)).raw_arg(quoted(from));
+    command.creation_flags(CREATE_NO_WINDOW);
     let made = command.stdin(Stdio::null()).output()?;
     if made.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&made.stderr))) }
 }
@@ -116,9 +205,9 @@ pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
     fs::rename(aside, other)
 }
 
-/// Whether this user may put things into a folder, which nobody asks here.
-pub fn can_write(_folder: &Path) -> bool {
-    false
+/// Whether this user may put things into a folder. Only trying would tell here, so every folder counts.
+pub fn can_write(folder: &Path) -> bool {
+    folder.is_dir()
 }
 
 /// Goes on as another program, in a process of its own. Comes back only with why it cannot.
@@ -137,6 +226,11 @@ fn pipe(dir: &Path) -> io::Result<String> {
 /// Where the chat apps of this machine listen for what a person is doing.
 pub fn chat_apps() -> Vec<PathBuf> {
     (0..10).map(|number| format!(r"\\.\pipe\discord-ipc-{number}").into()).collect()
+}
+
+/// There was no such program here: an agent ended with its core.
+pub fn keepers() -> PathBuf {
+    env::temp_dir()
 }
 
 /// Speaks to a program that listens at a path of its own.
@@ -192,7 +286,7 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
     let ((to, orders), (from, answers)) = (inherited()?, inherited()?);
     let (reads, writes) = (orders.as_raw_handle() as usize, answers.as_raw_handle() as usize);
     command.arg(format!("--remote-debugging-io-pipes={reads},{writes}"));
-    let (child, group) = Group::spawn(&mut command)?;
+    let (child, group) = Group::spawn(&mut command, None)?;
     Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
 }
 
@@ -203,7 +297,21 @@ fn inherited() -> io::Result<(NamedPipeServer, fs::File)> {
     let theirs = fs::File::options().read(true).write(true).open(&name)?;
     // SAFETY: the handle is open.
     checked(unsafe { SetHandleInformation(theirs.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
-    Ok((ours, theirs))
+    // The other end is there already. Until ours asks, it neither reads nor writes.
+    let met = pin!(ours.connect()).poll(&mut task::Context::from_waker(Waker::noop()));
+    match met {
+        Poll::Ready(met) => met.map(|()| (ours, theirs)),
+        Poll::Pending => Err(io::ErrorKind::NotConnected.into()),
+    }
+}
+
+/// Only a Mac plays an iPhone.
+pub const SIMULATORS: bool = false;
+
+/// Where Android Studio puts its tools.
+pub fn android_sdk() -> Option<PathBuf> {
+    let programs = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    Some(programs.or_else(|| Some(env::home_dir()?.join(r"AppData\Local")))?.join(r"Android\Sdk"))
 }
 
 /// The browsers this system may have, the one that updates itself first. Edge comes with Windows.
@@ -237,6 +345,11 @@ fn checked(done: i32) -> io::Result<()> {
 /// Starts the host so that nothing ends it with the core: no console, no pipe back, and out of the job the core may be
 /// in, where that job allows it.
 pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+    // The output of the core stays its own: whoever reads it to its end waits for the end of the core alone.
+    for own in [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
+        // SAFETY: one that is not there is refused, and what still inherits it gets a copy.
+        unsafe { SetHandleInformation(own, HANDLE_FLAG_INHERIT, 0) };
+    }
     let own = copy(program, &dir.join("host"));
     let start = |flags| {
         let log = fs::File::create(dir.join("host.log"))?;
@@ -254,6 +367,10 @@ fn copy(program: &Path, folder: &Path) -> io::Result<PathBuf> {
     let about = fs::metadata(program)?;
     let written = about.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let copy = folder.join(format!("boite-host-{:x}-{written:x}.exe", about.len()));
+    // Windows starts nothing whose path is longer than that.
+    if copy.as_os_str().len() >= MAX_PATH as usize {
+        return Err(io::ErrorKind::InvalidFilename.into());
+    }
     fs::create_dir_all(folder)?;
     // The copies of other versions. Windows keeps the one that still runs.
     for older in fs::read_dir(folder)?.flatten().filter(|file| file.path() != copy) {
@@ -267,14 +384,6 @@ fn copy(program: &Path, folder: &Path) -> io::Result<PathBuf> {
     Ok(copy)
 }
 
-/// The shell of this user, and what it is started with.
-pub fn shell() -> (PathBuf, Vec<String>) {
-    match locate("pwsh").or_else(|| locate("powershell")) {
-        Some(shell) => (shell, vec!["-NoLogo".into()]),
-        None => (env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from), vec![]),
-    }
-}
-
 /// The files a program of that name can be.
 pub fn names(program: &str) -> impl Iterator<Item = String> + use<> {
     let endings = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
@@ -286,6 +395,12 @@ pub fn names(program: &str) -> impl Iterator<Item = String> + use<> {
 
 pub fn is_program(path: &Path) -> bool {
     path.is_file()
+}
+
+/// Whether another program has to read it to start it.
+pub fn is_script(path: &Path) -> bool {
+    let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    matches!(&*ending, "cmd" | "bat" | "ps1")
 }
 
 pub fn exit(status: ExitStatus) -> Exit {

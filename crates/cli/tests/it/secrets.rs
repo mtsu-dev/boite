@@ -1,5 +1,4 @@
 //! What an agent does with a key that a person lends it, and where that key never shows.
-#![cfg(unix)]
 
 use crate::{
     core::{Core, Folder, git},
@@ -7,13 +6,14 @@ use crate::{
 };
 use api::{
     Callers, DEVICE, Done, Method, Problem, ThreadId,
+    activity::SuggestionChanged,
     messages::{Completed, Part},
     questions::Asked,
     secrets::{
         CardStatus, Held, HeldChanged, List, Listed, Pending, Protected, Requested, Resolved, SecretRef, SecretRequest,
     },
     terminals::{self, OpenParams, Printed, RunParams},
-    threads::{AboutParams, Archive, ArchiveParams, Subscribe, ThreadParams},
+    threads::{AboutParams, Archive, ArchiveParams, Subscribe, SubscribeParams},
     turns,
 };
 use client::Client;
@@ -65,7 +65,7 @@ fn script(folder: &Folder, text: &str) {
 
 /// A project whose git ignores `.env`.
 fn repository(folder: &Folder) -> PathBuf {
-    let project = folder.path().canonicalize().unwrap().join("project");
+    let project = host::real(folder.path()).unwrap().join("project");
     fs::write(project.join(".gitignore"), ".env\nbeside\n").unwrap();
     fs::write(project.join("kept.env"), "A=1\n").unwrap();
     git(&project, &["init", "-q"]);
@@ -122,11 +122,12 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     script(&folder, USE);
     let project = repository(&folder);
     fs::create_dir(folder.path().join("beside")).unwrap();
-    std::os::unix::fs::symlink(folder.path().join("beside"), project.join("beside")).unwrap();
-    let mut core = Core::start(&folder).await;
+    host::link_folder(&folder.path().join("beside"), &project.join("beside")).unwrap();
+    // The one of whoever runs this may greet a new home with questions.
+    let mut core = Core::start_with(&folder, [("SHELL", "/bin/sh".into())]).await;
     let thread = core.thread(&folder).await.id;
     let (witness, mut heard) = core.another().await;
-    witness.call::<Subscribe>(&ThreadParams { thread_id: thread }).await.unwrap();
+    witness.call::<Subscribe>(&SubscribeParams { thread_id: thread, channels: None }).await.unwrap();
 
     let turn = core.prompt(thread, "/run sh script").await;
     let card = give(&mut core, KEY, "turn").await;
@@ -137,22 +138,22 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
         panic!("{:?}", messages[1])
     };
     assert_eq!(status, CardStatus::Saved);
-    let said = core.last_words(thread).await;
-    let file = project.join(".env").display().to_string();
+    let said = core.last_words(thread).await.replace('\\', "/");
+    let file = project.join(".env").display().to_string().replace('\\', "/");
     for expected in [
         &format!("{}\ngot {COVERED}\nended 3\n{COVERED} was piped\n", KEY.len()),
-        "error: The check of cat ended with code 1. The key was not used: try again with it.\n",
+        "error: recipient check exited with code 1; fix its configuration and retry with the same ref\n",
         &format!("added in {file}\nreplaced in {file}\n"),
-        "/kept.env, so the key would be committed.\n",
-        "/seen.env: add it to .gitignore, or pass --allow-unignored.\n",
-        "/project/../.env is outside the folder of this conversation.\n",
-        "/beside/.env is outside the folder of this conversation.\n",
-        "The key was not used.\n",
-        "error: The name of a key takes capitals",
+        "error: path: kept.env is tracked by git, so the value would be committed\n",
+        "error: path: git does not ignore seen.env; add it to .gitignore or pass --allow-unignored\n",
+        "/.env is outside the conversation's folder\n",
+        "; the ref was not used\n",
+        "error: name: expected capitals, digits and _, starting with a letter, at most 64 characters\n",
         &format!("{own} API_KEY: any number of uses until this turn ends; used 4 times\n"),
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
+    assert_eq!(said.matches("/.env is outside the conversation's folder\n").count(), 2, "{said}");
     let quoted = KEY.replace('\\', "\\\\").replace('"', "\\\"");
     assert_eq!(fs::read_to_string(project.join(".env")).unwrap(), format!("API_KEY=\"{quoted}\"\n"));
     assert!(core.call::<Held>(AboutParams::default()).await.held.is_empty(), "the turn is over");
@@ -163,7 +164,12 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     let params = OpenParams { thread_id: thread, cols: 200, rows: 24, terminal_id: None };
     let shell = core.call::<terminals::Open>(params.clone()).await.id;
     witness.call::<terminals::Open>(&params).await.unwrap();
-    core.call::<terminals::Write>(terminals::WriteParams { id: shell, data: "cat .env; echo en''d\n".into() }).await;
+    let (typed, long) = match cfg!(windows) {
+        // Without a terminal, PowerShell writes in an old code page, where a letter of the key is another byte.
+        true => ("cat .env; echo en$('')d\r", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cat .env; 1..99"),
+        false => ("cat .env; echo en''d\r", "cat .env; seq 99"),
+    };
+    core.call::<terminals::Write>(terminals::WriteParams { id: shell, data: typed.into() }).await;
     let mut screen = String::new();
     core.hear::<Printed>(|event| {
         screen += &event.data;
@@ -172,8 +178,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     .await;
     assert!(screen.contains(&format!("API_KEY=\"{COVERED}\"\r\n")), "{screen:?}");
     // So long that the journal compresses it.
-    let command = "cat .env; seq 99".into();
-    let ran = core.call::<terminals::Run>(RunParams { thread_id: thread, command }).await;
+    let ran = core.call::<terminals::Run>(RunParams { thread_id: thread, command: long.into() }).await;
     core.hear::<Completed>(|event| event.message_id == ran.message_id).await;
 
     core.open(thread).await;
@@ -213,7 +218,10 @@ async fn a_key_is_lent_for_as_long_as_the_person_says() {
     core.finished(turn.id).await;
     let said = core.last_words(thread).await;
     assert!(said.contains("\nnote: one use, within 10 minutes and this turn, or until Boite stops;"), "{said}");
-    assert!(said.starts_with("used\nerror: This key is gone: "), "{said}");
+    assert!(
+        said.starts_with("used\nerror: ref: this secret was erased or never existed; ask for it again\n"),
+        "{said}"
+    );
 
     let held = core.call::<Held>(AboutParams { thread_id: Some(thread) }).await.held;
     let [kept] = &held[..] else { panic!("the turn took the others: {held:?}") };
@@ -221,7 +229,7 @@ async fn a_key_is_lent_for_as_long_as_the_person_says() {
     let line = format!("/run boite secret run {} --as KEY -- echo ran", kept.r#ref);
     assert_eq!(core.answer(thread, &line).await, "ran\n");
     let other = core.thread(&folder).await.id;
-    assert_eq!(core.answer(other, &line).await, "error: This key belongs to another conversation.\n");
+    assert_eq!(core.answer(other, &line).await, "error: ref: this secret belongs to another conversation\n");
     assert_eq!(core.answer(other, "/run boite secret list").await.lines().count(), 1);
 
     core.call::<Archive>(ArchiveParams { thread_id: thread, archived: None, only_if_idle: false }).await;
@@ -253,15 +261,32 @@ async fn a_card_closes_without_a_key() {
     let card = core.hear::<Requested>(|_| true).await.0;
     let open = answer(&phone, &card, json!({ "value": "a-key-of-a-person" })).await.unwrap_err();
     assert!(open.message.contains("over HTTPS"), "{open:?}");
-    for (with, why) in [(json!({ "value": "" }), "1 to"), (json!({}), "declined"), (json!({ "value": 7 }), "a text")] {
-        let refused = answer(&core.client, &card, with).await.unwrap_err();
-        assert!(refused.message.contains(why), "{refused:?}");
+    let kept = json!({ "value": "a-key-of-a-person", "keep": true });
+    for (with, why) in [
+        (json!({ "value": "" }), "value: expected 1 to 16384 bytes"),
+        (json!({}), "value: expected text"),
+        (json!({ "value": 7 }), "secrets.answer.value: expected text"),
+        (kept, "keep: Secret Drop is temporary and cannot keep project secrets"),
+    ] {
+        assert_eq!(answer(&core.client, &card, with).await.unwrap_err().message, why);
     }
     assert_eq!(phone.call::<Pending>(&AboutParams::default()).await.unwrap().len(), 1, "it still waits");
     answer(&phone, &card, json!({ "declined": true })).await.unwrap();
     assert!(answer(&core.client, &card, json!({ "value": "too-late" })).await.is_err());
     core.finished(turn.id).await;
     assert_eq!(core.last_words(thread).await, "declined\n");
+
+    // Who lost its answer asks again under the same name, and gets it without a second card.
+    let again = "/run boite secret ask A_KEY --why x --request-id sreq_a-card-of-mine";
+    let turn = core.prompt(thread, again).await;
+    let card = give(&mut core, "a-key-of-a-person", "conversation").await;
+    assert_eq!(card.id.to_string(), "sreq_a-card-of-mine");
+    core.finished(turn.id).await;
+    let first = core.last_words(thread).await;
+    assert!(first.starts_with("saved secret:"), "{first}");
+    assert_eq!(core.answer(thread, again).await, first);
+    let other = core.thread(&folder).await.id;
+    assert_eq!(core.answer(other, again).await, "error: requestId: already used by another conversation\n");
 
     // Its hour comes while another one is asked for: the same clock rings for both.
     let turn = core.prompt(thread, "/run boite secret ask A_KEY --why x").await;
@@ -320,12 +345,32 @@ async fn a_pasted_key_goes_with_the_prompt_that_names_it() {
     let running = start(&core, thread.id, "/ask ready?").await.unwrap();
     let asked = core.hear::<Asked>(|_| true).await.0;
     let next = paste(&core, json!({ "threadId": thread.id }), "turn").await;
-    let queued = start(&core, thread.id, &using(&next)).await.unwrap();
+    core.queue_up(thread.id, &using(&next)).await;
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
     core.reply(&asked, "yes").await;
     core.finished(running.id).await;
-    core.finished(queued.id).await;
+    core.next_end(thread.id).await;
     assert_eq!(core.last_words(thread.id).await, "ran\n");
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_an_agent_suggests_and_notes_beside_its_answer_is_covered_too() {
+    let folder = Folder::new();
+    script(&folder, "boite secret ask API_KEY --why 'to call it'");
+    let mut core = Core::start_with(&folder, [("SHELL", "/bin/sh".into())]).await;
+    let thread = core.thread(&folder).await.id;
+    let turn = core.prompt(thread, "/run sh script").await;
+    give(&mut core, KEY, "turn").await;
+    core.finished(turn.id).await;
+
+    let turn = core.prompt(thread, &format!("/suggest Call it with {KEY}\n/notice {KEY} timed out")).await;
+    let told = core.hear::<SuggestionChanged>(|event| event.suggestion.is_some()).await.suggestion.unwrap();
+    assert_eq!(told.text, format!("Call it with {COVERED}"));
+    core.finished(turn.id).await;
+    assert_eq!(core.open(thread).await["suggestion"]["text"], told.text);
+    let answer = json!(core.messages(thread).await.last()).to_string();
+    assert!(answer.contains(&format!("{COVERED} timed out")) && !answer.contains("4eC39HqLyjW"), "{answer}");
     core.stop().await;
 }

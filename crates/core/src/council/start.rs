@@ -1,7 +1,7 @@
 //! A council starts: what was asked for, then the salon, the members and their first round in one change.
 
 use super::{
-    advance, perform,
+    begin,
     seats::{Seats, seats},
 };
 use crate::{
@@ -42,13 +42,22 @@ pub struct Asked {
 
 impl Asked {
     /// The name of a member in a refusal.
-    pub fn what(&self, at: usize) -> String {
+    fn what(&self, at: usize) -> String {
         if self.named { format!("models[{at}]") } else { format!("default member {}", self.models[at]) }
     }
 
     pub fn never(&self, at: usize, why: &str) -> Error {
         let hint = if self.named { "A council member is never replaced" } else { "Name the members with --models" };
-        Error::Invalid(format!("{}: {why}. {hint}.", self.what(at)))
+        self.unfit(at, &format!("{why}. {hint}."), None)
+    }
+
+    /// The members are one value of whoever asks: the refusal names them all as its field, and the member in its sentence.
+    pub fn unfit(&self, at: usize, why: &str, expected: Option<&[String]>) -> Error {
+        let mut data = json!({ "field": "models", "model": self.models[at] });
+        if let Some(expected) = expected {
+            data["expected"] = expected.join(", ").into();
+        }
+        Error::Wrong(format!("{}: {why}", self.what(at)), data)
     }
 }
 
@@ -123,10 +132,10 @@ fn read(asked: StartParams) -> Result<Asked> {
 fn may_start(db: &Db, thread: ThreadId) -> Result<Thread> {
     let thread = db.get::<Thread>(thread)?;
     if thread.council_id.is_some() {
-        refuse!("a council salon cannot start a council");
+        refuse!({ "threadId": thread.id }, "a council salon cannot start a council");
     }
     if team::is_child(db, &thread)? {
-        refuse!("a subagent cannot start a council; ask its parent");
+        refuse!({ "threadId": thread.id }, "a subagent cannot start a council; ask its parent");
     }
     may_ask(db, &thread, "a council")?;
     Ok(thread)
@@ -135,14 +144,14 @@ fn may_start(db: &Db, thread: ThreadId) -> Result<Thread> {
 /// Refuses `what` to a conversation whose agent could not read the answers.
 pub fn may_ask(db: &Db, parent: &Thread, what: &str) -> Result<()> {
     if parent.archived {
-        refuse!("the thread that asks for {what} is archived");
+        refuse!({ "threadId": parent.id }, "the thread that asks for {what} is archived");
     }
     moves::refuse_locked(parent)?;
     if !team::is_on(db, parent.id)? {
         refuse!("{}", team::OFF);
     }
     if team::paused(db, parent.id)?.is_some() {
-        refuse!("this conversation's subagents are paused; resume them before {what}");
+        refuse!({ "threadId": parent.id }, "this conversation's subagents are paused; resume them before {what}");
     }
     Ok(())
 }
@@ -159,7 +168,8 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
         model: parent.model.clone(),
         effort: parent.effort.clone(),
         permission_mode: PermissionMode::Plan,
-        incognito_parent: parent.incognito,
+        incognito_parent: parent.is_private(),
+        parent_is_bot: parent.agent_session_id.is_some(),
         ..threads::blank(now, &account, parent.cwd.clone())
     };
     threads::open_new(tx, &salon)?;
@@ -170,7 +180,7 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
         members.push(Member { thread_id: Some(child.id), ..member });
     }
     card(tx, parent, id, &asked.request)?;
-    let mut council = Council {
+    let council = Council {
         id,
         request: asked.request,
         parent_thread_id: parent.id,
@@ -189,8 +199,7 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
         finished_at: None,
         version: 0,
     };
-    let acts = advance::begin(&mut council, now);
-    perform(tx, &mut council, acts, None)
+    begin(tx, council, None)
 }
 
 /// Shows a council where it was started.

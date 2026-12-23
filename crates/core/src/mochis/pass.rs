@@ -1,30 +1,31 @@
 //! A pass: work for a mochi in a conversation beside its own, that nobody watches.
 //!
-//! It is a child, like those of a [`team`](crate::team), with a purpose. It has nobody to ask, it may
-//! [read](refuse_call) and not act, its time is bounded, and what it says at its end comes back here, once. Then its
-//! conversation is put away. What it changed in the folder of its mochi is [put back](put_back): only the core writes
-//! there for it.
+//! It is a child, like those of a [`team`], with a purpose. It has nobody to ask. It may [read](refuse_call) and not
+//! act, or [call nothing](team::is_sealed) where it only answers. Its time is bounded, and what it says at its end comes
+//! back here, once. Then its conversation is put away. What it changed in the folder of its mochi is
+//! [put back](put_back): only the core writes there for it.
 
 use super::{
     Mochi, apart,
     copies::{self, Files},
-    memory,
+    mail, memory,
     quotes::Said,
     tidy,
 };
 use crate::{
     context,
-    error::{Error, Result},
+    error::{Result, refuse},
     messages,
-    providers::models,
+    providers::small,
     store::{Db, Row, Tx},
     team, threads,
     timers::{self, Timer},
     turns,
 };
 use api::{
-    MochiId, RoutineId, ThreadId, Time, TurnId,
+    MailboxId, MochiId, RoutineId, ThreadId, Time, TurnId,
     context::ContextMode,
+    mails::SetAside,
     mochis::{Apart, Selection},
     threads::{ArchiveParams, PermissionMode, Thread},
     turns::{Operation, Turn, TurnStatus},
@@ -43,6 +44,8 @@ pub enum Purpose {
     Memory { said: Vec<Said>, first: Option<String> },
     /// The memory is put in order after a day, until then.
     Tidy { said: Vec<Said>, until: Time },
+    /// A mail is read before its mochi.
+    Sort { mailbox: MailboxId, mail: SetAside },
 }
 
 /// One that runs. The row leaves as it ends.
@@ -86,6 +89,7 @@ impl Purpose {
             Self::Routine(_) => 20,
             Self::Memory { .. } => 10,
             Self::Tidy { .. } => 15,
+            Self::Sort { .. } => 3,
         };
         Duration::from_secs(minutes * 60)
     }
@@ -98,7 +102,7 @@ impl Purpose {
     /// What one over a memory reads.
     pub fn said(&self) -> &[Said] {
         match self {
-            Self::Routine(_) => &[],
+            Self::Routine(_) | Self::Sort { .. } => &[],
             Self::Memory { said, .. } | Self::Tidy { said, .. } => said,
         }
     }
@@ -108,8 +112,8 @@ impl Purpose {
 pub fn ready(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     let parent = tx.get::<Thread>(mochi.thread())?;
     tx.app.providers.get(&parent.provider_id)?.runnable()?;
-    let runs_on = (parent.model.clone(), parent.effort.clone());
-    Ok(team::Ready::beside(&parent, runs_on, None, parent.permission_mode))
+    let to = Selection { model: parent.model, effort: parent.effort, ..mochi.profile.own.selection.clone() };
+    Ok(team::Ready::beside(to, None))
 }
 
 /// What one runs on that has no tool, or why it cannot.
@@ -118,12 +122,20 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     let provider = tx.app.providers.get(&parent.provider_id)?;
     let (protocol, _) = provider.runnable()?;
     // A small model is enough, if its person lets it use one.
-    let small = models::small(tx, &provider, protocol, parent.account_id)?;
+    let small = small::model(tx, &provider, protocol, parent.account_id)?;
     let to = Selection { model: small.clone(), ..mochi.profile.own.selection.clone() };
     let runs_on = match small {
-        Some(_) if super::profile::allows(tx, mochi, &mochi.config(), &to)? => (small, None),
-        _ => (parent.model.clone(), parent.effort.clone()),
+        Some(_) if super::allowed::allows(tx, mochi, &mochi.config(), &to)? => (small, None),
+        _ => (parent.model, parent.effort),
     };
+    let (provider_id, account_id) = (parent.provider_id, parent.account_id);
+    bare_on(tx, Selection { provider_id, account_id, model: runs_on.0, effort: runs_on.1, ..to })
+}
+
+/// The same, on what somebody chose.
+pub fn bare_on(tx: &Tx, to: Selection) -> Result<team::Ready> {
+    let provider = tx.app.providers.get(&to.provider_id)?;
+    provider.runnable()?;
     let bare = ContextMode {
         label: "custom".into(),
         instructions: false,
@@ -132,10 +144,11 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
         hooks: false,
         tools: Some(vec![]),
         rules: None,
+        partly: vec![],
     };
-    let has_none = context::check(&provider, &bare).is_ok();
+    let has_none = context::leaves_all(&provider);
     let mode = if has_none { PermissionMode::DontAsk } else { PermissionMode::Plan };
-    Ok(team::Ready::beside(&parent, runs_on, has_none.then_some(bare), mode))
+    Ok(team::Ready::beside(Selection { permission_mode: mode, ..to }, has_none.then_some(bare)))
 }
 
 /// Starts one. Its conversation has a title, and a person sees a label in the place of its `prompt`.
@@ -149,7 +162,7 @@ pub fn begin(
     prompt: String,
 ) -> Result<Turn> {
     let parent = tx.get::<Thread>(mochi.thread())?;
-    let child = team::born(tx, &parent, ready, title, label.clone(), team::For::Pass)?;
+    let child = team::born(tx, &parent, ready, title, label.clone(), team::For::Pass { sealed: !purpose.acts() })?;
     let turn = turns::add_alone(tx, child.id, Operation::Delegation, prompt, &label)?;
     let (at, limit) = (tx.now, purpose.limit());
     tx.put(&Pass { thread: child.id, mochi: mochi.profile.id, turn: turn.id, at, purpose, files })?;
@@ -170,7 +183,7 @@ pub fn runs(db: &Db, thread: ThreadId) -> Result<bool> {
 
 /// Whether one runs that writes the memory of a mochi.
 pub fn writes(db: &Db, mochi: MochiId) -> Result<bool> {
-    Ok(of(db, mochi)?.iter().any(|pass| !pass.purpose.acts()))
+    Ok(of(db, mochi)?.iter().any(|pass| matches!(pass.purpose, Purpose::Memory { .. } | Purpose::Tidy { .. })))
 }
 
 pub fn shown(passes: &[Pass]) -> Vec<Apart> {
@@ -189,7 +202,7 @@ pub fn reader(db: &Db, thread: ThreadId) -> Result<ThreadId> {
     }
 }
 
-/// What the agent of one may call: it looks and does not act.
+/// What the agent of a routine may call, once its conversation was brought back too: it looks and does not act.
 const READS: &[&str] = &[
     "agents.snapshot",
     "agents.brain.get",
@@ -219,7 +232,7 @@ const READS: &[&str] = &[
 ];
 
 pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
-    if READS.contains(&method) || !runs(db, from)? {
+    if !team::is_pass(db, from)? || READS.contains(&method) {
         return Ok(());
     }
     let instead = match method {
@@ -232,9 +245,7 @@ pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
         "settings.request" | "agents.settings.request" => "suggest the change in your report: your mochi asks the user",
         _ => "suggest it as the next step in your report: your mochi reads it and acts",
     };
-    Err(Error::Unauthorized(format!(
-        "{method} is refused in a routine pass run apart, which looks and does not act; {instead}"
-    )))
+    refuse!("{method} is refused in a routine pass run apart, which looks and does not act; {instead}")
 }
 
 /// The turn of one is over, and nothing more comes.
@@ -276,6 +287,7 @@ fn over(tx: &mut Tx, pass: &Pass, end: End) -> Result<()> {
         Purpose::Routine(routine) => return apart::ended(tx, &mochi, pass, *routine, end),
         Purpose::Memory { .. } => memory::ended(tx, &mochi, pass, end)?,
         Purpose::Tidy { until, .. } => tidy::ended(tx, &mochi, pass, *until, end)?,
+        Purpose::Sort { mailbox, mail: sorted } => return mail::sorted(tx, *mailbox, sorted, &end),
     }
     // What was said meanwhile, and the nights of the other mochis.
     memory::resume(tx, &mochi)?;

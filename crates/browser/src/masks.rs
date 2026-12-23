@@ -174,9 +174,69 @@ fn value_end(text: &str) -> usize {
     text.len()
 }
 
+/// An address without what can hold a secret: who asks, its query and its fragment.
+pub fn bare(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let (scheme, rest) = url.split_once("://").map_or(("", url), |(scheme, rest)| (scheme, rest));
+    let place = rest.split('/').next().unwrap_or_default();
+    let from = place.rfind('@').map_or(0, |at| at + 1);
+    let colon = if scheme.is_empty() { "" } else { "://" };
+    format!("{scheme}{colon}{}", &rest[from..]).chars().take(2000).collect()
+}
+
+/// Whether a title is the one that Chrome gives a document before it hears its own: its address as a person reads it,
+/// without `http://` and with some of its characters written out.
+pub(crate) fn is_address(title: &str, url: &str) -> bool {
+    let bare = url.strip_prefix("http://").unwrap_or(url);
+    let place = bare.split_once("://").map_or(bare, |(_, place)| place);
+    let is_host = place.find(['/', '?', '#']).is_some_and(|at| &place[at..] == "/");
+    let bare = if is_host { &bare[..bare.len() - 1] } else { bare };
+    let title = written_out(title);
+    title == written_out(bare) || title == written_out(url)
+}
+
+/// An address where a character is the same whether it is escaped or not, but for one that separates its parts.
+fn written_out(address: &str) -> Vec<u8> {
+    let (bytes, mut written, mut at) = (address.as_bytes(), vec![], 0);
+    while let Some(byte) = bytes.get(at) {
+        let escaped = address.get(at + 1..at + 3).filter(|_| *byte == b'%');
+        let escaped = escaped.filter(|digits| digits.bytes().all(|digit| digit.is_ascii_hexdigit()));
+        let escaped = escaped.and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        if escaped.is_some_and(|byte| br"%/\?#&=;+:@".contains(&byte)) {
+            // No text holds this byte.
+            written.push(0xff);
+        }
+        written.push(escaped.unwrap_or(*byte));
+        at += if escaped.is_some() { 3 } else { 1 };
+    }
+    written
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_that_is_the_address_is_none_of_the_page() {
+        let cases = [
+            ("127.0.0.1:1/health", "http://127.0.0.1:1/health", true),
+            ("127.0.0.1:1/café bio 100%25", "http://127.0.0.1:1/caf%C3%A9%20bio%20100%25", true),
+            ("127.0.0.1:1/?q=résumé C%3A%5CUsers", "http://127.0.0.1:1/?q=r%C3%A9sum%C3%A9%20C%3A%5CUsers", true),
+            ("127.0.0.1:1", "http://127.0.0.1:1/", true),
+            ("https://example.com", "https://example.com/", true),
+            ("about:blank", "about:blank", true),
+            // What separates its parts is another address once it is written out.
+            (r"127.0.0.1:1/a\b", "http://127.0.0.1:1/a%5Cb", false),
+            ("name:pass@127.0.0.1:1", "http://name%3Apass@127.0.0.1:1/", false),
+            ("127.0.0.1:1/café bio 100%", "http://127.0.0.1:1/caf%C3%A9%20bio%20100%25", false),
+            ("127.0.0.1:1/a/b", "http://127.0.0.1:1/a%2Fb", false),
+            ("127.0.0.1:1/?a=1&b=2", "http://127.0.0.1:1/?a=1%26b=2", false),
+            ("Restricted", "http://127.0.0.1:1/health", false),
+        ];
+        for (title, url, expected) in cases {
+            assert_eq!(is_address(title, url), expected, "{title} at {url}");
+        }
+    }
 
     #[test]
     fn a_secret_is_known_by_its_name() {
@@ -218,11 +278,22 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_address_holds_no_secret() {
+        for (url, told) in [
+            ("https://ada:pass@a.dev:80/x/y?token=1#z", "https://a.dev:80/x/y"),
+            ("http://a.dev?u=me@b.c/d", "http://a.dev"),
+            ("a.js", "a.js"),
+        ] {
+            assert_eq!(bare(url), told);
+        }
+    }
+
+    #[test]
     fn a_body_never_tells_a_secret() {
         for (body, told) in [
             (
                 r#"{"user":"ada","password":"hunter2","tokens":["a"]}"#,
-                r#"{"password":"<hidden, 7 characters>","tokens":"<hidden, 5 characters>","user":"ada"}"#,
+                r#"{"user":"ada","password":"<hidden, 7 characters>","tokens":"<hidden, 5 characters>"}"#,
             ),
             (r#"{"sent":"{\"pin\":1234}"}"#, r#"{"sent":"{\"pin\":\"<hidden, 4 characters>\"}"}"#),
             ("user%5Bpassword%5D=a%26b&n=1", "user%5Bpassword%5D=<hidden, 3 characters>&n=1"),

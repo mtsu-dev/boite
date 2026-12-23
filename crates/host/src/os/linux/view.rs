@@ -225,23 +225,25 @@ impl View {
         let image = Image::get(x, pixels, border, border, size.width, size.height);
         x.free_pixmap(pixels)?;
         let (image, _) = image?;
-        let mut visuals = x.setup().roots.iter().flat_map(|root| &root.allowed_depths).flat_map(|depth| &depth.visuals);
-        let layout = visuals.find(|visual| visual.visual_id == about.visual);
-        let layout = layout.and_then(|visual| PixelLayout::from_visual_type(*visual).ok());
-        let layout = layout.ok_or_else(|| Trouble::Failed("this window has colors that cannot be read".into()))?;
-        Ok(Picture { width: size.width.into(), height: size.height.into(), pixels: colors(&image, layout) })
+        let pixels = colors(x, &image, about.visual);
+        let pixels = pixels.ok_or_else(|| Trouble::Failed("this window has colors that cannot be read".into()))?;
+        Ok(Picture { width: size.width.into(), height: size.height.into(), pixels })
     }
 }
 
-fn colors(image: &Image, layout: PixelLayout) -> Vec<u8> {
+/// What an image shows, where its colors are laid out as `visual` says.
+pub fn colors(x: &RustConnection, image: &Image, visual: u32) -> Option<Vec<u8>> {
+    let mut visuals = x.setup().roots.iter().flat_map(|root| &root.allowed_depths).flat_map(|depth| &depth.visuals);
+    let layout = PixelLayout::from_visual_type(*visuals.find(|known| known.visual_id == visual)?).ok()?;
     let usual = image.bits_per_pixel() == BitsPerPixel::B32 && image.byte_order() == ImageOrder::LsbFirst;
     if usual && layout.encode((0xffff, 0, 0)) == 0xff_0000 && layout.encode((0, 0xffff, 0)) == 0xff00 {
-        return image.data().as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect();
+        let pixels = image.data().as_chunks::<4>().0.iter();
+        return Some(pixels.flat_map(|&[blue, green, red, _]| [red, green, blue]).collect());
     }
     let places = (0..image.height()).flat_map(|y| (0..image.width()).map(move |x| (x, y)));
     let color = |(x, y)| {
         let (red, green, blue) = layout.decode(image.get_pixel(x, y));
         [red, green, blue].map(|part| (part >> 8) as u8)
     };
-    places.flat_map(color).collect()
+    Some(places.flat_map(color).collect())
 }

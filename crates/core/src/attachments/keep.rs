@@ -1,9 +1,10 @@
-//! A file on its way into the data folder: whole, named after its bytes, and never changed again.
+//! A file on its way into the data folder: whole, and never changed again.
 
-use super::{Stored, folder, holds::await_prompt, incoming, limits, picture::outline};
+use super::{Stored, folder, holds::await_prompt, incoming, is_named, limits, picture::outline};
 use crate::{
     App,
     error::{Result, refuse},
+    store::Tx,
     token,
 };
 use api::messages::Attachment;
@@ -17,16 +18,20 @@ use std::{
 
 /// Keeps a file that came whole.
 pub(super) fn store(app: &'static App, file: &Attachment) -> Result<Stored> {
-    let Ok(bytes) = BASE64_STANDARD.decode(&file.data) else {
-        refuse!("{}: expected the bytes of the file in base64", limits::label(file, 0));
-    };
-    write(app, &bytes, file.name.as_deref().unwrap_or_default(), &file.mime_type)
+    write(app, &decoded(file)?, file.name.as_deref().unwrap_or_default(), &file.mime_type)
+}
+
+fn decoded(file: &Attachment) -> Result<Vec<u8>> {
+    match BASE64_STANDARD.decode(&file.data) {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => refuse!("{}: expected the bytes of the file in base64", limits::label(file, 0)),
+    }
 }
 
 pub fn write(app: &'static App, bytes: &[u8], name: &str, mime_type: &str) -> Result<Stored> {
     let draft = incoming::draft(app)?;
     fs::write(&draft, bytes)?;
-    let kept = keep(app, &draft, Sha256::digest(bytes).into(), name, mime_type);
+    let kept = keep(app, &draft, id(Sha256::digest(bytes).into()), name, mime_type);
     let _ = fs::remove_file(&draft);
     kept
 }
@@ -40,41 +45,78 @@ pub fn copy(app: &'static App, from: &Path, name: &str, mime_type: &str, most: u
         if io::copy(&mut fs::File::open(from)?.take(most + 1), &mut copy)? > most {
             refuse!("{name} is over the {} MB a file may weigh.", most >> 20);
         }
-        let (mut copy, mut hash) = (fs::File::open(&draft)?, Sha256::new());
-        let mut piece = vec![0; 1 << 20];
-        while let read @ 1.. = copy.read(&mut piece)? {
-            hash.update(&piece[..read]);
-        }
-        keep(app, &draft, hash.finalize().into(), name, mime_type)
+        keep(app, &draft, id(hash(&draft)?), name, mime_type)
     })();
     let _ = fs::remove_file(&draft);
     copied
 }
 
-/// Gives a complete file its place, unless the same bytes have one.
-pub(super) fn keep(app: &'static App, draft: &Path, hash: [u8; 32], name: &str, mime_type: &str) -> Result<Stored> {
-    let id = id(hash);
+/// The same for a file that nobody changes any more. It takes no room of its own where the disk allows that.
+pub fn share(app: &'static App, from: &Path, name: &str, mime_type: &str, most: u64) -> Result<Stored> {
+    let draft = incoming::draft(app)?;
+    if fs::metadata(from)?.len() > most || fs::hard_link(from, &draft).is_err() {
+        return copy(app, from, name, mime_type, most);
+    }
+    let shared = hash(&draft).map_err(Into::into).and_then(|hash| keep(app, &draft, id(hash), name, mime_type));
+    let _ = fs::remove_file(&draft);
+    shared
+}
+
+fn hash(file: &Path) -> io::Result<[u8; 32]> {
+    let (mut file, mut hash) = (fs::File::open(file)?, Sha256::new());
+    let mut piece = vec![0; 1 << 20];
+    while let read @ 1.. = file.read(&mut piece)? {
+        hash.update(&piece[..read]);
+    }
+    Ok(hash.finalize().into())
+}
+
+/// Gives a complete file its place, unless its id has one.
+pub(super) fn keep(app: &'static App, draft: &Path, id: String, name: &str, mime_type: &str) -> Result<Stored> {
     let known = app.read(|view| Stored::find(view, &id))?;
     let file = match known {
         Some(file) => file,
         None => Stored { id, name: on_disk(name), outline: outline(draft, mime_type)? },
     };
-    app.write(|tx| {
-        if !file.is_whole(app) {
-            let (path, folder) = (file.path(app), folder(app, &file.id));
-            let _ = fs::remove_dir_all(&folder);
-            fs::create_dir_all(&folder)?;
-            fs::rename(draft, &path)?;
-            // An agent that changes it would change what was said.
-            let mut access = fs::metadata(&path)?.permissions();
-            access.set_readonly(true);
-            fs::set_permissions(&path, access)?;
-        }
-        let sql = "INSERT INTO files (id, name, outline) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING";
-        tx.execute(sql, (&file.id, &file.name, serde_json::to_string(&file.outline)?))?;
-        await_prompt(tx, &file.id)
-    })?;
+    app.write(|tx| place(tx, &file, draft))?;
     Ok(file)
+}
+
+fn place(tx: &mut Tx, file: &Stored, draft: &Path) -> Result<()> {
+    if !file.is_whole(tx.app) {
+        let (path, folder) = (file.path(tx.app), folder(tx.app, &file.id));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder)?;
+        fs::rename(draft, &path)?;
+        // An agent that changes it would change what was said.
+        let mut access = fs::metadata(&path)?.permissions();
+        access.set_readonly(true);
+        fs::set_permissions(&path, access)?;
+    }
+    let sql = "INSERT INTO files (id, name, outline) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING";
+    tx.execute(sql, (&file.id, &file.name, serde_json::to_string(&file.outline)?))?;
+    await_prompt(tx, &file.id)
+}
+
+/// Keeps the files of a prompt that were only in memory, in the change that says it: from here on, all of them are named.
+pub fn place_all(tx: &mut Tx, files: &mut [Attachment]) -> Result<()> {
+    for file in files.iter_mut().filter(|file| !is_named(&file.data)) {
+        let (bytes, draft) = (decoded(file)?, incoming::draft(tx.app)?);
+        fs::write(&draft, &bytes)?;
+        let (id, name) = (id(Sha256::digest(&bytes).into()), on_disk(file.name.as_deref().unwrap_or_default()));
+        let kept = Stored { id, name, outline: outline(&draft, &file.mime_type)? };
+        let kept = Stored::find(tx, &kept.id)?.unwrap_or(kept);
+        let placed = place(tx, &kept, &draft);
+        let _ = fs::remove_file(&draft);
+        placed?;
+        file.data = kept.name();
+    }
+    Ok(())
+}
+
+/// One that comes in pieces has its name before its bytes.
+pub(super) fn new_id() -> String {
+    id(Sha256::digest(token::new()).into())
 }
 
 /// The start of a hash in the shape of a random UUID, which is what the clients take for the name of a file.

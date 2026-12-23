@@ -1,4 +1,5 @@
-//! `POST /v1/chat/completions`, as OpenCode calls every API that has no dialect of its own.
+//! `POST /v1/chat/completions`, as OpenCode calls every API that has no dialect of its own, and as Douane answers it: a
+//! subscription paid.
 
 use super::{Pieces, Say};
 use serde_json::{Value, json};
@@ -10,7 +11,7 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
             "choices": [choice], "usage": usage });
         format!("data: {chunk}\n\n")
     };
-    let (mut calls, mut stop) = (0, "stop");
+    let (mut calls, mut stop, mut payer, mut size) = (0, "stop", "go", 1200);
     for say in line {
         match say {
             Say::Think(text) => {
@@ -31,13 +32,21 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
             }
             Say::Wait(time) => pieces.wait(*time),
             Say::Hold => pieces.hold(),
+            Say::Unpaid => payer = "zen",
+            Say::Fills(tokens) => size = *tokens,
             Say::Fail(..) => panic!("a refusal comes alone"),
         }
     }
-    let usage = json!({ "prompt_tokens": 1200, "completion_tokens": 50, "total_tokens": 1250,
-        "prompt_tokens_details": { "cached_tokens": 200 } });
+    let usage = json!({ "prompt_tokens": size, "completion_tokens": 50, "total_tokens": size + 50,
+        "prompt_tokens_details": { "cached_tokens": 200 }, "opencode": { "billing_source": payer } });
     pieces.send(chunk(json!({}), Some(stop), usage));
     pieces.send("data: [DONE]\n\n".into());
+}
+
+pub fn aside(_: &Value) -> Value {
+    let choice = json!({ "index": 0, "message": { "role": "assistant", "content": "aside" }, "finish_reason": "stop" });
+    json!({ "id": "chat", "object": "chat.completion", "choices": [choice],
+        "usage": { "prompt_tokens": 10, "completion_tokens": 1, "opencode": { "billing_source": "go" } } })
 }
 
 pub fn refusal(status: u16, message: &str) -> Value {

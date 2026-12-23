@@ -8,7 +8,7 @@ mod check;
 mod document;
 mod page;
 
-use super::{artifact, say_now};
+use super::{artifact, in_use, say_now};
 use crate::{
     App, attachments,
     error::{Error, Result, refuse},
@@ -23,14 +23,20 @@ use api::{
     messages::{Artifact, InlineView, Part},
 };
 use bytes::Bytes;
+use flate2::{Compression, write::GzEncoder};
 use hyper::{
     Response,
     header::{
-        CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderValue, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
+        CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderValue, REFERRER_POLICY, VARY,
+        X_CONTENT_TYPE_OPTIONS,
     },
 };
-use std::{fs, path::Path};
-use tokio::task::spawn_blocking;
+use std::{
+    fs,
+    io::{self, Write as _},
+    path::Path,
+};
+use tokio::{io::AsyncReadExt as _, task::spawn_blocking};
 
 /// Where a view opens as a page.
 pub const ROUTE: &str = "/view/";
@@ -96,10 +102,12 @@ pub async fn check(ctx: Ctx, CheckParams { thread_id, path, script, scheme }: Ch
 
 /// Reads a page of the folder and makes it whole, or says all that keeps it from being shown.
 async fn ready(app: &'static App, thread: ThreadId, path: String, method: &'static str) -> Result<Ready> {
+    app.read(|view| in_use(view, thread))?;
     let cwd = files::folder(app, thread).await?;
     spawn_blocking(move || {
-        let (found, metadata) = files::existing(&cwd, &path)?;
-        if !metadata.is_file() || !super::is_page(&found.relative) {
+        let what = format!("{method} path");
+        let (found, metadata) = files::a_file(&cwd, (&*what, &path))?;
+        if !super::is_page(&found.relative) {
             refuse!("{method} path must be an HTML file");
         }
         if metadata.len() > page::HEAVIEST as u64 {
@@ -130,7 +138,8 @@ fn not_ready(method: &str, problems: &[String]) -> Error {
 /// A page that an answer has in its own text: held for as long as it is drawn, and written nowhere.
 pub fn block(ctx: Ctx, html: &str) -> Result<Address> {
     if html.trim().is_empty() || html.len() > BLOCK {
-        return Err(Error::Invalid("html: expected the page of a view block, at most 512 KB".into()));
+        let takes = "the page of a view block, at most 512 KB";
+        refuse!({ "field": "html", "expected": takes }, "html: expected {takes}");
     }
     let id = token::hash(html);
     let mut blocks = ctx.app.blocks.lock();
@@ -144,21 +153,29 @@ pub fn block(ctx: Ctx, html: &str) -> Result<Address> {
     Ok(Address { url })
 }
 
-/// The page at an address. Whoever opens it by itself has it under the same policy as in its frame.
-pub async fn answer(app: &'static App, id: &str) -> Option<Response<Body>> {
+/// The page at an address. Whoever opens it by itself has it under the same policy as in its frame. It is mostly text:
+/// packed, a phone waits for a fifth of it.
+pub async fn answer(app: &'static App, id: &str, is_packed: bool) -> Option<Response<Body>> {
     let held = app.blocks.lock().iter().find(|(held, _)| held == id).map(|(_, page)| page.clone());
     let page = match held {
         Some(page) => page,
         None => {
-            let file = tickets::given(app, id).await.filter(|file| file.mime == MIME)?;
-            tokio::fs::read(file.path).await.ok()?.into()
+            let (_, file) = tickets::given(app, id).await.filter(|(given, _)| given.mime == MIME)?;
+            let mut page = vec![];
+            tokio::fs::File::from_std(file).read_to_end(&mut page).await.ok()?;
+            page.into()
         }
     };
+    let page = if is_packed { spawn_blocking(move || packed(&page)).await.ok()?.ok()? } else { page };
     let mut response = Response::new(whole(page));
+    if is_packed {
+        response.headers_mut().insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
     let policy = format!("sandbox allow-scripts; {}", document::POLICY);
     for (name, value) in [
         (CONTENT_TYPE, "text/html; charset=utf-8"),
         (CACHE_CONTROL, "no-store"),
+        (VARY, "accept-encoding"),
         (X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (REFERRER_POLICY, "no-referrer"),
         (CONTENT_SECURITY_POLICY, &policy),
@@ -166,4 +183,10 @@ pub async fn answer(app: &'static App, id: &str) -> Option<Response<Body>> {
         response.headers_mut().insert(name, HeaderValue::from_str(value).expect("ASCII"));
     }
     Some(response)
+}
+
+fn packed(page: &[u8]) -> io::Result<Bytes> {
+    let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+    packed.write_all(page)?;
+    Ok(packed.finish()?.into())
 }

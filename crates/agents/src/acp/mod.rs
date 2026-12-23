@@ -1,35 +1,57 @@
 //! The Agent Client Protocol (agentclientprotocol.com), which OpenCode, Antigravity, Grok, Hermes and Vibe speak.
 //!
-//! Each prompt first sets what it wants changed of the model, the effort and the mode, one request at a time, and is
-//! sent last. What only one agent does is in [`Agent`].
+//! A conversation is [opened](opening), then each prompt first sets what it wants changed of the model, the effort and the
+//! mode, one request at a time, and is [sent](prompting) last. What only one agent does is in [`Agent`].
 
 mod agent;
+mod antigravity;
 mod calls;
-mod options;
+mod changes;
+mod controls;
+mod meter;
+mod opening;
+mod prompting;
+pub mod protected;
+mod summing;
 #[cfg(test)]
 mod tests;
+mod updates;
+mod work;
 
 use crate::{
-    Codec, Command, Event, Failure, Launch, Out, Outcome, Prompt, Session, TOKEN,
-    read::{list, task, text},
+    Codec, Command, Event, Failure, Launch, Look, Out, Outcome, Prompt, Seen, Session,
     rpc::{Fault, Message, Rpc, notify, refuse},
 };
 use agent::Agent;
-use api::{threads, turns::Usage};
-use calls::Cards;
-use options::{Control, Options};
+use antigravity::output::Output;
+pub use antigravity::{failure::moment, models::split as leveled};
+use api::{logs::Level, providers::Model, threads::PermissionMode};
+use calls::{Asking, Cards};
+use controls::{Control, Controls, Set};
+use meter::Meter;
+use prompting::Ending;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, mem::take};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem::take,
+    time::Duration,
+};
+use work::Work;
 
 /// What each answer of the agent is for.
 #[derive(Debug, Serialize, Deserialize)]
 enum Asked {
     Introduction,
     Conversation,
-    /// A control, and the value it was asked to take.
-    Set(Control, String),
+    /// Another conversation, which only says what the agent offers.
+    Example,
+    /// The end of a conversation that nobody goes on with, and the models to tell of once it is gone.
+    Removal(Vec<Model>),
+    Set(Set),
     Prompt,
+    /// The same while a prompt runs.
+    Meanwhile(Set),
     /// Words added to the prompt that runs. They come back if it does not take them.
     Steer(Prompt),
 }
@@ -38,14 +60,31 @@ enum Asked {
 enum State {
     /// No conversation is open. The next prompt opens one.
     Closed,
-    /// The agent has something to do before a prompt can go: to open the conversation, or to change a control.
+    /// The conversation opens. What the agent says of one it knows was said before.
     #[default]
+    Opening,
+    /// It is open, and has a control to change before a prompt can go.
     Preparing,
     Ready,
     Answering,
+    /// It was asked to stop where it is, for a message that waits.
+    Yielding,
     /// The person stopped the prompt, and the agent has not said yet that it did.
     Stopping,
 }
+
+/// What stands between a prompt and the agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Step {
+    /// To learn what the conversation does not say.
+    Learn,
+    Set(Control),
+    /// To say which models there are.
+    Tell,
+}
+
+const CONTROLS: [Step; 4] =
+    [Step::Learn, Step::Set(Control::Model), Step::Set(Control::Effort), Step::Set(Control::Mode)];
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Acp {
@@ -56,254 +95,183 @@ pub struct Acp {
     /// What is wanted. `resume` is the conversation that is open.
     session: Session,
     state: State,
-    options: Options,
-    /// The controls to look at before the prompt goes.
-    todo: Vec<Control>,
+    controls: Controls,
+    todo: Vec<Step>,
+    /// What to ask again in a while.
+    again: Option<(Set, Duration)>,
+    /// It was asked once what the conversation did not say.
+    learned: bool,
+    /// The conversation was there before this process.
+    resumed: bool,
+    /// Which conversation this is was not said yet.
+    unnamed: bool,
     /// What the agent has not been given yet: a prompt, or words it cannot be given while it answers.
     waiting: Vec<Prompt>,
-    /// The permissions that wait: the id of the request, and the answers it takes.
-    asks: BTreeMap<String, (Value, Value)>,
+    asks: BTreeMap<String, Asking>,
+    /// The calls it was allowed, and says nothing of yet.
+    permitted: BTreeSet<String>,
     cards: Cards,
-    usage: Usage,
+    work: Work,
+    /// The calls whose agents may work on after the prompt.
+    launches: BTreeSet<String>,
+    meter: Meter,
+    /// This turn is only there to sum up the conversation.
+    compacts: bool,
+    /// What it said so far of the conversation, when it was asked in words to sum it up.
+    summary: Option<String>,
+    /// Why the turn fails, however its prompt ends.
+    failed: Option<String>,
     /// The message whose text was the last thing it said.
     message: Option<String>,
-    /// Text that may be a failure: see [`Agent::failure`].
-    held: String,
+    output: Output,
+    /// How the prompt ended, while what the agent wrote down of it is looked up.
+    ending: Ending,
+    /// The effort that the prompt is to move to while it runs.
+    changing: Option<String>,
+    /// It was asked for another mode while the prompt runs, and has not answered.
+    moving: bool,
+    /// It refused what it was told in the middle of a prompt.
+    deaf: bool,
+    worn: bool,
+}
+
+/// Who Boite says it is to an agent with these quirks.
+pub fn client(quirks: &[String]) -> Value {
+    Agent::of(&Session { quirks: quirks.into(), ..Session::default() }).client()
 }
 
 pub fn launch(session: &Session) -> Launch {
-    Launch { program: session.program.clone(), args: Agent::of(&session.program).args(session), env: vec![] }
+    Launch { program: session.program.clone(), args: Agent::of(session).args(session), ..Launch::default() }
 }
 
 impl Acp {
     pub fn open(session: &Session, out: &mut Out) -> Self {
-        let agent = Agent::of(&session.program);
-        let mut acp = Self { agent, session: session.clone(), ..Self::default() };
-        let info = json!({ "name": agent.client(), "version": env!("CARGO_PKG_VERSION") });
-        let hello = json!({ "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": info });
+        let agent = Agent::of(session);
+        let controls = Controls::new(&session.known);
+        let session = Session { known: Value::Null, ..session.clone() };
+        let mut acp = Self { agent, session, controls, ..Self::default() };
+        let hello = json!({ "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": agent.client() });
         acp.rpc.ask(out, "initialize", hello, Asked::Introduction);
         acp
     }
 
     fn ask(&mut self, method: &str, mut params: Value, to: Asked, out: &mut Out) {
-        if let Some(id) = &self.session.resume {
-            params["sessionId"] = json!(id);
-        }
+        params["sessionId"] = json!(self.session.resume);
         self.rpc.ask(out, method, params, to);
     }
 
-    /// Goes on with the conversation of the thread, or starts one.
-    fn enter(&mut self, out: &mut Out) {
-        self.state = State::Preparing;
-        let resumes = !self.about["agentCapabilities"]["sessionCapabilities"]["resume"].is_null();
-        let method = match self.session.resume {
-            None => "session/new",
-            Some(_) if resumes => "session/resume",
-            Some(_) => "session/load",
-        };
-        let takes_servers = self.about["agentCapabilities"]["mcpCapabilities"]["http"] == true;
-        let servers = self.session.servers.iter().filter(|_| takes_servers).map(|server| {
-            let headers = [json!({ "name": "Authorization", "value": format!("Bearer {TOKEN}") })];
-            json!({ "type": "http", "name": server.name, "url": server.url, "headers": headers })
-        });
-        let servers = servers.collect::<Vec<_>>();
-        let params = json!({ "cwd": self.session.cwd, "mcpServers": servers, "_meta": self.agent.meta() });
-        self.ask(method, params, Asked::Conversation, out);
-    }
-
-    fn opened(&mut self, told: &Value, out: &mut Out) {
-        let id = self.session.resume.get_or_insert_with(|| text(&told["sessionId"])).clone();
-        out.event(Event::Session { id, resume_at: None });
-        self.options.read(told);
-        let models = options::models(told, self.agent);
-        if !models.is_empty() {
-            out.event(Event::Models(models));
-        }
-        self.advance(out);
-    }
-
-    /// Does the next thing that stands between the prompt and the agent, then sends it.
-    fn advance(&mut self, out: &mut Out) {
-        if self.waiting.is_empty() {
-            return;
-        }
-        while let Some(control) = self.todo.pop() {
-            if let Some((method, params, value)) = self.options.change(control, &self.session) {
-                self.state = State::Preparing;
-                return self.ask(method, params, Asked::Set(control, value), out);
-            }
-        }
-        if let Some(model) = self.options.model().filter(|model| self.session.model.as_deref() != Some(model)) {
-            out.event(Event::Model(model.into()));
-        }
-        let mut blocks = vec![];
-        for prompt in take(&mut self.waiting) {
-            let (text, images) = prompt.split();
-            if !images.is_empty() && self.about["agentCapabilities"]["promptCapabilities"]["image"] != true {
-                return self.fail("The agent takes no images. Send the prompt without them.", out);
-            }
-            blocks.push(json!({ "type": "text", "text": text }));
-            blocks.extend(
-                images
-                    .into_iter()
-                    .map(|(mime_type, data)| json!({ "type": "image", "mimeType": mime_type, "data": data })),
-            );
-        }
-        self.state = State::Answering;
-        self.ask("session/prompt", json!({ "prompt": blocks }), Asked::Prompt, out);
+    fn can(&self, what: &str) -> bool {
+        let told = self.about["agentCapabilities"].pointer(what);
+        told.is_some_and(|told| !told.is_null() && *told != false)
     }
 
     fn answered(&mut self, to: Asked, result: Result<Value, Fault>, out: &mut Out) {
-        let (resumed, stopped) = (self.session.resume.is_some(), self.state == State::Stopping);
-        if !matches!(to, Asked::Steer(_)) {
-            self.state = State::Ready;
-        }
         match (to, result) {
             (Asked::Introduction, Ok(about)) => {
+                if let (Some(_), Err(message)) = (&self.session.protected, protected::admit(&about)) {
+                    return self.stays_closed(Outcome::Failed { why: Failure::Other, message }, out);
+                }
                 self.agent = self.agent.met(&about["agentInfo"]);
                 self.about = about;
                 self.enter(out);
             }
-            (Asked::Conversation, Ok(told)) if !resumed || !self.agent.forgot(&told) => self.opened(&told, out),
-            (Asked::Introduction | Asked::Conversation, Err(fault)) if !resumed || !is_gone(&fault) => {
-                self.state = State::Closed;
-                self.finish(failure(&fault), out);
-            }
-            (Asked::Introduction | Asked::Conversation, _) => {
-                self.state = State::Closed;
-                let message = "The agent no longer has this conversation.".into();
-                self.finish(Outcome::Failed { why: Failure::Lost, message }, out);
-            }
-            // The answer would come from another model than the one that was chosen.
-            (Asked::Set(Control::Model, value), Err(fault)) => {
-                self.fail(&format!("The agent refused the model {value}: {}.", reason(&fault)), out);
-            }
-            (Asked::Set(control, value), told) => {
-                self.options.set(control, value, &told.unwrap_or_default());
+            (Asked::Introduction, Err(fault)) => self.stays_closed(prompting::failure(&fault), out),
+            (Asked::Conversation, told) => self.opened(told, out),
+            (Asked::Example, told) => {
+                match told {
+                    Ok(told) => self.learns(&told, out),
+                    Err(fault) => {
+                        let (name, why) = (&self.session.called, prompting::reason(&fault));
+                        let text = format!("acp: {name} refused the session that reads its own model: {why}");
+                        out.event(Event::Log(Level::Warn, text));
+                    }
+                }
                 self.advance(out);
             }
-            (Asked::Prompt, Ok(told)) => self.prompted(&told, stopped, out),
-            (Asked::Prompt, Err(fault)) => self.finish(failure(&fault), out),
-            (Asked::Steer(_), Ok(told)) if told["outcome"] != "promptRequired" => {}
-            (Asked::Steer(prompt), _) => self.waiting.push(prompt),
-        }
-    }
-
-    /// The agent is done with a prompt. The turn goes on if words were added to it that it does not have.
-    fn prompted(&mut self, told: &Value, stopped: bool, out: &mut Out) {
-        self.spend(&told["usage"], out);
-        if let Some(failure) = self.agent.failure(&take(&mut self.held)) {
-            self.finish(failure, out);
-        } else if !stopped && !self.waiting.is_empty() {
-            self.message = self.message.take().map(|_| "before".into());
-            self.advance(out);
-        } else {
-            let why = if stopped { Some("cancelled") } else { told["stopReason"].as_str() };
-            match why {
-                Some("cancelled") => self.finish(Outcome::Stopped, out),
-                Some("end_turn") | None => self.finish(Outcome::Done, out),
-                Some(why) => self.fail(&format!("The agent stopped: {why}."), out),
-            }
-        }
-    }
-
-    fn finish(&mut self, outcome: Outcome, out: &mut Out) {
-        self.release(out);
-        take(&mut self.waiting).iter().for_each(|prompt| out.untold(prompt));
-        self.asks.clear();
-        out.event(Event::Done(outcome));
-    }
-
-    fn fail(&mut self, why: &str, out: &mut Out) {
-        self.finish(Outcome::Failed { why: Failure::Other, message: why.into() }, out);
-    }
-
-    fn spend(&mut self, told: &Value, out: &mut Out) {
-        let count = |name: &str| told[name].as_u64().unwrap_or_default();
-        let usage = &mut self.usage;
-        usage.input_tokens += count("inputTokens");
-        usage.output_tokens += count("outputTokens");
-        usage.cache_read_tokens += count("cachedReadTokens");
-        usage.cache_write_tokens += count("cachedWriteTokens");
-        if *usage != Usage::default() {
-            out.event(Event::Usage(*usage));
-        }
-    }
-
-    fn update(&mut self, params: &Value, out: &mut Out) {
-        let update = &params["update"];
-        let said = text(&update["content"]["text"]);
-        // What comes before the prompt was said before. Another conversation is that of a subagent.
-        let answers = self.state >= State::Answering && params["sessionId"].as_str() == self.session.resume.as_deref();
-        match update["sessionUpdate"].as_str().unwrap_or_default() {
-            "available_commands_update" => out.event(Event::Commands(commands(update))),
-            "config_option_update" | "current_mode_update" => self.options.read(update),
-            _ if !answers => {}
-            "agent_message_chunk" | "agent_thought_chunk" if said.is_empty() => {}
-            "agent_message_chunk" => self.say(said, text(&update["messageId"]), out),
-            "agent_thought_chunk" => {
-                self.release(out);
-                out.event(Event::Thinking(said));
-            }
-            "tool_call" | "tool_call_update" => {
-                self.release(out);
-                self.cards.update(update, self.agent, out);
-            }
-            "plan" => {
-                let steps = list(&update["entries"]).enumerate();
-                out.event(Event::Tasks(steps.map(|step| task(step, "content")).collect()));
-            }
-            "usage_update" => {
-                // Some say none after a prompt that failed or was stopped.
-                if let Some(tokens) = update["used"].as_u64().filter(|tokens| *tokens > 0) {
-                    out.event(Event::Context { tokens, window: update["size"].as_u64().filter(|size| *size > 0) });
+            (Asked::Removal(models), _) => {
+                if !models.is_empty() || self.session.look {
+                    out.event(Event::Models(models));
                 }
             }
-            "session_info_update" => self.agent.news(&update["_meta"]).into_iter().for_each(|event| out.event(event)),
-            _ => {}
+            (Asked::Set(set), told) => self.set(set, told, out),
+            // Nothing waits for it, and what it refuses is asked again before the next prompt.
+            (Asked::Meanwhile(set), told) => {
+                let (control, took) = (set.control, told.is_ok());
+                self.controls.answered(set, told, &self.session, self.agent);
+                self.controls.tell(out);
+                match control {
+                    Control::Effort => self.think(out),
+                    Control::Mode => self.moved(took, out),
+                    Control::Model => {}
+                }
+            }
+            (Asked::Prompt, Ok(told)) => self.prompted(told, out),
+            (Asked::Prompt, Err(fault)) => self.unanswered(&fault, out),
+            (Asked::Steer(_), Ok(told)) if told["outcome"] != "promptRequired" => {}
+            (Asked::Steer(prompt), told) => {
+                if let Err(fault) = told {
+                    // An older Grok has no way to hear it. It is not asked again.
+                    self.deaf |= self.agent == Agent::Grok;
+                    let (name, why) = (&self.session.called, prompting::reason(&fault));
+                    let text = format!("acp: {name} takes no words before the end of its answer: {why}");
+                    out.event(Event::Log(Level::Warn, text));
+                }
+                self.waiting.push(prompt);
+            }
         }
     }
 
-    fn say(&mut self, said: String, message: String, out: &mut Out) {
-        // Two messages in a row are two paragraphs.
-        if self.message.replace(message.clone()).is_some_and(|last| last != message) {
-            out.event(Event::Text("\n\n".into()));
-        }
-        if self.held.is_empty() && self.agent.failure(&said).is_none() {
-            out.event(Event::Text(said));
+    fn interrupt(&mut self, out: &mut Out) {
+        take(&mut self.asks).values().for_each(|ask| calls::decide(&ask.id, Value::Null, out));
+        if self.ending.holds() {
+            // Only the end of the process stops what it waits for.
+            self.worn = true;
+            self.finish(Outcome::Stopped, out);
+        } else if self.state == State::Answering {
+            self.cancel(State::Stopping, out);
+        } else if self.state > State::Answering {
+            self.state = State::Stopping;
         } else {
-            self.held += &said;
+            if self.again.take().is_some() {
+                self.state = State::Ready;
+            }
+            self.finish(Outcome::Stopped, out);
         }
     }
 
-    /// Something follows the text: what was held back of it is no failure.
-    fn release(&mut self, out: &mut Out) {
-        self.message = None;
-        if !self.held.is_empty() {
-            out.event(Event::Text(take(&mut self.held)));
-        }
+    fn cancel(&mut self, state: State, out: &mut Out) {
+        self.state = state;
+        self.output.stopping = true;
+        notify(out, "session/cancel", json!({ "sessionId": self.session.resume }));
     }
 }
 
 impl Codec for Acp {
     fn line(&mut self, line: &str, out: &mut Out) {
+        let from = out.events.len();
         match self.rpc.read(line) {
             Some(Message::Notice { method, params }) if method == "session/update" => self.update(&params, out),
             Some(Message::Request { id, method, params }) if method == "session/request_permission" => {
                 self.permission(id, &params, out);
             }
+            Some(Message::Request { id, method, params }) if method == "_boite/question" => {
+                self.question(id, &params, out);
+            }
             Some(Message::Request { id, .. }) => refuse(out, &id, -32601, "Boite does not do this."),
+            Some(Message::Notice { method, params }) if method == "$/cancel_request" => {
+                self.withdraw(&params["requestId"], out);
+            }
             Some(Message::Answer { to, result }) => self.answered(to, result, out),
             Some(Message::Notice { .. }) | None => {}
         }
+        self.gather(from, out);
     }
 
     fn command(&mut self, command: Command, out: &mut Out) {
         match command {
             Command::Prompt(prompt) => {
+                self.begin();
                 self.waiting.push(prompt);
-                self.todo = vec![Control::Mode, Control::Effort, Control::Model];
-                (self.cards, self.usage) = (Cards::default(), Usage::default());
                 if self.state == State::Closed {
                     self.enter(out);
                 } else if self.state == State::Ready {
@@ -311,69 +279,97 @@ impl Codec for Acp {
                 }
             }
             Command::Compact => {
-                self.command(Command::Prompt(Prompt { text: "/compact".into(), ..Prompt::default() }), out);
+                let words = self.session.summary.clone();
+                self.summary = words.as_ref().map(|_| String::new());
+                let text = words.unwrap_or_else(|| "/compact".into());
+                self.command(Command::Prompt(Prompt { text, ..Prompt::default() }), out);
+                self.compacts = true;
             }
-            Command::Steer(prompt) => match self.agent.steer(&prompt).filter(|_| self.state == State::Answering) {
-                Some((method, params)) => self.ask(method, params, Asked::Steer(prompt), out),
-                None => self.waiting.push(prompt),
-            },
-            Command::Interrupt => {
-                take(&mut self.asks).values().for_each(|(id, _)| calls::decide(id, Value::Null, out));
-                if self.state >= State::Answering {
-                    self.state = State::Stopping;
-                    notify(out, "session/cancel", json!({ "sessionId": self.session.resume }));
-                } else {
-                    self.finish(Outcome::Stopped, out);
+            Command::Steer(prompt) => {
+                match self.agent.steer(&prompt).filter(|_| self.state == State::Answering && !self.deaf) {
+                    Some((method, params)) => self.ask(method, params, Asked::Steer(prompt), out),
+                    None => self.waiting.push(prompt),
                 }
             }
+            Command::Interrupt => self.interrupt(out),
             Command::Answer { ask, reply } => self.reply(&ask, reply, out),
         }
     }
 
     /// What the agent takes as an argument needs another process. The rest is set before the next prompt.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
-        let fixed = |Session { cwd, home, resume, .. }: &Session| (cwd.clone(), home.clone(), resume.clone());
-        let takes = launch(from) == launch(to) && fixed(from) == fixed(to);
+        let takes = launch(from) == launch(to) && self.fixed(from) == self.fixed(to);
         if takes {
-            self.session = Session { resume: self.session.resume.take(), ..to.clone() };
+            self.session = Session { resume: self.session.resume.take(), known: Value::Null, ..to.clone() };
         }
         takes
+    }
+
+    fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
+        self.moves(from, to, out);
+    }
+
+    fn allow(&mut self, mode: PermissionMode, out: &mut Out) -> bool {
+        self.allows(mode, out)
+    }
+
+    fn steers(&self) -> bool {
+        self.agent.steers() && !self.deaf
+    }
+
+    fn yields(&mut self, out: &mut Out) {
+        let is_free = self.state == State::Answering
+            && !self.steers()
+            && self.asks.is_empty()
+            && self.permitted.is_empty()
+            && !self.output.is_suspect()
+            && !self.meter.is_compacting()
+            && !self.work.outlives()
+            && self.launches.is_empty()
+            && !self.ending.holds();
+        if is_free {
+            self.cancel(State::Yielding, out);
+        }
+    }
+
+    fn is_spent(&self) -> bool {
+        self.worn
+    }
+
+    fn waits(&self) -> Option<Duration> {
+        let moves = self.moving.then_some(changes::PATIENCE);
+        self.again.as_ref().map(|(_, wait)| *wait).or_else(|| self.ending.waits()).or(moves)
+    }
+
+    fn woken(&mut self, out: &mut Out) {
+        match self.again.take() {
+            Some((set, _)) => self.request(set, out),
+            None if self.moving && self.ending.waits().is_none() => self.moved(false, out),
+            None => self.ending.woken(),
+        }
+    }
+
+    fn looks(&self) -> Option<Look> {
+        self.look()
+    }
+
+    fn seen(&mut self, seen: Seen, out: &mut Out) {
+        let from = out.events.len();
+        self.saw(seen, out);
+        self.gather(from, out);
+    }
+
+    fn dies(&mut self, _: &mut Out) {
+        if self.agent == Agent::Antigravity && self.state == State::Answering {
+            self.ending.dies();
+        }
+    }
+
+    fn lost(&self) -> Vec<String> {
+        self.work.beside().chain(self.ending.at_work()).map(Into::into).collect()
     }
 
     fn save(&self) -> Value {
         json!(self)
     }
-}
-
-fn commands(update: &Value) -> Vec<threads::Command> {
-    let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(Into::into);
-    let command = |told: &Value| {
-        let (description, hint) = (text(&told["description"]), text(&told["input"]["hint"]));
-        Some(threads::Command { name: text(&told["name"])?, description, hint })
-    };
-    list(&update["availableCommands"]).filter_map(command).collect()
-}
-
-/// Whether the agent lost the conversation. All that OpenCode 1 says of it is that its `session` service failed.
-fn is_gone(fault: &Fault) -> bool {
-    let text = fault.message.to_lowercase();
-    let missing = ["not found", "no such", "unknown", "does not exist"].iter().any(|how| text.contains(how));
-    matches!(fault.code, -32002 | -32601)
-        || fault.data["service"] == "session"
-        || missing && (text.contains("session") || text.contains("conversation"))
-}
-
-fn failure(fault: &Fault) -> Outcome {
-    let why = match (fault.code, fault.data["status"].as_u64()) {
-        (-32000, _) | (_, Some(401)) => Failure::SignedOut,
-        (_, Some(429 | 500..=599)) => Failure::Busy,
-        _ => Failure::Other,
-    };
-    Outcome::Failed { why, message: reason(fault) }
-}
-
-/// The reason of the agent, which may hide behind a bare "Internal error".
-fn reason(fault: &Fault) -> String {
-    let text = fault.data["details"].as_str().filter(|text| !text.is_empty()).unwrap_or(&fault.message);
-    text.trim_start_matches("Internal error:").trim().trim_end_matches('.').chars().take(400).collect()
 }

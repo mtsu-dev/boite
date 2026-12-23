@@ -1,0 +1,235 @@
+//! The sessions a conversation left with its other accounts.
+//!
+//! An account knows nothing of what another one's agent keeps. When a conversation moves, the session it leaves is still
+//! there and knows all that was said until then. Coming back to it costs only what was said since, where a new one has
+//! to be told the whole conversation in excerpts.
+//!
+//! A turn that began before the move, or was asked for, stays with the account it was for. It ends [elsewhere](Its), in
+//! the session that was left.
+
+use super::{Turn, resume::forget_session};
+use crate::{
+    error::Result,
+    messages,
+    store::{Db, Document, Tx},
+};
+use api::{
+    AccountId, ThreadId, TurnId,
+    accounts::Account,
+    threads::{Context, PromptCache, Thread},
+    turns::{Operation, TurnStatus},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Left {
+    /// The number the conversation's session had when it came to its account. A turn with a lower one is elsewhere.
+    since: u64,
+    saved: BTreeMap<AccountId, Saved>,
+    missed: Option<Missed>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Saved {
+    provider: String,
+    session: Option<String>,
+    resume_at: Option<String>,
+    /// The number it had.
+    generation: u64,
+    /// The last turn that was answered in it. One that was stopped or failed may be missing from it.
+    after: Option<TurnId>,
+    /// An agent finds its session by the folder it ran in.
+    cwd: String,
+    model: Option<String>,
+    context: Option<Context>,
+    prompt_cache: Option<PromptCache>,
+}
+
+/// The session a conversation came back to has not been told what was said after a turn.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Missed {
+    generation: u64,
+    after: TurnId,
+    /// All that was said until then is a summary now, instead of the session as it was.
+    #[serde(default)]
+    is_summed: bool,
+}
+
+impl Document for Left {
+    const NAME: &'static str = "left";
+    type Id = ThreadId;
+}
+
+/// The session a turn is said in.
+pub struct Its {
+    pub session: Option<String>,
+    pub resume_at: Option<String>,
+    pub generation: u64,
+    /// It is to be told what was said after this turn.
+    pub missed: Option<TurnId>,
+    /// What came before that turn was summed up meanwhile.
+    pub is_summed: bool,
+    /// Its conversation has moved to another account since.
+    pub elsewhere: bool,
+}
+
+/// The session of a turn, or without one that of the conversation.
+pub fn session(db: &Db, thread: &Thread, turn: Option<&Turn>) -> Result<Its> {
+    let left = Left::of(db, thread.id)?;
+    if let Some(on) = turn.map(|turn| &turn.execution).filter(|on| on.session_generation < left.since) {
+        let saved = left.saved.get(&on.account_id).filter(|saved| saved.generation == on.session_generation);
+        let (session, resume_at) = saved.map(|saved| (saved.session.clone(), saved.resume_at.clone())).unzip();
+        let (session, resume_at) = (session.flatten(), resume_at.flatten());
+        let generation = on.session_generation;
+        return Ok(Its { session, resume_at, generation, missed: None, is_summed: false, elsewhere: true });
+    }
+    Ok(Its {
+        session: thread.session_id.clone(),
+        resume_at: thread.session_resume_at.clone(),
+        generation: thread.session_generation,
+        missed: left.missed(thread),
+        is_summed: left.missed.is_some_and(|missed| missed.is_summed),
+        elsewhere: false,
+    })
+}
+
+/// The number of the session that an account a conversation has left has there, and its name.
+pub fn place(db: &Db, thread: ThreadId, account: AccountId) -> Result<Option<(u64, Option<String>)>> {
+    let saved = Left::of(db, thread)?.saved.remove(&account);
+    Ok(saved.map(|saved| (saved.generation, saved.session)))
+}
+
+impl Left {
+    fn missed(&self, thread: &Thread) -> Option<TurnId> {
+        let missed = self.missed.filter(|missed| missed.generation == thread.session_generation)?;
+        thread.session_id.as_ref().map(|_| missed.after)
+    }
+
+    /// The session an account can go on with: what came since is told whole, or it would know less than a new one.
+    fn found(&self, db: &Db, thread: &Thread, account: &Account) -> Result<Option<(&Saved, TurnId)>> {
+        let Some(saved) = self.saved.get(&account.id) else { return Ok(None) };
+        let is_there = saved.session.is_some() && saved.provider == account.provider_id && saved.cwd == thread.cwd;
+        let Some(after) = saved.after.filter(|_| is_there) else { return Ok(None) };
+        Ok(messages::fits(db, thread.id, after)?.then_some((saved, after)))
+    }
+}
+
+/// The sessions of a conversation in the Boite before this one, and after which turn those with a number have not been
+/// told what was said, or whether a summary is all they know of what came before it. The last of them that has the number
+/// of the conversation's own counts.
+pub fn take_over(
+    tx: &mut Tx,
+    id: ThreadId,
+    saved: Vec<(AccountId, Saved)>,
+    missed: Vec<(u64, Option<TurnId>, bool)>,
+) -> Result<()> {
+    let missed = missed.into_iter().max_by_key(|(generation, ..)| *generation);
+    if saved.is_empty() && missed.is_none() {
+        return Ok(());
+    }
+    let since = saved.iter().map(|(_, saved)| saved.generation + 1).max().unwrap_or_default();
+    if let Some((generation, None, _)) = missed
+        && tx.find::<Thread>(id)?.is_some_and(|thread| thread.session_generation == generation)
+    {
+        // It does not know the first turn whole: another one is told all of it.
+        super::lose_session(tx, id)?;
+    }
+    let missed =
+        missed.and_then(|(generation, after, is_summed)| Some(Missed { generation, after: after?, is_summed }));
+    Left { since, saved: saved.into_iter().collect(), missed }.put(tx, id)
+}
+
+/// Whether an account still has a session that this conversation can go on in.
+pub fn can_come_back(db: &Db, thread: &Thread, account: &Account) -> Result<bool> {
+    Ok(Left::of(db, thread.id)?.found(db, thread, account)?.is_some())
+}
+
+/// A conversation moves to another account, before it is said so in its row. Gives what makes `thread` go on there.
+pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&mut Thread) + use<>> {
+    let mut left = Left::of(tx, thread.id)?;
+    let answered =
+        "SELECT id FROM turns WHERE thread = ?1 AND status = 'done' AND data ->> '$.execution.accountId' = ?2
+                    AND data ->> '$.execution.sessionGeneration' >= ?3 ORDER BY queued DESC, rowid DESC LIMIT 1";
+    let after = match left.missed(thread) {
+        Some(after) => Some(after),
+        None => tx.one::<TurnId>(answered, (thread.id, thread.account_id, left.since as i64))?,
+    };
+    left.saved.remove(&thread.account_id);
+    // An agent keeps nothing of a private conversation once it left.
+    if !thread.is_private() {
+        let saved = Saved {
+            provider: thread.provider_id.clone(),
+            session: thread.session_id.clone(),
+            resume_at: thread.session_resume_at.clone(),
+            generation: thread.session_generation,
+            after,
+            cwd: thread.cwd.clone(),
+            model: thread.model.clone(),
+            context: thread.context.clone(),
+            prompt_cache: thread.prompt_cache.clone(),
+        };
+        left.saved.insert(thread.account_id, saved);
+    }
+    let found = left.found(tx, thread, to)?.map(|(saved, after)| (saved.clone(), after));
+    let generation = thread.session_generation + 1;
+    left.saved.remove(&to.id);
+    left.since = generation;
+    left.missed = found.as_ref().map(|(_, after)| Missed { generation, after: *after, is_summed: false });
+    left.put(tx, thread.id)?;
+    Ok(move |thread: &mut Thread| {
+        forget_session(thread);
+        if let Some((saved, _)) = found {
+            (thread.session_id, thread.session_resume_at) = (saved.session, saved.resume_at);
+            (thread.context, thread.prompt_cache) = (saved.context, saved.prompt_cache);
+            // Another model has another window.
+            if let Some(context) = thread.context.as_mut().filter(|_| saved.model != thread.model) {
+                context.window = None;
+            }
+        }
+    })
+}
+
+/// The conversation goes on in a shorter copy of its session, which has yet to be told what was said after a turn, if
+/// that is not in it. No other account has one that could be told all of it.
+pub fn shortened(tx: &mut Tx, thread: ThreadId, generation: u64, after: Option<TurnId>) -> Result<()> {
+    let left = Left::of(tx, thread)?;
+    let missed = after.map(|after| Missed { generation, after, is_summed: true });
+    Left { missed, saved: BTreeMap::new(), ..left }.put(tx, thread)
+}
+
+/// An agent says what its session is called, after its conversation moved away from it.
+pub fn named(tx: &mut Tx, thread: ThreadId, generation: u64, session: String) -> Result<()> {
+    change(tx, thread, generation, |saved| (saved.session, saved.resume_at) = (Some(session), None))
+}
+
+/// How full a session is that its conversation has left.
+pub fn holds(tx: &mut Tx, thread: ThreadId, generation: u64, context: Context) -> Result<()> {
+    change(tx, thread, generation, |saved| saved.context = Some(context))
+}
+
+fn change(tx: &mut Tx, thread: ThreadId, generation: u64, change: impl FnOnce(&mut Saved)) -> Result<()> {
+    let mut left = Left::of(tx, thread)?;
+    let Some(saved) = left.saved.values_mut().find(|saved| saved.generation == generation) else { return Ok(()) };
+    change(saved);
+    left.put(tx, thread)
+}
+
+/// A turn is over. Once it was answered, its session knows what it was told.
+pub fn answered(tx: &mut Tx, turn: &Turn, how: TurnStatus) -> Result<()> {
+    let on = &turn.execution;
+    if how != TurnStatus::Done || matches!(on.operation, Some(Operation::Compact | Operation::Keepalive)) {
+        return Ok(());
+    }
+    let mut left = Left::of(tx, turn.thread_id)?;
+    if on.session_generation < left.since {
+        return change(tx, turn.thread_id, on.session_generation, |saved| saved.after = Some(turn.id));
+    }
+    // A command is told alone.
+    let told = left.missed.is_some_and(|missed| missed.generation == on.session_generation);
+    if told && !messages::is_command(&messages::prompt_of(tx, turn.id)?.0) {
+        left.missed = None;
+        left.put(tx, turn.thread_id)?;
+    }
+    Ok(())
+}

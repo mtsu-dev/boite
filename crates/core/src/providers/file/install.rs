@@ -1,6 +1,5 @@
 //! The release of an agent that Boite installs itself, as the file of its provider says it.
 
-use super::is_inside;
 use serde::{Deserialize, Serialize};
 use std::env;
 
@@ -48,31 +47,18 @@ pub struct Publisher {
 }
 
 impl Install {
-    pub fn runs_here(&self) -> bool {
-        let here = match env::consts::ARCH {
+    /// The one of this machine, as a file names it.
+    pub fn processor() -> &'static str {
+        match env::consts::ARCH {
             "x86_64" => "x64",
             "aarch64" => "arm64",
             other => other,
-        };
-        self.arch.as_ref().is_none_or(|arch| arch == here)
+        }
     }
 
-    pub fn fault(&self) -> Option<(String, String)> {
-        let publisher = self.latest.iter().flat_map(|latest| [&latest.version_url, &latest.manifest, &latest.url]);
-        let mut addresses = publisher.chain([&self.url]);
-        let sizes = || self.files.iter().map(|file| file.bytes).chain([self.archive_bytes]);
-        let (field, expected) = match self {
-            _ if !is_plain(&self.version) => ("version", "letters, digits, dots and dashes"),
-            // What the publisher says is what the download is checked against.
-            _ if !addresses.all(|address| address.starts_with("https://")) => ("url", "an https address"),
-            _ if !is_digest(&self.sha256) => ("sha256", "64 hexadecimal digits"),
-            _ if !sizes().all(|size| (1..1 << 40).contains(&size)) => ("files", "files with their sizes"),
-            _ if self.files.is_empty() || !self.files.iter().all(|file| is_inside(&file.path)) => {
-                ("files", "one or more paths inside the folder of the release")
-            }
-            _ => return None,
-        };
-        Some((format!("install.{field}"), expected.into()))
+    /// Whether what is downloaded is the program itself.
+    pub fn is_program(&self) -> bool {
+        self.format == Format::Binary
     }
 }
 

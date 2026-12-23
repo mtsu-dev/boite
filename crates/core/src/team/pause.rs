@@ -1,8 +1,8 @@
 //! Stopping a team and letting it go on. A pause says who made it, and so who may lift it.
 
-use super::{changed, child, children, far, is_at_work, is_child, near, put_config};
+use super::{changed, child, children, far, is_at_work, is_child, near, paused, put_config};
 use crate::{
-    Caller, council,
+    Caller, agent, council,
     error::{Result, refuse},
     letters,
     store::{Db, Document, Tx},
@@ -12,7 +12,7 @@ use api::{
     ThreadId, Time,
     team::{Config, MemberParams, PauseOrigin, Resumed, StoppedTeam},
     threads::{BackgroundWait, Thread},
-    turns::{Turn, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 
 /// Of two pauses, the one that is harder to lift stays.
@@ -69,9 +69,12 @@ pub fn unpause(tx: &mut Tx, root: ThreadId) -> Result<()> {
 /// Stops every child that has something to do, and the round of a council. Says how many had.
 pub fn stop_children(tx: &mut Tx, root: ThreadId) -> Result<u32> {
     let mut stopped = u32::from(stop_round(tx, root)?) + far::stop_all(tx, root)?;
-    for child in near(tx, root)?.iter().filter(|child| is_at_work(child)) {
-        turns::stop_all(tx, child.id)?;
-        stopped += 1;
+    for child in near(tx, root)? {
+        agent::stays(tx, child.id)?;
+        if is_at_work(&child) {
+            turns::stop_all(tx, child.id)?;
+            stopped += 1;
+        }
     }
     Ok(stopped)
 }
@@ -80,26 +83,47 @@ fn stop_round(tx: &mut Tx, root: ThreadId) -> Result<bool> {
     council::stop_round(tx, root, "Stopped with the subagents of the thread that started it.")
 }
 
-/// The letters that waited for the end of a pause are read.
+/// What waited for the end of a pause goes on: letters are read, and a child whose work ended meanwhile is asked for its
+/// result.
 pub fn let_read(tx: &mut Tx, root: ThreadId) -> Result<()> {
     turns::read_letters(tx, root)?;
-    near(tx, root)?.iter().try_for_each(|child| turns::read_letters(tx, child.id))
+    for child in near(tx, root)? {
+        turns::read_letters(tx, child.id)?;
+        if matches!(child.background_wait, Some(BackgroundWait::Waiting { until: Some(at), .. }) if at <= tx.now) {
+            turns::not_woken(tx, child.id)?;
+        }
+    }
+    Ok(())
 }
 
 /// A conversation is stopped, and by whom: a person who stops a parent wants its team to stop too. Says whether it
 /// had something to do.
 pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
-    let children = children(tx, thread)?;
-    let has_news = !children.is_empty() && (letters::waits(tx, thread)? || workflows::has_news(tx, thread)?);
-    let works = children.iter().any(is_at_work);
+    let is_live = is_live(tx, thread)?;
     let had_runs = workflows::stop(tx, thread, "Stopped with its thread")?;
     let had_round = stop_round(tx, thread)?;
-    if tx.caller.is_agent() || !has_news && !works && !had_runs {
+    if tx.caller.is_agent() || !is_live {
         return Ok(had_runs || had_round);
     }
     pause(tx, thread, PauseOrigin::Stop)?;
     stop_children(tx, thread)?;
     Ok(true)
+}
+
+/// A parent goes away with children at work, or with news of them: what they left does not go on by itself once it is
+/// back.
+pub fn left(tx: &mut Tx, parent: ThreadId) -> Result<()> {
+    if is_live(tx, parent)? { pause(tx, parent, PauseOrigin::Stop) } else { Ok(()) }
+}
+
+/// Whether a parent has children or runs at work, or news of them that it did not read. Those that are done are history,
+/// and no pause that somebody has to lift is worth it.
+fn is_live(db: &Db, parent: ThreadId) -> Result<bool> {
+    let children = children(db, parent)?;
+    let is_woken = |turn: &Turn| turn.execution.operation == Some(Operation::Delegation);
+    Ok(children.iter().any(is_at_work)
+        || workflows::has_open(db, parent)?
+        || !children.is_empty() && (letters::waits(db, parent)? || turns::active(db, parent)?.iter().any(is_woken)))
 }
 
 pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> Result<StoppedTeam> {
@@ -118,18 +142,20 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
         }
         Some(one) => {
             let works = is_at_work(&one) || !turns::active(tx, one.id)?.is_empty();
+            agent::stays(tx, one.id)?;
             turns::stop_all(tx, one.id)?;
             u32::from(works)
         }
         None => {
-            // First, or the end of the first child would wake the parent.
-            let agent = tx.caller.is_agent();
-            pause(tx, thread_id, if agent { PauseOrigin::Agent } else { PauseOrigin::Owner })?;
+            // First, or the end of the first child would wake the parent. A round of a council is no reason for a pause.
+            if is_live(tx, thread_id)? {
+                pause(tx, thread_id, if tx.caller.is_agent() { PauseOrigin::Agent } else { PauseOrigin::Stop })?;
+            }
             stop_children(tx, thread_id)?
         }
     };
     changed(tx, thread_id);
-    Ok(StoppedTeam { stopped })
+    Ok(StoppedTeam { stopped, pending: None })
 }
 
 pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberParams) -> Result<Resumed> {
@@ -157,20 +183,20 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
     };
     let mut agents = vec![];
     for member in members {
+        let Some(turn) = turns::last(tx, member.id)? else { continue };
+        // One that was just stopped may still be on its way to its end.
+        let stops = turn.status == TurnStatus::Running && turns::is_stopping(tx, member.id)?;
+        let was_paused = turn.status == TurnStatus::Stopped && since.is_some_and(|at| turn.finished_at >= Some(at));
+        let is_cut = matches!(member.background_wait, Some(BackgroundWait::Interrupted { .. }));
         // All of them are those that the pause stopped. One by its name is whatever became of it.
-        let Some(turn) = turns::last(tx, member.id)?.filter(|turn| {
-            agent_id.is_some()
-                || turn.status == TurnStatus::Stopped && since.is_some_and(|at| turn.finished_at >= Some(at))
-                || matches!(member.background_wait, Some(BackgroundWait::Interrupted { .. }))
-        }) else {
+        if agent_id.is_none() && !(stops && unpaused || was_paused || is_cut) {
             continue;
-        };
+        }
+        let turn = if stops { Turn { status: TurnStatus::Stopped, ..turn } } else { turn };
         if let Some(why) = cut_short(&member, &turn) {
-            let lead = format!(
-                "Continue your task from where your last turn stopped ({why}). Check what is already done before redoing \
-                 anything, then finish and end with your result."
-            );
-            turns::take_up(tx, &member, &turn, &lead, "Continues its task")?;
+            if !agent::holds(tx, member.id, &why)? {
+                take_up(tx, &member, &why)?;
+            }
             agents.push(member.id);
         }
     }
@@ -178,6 +204,30 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
     let_read(tx, root)?;
     changed(tx, root);
     Ok(Resumed { unpaused, agents, runs })
+}
+
+/// A child whose background work ended under it goes on with its task, unless its team stands still.
+pub fn go_on(tx: &mut Tx, child: &Thread) -> Result<()> {
+    let (Some(root), Some(turn)) = (child.parent_thread_id, turns::last(tx, child.id)?) else { return Ok(()) };
+    let is_cut = matches!(child.background_wait, Some(BackgroundWait::Interrupted { .. }));
+    if !is_cut || paused(tx, root)?.is_some() {
+        return Ok(());
+    }
+    if let Some(why) = cut_short(child, &turn) {
+        take_up(tx, child, &why)?;
+    }
+    changed(tx, root);
+    Ok(())
+}
+
+/// A child goes on with the task of its last turn, which something cut.
+pub fn take_up(tx: &mut Tx, child: &Thread, why: &str) -> Result<()> {
+    let Some(turn) = turns::last(tx, child.id)? else { return Ok(()) };
+    let lead = format!(
+        "Continue your task from where your last turn stopped ({why}). Check what is already done before redoing \
+         anything, then finish and end with your result."
+    );
+    turns::take_up(tx, child, &turn, &lead, "Continues its task").map(drop)
 }
 
 /// What kept a child at rest from its result, if something did.

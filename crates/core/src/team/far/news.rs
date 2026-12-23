@@ -15,7 +15,7 @@ use crate::{
     letters,
     store::{Db, Document, Row, Tx},
     team::ends::LONGEST,
-    turns,
+    turns, words, workflows,
 };
 use api::{
     ThreadId, Time,
@@ -98,7 +98,8 @@ async fn stop(app: &'static App, to: &Member) -> Result<()> {
         let (child_id, stop) = (away.child?, away.stop?);
         let key = format!("child:{child_id}:{}", stop.seq);
         let silent = stop.silent && !stop.retire;
-        Some(Stop { key, seq: stop.seq, parent_id: away.parent, child_id, retire: stop.retire, silent })
+        let workflow = away.work.is_some() && !stop.retire;
+        Some(Stop { key, seq: stop.seq, parent_id: away.parent, child_id, retire: stop.retire, silent, workflow })
     });
     let stops = stops.map(|stop| Ok(to_raw_value(&stop)?)).collect::<Result<Vec<_>>>()?;
     if stops.is_empty() {
@@ -115,7 +116,7 @@ async fn stop(app: &'static App, to: &Member) -> Result<()> {
         }
         // That was all that was left of those whose parent is gone.
         let gone = "DELETE FROM away WHERE data ->> 'stop' IS NULL AND parent NOT IN (SELECT id FROM threads)
-                      AND parent NOT IN (SELECT id FROM trash)";
+                      AND parent NOT IN (SELECT id FROM trash UNION ALL SELECT id FROM shelved)";
         tx.execute(gone, []).map(drop)
     })
 }
@@ -130,7 +131,8 @@ async fn report(app: &'static App, to: &Member, child: ThreadId) -> Result<()> {
         let mut letters = letters::for_machine(view, child, &to.card.core_id)?;
         let is_all = letters.len() <= LETTERS;
         letters.truncate(LETTERS);
-        Ok((guest, Some(state(view, child)?), letters, is_all))
+        let state = state(view, &guest)?;
+        Ok((guest, Some(state), letters, is_all))
     })?;
     let (guest, state, letters, is_all) = sent;
     let entry = |key: String, letter: Option<Said>| Report {
@@ -143,8 +145,8 @@ async fn report(app: &'static App, to: &Member, child: ThreadId) -> Result<()> {
         removed: guest.gone,
         letter,
     };
-    let mut reports = vec![entry(format!("state:{child}"), None)];
-    reports.extend(letters.iter().map(|letter| {
+    // What it says of its end comes before that it has: the run of a step reads why.
+    let reports = letters.iter().map(|letter| {
         // The name that says that a result is none.
         let request_id = match letter.id.strip_prefix("interrupted:") {
             Some(turn) => format!("result:interrupted:{turn}"),
@@ -153,8 +155,9 @@ async fn report(app: &'static App, to: &Member, child: ThreadId) -> Result<()> {
         let origin = if letter.origin == Origin::User { Origin::Agent } else { letter.origin };
         let said = Said { origin, request_id, text: letter.text.clone(), checkpoint: letter.checkpoint };
         entry(format!("letter:{child}:{}", said.request_id), Some(said))
-    }));
-    let reports = reports.iter().map(to_raw_value).collect::<serde_json::Result<Vec<_>>>()?;
+    });
+    let reports = reports.chain([entry(format!("state:{child}"), None)]);
+    let reports = reports.map(|report| to_raw_value(&report)).collect::<serde_json::Result<Vec<_>>>()?;
     last_word(to, ask::ask::<ask::Report>(app, to, &Reports { reports }).await)?;
     app.write(|tx| {
         letters.iter().try_for_each(|letter| letters::delivered(tx, &letter.id))?;
@@ -189,12 +192,18 @@ pub async fn heard(app: &'static App, from: Member, Reports { reports }: Reports
 fn take_in(tx: &mut Tx, from: &Member, report: Report) -> Result<()> {
     let Report { parent_id: root, child_id: child, request_id, at, state, removed, letter, .. } = report;
     let its_own = "WHERE parent = ?1 AND machine = ?2 AND (child = ?3 OR child IS NULL AND data ->> 'request' = ?4)";
-    let Some(away) = tx.rows::<Away>(its_own, (root, &from.card.core_id, child, request_id))?.pop() else {
+    let Some(mut away) = tx.rows::<Away>(its_own, (root, &from.card.core_id, child, request_id))?.pop() else {
         return Ok(());
     };
     if removed {
         tx.remove::<Away>(away.id())?;
+        workflows::there::lost(tx, &away, &format!("the subagent on {} was deleted there", away.name))?;
         return moved(tx, root);
+    }
+    if let (Some(work), Some(said)) = (&mut away.work, &letter)
+        && let Some(Ok(turn)) = said.request_id.strip_prefix("result:interrupted:").map(str::parse)
+    {
+        work.interruption = Some((turn, words::start(&said.text, LONGEST)));
     }
     let away = hear(tx, from, away, child, at, state)?;
     close(tx, &away, child)?;
@@ -208,7 +217,7 @@ fn take_in(tx: &mut Tx, from: &Member, report: Report) -> Result<()> {
 fn close(tx: &mut Tx, away: &Away, child: ThreadId) -> Result<()> {
     let needs = away.state.iter().flat_map(|state| &state.needs_input);
     let open: Vec<_> = needs.map(|need| name(child, &format!("question:{}", need.id()))).collect();
-    let asked = "WHERE sender = ?1 AND reader = ?2 AND status = 'queued' AND data ->> 'origin' = 'question'";
+    let asked = "WHERE sender = ?1 AND reader = ?2 AND status = 'received' AND data ->> 'origin' = 'question'";
     for letter in letters::all(tx, asked, (child, away.parent))? {
         if !open.contains(&letter.id) {
             letters::withdraw(tx, &letter.id, "The question closed before it was delivered")?;
@@ -228,16 +237,20 @@ fn post(tx: &mut Tx, away: &Away, child: ThreadId, said: Said) -> Result<()> {
     if origin == Origin::User || request_id.is_empty() || request_id.len() > 160 || !(1..=LONGEST).contains(&length) {
         refuse!("a letter of {child} is none");
     }
+    // The answer of a step goes to its run, and its questions stay on its card.
+    if away.work.is_some() && origin != Origin::Agent {
+        return Ok(());
+    }
     let Some(parent) = tx.find::<Thread>(away.parent)?.filter(|parent| !parent.archived) else { return Ok(()) };
     if !Config::of(tx, parent.id)?.enabled {
         return Ok(());
     }
     let thread = away.thread().transpose()?;
-    let letter = letters::new(tx, name(child, &request_id), origin, &parent, &parent, text);
+    let letter = letters::of_team(tx, name(child, &request_id), origin, &parent, &parent, text)?;
     let from = Correspondent {
         core_id: away.machine.clone(),
         machine: away.name.clone(),
-        thread_id: child,
+        thread_id: child.into(),
         title: thread.as_ref().map_or_else(|| away.title.clone(), |thread| thread.title.clone()),
         status: thread.map_or(ThreadStatus::Idle, |thread| thread.status),
         project: away.state.as_ref().and_then(|state| state.project.clone()),

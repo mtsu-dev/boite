@@ -15,12 +15,23 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+/// What a browser finds where the core came without the app.
+const NO_APP: &str = "<!doctype html><meta charset=\"utf-8\"><title>Boite core</title>\
+    <p>Boite core is running; the UI is not built</p>";
+
 pub async fn answer<B>(folder: &Path, request: &Request<B>) -> Response<Body> {
     let path = match request.uri().path() {
         "/" => "/index.html",
         path => path,
     };
     let Some(found) = File::find(folder, path, request.headers()).await else {
+        if path == "/index.html" {
+            let mut page = Response::new(whole(NO_APP));
+            page.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(kind(path)));
+            page.headers_mut().insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'self'"));
+            page.headers_mut().insert(X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+            return page;
+        }
         return reply(StatusCode::NOT_FOUND, &json!({ "error": "There is nothing here." }));
     };
     let mut response = Response::new(Body::default());
@@ -67,14 +78,7 @@ impl File {
         if !inside.components().all(|part| matches!(part, Component::Normal(_))) {
             return None;
         }
-        let accepted = headers.get(ACCEPT_ENCODING).and_then(|accepted| accepted.to_str().ok()).unwrap_or_default();
-        let reads = |encoding: &str| {
-            accepted.split(',').any(|given| {
-                let (name, quality) = given.split_once(';').unwrap_or((given, ""));
-                name.trim() == encoding && quality.replace(' ', "").trim_start_matches("q=").parse() != Ok(0.0)
-            })
-        };
-        let forms = [("br", ".br"), ("gzip", ".gz")].into_iter().filter(|(encoding, _)| reads(encoding));
+        let forms = [("br", ".br"), ("gzip", ".gz")].into_iter().filter(|(encoding, _)| reads(headers, encoding));
         for (encoding, suffix) in forms.map(|(encoding, suffix)| (Some(encoding), suffix)).chain([(None, "")]) {
             let mut file = folder.join(&inside).into_os_string();
             file.push(suffix);
@@ -87,6 +91,15 @@ impl File {
         }
         None
     }
+}
+
+/// Whether a browser takes what is packed so.
+pub fn reads(headers: &HeaderMap, encoding: &str) -> bool {
+    let accepted = headers.get(ACCEPT_ENCODING).and_then(|accepted| accepted.to_str().ok()).unwrap_or_default();
+    accepted.split(',').any(|given| {
+        let (name, quality) = given.split_once(';').unwrap_or((given, ""));
+        name.trim() == encoding && quality.replace(' ', "").trim_start_matches("q=").parse() != Ok(0.0)
+    })
 }
 
 /// How long a browser may go without asking again. The names of the built files change with what they hold.

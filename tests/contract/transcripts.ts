@@ -14,7 +14,8 @@ async function refused(call: Promise<unknown>, field?: string): Promise<void> {
   const raw = error as { code?: number; data?: { field?: unknown }; rpc?: { code?: number; data?: { field?: unknown } } };
   const got = raw.rpc ?? raw;
   check(got.code === RpcErrorCode.Refused, `expected a refusal, got ${String(got.code)} (${error instanceof Error ? error.message : String(error)})`);
-  if (field !== undefined) check(got.data?.field === field, `expected field ${field}, got ${String(got.data?.field)}`);
+  // A core may name the part of the field it cannot take.
+  if (field !== undefined) check(String(got.data?.field).split('.')[0] === field, `expected field ${field}, got ${String(got.data?.field)}`);
 }
 
 export const TRANSCRIPT_SCENARIOS: Record<string, Scenario> = {

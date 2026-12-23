@@ -156,13 +156,16 @@ async fn prepare(app: &'static App, id: &str, from: &Member, offer: Offer) -> Re
         gate(tx)?;
         hold(tx, id)?;
         let project = tx.get::<Project>(offer.project_id.parse().map_err(Error::Refused)?)?;
-        Ok((project, runs_on(tx, app, &offer.agent)?))
+        let Some(thread) = runs_on(tx, app, &offer.agent)? else {
+            refuse!("No agent is signed in on {}", group::own_name());
+        };
+        Ok((project, thread))
     })?;
     let (identity, head) = work::identity(project.path.as_ref()).await?;
     if !offer.identity.is(&identity) || offer.workspace.is_some() != head.is_some() || project.kind.is_some() {
         refuse!("The destination folder no longer matches the source project");
     }
-    (thread.project_id, thread.cwd) = (Some(project.id), projects::folder_of(&project)?);
+    (thread.project_id, thread.cwd) = (Some(project.id), projects::folder_of(&project, &offer.from.title)?);
     (thread.title, thread.title_source) = (offer.from.title.clone(), TitleSource::User);
     let place = match &offer.workspace {
         Some(work) => Some(settle(app, id, &project, &mut thread, work).await?),
@@ -187,7 +190,7 @@ async fn settle(
     let folder = scratch(app, id);
     fs::create_dir_all(&folder).await?;
     let data = fs::read(folder.join("work")).await.unwrap_or_default();
-    let _alone = app.repositories.lock(project.path.clone().into()).await;
+    let _alone = worktrees::gate(app, &project.path).await;
     let own: String = thread.id.as_str().chars().rev().take(8).collect();
     let branch = work::free_branch(project.path.as_ref(), work.branch.as_deref(), &own).await?;
     let path = worktrees::place(app, project, &branch).await?;
@@ -198,7 +201,7 @@ async fn settle(
     place.tree = Some(work::unpack(&place, work, &data, &folder).await?);
     thread.cwd = work::inside(&place, &work.subdirectory).await?.to_string_lossy().into_owned();
     thread.branch = Some(place.branch.clone());
-    thread.worktree_start = Some(Start { commit: place.head.clone(), fallback: None });
+    thread.worktree_start = Some(Start { commit: place.head.clone(), fallback: None, diverged: None });
     Ok(place)
 }
 
@@ -217,16 +220,14 @@ fn notice(machine: &str, from: &Link, project: &Project, cwd: &str) -> Notice {
 }
 
 /// A blank conversation with the same agent if it is signed in here, or else with one that is.
-pub fn runs_on(db: &Db, app: &App, asked: &Agent) -> Result<Thread> {
+pub fn runs_on(db: &Db, app: &App, asked: &Agent) -> Result<Option<Thread>> {
     let accounts = db.rows::<Account>("ORDER BY rowid", [])?;
     let known = app.providers.available();
     let signed_in = |id: &str| accounts::first_choice(accounts.iter().filter(|account| account.provider_id == id));
     let same = known.iter().find(|provider| provider.id == asked.provider_id);
     let other = || known.iter().filter_map(|provider| Some((provider, signed_in(&provider.id)?))).next();
     let found = same.and_then(|provider| Some((provider, signed_in(&provider.id)?))).or_else(other);
-    let Some((provider, account)) = found else {
-        refuse!("No agent is signed in on {}", group::own_name());
-    };
+    let Some((provider, account)) = found else { return Ok(None) };
     let mut thread = threads::blank(Time::now(), account, String::new());
     let offered = models::offered(db, provider, account.id)?;
     let is_offered = |model: &String| offered.as_ref().is_none_or(|all| all.iter().any(|it| it.id == *model));
@@ -235,7 +236,7 @@ pub fn runs_on(db: &Db, app: &App, asked: &Agent) -> Result<Thread> {
     {
         (thread.model, thread.effort, thread.speed) = (Some(model), asked.effort.clone(), asked.speed.clone());
     }
-    Ok(thread)
+    Ok(Some(thread))
 }
 
 /// Shows a conversation to everybody, or refuses to. From then on it lives here.

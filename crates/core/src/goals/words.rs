@@ -8,17 +8,15 @@ pub const BLOCKED: &str = "[BOITE_GOAL_BLOCKED]";
 /// How much of the answer of a turn of a loop is kept.
 const SUMMARY: usize = 4000;
 
-/// `/cost` is no answer, `/home/me/notes.md` is.
-pub fn is_command(said: &str) -> bool {
-    let name = said.split_whitespace().next().and_then(|word| word.strip_prefix('/'));
-    name.is_some_and(|name| !name.is_empty() && name.chars().all(|it| it.is_ascii_alphanumeric() || "-_:".contains(it)))
-}
-
 /// The answer, without what it says to us.
-pub fn summary(texts: &[String]) -> String {
+pub fn without_claims(texts: &[String]) -> String {
     let texts = texts.join("\n");
     let lines = texts.lines().filter(|line| ![REACHED, BLOCKED].contains(&line.trim()));
-    start(lines.collect::<Vec<_>>().join("\n").trim(), SUMMARY)
+    lines.collect::<Vec<_>>().join("\n").trim().into()
+}
+
+pub fn summary(texts: &[String]) -> String {
+    start(&without_claims(texts), SUMMARY)
 }
 
 /// The line a text ends with, unless it is code.

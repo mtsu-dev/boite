@@ -1,7 +1,8 @@
 //! The folder of a test, and the project in it.
 
 use super::PATIENCE;
-use serde_json::Value;
+use api::ThreadId;
+use serde_json::{Value, json};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -19,7 +20,12 @@ pub struct Folder(PathBuf);
 impl Folder {
     pub fn new() -> Self {
         static MADE: AtomicU32 = AtomicU32::new(0);
-        let folder = env::temp_dir().join(format!("boite-it-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
+        // Where it really is, for an agent in it says so.
+        let folder = host::real(env::temp_dir()).unwrap().join(format!(
+            "boite-it-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, Relaxed)
+        ));
         fs::create_dir_all(folder.join("project")).unwrap();
         fs::create_dir(folder.join("bin")).unwrap();
         Self(folder)
@@ -34,27 +40,58 @@ impl Folder {
         self.0.join("data")
     }
 
+    /// The home folder of whoever its core works for.
+    pub fn home(&self) -> PathBuf {
+        self.0.join("home")
+    }
+
     /// The `PATH` of its core: its own `bin`, then what this machine has but for the agents. A core asks those it finds
     /// for their models, and twenty tests at once would start each of them twenty times.
     pub fn programs(&self) -> String {
         let has = |folder: &Path, name: &str| {
             ["", ".exe", ".cmd"].iter().any(|end| folder.join(format!("{name}{end}")).is_file())
         };
-        let is_plain = |folder: &PathBuf| has(folder, "git") || !AGENTS.iter().any(|name| has(folder, name));
+        let is_plain = |folder: &PathBuf| !AGENTS.iter().any(|name| has(folder, name));
         let machine = env::var_os("PATH").unwrap_or_default();
-        let folders = env::split_paths(&machine).filter(is_plain);
+        // One with Git stays all the same if no other has it.
+        let lacks_git = !env::split_paths(&machine).any(|folder| is_plain(&folder) && has(&folder, "git"));
+        let stays = |folder: &PathBuf| is_plain(folder) || lacks_git && has(folder, "git");
+        let folders = env::split_paths(&machine).filter(stays);
         env::join_paths([self.0.join("bin")].into_iter().chain(folders)).unwrap().into_string().unwrap()
     }
 
     /// Has the core find an agent of this machine, and the Node beside it.
     pub fn brings(&self, agent: &Path) {
+        let bin = self.0.join("bin");
         for program in [agent.to_path_buf(), agent.with_file_name("node")].iter().filter(|program| program.is_file()) {
-            let here = self.0.join("bin").join(program.file_stem().unwrap());
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(program, here).unwrap();
-            #[cfg(windows)]
-            fs::write(here.with_extension("cmd"), format!("@\"{}\" %*\r\n", program.display())).unwrap();
+            let here = bin.join(program.file_name().unwrap());
+            match program.extension() {
+                // It names what it starts from its own folder.
+                Some(_) => fs::write(here, format!("@\"{}\" %*\r\n", program.display())).unwrap(),
+                None => host::link_file(program, &here).unwrap(),
+            }
         }
+        // On Windows npm has the packages beside the scripts that start them, and Boite starts no script.
+        let packages = agent.with_file_name("node_modules");
+        if packages.is_dir() {
+            host::link_folder(&packages, &bin.join("node_modules")).unwrap();
+        }
+    }
+
+    /// Adds a test agent of another name. It offers these models, each at two levels and at the speed `fast`.
+    pub fn offers(&self, id: &str, models: &[&str]) {
+        let shipped = include_str!("../../../../../packages/core/src/providers/shipped/echo.json");
+        let mut file: Value = serde_json::from_str(shipped).unwrap();
+        let levels = file["models"][0]["effort"].clone();
+        let model = |id: &&str| {
+            let speeds = [json!({ "id": "fast", "label": "Fast" })];
+            json!({ "id": id, "name": id, "effort": levels, "speeds": speeds })
+        };
+        file["models"] = models.iter().map(model).collect();
+        file["profiles"][env::consts::OS]["executable"] =
+            json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+        (file["id"], file["name"]) = (json!(id), json!(id));
+        write(&self.data(), &format!("providers/{id}.json"), file.to_string());
     }
 
     /// The journal, for what no client can do to it.
@@ -87,6 +124,12 @@ impl Folder {
         look(self.path(), words).into_iter().filter(|file| !file.starts_with(self.data())).collect()
     }
 
+    /// Has a conversation be on a model that its account listed when it was chosen.
+    pub fn is_on(&self, thread: ThreadId, model: &str, effort: &str) {
+        let sql = "UPDATE threads SET data = json_set(data, '$.model', ?2, '$.effort', ?3) WHERE id = ?1";
+        assert_eq!(self.journal().execute(sql, [&*thread.to_string(), model, effort]).unwrap(), 1);
+    }
+
     /// Has every conversation be one its agent never heard of, by the name of `session`.
     pub fn lose(&self, session: &str) {
         self.journal().execute("UPDATE threads SET data = json_set(data, '$.sessionId', ?1)", [session]).unwrap();
@@ -112,9 +155,17 @@ pub fn write(folder: &Path, name: &str, text: impl AsRef<[u8]>) {
     fs::write(folder.join(name), text).unwrap();
 }
 
+/// Has the core find a release of an agent as it installs one. The files it is made of are there already.
+pub fn install(data: &Path, agent: &str, files: &[&str]) {
+    let release = data.join(format!("agents/{agent}/releases/1.0.0"));
+    let whole = json!({ "version": "1.0.0", "files": files, "installedAt": 1 });
+    write(&release, ".install-complete.json", whole.to_string());
+    host::link_folder(&release, &data.join(format!("agents/{agent}/current"))).unwrap();
+}
+
 /// The project of a test, with a first commit.
 pub fn repository(folder: &Folder) -> PathBuf {
-    let project = folder.path().canonicalize().unwrap().join("project");
+    let project = folder.path().join("project");
     write(&project, "src/main.rs", "one\ntwo\n");
     write(&project, "old name.txt", "a file that will have another name\n".repeat(5));
     git(&project, &["init", "-q"]);

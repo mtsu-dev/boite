@@ -1,14 +1,15 @@
 //! What tests do with a conversation.
 
-use super::{Core, Folder};
+use super::{Core, Folder, soon};
 use api::{
     Json, ProjectId, RequestId, ThreadId, TurnId,
     accounts::{self, Account},
-    messages::{self, Decision, Message, Part, Tool},
+    composer,
+    messages::{self, Decision, Light, Message, Part, Role, Tool},
     permissions::{self, Permission},
-    projects,
+    projects, providers,
     questions::{self, Question, QuestionAnswer},
-    threads::{self, Thread, ThreadParams, Updated},
+    threads::{self, SubscribeParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -17,6 +18,11 @@ use std::fmt::Display;
 /// The smallest picture there is.
 pub const PIXEL: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+/// What a page leaves out for every interface: the bytes of files, which it fetches when it shows them.
+fn light() -> Light {
+    Light { compact_images: true, compact_files: true, ..Light::default() }
+}
 
 impl Core {
     /// Another core on the folder of one that ended, whose conversation this client hears.
@@ -49,8 +55,8 @@ impl Core {
             Some(account) => account,
             // An agent that nobody signed in on this machine has none by itself.
             None => {
-                let (provider_id, label) = (provider.into(), String::new());
-                self.call::<accounts::Add>(accounts::AddParams { provider_id, label, use_default_location: true }).await
+                let params = json!({ "providerId": provider, "label": "", "useDefaultLocation": true });
+                self.ask::<accounts::Add>(params).await
             }
         };
         let params = json!({ "projectId": project, "providerId": provider, "accountId": account.id,
@@ -68,9 +74,14 @@ impl Core {
         self.set(json!({ "warmProcessMinutes": 5 })).await;
     }
 
+    /// Closes a conversation: what happens in it is news from here on.
+    pub async fn unsubscribe(&self, thread_id: ThreadId) {
+        self.call::<threads::Unsubscribe>(ThreadParams { thread_id }).await;
+    }
+
     /// Hears what goes on in a conversation from here on.
     pub async fn subscribe(&self, thread_id: ThreadId) {
-        self.call::<threads::Subscribe>(ThreadParams { thread_id }).await;
+        self.call::<threads::Subscribe>(SubscribeParams { thread_id, channels: None }).await;
     }
 
     /// Changes the choices of a conversation, as its menus do.
@@ -79,12 +90,20 @@ impl Core {
         self.ask::<threads::Update>(change).await.read().unwrap()
     }
 
+    /// A model of its account that a conversation does not start on.
+    pub async fn other_model(&self, thread: &Thread) -> String {
+        let asked = json!({ "providerId": thread.provider_id, "accountId": thread.account_id });
+        let models = self.ask::<providers::Probe>(asked).await.models.read().unwrap();
+        models.into_iter().find(|model| !model.default && model.id != "default").unwrap().id
+    }
+
     pub async fn prompt(&self, thread_id: ThreadId, prompt: &str) -> Turn {
         let params = turns::StartParams {
             thread_id,
             prompt: prompt.into(),
             attachments: vec![],
             attachment_ids: vec![],
+            preview_references: vec![],
             expected_selection_version: None,
             client_request_id: None,
         };
@@ -95,6 +114,22 @@ impl Core {
     pub async fn prompt_as(&self, request: &str, thread_id: ThreadId, prompt: &str) -> Turn {
         let params = json!({ "threadId": thread_id, "prompt": prompt, "clientRequestId": request });
         self.ask::<turns::Start>(params).await
+    }
+
+    /// A prompt for a conversation at work, which goes once that is over.
+    pub async fn queue_up(&self, thread: ThreadId, prompt: &str) {
+        let asked = json!({ "threadId": thread, "prompt": prompt, "clientRequestId": TurnId::new() });
+        assert_eq!(self.ask::<composer::Enqueue>(asked).await.status, composer::Standing::Queued);
+    }
+
+    /// The next turn that ends in a conversation.
+    pub async fn next_end(&mut self, thread: ThreadId) -> Turn {
+        self.hear::<turns::Finished>(|event| event.0.thread_id == thread).await.0
+    }
+
+    /// Waits until a conversation has nothing to do, not even what others wrote to it.
+    pub async fn rests(&self, thread: ThreadId) {
+        soon("it rests", async || self.row(thread).await.status == ThreadStatus::Idle).await;
     }
 
     /// A prompt, and its turn once that is over.
@@ -121,8 +156,33 @@ impl Core {
         serde_json::from_value(self.open(thread).await).unwrap()
     }
 
+    /// What every conversation is at, for whoever waited in vain.
+    pub async fn standing(&self) -> String {
+        let mut said = String::new();
+        for thread in self.ask::<threads::List>(json!({})).await.read().unwrap() {
+            said += &format!("\n{} {:?} {}", thread.id, thread.status, thread.title);
+            for turn in self.open(thread.id).await["turns"].as_array().into_iter().flatten() {
+                let told = ["id", "status", "execution", "queuedAt", "startedAt", "finishedAt", "error"];
+                said += &format!("\n   {}", told.map(|field| turn[field].to_string()).join(" "));
+            }
+            let last: String = self.last_words(thread.id).await.chars().take(600).collect();
+            said += &format!("\n   the last words: {last}");
+        }
+        said
+    }
+
     pub async fn finished(&mut self, turn: TurnId) -> Turn {
         self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
+    }
+
+    /// The end of a turn that the core before this one began. It can be over before anybody asks this one.
+    pub async fn finished_since(&mut self, turn: &Turn) -> Turn {
+        self.subscribe(turn.thread_id).await;
+        let turns: Vec<Turn> = serde_json::from_value(self.open(turn.thread_id).await["turns"].take()).unwrap();
+        match turns.into_iter().find(|known| known.id == turn.id && known.finished_at.is_some()) {
+            Some(turn) => turn,
+            None => self.finished(turn.id).await,
+        }
     }
 
     /// The end of a turn that went well.
@@ -134,8 +194,9 @@ impl Core {
 
     /// Something more for a turn that runs, which takes it.
     pub async fn steer(&self, turn: &Turn, prompt: &str) {
+        let request = prompt.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
         let more =
-            json!({ "threadId": turn.thread_id, "turnId": turn.id, "prompt": prompt, "clientRequestId": prompt });
+            json!({ "threadId": turn.thread_id, "turnId": turn.id, "prompt": prompt, "clientRequestId": request });
         assert!(self.ask::<turns::Steer>(more).await.accepted);
     }
 
@@ -162,14 +223,20 @@ impl Core {
     }
 
     async fn page(&self, thread_id: ThreadId, from: Option<usize>) -> Vec<Message> {
-        let params =
-            messages::ListParams { thread_id, before: None, after: None, from, limit: Some(100), max_bytes: None };
+        let (before, after, limit, max_bytes, light) = (None, None, Some(100), None, light());
+        let params = messages::ListParams { thread_id, before, after, from, limit, max_bytes, light };
         self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()
     }
 
     /// What the last message of a conversation is made of.
     pub async fn parts(&self, thread: ThreadId) -> Vec<Part> {
         self.messages(thread).await.last().unwrap().parts.iter().map(|part| part.read().unwrap()).collect()
+    }
+
+    /// What people said in a conversation.
+    pub async fn said(&self, thread: ThreadId) -> Vec<String> {
+        let messages = self.messages(thread).await;
+        messages.iter().filter(|said| said.head.role == Role::User).map(|said| words(&said.parts)).collect()
     }
 
     /// The text of the last message of a conversation.
@@ -185,19 +252,19 @@ impl Core {
     /// Answers a question in words.
     pub async fn reply(&self, asked: &Question, text: &str) {
         let answer = QuestionAnswer { text: Some(text.into()), ..QuestionAnswer::default() };
-        let params = questions::AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer };
+        let params = questions::AnswerParams::new(asked.thread_id, asked.id, answer);
         self.call::<questions::Answer>(params).await;
     }
 
     pub async fn allow(&self, request_id: RequestId) {
-        let answer = permissions::AnswerParams { request_id, decision: Decision::Allow, always: false };
+        let answer = permissions::AnswerParams { request_id, decision: Decision::Allow, always: false, scope: None };
         self.call::<permissions::Answer>(answer).await;
     }
 
     /// Answers the next permission, and gives what it was for.
     pub async fn decide(&mut self, decision: Decision) -> Permission {
         let asked = self.hear::<permissions::Requested>(|_| true).await.0;
-        let answer = permissions::AnswerParams { request_id: asked.id, decision, always: false };
+        let answer = permissions::AnswerParams { request_id: asked.id, decision, always: false, scope: None };
         self.call::<permissions::Answer>(answer).await;
         asked
     }

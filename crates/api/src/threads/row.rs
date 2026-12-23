@@ -2,19 +2,30 @@
 
 use super::{BackgroundWait, BackgroundWork};
 use crate::{
-    AccountId, CouncilId, MochiSessionId, ProjectId, ThreadId, Time, TurnId,
+    AccountId, CouncilId, MessageId, MochiSessionId, ProjectId, ThreadId, Time, TurnId,
     activity::Controls,
     branches::ForkOrigin,
     context::ContextMode,
     is_false,
     moves::{MachineMove, Notice, PendingMove},
     none,
+    plugins::Actor,
     pulls::PullRequestWatch,
     team::Machine,
     turns::{Recovery, Retry},
     worktrees::{FolderGone, Start, WorktreeRemoved},
 };
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ArchiveReason {
+    Plugin {
+        archived_at: Time,
+        #[serde(flatten)]
+        by: Actor,
+    },
+}
 
 /// A row of the sidebar. The journal keeps it as the JSON clients receive, so a list is read without being decoded.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,11 +88,24 @@ pub struct Thread {
     pub status: ThreadStatus,
     #[serde(default)]
     pub running_since: Option<Time>,
+    /// When what goes on now was asked for. The turns that Boite adds to carry it on do not change it.
+    #[serde(default)]
+    pub request_since: Option<Time>,
+    /// For how many milliseconds the turn that runs stood on a person, until `waiting_since`.
+    #[serde(default)]
+    pub waited: Option<u64>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub waiting_since: Option<Time>,
     #[serde(default)]
     pub context: Option<Context>,
     #[serde(default)]
+    pub prompt_cache: Option<PromptCache>,
+    #[serde(default)]
     pub open_questions: u32,
     pub unread: bool,
+    /// The first answer that came while nobody watched, where whoever opens it begins to read.
+    #[serde(default, skip_serializing_if = "none")]
+    pub first_unread_message_id: Option<MessageId>,
     pub archived: bool,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "none")]
@@ -89,8 +113,14 @@ pub struct Thread {
     /// Its agent wants it in Done, which waits for the user to read the answer.
     #[serde(default)]
     pub agent_done_at: Option<Time>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default)]
     pub archived_at: Option<Time>,
+    /// Who put it away, when it was no person.
+    #[serde(default, skip_serializing_if = "none")]
+    pub archive_reason: Option<ArchiveReason>,
+    /// The plugin that made it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub created_by: Option<Actor>,
     /// Off the lists until then.
     #[serde(default)]
     pub snoozed_until: Option<Time>,
@@ -115,11 +145,17 @@ pub struct Thread {
     /// The conversation it works for is: it leaves with that one, and no notification or search tells of it.
     #[serde(default)]
     pub incognito_parent: bool,
+    /// The conversation it works for is that of a mochi, whose sidebar shows the work of its subagents by project.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub parent_is_bot: bool,
     #[serde(default)]
     pub activity_controls: Option<Controls>,
     /// A subagent has answered, and what it left running is to wake it. Or was.
     #[serde(default)]
     pub background_wait: Option<BackgroundWait>,
+    /// The last of its interruptions that a person was told of and put away.
+    #[serde(default)]
+    pub interruption_read_at: Option<Time>,
     /// Its subagents that asked something nobody answered yet.
     #[serde(default)]
     pub subagent_questions: Vec<Asking>,
@@ -194,11 +230,58 @@ pub enum PermissionMode {
 }
 
 /// How full the model's window is.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Context {
     pub tokens: u64,
     pub window: Option<u64>,
     pub at: Time,
+    /// The agent made its conversation shorter and has not said what is left. `tokens` is then 0 and says nothing.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pending: Option<bool>,
+    /// What there was before that. An agent that says as much again may only repeat itself.
+    #[serde(default, skip_serializing_if = "none")]
+    pub before: Option<u64>,
+    /// What the conversation had used by then, as the agent counts it. A reading with the same count is an old one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub billed: Option<u64>,
+    /// What `tokens` is made of, from an agent that says so. A conversation whose cache is cold costs more to go on with.
+    #[serde(default, skip_serializing_if = "none")]
+    pub breakdown: Option<Breakdown>,
+}
+
+/// The last request of an agent: what it read anew, what it had read before, and what it wrote.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Breakdown {
+    pub input: u64,
+    pub cache: u64,
+    pub output: u64,
+}
+
+/// How long the provider of an agent keeps what it was told. A prompt that comes in time is read from there, for a
+/// tenth of the price.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptCache {
+    /// When it was last used, which each use starts again.
+    pub at: Time,
+    pub ttl_seconds: u32,
+    /// The provider may keep it until then, and does not promise it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub max_seconds: Option<u32>,
+    pub source: CacheSource,
+    /// What the last turn read from it.
+    pub read_tokens: u64,
+    /// Another model or another account has none of it.
+    pub model: Option<String>,
+    pub account_id: AccountId,
+}
+
+/// Who says how long it is kept: the agent, or what its provider publishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CacheSource {
+    Reported,
+    Documented,
 }
 
 /// What the processes of a conversation use.

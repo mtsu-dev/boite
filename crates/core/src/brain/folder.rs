@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 /// The bytes of one file, the files, the folders, and how far below their catalog these are read.
@@ -33,6 +34,12 @@ const CATALOGS: [&str; 7] =
 const PLUGINS: [&str; 2] = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"];
 const SKIPPED: [&str; 5] = [".git", "node_modules", ".secrets", ".claude-plugin", ".codex-plugin"];
 const OUTSIDE: &str = "link points outside the brain folder";
+/// A disk may tell the time in steps this long: what was written this soon before it was read can change once more and
+/// look the same.
+const COARSE: Duration = Duration::from_secs(2);
+
+/// When a path was written and how long it is, if it is there.
+type Stamp = Option<(SystemTime, u64)>;
 
 pub struct Folder {
     pub root: PathBuf,
@@ -42,15 +49,33 @@ pub struct Folder {
     pub all: Vec<(Entry, String)>,
     pub problems: Vec<String>,
     seen: HashSet<PathBuf>,
+    /// Every path that was looked at, before it was read. A folder is written when something in it comes, goes or gets
+    /// another name.
+    stamps: Vec<(PathBuf, Stamp)>,
+    /// Whether these tell of every later change.
+    is_settled: bool,
 }
 
 impl Folder {
     pub fn read(root: &str) -> Result<Self> {
-        let real = match fs::canonicalize(root) {
+        Self::read_at(root, SystemTime::now())
+    }
+
+    fn read_at(root: &str, now: SystemTime) -> Result<Self> {
+        let real = match host::real(root) {
             Ok(real) if real.is_dir() => real,
             _ => refuse!("{root}: the folder of your instructions cannot be read. Choose it again in the settings."),
         };
-        let mut folder = Self { root: root.into(), real, all: vec![], problems: vec![], seen: HashSet::new() };
+        let coarse = now.checked_sub(COARSE);
+        let mut folder = Self {
+            root: root.into(),
+            real,
+            all: vec![],
+            problems: vec![],
+            seen: HashSet::new(),
+            stamps: vec![],
+            is_settled: true,
+        };
         for (file, _) in INSTRUCTIONS {
             folder.add(Kind::Instructions, &folder.root.join(file));
         }
@@ -60,7 +85,14 @@ impl Folder {
         if folder.is_full() {
             folder.problems.push(format!("Brain inventory reached {MOST} entries; some entries may be missing"));
         }
+        let mut dates = folder.stamps.iter().filter_map(|(_, stamp)| Some(stamp.as_ref()?.0));
+        folder.is_settled = dates.all(|date| Some(date) < coarse);
         Ok(folder)
+    }
+
+    /// Whether reading it again would say the same.
+    pub fn is_current(&self) -> bool {
+        self.is_settled && self.stamps.iter().all(|(path, before)| stamp(path) == *before)
     }
 
     /// What an agent is told of it, without the skills it finds by itself in `known`.
@@ -79,7 +111,7 @@ impl Folder {
                 Kind::Skill if entry.error.is_none() && entry.disable_model_invocation != Some(true) => {
                     let file = self.root.join(&entry.path);
                     // A write waits for this: the system is asked for no path that says nothing.
-                    if known.is_empty() || !file.canonicalize().is_ok_and(|file| known.contains(&file)) {
+                    if known.is_empty() || !host::real(&file).is_ok_and(|file| known.contains(&file)) {
                         skills.push(format!("{}: {}\nFile: {}", entry.name, entry.description, file.display()));
                     }
                 }
@@ -125,7 +157,8 @@ impl Folder {
     }
 
     fn walk(&mut self, folder: &Path, depth: usize) {
-        let Ok(real) = folder.canonicalize() else { return };
+        self.stamps.push((folder.into(), stamp(folder)));
+        let Ok(real) = host::real(folder) else { return };
         if !real.starts_with(&self.real) {
             return self.problems.push(format!("{}: {OUTSIDE}", folder.display()));
         }
@@ -154,6 +187,7 @@ impl Folder {
 
     /// Whether there is such a file. One that cannot be read says why.
     fn add(&mut self, kind: Kind, file: &Path) -> bool {
+        self.stamps.push((file.into(), stamp(file)));
         if fs::symlink_metadata(file).is_err() {
             return false;
         }
@@ -176,12 +210,17 @@ impl Folder {
     }
 
     fn text(&self, file: &Path) -> anyhow::Result<String> {
-        let real = file.canonicalize()?;
+        let real = host::real(file)?;
         ensure!(real.starts_with(&self.real), OUTSIDE);
         let about = fs::metadata(&real)?;
         ensure!(about.is_file() && about.len() <= LARGEST, "expected a file of at most {LARGEST} bytes");
         Ok(String::from_utf8_lossy(&fs::read(&real)?).into_owned())
     }
+}
+
+fn stamp(path: &Path) -> Stamp {
+    let about = fs::metadata(path).ok()?;
+    Some((about.modified().ok()?, about.len()))
 }
 
 fn name(path: &Path) -> String {
@@ -199,12 +238,13 @@ fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
         }
         Kind::Skill => heading(&text).context("expected YAML frontmatter with name and description")?,
     };
-    let value = |name: &str| values.get(name).map(|value| value.trim()).filter(|value| !value.is_empty());
+    let value = |name: &str| values.get(name).map(|value| plain(value)).filter(|value| !value.trim().is_empty());
     let named = value("name").context("name must be a nonempty string")?;
-    let description = value("description");
+    let (named, description) = (named.trim(), value("description"));
     ensure!(entry.kind == Kind::Plugin || description.is_some(), "description must be a nonempty string");
-    entry.disable_model_invocation = match value("disable-model-invocation") {
-        None => None,
+    // Between quotes it would be a text.
+    entry.disable_model_invocation = match values.get("disable-model-invocation").map(|value| value.trim()) {
+        None | Some("") => None,
         Some("true") => Some(true),
         Some("false") => Some(false),
         Some(_) => bail!("disable-model-invocation must be a boolean"),
@@ -214,12 +254,11 @@ fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
         bail!("manual skill name must be a nonempty command token without whitespace");
     }
     entry.name = words::start(named, NAME);
-    entry.description = words::start(description.unwrap_or_default(), DESCRIPTION);
+    entry.description = words::start(description.unwrap_or_default().trim(), DESCRIPTION);
     Ok(body.into())
 }
 
-/// The `name: value` lines between the two `---` at the top of a text, and what follows them. It knows the few ways that
-/// YAML has to write a text, each of which comes out as one line.
+/// The `name: value` lines between the two `---` at the top of a text, as they are written, and what follows them.
 fn heading(text: &str) -> Option<(BTreeMap<String, String>, &str)> {
     let mut lines = text.split_inclusive('\n');
     let first = lines.next()?;
@@ -232,7 +271,6 @@ fn heading(text: &str) -> Option<(BTreeMap<String, String>, &str)> {
     for line in lines {
         at += line.len();
         if line.trim_end() == "---" {
-            let values = values.into_iter().map(|(name, value)| (name, plain(&value))).collect();
             return Some((values, &text[at..]));
         }
         match line.split_once(':').filter(|_| !line.starts_with([' ', '\t', '#', '-'])) {
@@ -247,6 +285,7 @@ fn heading(text: &str) -> Option<(BTreeMap<String, String>, &str)> {
     None
 }
 
+/// A text in one of the few ways that YAML has to write one, on one line.
 fn plain(value: &str) -> String {
     let value = value.trim();
     let is_quoted = |quote| value.len() > 1 && value.starts_with(quote) && value.ends_with(quote);
@@ -264,7 +303,78 @@ fn plain(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::heading;
+    use super::*;
+
+    /// A folder of a test, in which it writes.
+    struct Own(PathBuf);
+
+    impl Own {
+        fn new(name: &str) -> Self {
+            Self(std::env::temp_dir().join(format!("boite-brain-{name}-{}", std::process::id())))
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let path = self.0.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        /// As it is read an hour from now, when nothing in it is new.
+        fn later(&self) -> Folder {
+            Folder::read_at(self.0.to_str().unwrap(), SystemTime::now() + Duration::from_secs(3600)).unwrap()
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn a_folder_is_read_again_when_something_in_it_changed() {
+        let own = Own::new("changes");
+        own.write("AGENTS.md", "Be kind.");
+        own.write("skills/one/SKILL.md", "---\nname: one\ndescription: First\n---\n");
+        let now = Folder::read(own.0.to_str().unwrap()).unwrap();
+        assert!(!now.is_current(), "it may change in the same tick");
+        let before = own.later();
+        assert!(before.is_current() && before.all.len() == 2);
+        for (change, path) in [("another text", "AGENTS.md"), ("a new skill", "skills/two/SKILL.md"), ("", "GEMINI.md")]
+        {
+            let before = own.later();
+            own.write(path, change);
+            assert!(!before.is_current(), "{path}");
+        }
+        let before = own.later();
+        fs::remove_dir_all(own.0.join("skills/one")).unwrap();
+        assert!(!before.is_current());
+    }
+
+    #[test]
+    fn an_agent_is_told_what_it_does_not_know() {
+        let own = Own::new("told");
+        fs::create_dir_all(&own.0).unwrap();
+        let nobody = HashSet::new();
+        assert_eq!(own.later().told("codex", &nobody).unwrap(), "", "an empty folder says nothing");
+        for name in ["one", "two"] {
+            own.write(
+                &format!("skills/{name}/SKILL.md"),
+                &format!("---\nname: {name}\ndescription: It is {name}\n---\n"),
+            );
+        }
+        // Claude Code lists by itself what its own folder leads to.
+        let listed = HashSet::from([host::real(own.0.join("skills/one/SKILL.md")).unwrap()]);
+        let said = own.later().told("claude", &listed).unwrap();
+        assert!(said.contains("two: It is two") && !said.contains("one: It is one"), "{said}");
+        assert!(own.later().told("codex", &nobody).unwrap().contains("one: It is one"));
+        for skill in 0..80 {
+            let text = format!("---\nname: s{skill}\ndescription: {}\n---\n", "d".repeat(DESCRIPTION));
+            own.write(&format!("skills/s{skill}/SKILL.md"), &text);
+        }
+        let refusal = own.later().told("codex", &nobody).unwrap_err().problem().message;
+        assert!(refusal.contains("exceed 131072 bytes"), "{refusal}");
+    }
 
     #[test]
     fn a_heading_is_read_as_people_write_it() {
@@ -278,7 +388,7 @@ mod tests {
         ] {
             let text = format!("---\nname: x\n{written}\n---\nThe rest\n---\n");
             let (values, body) = heading(&text).unwrap();
-            assert_eq!(values.get("description").map(String::as_str), expected, "{written}");
+            assert_eq!(values.get("description").map(|text| plain(text)).as_deref(), expected, "{written}");
             assert_eq!((&*values["name"], body), ("x", "The rest\n---\n"));
         }
         for none in ["", "# A title\n---\n", "---\nname: x\n"] {

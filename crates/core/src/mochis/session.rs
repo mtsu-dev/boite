@@ -13,7 +13,6 @@ use api::{
     ThreadId, Time,
     messages::Text,
     mochis::{NewSessionAnswer, NewSessionParams, When},
-    threads::Thread,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -57,6 +56,23 @@ impl Document for Sessions {
     type Id = ThreadId;
 }
 
+/// The last session in the Boite before this one.
+#[derive(Deserialize)]
+pub struct Last {
+    sessions: Sessions,
+    /// What the next one is yet to be told of the one before.
+    handoff: Option<Asked>,
+}
+
+impl Last {
+    pub fn take_over(self, tx: &mut Tx, thread: ThreadId) -> Result<()> {
+        if let Some(Asked { by, note }) = self.handoff {
+            told::begin_again(tx, thread, handoff(by, note.as_deref()))?;
+        }
+        self.sessions.put(tx, thread)
+    }
+}
+
 pub fn ask(tx: &mut Tx, asked: NewSessionParams) -> Result<NewSessionAnswer> {
     let mochi = called(tx, asked.who)?;
     let (thread_id, now) = (mochi.thread(), tx.now);
@@ -90,10 +106,7 @@ pub fn apply(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     let notice = note.as_ref().map_or(json!({ "by": by }), |note| json!({ "by": by, "note": note }));
     let more = [("newConversation".to_string(), notice)].into_iter().collect();
     wakes::remark(tx, thread_id, Text { text: SAID.into(), more, ..Text::default() })?;
-    tx.edit(thread_id, |thread: &mut Thread| {
-        (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
-        thread.session_generation += 1;
-    })?;
+    turns::lose_session(tx, thread_id)?;
     turns::review(tx, thread_id);
     told::begin_again(tx, thread_id, handoff(by, note.as_deref()))?;
     Sessions { began: Some((by, now)), ..Sessions::default() }.put(tx, thread_id)

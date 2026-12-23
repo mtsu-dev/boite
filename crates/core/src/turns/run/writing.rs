@@ -2,27 +2,27 @@
 
 use super::Run;
 use crate::{
-    asks, designs,
+    designs,
     error::Result,
-    guide,
+    hub::{Changed, Piece},
     messages::{self, Place},
-    mochis,
     secrets::mask::{Known, Mask},
-    snooze, steps,
+    steps,
     store::{Db, Tx},
-    threads, titles,
+    team::native,
+    titles,
     turns::alone,
     words,
 };
-use agents::Ask;
 use api::{
-    Json, MessageId, Time, TurnId,
-    messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
+    MessageId, Time,
+    messages::{Channel, Delta, Head, MessageState, Part, Role, Text, Thinking, Tool, ToolStatus},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
     mem::take,
+    ops::Range,
 };
 
 /// How much of the output of a call the clients are shown while it runs: the end of it.
@@ -67,6 +67,11 @@ struct Call {
 }
 
 impl Run {
+    /// Where its answer stands: the message it writes, and how many parts that one has.
+    pub fn stands_at(&self) -> Option<(MessageId, usize)> {
+        self.writing.as_ref().map(|writing| (writing.id, writing.parts))
+    }
+
     /// The message of this turn, which starts here if the agent had not said anything yet.
     fn writing(&mut self, tx: &mut Tx) -> Result<&mut Writing> {
         if self.writing.is_none() {
@@ -90,11 +95,13 @@ impl Run {
 
     /// The place of a new part. The text before it is complete.
     pub(super) fn next(&mut self, tx: &mut Tx) -> Result<Place> {
-        self.settle(tx)?;
+        self.settle(tx, false)?;
         self.turn_the_page(tx)?;
         let writing = self.writing(tx)?;
         writing.parts += 1;
-        Ok(Place { message: writing.message, index: writing.parts - 1 })
+        let place = Place { message: writing.message, index: writing.parts - 1 };
+        self.begins_at(place);
+        Ok(place)
     }
 
     /// Goes on in a new message if something was added after this one. A page has its place in the answer, or after it.
@@ -123,9 +130,9 @@ impl Run {
 
     /// Writes a part and shows it.
     pub(super) fn put(&mut self, tx: &mut Tx, place: Place, part: &Part) -> Result<()> {
-        let shown = messages::put(tx, place, part)?;
+        let copy = messages::put(tx, place, part)?;
         let (thread_id, message_id) = (self.thread, self.message_of(tx, place)?);
-        tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part: shown });
+        messages::show(tx, (thread_id, message_id), place.index, part, &copy)?;
         self.step(tx, message_id, place.index, part);
         tx.live(move |live| drop(live.edit(thread_id).parts.remove(&(message_id, place.index))));
         Ok(())
@@ -135,13 +142,14 @@ impl Run {
     fn step(&self, tx: &mut Tx, message: MessageId, index: usize, part: &Part) {
         if let Some(turn) = self.turn {
             steps::tell(tx, self.thread, turn, message, index, part);
+            native::heard(tx, self.thread, turn, part);
         }
     }
 
     /// Shows a part that the journal does not have yet, or not as it is now.
     fn preview(&mut self, tx: &mut Tx, place: Place, part: Part) -> Result<()> {
         let (thread_id, message_id, part_index) = (self.thread, self.message_of(tx, place)?, place.index);
-        tx.emit(&PartChanged { thread_id, message_id, part_index, part: Json::new(&part) });
+        tx.stream(Piece::Part(Changed { thread_id, message_id, part_index, part: part.clone() }.into()));
         tx.live(move |live| drop(live.edit(thread_id).parts.insert((message_id, part_index), part)));
         Ok(())
     }
@@ -157,38 +165,44 @@ impl Run {
                 return Ok(());
             }
             open.text.push_str(&text);
-            tx.emit(&Delta { thread_id, message_id, part_index, text: text.clone() });
+            tx.stream(Piece::More(Channel::Text, Delta { thread_id, message_id, part_index, text: text.clone() }));
             tx.live(move |live| live.edit(thread_id).append(message_id, part_index, &text));
             return Ok(());
         }
+        // The clients see it appear, then grow.
         let place = self.next(tx)?;
-        let mut mask = Mask::default();
-        let open = Open { index: place.index, thinking, text: mask.over(known, text), since: tx.now, mask };
-        let part = open.part(None);
+        let open = Open { index: place.index, thinking, text: String::new(), since: tx.now, mask: Mask::default() };
+        let part = open.part(Shown::Grows);
         let writing = self.writing(tx)?;
         writing.open = Some(open);
         let message = writing.id;
         self.step(tx, message, place.index, &part);
-        self.preview(tx, place, part)
+        self.preview(tx, place, part)?;
+        self.write(tx, thinking, text)
     }
 
-    /// The text that grew is complete: the journal gets it.
-    pub(super) fn settle(&mut self, tx: &mut Tx) -> Result<()> {
+    /// Nothing more comes to the text that grew: the journal gets it. `is_said` when the agent told so, before
+    /// anything came after it.
+    pub(super) fn settle(&mut self, tx: &mut Tx, is_said: bool) -> Result<()> {
         let Some(writing) = &mut self.writing else { return Ok(()) };
         let Some(mut open) = writing.open.take() else { return Ok(()) };
         open.text += &open.mask.rest(&tx.app.secrets.known);
         let place = Place { message: writing.message, index: open.index };
-        let now = tx.now;
-        self.put(tx, place, &open.part(Some(now)))
+        let shown = Shown::Ended { at: tx.now, is_said };
+        self.put(tx, place, &open.part(shown))
     }
 
     pub(super) fn call(&mut self, tx: &mut Tx, mut tool: Tool) -> Result<()> {
         let now = tx.now;
         let id = tool.tool_id.clone();
         let writing = self.writing(tx)?;
+        let is_new_end = writing.calls.get(&id).is_none_or(|call| call.running.is_some());
         let place = match writing.calls.get(&id) {
             Some(call) => {
                 tool.started_at = tool.started_at.or(call.since);
+                if tool.input_text.is_none() && call.running.as_ref().is_some_and(|tool| tool.input_text.is_some()) {
+                    tool.input_text = Some(None);
+                }
                 call.place
             }
             None => {
@@ -213,10 +227,49 @@ impl Run {
         let writing = self.writing(tx)?;
         writing.unseen.remove(&id);
         writing.calls.insert(id, Call::new(place, since, runs.then_some(tool)));
-        if !runs && writing.calls.values().all(|call| call.running.is_none()) {
-            self.between = Some(format!("{}:{}", writing.id, place.index));
+        let (message, rests) = (writing.id, writing.calls.values().all(|call| call.running.is_none()));
+        if !runs {
+            self.between |= rests;
+            // One that ended already can have more to say.
+            if is_new_end {
+                self.ended.push(format!("{message}:{}", place.index));
+            }
         }
         Ok(())
+    }
+
+    /// What a few calls did together, said on each of them.
+    pub(super) fn label(&mut self, tx: &mut Tx, ids: &[String], text: &str) -> Result<()> {
+        let Some(writing) = &mut self.writing else { return Ok(()) };
+        for id in ids {
+            let Some(call) = writing.calls.get_mut(id) else { continue };
+            let summary = Some(text.to_string());
+            if let Some(tool) = &mut call.running {
+                tool.summary = summary.clone();
+            }
+            messages::edit(tx, call.place, |part| {
+                if let Part::Tool(tool) = part {
+                    tool.summary = summary;
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The thought that is being written is for the person.
+    pub(super) fn aloud(&mut self, tx: &mut Tx) -> Result<()> {
+        if let Some(open) = self.writing.as_mut().and_then(|writing| writing.open.as_mut()) {
+            open.thinking = false;
+        }
+        self.settle(tx, false)
+    }
+
+    /// Forgets the calls between two places.
+    pub(super) fn drop_calls(&mut self, places: &Range<Place>) {
+        if let Some(Writing { calls, unseen, .. }) = &mut self.writing {
+            calls.retain(|_, call| !places.contains(&call.place));
+            unseen.retain(|id| calls.contains_key(id));
+        }
     }
 
     pub fn is_calling(&self) -> bool {
@@ -229,14 +282,20 @@ impl Run {
         let Some(writing) = &mut self.writing else { return Ok(()) };
         let Some(Call { place, running: Some(tool), input, .. }) = writing.calls.get_mut(id) else { return Ok(()) };
         let (place, more) = (*place, input.over(&tx.app.secrets.known, more));
-        if let Some(text) = &mut tool.input_text {
+        if let Some(Some(text)) = &mut tool.input_text {
+            let is_first = text.is_empty();
             text.push_str(&more);
+            // The journal has the call without its input: from now on they see more than that.
+            let ahead = is_first.then(|| Part::Tool(tool.clone()));
             let (message_id, part_index) = (self.message_of(tx, place)?, place.index);
-            tx.emit(&Delta { thread_id, message_id, part_index, text: more.clone() });
-            tx.live(move |live| live.edit(thread_id).append(message_id, part_index, &more));
+            tx.stream(Piece::More(Channel::Tools, Delta { thread_id, message_id, part_index, text: more.clone() }));
+            tx.live(move |live| match ahead {
+                Some(part) => drop(live.edit(thread_id).parts.insert((message_id, part_index), part)),
+                None => live.edit(thread_id).append(message_id, part_index, &more),
+            });
             return Ok(());
         }
-        tool.input_text = Some(more);
+        tool.input_text = Some(Some(more));
         let part = Part::Tool(tool.clone());
         self.preview(tx, place, part)
     }
@@ -279,28 +338,16 @@ impl Run {
             writing.calls.extend(calls(tx, message)?);
         }
         let message = writing.message;
-        if let Some((index, part)) = writing.open.as_ref().map(|open| (open.index, open.part(None))) {
+        if let Some((index, part)) = writing.open.as_ref().map(|open| (open.index, open.part(Shown::Grows))) {
             self.preview(tx, Place { message, index }, part)?;
         }
         Ok(())
     }
 
-    pub(super) fn part(&mut self, tx: &mut Tx, part: &Part) -> Result<()> {
-        let place = self.next(tx)?;
-        self.put(tx, place, part)?;
-        if let Part::Compaction { .. } = part {
-            mochis::compacted(tx, self.thread)?;
-            guide::compacted(tx, self.thread)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn ask(&mut self, tx: &mut Tx, turn: TurnId, ask: Ask) -> Result<()> {
-        let place = self.next(tx)?;
-        let part = asks::open(tx, self.thread, turn, place, ask)?;
-        self.put(tx, place, &part)?;
-        threads::count_asks(tx, self.thread)?;
-        snooze::end(tx, self.thread)
+    /// The end of its answer, for as long as the journal does not have it.
+    pub fn grows(&self) -> Option<&str> {
+        let open = self.writing.as_ref()?.open.as_ref()?;
+        (!open.thinking).then_some(&open.text)
     }
 
     /// Whether its answer is being written, which its next thoughts come after.
@@ -322,7 +369,7 @@ impl Run {
             let status = if is_left { ToolStatus::Done } else { ToolStatus::Error };
             self.call(tx, Tool { status, input_text: None, ..tool })?;
         }
-        self.settle(tx)
+        self.settle(tx, false)
     }
 }
 
@@ -341,13 +388,24 @@ impl Call {
     }
 }
 
+/// How a text stands when it is shown.
+enum Shown {
+    Grows,
+    Ended { at: Time, is_said: bool },
+}
+
 impl Open {
-    fn part(&self, finished_at: Option<Time>) -> Part {
+    fn part(&self, shown: Shown) -> Part {
         let text = self.text.clone();
+        let (finished_at, complete) = match shown {
+            Shown::Grows => (None, None),
+            Shown::Ended { at, is_said } => (Some(at), is_said.then_some(true)),
+        };
         if self.thinking {
-            Part::Thinking(Thinking { text, started_at: Some(self.since), finished_at, ..Thinking::default() })
+            let (started_at, finished_at) = (Some(self.since), Some(finished_at));
+            Part::Thinking(Thinking { text, started_at, finished_at, ..Thinking::default() })
         } else {
-            Part::Text(Text { text, complete: finished_at.map(|_| true), ..Text::default() })
+            Part::Text(Text { text, complete, ..Text::default() })
         }
     }
 }

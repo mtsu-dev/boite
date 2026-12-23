@@ -23,7 +23,7 @@ const TALL: f32 = 76.0;
 fn held(thread: &Thread) -> Option<(Time, bool)> {
     let cut = thread.recovery.as_ref().filter(|cut| cut.kind == RecoveryKind::UsageLimit);
     let retry = thread.retry.as_ref().map(|retry| (retry.resets_at.unwrap_or(retry.at), true));
-    retry.or_else(|| Some((cut?.resets_at?, false)))
+    retry.or_else(|| Some((cut?.resets_at.flatten()?, false)))
 }
 
 /// Draws it on what is below. Says how much room it takes.

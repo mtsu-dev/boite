@@ -6,9 +6,10 @@ use crate::{
     moves::Machine,
 };
 use api::{
-    MochiId, ThreadId, messages,
+    MochiId, ThreadId,
+    mails::ProposePlan,
     mochis::{Changed, GetBrain, Status},
-    moves, threads, turns,
+    moves, routines, threads, turns,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -82,24 +83,32 @@ async fn send(near: &mut Machine, far: &Machine, id: MochiId) -> moves::MochiMov
 /// It goes, and lives there alone, with all that it had.
 async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId) -> ThreadId {
     let (home, before) = (brain(near, id).await, files(&brain(near, id).await));
+    // What a write that was cut left there is no file of its brain.
+    fs::write(home.join(".MEMORY.md.0123456789abcdef01234567.tmp"), "half").unwrap();
     let moved = send(near, far, id).await;
     assert_eq!((moved.agent_id, &moved.machine), (id, &far.id));
     assert_eq!((has(near, id).await, has(far, id).await), (false, true));
     let why = near.core.refused::<turns::Start>(json!({ "threadId": thread, "prompt": "Still there?" })).await;
-    assert!(why.message.contains("read-only here") || why.message.contains("moved"), "{}", why.message);
+    // The Boite before this one calls it archived.
+    assert!(["read-only here", "moved", "archived"].iter().any(|word| why.message.contains(word)), "{}", why.message);
     assert!(!home.exists());
     assert_eq!(files(&brain(far, id).await), before);
     let routines = snapshot(&far.core).await.routines;
     assert!(routines.iter().any(|routine| routine.name == "Look" && routine.agent_id == id), "{routines:?}");
 
     let there: ThreadId = moved.thread_id.parse().unwrap();
-    far.core.subscribe(there).await;
-    far.core.turn(there, "What now?").await;
-    // The Boite before this one lists nothing without a place to begin.
-    let said = far.core.ask::<messages::List>(json!({ "threadId": there, "from": 0 })).await.messages;
-    let told = json!(said.last()).to_string();
+    let told = told(far, there).await;
     assert!(told.contains("You moved from"), "{told}");
     there
+}
+
+/// What a mochi is told in its first turn on a machine, which its agent repeats.
+async fn told(far: &mut Machine, there: ThreadId) -> String {
+    far.core.subscribe(there).await;
+    far.core.turn(there, "What now?").await;
+    // As it is: the Boite before this one does not say on what the turns ran that came with a conversation.
+    let opened = far.core.open(there).await;
+    opened["messages"].as_array().unwrap().last().unwrap().to_string()
 }
 
 async fn goes_and_comes_back(from: bool, to: bool) {
@@ -168,10 +177,21 @@ async fn a_mochi_that_changes_on_the_way_is_there_as_it_was_last() {
 
 #[tokio::test]
 async fn a_mochi_at_work_goes_once_it_rests() {
-    let (mut near, far, id, thread) = pair(false, false).await.unwrap();
+    let (mut near, mut far, id, thread) = pair(false, false).await.unwrap();
     let there = json!({ "agentId": id, "machine": far.id });
+    let plan = json!({ "threadId": thread, "name": "Inbox", "prompt": "Look.", "filter": "all" });
+    near.core.ask::<ProposePlan>(plan).await;
     let shown = near.core.ask::<moves::PreviewMochi>(there.clone()).await;
     assert_eq!((shown.brain.files, shown.brain.open_items, shown.problem), (200, 2, None));
+    assert_eq!((shown.left.mailboxes, shown.left.decisions), (1, 1), "a card of a mochi keeps it nowhere");
+    #[cfg(unix)]
+    {
+        let link = brain(&near, id).await.join("notebooks/linked");
+        std::os::unix::fs::symlink("/", &link).unwrap();
+        let why = near.core.ask::<moves::PreviewMochi>(there.clone()).await.problem.unwrap();
+        assert!(why.contains("linked is a link"), "{why}");
+        fs::remove_file(link).unwrap();
+    }
     let busy = near.core.prompt(thread, "/ask Which paper?").await.id;
     let why = near.core.refused::<moves::MoveMochi>(there.clone()).await;
     assert!(why.message.contains("Ada has a turn running"), "{}", why.message);
@@ -179,10 +199,31 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     near.core.ask::<moves::QueueMochi>(there.clone()).await;
     let leaving = |status: &Status| status.leaving.clone().map(|leaving| leaving.machine);
     assert_eq!(snapshot(&near.core).await.status.iter().find_map(leaving), Some(far.id.clone()));
+    let now = json!({ "routineId": snapshot(&near.core).await.routines[0].id, "requestId": "now" });
+    assert_eq!(near.core.refused::<routines::Run>(now).await.data.unwrap()["reason"], "moving");
     assert!(near.core.ask::<moves::CancelMochi>(json!({ "agentId": id })).await.cancelled);
     assert_eq!(snapshot(&near.core).await.status.iter().find_map(leaving), None);
     near.core.ask::<moves::QueueMochi>(there).await;
     near.core.ask::<turns::Stop>(json!({ "threadId": thread, "expectedTurnId": busy })).await;
-    assert_eq!(near.settled(thread).await["status"], "moved");
+    let moved = near.settled(thread).await;
+    assert_eq!(moved["status"], "moved", "{moved}");
     assert_eq!((has(&near, id).await, has(&far, id).await), (false, true));
+    let mailboxes = [snapshot(&near.core).await.mailboxes, snapshot(&far.core).await.mailboxes].concat();
+    assert!(mailboxes.is_empty(), "its person agrees anew there: {mailboxes:?}");
+    let told = told(&mut far, moved["thread"]["threadId"].as_str().unwrap().parse().unwrap()).await;
+    assert!(told.contains("1 mailbox and 1 decision card") && told.contains("Set up again here"), "{told}");
+}
+
+/// What was being asked when a core ended can be asked of it again, and the interface knows that by a word.
+#[tokio::test]
+async fn a_mochi_on_its_way_goes_nowhere_else_meanwhile() {
+    let (near, far, id, thread) = pair(false, false).await.unwrap();
+    let journal = near.folder.journal();
+    let attic = json!({ "coreId": "core_attic", "machine": "attic", "projectId": "", "project": "" });
+    let state = json!({ "status": "confirming", "target": attic, "reason": "" }).to_string();
+    let set = "UPDATE threads SET data = json_set(data, '$.machineMove', json(?1)) WHERE id = ?2";
+    let near = near.crash_while(|| assert_eq!(journal.execute(set, (state, thread.to_string())).unwrap(), 1)).await;
+    let why = near.core.refused::<moves::MoveMochi>(json!({ "agentId": id, "machine": far.id })).await;
+    assert!(why.message.contains("is moving to attic"), "{}", why.message);
+    assert_eq!(why.data.unwrap()["reason"], "moving");
 }

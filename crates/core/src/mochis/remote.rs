@@ -14,7 +14,7 @@ pub use talk::{began, ended, forget_closed, is_from_one, label};
 
 use super::{Mochi, wakes, words::text};
 use crate::{
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     mcp::safe::{Key, Safe},
     policy,
     router::Routes,
@@ -35,7 +35,7 @@ use serde_json::json;
 use talk::Talk;
 
 /// How many one mochi has.
-const MOST: usize = 4;
+pub const MOST: usize = 4;
 
 impl Row for Access {
     const TABLE: &'static str = "remotes";
@@ -55,7 +55,8 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Save>(save);
     routes.write::<Rotate>(|tx, AccessParams { access_id }| {
         check_open(tx)?;
-        check_link(tx.app, tx.client)?;
+        let link = "accessId: rotate a remote access token over HTTPS, Tailscale or the local app";
+        check_link(tx.app, tx.client, link)?;
         let (access, token) = (tx.get::<Access>(access_id)?, token::new());
         Safe::change(tx.app, |held| held.remotes.entry(access_id).or_default().token = token::hash(&token))?;
         Ok(Rotated { access, token })
@@ -87,7 +88,7 @@ pub fn forget(tx: &mut Tx, id: RemoteId) -> Result<()> {
 fn check_open(db: &Db) -> Result<()> {
     policy::check(Rule::MochiRemoteAccess)?;
     if !settings(db)?.remote_access {
-        refuse!("Remote access is off. Turn it on in Settings, Experiments.");
+        refuse!("remoteAccess is off. Turn on Remote access in Settings, Experiments.");
     }
     Ok(())
 }
@@ -129,7 +130,7 @@ pub fn section(db: &Db, mochi: MochiId) -> Result<String> {
 
 fn save(tx: &mut Tx, SaveParams { id, expected_revision, value }: SaveParams) -> Result<Saved> {
     check_open(tx)?;
-    let name = text("name", &value.name, 40, true)?;
+    let name = text("value.name", &value.name, 40, true)?;
     let url =
         value.notify_url.as_deref().map(str::trim).filter(|url| !url.is_empty()).map(notices::address).transpose()?;
     let header = match &value.notify_header {
@@ -148,20 +149,22 @@ fn save(tx: &mut Tx, SaveParams { id, expected_revision, value }: SaveParams) ->
         }
         let seen = expected_revision.unwrap_or_default();
         if !(config_revision.unwrap_or(*revision)..=*revision).contains(&seen) {
-            refuse!("remote {id}: expected revision {revision}, received {seen}");
+            let about = json!({ "kind": "remote", "id": id, "expectedRevision": revision });
+            return Err(Error::Because(format!("remote {id}: expected revision {revision}, received {seen}"), about));
         }
     }
     let mut others = of(tx, value.agent_id)?;
     others.retain(|other| Some(other.id) != id);
     if before.is_none() && others.len() >= MOST {
-        refuse!("{} has {MOST} remote accesses, and no mochi has more.", mochi.name());
+        refuse!("{} has {MOST} remote accesses, and a mochi has at most {MOST}.", mochi.name());
     }
     if others.iter().any(|other| other.name.to_lowercase() == name.to_lowercase()) {
-        refuse!("{} already has a remote access named {name}.", mochi.name());
+        refuse!("value.name: {} already has a remote access named {name}.", mochi.name());
     }
     // A token is shown once and a header is typed: neither travels where somebody reads along.
     if before.is_none() || matches!(header, Some(Some(_))) {
-        check_link(tx.app, tx.client)?;
+        let link = "agents.remote.save: create a remote access or set its notify header over HTTPS, Tailscale or the local app";
+        check_link(tx.app, tx.client, link)?;
     }
     let token = before.is_none().then(token::new);
     let (id, revision, created_at) =
@@ -205,10 +208,10 @@ pub struct Former {
     pub seq: u64,
 }
 
-/// The person turns it on: that Boite may still answer there.
-pub fn take_over(tx: &mut Tx, Former { access, key, seq }: Former) -> Result<()> {
+/// Unless it `goes_on` here, the person turns it on: that Boite may still answer there.
+pub fn take_over(tx: &mut Tx, Former { access, key, seq }: Former, goes_on: bool) -> Result<()> {
     let notify = Notify { has_header: key.as_ref().is_some_and(|key| key.header.is_some()), ..access.notify };
-    let access = Access { enabled: false, has_token: key.is_some(), notify, ..access };
+    let access = Access { enabled: access.enabled && goes_on, has_token: key.is_some(), notify, ..access };
     if let Some(key) = key {
         Safe::change(tx.app, |held| held.remotes.insert(access.id, key))?;
     }

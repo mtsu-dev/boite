@@ -20,6 +20,7 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         Some(provider) if provider.runnable().is_ok() => {
             view.find::<Account>(thread.account_id)?.is_none().then_some(Reason::AccountUnavailable)
         }
+        Some(provider) if !provider.enabled => Some(Reason::ProviderDisabled),
         _ => Some(Reason::ProviderUnavailable),
     };
     let archived = thread.archived.then_some(Reason::Archived);
@@ -39,26 +40,32 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
 
     let known = protocol.is_some();
     let sees = match &provider {
-        Some(provider) => models::blind(view, provider, thread.account_id, thread.model.as_deref())?.is_none(),
+        Some(provider) => {
+            let on = (thread.model.as_deref(), &*thread.cwd);
+            models::blind(view, provider, &view.get(thread.account_id)?, on)?.is_none()
+        }
         None => false,
     };
     let goes_back = protocol.is_some_and(Protocol::goes_back);
-    // One that is put away can still be copied, not cut.
-    let (fork, rewind) = (away.or(silent), archived.or(busy).or(silent));
+    // One that is put away can still be copied, not cut. That of a mochi has no other beside it.
+    let own = thread.agent_session_id.map(|_| Reason::AgentSession);
+    let (fork, rewind) = (own.or(away).or(silent), archived.or(busy).or(silent));
     Ok(Capabilities {
         thread_id,
         provider_id: thread.provider_id,
         protocol: protocol.and_then(|protocol| json!(protocol).as_str().map(Into::into)),
         selection_version: thread.selection_version,
-        steering: capability(known, ready.or((!running).then_some(Reason::NotRunning))),
+        steering: capability(
+            provider.as_ref().is_some_and(|provider| provider.steers()),
+            ready.or((!running).then_some(Reason::NotRunning)),
+        ),
         compaction: capability(known, idle.or(thread.session_id.is_none().then_some(Reason::NoSession))),
         images: capability(sees, if running { ready } else { idle }),
         plan: capability(can("planMode"), idle),
         approvals: capability(can("approvals"), request("permissions")?),
         questions: capability(known, request("questions")?),
         btw: capability(protocol.is_some_and(Protocol::answers_bare), ready),
-        // Nothing in this core does this yet.
-        session_preparation: capability(false, None),
+        session_preparation: capability(protocol.is_some_and(Protocol::starts_ahead), idle),
         fork: Ways { native: capability(goes_back, fork.or(lost)), seeded: capability(known, fork) },
         rewind: Ways { native: capability(goes_back, rewind.or(lost)), seeded: capability(known, rewind) },
         background_observations: capability(known, None),

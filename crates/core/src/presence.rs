@@ -5,7 +5,7 @@
 
 use crate::{
     App,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     hub::ClientId,
     router::{Ctx, Routes},
     settings::experiments::{Build, build},
@@ -67,10 +67,11 @@ async fn set(Ctx { app, client, .. }: Ctx, SetParams { activity }: SetParams) ->
         wanted.send_if_modified(|now| now.take_if(|(owner, _)| *owner == client).is_some());
         return Ok(app.presence.status());
     };
+    let activity = check(activity)?;
     if app.hub.lock().desktop(client) != Some(true) {
-        refuse!("presence.set takes an activity from the desktop app of this machine only");
+        refuse!({ "field": "connection" }, "presence.set takes an activity from the desktop app of this machine only");
     }
-    let before = wanted.send_replace(Some((client, shown(&check(activity)?))));
+    let before = wanted.send_replace(Some((client, shown(&activity))));
     if before.is_none() {
         tokio::spawn(look(app));
     }
@@ -136,8 +137,12 @@ async fn look(app: &'static App) {
             if !app.presence.found.lock().contains_key(&path) {
                 app.presence.found.lock().insert(path.clone(), None);
                 tokio::spawn(async move {
-                    // Nobody listens there any more, or it is something else that does.
-                    let _ = tell(app, &path).await;
+                    match tell(app, &path).await {
+                        // It stays among those found, or it would be tried and said again and again.
+                        Err(error) if error.kind() == io::ErrorKind::InvalidInput => return log!("{error}"),
+                        // Nobody listens there any more, or it is something else that does.
+                        _ => {}
+                    }
                     if app.presence.found.lock().remove(&path).flatten().is_some() {
                         changed(app);
                     }

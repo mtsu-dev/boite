@@ -7,8 +7,8 @@
 use super::{new::created, opened::whole, refuse_busy};
 use crate::{
     aside::Seen,
-    attachments, checkpoints, drafts,
-    error::{Result, log, refuse},
+    attachments, background, checkpoints, drafts,
+    error::{Error, Result, log, refuse},
     goals, messages, moves,
     router::Ctx,
     snapshot::Undo,
@@ -27,11 +27,12 @@ use api::{
     },
     messages::{Head, MessageState, Role},
     projects::Project,
-    threads::{Context, Thread, ThreadStatus},
+    threads::{Context, PromptCache, Thread, ThreadStatus},
     turns::Turn,
     worktrees::Start,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// What a rewind took out, for as long as it can be put back. Its messages and turns are in the journal, under the name
 /// of a conversation that does not exist.
@@ -45,6 +46,8 @@ struct Held {
     session_id: Option<String>,
     session_resume_at: Option<String>,
     context: Option<Context>,
+    #[serde(default)]
+    prompt_cache: Option<PromptCache>,
     /// Of the conversation once cut. It has changed since if this has.
     generation: u64,
     /// Its goal and its loop, before and after.
@@ -59,15 +62,16 @@ impl Document for Rewind {
 }
 
 pub async fn rewind(ctx: Ctx, asked: RewindParams) -> Result<Rewound> {
-    let (thread, turns) = ctx.app.read(|view| {
+    let (thread, turns, inside) = ctx.app.read(|view| {
         let (thread, seq) = editable(view, asked.point)?;
-        // Those it takes out whole: one that goes on from an earlier message has done more than what goes.
         let sql = "SELECT id FROM turns WHERE thread = ?1 AND data ->> 'startedAt' IS NOT NULL
-                      AND NOT EXISTS (SELECT 1 FROM messages WHERE turn = turns.id AND seq < ?2) ORDER BY queued, rowid";
-        let whole = view.all(sql, (thread.id, seq), |row| row.get::<_, TurnId>(0))?;
-        Ok((thread, whole))
+                      AND EXISTS (SELECT 1 FROM messages WHERE turn = turns.id AND seq >= ?2) ORDER BY queued, rowid";
+        let turns = view.all(sql, (thread.id, seq), |row| row.get::<_, TurnId>(0))?;
+        // One that began with an earlier message has done more than what goes.
+        let earlier = "SELECT 1 FROM messages WHERE seq < ?1 AND turn = (SELECT turn FROM messages WHERE seq = ?1)";
+        Ok((thread, turns, view.one::<i64>(earlier, [seq])?.is_some()))
     })?;
-    let (files, undo) = checkpoints::rewind(ctx.app, &thread, &turns).await;
+    let (files, undo) = checkpoints::rewind(ctx.app, &thread, &turns, inside).await?;
     let cut = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| cut(tx, asked, files, undo.as_ref()));
     if let (Err(_), Some(undo)) = (&cut, &undo) {
         back(ctx, undo).await;
@@ -85,14 +89,24 @@ async fn back(ctx: Ctx, undo: &Undo) {
 /// The conversation of a message that can be edited, and the place of that message.
 fn editable(db: &Db, point: PointParams) -> Result<(Thread, i64)> {
     let thread = db.get::<Thread>(point.thread_id)?;
+    let PointParams { thread_id, message_id } = point;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to write in it.");
+        refuse!(
+            { "threadId": thread_id, "field": "archived", "expected": false },
+            "This conversation is archived. Bring it back to write in it."
+        );
     }
     moves::refuse_locked(&thread)?;
     refuse_busy(db, &thread)?;
-    let (seq, head) = find(db, point)?;
+    let Some((seq, head)) = found(db, point)? else {
+        let data = json!({ "threadId": thread_id, "field": "messageId", "messageId": message_id, "expected": "a user message of this thread" });
+        return Err(Error::Because(format!("message {message_id} is not one of this conversation"), data));
+    };
     if head.role != Role::User {
-        refuse!("Only a message you sent can be edited.");
+        refuse!(
+            { "threadId": thread_id, "field": "messageId", "messageId": message_id, "role": head.role, "expected": "user" },
+            "Only a message you sent can be edited."
+        );
     }
     Ok((thread, seq))
 }
@@ -101,7 +115,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     let RewindParams { point, keep } = asked;
     let PointParams { thread_id, message_id } = point;
     let (thread, seq) = editable(tx, point)?;
-    let (prompt, attachments) = messages::said(tx, seq)?;
+    let ((prompt, preview_references), attachments) = messages::as_written(tx, seq)?;
     let attachments = attachments::give_back(tx.app, tx, attachments)?;
     let checkpoint = checkpoint(tx, &thread, seq)?;
     let session = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
@@ -109,9 +123,10 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     forget(tx, thread_id)?;
     let under = ThreadId::new();
     messages::move_from(tx, thread_id, seq, under)?;
+    background::cut(tx, thread_id, seq)?;
     let activity = goals::cut(tx, thread_id, under)?;
-    let generation = go_on(tx, thread_id, checkpoint.unzip(), None)?;
-    let Thread { session_id, session_resume_at, context, .. } = thread;
+    let generation = go_on(tx, thread_id, checkpoint.unzip(), (None, None))?;
+    let Thread { session_id, session_resume_at, context, prompt_cache, .. } = thread;
     let files_back = undo.cloned();
     let out = Held {
         under,
@@ -119,6 +134,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
         session_id,
         session_resume_at,
         context,
+        prompt_cache,
         generation,
         activity,
         files: files_back,
@@ -128,7 +144,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
         forget(tx, thread_id)?;
     }
     tx.emit(&Truncated(point));
-    Ok(Rewound { thread: whole(tx, thread_id)?, prompt, attachments, preview_references: vec![], session, files })
+    Ok(Rewound { thread: whole(tx, thread_id)?, prompt, attachments, preview_references, session, files })
 }
 
 pub async fn unrewind(ctx: Ctx, point: PointParams) -> Result<Unrewound> {
@@ -154,7 +170,11 @@ fn taken_out(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Res
     let kept = Rewind::of(db, thread_id)?.0;
     let kept = kept.filter(|kept| kept.first == message_id && kept.generation == thread.session_generation);
     let Some(kept) = kept else {
-        refuse!("These messages can no longer be put back: the conversation has changed since.");
+        refuse!(
+            { "threadId": thread_id, "field": "messageId", "messageId": message_id,
+              "expected": "the message the last /undo of this conversation removed" },
+            "nothing to put back: the conversation changed since this undo"
+        );
     };
     Ok(kept)
 }
@@ -163,7 +183,7 @@ fn put_back(tx: &mut Tx, point: PointParams, files: Files) -> Result<Unrewound> 
     let (thread_id, kept) = (point.thread_id, taken_out(tx, point)?);
     messages::move_from(tx, kept.under, 0, thread_id)?;
     goals::give_back(tx, thread_id, kept.activity)?;
-    go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), kept.context)?;
+    go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), (kept.context, kept.prompt_cache))?;
     Rewind::forget(tx, thread_id)?;
     tx.emit(&Restored(point));
     Ok(Unrewound { thread: whole(tx, thread_id)?, files })
@@ -174,14 +194,14 @@ fn go_on(
     tx: &mut Tx,
     id: ThreadId,
     session: (Option<String>, Option<String>),
-    context: Option<Context>,
+    known: (Option<Context>, Option<PromptCache>),
 ) -> Result<u64> {
     drafts::pause(tx, id)?;
     let now = tx.now;
     let thread = tx.edit(id, |thread: &mut Thread| {
         (thread.session_id, thread.session_resume_at) = session;
         thread.session_generation += 1;
-        thread.context = context;
+        (thread.context, thread.prompt_cache) = known;
         thread.status = ThreadStatus::Idle;
         (thread.retry, thread.recovery, thread.wake) = (None, None, None);
         thread.updated_at = now;
@@ -216,8 +236,8 @@ pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Resul
     let Some(commit) = worktrees::head(ctx.app, &project, &source.cwd).await? else {
         refuse!("{} has no commit to start from.", source.cwd);
     };
-    let start = Some(Start { commit, fallback: None });
-    let new = New { title: Some(source.title), start, branch: None };
+    let start = Some(Start { commit, fallback: None, diverged: None });
+    let new = New { start, branch: None };
     worktrees::add(ctx, &project, new, |tx, made| copy(tx, point, Some(made))).await
 }
 
@@ -225,7 +245,10 @@ pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Resul
 fn copied(db: &Db, point: PointParams) -> Result<(i64, Head)> {
     let (seq, head) = find(db, point)?;
     if head.state == MessageState::Streaming {
-        refuse!("This message is still being written. Fork once it is complete.");
+        refuse!(
+            { "threadId": point.thread_id, "field": "messageId", "messageId": point.message_id, "expected": "a finished message" },
+            "This message is still being written. Fork once it is complete."
+        );
     }
     Ok((seq, head))
 }
@@ -244,7 +267,7 @@ fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thre
 pub fn fork_aside(tx: &mut Tx, id: ThreadId, seen: Seen, question: String, answer: String) -> Result<Json<Thread>> {
     let source = tx.get::<Thread>(id)?;
     if source.archived {
-        refuse!("This conversation is archived. Bring it back to go on from it.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to go on from it.");
     }
     moves::refuse_locked(&source)?;
     let place = find(tx, PointParams { thread_id: id, message_id: seen.last })?;
@@ -265,7 +288,16 @@ fn copy_to(
     own: Option<&Made>,
 ) -> Result<Thread> {
     if source.incognito {
-        refuse!("An incognito conversation cannot be forked: the copy would outlive it.");
+        refuse!(
+            { "threadId": source.id, "field": "threadId", "expected": "a conversation that is not incognito" },
+            "An incognito conversation cannot be forked: the copy would outlive it."
+        );
+    }
+    if source.agent_session_id.is_some() {
+        refuse!(
+            { "threadId": source.id, "field": "threadId", "expected": "a conversation of a project" },
+            "The conversation of a mochi has no project to fork into."
+        );
     }
     let from = source.id;
     let mode = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
@@ -279,6 +311,7 @@ fn copy_to(
         folder_gone: None,
         id: ThreadId::new(),
         parent_thread_id: None,
+        parent_is_bot: false,
         fork_origin: Some(ForkOrigin {
             thread_id: source.id,
             message_id: Some(head.id),
@@ -292,11 +325,18 @@ fn copy_to(
         selection_version: 0,
         status: ThreadStatus::Idle,
         running_since: None,
+        request_since: None,
+        waited: None,
+        waiting_since: None,
         context: None,
+        prompt_cache: None,
         open_questions: 0,
         unread: false,
+        first_unread_message_id: None,
         archived: false,
         archived_at: None,
+        archive_reason: None,
+        created_by: None,
         done_at: None,
         pinned: false,
         snoozed_until: None,
@@ -307,6 +347,7 @@ fn copy_to(
         pull_request_watches: vec![],
         activity_controls: None,
         background_wait: None,
+        interruption_read_at: None,
         subagent_questions: vec![],
         remote_subagents: None,
         machine_move: None,
@@ -322,9 +363,13 @@ fn copy_to(
 }
 
 /// The place of a message in the journal, and what it is.
-fn find(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Result<(i64, Head)> {
-    let seq = messages::seq(db, thread_id, message_id)?;
-    Ok((seq, messages::head(db, seq)?))
+fn find(db: &Db, point: PointParams) -> Result<(i64, Head)> {
+    found(db, point)?.ok_or_else(|| Error::missing("message", point.message_id))
+}
+
+fn found(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Result<Option<(i64, Head)>> {
+    let seq = db.one::<i64>("SELECT seq FROM messages WHERE id = ?1 AND thread = ?2", (message_id, thread_id))?;
+    seq.map(|seq| Ok((seq, messages::head(db, seq)?))).transpose()
 }
 
 /// Where the agent can go back to so as to know all that comes before the message at `seq` and nothing after it.

@@ -1,8 +1,9 @@
 //! The core, as those who start it ask for it: the desktop app, a service, a container or a person.
 
+use crate::until_done;
 use anyhow::{Context, Result, bail};
 use boite_core::{
-    import::Import,
+    import::{Import, Mode},
     server::{self, Ending, Start},
     update,
 };
@@ -43,10 +44,10 @@ fn read<'a>(typed: &[&'a str]) -> Result<(PathBuf, Start<'a>)> {
             },
             "--import" => {
                 let folder = Path::new(value().context("--import expects a data folder")?);
-                start.import = Some(Import { folder, identity: false });
+                start.import = Some(Import { folder, mode: Mode::Trial });
             }
             "--take-identity" => {
-                start.import.as_mut().context("--take-identity goes after --import <folder>")?.identity = true;
+                start.import.as_mut().context("--take-identity goes after --import <folder>")?.mode = Mode::Machine;
             }
             // A service outlives the release that its command was written for.
             unknown if unknown.starts_with('-') => eprintln!("boite-core: {unknown} means nothing to this Boite"),
@@ -60,13 +61,12 @@ pub fn run(typed: &[&str]) -> Result<()> {
     let (folder, start) = read(typed)?;
     update::begin(&folder, typed)?;
     host::share_memory();
+    host::name_locale();
     let threads = available_parallelism().map_or(2, usize::from).min(4);
-    let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
     let program = env::current_exe()?;
-    match runtime
-        .block_on(server::run(&folder, &program, start))
-        .map_err(|error| update::give_up(&folder, typed, error))?
-    {
+    let work = server::run(&folder, &program, start);
+    let ended = until_done(Builder::new_multi_thread().worker_threads(threads), work)?;
+    match ended.map_err(|error| update::give_up(&folder, typed, error))? {
         Ending::All | Ending::Core => Ok(()),
         Ending::Update => Err(host::turn_into(Command::new(program).arg("change").args(typed)).into()),
     }

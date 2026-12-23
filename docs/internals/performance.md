@@ -156,6 +156,18 @@ compressed output's preview column and decompresses nothing (6 to 116 ms on
 the five largest threads); a full read decompresses every value and was 2 to
 3 times slower, up to 617 ms on a 260 MiB thread.
 
+A tool that returns a picture also keeps it in the part's `documents`, which
+stayed in the message row until 2026-12-23. On that day a 16-thread Linux core
+with about 60 agents running spent 63.5 % of 30 minutes in stalls of a second
+or more, the longest 140.5 s (the sum of its `core.stall` lines): each read of
+a team's answers, each compaction tick and each whole-row write of a streaming
+message walked rows of up to 16 MiB. Moving the pictures of 662 of the 797
+rows over 1 MiB to `part_blobs` brought those rows from 2,406.8 to 167.2 MB.
+`delegation.get` and `delegation.wait` keep each child's last answer until its
+thread changes, and read the missing ones in slices of 16 ms. In the 21 minutes
+after its next start, that core spent 7.1 % of the time in such stalls, the
+longest 14.3 s, while builds kept the load average between 100 and 280.
+
 A fresh session (model switch, resume after an update) carries the opening
 12,000 and the latest 62,400 characters of the thread. `continuationInput`
 reads only the stored parts of the rest, without their `part_blobs` values,

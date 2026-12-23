@@ -2,27 +2,28 @@
 
 use crate::{
     brain,
-    core::{Core, Folder, words},
+    core::{Core, Folder, sh, soon, words},
     mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
     team::alone,
 };
 use api::{
     MochiId,
     brain::Configure,
-    mochis::{GetBrain, PassStatus, Save, Snapshot, Who},
+    mochis::{GetBrain, NewSession, PassStatus, Save, Snapshot, Who},
     notebooks::{ListTidies, Note, TidyStatus, UndoTidy},
     routines::{Checkpoints, Noticed, Outcome, Routine, Run, Save as SaveRoutine},
-    threads::{Thread, ThreadParams},
+    threads::{Archive, Thread},
     turns::{Finished, Operation},
 };
+use client::Client;
 use serde_json::{Value, json};
 use std::fs;
 
 /// A script that the agent of a pass runs, and that waits for the file `go`.
 fn script(folder: &Folder, commands: &str) -> String {
-    let (path, place) = (folder.path().join("look.sh"), folder.path().display());
+    let (path, place) = (folder.path().join("look.sh"), sh(folder.path()));
     let waits = "while [ ! -e go ]; do sleep 0.02; done; rm go";
-    fs::write(&path, format!("cd {place}\n{commands}\n{waits}\n")).unwrap();
+    fs::write(&path, format!("cd '{place}'\n{commands}\n{waits}\n")).unwrap();
     format!("/run sh {}", path.display())
 }
 
@@ -94,7 +95,7 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
     );
 
     // The same again is no news. What it wrote in the folder of its mochi is undone, and told.
-    let wrote = script(&folder, &format!("echo I was here > '{}/MEMORY.md'", brain.path));
+    let wrote = script(&folder, &format!("echo I was here > '{}/MEMORY.md'", sh(brain.path.as_ref())));
     go(&folder);
     let mut core = back_later(core, &folder, &missed(&tray)).await;
     core.subscribe(thread).await;
@@ -105,6 +106,42 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
         began.turn_id
             != snapshot(&core).await.routines.iter().find(|one| one.id == tray.id).unwrap().last_turn_id.unwrap()
     );
+    core.stop().await;
+}
+
+/// One over the memory reads what others wrote and has to call nothing: whoever has its token gets in no more than a
+/// stranger, now and once a person brought its conversation back.
+#[tokio::test]
+async fn the_token_of_a_pass_that_only_answers_opens_nothing() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let look = script(&folder, "printenv BOITE_AGENT_TOKEN > said; mv said token");
+    let look = apart(&core, id, &look).await;
+    core.ask::<Run>(run(&look, "one")).await;
+    let thread = snapshot(&core).await.status.remove(0).passes.remove(0).thread_id;
+    let path = folder.path().join("token");
+    soon("a token", async || path.exists()).await;
+    let token = fs::read_to_string(path).unwrap().trim().to_string();
+    // It looks around. The same one, if it only answered:
+    let seal = |sealed: bool| {
+        let sql = "UPDATE documents SET data = json_set(data, '$.sealed', json(?1)) WHERE id = 'child/' || ?2";
+        assert_eq!(folder.journal().execute(sql, [sealed.to_string(), thread.to_string()]).unwrap(), 1);
+    };
+    for sealed in [false, true] {
+        seal(sealed);
+        assert_eq!(Client::connect(&core.url, &token, "boite").await.is_err(), sealed);
+    }
+    go(&folder);
+    until(&mut core, |shown| shown.status[0].passes.is_empty()).await;
+
+    core.ask::<Archive>(json!({ "threadId": thread, "archived": false })).await;
+    core.subscribe(thread).await;
+    let token = core.answer(thread, "/run printenv BOITE_AGENT_TOKEN").await.trim().to_string();
+    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "it stays shut");
+    seal(false);
+    let told = core.answer(thread, "/run boite ask Really? 2>&1").await;
+    assert!(told.contains("nobody answers a pass"), "{told}");
     core.stop().await;
 }
 
@@ -183,10 +220,10 @@ async fn a_brief_is_prepared_apart_and_said_by_the_mochi() {
     core.ask::<api::notebooks::AddItem>(json!({ "agentId": id, "text": "Order toner", "waits": "user" })).await;
     let found = routine(&core, id, json!({ "kind": "interval", "everyMinutes": 60 }), "/say The ink is low.").await;
     let turn = core.ask::<Run>(run(&found, "one")).await.turn_id;
-    core.finished(turn).await;
+    assert_eq!(core.finished(turn).await.execution.defer_notification, Some(true), "it waits for the brief");
     core.ask::<api::threads::MarkRead>(json!({ "threadId": thread })).await;
 
-    core.call::<api::threads::Unsubscribe>(ThreadParams { thread_id: thread }).await;
+    core.unsubscribe(thread).await;
     let brief = shown.routines.into_iter().find(|one| one.builtin.is_some()).unwrap();
     let change = json!({ "id": brief.id, "expectedRevision": brief.revision, "value": { "prompt": "/say Priority: today\n/say The ink, then the toner." } });
     core.ask::<SaveRoutine>(change).await;
@@ -249,6 +286,8 @@ async fn its_memory_learns_from_what_was_said_and_keeps_only_the_words_it_was_to
     // It has no tool, and nobody is asked: its conversation is put away.
     let child: Thread = serde_json::from_value(core.open(last.thread_id).await).unwrap();
     assert!(child.archived && child.context_mode.is_some_and(|mode| mode.tools == Some(vec![])));
+    let sealed = format!("SELECT data ->> '$.sealed' FROM documents WHERE id = 'child/{}'", last.thread_id);
+    assert_eq!(count(&folder, &sealed), 1);
 
     // One that forgets nearly everything is refused, and one that is too long is asked for less, once.
     let long = "The tray is grey. ".repeat(100);
@@ -262,6 +301,10 @@ async fn its_memory_learns_from_what_was_said_and_keeps_only_the_words_it_was_to
     let told = shown.status[0].memory.clone().unwrap().summary.unwrap();
     assert!(told.contains("dropped most of MEMORY.md; nothing was written"), "{told}");
     assert_eq!(memory(&path).trim(), long.trim());
+    // A pass reads the answer before, too: that one is not to be what the next one is told to say.
+    core.prompt(thread, "Hello.").await;
+    until(&mut core, state(PassStatus::Running)).await;
+    until(&mut core, state(PassStatus::Error)).await;
     let long = "a".repeat(17_000);
     let more = format!("/pass SUMMARY: More.\n<memory>\n/pass SUMMARY: no change\n{long}\n</memory>");
     fs::write(format!("{path}/MEMORY.md"), more).unwrap();
@@ -316,8 +359,33 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     assert!(refused.contains("changed since that tidy: MEMORY.md"), "{refused}");
     core.turn(thread, "/run boite mochi tidy undo --force\n/run boite mochi tidy").await;
     let said = core.last_words(thread).await;
-    assert!(said.contains("put back: MEMORY.md, OPEN.md, memories-archive.md") && said.contains("undone on"), "{said}");
+    let restored = r#""restored":["MEMORY.md","OPEN.md","memories-archive.md"]"#;
+    assert!(said.contains(restored) && said.contains("\"undone\":\"20"), "{said}");
     assert_eq!(memory(&path), "# Printer\n- It is grey.\n- The ink is low.\n");
     assert_eq!((fs::read_to_string(format!("{path}/OPEN.md")).unwrap(), archive()), (old.into(), String::new()));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_mochi_that_is_put_away_at_birth_introduces_itself_later() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let other = core.thread(&folder).await;
+    let value = json!({ "name": "Ink", "instructions": "/slow 0", "status": "paused", "selection": {
+        "providerId": other.provider_id, "accountId": other.account_id, "model": other.model, "permissionMode": "default" } });
+    let born = core.ask::<Save>(json!({ "value": value })).await;
+    let thread = snapshot(&core).await.sessions[0].thread_id;
+    core.ask::<NewSession>(json!({ "agentId": born.id, "note": "Next: the changelog." })).await;
+    let shown = core.open(thread).await;
+    assert_eq!(shown["turns"], json!([]), "it was told to introduce itself");
+    assert_eq!(
+        shown["messages"][0]["parts"][0]["newConversation"],
+        json!({ "by": "user", "note": "Next: the changelog." })
+    );
+
+    let awake = json!({ "id": born.id, "expectedRevision": born.revision, "value": { "status": "active" } });
+    core.ask::<Save>(awake).await;
+    let (_, told) = woken(&mut core, thread, Operation::Event).await;
+    assert!(told.starts_with("You were just created."), "{told}");
     core.stop().await;
 }

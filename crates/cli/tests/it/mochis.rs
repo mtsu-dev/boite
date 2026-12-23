@@ -1,14 +1,14 @@
 //! Mochis: who one is to its agent, what wakes it, and what its person hears of it.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, commands},
     team::alone,
 };
 use api::{
-    MochiId, ThreadId, Time,
+    MochiId, ThreadId, Time, capabilities, code,
     mochis::{
-        Approve, Brain, Changed, Configure, Create, Get, GetBrain, GetConfig, GetParams, MochiParams, NewSession,
-        PutOnDesk, Save, SaveBrain, SetLimits, Snapshot, Tell, WatchState, Who,
+        Approve, Brain, Changed, Configure, Create, CreateAnswer, Get, GetBrain, GetConfig, GetParams, MochiParams,
+        NewSession, PutOnDesk, Save, SaveBrain, SetLimits, Snapshot, Tell, WatchState, Who,
     },
     notebooks::{AddItem, CloseItem, ListItems, Note, Recall, Write},
     projects::AddCategory,
@@ -31,7 +31,7 @@ pub async fn born_beside(core: &mut Core, other: &Thread, name: &str) -> (MochiI
     let selection = json!({ "providerId": other.provider_id, "accountId": other.account_id, "model": other.model,
         "effort": null, "permissionMode": "default" });
     let value = json!({ "name": name, "domain": "the printer", "instructions": "/slow 0\nWatch the printer.",
-        "avatar": "", "selection": selection });
+        "avatar": "", "status": "active", "selection": selection });
     let id = core.ask::<Save>(json!({ "value": value })).await.id;
     let thread = snapshot(core).await.sessions.into_iter().find(|session| session.agent_id == id).unwrap().thread_id;
     core.subscribe(thread).await;
@@ -180,7 +180,7 @@ async fn a_check_wakes_it_only_for_what_is_new() {
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
     let ink = routine(&core, id, hourly, "/say The ink is low.").await;
-    let check = json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo 3 percent" } });
+    let check = json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo '3 percent'" } });
     core.ask::<routines::Save>(check).await;
     let of = |snapshot: &Snapshot| snapshot.routines.iter().find(|routine| routine.id == ink.id).cloned().unwrap();
 
@@ -197,19 +197,35 @@ async fn a_check_wakes_it_only_for_what_is_new() {
 }
 
 #[tokio::test]
+async fn its_conversation_has_no_copy() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let can = core.ask::<capabilities::Get>(json!({ "threadId": thread })).await.fork;
+    assert_eq!((can.seeded.reason, can.native.available), (Some(capabilities::Reason::AgentSession), false));
+    let last = core.messages(thread).await.pop().unwrap().head.id;
+    let copied = json!({ "threadId": thread, "messageId": last, "worktree": false });
+    let why = core.refused::<api::branches::Fork>(copied).await;
+    assert!(why.message.contains("no project to fork into"), "{why:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_wake_that_fails_is_told_again_later() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
-    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
     // It says nothing before it fails: one that began to answer was told.
-    let silent = "/say Never said.\n/fail No paper.";
+    let silent = "/fail No paper.\n/say Never said.";
     let due = routine(&core, id, json!({ "kind": "interval", "everyMinutes": 60 }), silent).await;
     let of = |snapshot: &Snapshot| snapshot.routines.iter().find(|routine| routine.id == due.id).cloned().unwrap();
     let mut core = back_later(core, &folder, &missed(&due)).await;
     until(&mut core, |snapshot| of(snapshot).last_outcome == Some(Outcome::Error)).await;
     let waits = "SELECT count(*) FROM facts JOIN timers ON what LIKE '%Facts%' WHERE turn IS NULL AND tries = 1";
-    assert_eq!(count(&folder, waits), 1);
+    assert_eq!(count(&folder, waits), 0, "it goes on by itself first, with what it has to tell");
 
+    assert!(core.ask::<api::turns::CancelRetry>(json!({ "threadId": thread })).await.cancelled);
+    assert_eq!(count(&folder, waits), 1);
     let mut core =
         back_later(core, &folder, "UPDATE facts SET at = 0; UPDATE timers SET at = 0 WHERE what LIKE '%Facts%'").await;
     until(&mut core, |snapshot| snapshot.status[0].today.wakes == 2).await;
@@ -272,7 +288,9 @@ async fn a_mochi_that_spent_its_budget_wakes_no_more_and_still_answers() {
     config["dailyBudgetUsd"] = json!(0.5);
     let revision = snapshot(&core).await.profiles[0].revision;
     core.ask::<Configure>(json!({ "agentId": id, "expectedRevision": revision, "config": config })).await;
-    let spent = "UPDATE turns SET data = json_set(data, '$.usage.costUsdEquivalent', 2.0)";
+    // Its agent says what it used and not what that costs: the public price does.
+    let spent = "UPDATE turns SET data = json_set(json_remove(data, '$.usage.costUsdEquivalent'),
+                   '$.usage.outputTokens', 1000000, '$.execution.effectiveModel', 'claude-opus-5-5')";
     let mut core = back_later(core, &folder, spent).await;
     core.subscribe(thread).await;
 
@@ -342,7 +360,7 @@ async fn it_keeps_what_it_knows_in_files() {
     );
     core.turn(thread, &prompt).await;
     let said = core.last_words(thread).await;
-    for expected in ["The switch is grey", "waits user: Order / toner", "0 left", "notebook home-lab: "] {
+    for expected in ["The switch is grey", "waits user: Order / toner", "\"items\":0,", "notebook home-lab: "] {
         assert!(said.contains(expected), "{expected}: {said}");
     }
     let archive = std::fs::read_to_string(format!("{path}/memories-archive.md")).unwrap();
@@ -364,18 +382,38 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": ["project"] });
     assert!(core.refused::<Create>(params).await.message.contains("no longer entrusted projects"));
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": [] });
-    let card = core.ask::<Create>(params.clone()).await;
+    let CreateAnswer::Asked(card) = core.ask::<Create>(params.clone()).await else { panic!("nobody was asked") };
     assert!(matches!(&card.setting, SettingAsk::Bot { projects, .. } if projects.is_empty()));
-    assert!(core.refused::<Create>(params.clone()).await.message.contains("already open"));
+    let again = core.refused::<Create>(json!({ "threadId": thread, "name": "ink" })).await;
+    assert!(again.message.contains("already open") && again.data.unwrap()["field"] == "name", "{}", again.message);
     let decline = json!({ "threadId": thread, "questionId": card.question_id, "optionIds": ["refuse"], "text": null });
     core.ask::<api::questions::Answer>(decline).await;
     core.hear::<Finished>(|ended| ended.0.thread_id == thread).await;
     assert!(core.last_words(thread).await.contains("declined: the user did not create the mochi \"Ink\""));
     assert!(snapshot(&core).await.profiles.is_empty());
+    let gone = core.refused::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
+    assert_eq!((gone.code, &gone.data.unwrap()["field"]), (code::NOT_FOUND, &json!("questionId")));
 
-    let card = core.ask::<Create>(params).await;
+    let CreateAnswer::Asked(card) = core.ask::<Create>(params.clone()).await else { panic!("nobody was asked") };
     let made = core.ask::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("approved: the mochi \"Ink\" exists") && told.contains(&made.agent.id.to_string()), "{told}");
+    let again = core.refused::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
+    assert!(again.message.contains("is no open mochi card of thread"), "{}", again.message);
+
+    let twin = core.refused::<Create>(json!({ "threadId": thread, "name": "ink" })).await.message;
+    assert!(twin.contains("a mochi named \"Ink\" already exists"));
+    core.set(json!({ "agentBotCreation": "free" })).await;
+    let CreateAnswer::Made(made) = core.ask::<Create>(json!({ "threadId": thread, "name": "Quill" })).await else {
+        panic!("a card where the person asked for none")
+    };
+    assert_eq!((&*made.agent.own.name, made.agent.own.selection.effort.as_deref()), ("Quill", None));
+    core.turn(thread, &commands(["settings mochi create Sepia"])).await;
+    let shown = snapshot(&core).await;
+    let sepia = shown.profiles.iter().find(|profile| profile.own.name == "Sepia").expect("an agent makes one");
+    assert!(shown.routines.iter().any(|routine| routine.agent_id == sepia.id), "with its morning brief");
+    core.turn(thread, "/run boite settings mochi create Pen --instructions brief").await;
+    let said = core.last_words(thread).await;
+    assert!(said.contains("created: Pen (") && said.contains("writes to it"), "{said}");
     core.stop().await;
 }

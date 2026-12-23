@@ -32,6 +32,7 @@ fn an_answer_is_for_the_stage_it_was_shown_for() {
             tool: "Bash".into(),
             input: json!({ "kind": "shell", "command": "a -x && b -x" }),
             description: Some(of.into()),
+            path: None,
         },
     };
     assert_eq!(**ask, shown(0, "Command 1 of 2: a -x"));
@@ -60,37 +61,35 @@ fn an_answer_is_for_the_stage_it_was_shown_for() {
 }
 
 #[test]
-fn an_edit_of_the_project_is_accepted_and_nothing_else() {
-    let asked = |path: &str, access: &str, protected: Value, escalated: Value| {
+fn an_edit_that_muse_does_not_guard_is_for_the_core_to_place() {
+    let asked = |access: &str, protected: Value, escalated: Value| {
         json!({ "sessionId": "s", "approvalId": "a", "currentRequirementId": { "sourceIndex": 0 },
-            "protectedWrite": protected, "judgeEscalated": escalated,
-            "availableChoices": [{ "choiceId": "once", "decision": "approved", "scope": "once" }],
-            "subject": { "kind": "fileAccess", "path": path, "access": access } })
+            "protectedWrite": protected, "judgeEscalated": escalated, "availableChoices": [],
+            "subject": { "kind": "fileAccess", "path": "a.txt", "access": access } })
     };
     let (yes, no) = (|| json!(true), || json!(false));
     let cases = [
-        (asked("/p/a.txt", "write", no(), no()), true),
-        (asked("src/a.txt", "readWrite", no(), no()), true),
-        (asked("/p/a.txt", "read", no(), no()), false),
-        (asked("/p2/a.txt", "write", no(), no()), false),
-        (asked("/p/../etc/a", "write", no(), no()), false),
-        (asked("../a", "write", no(), no()), false),
-        (asked("", "write", no(), no()), false),
-        (asked("/p/.git/config", "write", yes(), no()), false),
-        (asked("/p/a.txt", "write", no(), yes()), false),
-        (asked("/p/a.txt", "write", Value::Null, no()), false),
+        (asked("write", no(), no()), true),
+        (asked("readWrite", no(), no()), true),
+        (asked("write", Value::Null, Value::Null), true),
+        (asked("read", no(), no()), false),
+        (asked("write", yes(), no()), false),
+        (asked("write", no(), yes()), false),
     ];
-    for (params, accepted) in cases {
-        let (mut talk, _) = Talk::running(in_mode(PermissionMode::AcceptEdits));
-        let (events, asked) = talk.hear([notice("approval/requested", params.clone())]);
-        assert_eq!((asked.len() == 1, events.is_empty()), (accepted, accepted), "{params}");
+    for (params, is_edit) in cases {
+        for mode in [PermissionMode::AcceptEdits, PermissionMode::Default] {
+            let (mut talk, _) = Talk::running(in_mode(mode));
+            let (events, _) = talk.hear([notice("approval/requested", params.clone())]);
+            let expected = is_edit && mode == PermissionMode::AcceptEdits;
+            assert_eq!(matches!(&events[0], Event::Edit { path, .. } if path == "a.txt"), expected, "{params}");
+        }
     }
 }
 
 #[test]
 fn questions_that_came_together_are_answered_together() {
     let question = |id: &str, mode: &str| {
-        json!({ "id": id, "question": "Which?", "selection": { "mode": mode },
+        json!({ "id": id, "header": "Pick", "question": "Which?", "selection": { "mode": mode },
             "options": [{ "label": "A", "description": "a" }, { "label": "B" }] })
     };
     let asked = notice(
@@ -99,7 +98,7 @@ fn questions_that_came_together_are_answered_together() {
     );
     let picked = |labels: &[&str], text: Option<&str>| {
         let option_ids = labels.iter().map(ToString::to_string).collect();
-        Reply::Answered(QuestionAnswer { option_ids, text: text.map(String::from), value: None })
+        Reply::Answered(QuestionAnswer { option_ids, text: text.map(String::from), ..QuestionAnswer::default() })
     };
     let x = || json!({ "questionId": "x", "selectedLabel": "B" });
     let cases = [
@@ -113,7 +112,11 @@ fn questions_that_came_together_are_answered_together() {
     for (replies, answers) in cases {
         let (mut talk, _) = Talk::running(in_mode(PermissionMode::Default));
         let (events, _) = talk.hear([asked.clone()]);
-        assert_eq!(events.iter().filter(|event| matches!(event, Event::Ask(_))).count(), 2);
+        let texts = events.iter().filter_map(|event| match event {
+            Event::Ask(ask) if let About::Question { text, .. } = &ask.about => Some(&**text),
+            _ => None,
+        });
+        assert_eq!(texts.collect::<Vec<_>>(), ["Pick: Which?"; 2]);
         let [first, second] = replies;
         assert_eq!(talk.tell(Command::Answer { ask: "u x".into(), reply: first }).1, [Value::Null; 0]);
         let (_, asked) = talk.tell(Command::Answer { ask: "u y".into(), reply: second });

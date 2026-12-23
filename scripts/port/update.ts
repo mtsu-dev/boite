@@ -50,6 +50,7 @@ class Server {
   readonly data: string;
   readonly home: string;
   running: Bun.Subprocess | null = null;
+  startedAt = 0;
   constructor(readonly root: string, readonly port: number) {
     [this.install, this.data, this.home] = ['install', 'data', 'home'].map((name) => join(root, name)) as [string, string, string];
     for (const folder of [this.install, this.data, this.home]) mkdirSync(folder);
@@ -63,6 +64,7 @@ class Server {
       BOITE_HOST_ALONE: '3',
     };
     const said = Bun.file(join(this.root, 'said'));
+    this.startedAt = performance.now();
     this.running = Bun.spawn([join(this.install, 'boite-core'), '--port', String(this.port)], { env, cwd: this.home, stdin: 'ignore', stdout: said, stderr: said });
   }
 
@@ -89,7 +91,10 @@ class Server {
     try { return await what(client); } finally { client.close(); }
   }
 
-  /** What the TypeScript core does with a release it downloaded and checked, until its own worker is done with it. */
+  /**
+   * What the TypeScript core does with a release it downloaded and checked, until its own worker is done with it. That
+   * worker waits half a minute for an answer.
+   */
   async update({ program, starts }: Release): Promise<string> {
     const id = randomUUID(), operation = join(this.root, `.boite-update-${id}`), before = this.known();
     mkdirSync(operation, { mode: 0o700 });
@@ -112,7 +117,7 @@ class Server {
       mainPid: async () => this.running?.exitCode === null ? this.running.pid : 0,
       control: async (_: string, action: string) => { if (action === 'start') this.start(); else await this.stop(); },
     } as unknown as ServerUpdatePlatform;
-    return applyServerUpdate(join(operation, 'plan.json'), system, { healthTimeoutMs: starts ? 60_000 : 3000, spareBytes: 0 })
+    return applyServerUpdate(join(operation, 'plan.json'), system, { ...(starts ? {} : { healthTimeoutMs: 3000 }), pollMs: 50, spareBytes: 0 })
       .then(() => '', (error: Error) => error.message);
   }
 }
@@ -143,18 +148,18 @@ async function cross(release: Release): Promise<string> {
       await finished;
     });
     must(await written(server) === 1, 'the conversation was not written to begin with');
-    const began = performance.now(), refusal = await server.update(release), took = Math.round(performance.now() - began);
+    const refusal = await server.update(release), took = Math.round(performance.now() - server.startedAt);
     const now = await server.answers();
     must(server.known().token === token, 'its clients have to pair again: the token changed');
     if (!release.starts) {
       must(refusal !== '' && now === old, `it says "${refusal}" and runs ${now}, after ${old}`);
       must(await written(server) === 1, 'the old core lost its conversation');
-      return `is refused, ${now} runs again with its conversation (${took} ms)`;
+      return `is refused, ${now} runs again with its conversation`;
     }
     must(refusal === '' && now !== old, `it says "${refusal}" and runs ${now}, after ${old}`);
     const status = await server.ask((client) => client.call('core.updateStatus', {}));
     must(status.mode === 'systemd', `the next update is not its own to make: ${status.mode}`);
-    const found = await written(server);
+    must(await written(server) === 1, 'it lost the conversation');
     // Going back is the old program on the same folder.
     await server.stop();
     copyFileSync(from, `${server.install}/old`);
@@ -162,7 +167,7 @@ async function cross(release: Release): Promise<string> {
     copyFileSync(`${server.install}/old`, join(server.install, 'boite-core'));
     server.start();
     must(await server.answers() === old && await written(server) === 1, 'the old core lost its conversation');
-    return `${old} became ${now} in ${took} ms, which has ${found} of its 1 conversation; the old core finds it again`;
+    return `${old} became ${now}, which answers ${took} ms after its start and has its conversation; the old core finds it again`;
   } finally {
     // Whoever runs last ends all it started.
     if (server.running) await fetch(`http://127.0.0.1:${server.port}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${server.known().token}` } }).catch(() => undefined);

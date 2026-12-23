@@ -121,7 +121,9 @@ server listens, each eligible entry is handled separately:
   old native route. An unchanged routine account check preserves the login
   revision. A restart continuation on the same selection and route can
   keep its reset basis, since a provider may have
-  no quota reader, across a queue wait or a restart. On another route (a
+  no quota reader, across a queue wait or a restart. An agent list
+  announced while the parent is asked keeps that basis too: the parent is
+  asked again, and only a room that was read is read again. On another route (a
   gateway now serving the provider, another gateway address) the basis
   proves nothing: the plan, the continuation and the guard read the room on
   the route in force, then ask a remote parent. A gateway that does not
@@ -209,24 +211,28 @@ deleted or non-runnable threads are excluded; failed admission logs its reason.
 This protects admission identity, not exactly-once execution of arbitrary shell
 side effects. The agent must inspect what completed before relying on it.
 
-Delegated and workflow children are cut the same way but never counted as
-finished: a cut child sends its parent no result and a cut workflow step waits
-again with "Interrupted by a core restart", its run still running. Once the
-next core listens, each cut child gets the continuation above with its task
-from the parent, and each run launches its waiting steps again. A child the
-owner stopped, steered or archived meanwhile, or whose team was paused, stays
-as it is. After a crash, or when the record is past its hour, recovery
-pauses the team and the runs instead, marked as held by a restart: the parent
-agent resumes them with `boite delegate resume`
+Delegated and workflow children, a child whose parent is on another machine
+included, are cut the same way but never counted as finished: a cut child sends
+its parent no result and a cut workflow step waits again with "Interrupted by a
+core restart", its run still running. Once the next core listens, each cut child
+gets the continuation above, with its task when its parent is here, and each run
+launches its waiting steps again. A child the owner stopped, steered or archived
+meanwhile, or whose team was paused, stays as it is. After a crash, or when the
+record is past its hour, recovery pauses the team and the runs instead, marked
+as held by a restart: the parent agent resumes them with `boite delegate resume`
 ([delegation](delegation.md#stop-pause-and-resume),
 [workflows](workflows.md#failure-stop-and-restart)).
 The next core also attempts delivery of pending summaries for successful and
 failed workflows. If it finds an already admitted summary turn that never
 started, it queues that same turn with its stored ID and prompt.
 
-Compactions and coordination wakes are excluded. A mochi's thread
-resumes like any conversation; a wake that was waiting for its thread to be
-free survives the restart ([mochis](mochis.md#wakes)).
+A conversation's running turn resumes whoever opened it. Another agent's
+letter, a child's result, a routine, an event or pull request news reaches the
+agent once: nothing sends it again. The agent's session holds it, and the
+continuation quotes only messages of the user's and a wake the agent scheduled
+for itself. Compactions and cache pings are excluded. A mochi's thread resumes
+like any conversation; a wake that was waiting for its thread to be free
+survives the restart ([mochis](mochis.md#wakes)).
 Native processes and terminals follow the ordinary [shutdown limits](trace.md#linux-and-macos).
 
 ## Turns that stop before their answer
@@ -282,8 +288,8 @@ a refusal at capacity or at a usage limit, which retries on its own
 (`cwdGone`), a Claude turn the CLI ended on "Autocompact is thrashing"
 (`contextFull`, `drivers/claude/context-full.ts`: its error names the
 instruction files over 40,000 bytes from the thread's folder up), a compaction
-or coordination turn, a sub-thread, or background work a Stop or an archive
-ended.
+or a cache ping, a turn another agent's letter opened that failed by itself, a
+sub-thread, or background work a Stop or an archive ended.
 A handoff ends the agent processes without ending their background work in the
 journal: it stays running until the next core marks it cut by a restart
 (`core-restarted`), so a thread at rest that waited on it resumes. A core
@@ -292,6 +298,8 @@ After a crash, nothing resumes when the previous core wrote its last thread
 event over an hour ago, or when it was stopped on purpose without a handoff
 (`core.shutdown`, `SIGINT`, `POST /shutdown`), which leaves the journal setting
 `auto-continue-stopped`.
+An uncaught error is a crash too: the core logs it as `core.fatal` and leaves at
+once, without the drain that records a stop on purpose (`fatal` in `main.ts`).
 
 Each plan sits in the journal setting `resumes` with the usage limit resumes
 (`threads/resume.ts`; a core that still has the older `auto-continues` or

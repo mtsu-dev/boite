@@ -1,11 +1,14 @@
-//! The servers where a person signs in: the page that is open, and what came of it.
+//! The servers where a person signs in: what happens from the moment they want to until the page came back, and what
+//! they are told of it.
 
 use super::{
+    changed,
     discover::{Found, discover},
-    end,
-    oauth::{self, Client, Method, Source},
+    end, installed, landing,
+    oauth::{self, Source},
+    page::{Needs, Page, Ready, choose, grant_for, look, whole},
     safe::{Grant, Safe},
-    tokens::forget,
+    tokens::{forget, revoke, take},
 };
 use crate::{
     App,
@@ -13,52 +16,70 @@ use crate::{
     policy,
     router::{Ctx, Routes},
     secrets::check_link,
-    server::{Body, whole},
+    server::LOOPBACK,
     store::View,
-    token,
 };
 use api::{
     ById, Time,
-    mcp::{
-        Changed, Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Standing, Start, StartParams, Way,
-    },
+    mcp::{Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Standing, Start, StartParams, Way},
     policy::Rule,
 };
-use hyper::{
-    Response, StatusCode, Uri,
-    header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE},
-};
-use std::{collections::BTreeSet, time::Duration};
-use tokio::time::sleep;
+use hyper::Uri;
+use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::oneshot::{self, error::TryRecvError};
 
-/// Where the page of a sign-in comes back to.
-pub const ROUTE: &str = "/callback";
-/// How long a person has to sign in.
-const PATIENCE: Duration = Duration::from_secs(600);
-/// Mail can be read through Boite, whatever a server or a person asks for.
-const GMAIL: (&str, &str) =
-    ("https://gmailmcp.googleapis.com/mcp/v1", "https://www.googleapis.com/auth/gmail.readonly");
+/// The longest address that comes back.
+const LONGEST: usize = 32 << 10;
 
 /// How far the sign-in of a server is. It is gone with the core, unlike what came of it.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Attempt {
-    open: Option<Open>,
-    /// Boite may not register itself there, and whether the person's own client needs a secret.
-    needs: Option<bool>,
+    now: Option<Now>,
+    needs: Option<Needs>,
     error: Option<String>,
+    /// When its token was renewed last, or was meant to be.
+    pub tried: i64,
 }
 
-/// A page that waits for the person.
-#[derive(Clone)]
-struct Open {
-    /// The address of the server.
-    server: String,
-    page: String,
-    redirect: String,
-    state: String,
-    verifier: String,
-    found: Found,
-    client: Client,
+/// What goes on. Whoever takes it away ends it: the other end hears that the sender is gone.
+enum Now {
+    /// Boite finds out where one signs in.
+    Looking { _goes_on: oneshot::Sender<()> },
+    /// The page is there, and the person has to come back from it.
+    Waiting { page: Arc<Page>, is_settling: bool, _is_open: oneshot::Sender<()> },
+}
+
+/// What a page that came back was.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Came {
+    In,
+    Failed,
+    /// It is of no sign-in that waits.
+    Astray,
+}
+
+impl Attempt {
+    /// Its page, until somebody comes back from it.
+    fn waiting(&self) -> Option<&Arc<Page>> {
+        match &self.now {
+            Some(Now::Waiting { page, is_settling: false, .. }) => Some(page),
+            _ => None,
+        }
+    }
+
+    fn is_of(&self, state: &str) -> bool {
+        matches!(&self.now, Some(Now::Waiting { page, .. }) if page.state == state)
+    }
+
+    /// Nothing goes on any more.
+    fn over(&self, error: Option<String>) -> Self {
+        Self { error, tried: self.tried, ..Self::default() }
+    }
+
+    /// Its token was renewed, or why it was not.
+    pub fn renewed(&mut self, error: Option<String>) {
+        self.error = error;
+    }
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -71,254 +92,280 @@ pub fn routes(routes: &mut Routes) {
 /// A sign-in moved, and the clients look at the servers again.
 pub fn say(app: &'static App) -> Result<()> {
     app.write(|tx| {
-        tx.emit(&Changed {});
+        changed(tx);
         Ok(())
     })
 }
 
 /// The address of a server where one signs in, and the client the person saved with it.
-fn door(app: &'static App, id: &str) -> Result<(Server, String, api::mcp::OAuth)> {
-    let server = app.read(|view| view.get::<Server>(id.to_string()))?;
+pub fn door(app: &'static App, id: &str) -> Result<(Server, String, api::mcp::OAuth)> {
+    let server = app.read(|view| installed(view, id))?;
     match &server.way {
         Way::Http { url, oauth: Some(oauth) } => Ok((server.clone(), url.clone(), oauth.clone())),
-        _ => Err(Error::Invalid("id must be the id of a server where one signs in".into())),
+        _ => Err(Error::Invalid("id must be an installed HTTP server with oauth".into())),
     }
 }
 
 fn standing(view: &View, id: &str) -> Result<SignIn> {
-    let app = view.app;
-    let server = view.get::<Server>(id.to_string())?;
-    let Attempt { open, needs, error } = app.mcp.attempts.lock().get(id).cloned().unwrap_or_default();
-    let grant = app.mcp.safe.of(id).grant;
-    let state = match (&open, &grant) {
-        (Some(_), _) => SignInState::Pending,
-        (None, Some(grant)) if grant.lost => SignInState::Reconnect,
-        (None, Some(grant)) if grant.is_good(&server) => SignInState::Connected,
-        _ => SignInState::Disconnected,
+    let server = installed(view, id)?;
+    let mut said = SignIn { id: id.into(), ..SignIn::default() };
+    let needs = {
+        let attempts = view.app.mcp.attempts.lock();
+        let attempt = attempts.get(id);
+        said.error = attempt.and_then(|attempt| attempt.error.clone());
+        match attempt.and_then(|attempt| attempt.now.as_ref()) {
+            Some(now) => {
+                (said.state, said.error) = (SignInState::Pending, None);
+                if let Now::Waiting { page, .. } = now {
+                    said.url = Some(page.address.clone());
+                    said.redirect_uri = Some(landing::redirect(page.port));
+                }
+                return Ok(said);
+            }
+            None => attempt.and_then(|attempt| attempt.needs.clone()),
+        }
     };
-    let is_in = state == SignInState::Connected;
-    let tokens = grant.as_ref().filter(|_| is_in).and_then(|grant| grant.tokens.as_ref());
-    Ok(SignIn {
-        id: id.into(),
-        state,
-        redirect_uri: open.as_ref().map(|open| open.redirect.clone()).or(needs.map(|_| redirect(app))),
-        url: open.map(|open| open.page),
-        needs_client: needs.map(|_| true),
-        needs_secret: needs.filter(|needs| *needs),
-        insufficient_scope: grant.as_ref().filter(|grant| is_in && grant.wanted_scope.is_some()).map(|_| true),
-        expires_at: tokens.and_then(|tokens| tokens.expires_at).map(Time),
-        error,
-    })
-}
-
-fn redirect(app: &App) -> String {
-    format!("{}{ROUTE}", app.url)
+    let Way::Http { url, oauth: Some(_) } = &server.way else { return Ok(said) };
+    let grant = view.app.mcp.safe.of(id).grant.filter(|grant| grant.url == *url).unwrap_or_default();
+    if let Some(tokens) = grant.live() {
+        said.state = SignInState::Connected;
+        said.expires_at = tokens.expires_at.map(Time);
+        said.insufficient_scope = grant.insufficient_scope.then_some(true);
+    } else if grant.lost {
+        said.state = SignInState::Reconnect;
+    } else if let Some(Needs { redirect, has_secret }) = needs {
+        (said.needs_client, said.redirect_uri) = (Some(true), Some(redirect));
+        said.needs_secret = has_secret.then_some(true);
+    }
+    Ok(said)
 }
 
 /// Finds out where one signs in and has the page ready. Whoever asked opens it.
-async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: StartParams) -> Result<SignIn> {
+pub async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: StartParams) -> Result<SignIn> {
     policy::check(Rule::Mcp)?;
     if given.as_ref().is_some_and(|given| given.secret.is_some()) {
-        check_link(app, Some(client))?;
+        check_link(app, Some(client), "mcp.oauth.start: a client secret travels only over an encrypted link")?;
     }
-    let (_, url, saved) = door(app, &id)?;
-    app.mcp.attempts.lock().remove(&id);
-    let redirect = redirect(app);
-    let mine = app.mcp.safe.of(&id).grant.filter(|grant| grant.url == url).unwrap_or_default();
-    let found = discover(&url).await;
-    let ready = async {
-        let found = found?;
-        let known = mine.clients.get(&found.desk.issuer);
-        let client = match choose(&found, given, saved.client_id.as_deref(), known, &redirect)? {
-            Some(client) => client,
-            None => match oauth::register(&found.desk, &redirect).await? {
-                Some(client) => client,
-                None => return Ok::<_, Error>((oauth::method(&found.desk, false).is_none(), None)),
-            },
+    let (server, url, saved) = door(app, &id)?;
+    let given = given.map(whole).transpose()?;
+    let (goes_on, mut given_up) = oneshot::channel();
+    let asked = {
+        let mut attempts = app.mcp.attempts.lock();
+        let attempt = attempts.entry(id.clone()).or_default();
+        // What the person was asked for comes back with a failure, for they may have forgotten the secret.
+        let asked = attempt.needs.take().filter(|_| given.is_some());
+        *attempt = Attempt { now: Some(Now::Looking { _goes_on: goes_on }), ..attempt.over(None) };
+        asked
+    };
+    let ready = tokio::select! {
+        ready = look(app, &id, &url, &saved, given) => ready,
+        // They changed their mind, and have heard so.
+        _ = &mut given_up => return app.read(|view| standing(view, &id)),
+    };
+    let failed = {
+        let mut attempts = app.mcp.attempts.lock();
+        let Some(attempt) = attempts.get_mut(&id).filter(|_| given_up.try_recv() == Err(TryRecvError::Empty)) else {
+            drop(attempts);
+            return app.read(|view| standing(view, &id));
         };
-        let (state, (verifier, shown)) = (token::new(), oauth::pkce());
-        let scope = scope(&url, saved.scope.as_deref(), &found, mine.wanted_scope.as_deref());
-        let page = oauth::page(&found, &client.client_id, &redirect, &state, &shown, scope.as_deref());
-        let server = url.clone();
-        Ok((false, Some(Open { server, page, redirect, state, verifier, found, client })))
-    };
-    let attempt = match ready.await {
-        Ok((secret, None)) => Attempt { needs: Some(secret), ..Attempt::default() },
-        Ok((_, open)) => {
-            // The client stays, or the next sign-in would register another.
-            if let Some(Open { client, found, .. }) = &open {
-                Safe::change(app, |held| {
-                    let grant = held.servers.entry(id.clone()).or_default().grant.get_or_insert_default();
-                    if grant.url != url {
-                        *grant = Grant { url: url.clone(), ..Grant::default() };
-                    }
-                    grant.clients.insert(found.desk.issuer.clone(), client.clone());
-                })?;
+        *attempt = attempt.over(None);
+        match ready {
+            Ok(Ready::Needs(needs)) => {
+                attempt.needs = Some(needs);
+                None
             }
-            Attempt { open, ..Attempt::default() }
-        }
-        Err(error) => {
-            let why = Error::Refused(format!("The sign-in could not begin. {}", error.problem().message));
-            say(app)?;
-            return Err(why);
+            Ok(Ready::Page(page, landing)) => {
+                let (is_open, over) = oneshot::channel();
+                landing.wait(app, id.clone(), page.state.clone(), over);
+                attempt.now = Some(Now::Waiting { page, is_settling: false, _is_open: is_open });
+                None
+            }
+            Err(error) => {
+                let why = error.problem().message;
+                attempt.needs = asked;
+                // That one stays true after the page was read.
+                attempt.error = matches!(error, Error::Because(..)).then(|| why.clone());
+                Some(Error::Unavailable(format!("Could not start the sign-in to {}: {why}", server.name)))
+            }
         }
     };
-    let state = attempt.open.as_ref().map(|open| open.state.clone());
-    app.mcp.attempts.lock().insert(id.clone(), attempt);
-    if let Some(state) = state {
-        tokio::spawn(async move {
-            sleep(PATIENCE).await;
-            if let Some(id) = finds(app, &state) {
-                fail(app, &id, "Nobody signed in within ten minutes.");
-            }
-        });
-    }
     say(app)?;
-    app.read(|view| standing(view, &id))
+    failed.map_or_else(|| app.read(|view| standing(view, &id)), Err)
+}
+
+/// Has a server signed in at with the client of its person, unless it has one already and this may not `replace` it.
+/// The tokens that another client got are given up.
+pub async fn keep_client(app: &'static App, id: &str, given: api::mcp::Client, replaces: bool) -> Result<bool> {
+    policy::check(Rule::Mcp)?;
+    let (server, url, _) = door(app, id)?;
+    let name = &server.name;
+    let found = discover(&url).await;
+    let found = found.map_err(|error| {
+        Error::Unavailable(format!("Could not reach the sign-in of {name}: {}", error.problem().message))
+    })?;
+    let client = choose(&found, Some(whole(given)?), None, None, "").ok().flatten();
+    let client = client
+        .ok_or_else(|| Error::Unavailable(format!("The sign-in of {name} takes no client secret Boite can send")))?;
+    let issuer = found.desk.issuer;
+    let is_kept = Safe::change(app, |held| {
+        let grant = grant_for(held, id, &url);
+        if !replaces && grant.clients.values().any(|known| known.source == Source::User) {
+            return false;
+        }
+        if grant.issuer == issuer && grant.clients.get(&issuer).is_none_or(|old| old.client_id != client.client_id) {
+            forget(grant);
+        }
+        grant.clients.insert(issuer, client);
+        true
+    })?;
+    if is_kept {
+        app.mcp.attempts.lock().remove(id);
+        app.write(|tx| {
+            end(tx, id);
+            changed(tx);
+            Ok(())
+        })?;
+    }
+    Ok(is_kept)
 }
 
 /// The person brings the address on which the page ended, for a browser that could not come back by itself.
 async fn complete(Ctx { app, .. }: Ctx, CompleteParams { id, callback }: CompleteParams) -> Result<SignIn> {
-    let fields = oauth::query(&callback);
-    if fields.get("state").and_then(|state| finds(app, state)).is_none_or(|found| found != id) {
-        return Err(Error::Invalid("callback must be the address on which the page of this sign-in ended".into()));
+    policy::check(Rule::Mcp)?;
+    door(app, &id)?;
+    let port = match app.mcp.attempts.lock().get(&id).and_then(|attempt| attempt.now.as_ref()) {
+        Some(Now::Waiting { page, .. }) => page.port,
+        _ => return Err(Error::Invalid("id must be a server whose sign-in is in progress".into())),
+    };
+    let is_back = |uri: &Uri| {
+        uri.scheme_str() == Some("http")
+            && uri.host().is_some_and(|host| LOOPBACK.contains(&host))
+            && (uri.port_u16(), uri.path()) == (Some(port), landing::PATH)
+    };
+    let callback = callback.trim();
+    let is_its = callback.len() <= LONGEST && callback.parse().is_ok_and(|uri| is_back(&uri));
+    let is_its = is_its && {
+        let state = oauth::query(callback).remove("state").unwrap_or_default();
+        app.mcp.attempts.lock().get(&id).is_some_and(|attempt| attempt.is_of(&state))
+    };
+    if !is_its {
+        let redirect = landing::redirect(port);
+        return Err(Error::Invalid(format!("callback must be {redirect}?... with this sign-in's state")));
     }
-    finish(app, &callback).await;
+    come_back(app, &id, callback).await;
     app.read(|view| standing(view, &id))
 }
 
-/// The client to go there with, in the order of the specification. `None` when Boite has to register itself.
-fn choose(
-    found: &Found,
-    given: Option<api::mcp::Client>,
-    saved: Option<&str>,
-    known: Option<&Client>,
-    redirect: &str,
-) -> Result<Option<Client>> {
-    let made = |client_id: &str, client_secret, auth_method, source| Client {
-        client_id: client_id.into(),
-        client_secret,
-        auth_method,
-        source,
-        redirect_uri: None,
-    };
-    if let Some(given) = given {
-        let secret = given.secret.filter(|secret| !secret.is_empty());
-        let Some(method) = oauth::method(&found.desk, secret.is_some()) else {
-            let what = if secret.is_some() { "takes no secret that Boite can send" } else { "needs a client secret" };
-            refuse!("{} {what}.", found.desk.issuer);
-        };
-        return Ok(Some(made(&given.id, secret, method, Source::User)));
-    }
-    if let Some(saved) = saved {
-        let same = known.filter(|known| known.client_id == saved).cloned();
-        return Ok(Some(same.unwrap_or_else(|| made(saved, None, Method::None, Source::Preset))));
-    }
-    let good = |known: &&Client| {
-        known.source == Source::User || known.source == Source::Dcr && known.redirect_uri.as_deref() == Some(redirect)
-    };
-    Ok(known.filter(good).cloned())
-}
-
-/// What to ask for: what the person saved, else what the server wants, and what it missed since.
-fn scope(url: &str, saved: Option<&str>, found: &Found, wanted: Option<&str>) -> Option<String> {
-    if url == GMAIL.0 {
-        return Some(GMAIL.1.into());
-    }
-    let mut asked = saved.or(found.scope.as_deref()).into_iter().chain(wanted).collect::<Vec<_>>().join(" ");
-    if saved.is_none() && !asked.is_empty() && found.desk.scopes.iter().any(|scope| scope == "offline_access") {
-        asked += " offline_access";
-    }
-    let mut seen = BTreeSet::new();
-    let words = asked.split_whitespace().filter(|word| seen.insert(*word)).collect::<Vec<_>>();
-    (!words.is_empty()).then(|| words.join(" "))
-}
-
-/// The server whose page has this `state`.
-fn finds(app: &App, state: &str) -> Option<String> {
-    let attempts = app.mcp.attempts.lock();
-    let is_it = |attempt: &Attempt| attempt.open.as_ref().is_some_and(|open| open.state == state);
-    attempts.iter().find(|(_, attempt)| is_it(attempt)).map(|(id, _)| id.clone())
-}
-
-fn fail(app: &'static App, id: &str, why: &str) {
-    app.mcp.attempts.lock().insert(id.into(), Attempt { error: Some(why.into()), ..Attempt::default() });
-    if let Err(error) = say(app) {
-        log!("mcp: {error:?}");
-    }
-}
-
-/// The browser of the person comes back. It is shown whether that worked, and nothing of what it brought.
-pub async fn come_back(app: &'static App, uri: &Uri) -> Response<Body> {
-    let (status, words) = match finish(app, &uri.to_string()).await {
-        Some(true) => (StatusCode::OK, "You are signed in. You can close this page and go back to Boite."),
-        Some(false) => (StatusCode::BAD_REQUEST, "The sign-in did not go through. Boite says why."),
-        None => (StatusCode::NOT_FOUND, "No sign-in waits for this page. Start again in Boite."),
-    };
-    let page = format!("<!doctype html><meta charset=utf-8><title>Boite</title><p>{words}");
-    let response = Response::builder().status(status).header(CONTENT_TYPE, "text/html; charset=utf-8");
-    let response = response.header(CONTENT_SECURITY_POLICY, "default-src 'none'");
-    response.body(whole(page)).expect("its headers are written here")
-}
-
-/// Changes the code of an address that a page came back to into tokens. `None` when no page has its `state`.
-async fn finish(app: &'static App, address: &str) -> Option<bool> {
-    let fields = oauth::query(address);
-    let id = finds(app, fields.get("state")?)?;
-    // It is good for one answer.
-    let open = app.mcp.attempts.lock().get_mut(&id)?.open.take()?;
-    let signed_in = async {
-        let desk = &open.found.desk;
-        let code = oauth::returned(&fields, desk)?;
-        let asked = [
-            ("grant_type", "authorization_code"),
-            ("code", &code),
-            ("redirect_uri", &open.redirect),
-            ("code_verifier", &open.verifier),
-            ("resource", &open.found.resource),
-        ];
-        let tokens = match oauth::tokens(&desk.tokens, &open.client, &asked, Time::now().0).await? {
-            Ok(tokens) => tokens,
-            Err(why) => refuse!("{} gives no token: {}.", desk.issuer, why.0),
-        };
-        if door(app, &id)?.1 != open.server {
-            refuse!("The server changed while you signed in.");
+/// Nobody came back from the page in time.
+pub fn expire(app: &'static App, id: &str, state: &str) {
+    {
+        let mut attempts = app.mcp.attempts.lock();
+        let Some(attempt) = attempts.get_mut(id).filter(|attempt| attempt.is_of(state)) else { return };
+        if attempt.waiting().is_none() {
+            return;
         }
-        Safe::change(app, |held| {
-            let grant = held.servers.entry(id.clone()).or_default().grant.get_or_insert_default();
-            grant.resource = open.found.resource.clone();
-            grant.issuer = desk.issuer.clone();
-            grant.token_endpoint = desk.tokens.clone();
-            grant.revocation_endpoint = desk.revoke.clone();
-            grant.tokens = Some(tokens);
-            (grant.lost, grant.wanted_scope) = (false, None);
-        })?;
-        app.mcp.attempts.lock().remove(&id);
-        app.write(|tx| {
-            end(tx, &id);
-            tx.emit(&Changed {});
-            Ok(())
+        *attempt = attempt.over(Some("The sign-in page was not completed within 10 minutes".into()));
+    }
+    say(app).unwrap_or_else(|error| log!("mcp: {error:?}"));
+}
+
+/// A browser comes back to the address of a sign-in.
+pub async fn come_back(app: &'static App, id: &str, address: &str) -> Came {
+    let fields = oauth::query(address);
+    let page = {
+        let mut attempts = app.mcp.attempts.lock();
+        let page = attempts.get(id).and_then(Attempt::waiting);
+        let page = page.filter(|page| fields.get("state") == Some(&page.state)).cloned();
+        // It is good for one answer.
+        match (page, attempts.get_mut(id).and_then(|attempt| attempt.now.as_mut())) {
+            (Some(page), Some(Now::Waiting { is_settling, .. })) => {
+                *is_settling = true;
+                page
+            }
+            _ => return Came::Astray,
+        }
+    };
+    // The browser may hang up, and its code is good once.
+    let is_in = tokio::spawn(finish(app, id.to_string(), page, fields)).await;
+    if is_in.unwrap_or(false) { Came::In } else { Came::Failed }
+}
+
+/// Changes the code of a page into tokens, and tells whether that worked.
+async fn finish(app: &'static App, id: String, page: Arc<Page>, fields: BTreeMap<String, String>) -> bool {
+    let error = enter(app, &id, &page, &fields).await.err().map(|error| error.problem().message);
+    let is_in = error.is_none();
+    if let Some(attempt) = app.mcp.attempts.lock().get_mut(&id).filter(|attempt| attempt.is_of(&page.state)) {
+        *attempt = attempt.over(error);
+        if is_in {
+            // What it was given is fresh, however soon it ends.
+            attempt.tried = Time::now().0;
+        }
+    }
+    app.mcp.moved.notify_one();
+    say(app).unwrap_or_else(|error| log!("mcp: {error:?}"));
+    is_in
+}
+
+async fn enter(app: &'static App, id: &str, page: &Page, fields: &BTreeMap<String, String>) -> Result<()> {
+    let Page { found: Found { desk, resource, .. }, client, .. } = page;
+    let code = oauth::returned(fields, desk)?;
+    let redirect = landing::redirect(page.port);
+    let asked = [
+        ("grant_type", "authorization_code"),
+        ("code", &code),
+        ("redirect_uri", &redirect),
+        ("code_verifier", &page.verifier),
+        ("resource", resource),
+    ];
+    let tokens = match oauth::tokens(&desk.tokens, client, &asked, Time::now().0).await? {
+        Ok(tokens) => tokens,
+        Err(refusal) => refuse!("The authorization server refused the token request ({refusal})"),
+    };
+    let is_kept = Safe::change(app, |held| {
+        // A change of the server takes the attempt away.
+        app.mcp.attempts.lock().get(id).filter(|attempt| attempt.is_of(&page.state))?;
+        let grant = held.grant(id)?;
+        grant.clients.insert(desk.issuer.clone(), client.clone());
+        *grant = Grant {
+            url: grant.url.clone(),
+            port: grant.port,
+            clients: std::mem::take(&mut grant.clients),
+            resource: resource.clone(),
+            issuer: desk.issuer.clone(),
+            token_endpoint: desk.tokens.clone(),
+            revocation_endpoint: desk.revoke.clone(),
+            tokens: Some(tokens.clone()),
+            ..Grant::default()
+        };
+        Some(())
+    })?;
+    if is_kept.is_none() {
+        tokio::spawn(revoke((desk.revoke.clone(), Some(client.clone()), tokens)));
+        refuse!("The sign-in was cancelled or the server changed while it completed");
+    }
+    Ok(())
+}
+
+/// Gives up a sign-in that goes on, else signs out. The clients stay: they are good for the next sign-in.
+pub async fn disconnect(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<SignIn> {
+    app.read(|view| installed(view, &id).map(drop))?;
+    let is_given_up = {
+        let mut attempts = app.mcp.attempts.lock();
+        attempts.get_mut(&id).is_some_and(|attempt| {
+            let before = attempt.over(None);
+            std::mem::replace(attempt, before).now.is_some()
         })
     };
-    match signed_in.await {
-        Ok(()) => Some(true),
-        Err(error) => {
-            fail(app, &id, &error.problem().message);
-            Some(false)
+    if !is_given_up {
+        let left = match app.mcp.safe.of(&id).grant {
+            Some(_) => Safe::change(app, |held| held.grant(&id).and_then(take))?,
+            None => None,
+        };
+        app.mcp.attempts.lock().remove(&id);
+        app.mcp.moved.notify_one();
+        if let Some(left) = left {
+            revoke(left).await;
         }
-    }
-}
-
-/// Gives up a sign-in that is open, else signs out. The clients stay: they are good for the next sign-in.
-async fn disconnect(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<SignIn> {
-    app.read(|view| view.get::<Server>(id.clone()).map(drop))?;
-    let left = app.mcp.attempts.lock().remove(&id);
-    if left.is_none_or(|left| left.open.is_none()) {
-        Safe::change(app, |held| {
-            if let Some(grant) = held.servers.get_mut(&id).and_then(|own| own.grant.as_mut()) {
-                forget(grant);
-            }
-        })?;
         app.write(|tx| {
             end(tx, &id);
             Ok(())
@@ -326,4 +373,11 @@ async fn disconnect(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<SignIn> {
     }
     say(app)?;
     app.read(|view| standing(view, &id))
+}
+
+/// The administrator allows no server any more: nobody signs in.
+pub fn give_up(app: &App) {
+    for attempt in app.mcp.attempts.lock().values_mut() {
+        attempt.now = None;
+    }
 }

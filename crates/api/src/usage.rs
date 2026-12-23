@@ -3,7 +3,8 @@
 use crate::{
     DEVICE, ProjectId, ThreadId, Time, TurnId, call::methods, none, rules::given, threads::AboutParams, turns::Usage,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde_json::{Value, from_value};
 use std::collections::HashMap;
 
 /// How many turns [`OfThread`] tells one by one, the last ones.
@@ -27,12 +28,28 @@ pub struct Totals {
     pub total: Usage,
 }
 
+/// The answer for a wrong list is about the whole of it, whichever part does not read.
+fn edges<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Time>, D::Error> {
+    let wrong =
+        |_| D::Error::custom(format!("expected 2 to {MOST_EDGES} strictly ascending timestamps in milliseconds"));
+    from_value(Value::deserialize(from)?).map_err(wrong)
+}
+
+/// `null` is not the same as none: a client that means one agent never gets the spending of all.
+fn provider<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    match Value::deserialize(from)? {
+        Value::String(id) if !id.trim().is_empty() => Ok(Some(id)),
+        _ => Err(D::Error::custom("expected a non-empty provider id")),
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryParams {
     /// The moments that part the days, or any other spans: only the client knows when a day starts where it is.
+    #[serde(default, deserialize_with = "edges")]
     pub edges: Vec<Time>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, deserialize_with = "provider", skip_serializing_if = "none")]
     pub provider_id: Option<String>,
     /// `null` is for the conversations that belong to no project.
     #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
@@ -64,8 +81,15 @@ pub struct Row {
     pub reported: u64,
     /// How many of them have a cost.
     pub priced: u64,
+    /// How many of those that said it come from an older Boite, which may have counted some tokens twice.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub estimated: u64,
     pub usage: Usage,
     pub price: Option<Price>,
+}
+
+fn is_none(count: &u64) -> bool {
+    *count == 0
 }
 
 /// The public price of a model, by the name it was found under.
@@ -131,8 +155,9 @@ pub enum Origin {
 pub struct ThreadParams {
     pub thread_id: ThreadId,
     /// Only the first and the last count.
+    #[serde(default, deserialize_with = "edges")]
     pub edges: Vec<Time>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, deserialize_with = "provider", skip_serializing_if = "none")]
     pub provider_id: Option<String>,
 }
 

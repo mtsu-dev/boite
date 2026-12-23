@@ -12,7 +12,7 @@ use api::{
     turns::{self, Finished, TurnStatus},
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{fs, path::Path};
 
 /// A child that was given `task`, whose events this client hears.
 pub async fn spawn(core: &Core, parent: ThreadId, task: &str) -> ThreadId {
@@ -91,6 +91,7 @@ async fn a_child_asks_its_parent_and_says_what_it_found() {
 #[tokio::test]
 async fn children_run_on_what_the_owner_allows() {
     let folder = Folder::new();
+    folder.offers("pair", &["one"]);
     let core = alone(&folder).await;
     let parent = core.thread(&folder).await;
     let models = core.ask::<team::ListModels>(json!({ "threadId": parent.id })).await;
@@ -113,9 +114,16 @@ async fn children_run_on_what_the_owner_allows() {
         assert_eq!((&*child.profile_id, ran.as_deref()), (profile, Some("echo")), "{by}");
     }
     core.ask::<team::Configure>(config(false)).await;
-    let why = core.refused::<team::Spawn>(task("model", "echo")).await.message;
+    // To name what the conversation runs on is no other choice.
+    let same = json!({ "threadId": parent.id, "task": "x", "requestId": "same", "model": "echo/echo" });
+    core.ask::<team::Spawn>(same).await;
+    let limited = json!({ "enabled": true, "paused": false, "profiles": [], "anyModel": false });
+    core.ask::<team::Configure>(json!({ "threadId": parent.id, "config": limited })).await;
+    core.call::<providers::SetEnabled>(SetEnabledParams { provider_id: "pair".into(), enabled: true }).await;
+    core.thread_with(&folder, "pair").await;
+    let why = core.refused::<team::Spawn>(task("model", "pair/one")).await.message;
     assert!(
-        why.starts_with("the owner limited subagents to this conversation's model and the profiles (big)"),
+        why.starts_with("the owner limited subagents to this conversation's model and the profiles (conversation)"),
         "{why}"
     );
 }
@@ -124,9 +132,13 @@ async fn children_run_on_what_the_owner_allows() {
 #[tokio::test]
 async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
     let folder = Folder::new();
-    let core = alone(&folder).await;
-    let parent = core.thread(&folder).await;
+    folder.offers("pair", &["former", "latter"]);
+    let core = Core::start(&folder).await;
+    let parent = core.thread_with(&folder, "pair").await;
     core.change(parent.id, json!({ "model": "former", "effort": "high", "speed": "fast" })).await;
+    core.stop().await;
+    folder.offers("pair", &["latter"]);
+    let core = Core::start(&folder).await;
     let child = json!({ "threadId": parent.id, "task": "x", "requestId": "child" });
     let other = json!({ "threadId": parent.id, "project": parent.project_id, "prompt": "x", "requestId": "other" });
     let made =
@@ -137,7 +149,7 @@ async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
         assert_eq!((model.as_deref(), effort.as_deref(), own.as_deref()), (Some("former"), Some("high"), speed));
     }
     let named = |mut asked: Value| {
-        (asked["model"], asked["requestId"]) = ("echo/former".into(), "named".into());
+        (asked["model"], asked["requestId"]) = ("pair/former".into(), "named".into());
         asked
     };
     let refusals = [
@@ -145,7 +157,7 @@ async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
         core.refused::<SpawnThread>(named(other)).await.message,
     ];
     for why in refusals {
-        assert!(why.starts_with("model: no installed model matches \"echo/former\""), "{why}");
+        assert!(why.starts_with("model: no installed model matches \"pair/former\""), "{why}");
     }
 }
 
@@ -193,6 +205,11 @@ async fn whoever_stops_a_parent_pauses_its_team() {
     assert!(said.starts_with("Continue your task") && !said.contains("all is done"), "{said}");
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
 
+    // Somebody has to lift a pause: one that stops nothing is none.
+    let stopped = core.ask::<team::StopTeam>(json!({ "threadId": parent })).await.stopped;
+    let team = core.ask::<team::Get>(json!({ "threadId": parent })).await;
+    assert_eq!((stopped, team.config.paused), (0, false));
+
     // Those put away with their parent say nothing more to it.
     let last = spawn(&core, parent, "/ask really?").await;
     core.hear::<Asked>(|_| true).await;
@@ -224,9 +241,18 @@ async fn a_child_has_a_worktree_for_as_long_as_there_is_something_in_it() {
     let letter = &core.ask::<team::Get>(json!({ "threadId": parent })).await.messages[0].text;
     assert!(letter.ends_with(&kept.line()), "{letter}");
 
+    // What git was told to leave out is work too.
+    fs::write(path.join(".git/info/exclude"), "notes.txt\n").unwrap();
+    let writer = spawn_with(&core, parent, "/shell echo mind the tests > notes.txt", own.clone()).await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let (_, agents) = wait(&core, parent).await;
+    let kept = agents.into_iter().find(|child| child.thread.read().unwrap().id == writer).unwrap().worktree.unwrap();
+    assert_eq!((kept.state, kept.commits, kept.dirty), (FolderState::Kept, Some(0), Some(true)));
+    assert!(Path::new(&kept.path).join("notes.txt").exists());
+
     let idle = spawn_with(&core, parent, "nothing to do", own).await;
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
-    let removed = |agents: Vec<Child>| agents.into_iter().nth(1).unwrap().worktree.unwrap();
+    let removed = |agents: Vec<Child>| agents.into_iter().nth(2).unwrap().worktree.unwrap();
     let gone = removed(wait(&core, parent).await.1);
     assert_eq!(gone.state, FolderState::Removed);
     assert!(!Path::new(&gone.path).exists());
@@ -248,8 +274,10 @@ async fn an_agent_leads_its_team_from_a_terminal() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let parent = core.thread(&folder).await.id;
+    // The letters of its child wait for the end of its turn.
+    let alone = |lines: &[&str]| format!("/alone\n{}", commands(lines));
     let lines = ["delegate spawn /ask now? --title Helper --context light", "delegate wait", "delegate list"];
-    let said = core.answer(parent, &commands(lines)).await;
+    let said = core.answer(parent, &alone(&lines)).await;
     let child = core.ask::<team::Get>(json!({ "threadId": parent })).await.agents[0].thread.read().unwrap().id;
     for expected in [
         &format!("agent: {child}\nmodel: echo/echo context=light (this conversation)\nstatus: "),
@@ -272,8 +300,11 @@ async fn an_agent_leads_its_team_from_a_terminal() {
         "delegate models",
         "delegate profiles",
         "delegate wait x",
+        "delegate spawn conversation as before",
     ];
-    let said = core.answer(parent, &commands(lines)).await;
+    // The question of its child, which it is told of once it is done.
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let said = core.answer(parent, &alone(&lines)).await;
     for expected in [
         "\nIt goes on with that answer.\nstate: result_available\ntimed out: no\n",
         "subagents: on; 0 running, 0 waiting, 1 done, 0 failed, 0 stopped\n",
@@ -282,6 +313,7 @@ async fn an_agent_leads_its_team_from_a_terminal() {
         "error: subagents are paused; boite delegate resume continues them\n",
         "The team is no longer paused.\nNo stopped subagent to continue.\n",
         "\nany model: yes, see boite delegate models\nwithout --model or --profile: this conversation's model\n",
+        " (this conversation)\nstatus: ",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }

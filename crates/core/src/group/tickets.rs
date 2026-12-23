@@ -24,11 +24,13 @@ use base64::{
     prelude::{BASE64_STANDARD as BASE64, BASE64_URL_SAFE_NO_PAD as BASE64_URL},
 };
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 /// How long a ticket is good for, and how far the clocks of two machines may be apart.
 const TICKET: Duration = Duration::from_secs(60);
 const APART: Duration = Duration::from_secs(60);
+/// The tickets that were used here, for as long as each would be believed. A core that starts again knows them.
+const SPENT: &str = "group.tickets";
 
 /// What one machine says to another of a client.
 #[derive(Serialize, Deserialize)]
@@ -62,12 +64,12 @@ pub fn for_keys(addresses: Vec<String>) -> Vec<String> {
 pub fn ticket(tx: &mut Tx, TicketParams { core_id, url }: TicketParams) -> Result<Ticket> {
     let (roster, own) = (required(tx)?, tx.app.keys.id.clone());
     let Some(target) = roster.member(&core_id).filter(|_| core_id != own) else {
-        refuse!("{core_id} is not another machine of this group.");
+        refuse!({ "field": "coreId" }, "{core_id} is not another machine of this group.");
     };
     let addresses = roster.addresses(&core_id);
     let mut usable = for_keys(addresses.clone()).into_iter();
     let Some(url) = usable.find(|address| url.as_ref().is_none_or(|url| url == address)) else {
-        refuse!("{} gives no such address that a key may be sent to.", target.card.name);
+        refuse!({ "field": "url" }, "{} gives no such address that a key may be sent to.", target.card.name);
     };
     let (sub, role) = match tx.caller {
         Caller::Paired(session, role) => {
@@ -81,7 +83,7 @@ pub fn ticket(tx: &mut Tx, TicketParams { core_id, url }: TicketParams) -> Resul
             let sub = known.map_or_else(|| list_paired(tx, here(), &paired.session.client.name, role), Ok)?;
             (sub, role)
         }
-        Caller::Core | Caller::Owner | Caller::Agent(_) => (format!("core:{own}"), Role::Owner),
+        Caller::Core | Caller::Owner | Caller::Agent(_) | Caller::Plugin(_) => (format!("core:{own}"), Role::Owner),
     };
     let exp = tx.now + TICKET;
     let word = Word {
@@ -104,11 +106,15 @@ pub fn ticket(tx: &mut Tx, TicketParams { core_id, url }: TicketParams) -> Resul
 /// A device with a token of this machine is in the list from the first time it goes elsewhere.
 fn list_paired(tx: &mut Tx, id: String, name: &str, role: Role) -> Result<String> {
     change(tx, |_, roster, rev| {
+        let live = roster.devices.keys().filter(|id| roster.paired(id).is_some()).count();
         match roster.devices.get(&id) {
             Some(known) if known.removed => {
                 return Err(Error::Unauthorized("This device was removed from the group.".into()));
             }
             Some(_) => return Ok(()),
+            None if live >= list::DEVICES => {
+                refuse!("A group holds at most {} devices. Remove one that is not used any more.", list::DEVICES);
+            }
             None if roster.devices.len() >= list::DEVICES_EVER => {
                 refuse!("This group has listed {} devices over its life and takes no new one.", list::DEVICES_EVER);
             }
@@ -156,13 +162,17 @@ pub fn enter(app: &'static App, ticket: &str, client: &Named) -> Result<Known> {
     if !is_welcome {
         return Err(wrong("is for somebody who is not in it any more"));
     }
-    if !app.door.lock().is_new(format!("ticket {} {}", word.iss, word.nonce), word.exp + APART) {
-        return Err(wrong("was already used"));
-    }
-    let token = token::new();
+    let (token, name) = (token::new(), format!("{} {}", word.iss, word.nonce));
     let through = Through { member: word.sub, at: word.u };
-    let paired =
-        app.write(|tx| devices::open(tx, token::hash(&token), &client.name, client, word.role, Some(through)))?;
+    let paired = app.write(|tx| {
+        let mut spent: BTreeMap<String, Time> = tx.document(SPENT)?;
+        spent.retain(|_, until| *until > now);
+        if spent.insert(name, word.exp + APART).is_some() {
+            return Err(wrong("was already used"));
+        }
+        tx.put_document(SPENT, &spent)?;
+        devices::open(tx, token::hash(&token), &client.name, client, word.role, Some(through))
+    })?;
     let credential = Credential { id: paired.session.id, token };
     Ok(Known { token: Some(credential), ..devices::came(app, paired.session.id)? })
 }

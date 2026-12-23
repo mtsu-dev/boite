@@ -7,7 +7,7 @@ use api::{
     letters::Letter,
     providers::Choice,
     team::{Child, Config, ModelChoice, Need, PauseOrigin, Team},
-    threads::{BackgroundWait, Interruption, Thread, ThreadStatus},
+    threads::{BackgroundWait, Thread, ThreadStatus},
     turns::TurnStatus,
     workflows::{Run, RunStatus},
 };
@@ -19,16 +19,11 @@ pub fn choice(it: &ModelChoice) -> String {
         [] => " (no reasoning levels)".into(),
         efforts => format!(" effort={}{default}", efforts.join("|")),
     };
-    // The id is what `--speed` stores and a list shows; a label that says something else stands in front of it.
-    let tier = |Choice { id, label, .. }: &Choice| match (id.trim(), label.trim()) {
-        ("", label) => label.to_string(),
-        (id, label) if label.is_empty() || label.eq_ignore_ascii_case(id) => id.into(),
-        (id, label) => format!("{label} ({id})"),
-    };
-    let speeds = it.speeds.iter().map(tier).collect::<Vec<_>>().join("|");
+    let speeds = it.speeds.iter().map(Choice::shown).collect::<Vec<_>>().join("|");
     let speeds = if speeds.is_empty() { speeds } else { format!(" speed={speeds}") };
+    let media = if it.media.is_empty() { String::new() } else { format!(" reads={}", it.media.join("|")) };
     let current = if it.current { " [this conversation]" } else { "" };
-    format!("{}/{} {}{efforts}{speeds}{current}", it.provider_id, it.model, json!(it.name))
+    format!("{}/{} {}{efforts}{speeds}{media}{current}", it.provider_id, it.model, json!(it.name))
 }
 
 pub fn summary(team: &Team, children: &[Row], runs: &[Run], owner: bool) -> String {
@@ -158,15 +153,10 @@ impl Row<'_> {
                 lines.push(format!("  waiting for: {} ({})", one_line(r#for, 200), elapsed(*since, now)));
             }
             Some(BackgroundWait::Interrupted { r#for, reason, .. }) => {
-                let why = match reason {
-                    Interruption::Cancelled => "the task was cancelled",
-                    Interruption::NoLongerReported => "its agent stopped reporting the task (its process ended)",
-                    Interruption::SessionEnded => "its agent process was ended",
-                    Interruption::CoreRestarted => "Boite or the PC restarted",
-                };
                 lines.push(format!(
-                    "  interrupted: {} ended without waking it ({why}); boite send {id} \"<instruction>\" resumes it",
-                    one_line(r#for, 200)
+                    "  interrupted: {} ended without waking it ({}); boite send {id} \"<instruction>\" resumes it",
+                    one_line(r#for, 200),
+                    reason.words()
                 ));
             }
             None => {}

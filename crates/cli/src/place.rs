@@ -1,61 +1,56 @@
-//! Where an agent is, and what is around it: `where`, `state`.
+//! Where an agent is, and what it changed there: `where`, `status`.
 
 use crate::boite::{Boite, Said};
 use anyhow::Result;
 use api::{
-    agent::{InboxRow, Reading, State, StateParams, Where},
+    agent::Where,
+    git::{GitChange, GitChangeStatus, Status},
     threads::ThreadParams,
+    worktrees::Start,
 };
 
 pub async fn here(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
     let place = boite.call::<Where>(ThreadParams { thread_id: boite.thread()? }).await?;
-    let lines = [
+    let mut lines = vec![
         format!("thread: {}", place.thread_id),
         format!("title: {}", place.title),
         format!("project: {}", place.project_path.as_deref().unwrap_or("(none)")),
         format!("cwd: {}", place.cwd),
         format!("branch: {}", place.branch.as_deref().unwrap_or("(none)")),
         format!("worktree: {}", if place.worktree { "yes" } else { "no" }),
-        format!("agent: {} {}", place.provider_id, place.model),
     ];
+    if let Some(Start { commit, fallback, diverged }) = &place.worktree_start {
+        lines.push(format!("created from: {commit}"));
+        let diverged = if *diverged == Some(true) { " (diverged)" } else { "" };
+        lines.extend(fallback.as_ref().map(|used| format!("remote refresh failed at creation, used {used}{diverged}")));
+    }
+    lines.push(format!("agent: {} {}", place.provider_id, place.model));
     Said::new(lines, &place)
 }
 
-/// One part of what the user sees, or all that this version keeps.
-pub async fn state(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let domains = match boite.args.words.first() {
-        Some(domain) => vec![domain.clone()],
-        None => vec!["version".into(), "inbox".into()],
-    };
-    let (mut lines, mut read) = (vec![], vec![]);
-    for domain in domains {
-        let reading = boite.call::<State>(StateParams { thread_id: boite.thread().ok(), domain }).await?;
-        match &reading {
-            Reading::Version { version } => lines.extend([
-                format!("version: {}", version.version),
-                format!("channel: {}", version.channel),
-                format!("platform: {} {}", version.platform, version.arch),
-            ]),
-            Reading::Inbox { inbox } if inbox.is_empty() => {
-                lines.push("inbox on this machine: nothing needs the user".into());
-            }
-            Reading::Inbox { inbox } => {
-                lines.push("inbox on this machine:".into());
-                lines.extend(inbox.iter().map(row));
-            }
-        }
-        read.push(reading);
-    }
-    match &read[..] {
-        [one] => Said::new(lines, one),
-        all => Said::new(lines, &all),
-    }
+pub async fn status(boite: Boite) -> Result<Said> {
+    let status = boite.call::<Status>(ThreadParams { thread_id: boite.thread()? }).await?;
+    let mut lines = vec![format!("branch: {}", status.branch.as_deref().unwrap_or("(detached)"))];
+    let upstream = |name| format!("upstream: {name} +{} -{}", status.ahead, status.behind);
+    lines.extend(status.upstream.as_ref().map(upstream));
+    lines.push(format!("changes: {}", status.changes.len()));
+    lines.extend(status.changes.iter().map(change));
+    Said::new(lines, &status)
 }
 
-fn row(InboxRow { thread_id, title, project, kind, section, .. }: &InboxRow) -> String {
-    let section = if section == "needs" { "needs you" } else { "update" };
-    let project = project.as_ref().map(|name| format!(" in {name}")).unwrap_or_default();
-    format!("{thread_id} {section}: {kind}, {title:?}{project}")
+fn change(GitChange { path, status, old_path, staged, additions, deletions }: &GitChange) -> String {
+    let letter = match status {
+        GitChangeStatus::Added => 'A',
+        GitChangeStatus::Modified => 'M',
+        GitChangeStatus::Deleted => 'D',
+        GitChangeStatus::Renamed => 'R',
+        GitChangeStatus::Copied => 'C',
+        GitChangeStatus::Untracked => '?',
+        GitChangeStatus::Conflict => 'U',
+    };
+    let counts = additions.map(|added| format!(" +{added} -{}", deletions.unwrap_or_default()));
+    let from = old_path.as_ref().map(|old| format!(" (from {old})"));
+    let mark = if *staged { '*' } else { ' ' };
+    format!("{letter}{mark} {path}{}{}", counts.unwrap_or_default(), from.unwrap_or_default())
 }

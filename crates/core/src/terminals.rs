@@ -1,9 +1,11 @@
 //! The shells a person opens beside a conversation. Each is a child of the host, so it outlives this core, and a task
 //! here that passes on what it prints.
 
+mod print;
 mod run;
 mod shell;
 
+use print::{print, text};
 pub use run::spec as command;
 
 use crate::{
@@ -15,13 +17,12 @@ use crate::{
     router::{Ctx, Routes},
     secrets::mask::Mask,
     store::{Db, Row, Tx, View},
-    words,
 };
 use api::{
-    Audience, DONE, Done, ThreadId,
+    AccountId, Audience, DONE, Done, ThreadId,
     accounts::SignInTerminalParams,
     terminals::{
-        Close, Exited, History, HistoryAnswer, List, Open, OpenParams, Printed, Resize, Shell, Terminal, TerminalId,
+        Close, Exited, History, HistoryAnswer, List, Open, OpenParams, Resize, Shell, Terminal, TerminalId,
         TerminalParams, TerminalState, WindowsPty, Write,
     },
     threads::{Thread, ThreadParams},
@@ -29,7 +30,8 @@ use api::{
 use host::{Child, ChildId, Host, Output, Size, Spec, Status};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, mem, path::Path, time::Duration};
+use serde_json::json;
+use std::{collections::HashMap, path::Path, time::Duration};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{Instant, sleep_until, timeout},
@@ -41,9 +43,6 @@ const KEPT: usize = 256 << 10;
 const PACE: Duration = Duration::from_millis(16);
 /// What may be the start of a key is kept back for as long as this.
 const LULL: Duration = Duration::from_millis(100);
-/// A shell says where its history is when it starts, or never.
-const SOON: u64 = 64 << 10;
-
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(list);
     routes.open::<Open>(open, |view, asked| state(view, named(&asked)?));
@@ -68,6 +67,11 @@ pub struct Terminals {
 impl Terminals {
     pub fn are_closed(&self) -> bool {
         self.shells.lock().is_empty()
+    }
+
+    /// Whether a shell of a conversation runs.
+    pub fn has_any(&self, thread: ThreadId) -> bool {
+        self.shells.lock().keys().any(|id| id.thread() == Some(thread))
     }
 }
 
@@ -117,11 +121,25 @@ impl Row for Saved {
 impl Terminals {
     fn ask(&self, id: TerminalId, ask: Ask) -> Result<()> {
         let shells = self.shells.lock();
-        let shell = shells.get(&id).ok_or_else(|| Error::missing("terminal", id))?;
-        // One that is ending hears nothing more, which its clients are about to be told.
-        let _ = shell.asks.send(ask);
+        match shells.get(&id).filter(|shell| !shell.closing) {
+            Some(shell) => drop(shell.asks.send(ask)),
+            None => return Err(gone(id)),
+        }
         Ok(())
     }
+}
+
+fn gone(id: TerminalId) -> Error {
+    Error::Gone(format!("no terminal is running as {id}"), json!({ "id": id }))
+}
+
+/// The shells in which a person signs an account in.
+pub fn signing_in(view: &View) -> Result<Vec<(ChildId, AccountId)>> {
+    let account = |saved: Saved| match saved.terminal.id {
+        TerminalId::SignIn(account) => Some((saved.child, account)),
+        TerminalId::Beside(..) => None,
+    };
+    Ok(view.rows::<Saved>("", [])?.into_iter().filter_map(account).collect())
 }
 
 fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Terminal>> {
@@ -134,16 +152,18 @@ fn named(asked: &OpenParams) -> Result<TerminalId> {
 }
 
 fn size(cols: u16, rows: u16) -> Result<Size> {
-    if !(2..=1000).contains(&cols) || !(1..=500).contains(&rows) {
-        return Err(Error::Invalid(format!("a terminal cannot be {cols} by {rows}")));
+    let wrong = |what: &str| Err(Error::Invalid(what.into()));
+    match (cols, rows) {
+        (2..=1000, 1..=500) => Ok(Size { cols, rows }),
+        (2..=1000, _) => wrong("rows must be an integer from 1 to 500"),
+        _ => wrong("cols must be an integer from 2 to 1000"),
     }
-    Ok(Size { cols, rows })
 }
 
 fn open(app: &'static App, client: ClientId, asked: &OpenParams) -> Result<()> {
     let size = size(asked.cols, asked.rows)?;
     attach(app, client, named(asked)?, size, || {
-        let (spec, shell) = shell::spec(app, size)?;
+        let (spec, shell) = shell::spec(app, size, Some(asked.thread_id))?;
         Ok((Spec { cwd: app.read(|view| place(view, asked.thread_id))?, ..spec }, shell))
     })
 }
@@ -189,7 +209,10 @@ fn attach(
 fn place(db: &Db, thread: ThreadId) -> Result<String> {
     let thread = db.get::<Thread>(thread)?;
     if thread.archived {
-        refuse!("This conversation is archived. Restore it to use its terminals.");
+        refuse!(
+            { "threadId": thread.id, "field": "archived", "expected": false },
+            "This conversation is archived. Restore it to use its terminals."
+        );
     }
     moves::refuse_locked(&thread)?;
     if !Path::new(&thread.cwd).is_dir() {
@@ -198,11 +221,15 @@ fn place(db: &Db, thread: ThreadId) -> Result<String> {
     Ok(thread.cwd)
 }
 
+pub fn is_open(app: &App, id: TerminalId) -> bool {
+    app.terminals.shells.lock().contains_key(&id)
+}
+
 pub fn state(view: &View, id: TerminalId) -> Result<TerminalState> {
     // The shell before the view was taken is the same one, or it is gone.
     let Saved { terminal, shell, .. } = view.get(id)?;
     let shells = view.app.terminals.shells.lock();
-    let running = shells.get(&id).ok_or_else(|| Error::missing("terminal", id))?;
+    let running = shells.get(&id).ok_or_else(|| gone(id))?;
     Ok(TerminalState {
         id,
         cwd: terminal.cwd,
@@ -233,9 +260,9 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<Vec<Status>>
 
 /// Starts the task of a shell. Whoever calls this holds the list, which the task needs to say anything.
 fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
-    let (asks, asked) = unbounded_channel();
+    let (asks, mut asked) = unbounded_channel();
     tokio::spawn(async move {
-        let exit_code = serve(app, id, child, asked).await;
+        let exit_code = serve(app, id, child, &mut asked).await;
         let mut shells = app.terminals.shells.lock();
         if let Err(error) = app.write(|tx| tx.remove::<Saved>(id)) {
             crate::error::log!("{id}: could not be forgotten: {error:?}");
@@ -247,12 +274,14 @@ fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
             logins::left_terminal(app, account, cancelled);
         }
         app.providers.ended.notify_waiters();
+        // Whoever waits for it to close may open another now.
+        drop(asked);
     });
     Running { asks, screen: String::new(), printed: 0, placed: false, closing: false, cancelled: false }
 }
 
 /// Passes on what a shell prints and what is typed, until it ends.
-async fn serve(app: &'static App, id: TerminalId, mut child: Child, mut asks: UnboundedReceiver<Ask>) -> Option<i32> {
+async fn serve(app: &'static App, id: TerminalId, mut child: Child, asks: &mut UnboundedReceiver<Ask>) -> Option<i32> {
     let (mut fresh, mut end, mut due) = (vec![], 0, None);
     let (mut mask, known) = (Mask::default(), &app.secrets.known);
     let mut passed = Instant::now() - PACE;
@@ -295,40 +324,8 @@ async fn serve(app: &'static App, id: TerminalId, mut child: Child, mut asks: Un
     }
 }
 
-/// What is whole of `bytes`. A character of which only the start came waits for the rest.
-fn text(bytes: &mut Vec<u8>) -> String {
-    let started = |last: &[u8]| str::from_utf8(last).is_err_and(|error| error.error_len().is_none());
-    let last = bytes.utf8_chunks().last().map_or(&[][..], |chunk| chunk.invalid());
-    let rest = bytes.split_off(bytes.len() - if started(last) { last.len() } else { 0 });
-    String::from_utf8_lossy(&mem::replace(bytes, rest)).into_owned()
-}
-
-fn print(app: &'static App, id: TerminalId, data: &str, end: u64) {
-    let mut shells = app.terminals.shells.lock();
-    let Some(shell) = shells.get_mut(&id).filter(|_| !data.is_empty()) else { return };
-    shell.screen += data;
-    // Every piece moves it, so that a client tells the new ones from those it has.
-    shell.printed = end.max(shell.printed + 1);
-    if !shell.placed
-        && shell.printed <= SOON
-        && let Some(file) = shell::history_file(&shell.screen).map(String::from)
-    {
-        shell.placed = true;
-        let saved = app.write(|tx| tx.edit(id, |saved: &mut Saved| saved.history = Some(file)));
-        if let Err(error) = saved {
-            crate::error::log!("{id}: its history has no place: {error:?}");
-        }
-    }
-    if shell.screen.len() > 2 * KEPT {
-        words::keep_end(&mut shell.screen, KEPT);
-        let line = shell.screen.find('\n').map_or(0, |end| end + 1);
-        shell.screen.drain(..line);
-    }
-    app.hub.lock().emit(&Printed { id, data: data.into(), sequence: shell.printed });
-}
-
 async fn close(Ctx { app, client, .. }: Ctx, TerminalParams { id }: TerminalParams) -> Result<Done> {
-    // Whoever closes it is not told that it ended.
+    // Whoever closes it has seen enough of what it prints.
     app.hub.lock().unwatch(client, Audience::Terminal(id));
     end(app, id).await
 }
@@ -368,19 +365,6 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) {
 
 async fn history(Ctx { app, .. }: Ctx, TerminalParams { id }: TerminalParams) -> Result<HistoryAnswer> {
     let saved = app.read(|view| view.get::<Saved>(id))?;
-    let read = || saved.history.map(|file| shell::history(Path::new(&file), saved.shell.kind)).unwrap_or_default();
-    Ok(HistoryAnswer { commands: read() })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_character_in_two_pieces_is_shown_once_it_is_whole() {
-        let mut bytes = b"a\xffb\xc3".to_vec();
-        assert_eq!((text(&mut bytes), bytes.len()), ("a\u{fffd}b".into(), 1));
-        bytes.push(0xa9);
-        assert_eq!((text(&mut bytes), bytes.len()), ("\u{e9}".into(), 0));
-    }
+    let file = saved.history.map(Into::into).or_else(|| shell::usual_history(&saved.shell));
+    Ok(HistoryAnswer { commands: file.map(|file| shell::history(&file, saved.shell.kind)).unwrap_or_default() })
 }

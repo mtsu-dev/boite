@@ -5,18 +5,21 @@
 //! and wait again if it could not.
 
 use super::{
-    Household, Mochi, desk,
-    facts::{self, Waiting},
-    household, remote, routines, schedule, session, told, triggers,
+    Household, Mochi, allowed, apart, desk,
+    facts::{self, Asked, SETTLED, Waiting},
+    held, household,
+    quiet::{self, Said},
+    remote, routines, schedule, session, told, triggers,
     words::{fitting, list, start},
 };
 use crate::{
+    App,
     error::Result,
-    messages, moves,
+    import, messages, moves, prices,
     store::{Db, Document, Tx},
-    threads,
+    talk, threads,
     timers::{self, Timer},
-    turns,
+    turns, usage,
 };
 use api::{
     MessageId, MochiId, ThreadId, Time, TurnId,
@@ -45,11 +48,15 @@ enum Hold {
 pub fn consider(tx: &mut Tx, id: MochiId) -> Result<()> {
     remote::forget_closed(tx, id)?;
     triggers::let_go(tx, id)?;
-    let first = "SELECT min(at) FROM facts WHERE mochi = ?1 AND wakes AND turn IS NULL";
-    let Some(at) = tx.one::<Option<Time>>(first, [id])?.flatten() else {
-        return timers::unset(tx, &Timer::Facts(id));
-    };
     let mochi = tx.get::<Mochi>(id)?;
+    let still_waits = held::release(tx, &mochi)?;
+    if tx.find::<Thread>(mochi.thread())?.is_some_and(|thread| thread.retry.is_none()) {
+        facts::left(tx, mochi.thread())?;
+    }
+    let first = format!("SELECT min(at) FROM facts WHERE mochi = ?1 AND wakes AND turn IS NULL AND {SETTLED}");
+    let Some(at) = tx.one::<Option<Time>>(&first, [id])?.flatten() else {
+        return if still_waits { Ok(()) } else { timers::unset(tx, &Timer::Facts(id)) };
+    };
     match hold(tx, &mochi)? {
         // What a trigger brought is not kept for a mochi that is put away by then.
         Some(Hold::Event) if at > tx.now => timers::set(tx, &Timer::Facts(id), at),
@@ -70,6 +77,18 @@ pub fn is_awake(db: &Db, mochi: &Mochi) -> Result<bool> {
     Ok(!paused && mochi.profile.own.status == Standing::Active)
 }
 
+/// Whether work may begin beside its conversation, which counts in what it costs.
+pub fn may_work(tx: &mut Tx, mochi: &Mochi) -> Result<bool> {
+    if moves::leaving(tx, mochi.thread())?.is_some() || !is_awake(tx, mochi)? {
+        return Ok(false);
+    }
+    let is_spent = is_spent(tx, mochi)?;
+    if is_spent {
+        say_spent(tx, mochi, "a trigger")?;
+    }
+    Ok(!is_spent)
+}
+
 fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
     let Some(thread) = tx.find::<Thread>(mochi.thread())? else { return Ok(Some(Hold::Event)) };
     let is_leaving = moves::leaving(tx, thread.id)?.is_some();
@@ -78,30 +97,39 @@ fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
         || thread.archived
         || threads::is_busy(tx, thread.id)?
         || thread.retry.is_some()
+        || import::is_coming(tx, thread.id)?
+        || !allowed::may_go_on(tx, &thread)?
+        || talk::is_held(tx, thread.id)? && !is_called(tx, mochi.profile.id)?
     {
         return Ok(Some(Hold::Event));
     }
     if !tx.app.providers.get(&thread.provider_id).is_ok_and(|provider| provider.runnable().is_ok()) {
         return Ok(Some(Hold::Until(tx.now + facts::LATER)));
     }
-    if is_spent(tx, mochi, tx.now)? {
-        say_spent(tx, mochi)?;
+    if is_spent(tx, mochi)? {
+        say_spent(tx, mochi, "a wake")?;
         return Ok(Some(Hold::Until(schedule::tomorrow(tx.now))));
     }
     Ok(None)
 }
 
-/// What it and those it started cost since midnight.
-pub fn spent_today(db: &Db, thread: ThreadId, now: Time) -> Result<f64> {
-    let sql = "WITH RECURSIVE family (id) AS (SELECT ?1 UNION SELECT threads.id FROM threads JOIN family ON parent = family.id)
-        SELECT coalesce(sum(data ->> '$.usage.costUsdEquivalent'), 0.0) FROM turns JOIN family ON thread = family.id
-        WHERE data ->> 'finishedAt' >= ?2";
-    Ok(db.one::<f64>(sql, (thread, schedule::midnight(now)))?.unwrap_or_default())
+/// Whether a routine is due or its person asked something. Once that person stopped it, nothing else wakes a mochi before
+/// they write.
+fn is_called(db: &Db, id: MochiId) -> Result<bool> {
+    let waiting = facts::of(db, "mochi = ?1 AND wakes AND turn IS NULL", id)?;
+    Ok(waiting.iter().any(|fact| routines::of_key(&fact.key).is_some() || Asked::of_key(&fact.key).is_some()))
 }
 
-pub fn is_spent(db: &Db, mochi: &Mochi, now: Time) -> Result<bool> {
+/// What it and those it started cost since midnight.
+pub fn spent_today(app: &App, db: &Db, thread: ThreadId, now: Time) -> Result<f64> {
+    usage::cost_since(app, db, thread, schedule::midnight(now))
+}
+
+pub fn is_spent(tx: &Tx, mochi: &Mochi) -> Result<bool> {
     let Some(budget) = mochi.config().daily_budget_usd else { return Ok(false) };
-    Ok(spent_today(db, mochi.thread(), now)? >= budget)
+    // Prices that are a day old are asked for again.
+    prices::now(tx.app);
+    Ok(spent_today(tx.app, tx, mochi.thread(), tx.now)? >= budget)
 }
 
 /// The day a person last read why a mochi is silent.
@@ -113,16 +141,17 @@ impl Document for Spent {
     type Id = ThreadId;
 }
 
-pub fn say_spent(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
+/// Says once a day that the money of a mochi is spent.
+pub fn say_spent(tx: &mut Tx, mochi: &Mochi, skipped: &str) -> Result<()> {
     let (thread, today) = (mochi.thread(), Spent(schedule::day_of(tx.now)));
     if Spent::of(tx, thread)? == today {
         return Ok(());
     }
     today.put(tx, thread)?;
-    let cost = spent_today(tx, thread, tx.now)?;
+    let cost = spent_today(tx.app, tx, thread, tx.now)?;
     let budget = mochi.config().daily_budget_usd.unwrap_or_default();
     let text = format!(
-        "Skipped a wake: today's turns cost ${cost:.2}, past the daily budget of ${budget:.2}. Wakes resume tomorrow; your messages still run."
+        "Skipped {skipped}: today's turns cost ${cost:.2}, past the daily budget of ${budget:.2}. Wakes resume tomorrow; your messages still run."
     );
     remark(tx, thread, Text { text, ..Text::default() })
 }
@@ -146,10 +175,10 @@ pub fn woken_today(db: &Db, thread: ThreadId, now: Time) -> Result<u32> {
     Ok(if day == schedule::day_of(now) { times } else { 0 })
 }
 
-/// A line of the core in a conversation, under its last turn.
+/// A line of the core in a conversation, under its last turn if it has any.
 pub fn remark(tx: &mut Tx, thread_id: ThreadId, text: Text) -> Result<()> {
     let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1";
-    let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { return Ok(()) };
+    let turn_id = tx.one::<TurnId>(last, [thread_id])?.unwrap_or_else(TurnId::new);
     let state = MessageState::Complete;
     let head = Head { id: MessageId::new(), thread_id, turn_id, role: Role::System, state, created_at: tx.now };
     messages::add(tx, head, &[Part::Text(text)]).map(drop)
@@ -161,25 +190,50 @@ struct Told {
     label: String,
     prompt: String,
     keys: Vec<String>,
+    /// Whether some of it is news that its person has yet to read.
+    owes: bool,
 }
 
 /// Begins a turn that tells what waits: a routine that is due, or `only` this one, and the other facts with it.
 pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnId> {
     let (id, thread) = (mochi.profile.id, mochi.thread());
-    let waiting = facts::of(tx, "mochi = ?1 AND turn IS NULL", id)?;
-    // Who sent it reads the answer, or its trigger says what to do about it: nothing else is told in that turn.
-    let (alone, others): (Vec<_>, Vec<_>) =
-        waiting.into_iter().partition(|fact| remote::is_from_one(&fact.key) || triggers::is_one(&fact.key));
+    let mut waiting = vec![];
+    for fact in facts::of(tx, &format!("mochi = ?1 AND turn IS NULL AND {SETTLED}"), id)? {
+        // What became of a conversation concerns it no more once it may not work there.
+        if fact.thread.map_or(Ok(true), |thread| desk::hears(tx, id, thread))? {
+            waiting.push(fact);
+        } else {
+            tx.execute("DELETE FROM facts WHERE mochi = ?1 AND key = ?2", (id, fact.key))?;
+        }
+    }
+    let is_asked = |fact: &Waiting| Asked::of_key(&fact.key).is_some();
+    // Who sent it reads the answer, or its trigger says what to do about it: nothing else that wakes is told then.
+    let (alone, others): (Vec<_>, Vec<_>) = waiting
+        .into_iter()
+        .partition(|fact| is_asked(fact) || remote::is_from_one(&fact.key) || triggers::is_one(&fact.key));
     let due = alone.into_iter().filter(|fact| only.is_none() && fact.at <= tx.now);
-    let told = match due.min_by_key(|fact| triggers::is_test(&fact.key)) {
+    let first = due.min_by_key(|fact| (!is_asked(fact), triggers::is_test(&fact.key)));
+    // Its person began it, in a conversation or with the test of a trigger: no wake of its own.
+    let is_asked = first.as_ref().is_some_and(|fact| is_asked(fact) || triggers::is_test(&fact.key));
+    let told = match first {
         None => together(tx, mochi, only, others)?,
+        Some(Waiting { key, text, .. }) if triggers::is_one(&key) => {
+            let label = triggers::label(tx, &key)?;
+            let beside = format!("mochi = ?1 AND turn IS NULL AND NOT wakes AND {SETTLED}");
+            let (beside, mut keys) = events(facts::of(tx, &beside, id)?, false);
+            keys.push(key);
+            let prompt = [Some(text), beside].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+            Told { operation: Operation::Event, label, prompt, keys, owes: false }
+        }
         Some(Waiting { key, text: prompt, .. }) => {
-            let label = if triggers::is_one(&key) { triggers::label(tx, &key)? } else { remote::label(tx, &key)? };
-            Told { operation: Operation::Event, label, prompt, keys: vec![key] }
+            let label =
+                Asked::of_key(&key).map_or_else(|| remote::label(tx, &key), |asked| Ok(asked.label().into()))?;
+            Told { operation: Operation::Event, label, prompt, keys: vec![key], owes: false }
         }
     };
+    quiet::began(tx, thread, &mochi.brain, told.owes)?;
     let turn = turns::add_alone(tx, thread, told.operation, told.prompt, &told.label)?.id;
-    if only.is_none() {
+    if only.is_none() && !is_asked {
         Woken { day: schedule::day_of(tx.now), times: woken_today(tx, thread, tx.now)? + 1 }.put(tx, thread)?;
     }
     for key in &told.keys {
@@ -194,10 +248,23 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
     Ok(turn)
 }
 
+/// What is told beside something else, and the keys of what is told by then. A routine looks for itself at what does not
+/// fit.
+fn events(facts: Vec<Waiting>, for_a_routine: bool) -> (Option<String>, Vec<String>) {
+    let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
+    let (rest, told) = match fitting(&lines, LONGEST) {
+        0 => return (None, vec![]),
+        _ if for_a_routine => ("other threads changed too and are not listed here: `boite threads`", lines.len()),
+        taken => ("more, told next time", taken),
+    };
+    let text = format!("{EVENTS}\n{}", list(&lines, LONGEST, rest));
+    (Some(text), facts.into_iter().take(told).map(|fact| fact.key).collect())
+}
+
 fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting>) -> Result<Told> {
     let (due, mut facts): (Vec<_>, Vec<_>) =
         waiting.into_iter().partition(|fact| routines::of_key(&fact.key).is_some());
-    let (mut parts, mut keys) = (vec![], vec![]);
+    let (mut parts, mut keys, mut owes) = (vec![], vec![], false);
     let routine = match (only, due.first().and_then(|fact| routines::of_key(&fact.key))) {
         (Some(only), _) => Some(only.clone()),
         (None, Some(longest)) => tx.find::<Routine>(longest)?,
@@ -207,35 +274,33 @@ fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting
         let as_due = due.into_iter().next().filter(|_| only.is_none());
         parts.push(as_due.map_or_else(|| routine.prompt.clone(), |fact| fact.text));
         if routine.builtin == Some(Builtin::Morning) {
-            let last = routine.last_turn_id.map(|turn| tx.find::<Turn>(turn)).transpose()?.flatten();
-            parts.extend(news(tx, mochi, last.map_or(Time(0), |turn| turn.queued_at))?);
+            let news = news(tx, mochi, apart::briefed(tx, routine.id)?)?;
+            owes = news.is_some();
+            parts.extend(news);
+        } else if only.is_none() && quiet::is_unanswered(tx, mochi.thread(), schedule::midnight(tx.now))? {
+            parts.push(quiet::HELD.into());
         }
         keys.push(routines::key(routine.id));
         // The latest matter most to a routine that looks at everything.
         facts.reverse();
     }
-    let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
-    let taken = fitting(&lines, LONGEST);
-    if taken > 0 {
-        parts.push(format!("{EVENTS}\n{}", list(&lines, LONGEST, "more, told next time")));
-        keys.extend(facts.into_iter().take(taken).map(|fact| fact.key));
-    }
+    let (text, told) = events(facts, routine.is_some());
+    let taken = told.len();
+    parts.extend(text);
+    keys.extend(told);
     let (operation, label) = match routine {
         Some(routine) => (Operation::Routine, format!("Routine · {}", routine.name)),
         None if taken == 1 => (Operation::Event, "1 project event".into()),
         None => (Operation::Event, format!("{taken} project events")),
     };
-    Ok(Told { operation, label, prompt: parts.join("\n\n"), keys })
+    Ok(Told { operation, label, prompt: parts.join("\n\n"), keys, owes })
 }
 
-/// What a mochi whose person reads only its brief found since then.
+/// What came to an end since then and was kept for the brief.
 pub fn news(db: &Db, mochi: &Mochi, since: Time) -> Result<Option<String>> {
     const SHOWN: usize = 12;
-    if mochi.profile.own.notify != Some(Notify::MorningOnly) {
-        return Ok(None);
-    }
-    let sql = "WHERE thread = ?1 AND queued > ?2 AND status = 'done' AND data ->> '$.execution.operation' IN ('routine', 'event')
-        AND data ->> 'quiet' IS NULL ORDER BY queued DESC, rowid DESC LIMIT ?3";
+    let sql = "WHERE thread = ?1 AND finished > ?2 AND status = 'done' AND data ->> '$.execution.deferNotification'
+        ORDER BY finished DESC, rowid DESC LIMIT ?3";
     let mut lines = vec![];
     for turn in db.rows::<Turn>(sql, (mochi.thread(), since, SHOWN as i64))?.iter().rev() {
         if let Some(answer) = messages::answer(db, turn.id)? {
@@ -249,28 +314,26 @@ pub fn news(db: &Db, mochi: &Mochi, since: Time) -> Result<Option<String>> {
     Ok((!lines.is_empty()).then_some(news))
 }
 
-/// Whether its last answer says in one line that nothing needs anybody.
-fn is_quiet(db: &Db, turn: &Turn) -> Result<bool> {
-    Ok(matches!(&messages::texts(db, turn.id)?[..], [only] if is_quiet_line(only)))
-}
-
-pub fn is_quiet_line(said: &str) -> bool {
-    let said = said.trim();
-    said.to_lowercase().starts_with("[quiet]") && !said.contains('\n')
-}
-
 /// A turn of a mochi is over. Answers whether its person is to hear of it.
 pub fn ended(tx: &mut Tx, mochi: &Mochi, turn: &Turn) -> Result<bool> {
     let (id, done) = (mochi.profile.id, turn.status == TurnStatus::Done);
     told::ended(tx, turn)?;
     remote::ended(tx, turn)?;
     if !matches!(turn.execution.operation, Some(Operation::Routine | Operation::Event)) {
-        return Ok(true);
+        // One that took up the work of a wake.
+        return spent(tx, turn).map(|()| true);
     }
-    let needs = !facts::of(tx, "turn = ?1 AND needs", turn.id)?.is_empty();
-    let quiet = done && is_quiet(tx, turn)? && !needs;
+    let said = quiet::of(tx, turn.id)?;
+    let needs = !done
+        || matches!(said, Said::Alert | Said::Nothing)
+        || !facts::of(tx, "turn = ?1 AND needs", turn.id)?.is_empty()
+        || quiet::waits_for_more(tx, turn.thread_id, &mochi.brain)?;
+    let quiet = said == Said::Quiet && !needs;
     if quiet {
         tx.edit(turn.id, |turn: &mut Turn| turn.quiet = Some(true))?;
+    }
+    if done && !quiet {
+        quiet::sent(tx, turn)?;
     }
     desk::heard(tx, id, turn.id, quiet)?;
     let outcome = match turn.status {
@@ -281,15 +344,27 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, turn: &Turn) -> Result<bool> {
     };
     routines::ended(tx, id, turn.id, outcome)?;
     triggers::ended(tx, turn.id)?;
-    // One that goes on by itself says it all again.
-    let goes_on = tx.get::<Thread>(turn.thread_id)?.retry.is_some();
-    if outcome == Outcome::Error && !goes_on && messages::answer(tx, turn.id)?.is_none() {
-        facts::give_back(tx, turn.id)?;
-    } else {
-        tx.execute("DELETE FROM facts WHERE turn = ?1", [turn.id])?;
+    spent(tx, turn)?;
+    let brief = routines::brief(tx, id)?;
+    if let Some(brief) = brief.as_ref().filter(|brief| said == Said::News && brief.last_turn_id == Some(turn.id)) {
+        apart::brief(tx, brief.id, turn.queued_at)?;
     }
-    let reads_brief = mochi.profile.own.notify == Some(Notify::MorningOnly) && routines::has_brief(tx, id, turn.id)?;
-    Ok(!quiet && (needs || !done || !reads_brief))
+    let is_brief = |brief: Routine| brief.enabled && brief.last_turn_id != Some(turn.id);
+    let waits =
+        !needs && !quiet && mochi.profile.own.notify == Some(Notify::MorningOnly) && brief.is_some_and(is_brief);
+    if waits {
+        tx.edit(turn.id, |turn: &mut Turn| turn.execution.defer_notification = Some(true))?;
+    }
+    Ok(!quiet && !waits)
+}
+
+/// What a turn told is no news any more, unless it failed before it said anything. One that goes on by itself still has
+/// it to tell.
+fn spent(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    if turn.status != TurnStatus::Error || messages::answer(tx, turn.id)?.is_some() {
+        return tx.execute("DELETE FROM facts WHERE turn = ?1", [turn.id]).map(drop);
+    }
+    if tx.get::<Thread>(turn.thread_id)?.retry.is_none() { facts::give_back(tx, turn.id) } else { Ok(()) }
 }
 
 /// The conversation of a mochi is free again.

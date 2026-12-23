@@ -1,14 +1,16 @@
 //! The life of a conversation: gone back in, forked, put away, deleted and brought back.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, soon};
 use api::{
     Empty, MessageId, ThreadId,
     branches::{self, ForkParams, Memory, PointParams, RewindParams},
     capabilities,
     messages::Role,
     questions,
+    rules::SomeId,
     threads::{
         self, ArchiveParams, Changes, ChangesKind, ChangesParams, Cursor, FromPromptParams, PinParams, ThreadParams,
+        ThreadStatus,
     },
     trash,
     turns::TurnStatus,
@@ -34,7 +36,7 @@ impl Core {
         self.call::<branches::Rewind>(RewindParams { point, keep: true }).await
     }
 
-    async fn unrewind(&self, thread_id: ThreadId, message_id: MessageId) -> Option<branches::Unrewound> {
+    pub async fn unrewind(&self, thread_id: ThreadId, message_id: MessageId) -> Option<branches::Unrewound> {
         self.client.call::<branches::Unrewind>(&PointParams { thread_id, message_id }).await.ok()
     }
 
@@ -68,7 +70,7 @@ async fn a_prompt_that_is_edited_is_said_anew() {
 
     core.rewind(id, prompts[1]).await;
     core.say(id, "other").await;
-    assert_eq!(core.last_words(id).await, "other\n", "its agent already knows what came before");
+    assert_eq!(core.last_words(id).await, "other", "its agent already knows what came before");
     assert_ne!(core.row(id).await.session_id, first, "the process that knew more is gone");
     assert!(core.unrewind(id, prompts[1]).await.is_none());
 
@@ -80,7 +82,7 @@ async fn a_prompt_that_is_edited_is_said_anew() {
     core.say(id, "again").await;
     let told = core.last_words(id).await;
     assert!(told.contains("User: one\n") && told.contains("[Error: no]") && !told.contains("after\n"), "{told}");
-    assert!(told.ends_with("again\n"), "{told}");
+    assert!(told.ends_with("again"), "{told}");
     core.stop().await;
 }
 
@@ -105,7 +107,7 @@ async fn a_fork_goes_on_from_where_it_was_taken() {
     assert_eq!((core.messages(whole.id).await.len(), core.messages(cut.id).await.len()), (2, 3));
     core.subscribe(whole.id).await;
     core.say(whole.id, "three").await;
-    assert_eq!(core.last_words(whole.id).await, "three\n");
+    assert_eq!(core.last_words(whole.id).await, "three");
     core.say(cut.id, "three").await;
     assert!(core.last_words(cut.id).await.contains("User: two\n"));
     assert_eq!(core.messages(id).await.len(), 4, "the one it comes from is as it was");
@@ -195,6 +197,7 @@ async fn a_prompt_alone_makes_a_conversation() {
     let again = core.call::<threads::CreateFromPrompt>(asked()).await;
     assert_eq!((again.turn.id, again.thread.read().unwrap().id), (made.turn.id, thread.id));
     core.subscribe(thread.id).await;
+    soon("the first turn is over", async || core.row(thread.id).await.status == ThreadStatus::Idle).await;
     core.say(thread.id, "more").await;
     let stats = core.call::<threads::Stats>(ThreadParams { thread_id: thread.id }).await;
     assert_eq!((stats.prompts, stats.compactions), (2, 0));
@@ -255,7 +258,7 @@ async fn a_client_that_was_away_hears_only_what_moved() {
     let nothing = since(Some(&moved.cursor)).await;
     assert_eq!((listed(&nothing), &nothing.removed), (vec![], &Some(vec![])));
     // A place in another journal says nothing of this one.
-    let elsewhere = Cursor { run: "another".into(), ..moved.cursor };
+    let elsewhere = Cursor { run: SomeId("another".into()), ..moved.cursor };
     assert_eq!(since(Some(&elsewhere)).await.kind, ChangesKind::Full);
     core.stop().await;
 }

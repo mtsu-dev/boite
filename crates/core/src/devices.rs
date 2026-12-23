@@ -11,11 +11,11 @@ use crate::{
     App, Caller, designs,
     error::{Error, Result, refuse},
     group,
-    keys::signed,
+    keys::{self, signed},
     router::Routes,
     settings::settings,
     store::{Db, Row, Tx, View},
-    token, words,
+    tickets, token, turns, words,
 };
 use api::{
     DONE, Done, SessionId, Time, close,
@@ -145,7 +145,7 @@ pub fn link(tx: &mut Tx, PairParams { role }: PairParams) -> Result<Link> {
 }
 
 /// The owner sees every device, and a device only itself.
-fn list(view: &View) -> Result<Vec<Session>> {
+pub fn list(view: &View) -> Result<Vec<Session>> {
     let shown = |Paired { session, through, .. }| Session { group: session.group || through.is_some(), ..session };
     let rows = view.rows::<Paired>("ORDER BY rowid", [])?.into_iter().map(shown);
     Ok(match view.caller {
@@ -161,6 +161,7 @@ fn revoke(tx: &mut Tx, RevokeParams { session_id }: RevokeParams) -> Result<Done
     let paired = tx.get::<Paired>(session_id)?;
     send_away(tx, &paired, if paired.has_key() { close::DEVICE_REVOKED } else { close::UNAUTHORIZED })?;
     group::end(tx, &paired)?;
+    tickets::forget_all(tx);
     Ok(DONE)
 }
 
@@ -180,7 +181,10 @@ pub fn send_away(tx: &mut Tx, paired: &Paired, code: u16) -> Result<()> {
 }
 
 /// What is on a screen needs no notification, and what a hand was on since it arrived was seen.
-fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams) -> Result<Done> {
+fn focus(
+    tx: &mut Tx,
+    FocusParams { thread_id, attentive, idle_ms, protected_thread_ids }: FocusParams,
+) -> Result<Done> {
     let idle = idle_ms.map(|idle| Duration::from_millis(u64::from(idle as u32)));
     if let Some(thread) = thread_id {
         tx.get::<Thread>(thread)?;
@@ -190,8 +194,10 @@ fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams
     }
     let looks = attentive && idle.is_none_or(|idle| idle < IDLE);
     let look = thread_id.filter(|_| looks).map(|thread| (thread, tx.now + LOOK));
+    let is_writing = thread_id.is_some_and(|thread| protected_thread_ids.contains(&thread.to_string()));
     let client = tx.client;
     tx.then(move |app| {
+        client.inspect(|client| turns::show(app, *client, thread_id, is_writing));
         client.inspect(|client| app.hub.lock().look(*client, look));
         look.inspect(|(thread, _)| designs::look(app, *thread));
         app.news.notify_one();
@@ -246,12 +252,12 @@ pub fn open(
 
 /// A grant becomes a device, once.
 pub fn admit(app: &'static App, given: &str, hello: &Hello) -> Result<Known> {
-    if hello.nonce.as_ref().is_some_and(|nonce| !(16..=256).contains(&nonce.len())) {
-        return Err(Error::Invalid("nonce must have 16 to 256 characters".into()));
-    }
     let token = token::new();
     let (name, public_key) = match &hello.device {
         Some(DeviceHello::Offer { public_key, name, sig }) => {
+            if keys::device_name(public_key).is_none() {
+                return Err(Error::Invalid("device.publicKey: expected a raw Ed25519 key in base64url".into()));
+            }
             if !signed(public_key, &format!("boite-device-admit\n{given}\n{public_key}"), sig) {
                 return Err(Error::Unauthorized("The device did not sign the link it comes with.".into()));
             }
@@ -266,7 +272,7 @@ pub fn admit(app: &'static App, given: &str, hello: &Hello) -> Result<Known> {
     let who = public_key.or(hello.nonce.as_ref()).map(token::hash);
     let (paired, device) = app.write(|tx| {
         public_key.map_or(Ok(()), |public| group::refuse_removed(tx, app, public, hello.nonce.as_deref()))?;
-        let used = || Error::Unauthorized("The pairing link was already used, expired, or never issued.".into());
+        let used = || Error::Unauthorized("the pairing link was already used, expired, or never issued".into());
         let door = tx.app.door.lock();
         let grant = door.grants.get(&token::hash(given)).filter(|grant| grant.expires_at > tx.now);
         let grant = grant.ok_or_else(used)?;
@@ -306,6 +312,14 @@ pub fn admit(app: &'static App, given: &str, hello: &Hello) -> Result<Known> {
 /// Whoever is recognised by `key`, if it is a device.
 pub fn holder(db: &Db, key: &str) -> Result<Option<Caller>> {
     Ok(known(db, key)?.map(|paired| Caller::Paired(paired.session.id, paired.session.role)))
+}
+
+/// It was here until now, unless it was sent away.
+pub fn left(tx: &mut Tx, id: SessionId) -> Result<()> {
+    if tx.find::<Paired>(id)?.is_some() {
+        tx.edit::<Paired>(id, |paired| paired.session.last_seen_at = Time::now())?;
+    }
+    Ok(())
 }
 
 /// A device that proved who it is.

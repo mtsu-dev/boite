@@ -47,8 +47,11 @@ pub struct Ways {
 pub enum Reason {
     Unsupported,
     ProviderUnavailable,
+    ProviderDisabled,
     AccountUnavailable,
     Archived,
+    /// It is that of a mochi.
+    AgentSession,
     Busy,
     NotRunning,
     NoSession,

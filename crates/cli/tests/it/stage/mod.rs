@@ -13,7 +13,7 @@ use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
     body::{Frame, Incoming},
-    header::{CONTENT_TYPE, HeaderMap, HeaderValue},
+    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue},
     server::conn::http1,
     service::service_fn,
 };
@@ -50,6 +50,10 @@ pub enum Say {
     Wait(Duration),
     /// Says nothing until the test [lets it go on](Stage::go_on).
     Hold,
+    /// It is not the subscription that pays, which only Douane tells.
+    Unpaid,
+    /// The conversation takes that many tokens, whatever its length. `responses` does not count so.
+    Fills(u32),
     /// Instead of all the rest: the API refuses, with this status and this message.
     Fail(u16, &'static str),
 }
@@ -79,6 +83,8 @@ struct Play {
 pub struct Call {
     /// The method and the path, with what is asked of it.
     pub what: String,
+    /// What it brought, if that was JSON.
+    pub body: Value,
     headers: HeaderMap,
 }
 
@@ -109,7 +115,8 @@ fn dialect(path: &str) -> Option<Dialect> {
             Some(Dialect { answer: responses::answer, refusal: responses::refusal, limit: &[], aside })
         }
         "/v1/chat/completions" => {
-            Some(Dialect { answer: chat::answer, refusal: chat::refusal, limit: &[], aside: None })
+            let aside = Some(chat::aside as fn(&Value) -> Value);
+            Some(Dialect { answer: chat::answer, refusal: chat::refusal, limit: &[], aside })
         }
         _ => None,
     }
@@ -169,7 +176,8 @@ impl Stage {
         play.open.send_replace(play.asked.len());
     }
 
-    /// What a path answers from now on to whoever only reads it.
+    /// What a path answers from now on. A model only answers so to whoever reads. A method before the path is that one
+    /// alone.
     pub fn give(&self, path: &'static str, status: u16, answer: Value) {
         self.play.lock().unwrap().given.insert(path, (status, answer));
     }
@@ -199,28 +207,36 @@ impl Drop for Stage {
 type Body = Either<Full<Bytes>, StreamBody<BoxStream<'static, Result<Frame<Bytes>, Infallible>>>>;
 
 async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Response<Body>, Infallible> {
-    let (path, call) = (request.uri().path(), format!("{} {}", request.method(), request.uri()));
+    let (head, body) = request.into_parts();
+    let body = body.collect().await.map(|body| body.to_bytes()).unwrap_or_default();
+    let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    let (path, what) = (head.uri.path(), format!("{} {}", head.method, head.uri));
     let given = {
         let mut play = play.lock().unwrap();
-        play.calls.push(Call { what: call, headers: request.headers().clone() });
-        play.given.get(path).filter(|_| request.method() == Method::GET).cloned()
+        play.calls.push(Call { what, body: request.clone(), headers: head.headers });
+        let alone = play.given.get(&*format!("{} {path}", head.method));
+        let read = || play.given.get(path).filter(|_| head.method == Method::GET || dialect(path).is_none());
+        alone.or_else(read).cloned()
     };
     if let Some((status, answer)) = given {
         return Ok(whole(status, answer.to_string()));
     }
-    let known = dialect(path).filter(|_| request.method() == Method::POST);
+    let known = dialect(path).filter(|_| head.method == Method::POST);
     let Some(Dialect { answer, refusal, limit, aside }) = known else { return Ok(whole(404, "{}".into())) };
-    let body = request.into_body().collect().await.map(|body| body.to_bytes()).unwrap_or_default();
-    let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
     if let Some(aside) = aside.filter(|_| request["stream"] != true) {
         return Ok(whole(200, aside(&request).to_string()));
     }
-    // An agent also asks for a title or a summary on the side. Those bring no tools, or the one with which Codex asks
-    // the person, and are not in the script.
-    let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user");
+    // An agent also asks for a title, a summary or a suggestion on the side. Those bring no tools, or the one with which
+    // Codex asks the person, or say what they are, and are not in the script.
+    let suggests = request["messages"]
+        .as_array()
+        // An effort may stand at the end, in a message that says nothing.
+        .and_then(|said| said.iter().rfind(|said| said["content"].as_array().is_none_or(|parts| !parts.is_empty())))
+        .is_some_and(|last| last["content"].to_string().contains("[SUGGESTION MODE:"));
+    let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user") && !sums_up(&request);
     let held = play.lock().unwrap().open.subscribe();
     let mut number = 0;
-    let line = if request["tools"].as_array().is_some_and(acts) {
+    let line = if request["tools"].as_array().is_some_and(acts) && !suggests {
         let mut play = play.lock().unwrap();
         play.asked.push(request.clone());
         number = play.asked.len();
@@ -253,6 +269,12 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     Ok(Response::builder().header(CONTENT_TYPE, "text/event-stream").body(body).unwrap())
 }
 
+/// Whether dsh wants the summary of a conversation, with the tools it always brings.
+fn sums_up(request: &Value) -> bool {
+    let last = request["messages"].as_array().and_then(|messages| messages.last());
+    last.is_some_and(|last| last.to_string().contains("CONTEXT CHECKPOINT"))
+}
+
 fn offered(request: &Value, names: &'static str) -> &'static str {
     let has = |name: &str| tools(request).any(|(_, tool)| tool["name"] == name || tool["function"]["name"] == name);
     names.split('|').find(|name| has(name)).unwrap_or(names)
@@ -270,5 +292,7 @@ fn tools(request: &Value) -> impl Iterator<Item = (Option<&str>, &Value)> {
 
 fn whole(status: u16, text: String) -> Response<Body> {
     let body = Either::Left(Full::new(text.into()));
-    Response::builder().status(status).header(CONTENT_TYPE, "application/json").body(body).unwrap()
+    let answer = Response::builder().status(status).header(CONTENT_TYPE, "application/json");
+    let answer = if status == 405 { answer.header(ALLOW, "POST") } else { answer };
+    answer.body(body).unwrap()
 }

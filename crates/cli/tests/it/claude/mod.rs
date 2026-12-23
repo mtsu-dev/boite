@@ -3,9 +3,11 @@
 //! It has a login of its own in the test's folder, made up, and speaks to the [`Stage`] alone. Where `claude` is not
 //! installed, the tests pass and say so.
 
-#[cfg(unix)]
+mod changes;
+mod copies;
 mod hooks;
 mod sessions;
+mod starts;
 
 use crate::{
     core::{Core, Folder, PIXEL, tools},
@@ -13,13 +15,15 @@ use crate::{
     titles,
 };
 use api::{
+    accounts,
     messages::{Attachment, Decision, Delta, Document, Kind, Part, PartChanged, Tool, ToolStatus},
     permissions, providers, questions,
     threads::{Thread, ThreadStatus},
     turns::{self, Turn, TurnStatus},
 };
+use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::{fs, io::Cursor, time::Duration};
 
 /// A conversation with Claude Code.
 pub struct Scene {
@@ -31,6 +35,14 @@ pub struct Scene {
 
 /// `None` where there is no Claude Code to test.
 pub async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
+    let (folder, stage) = set(script).await?;
+    let core = start(&folder, &stage).await;
+    let thread = core.thread_with(&folder, "claude").await;
+    Some(Scene { folder, stage, core, thread })
+}
+
+/// Its folder, and the model it asks.
+pub async fn set(script: impl IntoIterator<Item = Line>) -> Option<(Folder, Stage)> {
     let claude = installed("claude")?;
     let (folder, stage) = (Folder::new(), Stage::open(script).await);
     folder.brings(&claude);
@@ -41,9 +53,9 @@ pub async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
     } });
     fs::create_dir_all(folder.path().join("home/.claude")).unwrap();
     fs::write(folder.path().join("home/.claude/settings.json"), settings.to_string()).unwrap();
-    let core = start(&folder, &stage).await;
-    let thread = core.thread_with(&folder, "claude").await;
-    Some(Scene { folder, stage, core, thread })
+    // The core refuses an account without its login. The agent goes by the token above.
+    fs::write(folder.path().join("home/.claude/.credentials.json"), "{}").unwrap();
+    Some((folder, stage))
 }
 
 pub async fn start(folder: &Folder, stage: &Stage) -> Core {
@@ -51,6 +63,11 @@ pub async fn start(folder: &Folder, stage: &Stage) -> Core {
 }
 
 async fn start_with(folder: &Folder, stage: &Stage, key: &str) -> Core {
+    Core::start_with(folder, env(folder, stage, key)).await
+}
+
+/// What its core is started with.
+pub fn env(folder: &Folder, stage: &Stage, key: &str) -> impl Iterator<Item = (&'static str, String)> {
     let home = folder.path().join("home");
     let config = home.join(".claude").to_string_lossy().into_owned();
     let home = home.to_string_lossy().into_owned();
@@ -59,7 +76,7 @@ async fn start_with(folder: &Folder, stage: &Stage, key: &str) -> Core {
     let none = [("ANTHROPIC_API_KEY", key), ("ANTHROPIC_AUTH_TOKEN", ""), ("ANTHROPIC_CUSTOM_HEADERS", "")];
     let none = none.map(|(name, value)| (name, value.to_string()));
     let model = [("ANTHROPIC_BASE_URL", stage.url.clone()), ("DISABLE_AUTOUPDATER", "1".into())];
-    Core::start_with(folder, mine.into_iter().chain(none).chain(model)).await
+    mine.into_iter().chain(none).chain(model)
 }
 
 impl Scene {
@@ -75,15 +92,19 @@ impl Scene {
     /// Answers the next permission, and gives what it was for.
     async fn decide(&mut self, decision: Decision, always: bool) -> Value {
         let asked = self.core.hear::<permissions::Requested>(|_| true).await.0;
-        let params = permissions::AnswerParams { request_id: asked.id, decision, always };
+        let params = permissions::AnswerParams { request_id: asked.id, decision, always, scope: None };
         self.core.call::<permissions::Answer>(params).await;
         asked.input
     }
 
     async fn reply(&self, asked: &questions::Question, option_ids: &[&str], text: Option<&str>) {
         let option_ids = option_ids.iter().map(ToString::to_string).collect();
-        let answer = questions::QuestionAnswer { option_ids, text: text.map(str::to_string), value: None };
-        let params = questions::AnswerParams { thread_id: self.thread.id, question_id: asked.id, answer };
+        let answer = questions::QuestionAnswer {
+            option_ids,
+            text: text.map(str::to_string),
+            ..questions::QuestionAnswer::default()
+        };
+        let params = questions::AnswerParams::new(self.thread.id, asked.id, answer);
         self.core.call::<questions::Answer>(params).await;
     }
 
@@ -258,8 +279,8 @@ async fn a_conversation_stays_on_a_model_that_is_no_longer_listed() {
     let change = || bash("boite thread model --effort max");
     let script = [vec![Say::Text("Hello.")], vec![change()], vec![Say::Text("Asked.")], vec![Say::Text("Bye.")]];
     let Some(mut scene) = scene(script).await else { return };
-    let choice = json!({ "model": "claude-stage-4", "effort": "low", "permissionMode": "bypassPermissions" });
-    scene.choose(choice).await;
+    scene.choose(json!({ "permissionMode": "bypassPermissions" })).await;
+    scene.folder.is_on(scene.thread.id, "claude-stage-4", "low");
     assert_eq!(listed(&scene, json!({})).await, []);
     // Its conversation lists it as it starts, which does not mean that it is on offer. Nobody is on the other one.
     scene.said("hello").await;
@@ -279,7 +300,7 @@ async fn a_conversation_stays_on_a_model_that_is_no_longer_listed() {
     assert_eq!(listed(&scene, json!({ "refresh": true })).await, held);
 
     let other = scene.core.thread_with(&scene.folder, "claude").await;
-    scene.core.change(other.id, json!({ "model": "claude-stage-5" })).await;
+    scene.folder.is_on(other.id, "claude-stage-5", "low");
     let both = [held[0].clone(), ("claude-stage-5".to_string(), true)];
     assert_eq!(listed(&scene, json!({ "model": "claude-stage-5" })).await, both);
     scene.core.stop().await;
@@ -317,6 +338,9 @@ async fn a_refusal_ends_the_turn_and_says_why() {
         assert!(turn.status == TurnStatus::Error && error.starts_with(reason), "{error}");
         let parts = scene.parts().await;
         assert!(matches!(&parts[..], [Part::Error { message }] if *message == error), "said once: {parts:?}");
+        // The person signed in again.
+        let account = json!({ "accountId": scene.thread.account_id, "refresh": true });
+        scene.core.ask::<accounts::Check>(account).await;
     }
     // One that has no room is asked again by itself, unless the person gives up.
     let turn = scene.core.prompt(scene.thread.id, "hello").await;
@@ -330,12 +354,22 @@ async fn a_refusal_ends_the_turn_and_says_why() {
 async fn an_image_is_seen_and_a_conversation_compacted() {
     let script = [vec![Say::Text("A dot.")], vec![Say::Text("<summary>They saw a dot.</summary>")]];
     let Some(mut scene) = scene(script).await else { return };
-    let image = Attachment { kind: Kind::Image, mime_type: "image/png".into(), data: PIXEL.into(), name: None };
-    let params = json!({ "threadId": scene.thread.id, "prompt": "What is this?", "attachments": [image] });
+    let mut wide = Cursor::new(vec![]);
+    image::DynamicImage::new_rgb8(2400, 60).write_to(&mut wide, image::ImageFormat::Png).unwrap();
+    let images = [PIXEL.into(), BASE64_STANDARD.encode(wide.into_inner())].map(|data| Attachment {
+        kind: Kind::Image,
+        mime_type: "image/png".into(),
+        data,
+        name: None,
+    });
+    let params = json!({ "threadId": scene.thread.id, "prompt": "What is this?", "attachments": images });
     let turn = scene.core.ask::<turns::Start>(params).await;
     scene.core.finished(turn.id).await;
     let told = told(&scene.stage.asked()[0]);
     assert!(told.contains(r#""media_type":"image/png""#) && told.contains(r#""type":"image""#), "{told}");
+    let given = told.split(r#""data":""#).skip(1).map(|data| BASE64_STANDARD.decode(data.split('"').next().unwrap()));
+    let widths = given.map(|data| image::load_from_memory(&data.unwrap()).unwrap().width()).collect::<Vec<_>>();
+    assert_eq!(widths, [1, 2000], "one that is too long would have every later request refused");
 
     let turn = scene.said("/compact").await;
     assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));

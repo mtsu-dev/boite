@@ -3,9 +3,9 @@
 
 use super::document;
 use crate::{
+    App,
     error::{Result, refuse},
-    files,
-    router::Ctx,
+    files::{self, Reader},
     tickets, words,
 };
 use api::designs::{Document, PAGE, ROOT};
@@ -19,27 +19,31 @@ const DOCUMENT: &str = "design.json";
 /// What `design.json` may weigh.
 const HEAVIEST: u64 = 2 << 20;
 
+/// The core that has the designs, and who looks at them.
+type Whose<'a> = (&'static App, &'a Reader);
+
 pub struct Folder {
-    ctx: Ctx,
+    app: &'static App,
+    reader: Reader,
     cwd: PathBuf,
     pub slug: String,
     pub path: PathBuf,
 }
 
 /// Those of a conversation, whatever is in them.
-pub fn all(ctx: Ctx, cwd: &Path) -> Result<Vec<Folder>> {
+pub fn all(whose: Whose, cwd: &Path) -> Result<Vec<Folder>> {
     let Ok(folders) = fs::read_dir(files::inside(cwd, ROOT)?.absolute) else { return Ok(vec![]) };
     let names = folders.flatten().map(|folder| folder.file_name().to_string_lossy().into_owned());
-    names.filter(|name| document::is_slug(name)).map(|name| Folder::new(ctx, cwd, &name)).collect()
+    names.filter(|name| document::is_slug(name)).map(|name| Folder::new(whose, cwd, &name)).collect()
 }
 
 impl Folder {
-    pub fn new(ctx: Ctx, cwd: &Path, slug: &str) -> Result<Self> {
+    pub fn new((app, reader): Whose, cwd: &Path, slug: &str) -> Result<Self> {
         if !document::is_slug(slug) {
-            refuse!("{slug} is no name of a design: it takes small letters, digits, - and _.");
+            refuse!("Invalid design slug: {slug}. It takes small letters, digits, - and _.");
         }
         let path = files::inside(cwd, &format!("{ROOT}/{slug}"))?.absolute;
-        Ok(Self { ctx, cwd: cwd.into(), slug: slug.into(), path })
+        Ok(Self { app, reader: reader.clone(), cwd: cwd.into(), slug: slug.into(), path })
     }
 
     fn of(&self, file: &str) -> String {
@@ -61,7 +65,7 @@ impl Folder {
 
     pub fn read(&self) -> Result<Document> {
         let (found, metadata) = files::existing(&self.cwd, &self.of(DOCUMENT))?;
-        files::allowed(self.ctx, &found.absolute)?;
+        self.reader.may(&found.absolute)?;
         if metadata.len() > HEAVIEST {
             refuse!("The design {} is over 2 MB.", self.slug);
         }
@@ -71,7 +75,7 @@ impl Folder {
         };
         document::check(&document)?;
         if document.slug != self.slug {
-            refuse!("{} is in the folder of {}.", document.slug, self.slug);
+            refuse!("design.json has the slug {}, in the folder of {}.", document.slug, self.slug);
         }
         // Whoever edits the file by hand leaves the date in it as it was.
         document.updated_at = document.updated_at.max(files::modified(&metadata));
@@ -94,7 +98,7 @@ impl Folder {
     /// The text of a page or of a style.
     pub fn text(&self, file: &str) -> Result<String> {
         let path = self.of(file);
-        files::allowed(self.ctx, &files::existing(&self.cwd, &path)?.0.absolute)?;
+        self.reader.may(&files::existing(&self.cwd, &path)?.0.absolute)?;
         text(&self.cwd, &path)
     }
 
@@ -133,9 +137,9 @@ impl Folder {
         let Ok(folder) = fs::read_dir(files::inside(&self.cwd, &self.of("assets"))?.absolute) else { return Ok(urls) };
         for name in folder.flatten().map(|file| format!("assets/{}", file.file_name().to_string_lossy())) {
             let Ok((found, metadata)) = files::existing(&self.cwd, &self.of(&name)) else { continue };
-            if metadata.is_file() && files::allowed(self.ctx, &found.absolute).is_ok() {
+            if metadata.is_file() && self.reader.may(&found.absolute).is_ok() {
                 let extension = words::extension(&name);
-                urls.insert(name, tickets::open(self.ctx.app, found.absolute, files::mime(&extension)));
+                urls.insert(name, tickets::open(self.app, found.absolute, files::mime(&extension)));
             }
         }
         Ok(urls)

@@ -1,11 +1,15 @@
 mod asks;
+mod gauge;
+mod inside;
+mod live;
+mod opens;
 
 use super::*;
-use crate::{About, Ask, Background, Failure, PartEvent, Reply};
+use crate::{About, Ask, Background, Failure, PartEvent, Reply, Server};
 use api::{
     hooks::{Outcome as Came, Ran},
     messages::{Part, Tool, ToolStatus},
-    threads::{BackgroundKind, PermissionMode},
+    threads::{BackgroundKind, BackgroundState, Breakdown, PermissionMode},
     turns::Usage,
 };
 
@@ -76,35 +80,6 @@ fn failure(event: &Event) -> Failure {
 }
 
 #[test]
-fn what_comes_too_early_waits() {
-    let mut talk = Talk(Codex::open(&Session { cwd: "/p".into(), ..Session::default() }, &mut Out::default()));
-    assert_eq!(talk.tell(prompt("/hello you")), (vec![], vec![]));
-    let (_, asked) = talk.hear([answer(1, json!({}))]);
-    let methods = asked.iter().map(|asked| asked["method"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(methods, ["initialized", "config/read", "model/list", "skills/list", "hooks/list"]);
-    let (_, asked) = talk.hear([answer(2, json!({ "config": {} }))]);
-    assert_eq!(
-        (&asked[0]["method"], &asked[0]["params"]["sandbox"]),
-        (&json!("thread/start"), &json!("workspace-write"))
-    );
-    let (events, asked) = talk.hear([answer(6, json!({ "thread": { "id": "t" } }))]);
-    assert_eq!(events, [Event::Session { id: "t".into(), resume_at: None }]);
-    assert!(asked.is_empty(), "it may name a skill");
-    let skill = |name: &str, enabled: bool| json!({ "name": name, "enabled": enabled, "description": "Says it." });
-    let skills = json!({ "data": [{ "skills": [skill("hello", true), skill("hello", true), skill("off", false)] }] });
-    let (events, asked) = talk.hear([answer(4, skills)]);
-    let menu = api::threads::Command { name: "hello".into(), description: Some("Says it.".into()), hint: None };
-    assert_eq!(events, [Event::Commands(vec![menu])]);
-    assert_eq!(asked[0]["params"]["input"][0]["text"], "$hello you");
-    // Stopped before the turn has a name.
-    assert_eq!(talk.tell(Command::Interrupt), (vec![], vec![]));
-    let (_, asked) = talk.hear([answer(7, json!({ "turn": { "id": "u" } }))]);
-    assert_eq!((&asked[0]["method"], &asked[0]["params"]["turnId"]), (&json!("turn/interrupt"), &json!("u")));
-    let end = [over("interrupted", Value::Null), over("interrupted", Value::Null)];
-    assert_eq!(talk.hear(end).0, [Event::Done(Outcome::Stopped)], "once");
-}
-
-#[test]
 fn what_codex_does_not_take_is_given_back() {
     let more = || Command::Steer(Prompt { text: "more".into(), added: Some(7), ..Prompt::default() });
     let refused = "cannot steer a compact turn";
@@ -123,99 +98,6 @@ fn what_codex_does_not_take_is_given_back() {
     assert_eq!(talk.tell(more()), (vec![], vec![]), "the turn has no name yet");
     let events = talk.hear([refusal(&json!(7), "no")]).0;
     assert_eq!((&events[0], failure(&events[1])), (&Event::Untold(7), Failure::Other));
-}
-
-#[test]
-fn a_hook_is_told_and_shown_when_it_ends_the_turn() {
-    let mut talk = Talk::running(Session::default());
-    let hook = |status: &str, event: &str| {
-        let said = json!([{ "kind": "context", "text": "for the agent" }, { "kind": "stop", "text": " not now " }]);
-        let run = json!({ "eventName": event, "sourcePath": "/h.json", "status": status, "entries": said });
-        notice("hook/completed", json!({ "threadId": "t", "turnId": "u", "run": run }))
-    };
-    let ran = |outcome, event: &str, message: Option<&str>| {
-        let message = message.map(String::from);
-        Event::Hook(Ran { event: event.into(), name: "/h.json".into(), outcome, message })
-    };
-    let (events, _) = talk.hear([hook("running", "stop"), hook("completed", "stop"), hook("blocked", "preToolUse")]);
-    let told = [ran(Came::Ok, "stop", None), ran(Came::Blocked, "preToolUse", Some("not now"))];
-    assert_eq!(events, told, "a call that was refused shows it itself");
-    let (events, _) = talk.hear([hook("blocked", "userPromptSubmit")]);
-    let line = crate::hooks::ended("userPromptSubmit", Came::Blocked, "not now");
-    assert_eq!(events, [line, ran(Came::Blocked, "userPromptSubmit", Some("not now"))]);
-
-    let hook = |trust: &str, enabled: bool| json!({ "eventName": "stop", "sourcePath": "/h.json", "enabled": enabled, "trustStatus": trust });
-    let hooks = [hook("trusted", true), hook("untrusted", false), hook("modified", true)];
-    let (events, _) = talk.hear([answer(5, json!({ "data": [{ "hooks": hooks }] }))]);
-    let [Event::Hook(skipped)] = &events[..] else { panic!("{events:?}") };
-    assert_eq!((skipped.outcome, &*skipped.event), (Came::Skipped, "stop"));
-}
-
-#[test]
-fn a_conversation_codex_put_away_is_found_again() {
-    let open = |fault: &str| {
-        let session = Session { resume: Some("t".into()), ..Session::default() };
-        let mut talk = Talk(Codex::open(&session, &mut Out::default()));
-        talk.tell(prompt("go"));
-        talk.hear([answer(1, json!({}))]);
-        let (_, asked) = talk.hear([answer(2, Value::Null)]);
-        assert_eq!((&asked[0]["method"], &asked[0]["params"]["threadId"]), (&json!("thread/resume"), &json!("t")));
-        let (events, asked) = talk.hear([refusal(&asked[0]["id"], fault)]);
-        (talk, events, asked)
-    };
-    let (mut talk, events, asked) = open("session t is archived. Run `codex unarchive t` to unarchive it first.");
-    assert_eq!((events.len(), &asked[0]["method"]), (0, &json!("thread/unarchive")));
-    let (_, asked) = talk.hear([json!({ "id": asked[0]["id"], "result": {} })]);
-    assert_eq!(asked[0]["method"], "thread/resume");
-
-    let (_, events, asked) = open("no rollout found for thread id t");
-    assert_eq!((failure(&events[0]), asked.len()), (Failure::Lost, 0));
-
-    let (mut talk, events, asked) = open("config is broken");
-    assert_eq!((failure(&events[0]), asked.len()), (Failure::Other, 0));
-    assert_eq!(talk.tell(prompt("again")).1[0]["method"], "thread/resume", "the next prompt tries again");
-}
-
-#[test]
-fn a_conversation_goes_back_to_one_of_its_turns() {
-    let session = Session { resume: Some("t".into()), resume_at: Some("u".into()), ..Session::default() };
-    let mut talk = Talk(Codex::open(&session, &mut Out::default()));
-    talk.hear([answer(1, json!({}))]);
-    let (_, asked) = talk.hear([answer(2, Value::Null)]);
-    let point = json!([asked[0]["method"], asked[0]["params"]["threadId"], asked[0]["params"]["lastTurnId"]]);
-    assert_eq!(point, json!(["thread/fork", "t", "u"]));
-    let (events, _) = talk.hear([json!({ "id": asked[0]["id"], "result": { "thread": { "id": "copy" } } })]);
-    assert_eq!(events, [Event::Session { id: "copy".into(), resume_at: None }]);
-}
-
-#[test]
-fn a_conversation_opens_with_the_settings_its_codex_takes() {
-    let config = |session: &Session, agent: &str| {
-        let mut talk = Talk(Codex::open(session, &mut Out::default()));
-        talk.hear([answer(1, json!({ "userAgent": agent }))]);
-        let person = json!({ "config": { "mcp_servers": { "own": {} } } });
-        talk.hear([answer(2, person)]).1[0]["params"]["config"].clone()
-    };
-    let (plain, bare) = (Session::default(), Session { bare: true, ..Session::default() });
-    for (agent, has_key) in [
-        ("boite/0.144.6 (Linux)", false),
-        ("boite/0.145.0 (Linux)", true),
-        ("boite/0.0.0 (Linux)", true),
-        ("boite/1.2.0 (Linux)", true),
-        ("", true),
-    ] {
-        let config = config(&plain, agent);
-        assert_eq!((config["features.multi_agent"] == false, config["agents.enabled"] == false), (true, has_key));
-        assert_eq!((&config["features.hooks"], &config["mcp_servers"]), (&Value::Null, &Value::Null), "the person's");
-    }
-    let mochi = config(&Session { mochi: true, ..plain.clone() }, "boite/0.179.0 (Linux)");
-    assert_eq!((&mochi["features.hooks"], &mochi["project_doc_max_bytes"]), (&json!(false), &json!(0)));
-    let config = config(&bare, "boite/0.179.0 (Linux)");
-    assert_eq!((&config["features.shell_tool"], &config["features.hooks"]), (&json!(false), &json!(false)));
-    assert_eq!((&config["mcp_servers"]["own"]["enabled"], &config["web_search"]), (&json!(false), &json!("disabled")));
-
-    assert_eq!(launch(&Session { args: vec!["app-server".into()], ..plain }).args, ["app-server"]);
-    assert_eq!(launch(&bare).args, settings::PLUGINS);
 }
 
 #[test]
@@ -293,7 +175,8 @@ fn tokens_are_counted_once() {
     };
     let mut talk = Talk::open(Session::default());
     let (events, _) = talk.hear([used(1000, 100, 9)]);
-    assert_eq!(events, [Event::Context { tokens: 101, window: Some(9) }], "what it was before this turn");
+    let breakdown = Some(Breakdown { input: 90, cache: 10, output: 1 });
+    assert_eq!(events, [Event::Context { tokens: 101, window: Some(9), breakdown }], "what it was before this turn");
     talk.tell(prompt("go"));
     talk.hear([notice("turn/started", json!({ "turn": { "id": "u" } }))]);
     let (events, _) = talk.hear([used(1200, 200, 9), used(1200, 200, 9), used(1300, 100, 9)]);
@@ -301,17 +184,18 @@ fn tokens_are_counted_once() {
 
     // The summary: its requests are not what the window holds, and the recount is no request.
     let item = |method: &str| notice(method, json!({ "item": { "type": "contextCompaction", "id": "c" } }));
-    let zeros = json!({ "total": { "inputTokens": 2300, "cachedInputTokens": 130, "outputTokens": 1 },
+    let zeros = json!({ "total": { "inputTokens": 2300, "cachedInputTokens": 230, "outputTokens": 1 },
         "last": { "totalTokens": 40 } });
     let recount = notice("thread/tokenUsage/updated", json!({ "tokenUsage": zeros }));
     let (events, _) = talk.hear([item("item/started"), used(2300, 1000, 9), recount, item("item/completed")]);
     let contexts = events.iter().filter(|event| matches!(event, Event::Context { .. })).collect::<Vec<_>>();
-    assert_eq!(contexts, [&Event::Context { tokens: 40, window: None }]);
+    assert_eq!(contexts, [&Event::Context { tokens: 40, window: None, breakdown: None }]);
     let summary = Part::Compaction {
         trigger: api::messages::Trigger::Auto,
         pre_tokens: Some(101),
         post_tokens: Some(40),
         summary: None,
+        background: None,
     };
     assert_eq!(events.last(), Some(&Event::Part(Box::new(PartEvent(summary)))));
     let usage = Usage { input_tokens: 9, output_tokens: 1, cache_read_tokens: 1, ..Usage::default() };
@@ -364,7 +248,8 @@ fn a_command_outlives_its_turn() {
     };
     let point = Event::Session { id: "t".into(), resume_at: Some("u".into()) };
     assert_eq!(events, [point, Event::Background(vec![left]), Event::Done(Outcome::Done)]);
-    assert_eq!(talk.hear([item("item/completed")]).0, [Event::Background(vec![])]);
+    let ended = Event::Over { id: "i".into(), state: BackgroundState::Completed };
+    assert_eq!(talk.hear([item("item/completed")]).0, [ended, Event::Background(vec![])]);
 }
 
 #[test]

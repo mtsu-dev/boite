@@ -1,7 +1,12 @@
 //! The names here and who may use them, against `packages/contracts`: the contract of the clients in TypeScript, which
 //! decides for as long as there are any.
 
-use std::{collections::HashSet, fs, path::Path};
+use api::plugins::permissions::{CLOSED, Permission};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fs,
+    path::Path,
+};
 
 /// What only the window in Rust asks for.
 const OURS: [&str; 2] = ["turns.steps", "turn.step"];
@@ -50,4 +55,36 @@ fn names_and_callers_are_those_of_the_typescript_contract() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_permission_opens_the_same_to_a_plugin() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts/src/plugins.ts");
+    let text = fs::read_to_string(file).unwrap();
+    let table = text.split_once("export const PLUGIN_PERMISSIONS").unwrap().1.split_once("\n};").unwrap().0;
+    let (mut theirs, mut is_event) = (BTreeSet::new(), false);
+    let mut permission = "";
+    for mut line in table.lines().map(|line| line.split("//").next().unwrap()) {
+        if let Some(it) = line.strip_prefix("  '").and_then(|line| line.split_once("': {")) {
+            (permission, line) = it;
+        }
+        // Both lists may be on one line.
+        for (at, names) in line.split("events:").enumerate() {
+            is_event = at > 0 || (is_event && !line.contains("methods:"));
+            let names = names.rsplit("methods:").next().unwrap();
+            theirs.extend(names.split('\'').skip(1).step_by(2).map(|name| (permission, is_event, name)));
+        }
+    }
+    let ours = Permission::ALL.iter().flat_map(|one| {
+        let methods = one.methods().map(|name| (one.name(), false, name));
+        methods.chain(one.events().map(|name| (one.name(), true, name)))
+    });
+    let ours: BTreeSet<_> = ours.collect();
+    let (missing, more) = (theirs.difference(&ours).collect::<Vec<_>>(), ours.difference(&theirs).collect::<Vec<_>>());
+    assert!(missing.is_empty() && more.is_empty(), "missing: {missing:#?}, more: {more:#?}");
+    assert!(ours.len() > 100, "{}", ours.len());
+
+    let closed = text.split_once("export const PLUGIN_CLOSED").unwrap().1.split_once("\n];").unwrap().0;
+    let closed = closed.lines().filter_map(|line| line.split_once("{ name: '")?.1.split('\'').next());
+    assert_eq!(closed.collect::<Vec<_>>(), CLOSED.iter().map(|(name, _)| *name).collect::<Vec<_>>());
 }

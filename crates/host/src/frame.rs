@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Changes when an older host could not follow. The core then ends that host, its children with it, and starts its own.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The core names each child itself, so that it can write the name down before the child exists.
 pub type ChildId = u64;
@@ -45,9 +45,10 @@ pub enum Order {
         child: ChildId,
         size: Size,
     },
-    /// Say what every child that runs uses, and which processes those `inside` are.
+    /// Say what every child that runs uses, and which processes those `inside` are. With `traffic`, what they move too.
     Measure {
         inside: Vec<ChildId>,
+        traffic: bool,
     },
     /// End one process of a child, and what that one started.
     End {
@@ -60,6 +61,12 @@ pub enum Order {
         child: ChildId,
         grace: u64,
     },
+    /// What children that are agents are held to, from now on.
+    Bound(Bounds),
+    /// Ends what an agent left running with nobody above it.
+    Tidy {
+        child: ChildId,
+    },
     /// The core knows the child ended and will not ask about it again.
     Forget {
         child: ChildId,
@@ -68,8 +75,22 @@ pub enum Order {
     Stop,
 }
 
+/// What agents may not do to a machine that somebody else works on. A system that cannot see to one of these ignores it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bounds {
+    /// Their windows stay behind the one a person works in.
+    pub behind: bool,
+    /// They play nothing.
+    pub silent: bool,
+    /// How much of all the processors they may have together, in percent.
+    pub busy: Option<u8>,
+    /// The most memory of one of them with all it started, and of all of them. What asks for more is refused it.
+    pub each: Option<u64>,
+    pub all: Option<u64>,
+}
+
 /// Host to core.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum News {
     Hello {
         version: u32,
@@ -103,6 +124,34 @@ pub enum News {
     Measured {
         children: Vec<Measure>,
     },
+    /// A window of an agent came to the front, and went behind the others. `restored`: the one before it is in front
+    /// again.
+    Pushed {
+        whose: String,
+        pid: u32,
+        title: String,
+        restored: bool,
+    },
+    /// A process of an agent had a sound, and has none for as long as it runs.
+    Muted {
+        whose: String,
+        pid: u32,
+    },
+    /// An agent was refused memory. `all`: they have as much together as they may.
+    Refused {
+        whose: String,
+        all: bool,
+    },
+    /// A process that an agent left running was ended.
+    Tidied {
+        whose: String,
+        pid: u32,
+        program: String,
+    },
+    /// Why something does not work on this machine, once.
+    Note {
+        text: String,
+    },
 }
 
 /// A process to start.
@@ -113,12 +162,16 @@ pub struct Spec {
     pub args: Vec<String>,
     /// Variables to set, or to remove with `None`, on top of the host's own.
     pub env: Vec<(String, Option<String>)>,
+    /// It has none but those: what the host itself was started with can hold a key.
+    pub alone: bool,
     pub cwd: String,
+    /// A folder of its own for what it unpacks, with what says so in its variables. It goes with the process.
+    #[serde(default)]
+    pub scratch: Option<String>,
     /// It has a terminal of this size rather than pipes. What it shows is its output, errors included.
     pub terminal: Option<Size>,
-    /// The most memory it may use, with all it starts. Windows holds it to that: an allocation beyond it fails. No
-    /// other system does so for whoever is not its administrator.
-    pub memory: Option<u64>,
+    /// Whose agent this is, which is then held to the [`Bounds`]. Any other child is one that a person started to see.
+    pub agent: Option<String>,
 }
 
 /// Of a terminal, in characters.
@@ -135,7 +188,7 @@ pub struct Exit {
 }
 
 /// A child the host had when the core connected.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     pub child: ChildId,
     pub pid: u32,
@@ -148,7 +201,7 @@ pub struct Status {
 }
 
 /// A child that runs, and what it uses.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Measure {
     pub child: ChildId,
     pub pid: u32,
@@ -157,6 +210,20 @@ pub struct Measure {
     pub load: Load,
     /// Its processes, itself included, where somebody asked and the system says.
     pub inside: Vec<Process>,
+    /// What it moves on the disks and over the network, where somebody asked and the system says.
+    pub disk: Option<Traffic>,
+    pub network: Option<Traffic>,
+}
+
+/// What a child was seen to read and to write.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Traffic {
+    /// When somebody began to look, in milliseconds since 1970.
+    pub since: u64,
+    pub read: u64,
+    pub wrote: u64,
+    /// The bytes of a second, both ways, once two looks are far enough apart.
+    pub pace: Option<[f64; 2]>,
 }
 
 /// One process of a child.
@@ -220,4 +287,21 @@ pub async fn read<H: DeserializeOwned>(from: &mut (impl AsyncRead + Unpin)) -> R
     let mut frame = Bytes::from(frame);
     let body = frame.split_off(head as usize);
     Ok(Some((serde_json::from_slice(&frame).context("a frame the other side should not have sent")?, body)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_length_nobody_writes_is_refused_before_it_is_read() {
+        let mut said = vec![];
+        write(&mut said, &"head", b"body").await.unwrap();
+        let mut from = &said[..];
+        assert_eq!(read(&mut from).await.unwrap(), Some(("head".to_owned(), Bytes::from_static(b"body"))));
+        assert!(read::<String>(&mut from).await.unwrap().is_none());
+        said[7] = 0xff;
+        let error = read::<String>(&mut &said[..]).await.unwrap_err();
+        assert!(error.to_string().ends_with("this is not a Boite host"), "{error}");
+    }
 }

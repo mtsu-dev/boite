@@ -10,16 +10,22 @@ mod from_prompt;
 mod listed;
 mod new;
 mod opened;
+mod place;
+mod request;
+mod selection;
+mod shelf;
 mod update;
 
-pub use away::{archive, erase_incognito, forget, tidy};
+pub use away::{archive, erase_incognito, finish, forget, refuse_at_work, take_over, take_over_deleted, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
-pub use new::{blank, create, open_new};
-pub use update::update;
+pub use new::{as_asked, blank, check, create, open_new};
+pub use place::{Place, erase as erase_folder, sweep, waiting};
+pub use shelf::{shelve, unshelve};
+pub use update::{refuse_accountless, update};
 
 use crate::{
-    agent,
+    agent, contacts,
     error::{Error, Result, refuse},
     hub::Running,
     messages, mochis, moves,
@@ -29,14 +35,14 @@ use crate::{
     stub, team, titles, turns, windows,
 };
 use api::{
-    DONE, Json, ThreadId,
+    DONE, Json, ThreadId, Time,
     branches::{Fork, Rewind, Unrewind},
     capabilities::Get as Capabilities,
     merge,
     threads::{
-        Archive, Command, Create, CreateFromPrompt, Get, List, ListChanges, ListParams, MarkRead, MarkReadParams, Pin,
-        PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams,
-        ThreadStatus, Unsubscribe, Update, Updated,
+        Archive, BackgroundWait, Command, CommandsChanged, Create, CreateFromPrompt, Get, List, ListChanges,
+        ListParams, MarkRead, MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats,
+        StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, Unsubscribe, Update, Updated,
     },
     trash::{Deleted, Restore},
 };
@@ -59,6 +65,8 @@ impl Row for Thread {
     fn written(&self, json: String, tx: &mut Tx) {
         tx.thread_changed(self.id, json);
         mochis::thread_changed(self, tx);
+        contacts::thread_changed(tx, self);
+        turns::changed(tx, self);
     }
 }
 
@@ -68,30 +76,33 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Get>(opened::open, opened::get);
     routes.open::<Subscribe>(opened::watch, |_, _| Ok(DONE));
     routes.open::<Unsubscribe>(opened::unwatch, |_, _| Ok(DONE));
-    routes.call::<Create, _>(|ctx, asked| create(ctx, asked, |_, _| Ok(())));
-    routes.write::<Update>(|tx, asked| {
+    routes.call::<Create, _>(|ctx, asked| create(ctx, asked, None, |_, _| Ok(())));
+    routes.write_after::<Update>(update::learn, |tx, asked| {
         mochis::check_pick(tx, &asked)?;
         update(tx, asked)
     });
     routes.read::<PreviewAccountSwitch>(|view, asked| update::preview(view, asked));
-    routes.write::<Archive>(archive);
+    routes.call::<Archive, _>(away::put_away);
     routes.write::<Snooze>(|tx, asked| {
         moves::refuse_leaving(&tx.get(asked.thread_id)?)?;
-        snooze::snooze(tx, asked)?;
-        edit(tx, asked.thread_id, |_| {})
+        let thread = snooze::snooze(tx, asked)?;
+        row(tx, &thread)
     });
     routes.write::<Pin>(|tx, PinParams { thread_id, pinned }| {
         moves::refuse_leaving(&tx.get(thread_id)?)?;
         edit(tx, thread_id, |thread| thread.pinned = pinned.unwrap_or(true))
     });
-    routes.write::<MarkRead>(|tx, MarkReadParams { thread_id, interruption_at }| match interruption_at {
-        Some(_) => Ok(DONE),
-        None => mark_read(tx, thread_id).map(|()| DONE),
+    routes.write::<MarkRead>(|tx, MarkReadParams { thread_id, interruption_at }| {
+        match interruption_at {
+            Some(at) => put_away(tx, thread_id, |stopped| stopped == at)?,
+            None => mark_read(tx, thread_id)?,
+        }
+        Ok(DONE)
     });
     routes.call::<Retitle, _>(titles::retitle);
     routes.read::<Stats>(stats);
-    routes.write::<CreateFromPrompt>(from_prompt::create);
-    routes.write::<Remove>(away::remove);
+    routes.call::<CreateFromPrompt, _>(from_prompt::create);
+    routes.call::<Remove, _>(away::remove);
     routes.read::<Deleted>(away::deleted);
     routes.write::<Restore>(away::restore);
     routes.call::<Rewind, _>(branch::rewind);
@@ -118,13 +129,13 @@ fn rows(view: &View, filter: &str, params: impl Params) -> Result<Json<Vec<Threa
 }
 
 fn list(view: &View, ListParams { project_id, include_archived }: ListParams) -> Result<Json<Vec<Thread>>> {
-    let filter = "WHERE (?1 IS NULL OR project = ?1) AND (?2 OR NOT archived) ORDER BY updated DESC";
+    let filter = "WHERE (?1 IS NULL OR project = ?1) AND (?2 OR NOT archived) ORDER BY updated DESC, rowid DESC";
     rows(view, filter, (project_id, include_archived))
 }
 
 /// The slash commands an agent said it has.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Slash(pub Vec<Command>);
+pub struct Slash(Vec<Command>);
 
 impl Document for Slash {
     const NAME: &'static str = "commands";
@@ -135,6 +146,17 @@ pub fn commands(db: &Db, thread: ThreadId) -> Result<Vec<Command>> {
     Ok(Slash::of(db, thread)?.0)
 }
 
+/// The agent says what it has now. Whoever has the conversation open hears only of a change.
+pub fn offers(tx: &mut Tx, thread_id: ThreadId, told: Vec<Command>) -> Result<()> {
+    // One that has none said so all the same, the first time.
+    if commands(tx, thread_id)? != told || !Slash::is_there(tx, thread_id)? {
+        let slash = Slash(told);
+        slash.put(tx, thread_id)?;
+        tx.emit(&CommandsChanged { thread_id, commands: slash.0 });
+    }
+    Ok(())
+}
+
 /// A row as the clients receive it.
 pub fn one(view: &View, id: ThreadId) -> Result<Json<Thread>> {
     let row = view.one::<String>("SELECT data FROM threads WHERE id = ?1", [id])?;
@@ -142,7 +164,8 @@ pub fn one(view: &View, id: ThreadId) -> Result<Json<Thread>> {
     Ok(Json::trusted(shown(&row, view.live.get(id))))
 }
 
-fn row(tx: &Tx, thread: &Thread) -> Result<Json<Thread>> {
+/// The same, of one that is being changed.
+pub fn row(tx: &Tx, thread: &Thread) -> Result<Json<Thread>> {
     Ok(Json::trusted(shown(&serde_json::to_string(thread)?, tx.app.hub.lock().live().get(thread.id))))
 }
 
@@ -153,9 +176,19 @@ pub fn edit(tx: &mut Tx, id: ThreadId, change: impl FnOnce(&mut Thread)) -> Resu
 
 fn mark_read(tx: &mut Tx, id: ThreadId) -> Result<()> {
     if tx.get::<Thread>(id)?.unread {
-        tx.edit(id, |thread: &mut Thread| thread.unread = false)?;
+        tx.edit(id, |thread: &mut Thread| (thread.unread, thread.first_unread_message_id) = (false, None))?;
     }
     agent::read(tx, id)
+}
+
+/// A person was told that what it had left running ended without waking it.
+fn put_away(tx: &mut Tx, id: ThreadId, is_it: impl FnOnce(Time) -> bool) -> Result<()> {
+    let thread = tx.get::<Thread>(id)?;
+    let Some(BackgroundWait::Interrupted { at, .. }) = thread.background_wait else { return Ok(()) };
+    if thread.interruption_read_at != Some(at) && is_it(at) {
+        tx.edit(id, |thread: &mut Thread| thread.interruption_read_at = Some(at))?;
+    }
+    Ok(())
 }
 
 /// A conversation, then those it started and those that they did.
@@ -171,7 +204,11 @@ pub fn family(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
 
 fn refuse_busy(db: &Db, thread: &Thread) -> Result<()> {
     if is_busy(db, thread.id)? {
-        refuse!("{} is running. Stop it first.", thread.title);
+        refuse!(
+            { "threadId": thread.id, "reason": "turn-in-flight", "status": thread.status, "expected": "an idle thread" },
+            "{} is running. Stop it first.",
+            thread.title
+        );
     }
     Ok(())
 }
@@ -201,6 +238,7 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     // One that a program in the background asks for stops nobody.
     let windows = if is_busy(tx, thread)? { windows::waiting(tx, thread)? } else { 0 };
     let waits = questions + permissions + cards > aside.unwrap_or(0) || windows > 0;
+    let now = tx.now;
     let thread = tx.edit(thread, |thread: &mut Thread| {
         thread.open_questions = questions;
         if waits {
@@ -208,6 +246,7 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         } else if thread.status == ThreadStatus::Waiting {
             thread.status = ThreadStatus::Running;
         }
+        turns::stand(thread, waits, now);
     })?;
     thread.parent_thread_id.map_or(Ok(()), |parent| team::count(tx, parent))
 }

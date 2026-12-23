@@ -1,48 +1,45 @@
-//! Worktrees that are made: where, on which branch, from which commit. And made again, when a conversation finds its
-//! folder gone.
+//! Worktrees that are made: where, on which branch, from which commit.
 
 use crate::{
-    App,
-    error::{Error, Result, refuse},
-    files,
+    App, contacts,
+    error::{Result, log, refuse},
     git::Git,
-    moves, projects,
+    projects,
     router::Ctx,
     settings::settings,
     store::{Db, Tx},
     team::far,
-    threads, token, words,
+    token, workflows,
 };
-use api::{
-    Json, ThreadId, TurnId,
-    projects::Project,
-    settings::WorktreeStorage,
-    threads::Thread,
-    worktrees::{FolderAction, FolderGone, RecoverParams, Start},
-};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use api::{projects::Project, settings::WorktreeStorage, threads::Thread, worktrees::Start};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use tokio::fs;
 
-use super::CHECKOUT;
+use super::{
+    CHECKOUT,
+    base::{commit, newest},
+    gate, listed,
+    undo::{take_back, undo},
+};
 
-/// A conversation starts within this, whatever its remote does.
-const REMOTE: Duration = Duration::from_millis(2500);
 /// The longest branch name a person may choose.
 const LONGEST: usize = 48;
+/// What the name of a branch of ours begins with.
+pub(super) const PREFIX: &str = "boite/";
+/// How often a name is tried again with a number.
+const TRIES: usize = 20;
 
 /// What a new worktree is to be.
 #[derive(Default)]
 pub struct New {
-    /// The name of its branch, or what to name one after.
+    /// The name of its branch, when somebody chose one.
     pub branch: Option<String>,
-    pub title: Option<String>,
     /// The commit it starts from. What the project itself starts from, when nobody says.
     pub start: Option<Start>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Made {
     pub path: String,
     pub branch: String,
@@ -56,65 +53,143 @@ pub async fn add<T>(
     new: New,
     change: impl FnOnce(&mut Tx, &Made) -> Result<T>,
 ) -> Result<T> {
-    let made = make(ctx.app, project, new).await?;
+    let made = plan(ctx.app, project, new).await?;
+    carry_out(ctx.app, &project.path, &made).await?;
     let changed = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| change(tx, &made));
-    if changed.is_err() {
-        let git = Git::at(&project.path);
-        let _ = git.run(["worktree", "remove", "--force", &made.path]).await;
-        let _ = git.run(["branch", "-D", &made.branch]).await;
+    if changed.is_err()
+        && let Err(error) = undo(ctx.app, &project.path, &made).await
+    {
+        log!("the worktree {} stays: {}", made.path, error.problem().message);
     }
     changed
 }
 
-async fn make(app: &'static App, project: &Project, New { branch, title, start }: New) -> Result<Made> {
-    let git = Git::at(&project.path);
-    if project.kind.is_some() || !git.is_repository().await? {
-        refuse!("{} is not a git repository: a worktree needs one.", project.name);
+/// Chooses all of a new worktree, and makes nothing yet.
+pub async fn plan(app: &'static App, project: &Project, New { branch, start }: New) -> Result<Made> {
+    projects::there_is(app, project).await?;
+    if !listed::has_git(project).await {
+        refuse!(
+            { "projectId": project.id, "path": project.path },
+            "{} is not a git repository: a worktree needs one", project.path
+        );
     }
-    let (branch, folder) = match branch.as_deref().map(str::trim) {
-        Some(branch) => (chosen(&git, branch).await?, branch.to_string()),
-        None => {
-            let title = title.as_deref().map(|title| words::start(&slug(title), 40)).unwrap_or_default();
-            let branch = format!("boite/{title}{}{}", if title.is_empty() { "" } else { "-" }, random());
-            // The branch gets a better name later, and a folder keeps the one it has.
-            (branch, format!("wt-{}{}", random(), random()))
-        }
-    };
+    let git = Git::at(&project.path);
+    if let Some(branch) = &branch {
+        fits(&git, branch).await?;
+    }
     let start = match start {
         Some(start) => start,
-        None => newest(&git).await?,
+        None => from_remote(app, &git, project).await?,
     };
-    let path = place(app, project, &folder).await?.to_string_lossy().into_owned();
-    let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
-    git.within(CHECKOUT).run(["worktree", "add", "--no-track", "-b", &branch, &path, &start.commit]).await?;
-    Ok(Made { path, branch, start })
+    let _alone = gate(app, &project.path).await;
+    let root = app.read(|view| root(view, project))?;
+    let (branch, path) = free(&git, project, &root, branch).await?;
+    hide(project, &root).await?;
+    Ok(Made { path: path.to_string_lossy().into_owned(), branch, start })
+}
+
+/// Makes one that was planned, in the repository of `project`.
+pub async fn carry_out(app: &'static App, project: &str, made: &Made) -> Result<()> {
+    let _alone = gate(app, project).await;
+    let git = Git::at(project).of_person().within(CHECKOUT);
+    // Another may have been made since, and that one stays.
+    refuse_taken(&git, project, &made.branch, Path::new(&made.path)).await?;
+    // As many files at once as the machine has cores, unless the person chose.
+    let is_chosen = git.ask(["config", "--get", "checkout.workers"]).await?.is_some();
+    let workers = if is_chosen { vec![] } else { vec!["-c", "checkout.workers=0"] };
+    let add = ["worktree", "add", "--quiet", "--no-track", "-b", &made.branch, "--", &made.path, &made.start.commit];
+    let added = git.finish(workers.into_iter().chain(add), &[]).await?;
+    if added.status.success() {
+        return Ok(());
+    }
+    // A hook of the person can have written something in it.
+    let _ = take_back(&git, project, made).await;
+    let said = String::from_utf8_lossy(&added.stderr).trim().to_string();
+    let code = added.status.code().unwrap_or(-1);
+    let why = if said.is_empty() { format!("exit {code}") } else { said };
+    refuse!(
+        { "path": project, "branch": made.branch, "worktree": made.path },
+        "git worktree add failed in {project}: {why}"
+    )
+}
+
+async fn from_remote(app: &'static App, git: &Git, project: &Project) -> Result<Start> {
+    app.worktrees.starts.get(listed::key(&project.path), newest(git, &project.path)).await
+}
+
+async fn has(git: &Git, branch: &str) -> Result<bool> {
+    Ok(commit(git, &format!("refs/heads/{branch}")).await?.is_some())
+}
+
+async fn refuse_taken(git: &Git, project: &str, branch: &str, path: &Path) -> Result<()> {
+    if has(git, branch).await? {
+        refuse!({ "branch": branch, "path": project }, "branch {branch} already exists in {project}");
+    }
+    if path.symlink_metadata().is_ok() {
+        refuse!(
+            { "path": path, "branch": branch },
+            "{} already exists: pick another branch name", path.display()
+        );
+    }
+    Ok(())
+}
+
+/// The branch of a new worktree and its folder, which nobody has yet.
+async fn free(git: &Git, project: &Project, root: &Path, wanted: Option<String>) -> Result<(String, PathBuf)> {
+    if let Some(branch) = wanted {
+        let path = root.join(folder_name(branch.strip_prefix(PREFIX).unwrap_or(&branch)));
+        refuse_taken(git, &project.path, &branch, &path).await?;
+        return Ok((branch, path));
+    }
+    // It gets a better name later, and a folder keeps the one it has.
+    let own = format!("wt-{}", random());
+    for n in 1..=TRIES {
+        let name = if n == 1 { own.clone() } else { format!("{own}-{n}") };
+        let (branch, path) = (format!("{PREFIX}{name}"), root.join(&name));
+        if !has(git, &branch).await? && path.symlink_metadata().is_err() {
+            return Ok((branch, path));
+        }
+    }
+    refuse!("{TRIES} worktrees already carry the generated name {own}: try creating the thread again")
 }
 
 /// Where the worktree of a branch goes.
 pub async fn place(app: &'static App, project: &Project, branch: &str) -> Result<PathBuf> {
-    let mut path = storage(app, project).await?.join(slug(branch));
-    if fs::try_exists(&path).await? {
-        path.set_file_name(format!("{}-{}", slug(branch), random()));
-    }
-    Ok(path)
+    let root = app.read(|view| root(view, project))?;
+    hide(project, &root).await?;
+    let name = folder_name(branch.strip_prefix(PREFIX).unwrap_or(branch));
+    let path = root.join(&name);
+    Ok(if fs::try_exists(&path).await? { root.join(format!("{name}-{}", random())) } else { path })
 }
 
-/// A branch name a person chose, if git agrees and none has it.
-async fn chosen(git: &Git, branch: &str) -> Result<String> {
-    if branch.chars().count() > LONGEST || git.ask(["check-ref-format", "--branch", branch]).await?.is_none() {
-        refuse!("{branch:?} cannot name a branch.");
+/// Refuses a branch name that a person cannot have.
+async fn fits(git: &Git, branch: &str) -> Result<()> {
+    if branch.trim().is_empty() || branch.contains(char::is_whitespace) {
+        refuse!({ "branch": branch }, "\"{branch}\" is not a branch name: no spaces, not empty");
     }
-    if commit(git, &format!("refs/heads/{branch}")).await?.is_some() {
-        refuse!("The branch {branch} exists already.");
+    let length = branch.encode_utf16().count();
+    if length > LONGEST {
+        refuse!(
+            {
+                "field": "branch",
+                "expected": format!("at most {LONGEST} characters"),
+                "maxLength": LONGEST,
+                "actualLength": length
+            },
+            "branch must be at most {LONGEST} characters; received {length}"
+        );
     }
-    Ok(branch.into())
+    if git.ask(["check-ref-format", "--branch", branch]).await?.is_none() {
+        refuse!({ "branch": branch }, "\"{branch}\" is not a branch name that git takes");
+    }
+    Ok(())
 }
 
 /// Names the branch the core made up for a conversation, unless somebody else has a use for the name it has.
 pub async fn name_branch(app: &'static App, thread: &Thread, old: &str, slug: &str) -> Result<()> {
     let Some(project) = thread.project_id else { return Ok(()) };
     let git = Git::at(&thread.cwd);
-    let _alone = app.repositories.lock(app.read(|view| view.get::<Project>(project))?.path.into()).await;
+    let _alone = gate(app, &app.read(|view| view.get::<Project>(project))?.path).await;
     let here = git.ask(["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
     // Its name is known elsewhere once it was pushed.
     let (local, remote) = (format!("refs/heads/{old}"), format!("refs/remotes/*/{old}"));
@@ -129,11 +204,20 @@ pub async fn name_branch(app: &'static App, thread: &Thread, old: &str, slug: &s
     if here.as_deref() != Some(old) || !shared.is_empty() {
         return Ok(());
     }
-    let mut new = format!("boite/{slug}");
-    if commit(&git, &format!("refs/heads/{new}")).await?.is_some() {
-        new = format!("{new}-{}", random());
-    }
-    git.run(["branch", "-m", old, &new]).await?;
+    let mut names = (1..=TRIES).map(|n| {
+        let suffix = if n == 1 { String::new() } else { format!("-{n}") };
+        let room = LONGEST - PREFIX.len() - suffix.len();
+        format!("{PREFIX}{}{suffix}", slug[..slug.len().min(room)].trim_end_matches('-'))
+    });
+    let new = loop {
+        let Some(name) = names.next() else {
+            refuse!("cannot name {old}: {TRIES} branches already carry the name {slug}");
+        };
+        if commit(&git, &format!("refs/heads/{name}")).await?.is_none() {
+            break name;
+        }
+    };
+    git.clone().of_person().run(["branch", "-m", old, &new]).await?;
     app.write(|tx| {
         // Others can stand in the same folder.
         let holders = "WHERE data ->> 'cwd' = ?1 AND data ->> 'branch' = ?2";
@@ -147,7 +231,7 @@ pub async fn name_branch(app: &'static App, thread: &Thread, old: &str, slug: &s
 }
 
 pub fn random() -> String {
-    token::id::<4>("")
+    token::id::<8>("")
 }
 
 /// Letters every branch and folder can have.
@@ -156,203 +240,142 @@ fn slug(text: &str) -> String {
     words.collect::<Vec<_>>().join("-").to_lowercase()
 }
 
+/// The same, no longer than a folder should be called.
+fn folder_name(text: &str) -> String {
+    let slug = slug(text);
+    let slug = slug[..slug.len().min(40)].trim_end_matches('-');
+    if slug.is_empty() { "thread".into() } else { slug.into() }
+}
+
+/// The folder in a project that has its worktrees, unless the settings name another.
+pub(super) fn own_root(project: &Project) -> PathBuf {
+    Path::new(&project.path).join(".boite").join("worktrees")
+}
+
 /// The folder that has the worktrees of a project, as the settings say.
-async fn storage(app: &'static App, project: &Project) -> Result<PathBuf> {
-    if let WorktreeStorage::Shared { directory } = app.read(|view| settings(view))?.worktree_storage {
-        let name = Path::new(&project.path).file_name().unwrap_or_default().to_string_lossy();
-        let folder = Path::new(&directory.0).join(format!("{}-{}", slug(&name), project.id));
-        fs::create_dir_all(&folder).await?;
-        return Ok(folder);
-    }
+pub fn root(db: &Db, project: &Project) -> Result<PathBuf> {
+    Ok(match settings(db)?.worktree_storage {
+        WorktreeStorage::Shared { directory } => {
+            let name = Path::new(&project.path).file_name().unwrap_or_default().to_string_lossy();
+            Path::new(&directory.0).join(format!("{}-{}", folder_name(&name), project.id))
+        }
+        WorktreeStorage::Project { .. } => own_root(project),
+    })
+}
+
+/// Makes the folder that has the worktrees of a project, and keeps it out of what git says of that project.
+pub(super) async fn hide(project: &Project, root: &Path) -> Result<()> {
     let own = Path::new(&project.path).join(".boite");
-    let folder = own.join("worktrees");
-    fs::create_dir_all(&folder).await?;
-    // Nothing under it shows in the status of the project.
-    if !fs::try_exists(own.join(".gitignore")).await? {
+    if !root.starts_with(&own) {
+        fs::create_dir_all(root).await?;
+        return exclude(project, root).await;
+    }
+    // One that leads elsewhere is the person's, and so is what is there.
+    let is_link = fs::symlink_metadata(&own).await.is_ok_and(|found| found.is_symlink());
+    fs::create_dir_all(root).await?;
+    if !is_link && fs::symlink_metadata(own.join(".gitignore")).await.is_err() {
         fs::write(own.join(".gitignore"), "*\n").await?;
     }
-    Ok(folder)
+    Ok(())
+}
+
+/// Names a shared folder that is inside the project in the list of the repository that nobody commits.
+async fn exclude(project: &Project, root: &Path) -> Result<()> {
+    let (own, root) = (listed::key(&project.path), listed::key(root));
+    let Some(inside) = root.strip_prefix(&own).ok().filter(|inside| !inside.as_os_str().is_empty()) else {
+        return Ok(());
+    };
+    let git = Git::at(&project.path);
+    if git.ask(["check-ignore", "--quiet", &root.join("worktree").to_string_lossy()]).await?.is_some() {
+        return Ok(());
+    }
+    let list = PathBuf::from(git.line(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]).await?);
+    let known = fs::read_to_string(&list).await.unwrap_or_default();
+    let mut line = String::from("/");
+    for letter in inside.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/").chars() {
+        // Git reads these as a pattern.
+        if "\\*?[ ".contains(letter) {
+            line.push('\\');
+        }
+        line.push(letter);
+    }
+    if known.lines().any(|known| known == line) {
+        return Ok(());
+    }
+    fs::create_dir_all(list.parent().unwrap_or(&own)).await?;
+    let end = if known.is_empty() || known.ends_with('\n') { "" } else { "\n" };
+    Ok(fs::write(&list, format!("{known}{end}{line}\n")).await?)
 }
 
 /// The commit a folder of a project is at. Not asked while a branch takes another name: for a moment it has none.
 pub async fn head(app: &'static App, project: &Project, folder: &str) -> Result<Option<String>> {
-    let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
+    let _alone = gate(app, &project.path).await;
     commit(&Git::at(folder), "HEAD").await
 }
 
-async fn commit(git: &Git, name: &str) -> Result<Option<String>> {
-    git.ask(["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).await
-}
-
-/// The commit a new worktree starts from: what the default branch of the remote is now, or what is known of it here.
-async fn newest(git: &Git) -> Result<Start> {
-    let remotes = git.line(["remote"]).await?;
-    let mut remotes = remotes.lines();
-    let first = remotes.next();
-    let remote = if remotes.clone().any(|remote| remote == "origin") { Some("origin") } else { first };
-    if let Some(remote) = remote
-        && let Ok(Some(commit)) = fetched(&git.clone().within(REMOTE), remote).await
-    {
-        return Ok(Start { commit, fallback: None });
-    }
-    let Some((name, commit)) = default_branch(git, remote).await? else {
-        refuse!("This repository has no commit yet: a worktree starts from one.");
-    };
-    Ok(Start { commit, fallback: remote.map(|_| name) })
-}
-
-async fn fetched(git: &Git, remote: &str) -> Result<Option<String>> {
-    let answer = git.line(["ls-remote", "--symref", remote, "HEAD"]).await?;
-    let Some((branch, head)) = default_of(&answer) else { return Ok(None) };
-    if commit(git, head).await?.is_none() {
-        let quietly = ["fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules"];
-        git.run(quietly.into_iter().chain([remote, branch])).await?;
-    }
-    commit(git, head).await
-}
-
-/// The default branch a remote says it has, and its commit. What it says may be anything, and one that starts with a dash
-/// would be an option of the next command.
-fn default_of(answer: &str) -> Option<(&str, &str)> {
-    let mut lines = answer.lines().filter_map(|line| line.strip_suffix("\tHEAD"));
-    let branch = lines.clone().find_map(|line| line.strip_prefix("ref: "))?;
-    let head = lines.find(|line| !line.starts_with("ref: "))?;
-    branch.starts_with("refs/").then_some((branch, head))
-}
-
-/// The default branch as it is known here, and its commit. Commits that were not pushed yet count.
-pub async fn default_branch(git: &Git, remote: Option<&str>) -> Result<Option<(String, String)>> {
-    let mut names = vec![];
-    if let Some(remote) = remote {
-        let tracked = git.ask(["symbolic-ref", "--quiet", "--short", &format!("refs/remotes/{remote}/HEAD")]).await?;
-        if let Some(tracked) = tracked {
-            let local = tracked[remote.len() + 1..].to_owned();
-            let ahead = git.ask(["merge-base", "--is-ancestor", &tracked, &format!("refs/heads/{local}")]).await?;
-            names.extend(if ahead.is_some() { [local, tracked] } else { [tracked, local] });
-        }
-    }
-    names.extend(git.ask(["config", "init.defaultBranch"]).await?);
-    names.extend(["main", "master", "HEAD"].map(String::from));
-    for name in names {
-        if let Some(commit) = commit(git, &name).await? {
-            return Ok(Some((name, commit)));
-        }
-    }
-    Ok(None)
-}
-
-/// The conversation a turn begins in, with its folder there: a worktree that went comes back from its branch.
-pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) -> Result<Thread> {
-    let thread = app.read(|view| view.get::<Thread>(thread))?;
-    let there = fs::metadata(&thread.cwd).await.is_ok_and(|found| found.is_dir());
-    if there && thread.folder_gone.is_none() && thread.worktree_removed.is_none() {
-        return Ok(thread);
-    }
-    let project = app.read(|view| thread.project_id.map(|project| view.get::<Project>(project)).transpose())?;
-    let back = if there { Some(None) } else { back(app, project.as_ref(), &thread).await? };
-    let Some(start) = back else {
-        let worktree = match &project {
-            Some(project) => Git::at(&project.path).is_repository().await.unwrap_or_default(),
-            None => false,
-        };
-        let (path, branch) = (thread.cwd.clone(), thread.branch.clone());
-        app.write(|tx| {
-            let gone = FolderGone { path, at: tx.now, turn_id: turn, branch, worktree };
-            threads::edit(tx, thread.id, |thread| thread.folder_gone = Some(gone))
-        })?;
-        refuse!("{}", files::gone(Path::new(&thread.cwd)));
-    };
-    app.write(|tx| {
-        tx.edit(thread.id, |thread: &mut Thread| {
-            if let Some(commit) = start {
-                thread.worktree_start = Some(Start { commit, fallback: None });
-            }
-            thread.folder_gone = None;
-            thread.worktree_removed = None;
-        })
-    })
+enum From {
+    Commit(String),
+    /// What this folder is at.
+    Folder(String),
 }
 
 /// Where a new branch of a subagent starts, at its first turn or after one that left nothing: with what its parent has
-/// now, or what the project has here if that works on another machine.
-fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<String>> {
-    Ok(match thread.parent_thread_id {
-        Some(parent) => Some(db.get::<Thread>(parent)?.cwd),
+/// now, or what the project has here if that works in another one or on another machine. A step of a workflow that is
+/// tried again starts from where it did.
+fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<From>> {
+    if thread.worktree_start.is_none()
+        && let Some(commit) = workflows::start_before(db, thread.id)?
+    {
+        return Ok(Some(From::Commit(commit)));
+    }
+    let folder = match thread.parent_thread_id {
+        Some(parent) => {
+            let parent = db.get::<Thread>(parent)?;
+            Some(if parent.project_id == thread.project_id { parent.cwd } else { project.path.clone() })
+        }
         None => far::guest(db, thread.id)?.map(|_| project.path.clone()),
-    })
+    };
+    Ok(folder.map(From::Folder))
 }
 
 /// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the
 /// branch is new, and `None` when it cannot.
-async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> Result<Option<Option<String>>> {
+pub(super) async fn back(
+    app: &'static App,
+    project: Option<&Project>,
+    thread: &Thread,
+) -> Result<Option<Option<String>>> {
     let (Some(project), Some(branch)) = (project, &thread.branch) else { return Ok(None) };
-    let git = Git::at(&project.path).within(CHECKOUT);
+    let _alone = gate(app, &project.path).await;
+    let git = Git::at(&project.path).of_person().within(CHECKOUT);
+    if Path::new(&thread.cwd).is_dir() {
+        // It was on its way out, and came back.
+        return Ok(Some(None));
+    }
     let exists = matches!(commit(&git, &format!("refs/heads/{branch}")).await, Ok(Some(_)));
     let mut args = vec!["worktree", "add", "--force"];
     let mut start = None;
     if exists {
         args.extend([&*thread.cwd, branch]);
     } else if let Some(from) = app.read(|view| base(view, project, thread))? {
-        let Some(head) = head(app, project, &from).await? else { return Ok(None) };
-        let head = start.insert(head);
+        let from = match (app.read(|view| contacts::base(view, thread.id))?, from) {
+            (Some(commit), _) | (None, From::Commit(commit)) => Some(commit),
+            (None, From::Folder(folder)) => commit(&Git::at(folder), "HEAD").await?,
+        };
+        let Some(from) = from else { return Ok(None) };
+        let head = start.insert(from);
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.
-        let head = start.insert(newest(&git).await?.commit);
+        let head = start.insert(from_remote(app, &git, project).await?.commit);
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else {
         return Ok(None);
     }
-    let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
+    let root = app.read(|view| root(view, project))?;
+    if Path::new(&thread.cwd).starts_with(&root) {
+        hide(project, &root).await?;
+    }
     let made = git.ask(args).await?.is_some();
     Ok(made.then_some(start))
-}
-
-/// A person says where a conversation whose folder is gone works from now on.
-pub async fn recover(ctx: Ctx, asked: RecoverParams) -> Result<Json<Thread>> {
-    let RecoverParams { thread_id, action, project_id } = asked;
-    if action == FolderAction::Check {
-        ready(ctx.app, thread_id, None).await?;
-        return ctx.app.write(|tx| threads::edit(tx, thread_id, |_| {}));
-    }
-    let (thread, project) = ctx.app.read(|view| {
-        let thread = view.get::<Thread>(thread_id)?;
-        let project = project_id.or(thread.project_id).ok_or_else(|| Error::missing("project of", thread_id))?;
-        Ok((thread, view.get::<Project>(project)?))
-    })?;
-    if thread.folder_gone.is_none() {
-        refuse!("The folder of this conversation is not gone.");
-    }
-    moves::refuse_locked(&thread)?;
-    let settle = |tx: &mut Tx, cwd: String, own: Option<&Made>| {
-        threads::edit(tx, thread_id, |thread| {
-            thread.project_id = Some(project.id);
-            thread.cwd = cwd;
-            thread.branch = own.map(|made| made.branch.clone());
-            thread.worktree_start = own.map(|made| made.start.clone());
-            (thread.folder_gone, thread.worktree_removed) = (None, None);
-            // An agent finds its session by the folder it ran in.
-            (thread.session_id, thread.session_resume_at) = (None, None);
-            thread.session_generation += 1;
-        })
-    };
-    if action == FolderAction::Worktree {
-        let new = New { title: Some(thread.title), ..New::default() };
-        return add(ctx, &project, new, |tx, made| settle(tx, made.path.clone(), Some(made))).await;
-    }
-    let cwd = projects::folder_of(&project)?;
-    ctx.app.write(|tx| settle(tx, cwd, None))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_remote_names_a_branch_and_no_option() {
-        let answer = |branch: &str| format!("ref: {branch}\tHEAD\n0123abcd\tHEAD\n");
-        assert_eq!(default_of(&answer("refs/heads/main")), Some(("refs/heads/main", "0123abcd")));
-        assert_eq!(default_of(&answer("--upload-pack=touch")), None);
-        assert_eq!(default_of("0123abcd\tHEAD\n"), None);
-    }
 }

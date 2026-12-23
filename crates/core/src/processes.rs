@@ -11,13 +11,13 @@ use crate::{
     router::{Ctx, Routes},
     secrets::mask::Known,
     store::{Document, Tx},
-    turns::Run,
+    team::{self, programs},
+    turns::{Run, prepared},
     veil::clean,
 };
 use api::{
     ThreadId, Time,
     resources::ProcessRecord,
-    threads::Thread,
     trace::{Exited, Get, MOST, Started},
 };
 use host::{Measure, Process};
@@ -25,16 +25,15 @@ use serde::{Deserialize, Serialize};
 
 /// How much of its command line a process keeps: enough to tell two of them apart.
 const LINE: usize = 400;
-/// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between.
-const DRIFT: u64 = 2000;
+/// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between, or the
+/// system counts from a second that it rounds.
+pub const DRIFT: u64 = 2000;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|Ctx { app, .. }, asked| async move {
         let thread = asked.thread_id;
-        let child = app.read(|view| {
-            view.get::<Thread>(thread)?;
-            Ok(view.find::<Run>(thread)?.map(|run| run.child))
-        })?;
+        prepared::note(app, thread)?;
+        let child = app.read(|view| Ok(view.find::<Run>(thread)?.map(|run| run.child)))?;
         let measures = app.host.measure(child.into_iter().collect()).await;
         // Where the system does not say what is inside, an agent that runs has nothing in it, not even itself.
         let mut looks = measures.iter().filter(|measure| !measure.inside.is_empty());
@@ -50,7 +49,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// The processes of a conversation, the last that started first.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Trace(Vec<ProcessRecord>);
+pub struct Trace(pub Vec<ProcessRecord>);
 
 impl Document for Trace {
     const NAME: &'static str = "trace";
@@ -59,10 +58,13 @@ impl Document for Trace {
 
 /// Writes down the agent itself, which can be over before anybody looks. `line` is all it was started with.
 pub fn begin(tx: &mut Tx, thread: ThreadId, pid: u32, program: String, line: String) -> Result<()> {
+    let mut trace = Trace::of(tx, thread)?;
+    if trace.0.iter().any(|old| old.pid == pid && old.exited_at.is_none()) {
+        return Ok(());
+    }
     let process = Process { pid, program, line: Some(line), since: tx.now.0.cast_unsigned(), ..Process::default() };
     // No look has seen it yet: what it uses is not known.
     let record = ProcessRecord { cpu_ms: None, ..record(&tx.app.secrets.known, thread, &process) };
-    let mut trace = Trace::of(tx, thread)?;
     trace.0.insert(0, record.clone());
     trace.0.truncate(MOST);
     trace.put(tx, thread)?;
@@ -75,6 +77,17 @@ pub fn end(tx: &mut Tx, thread: ThreadId, pid: u32, code: Option<i32>) -> Result
     let mut trace = Trace::of(tx, thread)?;
     if let Some(record) = trace.0.iter_mut().find(|record| record.pid == pid && record.exited_at.is_none()) {
         record.exit_code = code;
+        trace.put(tx, thread)?;
+    }
+    Ok(())
+}
+
+/// An agent that no conversation has is over. It is only known here if somebody asked while it ran.
+pub fn gone(tx: &mut Tx, thread: ThreadId, pid: u32) -> Result<()> {
+    let mut trace = Trace::of(tx, thread)?;
+    if let Some(record) = trace.0.iter_mut().find(|record| record.pid == pid && record.exited_at.is_none()) {
+        record.exited_at = Some(tx.now);
+        tx.emit(&Exited(record.clone()));
         trace.put(tx, thread)?;
     }
     Ok(())
@@ -93,6 +106,9 @@ pub fn follow(app: &'static App, thread: ThreadId, agent: &Measure) -> Result<Op
 pub fn note(tx: &mut Tx, thread: ThreadId, seen: &[Process]) -> Result<Trace> {
     let mut trace = Trace::of(tx, thread)?;
     let (started, exited) = trace.take(&tx.app.secrets.known, thread, seen, tx.now);
+    if started.iter().chain(&exited).any(programs::is_one) {
+        team::changed(tx, thread);
+    }
     if !(started.is_empty() && exited.is_empty()) {
         started.into_iter().for_each(|record| tx.emit(&Started(record)));
         exited.into_iter().for_each(|record| tx.emit(&Exited(record)));

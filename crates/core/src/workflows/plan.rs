@@ -18,7 +18,7 @@ const DEFAULTS: Limits = Limits { max_concurrent: 3, max_steps: 24 };
 const MOST: Limits = Limits { max_concurrent: 8, max_steps: 64 };
 pub const NAME: usize = 80;
 
-const FIELDS: [&str; 14] = [
+const FIELDS: [&str; 17] = [
     "id",
     "task",
     "title",
@@ -33,8 +33,10 @@ const FIELDS: [&str; 14] = [
     "profile",
     "context",
     "worktree",
+    "machine",
+    "project",
+    "compute",
 ];
-const ELSEWHERE: [&str; 3] = ["machine", "project", "compute"];
 
 macro_rules! wrong {
     ($($text:tt)+) => { return Err(format!($($text)+)) };
@@ -107,10 +109,14 @@ pub fn check_steps(
         if !ids.insert(id) {
             wrong!("{at}.id: \"{id}\" is used twice");
         }
-        if let Some(away) = ELSEWHERE.iter().find(|field| step.get(**field).is_some_and(|value| !value.is_null())) {
-            wrong!("{at}.{away}: this version of Boite knows no other machine and no other project here: leave it out");
+        let has = |field: &str| step.get(field).is_some_and(|value| !value.is_null());
+        if has("compute") && has("machine") {
+            wrong!(
+                "{at}.machine: a step runs on another machine of the group or on a shared-project host, not both; \
+                 drop machine or compute"
+            );
         }
-        if let Some(unknown) = step.keys().find(|key| !FIELDS.contains(&&***key) && !ELSEWHERE.contains(&&***key)) {
+        if let Some(unknown) = step.keys().find(|key| !FIELDS.contains(&&***key)) {
             wrong!("{at}.{unknown}: not a step field; expected one of {}", FIELDS.join(", "));
         }
         read.push((at, id, step));
@@ -185,7 +191,9 @@ mod tests {
             (step(json!({ "id": "b" })), "steps[1].id: \"b\" is used twice"),
             (step(json!({ "task": " " })), "steps[0].task: expected 1 to 12000 characters"),
             (step(json!({ "depends": [] })), "steps[0].depends: not a step field; expected one of id, task, title"),
-            (step(json!({ "machine": "m3" })), "steps[0].machine: this version of Boite knows no other machine"),
+            (step(json!({ "machine": " " })), "steps[0].machine: expected 1 to 128 characters"),
+            (step(json!({ "machine": "m3", "compute": {} })), "steps[0].machine: a step runs on another machine of"),
+            (looped(json!({ "machine": "m3" })), "steps[1].machine: b runs again in the loop of c"),
             (step(json!({ "profile": "big" })), "steps[0].profile: \"big\" is not a profile of this thread; none is"),
             (step(json!({ "task": "{{a}}" })), "steps[0].task: a step cannot read its own output"),
             (step(json!({ "task": "{{item}}" })), "steps[0].task: {{item}} exists only in a step with forEach"),
@@ -195,6 +203,11 @@ mod tests {
             (step(json!({ "output": ["string", "any"] })), "steps[0].output: a list shape holds exactly one item"),
             (step(json!({ "output": { "n": "int" } })), "steps[0].output.n: expected \"string\", \"number\""),
             (step(json!({ "worktree": 1 })), "steps[0].worktree: expected true or false"),
+            (step(json!({ "context": 3 })), "steps[0].context: expected a preset name or { preset, keep, drop"),
+            (
+                step(json!({ "context": { "drop": ["memory"] } })),
+                "steps[0].context.drop: expected a list of instructions, guides, mcp, hooks",
+            ),
             (looped(json!({ "worktree": true })), "steps[1].worktree: b runs again in the loop of c"),
             (looped(json!({ "checkpoint": true })), "steps[1].checkpoint: b runs again in the loop of c"),
             (looped(json!({ "repeat": { "from": "a", "until": verdict } })), "steps: cycle b -> c -> b"),

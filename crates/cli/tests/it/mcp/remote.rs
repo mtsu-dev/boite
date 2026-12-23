@@ -48,7 +48,9 @@ async fn leaves_with_its_key(core: Core, folder: &Folder, bot: Outsider, old: &s
     let holds = || fs::read_to_string(&file).unwrap().contains(access);
     assert!(!holds());
     core.stop().await;
-    let journal = fs::read(folder.data().join("boite.db")).unwrap();
+    // What was written last may still be in its log.
+    let journal =
+        ["boite.db", "boite.db-wal"].map(|name| fs::read(folder.data().join(name)).unwrap_or_default()).concat();
     let shows = |secret: &str| journal.windows(secret.len()).any(|part| part == secret.as_bytes());
     assert!(shows("Is there ink?") && ![KEY, old, &bot.token].into_iter().any(shows));
     // As if that core had ended before it erased the key.
@@ -84,6 +86,16 @@ async fn an_outside_agent_wakes_a_mochi_once_and_is_told_of_its_reply() {
     assert_eq!(get(&bot.url).await, 405);
     let listed = bot.say(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await.1;
     assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 3);
+
+    for (wrong, status) in [
+        (json!({ "id": 1, "method": 42 }), 400),
+        (json!({ "id": null, "method": "ping" }), 400),
+        (json!({ "id": 7, "result": {} }), 202),
+    ] {
+        let mut said = json!({ "jsonrpc": "2.0" });
+        said.as_object_mut().unwrap().extend(wrong.as_object().unwrap().clone());
+        assert_eq!(bot.say(said.clone()).await.0, status, "{said}");
+    }
 
     let message = json!({ "message": "Is there ink?", "request_id": "one" });
     let started = json!({ "requestId": "one", "state": "started" });
@@ -129,6 +141,9 @@ async fn an_outside_agent_wakes_a_mochi_once_and_is_told_of_its_reply() {
     let closed = core.ask::<remote::Save>(change.clone()).await;
     assert!(closed.token.is_none() && closed.access.notify.has_header);
     assert_eq!(bot.say(json!({})).await.0, 404);
+    let late = core.refused::<remote::Save>(change.clone()).await.data;
+    let now = json!({ "kind": "remote", "id": access.id, "expectedRevision": closed.access.revision });
+    assert_eq!(late, Some(now), "another window saved it since");
     change["expectedRevision"] = json!(closed.access.revision);
     change["value"]["enabled"] = json!(true);
     // A name that leads into a private network is not one of the internet.

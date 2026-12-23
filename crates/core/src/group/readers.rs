@@ -3,22 +3,13 @@
 //! To be in the group is not enough: the owner allows it, machine by machine. That holds for as long as neither of the
 //! two leaves, so a machine that comes back is asked about anew.
 
-use super::{
-    Card,
-    ask::{Directory, ask},
-    card, member, others, required,
-};
+use super::{member, required};
 use crate::{
     App,
     error::Result,
-    router::Routes,
     store::{Db, Tx},
 };
-use api::{
-    DONE, Empty,
-    group::MachineParams,
-    talk::{Check, Identity, Peer, Peers, Trust, TrustParams, Untrust},
-};
+use serde::Deserialize;
 use std::collections::BTreeMap;
 
 const DOCUMENT: &str = "group.readers";
@@ -26,51 +17,44 @@ const DOCUMENT: &str = "group.readers";
 /// The group, and which stay in it this is for each of the two.
 type Stay = (String, u64, u64);
 
-pub fn routes(routes: &mut Routes) {
-    routes.read::<Identity>(|view, _| Ok(peer(card(view, view.app)?, None)));
-    routes.read::<Peers>(|view, _| {
-        let others = others(view, view.app)?.into_iter();
-        others
-            .map(|other| may_read(view, view.app, &other.card.core_id).map(|may| peer(other.card, Some(may))))
-            .collect()
-    });
-    routes.write::<Trust>(|tx, TrustParams { peer }| trust(tx, peer));
-    routes.write::<Untrust>(|tx, MachineParams { core_id }| {
-        let mut readers: BTreeMap<String, Stay> = tx.document(DOCUMENT)?;
-        readers.remove(&core_id);
-        tx.put_document(DOCUMENT, &readers)?;
-        Ok(DONE)
-    });
-    routes.call::<Check, _>(|ctx, MachineParams { core_id }| async move {
-        let other = ctx.app.read(|view| member(view, &core_id))?;
-        ask::<Directory>(ctx.app, &other, &Empty {}).await?;
-        Ok(DONE)
-    });
-}
-
-fn peer(card: Card, read_threads: Option<bool>) -> Peer {
-    let url = card.addresses.0.into_iter().next().map(|address| address.0).unwrap_or_default();
-    Peer { core_id: card.core_id, name: card.name, url, public_key: card.public_key, read_threads }
-}
-
-fn trust(tx: &mut Tx, asked: Peer) -> Result<Peer> {
-    let other = member(tx, &asked.core_id)?;
+/// Lets them read, or no longer. Says nothing if the owner did not.
+pub fn allow(tx: &mut Tx, id: &str, may: Option<bool>) -> Result<()> {
     let mut readers: BTreeMap<String, Stay> = tx.document(DOCUMENT)?;
-    match asked.read_threads {
-        Some(true) => drop(readers.insert(asked.core_id.clone(), stay(tx, tx.app, &asked.core_id)?)),
-        Some(false) => drop(readers.remove(&asked.core_id)),
-        None => {}
+    match may {
+        Some(true) => drop(readers.insert(id.into(), stay(tx, tx.app, id)?)),
+        Some(false) => drop(readers.remove(id)),
+        None => return Ok(()),
     }
-    tx.put_document(DOCUMENT, &readers)?;
-    Ok(peer(other.card, Some(may_read(tx, tx.app, &asked.core_id)?)))
+    tx.put_document(DOCUMENT, &readers)
+}
+
+/// One that the owner allowed there.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Granted {
+    group_id: String,
+    epoch: u64,
+    self_epoch: u64,
+}
+
+/// Goes on with those of the Boite that this core takes the place of.
+pub fn take_over(tx: &mut Tx, granted: BTreeMap<String, Granted>) -> Result<()> {
+    let readers = granted.into_iter().map(|(id, granted)| (id, (granted.group_id, granted.epoch, granted.self_epoch)));
+    tx.put_document(DOCUMENT, &readers.collect::<BTreeMap<String, Stay>>())
 }
 
 fn stay(db: &Db, app: &App, id: &str) -> Result<Stay> {
     Ok((required(db)?.id, member(db, id)?.epoch, member(db, &app.keys.id)?.epoch))
 }
 
+/// What a machine of the group said holds for as long as this is the same.
+pub fn admission(db: &Db, app: &App, id: &str) -> Result<String> {
+    let (group, theirs, own) = stay(db, app, id)?;
+    Ok(serde_json::to_string(&(group, own, theirs))?)
+}
+
 /// Whether the agents of a machine of the group read the conversations of this one.
 pub fn may_read(db: &Db, app: &App, id: &str) -> Result<bool> {
     let readers: BTreeMap<String, Stay> = db.document(DOCUMENT)?;
-    Ok(readers.get(id) == Some(&stay(db, app, id)?))
+    Ok(readers.contains_key(id) && readers.get(id) == Some(&stay(db, app, id)?))
 }

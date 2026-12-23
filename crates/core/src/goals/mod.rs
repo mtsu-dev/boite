@@ -7,13 +7,15 @@
 mod control;
 mod words;
 
-pub use control::{controls, set};
+pub use control::{control, controls, set};
 pub use words::{task, told};
 
 use crate::{
     attachments, background, council,
     error::Result,
-    messages, moves,
+    messages,
+    mochis::{self, End},
+    moves,
     router::Routes,
     store::{Db, Tx},
     tasks::{activity, are_done, save},
@@ -31,9 +33,10 @@ use api::{
     threads::{BackgroundKind, Thread},
     turns::{Operation, Turn, TurnStatus},
 };
-use control::{control, is_over};
+use control::is_over;
+use serde::Deserialize;
 use std::time::Duration;
-use words::{BLOCKED, REACHED, is_command, last_line, summary, typed};
+use words::{BLOCKED, REACHED, last_line, summary, typed, without_claims};
 
 /// After a turn, the prompt a person has ready comes first.
 const PAUSE: Duration = Duration::from_millis(250);
@@ -106,16 +109,22 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
         || council::has_round(tx, id)?
         || background::running(tx, id)?.iter().any(|record| others.contains(&record.task.kind));
     match next(&now, tx.now, free, waits) {
+        Next::Turn(_) if mochis::holds(tx, id, mochis::Source::Goal)? => Ok(()),
         Next::Turn(kind) => start(tx, &thread, now, kind),
         Next::At(at) => timers::set(tx, &Timer::Activity(id), at),
         Next::Nothing => Ok(()),
     }
 }
 
+/// Whether a conversation goes on by itself, for a goal or a loop.
+pub fn goes_on(db: &Db, id: ThreadId) -> Result<bool> {
+    let mut now = activity(db, id)?;
+    Ok(KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)))
+}
+
 /// Has [`due`] ask in a moment.
 pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    let mut now = activity(tx, id)?;
-    if KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)) {
+    if goes_on(tx, id)? {
         timers::set(tx, &Timer::Activity(id), tx.now + PAUSE)?;
     }
     Ok(())
@@ -177,11 +186,27 @@ fn hold(now: &mut Activity, why: Option<&str>) {
     }
 }
 
-/// Takes over what a conversation was up to in the core before this one. It goes on when a person says so.
-pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, why: &str) -> Result<()> {
-    hold(&mut there, Some(why));
-    if let Some(it) = &mut there.r#loop {
-        settle(it, IterationStatus::Stopped, String::new(), tx.now);
+/// The files that go with the first turn of each.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    pub goal: Vec<Attachment>,
+    pub r#loop: Vec<Attachment>,
+}
+
+/// Takes over what a conversation was up to in the core before this one. If there is a reason `why` it waits, it goes on
+/// when a person says so.
+pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, with: &Files, why: Option<&str>) -> Result<()> {
+    for (kind, files) in [(ActivityKind::Goal, &with.goal), (ActivityKind::Loop, &with.r#loop)] {
+        if there.course(kind).is_some() {
+            keep(tx, kind, id, files)?;
+        }
+    }
+    if why.is_some() {
+        hold(&mut there, why);
+        if let Some(it) = &mut there.r#loop {
+            settle(it, IterationStatus::Stopped, String::new(), tx.now);
+        }
     }
     save(tx, id, there).map(drop)
 }
@@ -211,14 +236,24 @@ pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
     for id in tx.all(going, [], |row| row.get::<_, ThreadId>(0))? {
         let recent = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'seen' > ?2
                       UNION ALL SELECT 1 FROM turns WHERE thread = ?1 AND queued > ?2 LIMIT 1";
-        // A loop whose moment has not come yet has missed nothing.
-        let waits = activity(tx, id)?.r#loop.and_then(|it| it.next_run_at).is_some_and(|at| at > old);
-        if closed || !(waits || tx.one::<i64>(recent, (id, old))?.is_some()) {
-            pause_for(tx, id, Some(RESTARTED))?;
-        }
-        look(tx, id)?;
+        let is_recent = tx.one::<i64>(recent, (id, old))?.is_some();
+        go_on(tx, id, !closed && is_recent, closed, old)?;
     }
     Ok(())
+}
+
+/// What one conversation was up to goes on after a pause of the core if it `is_recent`, or else waits for a person.
+pub fn go_on(tx: &mut Tx, id: ThreadId, is_recent: bool, closed: bool, old: Time) -> Result<()> {
+    let mut now = activity(tx, id)?;
+    if !KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)) {
+        return Ok(());
+    }
+    // A loop whose moment has not come yet has missed nothing.
+    let waits = now.r#loop.and_then(|it| it.next_run_at).is_some_and(|at| at > old);
+    if closed || !(waits || is_recent) {
+        pause_for(tx, id, Some(RESTARTED))?;
+    }
+    look(tx, id)
 }
 
 /// A person asks for something else: what is done has been seen, and a goal that waited for an answer goes on after it.
@@ -227,7 +262,7 @@ pub fn prompted(tx: &mut Tx, id: ThreadId, said: &str) -> Result<()> {
     now.tasks_dismissed |= !now.tasks.is_empty() && are_done(&now.tasks);
     if let Some(goal) = &mut now.goal {
         goal.dismissed |= goal.course.status == CourseStatus::Complete;
-        if goal.blocked && !is_command(said) {
+        if goal.blocked && !messages::is_command(said) {
             goal.blocked = false;
             (goal.course.status, goal.course.error) = (CourseStatus::Active, None);
             tx.put_document(&since(id), &goal.course.iterations)?;
@@ -244,24 +279,33 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         return Ok(());
     }
     let own = messages::activity_of(tx, turn.id)?;
-    // One of a goal or a loop that was replaced or removed meanwhile says nothing of the present one.
-    let counts = own.filter(|own| now.course(own.kind).is_some_and(|course| course.iterations == own.iteration));
+    // One of a goal or a loop that was replaced, removed or completed meanwhile says nothing of the present one.
+    let counts = own.filter(|own| {
+        let is_it = |course: &mut Course| course.iterations == own.iteration && course.status != CourseStatus::Complete;
+        now.course(own.kind).is_some_and(is_it)
+    });
     let texts = counts.map_or(Ok(vec![]), |_| messages::texts(tx, turn.id))?;
-    let goes_on = tx.get::<Thread>(id)?.retry.is_some();
+    let goes_on = turns::was_accident(tx, &tx.get(id)?)?;
+    let mut end = None;
     match (counts.map(|own| own.kind), &mut now) {
         (Some(ActivityKind::Loop), Activity { r#loop: Some(it), .. }) => ran(it, turn, &texts, goes_on, tx.now),
         (Some(ActivityKind::Goal), Activity { goal: Some(goal), .. })
             if turn.status == TurnStatus::Done && goal.course.status == CourseStatus::Active =>
         {
-            judge(tx, id, goal, &texts)?;
+            end = judge(tx, id, goal, &texts)?;
         }
         _ => {}
     }
-    let upkeep = matches!(turn.execution.operation, Some(Operation::Compact | Operation::Background));
+    let was_at_work = |now: &Activity| now.goal.as_ref().is_some_and(|goal| goal.course.status == CourseStatus::Active);
+    let upkeep = turns::is_upkeep(turn) || turn.execution.operation == Some(Operation::Background);
     if turn.status != TurnStatus::Done && !goes_on && !upkeep && own.is_some() == counts.is_some() {
+        end = end.or(was_at_work(&now).then_some(End::Stopped));
         hold(&mut now, Some(turn.error.as_deref().unwrap_or(STOPPED)));
     }
     save(tx, id, now)?;
+    if let Some(end) = end {
+        mochis::goal_over(tx, id, end, &without_claims(&texts))?;
+    }
     look(tx, id)
 }
 
@@ -284,22 +328,22 @@ fn ran(it: &mut Loop, turn: &Turn, texts: &[String], goes_on: bool, now: Time) {
 }
 
 /// Whether an agent that worked on a goal says that it is there, or cannot go on.
-fn judge(tx: &mut Tx, id: ThreadId, goal: &mut Goal, texts: &[String]) -> Result<()> {
+fn judge(tx: &mut Tx, id: ThreadId, goal: &mut Goal, texts: &[String]) -> Result<Option<End>> {
     let claims = |what: &str| texts.iter().any(|text| last_line(text) == Some(what));
     goal.blocked = claims(BLOCKED);
     let silent = goal.course.iterations.saturating_sub(tx.document(&since(id))?);
-    let (status, error) = if goal.blocked {
-        (CourseStatus::Paused, Some("The agent reported a blocker. Reply to resume.".into()))
+    let (status, error, end) = if goal.blocked {
+        (CourseStatus::Paused, Some("The agent reported a blocker. Reply to resume.".into()), End::Blocked)
     } else if claims(REACHED) {
-        (CourseStatus::Complete, None)
+        (CourseStatus::Complete, None, End::Reached)
     } else if silent >= SILENT {
         let why = format!("Paused after {SILENT} turns without a completion claim. Resume to continue.");
-        (CourseStatus::Paused, Some(why))
+        (CourseStatus::Paused, Some(why), End::Stopped)
     } else {
-        return Ok(());
+        return Ok(None);
     };
     (goal.course.status, goal.course.error) = (status, error);
-    Ok(())
+    Ok(Some(end))
 }
 
 /// A rewind takes back the turns that are now of the conversation `gone`. Gives what was there before and after.
@@ -358,6 +402,7 @@ mod tests {
             course: Course { iterations, ..begun() },
             dismissed: false,
             blocked: false,
+            retired: false,
         });
         let new = NewLoop { prompt: "look".into(), interval_ms: 1000, max_iterations: None };
         let it = run.map(|at| new_loop(new, Time(at)).unwrap());

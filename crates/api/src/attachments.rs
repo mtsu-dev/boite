@@ -1,7 +1,7 @@
 //! Files that go with a prompt: sent ahead of it, whole or in pieces, and read back from the message that holds them.
 
 use crate::{
-    AccountId, ById, DEVICE, Done, ProjectId,
+    AccountId, ById, DEVICE, Done, ProjectId, ThreadId,
     artifacts::CopyParams,
     call::methods,
     messages::{Attachment, PartParams},
@@ -32,11 +32,16 @@ methods! {
     Read = "messages.attachment" (ReadParams) -> Bytes, DEVICE;
     /// Whether the first prompt of a conversation may carry images.
     Images = "drafts.images" (ImagesParams) -> Supported, DEVICE;
+    /// Which sounds a model listens to, so that a recording can be one.
+    Hears = "drafts.media" (HearsParams) -> Heard, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginParams {
+    /// The conversation it is for, if there is one already. Some take nothing but what comes inside a message.
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
     pub name: String,
     pub mime_type: String,
     pub bytes: u64,
@@ -115,9 +120,31 @@ pub struct ImagesParams {
     pub provider_id: String,
     pub account_id: AccountId,
     pub model: Option<String>,
+    /// The conversation whose next prompt it is, on a model that is picked for it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
+    #[serde(default)]
+    pub worktree: bool,
+    #[serde(default)]
+    pub incognito: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Supported {
     pub supported: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HearsParams {
+    pub provider_id: String,
+    pub account_id: AccountId,
+    pub model: Option<String>,
+}
+
+/// The ends of the names of its files. Nothing for a model that listens to none.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Heard {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<String>,
 }

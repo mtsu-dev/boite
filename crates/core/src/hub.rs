@@ -5,12 +5,16 @@
 
 mod live;
 mod outbox;
+mod stream;
 
 pub use live::{Live, Running};
 pub use outbox::{Frame, Outgoing, Slot};
+pub use stream::{Changed, Ear, Look, Piece};
 
 use crate::Caller;
-use api::{Audience, Callers, Event, SessionId, ThreadId, Time, messages::SentFrom};
+use api::{
+    Audience, Callers, DEVICE, Event, SessionId, ThreadId, Time, messages::SentFrom, plugins::permissions::Permissions,
+};
 use outbox::Outbox;
 use parking_lot::{Mutex, MutexGuard};
 use std::{
@@ -35,8 +39,12 @@ pub struct State {
     live: Arc<Live>,
     clients: HashMap<ClientId, Client>,
     joined: ClientId,
+    /// The devices that are taken to another machine, as often as each is.
+    passing: Vec<SessionId>,
     /// Rung when a client joins and when something live changes, for whoever has work only then.
     pub stirred: Arc<Notify>,
+    /// Rung when a client leaves, or closes a conversation: whoever works for those who look at it may be alone.
+    pub closed: watch::Sender<()>,
 }
 
 struct Client {
@@ -47,12 +55,17 @@ struct Client {
     desktop: Option<bool>,
     outbox: Outbox,
     watched: HashSet<Audience>,
+    pub ear: Ear,
     /// The conversation a person has before their eyes there, and until when that is believed.
     look: Option<(ThreadId, Time)>,
     /// The app of the person who writes there, when it is one of Boite's.
     origin: Option<SentFrom>,
     /// Nobody between it and this core can read what it says.
     is_sealed: bool,
+    /// The newer events it understands, as its hello names them.
+    accepts: Vec<String>,
+    /// It hears of every conversation and opens none: that is what plugins were always told.
+    is_plugin: bool,
     /// Goes with it, which tells whoever works for it.
     here: watch::Sender<()>,
 }
@@ -60,8 +73,38 @@ struct Client {
 #[derive(Clone, Copy, Debug)]
 pub enum To {
     /// Those an event is for, among those who may hear it.
-    Audience(Audience, Callers),
+    Audience(Audience, Callers, &'static str),
     Client(ClientId),
+    /// Everybody who may hear of it, but one who knows already, and only those that do or do not
+    /// [accept](api::core::Hello::accepts) this event.
+    Others {
+        but: Option<ClientId>,
+        accepts: Option<(&'static str, bool)>,
+        hearers: Callers,
+        event: &'static str,
+    },
+    /// The programs of a plugin.
+    Plugin(&'static str),
+}
+
+impl To {
+    pub fn hearers<E: Event>(event: &E) -> Self {
+        Self::Audience(event.audience(), E::HEARERS, E::NAME)
+    }
+}
+
+impl Client {
+    /// Whether it hears of an event that is for `audience`, among those who may.
+    fn hears(&self, event: &str, audience: Audience, hearers: Callers) -> bool {
+        // What everybody hears is not about the conversation of an agent.
+        let open =
+            matches!(audience, Audience::Everyone | Audience::Members(_)) && !matches!(self.caller, Caller::Agent(_));
+        (open || self.is_plugin || self.watched.contains(&audience))
+            && match self.caller {
+                Caller::Plugin(plugin) => plugin.granted.meets(Permissions::hearing(event)),
+                caller => caller.may(hearers),
+            }
+    }
 }
 
 impl State {
@@ -76,21 +119,44 @@ impl State {
     }
 
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.send(To::Audience(event.audience(), E::HEARERS), Frame::event(event));
+        self.send(To::hearers(event), Frame::event(event));
     }
 
     pub fn send(&mut self, to: To, frame: Frame) {
         self.clients.retain(|id, client| {
             let hears = match to {
-                To::Audience(audience, hearers) => {
-                    // What everybody hears is not about the conversation of an agent.
-                    let open = audience == Audience::Everyone && !matches!(client.caller, Caller::Agent(_));
-                    client.caller.may(hearers) && (open || client.watched.contains(&audience))
-                }
+                To::Audience(audience, hearers, event) => client.hears(event, audience, hearers),
                 To::Client(one) => one == *id,
+                To::Others { but, accepts, hearers, event } => {
+                    let fits = |(newer, does)| client.accepts.iter().any(|name| name == newer) == does;
+                    but != Some(*id) && client.hears(event, Audience::Everyone, hearers) && accepts.is_none_or(fits)
+                }
+                To::Plugin(one) => matches!(client.caller, Caller::Plugin(plugin) if plugin.id == one),
             };
             !hears || client.outbox.push(frame.clone())
         });
+    }
+
+    /// Tells of a message that is being written, each client in its own way.
+    pub fn stream(&mut self, piece: &Piece) {
+        let mut told: Vec<(Look, Frame)> = vec![];
+        self.clients.retain(|_, client| {
+            if !client.hears(piece.event(), Audience::Watchers(piece.thread()), DEVICE) {
+                return true;
+            }
+            let Some(look) = client.ear.look(piece) else { return true };
+            let known = told.iter().find(|(known, _)| *known == look).map(|(_, frame)| frame.clone());
+            let frame = known.unwrap_or_else(|| {
+                let frame = piece.frame(look);
+                told.push((look, frame.clone()));
+                frame
+            });
+            !client.ear.is_news(piece, look, &frame) || client.outbox.push(frame)
+        });
+    }
+
+    pub fn ear(&mut self, client: ClientId) -> Option<&mut Ear> {
+        Some(&mut self.clients.get_mut(&client)?.ear)
     }
 
     /// Keeps the place of an answer that is being written: whatever is sent after this comes after it.
@@ -108,9 +174,19 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let here = watch::Sender::new(());
-        let client = Client { caller, key, desktop: None, outbox, watched, look: None, origin: None, is_sealed, here };
+        let is_plugin = matches!(caller, Caller::Plugin(_));
+        let (desktop, look, origin, ear, accepts) = (None, None, None, Ear::default(), vec![]);
+        let client =
+            Client { caller, key, desktop, outbox, watched, ear, look, origin, is_sealed, accepts, is_plugin, here };
         self.clients.insert(self.joined, client);
         (self.joined, outgoing)
+    }
+
+    /// A program that says it is a plugin, with the token of the owner.
+    pub fn is_plugin(&mut self, client: ClientId) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.is_plugin = true;
+        }
     }
 
     pub fn has_clients(&self) -> bool {
@@ -131,6 +207,12 @@ impl State {
         Some(&mut self.clients.get_mut(&client)?.origin)
     }
 
+    pub fn accepts(&mut self, client: ClientId, events: Vec<String>) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.accepts = events;
+        }
+    }
+
     pub fn is_sealed(&self, client: ClientId) -> bool {
         self.clients.get(&client).is_some_and(|client| client.is_sealed)
     }
@@ -147,6 +229,7 @@ impl State {
 
     pub fn leave(&mut self, client: ClientId) {
         self.clients.remove(&client);
+        self.closed.send_replace(());
     }
 
     /// Whether a client may still ask for something.
@@ -175,6 +258,10 @@ impl State {
     pub fn unwatch(&mut self, client: ClientId, what: Audience) {
         if let Some(client) = self.clients.get_mut(&client) {
             client.watched.remove(&what);
+            if let Audience::Watchers(thread) = what {
+                client.ear.forget(thread);
+            }
+            self.closed.send_replace(());
         }
     }
 
@@ -183,15 +270,35 @@ impl State {
         self.clients.get(&client).is_some_and(|client| client.watched.contains(&what))
     }
 
+    /// The conversations whose agents are here.
+    pub fn agents(&self) -> HashSet<ThreadId> {
+        let own = |client: &Client| if let Caller::Agent(own) = client.caller { Some(own) } else { None };
+        self.clients.values().filter_map(own).collect()
+    }
+
     /// Whether a person may have it before their eyes.
     pub fn is_watched(&self, what: Audience) -> bool {
-        let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_));
+        let person = |client: &&Client| !client.is_plugin && !matches!(client.caller, Caller::Agent(_));
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
     }
 
-    /// Whether a device is connected.
+    /// A client is taken to another machine through this one, or not any more.
+    pub fn passes(&mut self, caller: Caller, is_on: bool) {
+        let Caller::Paired(device, _) = caller else { return };
+        if is_on {
+            self.passing.push(device);
+        } else if let Some(at) = self.passing.iter().position(|it| *it == device) {
+            self.passing.swap_remove(at);
+        }
+    }
+
+    /// Whether a device is connected, here or through this machine to another one.
     pub fn is_here(&self, device: SessionId) -> bool {
-        self.clients.values().any(|client| matches!(client.caller, Caller::Paired(session, _) if session == device))
+        self.passing.contains(&device)
+            || self
+                .clients
+                .values()
+                .any(|client| matches!(client.caller, Caller::Paired(session, _) if session == device))
     }
 
     /// How many connections the owner has, whatever they are made from.

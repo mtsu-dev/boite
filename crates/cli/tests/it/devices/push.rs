@@ -22,7 +22,7 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     time::timeout,
 };
 
@@ -72,6 +72,13 @@ impl Browser {
 /// What the push service is given next, and answers with `status`: the head of the request and its body.
 pub async fn delivery(service: &TcpListener, status: u16) -> (String, Vec<u8>) {
     let (mut stream, _) = timeout(Duration::from_secs(20), service.accept()).await.expect("it is sent").unwrap();
+    let request = posted(&mut stream).await;
+    stream.write_all(format!("HTTP/1.1 {status} x\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
+    request
+}
+
+/// The head of a request that has a body, and that body.
+pub async fn posted(stream: &mut TcpStream) -> (String, Vec<u8>) {
     let mut request = vec![];
     loop {
         stream.read_buf(&mut request).await.unwrap();
@@ -80,7 +87,6 @@ pub async fn delivery(service: &TcpListener, status: u16) -> (String, Vec<u8>) {
         let head = String::from_utf8(request[..head].to_vec()).unwrap().to_lowercase();
         let length = head.split("content-length: ").nth(1).unwrap().lines().next().unwrap().parse::<usize>().unwrap();
         if body.len() == length {
-            stream.write_all(format!("HTTP/1.1 {status} x\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
             return (String::from_utf8(request[..request.len() - length].to_vec()).unwrap(), body);
         }
     }
@@ -119,7 +125,12 @@ async fn a_phone_is_notified_of_what_nobody_looks_at() {
 
     // Somebody has the conversation before their eyes. That is no reason to let an agent wait.
     let thread_id = core.thread(&folder).await.id;
-    let look = |attentive, idle_ms| FocusParams { thread_id: Some(thread_id), attentive, idle_ms };
+    let look = |attentive, idle_ms| FocusParams {
+        thread_id: Some(thread_id),
+        attentive,
+        idle_ms,
+        protected_thread_ids: vec![],
+    };
     core.call::<Focus>(look(true, None)).await;
     let browser = Browser::new();
     phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();

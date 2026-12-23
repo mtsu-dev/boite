@@ -132,9 +132,11 @@ async fn muse_asks_and_changes_its_ways() {
     core.decide(Decision::Deny).await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     assert_eq!(asked.text, "Which one?");
-    let answer = questions::QuestionAnswer { option_ids: vec![asked.options[1].id.clone()], text: None, value: None };
-    core.call::<questions::Answer>(questions::AnswerParams { thread_id: thread.id, question_id: asked.id, answer })
-        .await;
+    let answer = questions::QuestionAnswer {
+        option_ids: vec![asked.options[1].id.clone()],
+        ..questions::QuestionAnswer::default()
+    };
+    core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, asked.id, answer)).await;
     core.done(turn.id).await;
     let calls = tools(core.parts(thread.id).await);
     let calls = calls.iter().map(|call| (&*call.name, call.status)).collect::<Vec<_>>();
@@ -211,8 +213,7 @@ async fn a_turn_goes_on_when_the_core_does_not() {
     set.stage.go_on();
 
     let mut core = set.core().await;
-    core.subscribe(thread.id).await;
-    core.done(turn.id).await;
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
     let shown = core.messages(thread.id).await;
     assert_eq!(words(&shown.last().unwrap().parts), format!("One two \n\n{TEXT}"), "every word, once");
     assert_eq!(set.stage.asked().len(), 2, "nothing was asked twice");

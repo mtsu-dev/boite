@@ -2,7 +2,6 @@
 //! address without the page it was copied from, a list without its repeats.
 
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
-use serde_json::Value;
 use std::net::{IpAddr, Ipv6Addr};
 
 /// A whole number between two others.
@@ -46,9 +45,14 @@ pub fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<
     Option::deserialize(from).map(Some)
 }
 
+/// `field?: T`, which is a value when it is there at all.
+pub fn here<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}
+
 /// `field?: unknown`, where `null` is a value like the others.
-pub fn some<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(from).map(Some)
+pub fn some<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
 }
 
 /// A text that is as good as none when nothing is written in it.
@@ -75,6 +79,12 @@ macro_rules! texts {
 }
 
 texts! {
+    /// An id that may be of nothing here.
+    SomeId, "a nonempty id", |text| (!text.is_empty()).then(|| text.into());
+    ProofHash, "16 to 128 URL-safe characters", |text| {
+        let plain = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-');
+        ((16..=128).contains(&text.len()) && text.chars().all(plain)).then(|| text.into())
+    };
     Name, "1 to 200 characters on one line", |text| line(text, 200);
     Program, "the name or the path of a program, of 1 to 300 characters", |text| line(text, 300);
     /// As either system writes it: the machine that uses it has the last word.
@@ -128,7 +138,7 @@ texts! {
         let is_id = id.len() <= 64 && id.starts_with(|first: char| first.is_ascii_alphanumeric());
         (is_id && id.chars().all(plain)).then_some(id)
     };
-    ProfileId, "1 to 40 lowercase letters, digits and dashes, other than private", |text| {
+    ProfileId, "1 to 40 lowercase letters, digits and dashes, never private", |text| {
         let plain = |letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-';
         let is_id = (1..=40).contains(&text.len()) && !text.starts_with('-') && text != "private";
         (is_id && text.chars().all(plain)).then(|| text.into())

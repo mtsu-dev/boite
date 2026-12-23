@@ -3,12 +3,12 @@
 use crate::{
     AGENT,
     Audience::Everyone,
-    DEVICE, Empty, OWNER, ThreadId, Time, TurnId,
+    DEVICE, OWNER, ThreadId, Time, TurnId,
     call::{events, methods},
     none,
     threads::ThreadStatus,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, fmt};
 
@@ -20,7 +20,7 @@ methods! {
     Summarize = "diagnostics.summary" (SummaryParams) -> Summary, AGENT;
     /// One text a developer can solve a problem from.
     Export = "diagnostics.export" (ExportParams) -> Exported, AGENT;
-    ExportFile = "diagnostics.exportFile" (Empty) -> ExportedFile, OWNER;
+    ExportFile = "diagnostics.exportFile" (NoChoice) -> ExportedFile, OWNER;
     /// An issue about Boite, as a draft or for real.
     Issue = "diagnostics.issue" (IssueParams) -> Drafted, AGENT;
     /// What a client has to say of itself.
@@ -30,6 +30,11 @@ methods! {
 events! {
     Line = "core.log", |_| Everyone, OWNER;
 }
+
+/// Nothing, and nothing else either: a path would be one that the caller believes is used.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoChoice {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,9 +73,9 @@ pub struct Line {
     pub source: String,
     pub event: String,
     pub message: String,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "right")]
     pub thread_id: Option<ThreadId>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "right")]
     pub turn_id: Option<TurnId>,
     #[serde(default, skip_serializing_if = "none")]
     pub duration_ms: Option<f64>,
@@ -98,6 +103,29 @@ pub struct Record {
     pub parent_thread_id: Option<ThreadId>,
 }
 
+/// A line about a conversation with a name that cannot be one still tells what happened.
+fn right<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).ok())
+}
+
+/// How long something took, for a person.
+pub fn lasted(ms: f64) -> String {
+    let seconds = (ms / 1000.0).round() as u64;
+    match ms {
+        ..1000.0 => format!("{} ms", ms.round()),
+        ..60_000.0 => format!("{:.1} s", ms / 1000.0),
+        _ => format!("{} min {} s", seconds / 60, seconds % 60),
+    }
+}
+
+/// A fact as it is written after its name: quoted only when it could be taken for more than one.
+fn plain(fact: &Value) -> String {
+    match fact.as_str() {
+        Some(text) if !text.contains(|c: char| c.is_whitespace() || ",{}=".contains(c)) => text.into(),
+        _ => fact.to_string(),
+    }
+}
+
 /// One line of text, which `grep` finds by any id in it.
 impl fmt::Display for Record {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -112,9 +140,13 @@ impl fmt::Display for Record {
             turn_id.iter().try_for_each(|turn| write!(f, " turn={turn}"))?;
             write!(f, "]")?;
         }
-        duration_ms.iter().try_for_each(|took| write!(f, " ({:.1} s)", took / 1000.0))?;
+        duration_ms.iter().try_for_each(|took| write!(f, " ({})", lasted(*took)))?;
         write!(f, " {}", message.replace(['\r', '\n'], " "))?;
-        data.iter().try_for_each(|data| write!(f, " {}", Value::Object(data.clone())))
+        let mut data: Vec<_> = data.iter().flatten().collect();
+        // How it ended is what is looked for first.
+        data.sort_by_key(|(name, _)| *name != "status");
+        let facts: Vec<String> = data.iter().map(|(name, fact)| format!("{name}={}", plain(fact))).collect();
+        if facts.is_empty() { Ok(()) } else { write!(f, " {{{}}}", facts.join(", ")) }
     }
 }
 
@@ -199,12 +231,25 @@ pub struct Summary {
     pub environment: Environment,
     /// The errors first.
     pub problems: Vec<Trouble>,
+    #[serde(default)]
+    pub turn_problems: Vec<TurnTrouble>,
     /// Those the lines name, and those that moved.
     pub threads: Vec<Mentioned>,
     pub log_files: Vec<LogFile>,
     /// How many lines there are of each level.
     pub counts: BTreeMap<Level, usize>,
     pub since: Time,
+}
+
+/// The turns that failed for one cause.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnTrouble {
+    pub cause: String,
+    pub threads: usize,
+    pub recovered: usize,
+    pub failed: usize,
+    pub unknown: usize,
 }
 
 /// Lines of the same place at the same level, however many.

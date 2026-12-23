@@ -3,8 +3,8 @@
 use super::{Desktop, alone, close, edit};
 use crate::{
     App,
-    error::{Result, log, refuse},
-    words,
+    error::{Error, Result, log, refuse},
+    token, words,
 };
 use anyhow::{bail, ensure};
 use api::{
@@ -13,7 +13,7 @@ use api::{
 };
 use host::{Child, ChildId, Exit, Host, Output, Spec};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs::File, io::Write as _, path::Path, time::Duration};
+use std::{collections::BTreeMap, fs::File, io::Write as _, path::Path, slice::from_mut, time::Duration};
 use tokio::time::timeout;
 
 /// How long a part has to be ready.
@@ -103,32 +103,53 @@ pub async fn start(
     let child = Host::new_child()?;
     let logs = desktop.folder(app).join("logs");
     host::private_folder(&logs)?;
-    let log = logs.join(format!("{}-{}.log", started_at.0, desktop.programs.len()));
+    let log = logs.join(format!("{}-{}.log", started_at.0, token::id::<6>("")));
     let file = host::private_file(&log)?;
     let command = words::start(&words.join(" "), 200);
     let mut words = words.into_iter();
     let name = words.next().unwrap_or_default();
-    let (program, args) = match desktop.kind {
-        Kind::X11 => (name.clone(), words.collect()),
-        Kind::Windows => {
-            let args = alone::apart(&name, words.collect(), &desktop.folder(app))?;
-            let on = ["desktop-run".into(), desktop.display.clone(), name.clone()];
-            (String::new(), on.into_iter().chain(args).collect())
-        }
+    // The one inside, where a program is a folder.
+    let opens = host::desktop::app(&name);
+    let its = opens.clone().unwrap_or_else(|| name.clone());
+    let mut args = words.collect();
+    if desktop.kind != Kind::X11 {
+        args = alone::apart(&its, args, &desktop.folder(app), || others(desktop))?;
+    }
+    let (program, args) = if desktop.kind == Kind::Windows || opens.is_some() {
+        let on = ["desktop-run".into(), desktop.display.clone(), its];
+        (String::new(), on.into_iter().chain(args).collect())
+    } else {
+        (its, args)
     };
     let spec =
         Spec { program, args, env: env(&desktop.env), cwd: cwd.to_string_lossy().into_owned(), ..Spec::default() };
     let mut followed = Followed { child: app.host.spawn(child, spec), log: Some(file), left: KEPT };
     // Whether it could be started is the first thing it says.
-    let pid = match followed.child.next().await {
+    let mut pid = match followed.child.next().await {
         Output::Started { pid } => pid,
         Output::Lost(why) => refuse!("{name} did not start: {why}."),
         other => return Err(anyhow::anyhow!("{name} said {other:?} before it started").into()),
     };
     followed.child.close_input();
+    if opens.is_some() {
+        // It is not the process that opens it, and says so.
+        let opened = ready(from_mut(&mut followed.child), &name, |line| line.parse().ok()).await;
+        pid = opened.map_err(|error| {
+            app.host.discard(child);
+            Error::Refused(format!("{name} did not start: {error:#}."))
+        })?;
+    }
     let exit_code = timeout(A_MOMENT, followed.end()).await.ok();
     let program = Program { child, app: Running { pid, command, started_at, exit_code, log } };
     Ok((program, exit_code.is_none().then_some(followed)))
+}
+
+/// The programs of this machine that were not started on this desktop.
+fn others(desktop: &Desktop) -> Vec<String> {
+    let all = host::desktop::programs();
+    let running = desktop.programs.iter().map(|program| &program.app).filter(|app| app.exit_code.is_none());
+    let own = host::desktop::below(running.map(|app| app.pid).collect(), &all);
+    all.into_iter().filter(|(pid, ..)| !own.contains(pid)).map(|(.., program)| program).collect()
 }
 
 /// What a process of a desktop is told of it.

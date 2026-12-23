@@ -1,35 +1,42 @@
 //! The host process. One task per pipe, and one loop that owns every child.
 
+mod child;
+mod traffic;
+
 use crate::{
-    frame::{self, ChildId, Exit, Load, Measure, News, Order, Spec, Status, VERSION},
-    os::{self, Group, Screen, Started, Table, Usage},
+    frame::{self, ChildId, Exit, Load, Measure, News, Order, Process, Spec, Status, VERSION},
+    os::{self, Group, Moved, Started, Table, Usage},
+    remove_folder,
 };
 use anyhow::{Result, ensure};
 use bytes::Bytes;
+use child::{Child, feed, follow};
 use std::{
-    collections::{HashMap, VecDeque},
-    env,
-    path::Path,
+    collections::{HashMap, HashSet, VecDeque},
+    env, fs, mem,
+    path::{Path, PathBuf},
     sync::Arc,
-    thread::available_parallelism,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncWrite},
     process::Command,
-    sync::{Semaphore, mpsc},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
+    task::spawn_blocking,
     time::sleep_until,
 };
+pub use traffic::Counts;
+use traffic::Watched;
 
 /// Output a child may be ahead of the core by. Beyond it the child waits, as it would on a slow terminal.
 pub const AHEAD: usize = 32 << 20;
+/// The same for its errors, which nobody acknowledges: these are on their way to the core.
+const ASIDE: usize = 1 << 20;
 /// How long a child has to end by itself when the host is told to stop.
 const GRACE: Duration = Duration::from_secs(2);
 /// How long children go on with nothing to say and no core to say it to. `BOITE_HOST_ALONE` gives another number of
-/// seconds.
+/// seconds. `BOITE_KEEPER=0` gives none: a person who sets it wants nothing to outlive its core.
 const ALONE: Duration = Duration::from_secs(60 * 60);
-/// A share of the processor over less than this says nothing: the last one stands.
-const MOMENT: Duration = Duration::from_millis(400);
 
 /// Serves the core of the data folder `dir`. Ends when it is told to, once there is no core and nothing to tell one, or
 /// when it is left [`ALONE`].
@@ -37,22 +44,37 @@ pub async fn run(dir: &Path) -> Result<()> {
     let mut listener = os::Listener::bind(dir)?;
     let mut orphans = os::Orphans::adopt()?;
     let (events, mut inbox) = mpsc::channel(64);
-    let alone = env::var("BOITE_HOST_ALONE").ok().and_then(|seconds| Some(Duration::from_secs(seconds.parse().ok()?)));
-    let alone = alone.unwrap_or(ALONE);
+    let keeps = env::var_os("BOITE_KEEPER").is_none_or(|set| set != "0");
+    let alone = if keeps { env::var("BOITE_HOST_ALONE").ok() } else { Some("0".into()) };
+    let alone = alone.and_then(|seconds| seconds.parse().ok()).map_or(ALONE, Duration::from_secs);
+    // Without a limit: the keeper speaks from this loop as well, which cannot wait for itself.
+    let (tell, mut notes) = mpsc::unbounded_channel();
+    let keeper = os::Keeper::new(move |news| drop(tell.send(news)))?;
     let last = Instant::now();
-    let mut host = Host { children: HashMap::new(), core: None, cores: 0, last, stopping: false, events };
+    let mut host = Host {
+        children: HashMap::new(),
+        swept: HashSet::new(),
+        core: None,
+        cores: 0,
+        last,
+        stopping: false,
+        events,
+        keeper,
+    };
     // The core that started it is waiting to connect.
     host.connect(tokio::time::timeout(Duration::from_secs(10), listener.accept()).await??);
     while host.is_needed() {
         tokio::select! {
             core = listener.accept() => host.connect(core?),
             () = orphans.ended() => orphans.bury(&host.running().map(|child| child.status.pid).collect::<Vec<_>>()),
+            Some(news) = notes.recv() => host.tell(news, Bytes::new()),
             Some(event) = inbox.recv() => match event {
                 Event::Order(order, body) => host.obey(order, body),
                 Event::Left(core) if core == host.cores => (host.core, host.last) = (None, Instant::now()),
                 Event::Left(_) => {}
                 Event::Wrote(child, bytes) => host.wrote(child, bytes),
-                Event::Errors(child, bytes) => host.tell(News::Errors { child }, bytes),
+                Event::Errors(child, bytes, room) => host.send(News::Errors { child }, bytes, Some(room)),
+                Event::Measured(seen) => host.measured(seen),
                 Event::Exited(child, exit) => host.exited(child, exit),
             },
             () = sleep_until((host.last + alone).into()), if host.core.is_none() && !host.stopping => host.stop(),
@@ -67,36 +89,45 @@ enum Event {
     /// The core of that number closed its connection.
     Left(u64),
     Wrote(ChildId, Bytes),
-    Errors(ChildId, Bytes),
+    /// With the room it takes until the core has it.
+    Errors(ChildId, Bytes, OwnedSemaphorePermit),
+    Measured(Vec<Seen>),
     Exited(ChildId, Exit),
+}
+
+/// What a child uses together, with its processes and what they moved where that was asked for.
+struct Seen {
+    child: ChildId,
+    usage: Option<Usage>,
+    inside: Vec<Process>,
+    moved: Option<Moved>,
+}
+
+/// News for the core with its body, and the room it takes until it is sent.
+type Letter = (News, Bytes, Option<OwnedSemaphorePermit>);
+
+/// The folder where a program unpacks, removed once this is dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let folder = mem::take(&mut self.0);
+        spawn_blocking(move || remove_folder(&folder));
+    }
 }
 
 struct Host {
     children: HashMap<ChildId, Child>,
-    core: Option<mpsc::UnboundedSender<(News, Bytes)>>,
+    /// The folders that hold those of the programs that unpack, once nothing old is left in them.
+    swept: HashSet<PathBuf>,
+    core: Option<mpsc::UnboundedSender<Letter>>,
     /// How many cores connected. The last one is the one that counts.
     cores: u64,
     /// When there was a core for the last time, or a child wrote.
     last: Instant,
     stopping: bool,
     events: mpsc::Sender<Event>,
-}
-
-struct Child {
-    status: Status,
-    group: Arc<Group>,
-    screen: Option<Screen>,
-    since: SystemTime,
-    load: Load,
-    /// When it was measured, and how long it had kept a processor by then.
-    measured: (Instant, Duration),
-    input: Option<mpsc::UnboundedSender<Bytes>>,
-    /// What it wrote and the core has not acknowledged, oldest first.
-    unread: VecDeque<Bytes>,
-    unread_from: u64,
-    room: Arc<Semaphore>,
-    /// Whether the connected core asked for its output.
-    followed: bool,
+    keeper: os::Keeper,
 }
 
 impl Host {
@@ -113,9 +144,9 @@ impl Host {
     /// A core connected. It replaces the one before it, which is gone or going.
     fn connect(&mut self, stream: impl AsyncRead + AsyncWrite + Send + 'static) {
         let (mut from, mut to) = tokio::io::split(stream);
-        let (news, mut outbox) = mpsc::unbounded_channel::<(News, Bytes)>();
+        let (news, mut outbox) = mpsc::unbounded_channel::<Letter>();
         tokio::spawn(async move {
-            while let Some((news, body)) = outbox.recv().await {
+            while let Some((news, body, _room)) = outbox.recv().await {
                 if frame::write(&mut to, &news, &body).await.is_err() {
                     return;
                 }
@@ -136,9 +167,13 @@ impl Host {
     }
 
     fn tell(&self, news: News, body: Bytes) {
+        self.send(news, body, None);
+    }
+
+    fn send(&self, news: News, body: Bytes, room: Option<OwnedSemaphorePermit>) {
         if let Some(core) = &self.core {
             // A core that went away hears about it when it comes back: nothing here depends on this send.
-            let _ = core.send((news, body));
+            let _ = core.send((news, body, room));
         }
     }
 
@@ -157,7 +192,15 @@ impl Host {
             }
             Order::Forget { child } => drop(self.children.remove(&child)),
             Order::Stop => self.stop(),
-            Order::Measure { inside } => self.measure(&inside),
+            Order::Bound(bounds) => {
+                self.keeper.hold(bounds);
+                self.running().filter(|child| child.is_agent).for_each(|child| child.group.hold(bounds));
+            }
+            Order::Tidy { child } => self.with(child, |child| {
+                let group = child.group.clone();
+                spawn_blocking(move || group.tidy());
+            }),
+            Order::Measure { inside, traffic } => self.measure(inside, traffic),
             Order::Read { child, from } => self.read(child, from),
             Order::Write { child, at } => self.with(child, |child| child.write(at, body)),
             Order::CloseInput { child } => self.with(child, |child| {
@@ -169,7 +212,10 @@ impl Host {
                 // One whose terminal is already gone has no size any more.
                 let _ = child.screen.as_ref().map(|screen| screen.resize(size));
             }),
-            Order::End { child, pid, since } => self.with(child, |child| child.group.end_one(pid, since)),
+            Order::End { child, pid, since } => self.with(child, |child| {
+                let group = child.group.clone();
+                spawn_blocking(move || group.end_one(pid, since));
+            }),
             Order::Kill { child, grace } => self.with(child, |child| child.group.kill(Duration::from_millis(grace))),
         }
     }
@@ -209,30 +255,40 @@ impl Host {
         if !spec.cwd.is_empty() {
             command.current_dir(&spec.cwd);
         }
+        if spec.alone {
+            command.env_clear();
+        }
         for (name, value) in &spec.env {
             match value {
                 Some(value) => command.env(name, value),
                 None => command.env_remove(name),
             };
         }
+        let scratch =
+            spec.scratch.as_deref().map(|folder| self.scratch(Path::new(folder), &mut command)).transpose()?;
         let Started { pid, group, input: pipe, output, errors, screen, exit } = match spec.terminal {
-            Some(size) => os::open(command, size, spec.memory)?,
-            None => os::spawn(command, spec.memory)?,
+            Some(size) => os::open(command, size)?,
+            None => os::spawn(command, spec.agent.as_deref().map(|whose| (&self.keeper, whose)))?,
         };
         let group = Arc::new(group);
 
         let (input, pending) = mpsc::unbounded_channel();
         tokio::spawn(feed(pipe, pending));
         let room = Arc::new(Semaphore::new(AHEAD));
-        let wrote = move |bytes| Event::Wrote(id, bytes);
-        let output = tokio::spawn(follow(output, self.events.clone(), Some(room.clone()), wrote));
-        let failed = move |bytes| Event::Errors(id, bytes);
-        let errors = errors.map(|errors| tokio::spawn(follow(errors, self.events.clone(), None, failed)));
+        let wrote = move |bytes, room: OwnedSemaphorePermit| {
+            // Given back by `Child::forget`.
+            room.forget();
+            Event::Wrote(id, bytes)
+        };
+        let output = tokio::spawn(follow(output, self.events.clone(), room.clone(), wrote));
+        let failed = move |bytes, room| Event::Errors(id, bytes, room);
+        let aside = Arc::new(Semaphore::new(ASIDE));
+        let errors = errors.map(|errors| tokio::spawn(follow(errors, self.events.clone(), aside, failed)));
         let (events, left) = (self.events.clone(), group.clone());
         tokio::spawn(async move {
             let exit = exit.await;
             // What it started ends with it, and lets go of its pipes.
-            left.end();
+            let _ = spawn_blocking(move || left.end()).await;
             let drained = async {
                 let _ = output.await;
                 if let Some(errors) = errors {
@@ -241,6 +297,8 @@ impl Host {
             };
             let _ = tokio::time::timeout(Duration::from_secs(2), drained).await;
             let _ = events.send(Event::Exited(id, exit)).await;
+            // Nobody waits for it: it can hold more than a gigabyte.
+            drop(scratch);
         });
 
         let status = Status { child: id, pid, received: 0, wrote: 0, closed: false, exit: None };
@@ -249,10 +307,13 @@ impl Host {
             Child {
                 status,
                 group,
+                is_agent: spec.agent.is_some(),
                 screen,
                 since: SystemTime::now(),
                 load: Load::default(),
                 measured: (Instant::now(), Duration::ZERO),
+                disk: Watched::default(),
+                network: Watched::default(),
                 input: Some(input),
                 unread: VecDeque::new(),
                 unread_from: 0,
@@ -263,15 +324,48 @@ impl Host {
         Ok(pid)
     }
 
-    fn measure(&mut self, inside: &[ChildId]) {
-        let table = Table::read();
-        let measured = self.children.iter_mut().filter(|(_, child)| child.is_running()).filter_map(|(id, child)| {
-            let load = child.measure(&table)?;
-            let since = child.since.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-            let inside = if inside.contains(id) { child.group.inside(&table) } else { vec![] };
-            Some(Measure { child: *id, pid: child.status.pid, since, load, inside })
+    /// Makes the folder where a program unpacks. What is beside it was left by a host that did not see its end.
+    fn scratch(&mut self, folder: &Path, command: &mut Command) -> Result<Scratch> {
+        let all = folder.parent().unwrap_or(folder);
+        if self.swept.insert(all.into()) {
+            let left = fs::read_dir(all).into_iter().flatten().flatten();
+            left.for_each(|left| drop(Scratch(left.path())));
+        }
+        fs::create_dir_all(folder)?;
+        for name in ["TMPDIR", "TEMP", "TMP"] {
+            command.env(name, folder);
+        }
+        Ok(Scratch(folder.into()))
+    }
+
+    /// Looks at every process there is, which takes a while: no child waits for it.
+    fn measure(&self, inside: Vec<ChildId>, traffic: bool) {
+        let running = self.children.iter().filter(|(_, child)| child.is_running());
+        let groups: Vec<_> = running.map(|(id, child)| (*id, child.group.clone())).collect();
+        let events = self.events.clone();
+        spawn_blocking(move || {
+            let table = Table::read();
+            let all: Vec<&Group> = groups.iter().map(|(_, group)| &**group).collect();
+            let mut moved = if traffic { os::traffic(&all, &table) } else { vec![] }.into_iter();
+            let look = |(child, group): &(ChildId, Arc<Group>)| Seen {
+                child: *child,
+                usage: group.usage(&table),
+                inside: if inside.contains(child) { group.inside(&table) } else { vec![] },
+                moved: moved.next(),
+            };
+            let _ = events.blocking_send(Event::Measured(groups.iter().map(look).collect()));
         });
-        let children = measured.collect();
+    }
+
+    fn measured(&mut self, seen: Vec<Seen>) {
+        let measure = |Seen { child: id, usage, inside, moved }| {
+            let child = self.children.get_mut(&id).filter(|child| child.is_running())?;
+            let load = child.load(usage?);
+            let since = child.since.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            let [disk, network] = moved.map(|moved| child.traffic(moved)).unwrap_or_default();
+            Some(Measure { child: id, pid: child.status.pid, since, load, inside, disk, network })
+        };
+        let children = seen.into_iter().filter_map(measure).collect();
         self.tell(News::Measured { children }, Bytes::new());
     }
 
@@ -293,91 +387,6 @@ impl Host {
         child.screen = None;
         if child.followed {
             self.tell(News::Exited { child: id, exit }, Bytes::new());
-        }
-    }
-}
-
-impl Child {
-    fn is_running(&self) -> bool {
-        self.status.exit.is_none()
-    }
-
-    fn measure(&mut self, table: &Table) -> Option<Load> {
-        let (now, (then, before)) = (Instant::now(), self.measured);
-        if now - then > MOMENT {
-            let Usage { processes, busy, memory } = self.group.usage(table)?;
-            let processors = available_parallelism().map_or(1, usize::from) as f32;
-            // A process nobody waited for takes its time with it: the total can go down.
-            let share = busy.saturating_sub(before).as_secs_f32() / (now - then).as_secs_f32() / processors;
-            // One decimal is all a screen shows.
-            let cpu_percent = (share * 1000.0).round() / 10.0;
-            self.load = Load { processes, cpu_percent, memory };
-            self.measured = (now, busy);
-        }
-        Some(self.load)
-    }
-
-    fn write(&mut self, at: u64, bytes: Bytes) {
-        let known = self.status.received.saturating_sub(at).min(bytes.len() as u64) as usize;
-        let new = bytes.slice(known..);
-        self.status.received += new.len() as u64;
-        if let Some(input) = &self.input {
-            let _ = input.send(new);
-        }
-    }
-
-    /// What it wrote from `from` on, in the pieces it came in.
-    fn since(&self, from: u64) -> Vec<(u64, Bytes)> {
-        let mut at = self.unread_from;
-        let mut pieces = vec![];
-        for piece in &self.unread {
-            let end = at + piece.len() as u64;
-            if end > from {
-                let skip = from.saturating_sub(at);
-                pieces.push((at + skip, piece.slice(skip as usize..)));
-            }
-            at = end;
-        }
-        pieces
-    }
-
-    fn forget(&mut self, upto: u64) {
-        while let Some(piece) = self.unread.front() {
-            let end = self.unread_from + piece.len() as u64;
-            if end > upto {
-                return;
-            }
-            self.room.add_permits(piece.len());
-            self.unread_from = end;
-            self.unread.pop_front();
-        }
-    }
-}
-
-/// Passes on what a pipe says, as it comes. `room` is what may be in flight before the writer has to wait.
-async fn follow(
-    mut pipe: impl AsyncRead + Unpin,
-    events: mpsc::Sender<Event>,
-    room: Option<Arc<Semaphore>>,
-    event: impl Fn(Bytes) -> Event,
-) {
-    let mut buffer = vec![0; 64 << 10];
-    while let Ok(count @ 1..) = pipe.read(&mut buffer).await {
-        if let Some(room) = &room {
-            // Given back by `Child::forget`. The semaphore closes only with the host.
-            let Ok(permit) = room.acquire_many(count as u32).await else { return };
-            permit.forget();
-        }
-        if events.send(event(Bytes::copy_from_slice(&buffer[..count]))).await.is_err() {
-            return;
-        }
-    }
-}
-
-async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::UnboundedReceiver<Bytes>) {
-    while let Some(bytes) = pending.recv().await {
-        if pipe.write_all(&bytes).await.is_err() || pipe.flush().await.is_err() {
-            return;
         }
     }
 }

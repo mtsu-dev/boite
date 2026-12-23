@@ -30,8 +30,6 @@ export const strings = {
     filterDisplay: 'Display',
     /** A filter on, as a chip under the list's head (FilterChips.svelte): its press removes it. */
     filterClear: 'Remove the {name} filter',
-    /** Recent's filter on the rows still at work, named on its chip. */
-    filterWorking: 'Working',
     groupingOptions: 'Display options',
     /** The thread list's name, in the rail and over the list. */
     threads: 'Conversations',

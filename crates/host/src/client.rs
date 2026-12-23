@@ -3,31 +3,22 @@
 //! One connection carries the orders of the core and the news of the children. A host that goes away takes its
 //! children with it, and the next child to start gets another one.
 
-use crate::{
-    frame::{self, ChildId, Exit, Measure, News, Order, Size, Spec, Status, VERSION},
-    os,
-};
-use anyhow::{Context, Error, Result, anyhow, bail};
+mod link;
+
+use crate::frame::{self, Bounds, ChildId, Exit, Measure, News, Order, Size, Spec, Status};
+use anyhow::{Error, Result, anyhow};
 use bytes::Bytes;
+use link::{Link, greet};
 use std::{
     collections::{HashMap, VecDeque},
-    future::pending,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use tokio::{
     io::AsyncRead,
-    sync::{
-        Notify,
-        mpsc::{self, error::TryRecvError},
-        oneshot,
-    },
-    time::{sleep, timeout},
+    sync::{Notify, mpsc, oneshot},
 };
-
-/// How long a host has to greet, and one that is not of this version to leave.
-const PATIENCE: Duration = Duration::from_secs(10);
 
 /// An order, with its body.
 type Said = (Order, Bytes);
@@ -50,6 +41,10 @@ struct Hearers {
     children: HashMap<ChildId, mpsc::UnboundedSender<Output>>,
     /// Who asked for a measure, in the order they did.
     measures: VecDeque<oneshot::Sender<Vec<Measure>>>,
+    /// Who hears what is about no child in particular.
+    notes: Option<mpsc::UnboundedSender<News>>,
+    /// What every host is told first.
+    bounds: Bounds,
 }
 
 /// What a child says. The last thing is always how it ended.
@@ -117,15 +112,43 @@ impl Host {
     /// What each child that runs uses, with everything it started, and the processes of those `inside`. Empty when the
     /// host is away.
     pub async fn measure(&self, inside: Vec<ChildId>) -> Vec<Measure> {
+        self.look(inside, false).await
+    }
+
+    /// The same with what they move on the disks and over the network, of which only what passes between two of these
+    /// is known. It costs more than the rest together.
+    pub async fn watch(&self) -> Vec<Measure> {
+        self.look(vec![], true).await
+    }
+
+    async fn look(&self, inside: Vec<ChildId>, traffic: bool) -> Vec<Measure> {
         let (asks, measured) = oneshot::channel();
         {
             // Held while the order leaves, for the answers come in the order of the questions.
             let mut hearers = self.children.lock();
-            if self.orders.send((Order::Measure { inside }, Bytes::new())).is_ok() {
+            if self.orders.send((Order::Measure { inside, traffic }, Bytes::new())).is_ok() {
                 hearers.measures.push_back(asks);
             }
         }
         measured.await.unwrap_or_default()
+    }
+
+    /// Holds the children that are agents to this, those of a later host too.
+    pub fn bound(&self, bounds: Bounds) {
+        self.children.lock().bounds = bounds;
+        let _ = self.orders.send((Order::Bound(bounds), Bytes::new()));
+    }
+
+    /// Ends what an agent left running with nobody above it, where the system tells.
+    pub fn tidy(&self, child: ChildId) {
+        let _ = self.orders.send((Order::Tidy { child }, Bytes::new()));
+    }
+
+    /// What came of those bounds, from now on.
+    pub fn notes(&self) -> mpsc::UnboundedReceiver<News> {
+        let (tell, notes) = mpsc::unbounded_channel();
+        self.children.lock().notes = Some(tell);
+        notes
     }
 
     /// Ends a child and everything it started: politely, then by force after `grace`.
@@ -192,147 +215,17 @@ impl Children {
                 Ok(Some((News::Hello { .. }, _))) => continue,
                 Ok(None) => return anyhow!("the host ended"),
                 Err(error) => return error.context("the host cannot be understood"),
+                // What is about no child in particular.
+                Ok(Some((news, _))) => {
+                    let _ = self.lock().notes.as_ref().map(|notes| notes.send(news));
+                    continue;
+                }
             };
             if let Some(to) = self.lock().children.get(&child) {
                 let _ = to.send(output);
             }
         }
     }
-}
-
-/// The connection to the host, and what it takes to make another.
-struct Link {
-    dir: PathBuf,
-    program: PathBuf,
-    outbox: mpsc::UnboundedReceiver<Said>,
-    children: Children,
-    /// No other host will follow this one.
-    stopped: bool,
-}
-
-impl Link {
-    async fn keep(mut self, stream: os::Stream) {
-        let mut link = Ok((stream, vec![]));
-        loop {
-            let end = match link {
-                Ok((stream, first)) => self.talk(stream, first).await,
-                Err(error) => error,
-            };
-            if self.lose(&format!("{end:#}")) {
-                return;
-            }
-            link = self.again().await;
-        }
-    }
-
-    /// Carries orders and news, `first` before the others. Gives why that ended.
-    async fn talk(&mut self, stream: os::Stream, first: Vec<Said>) -> Error {
-        let (mut from, mut to) = tokio::io::split(stream);
-        let Self { outbox, children, stopped, .. } = self;
-        let mut first = first.into_iter();
-        let tell = async {
-            loop {
-                let next = match first.next() {
-                    Some(said) => Some(said),
-                    None => outbox.recv().await,
-                };
-                let Some((order, body)) = next else { return };
-                *stopped |= matches!(order, Order::Stop);
-                if frame::write(&mut to, &order, &body).await.is_err() {
-                    // The news ends as well, and says why.
-                    pending::<()>().await;
-                }
-            }
-        };
-        tokio::select! {
-            end = children.listen(&mut from) => end,
-            () = tell => anyhow!("nobody follows the host any more"),
-        }
-    }
-
-    /// The host is gone, its children with it, and whatever they had yet to be told. Says whether that is for good.
-    fn lose(&mut self, why: &str) -> bool {
-        // Under this lock no child starts in between.
-        let mut hearers = self.children.lock();
-        loop {
-            match self.outbox.try_recv() {
-                Ok((Order::Stop, _)) | Err(TryRecvError::Disconnected) => {
-                    self.stopped = true;
-                    break;
-                }
-                Ok(_) => {}
-                Err(TryRecvError::Empty) => break,
-            }
-        }
-        if self.stopped {
-            self.outbox.close();
-        }
-        hearers.measures.clear();
-        for (_, child) in hearers.children.drain() {
-            let _ = child.send(Output::Lost(why.into()));
-        }
-        self.stopped
-    }
-
-    /// Waits for a child to start, and finds it another host.
-    async fn again(&mut self) -> Result<(os::Stream, Vec<Said>)> {
-        let order = loop {
-            match self.outbox.recv().await {
-                Some(said @ (Order::Spawn { .. } | Order::Read { .. }, _)) => break said,
-                Some((Order::Stop, _)) | None => {
-                    self.stopped = true;
-                    bail!("the host has ended");
-                }
-                Some((Order::Measure { .. }, _)) => self.children.lock().measures.clear(),
-                // For a child that went with its host.
-                Some(_) => {}
-            }
-        };
-        let (stream, left) = greet(&self.dir, &self.program).await?;
-        // The same host on another connection may still have children nobody follows any more.
-        Ok((stream, left.into_iter().flat_map(|status| discard(status.child)).chain([order]).collect()))
-    }
-}
-
-/// Finds the host of the data folder `dir`, or starts it. Also gives the children it has.
-async fn greet(dir: &Path, program: &Path) -> Result<(os::Stream, Vec<Status>)> {
-    let mut found = os::connect(dir).await.ok();
-    for _ in 0..3 {
-        let mut stream = match found.take() {
-            Some(stream) => stream,
-            None => start(dir, program).await?,
-        };
-        if let Ok(Ok((VERSION, children))) = timeout(PATIENCE, hello(&mut stream)).await {
-            return Ok((stream, children));
-        }
-        // It was ending, or another version of Boite left it. It closes the connection as it goes.
-        let leaves = async {
-            let _ = frame::write(&mut stream, &Order::Stop, &[]).await;
-            while frame::read::<News>(&mut stream).await.is_ok_and(|frame| frame.is_some()) {}
-        };
-        let _ = timeout(PATIENCE, leaves).await;
-    }
-    bail!("the host does not greet back, see {}", dir.join("host.log").display())
-}
-
-async fn hello(stream: &mut os::Stream) -> Result<(u32, Vec<Status>)> {
-    frame::write(stream, &Order::Hello { version: VERSION }, &[]).await?;
-    match frame::read(stream).await? {
-        Some((News::Hello { version, children }, _)) => Ok((version, children)),
-        _ => bail!("the host did not greet back"),
-    }
-}
-
-/// Starts a host, and waits until it answers.
-async fn start(dir: &Path, program: &Path) -> Result<os::Stream> {
-    os::detached(program, dir).with_context(|| format!("could not start {}", program.display()))?;
-    for _ in 0..600 {
-        sleep(Duration::from_millis(5)).await;
-        if let Ok(stream) = os::connect(dir).await {
-            return Ok(stream);
-        }
-    }
-    bail!("the host did not answer within 3 s, see {}", dir.join("host.log").display())
 }
 
 /// A process the host runs. Dropping it leaves the process running, for the next core to adopt.

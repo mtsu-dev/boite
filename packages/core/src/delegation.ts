@@ -11,7 +11,7 @@ import type { ProviderProbe } from './providers/probe.ts';
 import { assertDriverRunnable } from './drivers/index.ts';
 import { withLoad } from './threads/records.ts';
 import { nativeAgents } from './native-agents.ts';
-import { delegatedResultPage, DelegationWaits, recoverComposerResults, sendChildResult, teamUsage, turnResult, type ResultRest } from './delegation/results.ts';
+import { delegatedResultPage, DelegationWaits, readAnswers, recoverComposerResults, sendChildResult, teamUsage, turnResult, type ResultRest } from './delegation/results.ts';
 import { INTERRUPTION_TEXT, parentListens, tellInterrupted } from './delegation/interruption.ts';
 import { askFinal, awaitingChildResult, childEnd, closeQuestions, followUpEndKey, pendingComposerFollowUp, pendingQuotaResume, taskTurn, unwoken } from './delegation/completion.ts';
 import { permissionWake, questionWake } from './delegation/messages.ts';
@@ -21,7 +21,7 @@ import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
 import { resumeChildren } from './delegation/resume.ts';
 import { ModelSwitches } from './delegation/model-switch.ts';
-import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
+import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, mailTurnOpen, resumeRestartCuts, stopMailTurn } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
 import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
@@ -69,7 +69,7 @@ export class Delegation {
       if (thread?.parentThreadId) this.#changed(thread.parentThreadId);
       else this.remote.state(threadId);
     });
-    this.waits = new DelegationWaits(core, threadId => [...this.#rows(threadId).map(row => localMember(core, row)), ...this.remote.members(threadId)], threadId => this.worktrees.isSettling(threadId));
+    this.waits = new DelegationWaits(core, (threadId, results) => this.members(threadId, results), threadId => this.worktrees.isSettling(threadId), threadId => this.#readAnswers(threadId));
     this.retirements = new Retirements(core, thread => childBusy(core, thread) || this.worktrees.isSettling(thread.id), threadId => this.#lastTurn(threadId));
     this.remote = new RemoteDelegation(core, {
       available: root => this.#available(root),
@@ -209,15 +209,23 @@ export class Delegation {
   #lastTurn(threadId: string): Turn | null { return taskTurn(this.#core, threadId); }
   /** The bounded final answer of a finished turn, or its error. */
   result(turn: Turn | null, rest?: ResultRest, max?: number): string | null { return turnResult(this.#core, turn, rest, max); }
+  #readAnswers(rootId: string): Promise<void> { return readAnswers(this.#core, this.#rows(rootId).map(row => this.#lastTurn(row.thread_id))); }
+  /** A team's agents, here and on other machines; without `results`, no answer is read. */
+  members(rootId: string, results = true): DelegatedAgent[] { return [...this.#rows(rootId).map(row => localMember(this.#core, row, results)), ...this.remote.members(rootId)]; }
+  /** `get`, its answers read without holding the loop. */
+  async view(threadId: string): Promise<DelegationView> {
+    await this.#readAnswers(this.#root(threadId).id);
+    if (!this.#live()) throw refused('delegation.get: the core is stopping');
+    return this.get(threadId);
+  }
   get(threadId: string): DelegationView {
     const root = this.#root(threadId);
-    const agents = [...this.#rows(root.id).map(row => localMember(this.#core, row)), ...this.remote.members(root.id)];
-    const usage = teamUsage(this.#core, root.id);
+    const agents = this.members(root.id);
     const letters = (threadId === root.id
       ? this.#core.journal.db.query('SELECT data FROM delegation_messages WHERE root_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100').all(root.id)
       : this.#core.journal.db.query('SELECT data FROM delegation_messages WHERE root_id = ? AND (sender_id = ? OR recipient_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT 100').all(root.id, threadId, threadId)) as LetterRow[];
     const waiting = this.remote.busy(root.id) || agents.some(agent => awaitingChildResult(this.#core, agent));
-    return { rootThreadId: root.id, settlement: waiting ? 'waiting_for_children' : 'settled', config: this.config(root.id), agents, nativeAgents: nativeAgents(this.#core.journal, threadId, this.#core.threads.agentState.background.get(threadId), this.#core.procs.liveOf(threadId)), messages: letters.reverse().map(row => JSON.parse(row.data) as AgentLetter), turnsUsed: this.#used(root.id), usage };
+    return { rootThreadId: root.id, settlement: waiting ? 'waiting_for_children' : 'settled', config: this.config(root.id), agents, nativeAgents: nativeAgents(this.#core.journal, threadId, this.#core.threads.agentState.background.get(threadId), this.#core.procs.liveOf(threadId)), messages: letters.reverse().map(row => JSON.parse(row.data) as AgentLetter), turnsUsed: this.#used(root.id), usage: teamUsage(this.#core, root.id) };
   }
   resultPage(params: RpcParams<'delegation.result'>) { return delegatedResultPage(this.#core, params); }
   wait(params: RpcParams<'delegation.wait'>, connection?: Connection) { return this.waits.wait(params, connection); }
@@ -730,7 +738,7 @@ export class Delegation {
     // Children that all finished and delivered are history: only unfinished work is worth a pause the owner must lift.
     const wake = this.#lastTurn(root.id);
     const live = () => this.#core.workflows.active(root.id)
-      || (wake?.execution?.operation === 'delegation' && ['queued', 'running'].includes(wake.status))
+      || mailTurnOpen(this.#core, wake)
       || children.some(row => childBusy(this.#core, this.#core.threads.require(row.thread_id)))
       || this.remote.busy(root.id, true)
       || this.#core.journal.db.query("SELECT 1 FROM delegation_messages WHERE root_id = ? AND status = 'received' LIMIT 1").get(root.id) !== null;
@@ -743,8 +751,7 @@ export class Delegation {
     for (const id of ids) if (this.#halt(id, targeted)) stopped++;
     if (!thread.parentThreadId && !agentId) {
       stopped += this.remote.stopAll(root.id);
-      const turn = this.#lastTurn(root.id);
-      if (turn?.execution?.operation === 'delegation' && ['queued', 'running'].includes(turn.status) && this.#core.scheduler.stop(root.id)) stopped++;
+      if (stopMailTurn(this.#core, this.#lastTurn(root.id))) stopped++;
     }
     this.#changed(root.id);
     return stopped;

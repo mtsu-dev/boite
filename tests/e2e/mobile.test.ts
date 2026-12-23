@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startUi } from './lib/ui.ts';
 import { mobileAction, newMobileThread as newThreadFromList, openMobilePanel, screensSettled } from './lib/mobile.ts';
+import { closeDisplayOptions, openProjectFilter, showThreadView } from './lib/views.ts';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
@@ -296,7 +297,7 @@ test('model sheets stay on screen and browser Back closes the sheet without losi
   await capture('mobile-installation.png');
 }, 15_000);
 
-test('phone list search and the composer survive a round trip through desktop width', async () => {
+test('phone list filter and the composer survive a round trip through desktop width', async () => {
   const origin = await page.evaluate<string>('location.origin');
   const resize = (mobile: boolean) => page.send('Emulation.setDeviceMetricsOverride', {
     width: mobile ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile,
@@ -304,7 +305,7 @@ test('phone list search and the composer survive a round trip through desktop wi
   const composer = "document.querySelector('[data-testid=composer-input]')";
   const header = "document.querySelector('[data-testid=mobile-header]')";
   const list = "document.querySelector('[data-testid=mobile-list]')";
-  const search = "document.querySelector('[data-testid=mobile-search]')";
+  const chip = "document.querySelector('[data-testid=mobile-filter-chip]')";
   const captures = process.env['BOITE_E2E_CAPTURES'];
   await page.navigate('about:blank');
   await resize(false);
@@ -315,11 +316,13 @@ test('phone list search and the composer survive a round trip through desktop wi
   await resize(true);
   await page.waitFor(header);
   await navigateMobile('mobile-conversations');
+  await showThreadView(page, 'recent', 'mobile-');
   await page.waitFor(`${list}?.querySelectorAll('[data-thread-id]').length > 1`);
   const unfiltered = await page.evaluate<number>(`${list}.querySelectorAll('[data-thread-id]').length`);
-  await page.click('[data-testid=mobile-search-open]');
-  await page.type('[data-testid=mobile-search]', 'Boite');
-  await page.waitFor(`${list}?.querySelectorAll('[data-thread-id]').length < ${unfiltered}`);
+  await openProjectFilter(page, 'mobile-');
+  await page.evaluate(`[...document.querySelectorAll('[data-testid=mobile-project-filter-menu] [data-value]')].find(row => row.dataset.value.includes('p-notes')).click()`);
+  await closeDisplayOptions(page, 'mobile-');
+  await page.waitFor(`${chip} && ${list}?.querySelectorAll('[data-thread-id]').length < ${unfiltered}`);
   const filtered = await page.evaluate(`[...${list}.querySelectorAll('[data-thread-id]')].map(row => row.dataset.threadId)`);
   expect(filtered).not.toHaveLength(0);
   await page.waitFor(screensSettled);
@@ -337,9 +340,13 @@ test('phone list search and the composer survive a round trip through desktop wi
     await page.settleAnimations();
     await page.screenshot(join(captures, 'resize-phone-390.png'));
   }
-  expect(await page.evaluate(`${search}?.value ?? null`)).toBe('Boite');
+  expect(await page.evaluate(`!!${chip}`)).toBe(true);
   expect(await page.evaluate(`[...${list}.querySelectorAll('[data-thread-id]')].map(row => row.dataset.threadId)`)).toEqual(filtered);
   expect(await page.evaluate(`${composer} === globalThis.__resizeComposer`)).toBe(true);
+  // The chip under the title clears the filter and leaves.
+  await page.click('[data-testid=mobile-filter-chip]');
+  await page.waitFor(`!${chip} && ${list}.querySelectorAll('[data-thread-id]').length === ${unfiltered}`);
+  await showThreadView(page, 'projects', 'mobile-');
 }, 15_000);
 
 test('returning to a long conversation preserves the reading position', async () => {
@@ -618,9 +625,9 @@ test('Back returns from a conversation to the list and closes the context popup,
   await page.evaluate('history.back()');
   await page.waitFor(`document.querySelector('[data-testid=mobile-list]')`);
   expect(await page.evaluate<string>('location.origin')).toBe(origin);
-  // The display sheet pops its own entry while the picker it opens (Add a project) pushes one.
-  await page.click('[data-testid=mobile-grouping-options]');
-  await page.click('[data-testid=add-project]');
+  // The New sheet pops its own entry while the picker it opens (Add a project) pushes one.
+  await page.click('[data-testid=mobile-new]');
+  await page.click('[data-testid=mobile-new-project]');
   await page.waitFor(`document.querySelector('[data-testid=project-picker]')`);
   await Bun.sleep(400);
   await back('[data-testid=project-picker]');
@@ -634,6 +641,79 @@ test('Back returns from a conversation to the list and closes the context popup,
   await Bun.sleep(300);
   await page.evaluate('history.back()');
   await page.waitFor(`document.querySelector('[data-testid=mobile-list]')`);
+  expect(page.errors()).toEqual([]);
+}, 30_000);
+
+test('Back closes the search opened from the list and leaves the list there', async () => {
+  const origin = await page.evaluate<string>('location.origin');
+  await page.navigate(`${origin}/?fake=1&open=recent`);
+  await page.waitFor(`document.querySelector('[data-testid=thread-title]')`);
+  await navigateMobile('mobile-conversations');
+  await page.waitFor(screensSettled);
+  const back = async (done: string) => {
+    await page.evaluate('history.back()');
+    await page.waitFor(done);
+    expect(await page.evaluate<string>('location.origin')).toBe(origin);
+    expect(await page.evaluate(`!!document.querySelector('[data-testid=mobile-list]')`)).toBe(true);
+  };
+  await page.click('[data-testid=mobile-search-open]');
+  await page.waitFor(`document.querySelector('[data-testid=palette-input]')`);
+  await back(`!document.querySelector('[data-testid=palette-input]')`);
+  // A project opened in the search is a step of its own, as its arrow and Escape have it.
+  await page.click('[data-testid=mobile-search-open]');
+  await page.type('[data-testid=palette-input]', 'boite');
+  await page.click('[data-testid=palette-row][data-palette-id^="project:"]');
+  await page.waitFor(`document.querySelector('[data-testid=palette] .scope')`);
+  await back(`document.querySelector('[data-testid=palette-input]') && !document.querySelector('[data-testid=palette] .scope')`);
+  await back(`!document.querySelector('[data-testid=palette-input]')`);
+  // A conversation picked there takes the search's place: Back from it is the list.
+  await page.click('[data-testid=mobile-search-open]');
+  await page.click('[data-testid=palette-row][data-palette-id^="thread:"]');
+  await page.waitFor(`!document.querySelector('[data-testid=mobile-list]') && document.querySelector('[data-testid=chat]')`);
+  await back(`document.querySelector('[data-testid=mobile-list]')`);
+  expect(page.errors()).toEqual([]);
+}, 30_000);
+
+test('a row\'s second line starts under its title and its pull request takes a finger below it', async () => {
+  const origin = await page.evaluate<string>('location.origin');
+  await page.navigate(`${origin}/?fake=1&open=recent`);
+  await page.waitFor(`document.querySelector('[data-testid=thread-title]')`);
+  await navigateMobile('mobile-conversations');
+  await page.waitFor(screensSettled);
+  const row = '[data-testid=mobile-row][data-thread-id=t-trace]';
+  const measured = () => page.evaluate<{ tile: boolean; offset: number; title: boolean; edge: boolean; target: { width: number; height: number } }>(`(() => {
+    const row = document.querySelector('${row}'), link = row.querySelector('[data-testid=thread-pr]');
+    row.scrollIntoView({ block: 'center' });
+    const box = link.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const title = row.querySelector('.title').getBoundingClientRect();
+    const reach = (dx, dy) => { let n = 0; while (n < 60 && link.contains(document.elementFromPoint(x + dx * (n + 1), y + dy * (n + 1)))) n++; return n; };
+    return { tile: !!row.querySelector('.headline > .tile'), offset: row.querySelector('.metadata').getBoundingClientRect().left - row.querySelector('.title').getBoundingClientRect().left,
+      title: !!document.elementFromPoint(x, title.bottom - 1)?.closest('[data-testid=mobile-thread-t-trace]'), edge: link.contains(document.elementFromPoint(x, row.getBoundingClientRect().bottom - 1)),
+      target: { width: reach(-1, 0) + reach(1, 0) + 1, height: reach(0, -1) + reach(0, 1) + 1 } };
+  })()`);
+  const check = async (tile: boolean) => {
+    await page.waitFor(`document.querySelector('${row} [data-testid=thread-pr]')`);
+    const at = await measured();
+    expect(at.tile).toBe(tile);
+    expect(Math.abs(at.offset)).toBeLessThan(0.5);
+    // The title over the number still opens the conversation; from there to the row's edge is the pull request's.
+    expect({ title: at.title, edge: at.edge }).toEqual({ title: true, edge: true });
+    // Whole pixels counted from the middle: 43 is a 44 px target whose edges fall between two.
+    expect(at.target.width).toBeGreaterThanOrEqual(43);
+    expect(at.target.height).toBeGreaterThanOrEqual(28);
+  };
+  await check(false);
+  await showThreadView(page, 'recent', 'mobile-');
+  await check(false);
+  // Recent on one project draws the project's tile, wider than the provider's mark.
+  await openProjectFilter(page, 'mobile-');
+  await page.click('[data-testid=mobile-project-filter-menu] [data-value*="p-boite"]');
+  await closeDisplayOptions(page, 'mobile-');
+  await check(true);
+  await openProjectFilter(page, 'mobile-');
+  await page.click('[data-testid=mobile-project-filter-menu] [data-value=all]');
+  await closeDisplayOptions(page, 'mobile-');
+  await showThreadView(page, 'projects', 'mobile-');
   expect(page.errors()).toEqual([]);
 }, 30_000);
 

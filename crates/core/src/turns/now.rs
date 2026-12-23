@@ -1,11 +1,11 @@
 //! What runs, what waits, and which turn came last.
 
-use super::pause::PAUSED;
+use super::{Run, pause::PAUSED, warm::is_ping};
 use crate::{error::Result, store::Db};
 use api::{
-    ThreadId,
+    ThreadId, TurnId,
     scheduler::{Queued, Running, Schedule},
-    turns::{Turn, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 
 /// What runs and what waits, across every conversation.
@@ -29,13 +29,24 @@ pub fn programs(db: &Db) -> Result<Vec<String>> {
     db.all("SELECT data ->> '$.session.program' FROM runs", [], |row| row.get(0))
 }
 
-/// The conversations an agent works in: a turn runs that does not [stand still](super::pause), or something it left running.
-pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
+/// The conversations where a turn of an agent runs that does not [stand still](super::pause).
+pub fn moving(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
     let sql = "SELECT thread FROM turns WHERE status = 'running' AND provider = ?1
-        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = ?2)
-        UNION SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
-        WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
+        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = ?2)";
     db.all(sql, (provider, PAUSED), |row| row.get(0))
+}
+
+/// The others where something runs that an agent left running.
+pub fn left_running(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
+    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
+        WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
+    let (moving, left) = (moving(db, provider)?, db.all(sql, [provider], |row| row.get(0))?);
+    Ok(left.into_iter().filter(|thread| !moving.contains(thread)).collect())
+}
+
+/// The conversations an agent works in, in either way.
+pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
+    Ok([moving(db, provider)?, left_running(db, provider)?].concat())
 }
 
 /// Whether no agent works, for whoever has to end them all.
@@ -66,16 +77,45 @@ pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(active(db, thread)?.is_empty())
 }
 
+/// The turn whose agent takes what is added to it, and the last call that ended there.
+pub fn last_call(db: &Db, thread: ThreadId) -> Result<Option<(TurnId, String)>> {
+    let run = db.find::<Run>(thread)?.filter(|run| !run.interrupted);
+    Ok(run.and_then(|run| run.last_call.filter(|(turn, _)| run.turn == Some(*turn))))
+}
+
 /// The turn under which a conversation shows what is new: the one that runs, or the last one.
 pub fn shown_last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
-    if let Some(turn) = running(db, thread)? {
+    if let Some(turn) = running(db, thread)?.filter(|turn| !is_ping(turn)) {
         return Ok(Some(turn));
     }
     last(db, thread)
 }
 
+/// Those that only [kept it warm](super::warm) are not its own: nobody is shown one.
 pub fn last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
-    Ok(db.rows("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [thread])?.pop())
+    let last = "WHERE thread = ?1 AND coalesce(data ->> '$.execution.operation', '') <> 'keepalive'
+                ORDER BY queued DESC, rowid DESC LIMIT 1";
+    Ok(db.rows(last, [thread])?.pop())
+}
+
+/// The last one that says something of the task: making room and staying warm do not.
+pub fn last_work(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+    let last = "WHERE thread = ?1 AND coalesce(data ->> '$.execution.operation', '') NOT IN ('compact', 'keepalive')
+                ORDER BY queued DESC, rowid DESC LIMIT 1";
+    Ok(db.rows(last, [thread])?.pop())
+}
+
+/// The same, of those that began.
+pub fn last_own(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+    let last = "WHERE thread = ?1 AND status <> 'queued'
+                AND coalesce(data ->> '$.execution.operation', '') <> 'keepalive'
+                ORDER BY queued DESC, rowid DESC LIMIT 1";
+    Ok(db.rows(last, [thread])?.pop())
+}
+
+/// Whether a turn is no work, only what keeps a conversation in shape: making room, or staying warm.
+pub fn is_upkeep(turn: &Turn) -> bool {
+    matches!(turn.execution.operation, Some(Operation::Compact | Operation::Keepalive))
 }
 
 pub fn last_begun(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {

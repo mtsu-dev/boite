@@ -9,11 +9,12 @@
 //! conversation that started the council, and is on no list of its own.
 
 mod advance;
+mod salon;
 mod seats;
 mod start;
 mod words;
 
-pub use words::{GUIDE, MEMBER};
+pub use words::MEMBER;
 
 use crate::{
     Caller,
@@ -21,30 +22,30 @@ use crate::{
     letters, messages,
     requests::Request,
     router::Routes,
-    store::{Db, Row, Tx, View},
+    store::{Db, Document, Row, Tx, View},
     team,
     timers::{self, Timer},
-    token, turns,
+    turns,
 };
 use advance::Act;
 use api::{
-    CouncilId, ThreadId,
+    CouncilId, ThreadId, Time,
     council::{
         AUTHOR, Again, AgainParams, Changed, CloseRound, Council, CouncilParams, Councils, Get, List, Member, OWNER,
-        OwnParams, Post, SYSTEM, Scores, Start, Status, Stop, Table, Whole, Write, WriteParams,
+        OwnParams, Post, SYSTEM, Scores, Start, Status, Stop, Table, Whole, Write,
     },
     letters::{Letter, Origin},
     threads::{AboutParams, Thread},
     turns::{Operation, Turn, TurnStatus},
 };
+use salon::{blank, post, posts};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// What the name of a letter that ends a round starts with.
 pub const LETTER: &str = "council:";
 /// How many a client sees.
 const SHOWN: u32 = 30;
-/// The longest post of the owner, in characters.
-const POST: usize = 4000;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Start, _>(start::start);
@@ -58,11 +59,11 @@ pub fn routes(routes: &mut Routes) {
         let council = own(view, view.caller, &council_id)?;
         Ok(Scores { table: council.table(), council })
     });
-    routes.write::<Write>(write);
+    routes.write::<Write>(salon::write);
     routes.write::<CloseRound>(|tx, CouncilParams { council_id }| {
         let council = find(tx, &council_id)?;
         if council.status != Status::Running {
-            refuse!("no round is under way");
+            refuse!({ "councilId": council.id, "status": council.status }, "no round is under way");
         }
         close(tx, council, "closed early")
     });
@@ -71,6 +72,16 @@ pub fn routes(routes: &mut Routes) {
         let by = if tx.caller.is_agent() { "the agent that started it" } else { "the user" };
         stop(tx, council, &format!("Stopped by {by}."))
     });
+}
+
+/// By salon: whether its last round was asked for between two turns of the conversation that started it. The time this one
+/// rested is no part of what the round took.
+#[derive(Default, Serialize, Deserialize)]
+struct AtRest(bool);
+
+impl Document for AtRest {
+    const NAME: &'static str = "council";
+    type Id = ThreadId;
 }
 
 impl Row for Council {
@@ -86,7 +97,20 @@ impl Row for Council {
         let &Council { id: council_id, parent_thread_id: thread_id, salon_thread_id, version, .. } = self;
         tx.emit(&Changed { council_id, thread_id, salon_thread_id, version });
         team::changed(tx, thread_id);
+        if !is_open(self) {
+            self.members.iter().filter_map(|member| member.thread_id).for_each(|member| tx.look_at(member));
+        }
     }
+}
+
+/// Whether it can have another round.
+fn is_open(council: &Council) -> bool {
+    matches!(council.status, Status::Running | Status::Waiting)
+}
+
+/// Whether its members have nothing more to say.
+pub fn is_over(db: &Db, council: CouncilId) -> Result<bool> {
+    Ok(db.find::<Council>(council)?.is_none_or(|council| !is_open(&council)))
 }
 
 /// Writes a council, then does what follows. The row is first, as whatever stops in this transaction reads it again.
@@ -102,10 +126,17 @@ fn perform(tx: &mut Tx, council: &mut Council, acts: Vec<Act>, changes: Option<&
         match act {
             Act::Ask(at) => ask(tx, council, &council.members[at], changes)?,
             Act::Stop(thread) => turns::stop_all(tx, thread)?,
-            Act::Tell => tell(tx, council)?,
+            Act::Tidy(thread) => tidy(tx, thread)?,
+            Act::Tell(since) => tell(tx, council, since)?,
         }
     }
     tx.get(council.id)
+}
+
+/// Nobody reads what a member still does by itself.
+fn tidy(tx: &mut Tx, member: ThreadId) -> Result<()> {
+    let is_of_a_person = |turn: &Turn| turn.execution.operation.is_none();
+    if turns::active(tx, member)?.iter().any(is_of_a_person) { Ok(()) } else { turns::stop_all(tx, member) }
 }
 
 fn advance(tx: &mut Tx, mut council: Council) -> Result<Council> {
@@ -127,19 +158,26 @@ fn ask(tx: &mut Tx, council: &Council, member: &Member, changes: Option<&str>) -
     turns::go_on(tx, thread, Operation::Delegation, prompt, &label)
 }
 
-/// Sends the answers of a round to the conversation that started the council.
-fn tell(tx: &mut Tx, council: &Council) -> Result<()> {
+/// Sends the answers of a round that began `since` to the conversation that started the council.
+fn tell(tx: &mut Tx, council: &Council, since: Time) -> Result<()> {
     let (salon, parent) = (tx.get::<Thread>(council.salon_thread_id)?, tx.get::<Thread>(council.parent_thread_id)?);
-    let rest = |member: &Member| {
-        let last = member.thread_id.map(|thread| turns::last(tx, thread)).transpose()?.flatten();
-        let last = last.map(|turn| format!("Whole answer: boite delegate result {} {}", turn.thread_id, turn.id));
-        Ok(last.unwrap_or_default())
+    let whole = |member: &Member| {
+        let said = member.thread_id.map(|thread| answers(tx, thread, Some(since))).transpose()?.unwrap_or_default();
+        let name = |(at, (turn, _)): (usize, &(Turn, String))| {
+            let first = if at == 0 { "Whole answer" } else { "Then" };
+            format!("\n{first}: boite delegate result {} {}", turn.thread_id, turn.id)
+        };
+        Ok(said.iter().enumerate().map(name).collect::<String>())
     };
-    let rest = council.members.iter().map(rest).collect::<Result<Vec<_>>>()?;
-    let text = words::letter(council, &posts(tx, council.id)?, &rest);
-    let id = format!("{LETTER}{}:{}", council.id, council.rounds_done);
-    letters::write(tx, &letters::new(tx, id, Origin::Result, &salon, &parent, text))?;
+    let whole = council.members.iter().map(whole).collect::<Result<Vec<_>>>()?;
+    let text = words::letter(council, &posts(tx, council.id)?, &whole);
+    letters::write(tx, &letters::of_team(tx, letter(council), Origin::Result, &salon, &parent, text)?)?;
     turns::read_letters(tx, parent.id)
+}
+
+/// The letter that its last round ended with.
+fn letter(council: &Council) -> String {
+    format!("{LETTER}{}:{}", council.id, council.rounds_done)
 }
 
 /// The council whose round a letter tells of.
@@ -200,18 +238,24 @@ pub fn due(tx: &mut Tx, id: CouncilId) -> Result<()> {
 
 /// Ends the round under way without those that are not through with it.
 fn close(tx: &mut Tx, mut council: Council, why: &str) -> Result<Council> {
+    let mut late = vec![];
     for at in 0..council.members.len() {
         if council.members[at].pending {
             settle(tx, &mut council, at, Some(why.into()))?;
+            late.extend(council.members[at].thread_id);
         }
     }
-    advance(tx, council)
+    let council = advance(tx, council)?;
+    late.into_iter().try_for_each(|member| turns::stop_all(tx, member))?;
+    Ok(council)
 }
 
 /// The answer of a member is all that it wrote in the round. The salon says why if that is not what was asked.
 fn settle(tx: &mut Tx, council: &mut Council, at: usize, why: Option<String>) -> Result<()> {
     let (Member { id, name, thread_id, .. }, round) = (&council.members[at], council.round);
-    let said = thread_id.map(|thread| written(tx, council, thread)).transpose()?.flatten();
+    let said = thread_id.map(|thread| answers(tx, thread, advance::since(council))).transpose()?.unwrap_or_default();
+    let said = said.into_iter().map(|(_, said)| said).collect::<Vec<_>>().join("\n\n");
+    let said = Some(said).filter(|said| !said.trim().is_empty());
     let why = why.or_else(|| said.is_none().then(|| "its answer was empty".into()));
     if let Some(said) = &said {
         let to_it = |post: &Post| post.author == OWNER && post.round == round && post.to.as_ref() == Some(id);
@@ -229,13 +273,12 @@ fn settle(tx: &mut Tx, council: &mut Council, at: usize, why: Option<String>) ->
     Ok(())
 }
 
-/// What a member wrote since the round began.
-fn written(db: &Db, council: &Council, member: ThreadId) -> Result<Option<String>> {
+/// What a member wrote in the round that began `since`, turn by turn.
+fn answers(db: &Db, member: ThreadId, since: Option<Time>) -> Result<Vec<(Turn, String)>> {
     let turns = "WHERE thread = ?1 AND queued >= ?2 AND status = 'done'
                    AND coalesce(data -> 'execution' ->> 'operation', '') != 'compact' ORDER BY queued, rowid";
-    let turns = db.rows::<Turn>(turns, (member, advance::since(council)))?;
-    let said = turns.iter().filter_map(|turn| messages::answer(db, turn.id).transpose()).collect::<Result<Vec<_>>>()?;
-    Ok(Some(said.join("\n\n")).filter(|said| !said.trim().is_empty()))
+    let said = |turn: Turn| Ok(messages::answer(db, turn.id)?.map(|said| (turn, said)));
+    db.rows::<Turn>(turns, (member, since))?.into_iter().filter_map(|turn| said(turn).transpose()).collect()
 }
 
 /// Ends the round that a conversation has under way, and its council. Says whether there was one.
@@ -259,33 +302,46 @@ fn stop(tx: &mut Tx, mut council: Council, why: &str) -> Result<Council> {
     if council.status == Status::Stopped {
         post(tx, blank(tx, &council, SYSTEM, why.into()))?;
     }
+    if !council.delivered {
+        letters::reword(tx, &letter(&council), &words::again(council.id), words::CLOSED)?;
+    }
     perform(tx, &mut council, acts, None)
 }
 
-/// Takes over a council of the core before this one, with its own among `said`. No round of it goes on here.
-pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: &str) -> Result<()> {
+/// Takes over a council of the core before this one, with its own among `said`. If there is a reason `why`, no round of it
+/// goes on here. Whoever has not heard of one that ended before `old` never will.
+pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: Option<&str>, old: Time) -> Result<()> {
     tx.execute("DELETE FROM posts WHERE council = ?1", [council.id])?;
     for one in said.iter().filter(|one| one.council_id == council.id) {
         post(tx, one.clone())?;
     }
-    if council.status == Status::Running {
-        advance::stop(&mut council, why, tx.now);
-        post(tx, blank(tx, &council, SYSTEM, why.into()))?;
+    let is_open = council.status == Status::Running;
+    match (why, council.round_deadline) {
+        _ if !is_open => {}
+        (Some(why), _) => {
+            advance::stop(&mut council, why, tx.now);
+            post(tx, blank(tx, &council, SYSTEM, why.into()))?;
+        }
+        (None, Some(at)) => timers::set(tx, &Timer::Round(council.id), at)?,
+        (None, None) => {}
     }
-    council.delivered = true;
+    council.delivered |= why.is_some() || !is_open && council.updated_at < old;
     tx.put(&council)
 }
 
 fn find(db: &Db, id: &str) -> Result<Council> {
     let found = id.parse::<CouncilId>().ok().map(|id| db.find::<Council>(id)).transpose()?.flatten();
-    found.ok_or_else(|| Error::NotFound(format!("council {id} not found; boite delegate list shows those of a thread")))
+    found.ok_or_else(|| {
+        let why = format!("council {id} not found; boite delegate list shows those of a thread");
+        Error::Gone(why, json!({ "councilId": id }))
+    })
 }
 
 /// A council that the caller may use.
 fn own(db: &Db, caller: Caller, id: &str) -> Result<Council> {
     let council = find(db, id)?;
     if matches!(caller, Caller::Agent(thread) if thread != council.parent_thread_id) {
-        refuse!("a council answers only the thread that started it");
+        refuse!({ "councilId": council.id }, "a council answers only the thread that started it");
     }
     Ok(council)
 }
@@ -307,7 +363,8 @@ fn again(tx: &mut Tx, asked: AgainParams) -> Result<Council> {
     };
     let (changes, wanted) = (text("changes", &asked.changes)?, text("request", &asked.request)?);
     if asked.send_changes && changes.is_none() {
-        return Err(Error::Invalid("sendChanges: nothing to send; say what changed".into()));
+        let why = "sendChanges: nothing to send; say what changed".into();
+        return Err(Error::Wrong(why, json!({ "field": "changes" })));
     }
     let said = json!([changes, wanted, asked.send_changes]);
     let request = asked.request_id.as_deref().map(|name| Request::new(id, name, &said)).transpose()?;
@@ -318,14 +375,22 @@ fn again(tx: &mut Tx, asked: AgainParams) -> Result<Council> {
     }
     match council.status {
         Status::Running => {
-            refuse!("round {round} of council {id} is still running; its answers come back as a message")
+            refuse!(
+                { "councilId": id, "status": council.status },
+                "round {round} of council {id} is still running; its answers come back as a message"
+            )
         }
         Status::Waiting if !council.delivered => refuse!(
+            { "councilId": id, "status": council.status },
             "the answers of round {round} have not reached the thread yet: end your turn to receive them, then ask \
              again"
         ),
         Status::Waiting => {}
-        over => refuse!("council {id} is over ({}); start a new one with boite delegate council", over.word()),
+        over => refuse!(
+            { "councilId": id, "status": over },
+            "council {id} is over ({}); start a new one with boite delegate council",
+            over.word()
+        ),
     }
     start::may_ask(tx, &tx.get(council.parent_thread_id)?, "a new round")?;
     if let Some(request) = request {
@@ -337,59 +402,20 @@ fn again(tx: &mut Tx, asked: AgainParams) -> Result<Council> {
     if let Some(changes) = &changes {
         post(tx, Post { round: round + 1, ..blank(tx, &council, AUTHOR, changes.clone()) })?;
     }
+    begin(tx, council, changes.as_deref().filter(|_| asked.send_changes))
+}
+
+/// Has every member review, with what changed since the last round.
+fn begin(tx: &mut Tx, mut council: Council, changes: Option<&str>) -> Result<Council> {
+    AtRest(turns::is_free(tx, council.parent_thread_id)?).put(tx, council.salon_thread_id)?;
     let acts = advance::begin(&mut council, tx.now);
-    perform(tx, &mut council, acts, changes.as_deref().filter(|_| asked.send_changes))
+    perform(tx, &mut council, acts, changes)
 }
 
-/// The owner writes for the next round, to the member they name or to all of them.
-fn write(tx: &mut Tx, asked: WriteParams) -> Result<Post> {
-    let mut council = find(tx, &asked.council_id)?;
-    let text = start::text("text", &asked.text, POST)?;
-    if let Some(id) = &asked.id {
-        match read(tx, "WHERE id = ?1", [id])?.pop() {
-            Some(made) if made.council_id == council.id => return Ok(made),
-            Some(_) => return Err(Error::Invalid("id: already used in another council".into())),
-            None => {}
-        }
+/// Whether a letter is the report of a round that was asked for while its conversation had nothing to do.
+pub fn answers_anew(db: &Db, letter: &Letter) -> Result<bool> {
+    match letter.from.thread_id.thread() {
+        Some(salon) if letter.id.starts_with(LETTER) => Ok(AtRest::of(db, salon)?.0),
+        _ => Ok(false),
     }
-    if !matches!(council.status, Status::Running | Status::Waiting) {
-        refuse!("the council is over");
-    }
-    let to = words::mentioned(&text, &council.members).map(|member| member.id.clone());
-    let blank = blank(tx, &council, OWNER, text);
-    let id = asked.id.unwrap_or_else(|| blank.id.clone());
-    let written = post(tx, Post { id, to, round: council.round + 1, ..blank })?;
-    perform(tx, &mut council, vec![], None)?;
-    Ok(written)
-}
-
-fn blank(tx: &Tx, council: &Council, author: &str, text: String) -> Post {
-    Post {
-        id: token::id::<24>("cpo_"),
-        council_id: council.id,
-        seq: 0,
-        round: council.round,
-        author: author.into(),
-        text,
-        to: None,
-        in_reply_to: None,
-        created_at: tx.now,
-    }
-}
-
-/// Says something in a salon. The council is still to be written, or nobody would see it.
-fn post(tx: &mut Tx, post: Post) -> Result<Post> {
-    let last = tx.one::<u32>("SELECT count(*) FROM posts WHERE council = ?1", [post.council_id])?;
-    let post = Post { seq: last.unwrap_or_default() + 1, ..post };
-    tx.execute("INSERT INTO posts (data) VALUES (?1)", [serde_json::to_string(&post)?])?;
-    Ok(post)
-}
-
-fn posts(db: &Db, council: CouncilId) -> Result<Vec<Post>> {
-    read(db, "WHERE council = ?1 ORDER BY seq", [council])
-}
-
-fn read(db: &Db, filter: &str, params: impl rusqlite::Params) -> Result<Vec<Post>> {
-    let found = db.all(&format!("SELECT data FROM posts {filter}"), params, |row| row.get::<_, String>(0))?;
-    Ok(found.iter().map(|post| serde_json::from_str(post)).collect::<serde_json::Result<_>>()?)
 }

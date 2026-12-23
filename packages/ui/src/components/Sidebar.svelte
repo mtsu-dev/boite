@@ -5,7 +5,7 @@
   import WindowList from './WindowList.svelte';
   import ListDay from './ListDay.svelte';
   import { dayDate } from '../lib/day-breaks';
-  import { ChevronRight, Ellipsis, FolderPlus, FolderX, GripVertical, LoaderCircle, PanelRightClose, PanelRightOpen, UserPlus } from '@lucide/svelte';
+  import { Ellipsis, FolderPlus, GripVertical, LoaderCircle, PanelRightClose, PanelRightOpen, UserPlus } from '@lucide/svelte';
   import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { workspace, type Machine } from '../lib/workspace.svelte';
@@ -36,17 +36,14 @@
   import RecentGroup from './RecentGroup.svelte';
   import RecentDone from './RecentDone.svelte';
   import ProjectThreadCounters from './ProjectThreadCounters.svelte';
-  import ProjectThreadCount from './ProjectThreadCount.svelte';
+  import ProjectName from './ProjectName.svelte';
   import ProjectShelf from './ProjectShelf.svelte';
   import ProjectCardsSection from './ProjectCardsSection.svelte';
   import ThreadCard from './ThreadCard.svelte';
   import DraftRow from './DraftRow.svelte';
   import GroupLabel from './GroupLabel.svelte';
-  import ProjectTile from './ProjectTile.svelte';
-  import MachineIcon from './MachineIcon.svelte';
   import MachineOffline from './MachineOffline.svelte';
   import ThreadListNotice from './ThreadListNotice.svelte';
-  import ProjectRollup from './ProjectRollup.svelte';
   import RailFrame from './RailFrame.svelte';
   import FoldMore from './FoldMore.svelte';
   import { minuteClock } from '../lib/clock.svelte';
@@ -129,7 +126,7 @@
   const host = (machine: Machine) => hostName(machine, machines, machines.find(entry => entry.store === workspace.primary)?.id);
   /** The display menu and the rail's machine button set it (machine-filter.svelte.ts). */
   let shownFilter = $derived(machineFilter.shown(machines));
-  let visible = $derived(machines.filter((m) => shownFilter === null || m.id === shownFilter));
+  let visible = $derived(machineFilter.visible(machines));
   let all = $derived(visible.flatMap((machine) => machine.store.projects.map((project) => ({ machine, project }))));
   const homonyms = $derived(projectHomonyms(all));
   /** An archived project leaves the list for the fold under it; its threads keep running. */
@@ -459,15 +456,7 @@
               onclick={() => toggleProject(entry, lists, draftsHere.length)}
               onkeydown={(event) => { if (event.key === 'F2' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopPropagation(); void renameProject(owner, project); } }}
             >
-              {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<ProjectTile {project} store={owner} size={18} />
-              {#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
-                title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}
-              <span class="names">
-                <span class="name project-title" class:gone={project.missing === true} title={`${projectName(project)}\n${multi ? `${project.path} · ${machine.label}` : project.path}`}>{projectName(project)}</span>
-                {#if multi && homonyms.has(projectName(project))}<span class="host-name" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
-              </span>
-              <span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span>
-              {#if collapsed}<ProjectThreadCount {entry} />{/if}{#if project.missing === true}<span class="missing" data-testid="project-missing" title={strings.sidebar.projectMissing} aria-label={strings.sidebar.projectMissing}><FolderX size={13} aria-hidden="true" /></span>{/if}{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && lists.working.length === 0}<ProjectRollup {rollup} />{/if}
+              {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<ProjectName {entry} {multi} {homonyms} {collapsed} rollup={lists.working.length === 0 ? rollup : null} />
             </button>
             <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} failed={needs.failed} {listed} {controls} {collapsed} {away} />
             <button
@@ -704,38 +693,11 @@
     gap: 8px;
   }
   /* The grip and machine icon share the space next to the tile. */
-  .toggle.grab:has(.host) { gap: 4px; padding-right: 0; }
+  .toggle.grab:has(:global(.host)) { gap: 4px; padding-right: 0; }
   .toggle:hover:not(:disabled) { background: transparent; }
   /* The rows' ring, inside the header: the list's scroll edge would clip one outside it. */
   .toggle:focus-visible { outline-offset: -2px; }
   .toggle:active:not(:disabled) { transform: none; }
-  /* If the counters leave too little room for both names, put the machine below the project. */
-  .names { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 2px 8px; }
-  /* Two complete lines fit the sticky header, including the letters below the baseline. */
-  .name, .host-name {
-    min-width: 0;
-    line-height: 1.15;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .name {
-    text-align: left;
-    /* A full size step over the rows' 14 px: the card reads as a place, its rows as what is in it. */
-    font-size: var(--text-title);
-    font-weight: var(--weight-title);
-    letter-spacing: -0.01em;
-    color: var(--color-foreground);
-  }
-  /* Its folder left the disk: the name steps back and a mark says why. */
-  .name.gone { color: var(--color-muted-foreground); }
-  .missing { display: flex; flex: none; color: var(--color-danger); }
-  .toggle .fold-caret { color: var(--color-muted-foreground); }
-  /* The machine, once two are listed: its icon before the name, its name and state in the tooltip. */
-  .host { display: flex; flex: none; color: var(--color-muted-foreground); }
-  .host-name { color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  /* The rows under it carry no machine icon, so the header says the machine is unreachable. */
-  .host.away { color: var(--color-danger); }
   /* Reserve the numbers first. Give spare room to their words before stretching the toggle:
      shrinking both from max-content can truncate the project name by a fraction of a pixel. */
   .head :global(.counters) { flex: 1000 0 min-content; max-width: max-content; }
@@ -743,7 +705,7 @@
      names, let them wrap together. The menu keeps its slot on the first line. */
   .head.collapsed { height: auto; flex-wrap: wrap; row-gap: 0; padding-right: calc(var(--icon-button-target) + 4px); }
   .collapsed .toggle { flex: 2 1 min-content; }
-  .collapsed .names { width: 44px; flex: auto; max-width: max-content; }
+  .collapsed :global(.names) { width: 44px; flex: auto; max-width: max-content; }
   .head.collapsed :global(.counters) { flex-grow: 1; margin-left: auto; }
   .collapsed .project-actions { position: absolute; right: 2px; top: 3px; margin-right: 0; }
   @container sidebar (max-width: 280px) {

@@ -6,6 +6,7 @@ use bytes::Bytes;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use std::{
+    collections::VecDeque,
     io::Write,
     iter,
     mem::take,
@@ -35,12 +36,7 @@ impl Frame {
     pub fn answer(id: &RawValue, result: &Result<impl Serialize, Error>) -> Self {
         match result {
             Ok(answer) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"result":"#), answer),
-            Err(error) => {
-                if let Error::Internal(error) = error {
-                    crate::error::log!(Error, "{error:?}");
-                }
-                Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"error":"#), &error.problem())
-            }
+            Err(error) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"error":"#), &error.problem()),
         }
     }
 
@@ -50,6 +46,10 @@ impl Frame {
         serde_json::to_writer(&mut text, value).expect("what crosses the wire serialises");
         text.push(b'}');
         Self { bytes: text.into(), pieces_of: None }
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
     }
 
     pub fn in_pieces(self, id: &RawValue) -> Self {
@@ -77,8 +77,13 @@ impl Frame {
 pub fn channel() -> (Outbox, Outgoing) {
     let (items, rest) = mpsc::unbounded_channel();
     let waiting = Arc::<AtomicUsize>::default();
-    let outgoing =
-        Outgoing { items: rest, slot: None, waiting: waiting.clone(), end: (close::ENDING, "Boite is closing.") };
+    let outgoing = Outgoing {
+        items: rest,
+        slot: None,
+        ready: VecDeque::new(),
+        waiting: waiting.clone(),
+        end: (close::ENDING, "Boite is closing."),
+    };
     (Outbox { items, waiting }, outgoing)
 }
 
@@ -89,7 +94,7 @@ pub struct Outbox {
 
 enum Item {
     Now(Frame),
-    Later(oneshot::Receiver<Frame>),
+    Later(oneshot::Receiver<Vec<Frame>>),
     /// Nothing comes after this one, which says why.
     End(u16, &'static str),
 }
@@ -107,7 +112,7 @@ impl Outbox {
 }
 
 /// The place of an answer among the frames of a client.
-pub struct Slot(oneshot::Sender<Frame>);
+pub struct Slot(oneshot::Sender<Vec<Frame>>);
 
 impl Slot {
     /// A place that leads nowhere if the client has left.
@@ -120,8 +125,12 @@ impl Slot {
     }
 
     pub fn fill(self, frame: Frame) {
+        self.fill_all(vec![frame]);
+    }
+
+    pub fn fill_all(self, frames: Vec<Frame>) {
         // The client may have left in the meantime.
-        let _ = self.0.send(frame);
+        let _ = self.0.send(frames);
     }
 }
 
@@ -129,7 +138,9 @@ impl Slot {
 pub struct Outgoing {
     items: mpsc::UnboundedReceiver<Item>,
     /// An answer that everything after it waits for.
-    slot: Option<oneshot::Receiver<Frame>>,
+    slot: Option<oneshot::Receiver<Vec<Frame>>>,
+    /// What came in it and did not leave yet.
+    ready: VecDeque<Frame>,
     waiting: Arc<AtomicUsize>,
     /// What the client is told when there is nothing left.
     pub end: (u16, &'static str),
@@ -143,11 +154,12 @@ impl Outgoing {
                 return None;
             }
             if let Some(slot) = &mut self.slot {
-                let frame = slot.await;
+                let frames = slot.await;
                 self.slot = None;
-                if let Ok(frame) = frame {
-                    return Some(frame);
-                }
+                self.ready.extend(frames.into_iter().flatten());
+            }
+            if let Some(frame) = self.ready.pop_front() {
+                return Some(frame);
             }
             match self.items.recv().await? {
                 Item::Now(frame) => {
@@ -166,7 +178,8 @@ impl Outgoing {
 
     /// Whether [`next`](Self::next) has nothing left to give, ever.
     pub fn is_closed(&self) -> bool {
-        self.is_behind() || self.items.is_closed() && self.items.is_empty() && self.slot.is_none()
+        self.is_behind()
+            || self.items.is_closed() && self.items.is_empty() && self.slot.is_none() && self.ready.is_empty()
     }
 }
 

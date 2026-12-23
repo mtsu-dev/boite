@@ -3,21 +3,15 @@
 //! One that makes no sense is as strict as it can be, and so is every one while the file itself makes none.
 
 use super::says::{about, strictest};
-use crate::{
-    error::{Error, log},
-    words,
-};
+use crate::{error::Error, logs::story, words};
 use api::{
     Time,
+    logs::Level,
     policy::{Block, Fault, Policy, Rule, UpdateRule},
+    telemetry::Mode,
 };
 use serde_json::{Map, Value, json};
-use std::{
-    collections::BTreeMap,
-    env, fs,
-    io::{ErrorKind, Read},
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, env, fs, io::ErrorKind, path::PathBuf};
 
 /// Far more than every rule takes.
 const MOST: u64 = 256 << 10;
@@ -36,6 +30,23 @@ fn named(field: &str) -> Option<Rule> {
     Rule::ALL.iter().copied().find(|rule| rule.name() == field)
 }
 
+/// The names at the top of the file.
+fn names() -> String {
+    let mut names: Vec<_> = Rule::ALL.iter().filter_map(|rule| rule.name().split('.').next()).collect();
+    names.dedup();
+    names.join(", ")
+}
+
+/// What a value is, as a problem names it.
+fn shape(value: &Value) -> String {
+    match value {
+        Value::Array(_) => "an array".into(),
+        Value::Object(_) => "an object".into(),
+        Value::String(text) if text.chars().count() > 60 => json!(format!("{}...", words::start(text, 60))).to_string(),
+        value => value.to_string(),
+    }
+}
+
 pub fn read() -> Rules {
     let usual = host::machine::policy();
     let file = match env::var_os("BOITE_POLICY_FILE") {
@@ -43,79 +54,112 @@ pub fn read() -> Rules {
         Some(named) if !usual.try_exists().unwrap_or(true) => PathBuf::from(named),
         _ => usual,
     };
-    let mut text = String::new();
-    let read = fs::File::open(&file).and_then(|open| open.take(MOST).read_to_string(&mut text));
+    let read = fs::metadata(&file).and_then(|about| match about.len() {
+        size @ ..=MOST => fs::read(&file).map(|text| (size, text)),
+        size => Ok((size, vec![])),
+    });
     let file = file.to_string_lossy().into_owned();
     match read {
-        Ok(_) => Rules::parse(file, &text),
+        Ok((size, _)) if size > MOST => {
+            Rules::closed(file, "a readable JSON file", &format!("the file is {size} bytes, more than {MOST}"))
+        }
+        Ok((_, text)) => Rules::parse(file, &String::from_utf8_lossy(&text)),
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             Rules { file, ..Rules::default() }
         }
-        Err(error) => Rules::closed(file, &format!("cannot be read ({error})")),
+        Err(error) => Rules::closed(file, "a readable JSON file", &format!("the file cannot be read ({error})")),
     }
 }
 
 impl Rules {
-    fn closed(file: String, why: &str) -> Self {
-        let message = format!("{file} {why}. Every rule is as strict as it can be until it is fixed.");
-        let fault = Fault { file: file.clone(), field: "(file)".into(), expected: "a JSON object".into(), message };
+    fn closed(file: String, expected: &str, why: &str) -> Self {
+        let message = format!("{file}: {why}; every policy key takes its strictest value until it is fixed");
+        let fault = Fault { file: file.clone(), field: "(file)".into(), expected: expected.into(), message };
         let held = Rule::ALL.iter().map(|rule| strictest(*rule)).collect();
         Self { file, present: true, failed_closed: true, held, problems: vec![fault] }
     }
 
     fn parse(file: String, text: &str) -> Self {
-        let all: Map<String, Value> = match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
-            Ok(all) => all,
-            Err(error) => return Self::closed(file, &format!("is not a JSON object ({error})")),
-        };
-        let mut rules = Self { file, present: true, ..Self::default() };
-        let mut strict = vec![];
-        for (name, value) in &all {
-            match value {
-                // An empty group says nothing, and one in the place of a rule is no value of it.
-                Value::Object(inside) if !inside.is_empty() || named(name).is_none() => {
-                    for (rule, value) in inside {
-                        rules.take(&format!("{name}.{rule}"), value, &mut strict);
-                    }
-                }
-                _ => rules.take(name, value, &mut strict),
+        let why = match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+            Ok(Value::Object(all)) => {
+                let mut rules = Self { file, present: true, ..Self::default() };
+                all.iter().for_each(|(name, value)| rules.take(name, value));
+                return rules;
             }
-        }
-        // Whatever else the file says of them.
-        rules.held.extend(strict);
-        rules
+            Ok(other) => format!("the file holds {}, not a JSON object", shape(&other)),
+            Err(error) => format!("not valid JSON ({error})"),
+        };
+        Self::closed(file, "a JSON object", &why)
     }
 
-    /// Takes one rule. If it makes no sense, all that it could have been about is `strict`.
-    fn take(&mut self, field: &str, value: &Value, strict: &mut Vec<(Rule, Value)>) {
-        let rule = named(field);
-        if let Some(rule) = rule
-            && let Some(kept) = about(rule).0.read(value)
-        {
+    /// Takes one rule, or a group of them.
+    fn take(&mut self, name: &str, value: &Value) {
+        let group: Vec<_> = Rule::ALL
+            .iter()
+            .filter_map(|rule| Some((*rule, rule.name().strip_prefix(name)?.strip_prefix('.')?)))
+            .collect();
+        match named(name) {
+            Some(rule) if group.is_empty() || value.is_boolean() => return self.keep(rule, Some(value)),
+            None if group.is_empty() => return self.wrong(name, &format!("one of {}", names()), "an unknown key"),
+            _ => {}
+        }
+        let Some(inside) = value.as_object() else {
+            let names: Vec<_> = group.iter().map(|(_, name)| *name).collect();
+            self.wrong(name, &format!("an object with {}", names.join(", ")), &shape(value));
+            return self.held.extend(group.iter().map(|(rule, _)| strictest(*rule)));
+        };
+        for unknown in inside.keys().filter(|key| group.iter().all(|(_, name)| name != key)) {
+            let names: Vec<_> = group.iter().map(|(rule, _)| rule.name()).collect();
+            self.wrong(&format!("{name}.{unknown}"), &format!("one of {}", names.join(", ")), "an unknown key");
+        }
+        for (rule, short) in group {
+            let value = inside.get(short);
+            // What is also a switch has to say where it is open.
+            if value.is_some() || named(name).is_some() {
+                self.keep(rule, value);
+            }
+        }
+    }
+
+    /// One that makes no sense is as strict as it can be.
+    fn keep(&mut self, rule: Rule, value: Option<&Value>) {
+        let says = about(rule).0;
+        if let Some(kept) = value.and_then(|value| says.read(value)) {
             self.held.insert(rule, kept);
             return;
         }
-        let is_in = |group: &str, name: &str| name.strip_prefix(group).is_some_and(|rest| rest.starts_with('.'));
-        let meant = Rule::ALL.iter().filter(|rule| {
-            let name = rule.name();
-            name == field || is_in(field, name) || is_in(name, field)
-        });
-        strict.extend(meant.map(|rule| strictest(*rule)));
-        let within =
-            Rule::ALL.iter().map(|rule| rule.name()).filter(|name| is_in(field, name)).collect::<Vec<_>>().join(", ");
-        let expected = match rule.map(|rule| about(rule).0.expected()) {
-            Some(one) if within.is_empty() => one,
-            Some(one) => format!("{one}, or an object with {within}"),
-            None if within.is_empty() => "a rule that Boite knows".into(),
-            None => format!("an object with {within}"),
-        };
-        let value = words::start(&value.to_string(), 60);
-        let message = format!("{}: the rule {field} is {value}. Boite expected {expected}.", self.file);
-        self.problems.push(Fault { file: self.file.clone(), field: field.into(), expected, message });
+        let got = value.map_or("missing".into(), shape);
+        match value.and_then(|value| says.first_wrong(value)) {
+            Some((at, item, expected)) => self.wrong(&format!("{}[{at}]", rule.name()), expected, &shape(item)),
+            None => self.wrong(rule.name(), &says.expected(), &got),
+        }
+        self.held.extend([strictest(rule)]);
+    }
+
+    fn wrong(&mut self, field: &str, expected: &str, got: &str) {
+        let message = format!("{}: {field} is {got}; expected {expected}", self.file);
+        self.problems.push(Fault { file: self.file.clone(), field: field.into(), expected: expected.into(), message });
     }
 
     pub fn complain(&self) {
-        self.problems.iter().for_each(|problem| log!("{}", problem.message));
+        if !self.present {
+            return;
+        }
+        let closed = if self.failed_closed { ", failed closed" } else { "" };
+        let locked = self.locked().iter().map(|rule| rule.name()).collect::<Vec<_>>().join(",");
+        let level = if self.problems.is_empty() { Level::Info } else { Level::Warn };
+        let message = format!("Admin policy read from {}: {} keys in force{closed}", self.file, self.locked().len());
+        let data = json!({ "locked": locked, "problems": self.problems.len(), "failedClosed": self.failed_closed });
+        story::told(level, "policy", "policy.read", message, data);
+        for Fault { field, expected, message, .. } in self.problems.iter().take(20) {
+            let message = format!("Admin policy problem: {message}");
+            story::told(Level::Warn, "policy", "policy.read", message, json!({ "field": field, "expected": expected }));
+        }
+    }
+
+    /// The rules that take something away.
+    fn locked(&self) -> Vec<Rule> {
+        self.held.iter().filter(|(_, value)| **value != json!(true)).map(|(rule, _)| *rule).collect()
     }
 
     /// What the clients are told.
@@ -136,7 +180,7 @@ impl Rules {
             file: self.file.clone(),
             present: self.present,
             values,
-            locked: self.held.iter().filter(|(_, value)| **value != json!(true)).map(|(rule, _)| *rule).collect(),
+            locked: self.locked(),
             problems: self.problems.clone(),
             failed_closed: self.failed_closed,
             read_at: Time::now(),
@@ -157,6 +201,10 @@ impl Rules {
         serde_json::from_value(self.held.get(&rule)?.clone()).ok()
     }
 
+    pub fn analytics(&self) -> Option<Mode> {
+        serde_json::from_value(self.held.get(&Rule::Analytics)?.clone()).ok()
+    }
+
     fn has(&self, rule: Rule, is_it: impl Fn(&str) -> bool) -> Option<bool> {
         Some(self.held.get(&rule)?.as_array()?.iter().filter_map(Value::as_str).any(is_it))
     }
@@ -171,7 +219,7 @@ impl Rules {
     }
 
     /// The rule that closes a gateway, if there is one.
-    fn gateway(&self, address: &str) -> Option<Rule> {
+    pub fn gateway(&self, address: &str) -> Option<Rule> {
         if self.forbids(Rule::Gateway) {
             return Some(Rule::Gateway);
         }
@@ -216,16 +264,18 @@ impl Rules {
         self.refusal_of(about(rule).1, rule)
     }
 
+    /// The same, about one thing among those that the rule is about.
+    pub fn refusal_about(&self, rule: Rule, detail: &str) -> Error {
+        self.refusal_of(&format!("{} ({detail})", about(rule).1), rule)
+    }
+
     pub fn refusal_of(&self, what: &str, rule: Rule) -> Error {
-        let is_agent = matches!(rule, Rule::ProvidersAllow | Rule::ProvidersDeny);
-        let verb = if is_agent { " is" } else { ":" };
-        let mut data = json!(self.block(rule));
-        if is_agent {
-            data["disabled"] = json!(true);
-        }
-        // The interface looks for these words, and takes the key and the file out of them.
-        let message = format!("{what}{verb} blocked by your organization's policy, key {rule} in {}", self.file);
-        Error::Because(message, data)
+        Error::Because(format!("{what}: {}", self.blocked(rule)), json!(self.block(rule)))
+    }
+
+    /// The interface looks for these words, and takes the key and the file out of them.
+    pub fn blocked(&self, rule: Rule) -> String {
+        format!("blocked by your organization's policy, key {rule} in {}", self.file)
     }
 }
 
@@ -236,7 +286,7 @@ mod tests {
     #[test]
     fn a_rule_that_makes_no_sense_is_strict() {
         // The file, what is said of it, and the fields that are wrong.
-        let strict = Rules::closed(String::new(), "").told().values;
+        let strict = Rules::closed(String::new(), "", "").told().values;
         let all = json!({
             "analytics": "off", "updates": { "app": "off", "server": "off", "agents": "off" },
             "providers": { "allow": [] }, "gateway": false, "quotaReads": false,
@@ -264,7 +314,7 @@ mod tests {
             ),
             (r#"{ "telemetry": false, "mcp": false }"#, json!({ "mcp": false }), vec!["telemetry"]),
             (r#"{ "mcp": "no" }"#, json!({ "mcp": false }), vec!["mcp"]),
-            (r#"{ "mcp": { "some": true } }"#, json!({ "mcp": false }), vec!["mcp.some"]),
+            (r#"{ "mcp": { "some": true } }"#, json!({ "mcp": false }), vec!["mcp"]),
             (r#"{ "dictation": "cloud" }"#, json!({ "dictation": "off" }), vec!["dictation"]),
             (
                 r#"{ "providers": { "allow": ["one"], "deny": ["two", 2] } }"#,
@@ -278,17 +328,17 @@ mod tests {
                     "updates": { "app": "off", "server": "off", "agents": "off" },
                     "previews": { "remoteResources": false }
                 }),
-                vec!["previews.remoteResources", "updates"],
+                vec!["updates", "previews.remoteResources"],
             ),
-            (r#"{ "gateway": {} }"#, json!({ "gateway": false }), vec!["gateway"]),
+            (r#"{ "gateway": {} }"#, json!({ "gateway": false }), vec!["gateway.allowedBaseUrls"]),
             (
                 r#"{ "gateway": { "allowedBaseUrls": ["ftp://gw.example"] } }"#,
                 json!({ "gateway": false }),
-                vec!["gateway.allowedBaseUrls"],
+                vec!["gateway.allowedBaseUrls[0]"],
             ),
             (
                 r#"{ "gateway": { "allowedBaseUrls": ["https://gw.example"], "allowed": 1 } }"#,
-                json!({ "gateway": false }),
+                json!({ "gateway": { "allowedBaseUrls": ["https://gw.example"] } }),
                 vec!["gateway.allowed"],
             ),
             (
@@ -308,8 +358,41 @@ mod tests {
         }
         for text in ["", "[]", "{ \"mcp\":"] {
             let rules = Rules::parse("/policy".into(), text);
-            assert!(rules.failed_closed && rules.held == Rules::closed(String::new(), "").held, "{text}");
+            assert!(rules.failed_closed && rules.held == Rules::closed(String::new(), "", "").held, "{text}");
         }
+    }
+
+    #[test]
+    fn a_problem_says_what_is_there_and_what_was_expected() {
+        let long = "x".repeat(70);
+        for (text, message) in [
+            (
+                "[]",
+                "the file holds an array, not a JSON object; every policy key takes its strictest value until it is fixed",
+            ),
+            (r#"{ "mcp": "no" }"#, r#"mcp is "no"; expected true or false"#),
+            (r#"{ "updates": 1 }"#, "updates is 1; expected an object with app, server, agents"),
+            (r#"{ "updates": { "app": null } }"#, r#"updates.app is null; expected "off" or "check" or "auto""#),
+            (
+                r#"{ "plugins": { "some": 1 } }"#,
+                "plugins.some is an unknown key; expected one of plugins.install, plugins.recommended",
+            ),
+            (r#"{ "gateway": {} }"#, "gateway.allowedBaseUrls is missing; expected an array of http(s) URLs"),
+            (
+                r#"{ "gateway": { "allowedBaseUrls": [{}] } }"#,
+                "gateway.allowedBaseUrls[0] is an object; expected an http(s) URL",
+            ),
+            (
+                &*format!(r#"{{ "dictation": "{long}" }}"#),
+                &*format!(r#"dictation is "{}..."; expected "local" or "off""#, &long[..60]),
+            ),
+        ] {
+            assert_eq!(Rules::parse("/policy".into(), text).problems[0].message, format!("/policy: {message}"));
+        }
+        let unknown = Rules::parse("/policy".into(), r#"{ "telemetry": false }"#);
+        assert!(unknown.problems[0].message.starts_with(
+            "/policy: telemetry is an unknown key; expected one of analytics, updates, providers, gateway, quotaReads,"
+        ));
     }
 
     #[test]

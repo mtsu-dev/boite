@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Journal } from '../src/journal.ts';
 import { AgentsRepository } from '../src/agents/repository.ts';
+import { pruneEventsOnce } from '../src/journal/retention.ts';
 
 const routine = { agentId: 'agt_profile_x', name: 'Morning', prompt: 'Read the news', schedule: { kind: 'interval' as const, everyMinutes: 60 }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null };
 
@@ -81,6 +82,25 @@ describe('persistent agent records', () => {
       expect(records.list('routine')).toEqual([]);
       expect(records.revision()).toBe(before);
       expect(records.command('owner', 'request_123', {}, () => 'retry')).toBe('retry');
+    } finally { journal.close(); }
+  });
+
+  test('a write leaves old record events to the daily retention, and drops old receipts itself', () => {
+    const journal = new Journal(':memory:');
+    try {
+      const records = new AgentsRepository(journal);
+      const now = Date.now(), old = now - 40 * 86_400_000;
+      const events = () => (journal.db.query("SELECT COUNT(*) AS n FROM events WHERE type = 'agents.record'").get() as { n: number }).n;
+      for (let i = 0; i < 3; i++) journal.append({ type: 'agents.record', threadId: null, version: 1, payload: {}, ts: old }, () => undefined);
+      journal.db.query("INSERT INTO agent_requests (actor, request_id, fingerprint, result, created_at) VALUES ('owner', 'request_old', '', 'null', ?)").run(old);
+      records.create('routine', routine);
+      const revision = records.revision();
+      expect(journal.db.query('SELECT 1 FROM agent_requests').all()).toEqual([]);
+      // Finding them reads each record event of the month, one page apiece on a large journal, while a write waits.
+      expect(events()).toBe(4);
+      while (pruneEventsOnce(journal, now));
+      expect(events()).toBe(1);
+      expect(records.revision()).toBe(revision);
     } finally { journal.close(); }
   });
 });

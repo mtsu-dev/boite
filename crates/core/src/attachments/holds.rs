@@ -34,11 +34,13 @@ pub fn hold(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result
     tx.execute(sql, (&file.id, message, index as i64))?;
     tx.execute("UPDATE files SET until = NULL WHERE id = ?1", [&file.id])?;
     let mut part = part.clone();
-    // One that is too large to travel stays named.
-    if file.bytes() <= LARGEST
-        && let Part::Image(Image { data, outline, .. }) | Part::File(File { data, outline, .. }) = &mut part
-    {
-        (*data, *outline) = (String::new(), file.outline);
+    if let Part::Image(Image { data, outline, .. }) | Part::File(File { data, outline, .. }) = &mut part {
+        // One that is too large to travel stays named, and says how much it weighs.
+        if file.bytes() <= LARGEST {
+            (*data, *outline) = (String::new(), file.outline);
+        } else {
+            outline.bytes = file.outline.bytes;
+        }
     }
     Ok(Some(part))
 }
@@ -112,6 +114,12 @@ pub fn let_go(tx: &mut Tx, files: Vec<String>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// No prompt will name this one after all.
+pub(super) fn discard(tx: &mut Tx, id: String) -> Result<()> {
+    tx.execute("UPDATE files SET until = NULL WHERE id = ?1", [&id])?;
+    let_go(tx, vec![id])
 }
 
 /// Looks again at the files that were sent long ago.

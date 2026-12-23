@@ -1,11 +1,12 @@
 //! What a child asks, brought to its parent, and what the two write to each other.
 
-use super::{Parent, changed, ends::LONGEST, far, post};
+use super::{Given, Parent, changed, ends::LONGEST, far, over, post};
 use crate::{
     asks,
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     letters,
     store::{Db, Document, Tx},
+    talk,
     timers::{self, Timer},
     turns,
     words::{self, start},
@@ -34,6 +35,10 @@ fn letter_id(asked: impl std::fmt::Display) -> String {
 pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
     let Some((child, parent)) = pair(tx, question.thread_id)? else { return Ok(()) };
     let id = child.id;
+    // Who works for somebody else asks the person here, and costs no turn of theirs.
+    if Given::of(tx, id)?.job {
+        return parent.sees(tx, id);
+    }
     let form = form(question);
     let options = question.options.iter().map(|option| json!(option.label).to_string());
     let options = options.collect::<Vec<_>>().join(" | ");
@@ -58,7 +63,7 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
         start(&question.text, 2500),
         start(&options, 800),
     );
-    let letter = parent.letter(tx, letter_id(question.id), Origin::Question, &child, text);
+    let letter = parent.letter(tx, letter_id(question.id), Origin::Question, &child, text)?;
     post(tx, &letter)?;
     parent.sees(tx, id)
 }
@@ -67,13 +72,16 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
 pub fn permission_waits(tx: &mut Tx, id: RequestId) -> Result<()> {
     let Some(asked) = asks::permission(tx, id)? else { return Ok(()) };
     let Some((child, parent)) = pair(tx, asked.thread_id)? else { return Ok(()) };
+    if Given::of(tx, child.id)?.job {
+        return Ok(());
+    }
     let about = asked.description.map(|about| format!(": {}", start(&about, 1500))).unwrap_or_default();
     let text = format!(
         "{} ({}) waits for the user's approval to use {}{about}.\nOnly the user can approve it, in that subagent's \
          conversation; tell them if your work depends on it. Your messages reach it once it runs again.",
         child.title, child.id, asked.tool_name
     );
-    let letter = parent.letter(tx, letter_id(id), Origin::Question, &child, text);
+    let letter = parent.letter(tx, letter_id(id), Origin::Question, &child, text)?;
     post(tx, &letter)
 }
 
@@ -143,11 +151,17 @@ pub fn made(db: &Db, key: &str, text: &str, to: ThreadId) -> Result<Option<Lette
     }
 }
 
-/// Refuses what the agents of a team may not write now.
-pub fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
+/// Refuses what the agents of a team may not write while its owner has turned it off.
+pub fn is_open(tx: &Tx, root: ThreadId) -> Result<()> {
     if !Config::of(tx, root)?.enabled {
         refuse!("{}", super::spawn::OFF);
     }
+    Ok(())
+}
+
+/// The same between conversations of this machine, which may not write to each other without end.
+fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
+    is_open(tx, root)?;
     let hour = tx.now - Duration::from_secs(60 * 60);
     let sql = "SELECT count(*) FROM letters WHERE (sender = ?1 OR reader = ?1) AND data ->> 'createdAt' > ?2
                 AND data ->> 'origin' IN ('user', 'agent')";
@@ -170,8 +184,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
         if from.archived {
             refuse!("delegation messages require unarchived threads");
         }
-        may_write(tx, from.id)?;
-        let letter = parent.letter(tx, letters::name(), origin, &from, text);
+        let letter = parent.letter(tx, letters::name(), origin, &from, text)?;
         turns::remember(tx, Some(&key), &letter.id)?;
         post(tx, &letter)?;
         return Ok(letter);
@@ -180,21 +193,24 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
         .find::<Thread>(to_thread_id)?
         .filter(|to| from.parent_thread_id == Some(to.id) || to.parent_thread_id == Some(from.id))
     else {
-        refuse!("toThreadId must be this agent's parent or a direct child");
+        // `boite` then takes the ordinary way.
+        let message = "toThreadId must be this agent's parent or a direct child".into();
+        return Err(Error::Because(message, json!({ "field": "toThreadId" })));
     };
     for one in [&from, &to] {
         if one.council_id.is_some() || super::council(tx, one.id)?.is_some() {
             refuse!("a member of a council reads only what its rounds say, and answers there");
         }
     }
-    if from.archived || to.archived {
+    let is_to_child = to.parent_thread_id == Some(from.id);
+    if from.archived || to.archived && !(is_to_child && over::back(tx, to.id)?) {
         refuse!("delegation messages require unarchived threads");
     }
     let root = from.parent_thread_id.unwrap_or(from.id);
     may_write(tx, root)?;
-    let letter = letters::new(tx, letters::name(), origin, &from, &to, text);
+    let letter = letters::of_team(tx, letters::name(), origin, &from, &to, text)?;
     turns::remember(tx, Some(&key), &letter.id)?;
-    let letter = if to.parent_thread_id == Some(from.id) {
+    let letter = if is_to_child {
         give(tx, to.id, letter)?
     } else {
         post(tx, &letter)?;
@@ -211,6 +227,8 @@ pub fn give(tx: &mut Tx, child: ThreadId, mut letter: Letter) -> Result<Letter> 
         letter.answered = Some(question.to_string());
         asks::answer(tx, question, Some(answer))?;
     }
+    // Its other letters wake it again too, unless a person chose otherwise.
+    talk::resumed(tx, child)?;
     post(tx, &letter)?;
     Ok(letters::find(tx, &letter.id)?.unwrap_or(letter))
 }

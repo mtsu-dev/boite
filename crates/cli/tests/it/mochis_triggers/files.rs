@@ -7,8 +7,8 @@ use crate::{
     team::alone,
 };
 use api::triggers::{Outcome, Save, Unwatched};
-use serde_json::json;
-use std::fs;
+use serde_json::{Value, json};
+use std::{fs, path::Path};
 
 #[tokio::test]
 async fn files_that_change_together_are_told_together() {
@@ -20,7 +20,15 @@ async fn files_that_change_together_are_told_together() {
     write(&at, "src/first.rs", "");
     let source = json!({ "kind": "file", "projectId": project, "patterns": ["src/**/*.rs", "*.md"], "debounceMs": 50 });
     let own = format!("/slow 20\nLook at this.\n/run touch {}/src/own.rs", at.display());
-    let trigger = made(&core, mochi, source, json!({ "prompt": own })).await.trigger;
+    // It is silent for longer than such a turn takes on a slow machine.
+    let more = json!({ "prompt": own, "cooldownSeconds": 4 });
+    let trigger = made(&core, mochi, source, more).await.trigger;
+    // macOS tells late of what a turn wrote, which may be after its end.
+    let others = |told: Value| {
+        let mut paths = told["paths"].as_array().unwrap().clone();
+        paths.retain(|path| !cfg!(target_os = "macos") || path != "src/own.rs");
+        paths
+    };
     let listens = async |core: &mut Core, name: &str| {
         soon("it listens", async || {
             write(&at, name, "x");
@@ -31,7 +39,7 @@ async fn files_that_change_together_are_told_together() {
     };
     assert_eq!(listens(&mut core, "src/on.rs").await, json!({ "kind": "file", "paths": ["src/on.rs"] }));
 
-    // It is silent for a second, and what comes meanwhile is gathered.
+    // What comes while it is silent is gathered.
     write(&at, "src/deep/new/b.rs", "x");
     for name in ["src/target/no.rs", "src/secret.rs", "src/no.txt", "deep/no.md"] {
         write(&at, name, "x");
@@ -39,8 +47,8 @@ async fn files_that_change_together_are_told_together() {
     came_to(&mut core, &trigger, Outcome::Queued).await;
     fs::rename(at.join("src/first.rs"), at.join("src/second.rs")).unwrap();
     write(&at, "a.md", "x");
-    let paths = json!(["a.md", "src/deep/new/b.rs", "src/first.rs", "src/second.rs"]);
-    assert_eq!(told(&mut core, thread).await.1, json!({ "kind": "file", "paths": paths }));
+    let paths = others(told(&mut core, thread).await.1);
+    assert_eq!(paths, ["a.md", "src/deep/new/b.rs", "src/first.rs", "src/second.rs"]);
     assert!(at.join("src/own.rs").exists(), "what it wrote itself is not told");
 
     // Off, it is told nothing, nor of that once it is on again.
@@ -50,11 +58,16 @@ async fn files_that_change_together_are_told_together() {
     core.ask::<Save>(changed(&off, off.revision, json!({ "enabled": true }))).await;
     soon("it listens again", async || {
         write(&at, "src/back.rs", "x");
-        the(&snapshot(&core).await, &trigger).last_outcome_at > off.last_outcome_at
+        the(&snapshot(&core).await, &trigger).last_fired_at > off.last_fired_at
     })
     .await;
-    assert_eq!(told(&mut core, thread).await.1["paths"], json!(["src/back.rs"]));
+    assert_eq!(others(told(&mut core, thread).await.1), ["src/back.rs"]);
     core.stop().await;
+}
+
+/// Windows gives a folder no other name while a program is in it, and Git looks at a project now and then.
+async fn moved(from: &Path, to: &Path) {
+    soon("the folder has another name", async || fs::rename(from, to).is_ok()).await;
 }
 
 /// The project is a folder that comes and goes: a disk, a share.
@@ -67,31 +80,43 @@ async fn a_folder_that_was_away_is_watched_again_and_a_link_in_its_place_is_not(
     let source =
         json!({ "kind": "file", "projectId": project(&core, &folder).await, "patterns": [], "debounceMs": 50 });
     let trigger = made(&core, mochi, source, json!({})).await.trigger;
-    fs::rename(&at, &away).unwrap();
-    std::os::unix::fs::symlink(&away, &at).unwrap();
+    moved(&at, &away).await;
+    host::link_folder(&away, &at).unwrap();
     until(&mut core, |shown| the(shown, &trigger).watch_unavailable).await;
     write(&away, "unseen.md", "x");
-    fs::remove_file(&at).unwrap();
-    fs::rename(&away, &at).unwrap();
+    fs::remove_file(&at).or_else(|_| fs::remove_dir(&at)).unwrap();
+    moved(&away, &at).await;
     until(&mut core, |shown| !the(shown, &trigger).watch_unavailable).await;
     write(&at, "seen.md", "x");
     assert_eq!(told(&mut core, thread).await.1["paths"], json!(["seen.md"]));
 
     // What waits of a folder is let go with it. The one that takes its place is watched next.
-    let busy = core.prompt(thread, "/ask Ready?").await;
-    core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await;
+    core.prompt(thread, "/ask Ready?").await;
+    let asked = core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await.0;
     write(&at, "late.md", "x");
     came_to(&mut core, &trigger, Outcome::Queued).await;
-    fs::rename(&at, &away).unwrap();
+    moved(&at, &away).await;
     fs::create_dir(&at).unwrap();
     came_to(&mut core, &trigger, Outcome::Skipped).await;
-    core.stop_turn(&busy).await;
+    core.ask::<api::questions::Skip>(json!({ "threadId": thread, "questionId": asked.id })).await;
     until(&mut core, |shown| !the(shown, &trigger).watch_unavailable).await;
     write(&away, "old.md", "x");
     write(&at, "new.md", "x");
     assert_eq!(told(&mut core, thread).await.1["paths"], json!(["new.md"]));
+    core.stop().await;
+}
 
-    // There is an end to what is watched, and it is said.
+/// Linux watches each folder by itself, and has only so many to give. The others watch one with all that is in it.
+#[cfg_attr(not(target_os = "linux"), ignore = "the system watches as many folders as there are")]
+#[tokio::test]
+async fn there_is_an_end_to_the_folders_that_are_watched() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (mochi, _) = born(&mut core, &folder, "Pixel").await;
+    let at = folder.path().join("project");
+    let source =
+        json!({ "kind": "file", "projectId": project(&core, &folder).await, "patterns": [], "debounceMs": 50 });
+    let trigger = made(&core, mochi, source, json!({})).await.trigger;
     (0..600).for_each(|nth| fs::create_dir(at.join(format!("{nth}"))).unwrap());
     let shown = until(&mut core, |shown| the(shown, &trigger).watch_unavailable).await;
     assert_eq!(the(&shown, &trigger).watch_unavailable_reason, Some(Unwatched::Limit));

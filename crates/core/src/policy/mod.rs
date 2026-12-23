@@ -9,13 +9,14 @@ mod rules;
 mod says;
 
 use crate::{
-    App,
+    App, announcements, contacts, desktop,
     error::{Result, log},
-    providers,
+    mcp, mochis, providers,
     router::{Ctx, Routes},
     settings,
 };
 use api::policy::{Changed, Get, Policy, Rule};
+use api::telemetry::Mode;
 use std::{mem, time::Duration};
 use tokio::{
     task::{block_in_place, spawn_blocking},
@@ -24,13 +25,27 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 26] = [
+const CLOSED: &[(&str, Rule)] = &[
+    ("agents.mail.access", Rule::MailTriggers),
+    ("agents.mail.client", Rule::MailTriggers),
+    ("agents.mail.connect", Rule::MailTriggers),
+    ("agents.mail.plan", Rule::MailTriggers),
     ("browser.command", Rule::AgentBrowser),
+    ("browser.hostAttach", Rule::AgentBrowser),
+    ("browser.hostReply", Rule::AgentBrowser),
+    ("browser.importCookies", Rule::AgentBrowser),
     ("browser.remoteFrame", Rule::AgentBrowser),
     ("browser.remoteInput", Rule::AgentBrowser),
+    ("browser.remotePasskeyCancel", Rule::AgentBrowser),
     ("browser.remoteSelection", Rule::AgentBrowser),
     ("browser.remoteStream", Rule::AgentBrowser),
     ("browser.remoteWatch", Rule::AgentBrowser),
+    ("contacts.grant", Rule::NetworkContacts),
+    ("contacts.invite", Rule::NetworkContacts),
+    ("contacts.join", Rule::NetworkContacts),
+    ("contacts.message", Rule::NetworkContacts),
+    ("contacts.sendHuman", Rule::NetworkContacts),
+    ("desktop.point", Rule::AgentDesktop),
     ("desktop.run", Rule::AgentDesktop),
     ("desktop.start", Rule::AgentDesktop),
     ("desktop.tool", Rule::AgentDesktop),
@@ -39,6 +54,7 @@ const CLOSED: [(&str, Rule); 26] = [
     ("group.invite", Rule::NetworkGroups),
     ("group.join", Rule::NetworkGroups),
     ("group.ticket", Rule::NetworkGroups),
+    ("plugins.inspect", Rule::PluginsInstall),
     ("push.subscribe", Rule::NetworkPush),
     ("push.test", Rule::NetworkPush),
     ("quotas.reset", Rule::QuotaReads),
@@ -49,6 +65,8 @@ const CLOSED: [(&str, Rule); 26] = [
     ("speech.warm", Rule::Dictation),
     ("subscriptionProxy.quotas", Rule::Gateway),
     ("tailscale.enable", Rule::NetworkTailscaleServe),
+    ("telemetry.export", Rule::Analytics),
+    ("telemetry.retryForget", Rule::Analytics),
     ("threads.linkPullRequest", Rule::PullRequests),
     ("threads.watchPullRequest", Rule::PullRequests),
 ];
@@ -82,12 +100,29 @@ fn look(app: &'static App) -> Result<Policy> {
     if now != before {
         now.complain();
         providers::reload(app)?;
+        app.telemetry.ruled();
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
-            settings::ruled(tx, &before, &now)
+            announcements::ruled(tx)?;
+            contacts::catch_up(tx)?;
+            tx.then(contacts::switched);
+            if now.forbids(Rule::AgentDesktop) {
+                tx.then(desktop::computer::end_all);
+                tx.then(desktop::pointer::stop_all);
+            }
+            settings::ruled(tx, &before, &now)?;
+            mochis::mail::look_again(tx)
         })?;
+        if before.forbids(Rule::Mcp) != now.forbids(Rule::Mcp) {
+            mcp::ruled(app);
+        }
     }
     Ok(now.told())
+}
+
+/// The most that may be told of how Boite is used.
+pub fn analytics() -> Option<Mode> {
+    read().analytics()
 }
 
 pub fn forbids(rule: Rule) -> bool {
@@ -98,6 +133,15 @@ pub fn forbids(rule: Rule) -> bool {
 pub fn check(rule: Rule) -> Result<()> {
     let rules = read();
     if rules.forbids(rule) { Err(rules.refusal(rule)) } else { Ok(()) }
+}
+
+/// Refuses a gateway at an address that a rule does not allow.
+pub fn check_gateway(address: &str) -> Result<()> {
+    let rules = read();
+    match rules.gateway(address) {
+        Some(rule) => Err(rules.refusal(rule)),
+        None => Ok(()),
+    }
 }
 
 /// Refuses to have a recording leave this machine. Dictation that is off and dictation that stays here both do.
@@ -120,7 +164,7 @@ mod tests {
     fn every_closed_method_is_one_of_ours() {
         let routes = crate::routes();
         for (method, rule) in CLOSED {
-            assert_eq!(routes.closed_by(method), Some(rule), "{method}");
+            assert_eq!(routes.closed_by(method), Some(*rule), "{method}");
         }
     }
 }

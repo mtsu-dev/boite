@@ -23,7 +23,7 @@ use std::{
 };
 
 /// What the owner makes, with whatever is particular about it.
-async fn made(core: &Core, mochi: MochiId, source: Value, more: Value) -> Saved {
+pub async fn made(core: &Core, mochi: MochiId, source: Value, more: Value) -> Saved {
     let mut value = json!({ "agentId": mochi, "name": "Outside", "prompt": "/slow 0\nLook at this.", "enabled": true,
         "cooldownSeconds": 1, "source": source });
     value.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -75,7 +75,7 @@ fn answer(mut stream: TcpStream) -> (u16, String) {
     (answer[9..12].parse().unwrap(), answer.to_lowercase())
 }
 
-fn send(core: &Core, trigger: &Trigger, headers: &[&str], body: &str) -> (u16, String) {
+pub fn send(core: &Core, trigger: &Trigger, headers: &[&str], body: &str) -> (u16, String) {
     let line = format!("POST {}", trigger.webhook_path.as_ref().unwrap());
     answer(call(core, &line, headers, body.len(), body))
 }
@@ -179,10 +179,9 @@ async fn what_happens_to_a_pull_request_is_news_once() {
     github.show(&pulls::pull(1, json!({})));
     for thread in [one, two] {
         core.ask::<api::pulls::Watch>(json!({ "threadId": thread, "url": pulls::url(1) })).await;
-        pulls::snooze(&core, thread).await;
     }
     github.show(&pulls::pull(1, json!({ "commits": pulls::failed("test"), "mergeable": "CONFLICTING" })));
-    pulls::come_back(&core, one).await;
+    pulls::news(&core, &folder, one).await;
     let event = |what: &str| json!({ "kind": "pr", "events": [what], "url": pulls::url(1) });
     let (prompt, heard) = told(&mut core, thread).await;
     assert_eq!(heard, event("ci_failed"));
@@ -190,12 +189,10 @@ async fn what_happens_to_a_pull_request_is_news_once() {
     let fired = the(&snapshot(&core).await, &trigger).last_outcome_at;
 
     // The other conversation reads of the same failure, and then of the end.
-    pulls::come_back(&core, two).await;
     woken(&mut core, two, Operation::PullRequest).await;
     assert_eq!(the(&snapshot(&core).await, &trigger).last_outcome_at, fired);
-    pulls::snooze(&core, one).await;
     github.show(&pulls::pull(1, json!({ "state": "MERGED", "mergedBy": { "login": "grace" } })));
-    pulls::come_back(&core, one).await;
+    pulls::news(&core, &folder, one).await;
     assert_eq!(told(&mut core, thread).await.1, event("merged"));
     core.stop().await;
 }
@@ -211,8 +208,10 @@ async fn an_incident_wakes_whoever_did_not_make_it() {
     let source = json!({ "kind": "incidents", "projectId": project, "criticalOnly": true });
     let trigger = made(&core, mochi, source, json!({})).await.trigger;
     let report = ["report A small thing --priority p3", "report The build broke --priority p1"];
-    core.turn(other, &commands(report)).await;
+    core.prompt(other, &commands(report)).await;
+    // It may be woken and done before the turn that reports ends.
     let (prompt, event) = told(&mut core, thread).await;
+    core.rests(other).await;
     let incident = json!({ "id": 2, "change": "created", "status": "open", "priority": "P1", "critical": true });
     assert_eq!(event, json!({ "kind": "incidents", "projectId": project, "incidents": [incident] }));
     assert!(prompt.contains("boite incidents show <id> --project") && !prompt.contains("The build broke"), "{prompt}");
@@ -283,6 +282,7 @@ async fn an_edit_and_a_pause_let_go_of_what_waits() {
     assert!(tested.outcome == Outcome::Fired && tested.turn_id.is_some());
     told(&mut core, thread).await;
     assert_eq!(core.ask::<Test>(test).await.turn_id, tested.turn_id, "the same one is sent once");
+    assert_eq!(snapshot(&core).await.status[0].today.wakes, 0, "its person began it");
     let edited = core.ask::<Save>(changed(&trigger, trigger.revision, json!({ "name": "Edited" }))).await.trigger;
     let late = core.refused::<Save>(changed(&trigger, trigger.revision, json!({ "name": "Late" }))).await;
     assert!(late.message.contains("expected revision"), "{}", late.message);

@@ -50,6 +50,8 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
                 pieces.hold();
                 continue;
             }
+            // Only the other dialect tells it.
+            Say::Unpaid | Say::Fills(_) => continue,
             Say::Fail(..) => panic!("a refusal comes alone"),
         };
         let at = json!({ "item_id": item["id"], "output_index": output.len(), "content_index": 0, "summary_index": 0 });

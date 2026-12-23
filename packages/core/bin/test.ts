@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { coreFiles, coreShards, parseShard, runnerKey } from '../../../scripts/ci/core-shards.ts';
-import { announce, announceFlaky, namePattern, ranAgain, retries } from '../../../scripts/ci/flaky.ts';
+import { announce, announceFlaky, ranAgain, retries, selection } from '../../../scripts/ci/flaky.ts';
 import { buildLauncher } from './build-launcher.ts';
 
 // Fresh processes avoid reusing native runtime state between test files.
@@ -55,11 +55,11 @@ function stop() {
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 
-async function attempt(file: string, extra: string[]) {
+async function attempt(file: string, retry?: string[]) {
   // The capture process and its fixtures need a private WinSta0 desktop.
   const desktop = process.platform === 'win32' && file === 'window-capture-windows.test.ts';
   const entry = desktop ? resolve(core, 'test/fixtures/window-capture-desktop.ts') : 'test';
-  const child = Bun.spawn([process.execPath, entry, resolve(core, 'test', file), ...args, ...extra], {
+  const child = Bun.spawn([process.execPath, entry, resolve(core, 'test', file), ...args, ...retry ?? []], {
     cwd: core, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', windowsHide: true,
     env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
   });
@@ -85,7 +85,7 @@ async function attempt(file: string, extra: string[]) {
     const [stdout, stderr, code] = await Promise.all([
       new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
     ]);
-    const label = extra.length ? `${file}, retry` : file;
+    const label = retry ? `${file}, retry` : file;
     // The seconds feed core-durations.json (bun scripts/ci/core-shards.ts refresh <run id>).
     const seconds = ((performance.now() - begun) / 1000).toFixed(2);
     console.log(`\n=== ${label} (exit ${code}, ${seconds} s${overdue ? `, ended after ${fileDeadlineMs} ms without finishing` : ''}) ===`);
@@ -101,11 +101,15 @@ async function attempt(file: string, extra: string[]) {
   }
 }
 
-async function runFile(file: string) {
-  const first = await attempt(file, []);
+function count(output: string, sign = 1) {
   for (const field of ['pass', 'skip', 'fail'] as const) {
-    totals[field] += Number(first.output.match(new RegExp(`(?:^|\\n)\\s*(\\d+) ${field}\\s*(?:\\n|$)`))?.[1] ?? 0);
+    totals[field] += sign * Number(output.match(new RegExp(`(?:^|\\n)\\s*(\\d+) ${field}\\s*(?:\\n|$)`))?.[1] ?? 0);
   }
+}
+
+async function runFile(file: string) {
+  const first = await attempt(file);
+  count(first.output);
   // A known flaky test gets one more run on its own (scripts/ci/quarantine.json);
   // in the merge queue, so does any failed test bun named (scripts/ci/flaky.ts).
   const retry = first.code !== 0 && !first.overdue && !halted
@@ -113,12 +117,19 @@ async function runFile(file: string) {
     : undefined;
   if (retry) {
     announce(retry);
-    const second = await attempt(file, ['-t', namePattern(retry)]);
+    const select = selection(retry);
+    const second = await attempt(file, select);
     // bun exits 0 when the pattern selects only some of them: each must have run again.
     if (second.code === 0 && ranAgain(second.output, retry, [resolve(core, 'test', file)])) {
       announceFlaky(retry);
-      totals.fail -= retry.length;
-      totals.pass += retry.length;
+      if (select.length) {
+        totals.fail -= retry.length;
+        totals.pass += retry.length;
+      } else {
+        // The whole file ran again, with the tests its failed hook had kept from running.
+        count(first.output, -1);
+        count(second.output);
+      }
       retried.push(...retry.map(entry => `${file} > ${entry.test}`));
     } else failures.push(file);
   } else if (first.code !== 0) failures.push(file);

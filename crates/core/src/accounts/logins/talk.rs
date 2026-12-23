@@ -15,7 +15,7 @@ pub struct Talk {
 
 enum Way {
     /// ACP, with the method of signing in that Boite wants. The agent writes the address on its error stream.
-    Acp(String),
+    Acp { method: String, client: Value },
     /// Codex, which answers with an address and a code to type there.
     Codex,
 }
@@ -36,28 +36,48 @@ impl Talk {
     pub fn with(provider: &Provider, login: &Login) -> Option<Self> {
         let way = match &login.acp {
             _ if provider.speaks == "codex-appserver" => Way::Codex,
-            Some(acp) => Way::Acp(acp.method_id.clone()),
+            Some(acp) => Way::Acp { method: acp.method_id.clone(), client: agents::acp::client(&provider.quirks) },
             None => return None,
         };
         Some(Self { way, rpc: Rpc::default() })
     }
 
+    pub fn is_codex(&self) -> bool {
+        matches!(self.way, Way::Codex)
+    }
+
     pub fn open(&mut self) -> String {
         let mut out = Out::default();
         let info = json!({ "name": "boite", "title": "Boite", "version": *crate::update::VERSION });
-        let hello = match self.way {
-            Way::Acp(_) => json!({ "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": info }),
+        let hello = match &self.way {
+            Way::Acp { client, .. } => {
+                json!({ "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": client })
+            }
             Way::Codex => json!({ "clientInfo": info, "capabilities": null }),
         };
         self.rpc.ask(&mut out, "initialize", hello, Step::Greeting);
         out.stdin
     }
 
+    /// What to say of an agent that ended before it was signed in, after these last words.
+    pub fn gone(&self, code: Option<i32>, last: String) -> String {
+        let Way::Acp { .. } = self.way else { return last };
+        let code = code.map_or("unknown".into(), |code| code.to_string());
+        let why = format!("the agent exited with code {code} before it authenticated");
+        if last.is_empty() { why } else { format!("{why}: {last}") }
+    }
+
     pub fn hear(&mut self, line: &str, out: &mut Out) -> Heard {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         match (self.rpc.read(line), &self.way) {
             (Some(Message::Answer { result: Err(fault), .. }), _) => Heard::Ended(Err(fault.message)),
-            (Some(Message::Answer { to: Step::Greeting, .. }), Way::Acp(method)) => {
+            (Some(Message::Answer { to: Step::Greeting, result: Ok(told) }), Way::Acp { method, .. }) => {
+                let offers = told["authMethods"].as_array().into_iter().flatten();
+                let offers: Vec<_> = offers.map(|offer| text(&offer["id"])).collect();
+                if !offers.is_empty() && !offers.contains(method) {
+                    let offers = offers.join(", ");
+                    return Heard::Ended(Err(format!("the agent offers no {method} sign-in, only {offers}")));
+                }
                 self.rpc.ask(out, "authenticate", json!({ "methodId": method }), Step::SigningIn);
                 Heard::Nothing
             }
@@ -66,7 +86,7 @@ impl Talk {
                 self.rpc.ask(out, "account/login/start", json!({ "type": "chatgptDeviceCode" }), Step::SigningIn);
                 Heard::Nothing
             }
-            (Some(Message::Answer { to: Step::SigningIn, .. }), Way::Acp(_)) => Heard::Ended(Ok(())),
+            (Some(Message::Answer { to: Step::SigningIn, .. }), Way::Acp { .. }) => Heard::Ended(Ok(())),
             (Some(Message::Answer { to: Step::SigningIn, result: Ok(given) }), Way::Codex) => {
                 Heard::Text(format!("{}\n{}", text(&given["verificationUrl"]), text(&given["userCode"])))
             }

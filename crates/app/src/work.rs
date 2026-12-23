@@ -77,7 +77,10 @@ fn timed(part: &Part, at: Time) -> Option<Part> {
             finished_at,
             ..Tool::default()
         })),
-        Part::Thinking(_) => Some(Part::Thinking(Thinking { started_at, finished_at, ..Thinking::default() })),
+        Part::Thinking(_) => {
+            let finished_at = Some(finished_at);
+            Some(Part::Thinking(Thinking { started_at, finished_at, ..Thinking::default() }))
+        }
         _ => None,
     }
 }

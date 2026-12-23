@@ -27,7 +27,11 @@ enum Page {
     Cut(Vec<u8>, usize),
     /// Nothing comes after so many bytes, for as long as this is the page.
     Stuck(Vec<u8>, usize),
+    /// Nothing is answered, for as long as this is the page.
+    Held,
     Moved(String),
+    /// Who goes on from the middle is told to come back later, once.
+    Busy(Vec<u8>),
 }
 
 impl Internet {
@@ -62,6 +66,14 @@ impl Internet {
         self.page(address, Page::Stuck(body.into(), after));
     }
 
+    pub fn hold(&self, address: &str) {
+        self.page(address, Page::Held);
+    }
+
+    pub fn busy(&self, address: &str, body: impl Into<Vec<u8>>) {
+        self.page(address, Page::Busy(body.into()));
+    }
+
     pub fn move_to(&self, address: &str, to: &str) {
         self.page(address, Page::Moved(format!("https://{to}")));
     }
@@ -90,9 +102,13 @@ impl Internet {
         let from = after("range:")
             .map_or(0, |range| range.trim_start_matches("bytes=").trim_end_matches('-').parse::<usize>().unwrap());
         self.asked.lock().unwrap().push((address.clone(), from as u64));
+        let is = |such: fn(&Page) -> bool| self.pages.lock().unwrap().get(&address).is_some_and(such);
+        while is(|page| matches!(page, Page::Held)) {
+            sleep(Duration::from_millis(20)).await;
+        }
         let page = self.pages.lock().unwrap().get(&address).cloned();
         let (body, until) = match page {
-            None => {
+            None | Some(Page::Held) => {
                 stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await.ok()?;
                 return None;
             }
@@ -100,7 +116,12 @@ impl Internet {
                 let answer = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n");
                 return stream.write_all(answer.as_bytes()).await.ok();
             }
-            Some(Page::Whole(body)) => (body.clone(), body.len()),
+            Some(Page::Busy(body)) if from > 0 => {
+                self.put(&address, body);
+                stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n").await.ok()?;
+                return None;
+            }
+            Some(Page::Whole(body) | Page::Busy(body)) => (body.clone(), body.len()),
             Some(Page::Cut(body, after)) => {
                 self.put(&address, body.clone());
                 (body, after)
@@ -112,12 +133,12 @@ impl Internet {
         } else {
             ("200 OK", String::new())
         };
-        let answer = format!("HTTP/1.1 {status}\r\n{range}Content-Length: {}\r\n\r\n", body.len() - from);
+        let kind = if body.starts_with(b"{") { "Content-Type: application/json\r\n" } else { "" };
+        let answer = format!("HTTP/1.1 {status}\r\n{range}{kind}Content-Length: {}\r\n\r\n", body.len() - from);
         stream.write_all(answer.as_bytes()).await.ok()?;
         stream.write_all(&body[from.min(until)..until]).await.ok()?;
         stream.flush().await.ok()?;
-        let is_stuck = || matches!(self.pages.lock().unwrap().get(&address), Some(Page::Stuck(..)));
-        while is_stuck() {
+        while is(|page| matches!(page, Page::Stuck(..))) {
             sleep(Duration::from_millis(20)).await;
         }
         Some(())

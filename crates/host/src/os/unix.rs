@@ -5,30 +5,38 @@ use super::linux as system;
 #[cfg(not(target_os = "linux"))]
 use super::macos as system;
 
-pub use system::{desktop, view};
+#[cfg(target_os = "linux")]
+pub use system::mouse;
+pub(super) mod family;
+mod files;
+mod look;
+mod terminal;
 
-use super::{Driven, Process, Started, Usage, short_name};
+pub use family::Table;
+pub use files::*;
+pub use look::{look, look_at, make_file, open_itself};
+pub use system::{SIMULATORS, Walls, computer, desktop, view};
+pub use terminal::{Screen, conpty, open, sandbox_path, shell};
+
+use super::{Driven, Moved, Process, Usage, short_name};
 use crate::{
     command::locate,
-    frame::{Exit, Size},
+    frame::{Bounds, Exit, News},
 };
 use anyhow::{Context, Result};
+use family::{Family, lead};
 use rustix::{
-    io::{FdFlags, dup2, fcntl_dupfd_cloexec, fcntl_setfd, ioctl_fionbio},
-    process::{Pid, Signal, getuid, ioctl_tiocsctty, kill_process, setsid},
-    pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
-    termios::{Winsize, tcsetwinsize},
+    io::{dup2, fcntl_dupfd_cloexec, ioctl_fionbio},
+    process::{Pid, Signal, getuid, kill_process},
 };
 use std::{
-    env,
-    ffi::OsStr,
-    fs, io,
+    env, fs,
+    io::{self, Write as _},
     mem::ManuallyDrop,
     os::{
-        fd::{BorrowedFd, FromRawFd, OwnedFd},
+        fd::{FromRawFd, OwnedFd},
         unix::{
-            ffi::OsStrExt,
-            fs::{OpenOptionsExt, PermissionsExt},
+            fs::PermissionsExt,
             process::{CommandExt, ExitStatusExt},
         },
     },
@@ -36,13 +44,29 @@ use std::{
     process::{ExitStatus, Stdio},
     time::Duration,
 };
-use system::Family;
-pub use system::{Changes, FOLLOWS, Orphans, Table, Tree, graphics, identity, machine, share_memory, start_key};
+pub use system::{
+    Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, graphics, launcher, machine,
+    share_memory, start_key,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
     process::{Child, Command},
+    signal::unix::{SignalKind, signal},
+    task::spawn_blocking,
+    time::{sleep, timeout},
 };
+
+/// Names a locale where nobody did: what starts from a dock or a launcher may get none, and its agents and terminals
+/// would then show accented names as `?` and break the editing of a line. For the first lines of a program.
+pub fn name_locale() {
+    let given = |name: &&str| env::var_os(name).is_some_and(|value| !value.is_empty());
+    if !["LANG", "LC_ALL", "LC_CTYPE"].iter().any(given) {
+        let usual = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
+        // SAFETY: a program calls it before it starts any thread, so nobody reads the environment meanwhile.
+        unsafe { env::set_var("LANG", usual) };
+    }
+}
 
 pub type Stream = UnixStream;
 
@@ -57,77 +81,14 @@ pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Er
     unsafe { libloading::Library::new(path) }
 }
 
-/// A folder nobody but this user can look into.
-pub fn private_folder(dir: &Path) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-}
-
-/// A file nobody but this user can read, there already or not. A link is refused, wherever it leads.
-pub fn private_file(path: &Path) -> io::Result<fs::File> {
-    let flags = rustix::fs::OFlags::NOFOLLOW.bits() as i32;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(flags)
-        .open(path)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    Ok(file)
-}
-
-/// A folder that is another one, elsewhere.
-pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(from, to)
-}
-
-/// A file that is another one, elsewhere.
-pub fn link_file(from: &Path, to: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(from, to)
-}
-
-/// Two folders beside one another change places. On Linux nobody ever finds one missing.
-pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        use rustix::fs::{CWD, RenameFlags, renameat_with};
-        if renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE).is_ok() {
-            return Ok(());
-        }
-    }
-    // Some disks know no exchange.
-    let aside = other.with_extension("aside");
-    fs::rename(one, &aside)?;
-    fs::rename(other, one).inspect_err(|_| drop(fs::rename(&aside, one)))?;
-    fs::rename(aside, other)
-}
-
-/// Whether this user may put things into a folder.
-pub fn can_write(folder: &Path) -> bool {
-    rustix::fs::access(folder, rustix::fs::Access::WRITE_OK).is_ok()
+/// A folder for the closed rooms, which may be anywhere.
+pub fn place(wanted: &Path) -> Result<PathBuf> {
+    Ok(wanted.into())
 }
 
 /// Goes on as another program, in this very process. Comes back only with why it cannot.
 pub fn turn_into(command: &mut std::process::Command) -> io::Error {
     command.exec()
-}
-
-/// Lets a file that Boite wrote be started.
-pub fn make_program(path: &Path) -> io::Result<()> {
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-}
-
-/// How many bytes this user can still write where `path` is.
-pub fn room(path: &Path) -> Option<u64> {
-    let found = rustix::fs::statvfs(path).ok()?;
-    Some(found.f_bavail * found.f_frsize)
-}
-
-/// A path as another program wrote it, whatever its bytes.
-pub fn path_of(bytes: &[u8]) -> PathBuf {
-    OsStr::from_bytes(bytes).into()
 }
 
 /// The path of a socket holds about a hundred bytes. When the data folder leaves no room, the socket is in a folder
@@ -166,9 +127,21 @@ pub fn chat_apps() -> Vec<PathBuf> {
     paths.filter(|path| path.exists()).collect()
 }
 
+/// Where the program listens in which a Boite of before this one keeps its agents.
+pub fn keepers() -> PathBuf {
+    let named = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_absolute());
+    named.map_or_else(|| env::temp_dir().join(format!("boite-{}", getuid().as_raw())), |folder| folder.join("boite"))
+}
+
 /// Speaks to a program that listens at a path of its own.
 pub async fn dial(path: &Path) -> io::Result<Stream> {
-    UnixStream::connect(path).await
+    let wrong = |error: io::Error| match error.kind() {
+        io::ErrorKind::InvalidInput => {
+            io::Error::new(error.kind(), format!("no socket has a path as long as {}", path.display()))
+        }
+        _ => error,
+    };
+    UnixStream::connect(path).await.map_err(wrong)
 }
 
 /// Only Windows has one that Boite looks at.
@@ -178,6 +151,7 @@ pub struct Firewall {
 }
 
 impl Firewall {
+    pub const IS_THERE: bool = false;
     pub const REFUSED: i32 = 77;
 
     pub fn of(_program: &Path) -> Option<Self> {
@@ -207,12 +181,52 @@ impl Listener {
     }
 }
 
-/// Starts the host so that nothing ends it with the core: its own session, no pipe back.
+/// Starts the host so that nothing ends it with the core: its own session, no pipe back, and out of its service. It takes
+/// the time that others need to answer.
 pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
-    let log = fs::File::create(dir.join("host.log"))?;
+    let mut log = fs::File::create(dir.join("host.log"))?;
+    if let Some(mut apart) = system::apart() {
+        let said = apart.arg(program).arg("host").arg(dir).stdin(Stdio::null()).output();
+        let why = match said {
+            Ok(said) if said.status.success() => return Ok(()),
+            Ok(said) => String::from_utf8_lossy(&said.stderr).into_owned(),
+            Err(error) => error.to_string(),
+        };
+        // It works all the same, for as long as that service does.
+        writeln!(log, "the agents end with the service of this core: {why}")?;
+    }
     let mut command = std::process::Command::new(program);
-    command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).process_group(0);
-    command.spawn().map(drop)
+    command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    // A desktop starts its programs without a language, and those of an agent would print `?` for what is not English.
+    let named = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
+    if !["LANG", "LC_ALL", "LC_CTYPE"].into_iter().any(named) {
+        command.env("LANG", system::LANGUAGE);
+    }
+    lead(&mut command).spawn().map(drop)
+}
+
+/// Waits until this process is asked to end. Whether that is the wish of a person, at its terminal or by closing it,
+/// and not of a service, which starts it again.
+pub async fn told_to_end() -> bool {
+    let on = |kind| signal(kind).expect("signals can be heard");
+    let (mut service, mut key, mut terminal) =
+        (on(SignalKind::terminate()), on(SignalKind::interrupt()), on(SignalKind::hangup()));
+    tokio::select! {
+        _ = service.recv() => false,
+        _ = key.recv() => true,
+        _ = terminal.recv() => true,
+    }
+}
+
+/// These systems hold a program to nothing that another asks for. What takes too much memory is ended by the core.
+pub struct Keeper;
+
+impl Keeper {
+    pub fn new(_tell: impl Fn(News)) -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    pub fn hold(&self, _bounds: Bounds) {}
 }
 
 /// A child and everything it started, as one thing.
@@ -223,21 +237,25 @@ pub struct Group {
 }
 
 impl Group {
-    pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
-        let (child, family) = Family::spawn(command.process_group(0))?;
+    pub fn spawn(command: &mut Command, _agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
+        lead(command.as_std_mut());
+        let (child, family) = Family::spawn(command)?;
         Ok((child, Self { family, polite: Signal::TERM }))
     }
 
-    /// Only a job of Windows can hold a group to it. Here the core looks, and ends what takes too much.
-    pub fn limit(&self, _memory: Option<u64>) {}
+    pub fn hold(&self, _bounds: Bounds) {}
+
+    /// Only Windows says which process started another that is gone.
+    pub fn tidy(&self) {}
 
     /// Asks it to end, and ends it if it has not after `grace`.
     pub fn kill(&self, grace: Duration) {
-        self.family.signal(self.polite);
-        let family = self.family.clone();
+        let (family, polite) = (self.family.clone(), self.polite);
         tokio::spawn(async move {
-            tokio::time::sleep(grace).await;
-            family.end();
+            let asked = family.clone();
+            let _ = spawn_blocking(move || asked.signal(polite)).await;
+            sleep(grace).await;
+            spawn_blocking(move || family.end());
         });
     }
 
@@ -248,13 +266,28 @@ impl Group {
 
     /// What it uses, or `None` where the system does not say.
     pub fn usage(&self, table: &Table) -> Option<Usage> {
-        self.family.usage(table)
+        Some(self.family.usage(table))
     }
 
     /// Its processes, as far as the system says.
     pub fn inside(&self, table: &Table) -> Vec<Process> {
         self.family.inside(table)
     }
+
+    pub fn running(&self) -> Vec<Process> {
+        self.inside(&Table::read())
+    }
+}
+
+/// What each of these groups moved. One reading of the machine serves them all.
+pub fn traffic(groups: &[&Group], table: &Table) -> Vec<Moved> {
+    system::traffic(&groups.iter().map(|group| group.family.pids(table)).collect::<Vec<_>>())
+}
+
+/// Every program that runs on this machine: its number, that of its parent, and its file.
+pub fn programs() -> Vec<(u32, u32, String)> {
+    let shown = system::processes().into_iter().filter_map(system::shown);
+    shown.map(|process| (process.pid, process.parent.unwrap_or_default(), process.program)).collect()
 }
 
 pub fn end_process(pid: u32) {
@@ -282,7 +315,7 @@ impl Awake {
             // It says so once it holds: `cat` gives back what it is given, and nothing comes from one that was refused.
             let (input, output) = (child.stdin.as_mut().expect("piped"), child.stdout.as_mut().expect("piped"));
             let held = async { input.write_all(b".").await.is_ok() && output.read_u8().await.is_ok() };
-            if tokio::time::timeout(Duration::from_secs(5), held).await == Ok(true) {
+            if timeout(Duration::from_secs(5), held).await == Ok(true) {
                 return Some(Self(child));
             }
         }
@@ -295,36 +328,27 @@ impl Awake {
     }
 }
 
-/// Starts a child in a terminal of its own.
-pub fn open(mut command: Command, size: Size, _memory: Option<u64>) -> io::Result<Started> {
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
-    fcntl_setfd(&master, FdFlags::CLOEXEC)?;
-    ioctl_fionbio(&master, true)?;
-    grantpt(&master)?;
-    unlockpt(&master)?;
-    let screen = Screen(master.try_clone()?);
-    screen.resize(size)?;
-    let name = ptsname(&master, vec![])?;
-    let slave = fs::File::options().read(true).write(true).open(name.to_str().map_err(io::Error::other)?)?;
-    command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
-    // SAFETY: between fork and exec a child may only make system calls, and these are two. Its input is open.
-    unsafe {
-        command.pre_exec(|| {
-            setsid()?;
-            Ok(ioctl_tiocsctty(BorrowedFd::borrow_raw(0))?)
-        });
+/// What a launcher says of itself, on descriptor 3 of its own.
+pub struct Report(io::PipeReader);
+
+impl Report {
+    pub fn open(command: &mut Command) -> io::Result<Self> {
+        let (report, end) = io::pipe()?;
+        ioctl_fionbio(&report, true)?;
+        let end = fcntl_dupfd_cloexec(end, 10)?;
+        // SAFETY: as for the browser below.
+        unsafe {
+            command.pre_exec(move || Ok(dup2(&end, &mut ManuallyDrop::new(OwnedFd::from_raw_fd(3)))?));
+        }
+        Ok(Self(report))
     }
-    let (mut child, family) = Family::spawn(&mut command)?;
-    Ok(Started {
-        pid: child.id().unwrap_or_default(),
-        // A shell at its prompt does not mind being told to end. It does when its terminal goes.
-        group: Group { family, polite: Signal::HUP },
-        input: Box::new(pipe::Sender::from_owned_fd_unchecked(master.try_clone()?)?),
-        output: Box::new(pipe::Receiver::from_owned_fd_unchecked(master)?),
-        errors: None,
-        screen: Some(screen),
-        exit: Box::pin(async move { child.wait().await.map(exit).unwrap_or_default() }),
-    })
+
+    /// The little there is by now: what the launcher started may keep the other end open.
+    pub fn read(mut self) -> String {
+        let mut said = [0; 3];
+        let read = io::Read::read(&mut self.0, &mut said).unwrap_or(0);
+        String::from_utf8_lossy(&said[..read]).into_owned()
+    }
 }
 
 /// Starts a browser, which reads its orders from descriptor 3 and answers on descriptor 4.
@@ -342,7 +366,7 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
             Ok(())
         });
     }
-    let (child, group) = Group::spawn(&mut command)?;
+    let (child, group) = Group::spawn(&mut command, None)?;
     let (to, from) = (pipe::Sender::from_owned_fd(to.into())?, pipe::Receiver::from_owned_fd(from.into())?);
     Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
 }
@@ -352,27 +376,9 @@ pub fn browsers() -> Vec<PathBuf> {
     system::BROWSERS.iter().map(PathBuf::from).collect()
 }
 
-/// The terminal of a child, for as long as this is kept.
-pub struct Screen(OwnedFd);
-
-impl Screen {
-    pub fn resize(&self, Size { cols, rows }: Size) -> io::Result<()> {
-        Ok(tcsetwinsize(&self.0, Winsize { ws_col: cols, ws_row: rows, ws_xpixel: 0, ws_ypixel: 0 })?)
-    }
-}
-
-/// The shell of this user, and what it is started with. On macOS it is a login shell, as in every terminal there:
-/// only such a one reads the files where the package managers put their `PATH`.
-pub fn shell() -> (PathBuf, Vec<String>) {
-    let named = env::var_os("SHELL").map(PathBuf::from).filter(|shell| is_program(shell));
-    let bash = || Some(PathBuf::from("/bin/bash")).filter(|shell| is_program(shell));
-    let args = if cfg!(target_os = "macos") { vec!["-l".into()] } else { vec![] };
-    (named.or_else(bash).unwrap_or_else(|| "/bin/sh".into()), args)
-}
-
-/// ConPTY has a build number, which a terminal emulator needs to know. No other system has one.
-pub fn conpty() -> Option<u32> {
-    None
+/// Where Android Studio puts its tools.
+pub fn android_sdk() -> Option<PathBuf> {
+    Some(env::home_dir()?.join(system::ANDROID_SDK))
 }
 
 /// The files a program of that name can be.
@@ -382,6 +388,11 @@ pub fn names(program: &str) -> impl Iterator<Item = String> + use<> {
 
 pub fn is_program(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+}
+
+/// The system starts a script by itself, with its arguments as they are.
+pub fn is_script(_path: &Path) -> bool {
+    false
 }
 
 pub fn exit(status: ExitStatus) -> Exit {

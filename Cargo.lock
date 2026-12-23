@@ -577,7 +577,9 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "jiff",
  "ring",
+ "rmp-serde",
  "rusqlite",
  "serde",
  "serde_json",
@@ -623,7 +625,9 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "pulldown-cmark",
+ "regex",
  "ring",
+ "rmp-serde",
  "rusqlite",
  "rustls-native-certs",
  "serde",
@@ -633,6 +637,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "unicode-normalization",
+ "unicode-segmentation",
+ "url",
  "x25519-dalek",
  "yawc",
  "zeroize",
@@ -647,11 +653,17 @@ dependencies = [
  "base64",
  "bytes",
  "getrandom 0.4.4",
+ "if-addrs",
+ "libc",
  "libloading",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "rustix 1.1.6",
  "serde",
  "serde_json",
  "tokio",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "x11rb",
 ]
@@ -3361,6 +3373,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3423,6 +3447,25 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rmp"
+version = "0.8.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "rmp-serde"
+version = "1.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72f81bee8c8ef9b577d1681a70ebbc962c232461e397b22c208c43c04b67a155"
+dependencies = [
+ "rmp",
+ "serde",
 ]
 
 [[package]]
@@ -3680,6 +3723,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

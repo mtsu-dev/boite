@@ -1,10 +1,16 @@
 //! Who may talk to a core, and for how long.
 
+mod door;
 mod push;
+mod reads;
 
-pub use push::{Browser, delivery};
+pub use door::knock;
+pub use push::{Browser, delivery, posted};
 
-use crate::core::{Core, Folder, record, shut_down};
+use crate::{
+    commands::at_the_server,
+    core::{Core, Folder, record, script, shut_down, soon},
+};
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
     agent::Where,
@@ -28,23 +34,19 @@ use ring::{
     signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
 };
 use serde_json::json;
-use std::{
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream, UdpSocket},
-};
+use std::net::{SocketAddr, TcpStream, UdpSocket};
 use tokio::task::{JoinSet, spawn_blocking};
 
 /// `printenv` is how the agent shows what it was started with.
-#[cfg(unix)]
 #[tokio::test]
-async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
+async fn an_agent_speaks_for_its_conversation_until_that_is_put_away() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread_id = core.thread(&folder).await.id;
     let turn = core.prompt(thread_id, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
     let ready = core.hear::<Asked>(|_| true).await.0;
     let token = core.last_words(thread_id).await.trim().to_string();
-    let kept = "SELECT count(*) FROM runs WHERE instr(data, ?1)";
+    let kept = "SELECT count(*) FROM runs, doors WHERE instr(data || key, ?1)";
     assert_eq!(folder.journal().query_row(kept, [&token], |row| row.get(0)), Ok(0), "the journal has only its hash");
 
     let (agent, welcome, _) = Client::connect(&core.url, &token, "boite").await.unwrap();
@@ -63,21 +65,29 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let (agent, _, mut events) = Client::connect(&core.url, &token, "boite").await.unwrap();
     let options = vec!["Blue".into(), "Red".into()];
     let aside =
-        AskParams { thread_id, text: "Which one?".into(), options, multiple: false, open: None, decision: None };
+        AskParams { thread_id, text: "Which one?".into(), options, multiple: false.into(), open: None, decision: None };
     let question_id = agent.call::<Ask>(&aside).await.unwrap().question_id;
 
     core.reply(&ready, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
-    while events.next().await.is_some() {}
-    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "its token went with it");
+    let runs = || folder.journal().query_row("SELECT count(*) FROM runs", [], |row| row.get::<_, i64>(0)).unwrap();
+    soon("its agent ends", async || runs() == 0).await;
+    Client::connect(&core.url, &token, "boite").await.expect("what the agent left behind still speaks for it");
 
     let open = core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await;
     assert_eq!(open.iter().map(|question| question.id).collect::<Vec<_>>(), [question_id]);
     let red = QuestionAnswer { option_ids: vec!["2".into()], ..QuestionAnswer::default() };
-    core.call::<questions::Answer>(AnswerParams { thread_id, question_id, answer: red }).await;
+    core.call::<questions::Answer>(AnswerParams::new(thread_id, question_id, red)).await;
     core.hear::<turns::Finished>(|_| true).await;
     assert_eq!(core.last_words(thread_id).await.trim(), "> Which one?\n\nRed");
     assert!(core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await.is_empty());
+
+    core.ask::<threads::Archive>(json!({ "threadId": thread_id })).await;
+    while events.next().await.is_some() {}
+    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "its token went with it");
+    core.ask::<threads::Archive>(json!({ "threadId": thread_id, "archived": false })).await;
+    assert_ne!(core.answer(thread_id, "/run printenv BOITE_AGENT_TOKEN").await.trim(), token);
+    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "nor does it come back");
     core.stop().await;
 }
 
@@ -119,9 +129,14 @@ impl Phone {
     }
 
     pub fn core_id(&self) -> String {
+        hex(self.public_pem().as_bytes())
+    }
+
+    /// The half of that key that the core gives to others.
+    pub fn public_pem(&self) -> String {
         let head = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];
         let public = BASE64.encode([&head, self.key.public_key().as_ref()].concat());
-        hex(format!("-----BEGIN PUBLIC KEY-----\n{public}\n-----END PUBLIC KEY-----\n").as_bytes())
+        format!("-----BEGIN PUBLIC KEY-----\n{public}\n-----END PUBLIC KEY-----\n")
     }
 
     pub fn proof(&self, core: &str, at: Time) -> Hello {
@@ -133,7 +148,23 @@ impl Phone {
 
 fn nobody() -> Hello {
     let client = Named { name: "phone".into(), version: "1".into(), device: None };
-    Hello { token: None, grant: None, nonce: None, device: None, ticket: None, protocol_version: PROTOCOL, client }
+    let accepts = vec![];
+    Hello {
+        token: None,
+        grant: None,
+        nonce: None,
+        device: None,
+        ticket: None,
+        protocol_version: PROTOCOL,
+        client,
+        accepts,
+    }
+}
+
+/// A phone that came in with a link.
+pub async fn paired(core: &Core) -> Client {
+    let link = core.call::<Pair>(PairParams::default()).await;
+    Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap().0
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -155,6 +186,9 @@ async fn a_phone_comes_in_with_a_link_and_leaves_when_the_owner_says() {
     assert_eq!(link.url, format!("{}/?grant={}", core.url, link.grant));
     let forged = Hello { device: thief.offer("another link").device, ..phone.offer(&link.grant) };
     assert_eq!(refusal(&core, &forged).await.code, code::UNAUTHORIZED);
+    let nameless = Phone { public: "no key".into(), ..Phone::new() };
+    let why = refusal(&core, &nameless.offer(&link.grant)).await;
+    assert_eq!((why.code, &why.data.unwrap()["field"]), (code::INVALID_PARAMS, &json!("device.publicKey")));
 
     let (_, welcome, mut lost) = Client::open(&core.url, &phone.offer(&link.grant)).await.unwrap();
     record("result", "hello", &serde_json::to_string(&welcome).unwrap());
@@ -214,7 +248,13 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
     let own = laptop.call::<Pair>(&PairParams { role: Role::Owner }).await.unwrap();
     for file in std::fs::read_dir(folder.data()).unwrap().map(|file| file.unwrap().path()).filter(|path| path.is_file())
     {
-        let kept = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        // Windows lets nobody read what the core holds a lock on.
+        let kept = match std::fs::read(&file) {
+            Ok(kept) => kept,
+            Err(_) if cfg!(windows) => continue,
+            Err(error) => panic!("{}: {error}", file.display()),
+        };
+        let kept = String::from_utf8_lossy(&kept);
         assert!(!kept.contains(&again.token) && !kept.contains(&link.grant), "{}", file.display());
     }
     core.call::<Revoke>(RevokeParams { session_id: again.id }).await;
@@ -222,27 +262,6 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
     assert!(Client::connect(&core.url, &again.token, "laptop").await.is_err());
     assert_eq!(refusal(&core, &Phone::new().offer(&own.grant)).await.code, code::UNAUTHORIZED, "nor by its own link");
     core.stop().await;
-}
-
-/// How a connection to `address` ends that says these headers and then nothing of sense: with the status of the
-/// answer, or the code of the close.
-pub fn knock(address: &str, headers: &str) -> u16 {
-    let mut stream = TcpStream::connect(address).unwrap();
-    let request = format!(
-        "GET /rpc HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
-         Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\n{headers}\r\n\r\n"
-    );
-    stream.write_all(&[request.as_bytes(), b"\x81\x82\0\0\0\0hi"].concat()).unwrap();
-    let mut answer = [0; 2048];
-    let mut read = 0;
-    loop {
-        let head = answer[..read].windows(4).position(|end| end == b"\r\n\r\n").map(|at| at + 4);
-        match head.map(|head| (&answer[9..12], &answer[head..read])) {
-            Some((b"101", [_, _, high, low, ..])) => return u16::from_be_bytes([*high, *low]),
-            Some((status, _)) if status != b"101" => return std::str::from_utf8(status).unwrap().parse().unwrap(),
-            _ => read += Some(stream.read(&mut answer[read..]).unwrap()).filter(|more| *more > 0).unwrap(),
-        }
-    }
 }
 
 /// Where the network reaches a core that listens to it, and what lets a device in there. A core leaves link-local
@@ -287,12 +306,14 @@ async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
         (there.as_str(), 4001),
         ("https://box.example", 4001),
         ("https://other.example", 4001),
-        ("https://evil.example", 4003),
-        (&format!("http://evil.example:{port}"), 4003),
+        ("https://evil.example", 403),
+        (&format!("http://evil.example:{port}"), 403),
     ] {
         assert_eq!(knock(&address, &format!("Host: {address}\r\nOrigin: {origin}")), code, "{origin}");
     }
 
+    // The key of a phone puts the machine in a group of its own, and one in a group hears its members there anyway.
+    core.call::<api::group::Leave>(Empty {}).await;
     core.set(json!({ "listenOnLan": false })).await;
     while events.next().await.is_some() {}
     // Until nobody listens there any more.
@@ -322,13 +343,10 @@ async fn whoever_tries_too_often_is_refused_and_nobody_else() {
     core.stop().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn tailscale_gives_the_core_its_public_address() {
-    use std::os::unix::fs::PermissionsExt;
     let folder = Folder::new();
-    let program = folder.path().join("tailscale");
-    let script = r#"#!/bin/sh
+    let text = r#"
 case "$*" in
 "status --json") echo '{"BackendState":"Running","Self":{"DNSName":"box.tail0.ts.net."},"CertDomains":["box.tail0.ts.net"]}' ;;
 "serve status --json") cat "$0.json" 2>/dev/null ;;
@@ -339,8 +357,7 @@ case "$*" in
 *) exit 2 ;;
 esac
 "#;
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+    let program = script(&folder.path().join("tailscale"), text);
     let config = folder.path().join("tailscale.json");
     std::fs::write(&config, r#"{"TCP":{"443":{"TCPForward":"127.0.0.1:22"}}}"#).unwrap();
     let core = Core::start_with(&folder, [("BOITE_TAILSCALE_CLI", program.to_string_lossy().into_owned())]).await;
@@ -356,9 +373,18 @@ esac
     let link = core.call::<Pair>(PairParams::default()).await;
     assert!(link.url.starts_with("https://box.tail0.ts.net/?grant="), "{}", link.url);
 
+    // The same from a terminal.
+    let said = |words: &[&str]| at_the_server(&folder, &[&["tailscale"], words].concat(), "").1;
+    let told = format!("Serving https://box.tail0.ts.net -> {}. Pairing links use it.\n", core.url);
+    assert_eq!((said(&[]), said(&["on"])), (told.clone(), told));
+    let ready = "Ready: https://box.tail0.ts.net is not served. Run \"boite-core tailscale on\".\n";
+    assert_eq!(said(&["off"]), ready);
+
     assert_eq!(core.call::<TailnetDisable>(Empty {}).await.state, TailnetState::Off);
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with(&core.url));
     assert!(!core.call::<TailnetStatus>(Empty {}).await.public_url_matches);
-    assert_eq!(core.call::<FirewallStatus>(Empty {}).await.state, FirewallState::Unsupported, "only Windows is asked");
+    let wall = core.call::<FirewallStatus>(Empty {}).await;
+    let is_known = wall.state != FirewallState::Error && (wall.state == FirewallState::Unsupported) != cfg!(windows);
+    assert!(is_known, "{wall:?}");
     core.stop().await;
 }

@@ -204,7 +204,11 @@ fn stands(state: WatchState) -> State {
 /// A conversation on its desk, with what it asks: an answer here is one there.
 fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
     let words = view.set.words;
-    let project = watch.project_id.and_then(|id| view.store.project(id)).map(|project| project.name.clone());
+    let project = watch
+        .project_id
+        .as_ref()
+        .and_then(|id| view.store.project(id.parse().ok()?))
+        .map(|project| project.name.clone());
     let (mark, origin) = why(watch.origin);
     let state = stands(watch.state);
     let silent = watch.stalled_since.map(|since| words.fill(SILENT, words.ago(since)));
@@ -241,8 +245,8 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
 fn answers(rows: &mut Rows, view: &View, asked: &Question) {
     let is_card = asked.setting.is_some() || asked.agent_setting.is_some();
     for option in asked.options.iter().filter(|_| !asked.multiple && !is_card) {
-        let answer = QuestionAnswer { option_ids: vec![option.id.clone()], text: None, value: None };
-        let answer = AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer };
+        let answer = QuestionAnswer { option_ids: vec![option.id.clone()], ..QuestionAnswer::default() };
+        let answer = AnswerParams::new(asked.thread_id, asked.id, answer);
         rows.row(Row {
             mark: Some(Mark::Icon(icon::CHEVRON_RIGHT, view.set.theme.live)),
             title: option.label.clone(),

@@ -42,7 +42,8 @@ impl Screen {
             return None;
         }
         let mut command = Command::new("Xvfb");
-        command.args(["-displayfd", "1", "-screen", "0", "800x600x24", "-nolisten", "tcp"]);
+        // Without the last, it starts afresh when the one program on it ends, and turns away the next.
+        command.args(["-displayfd", "1", "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]);
         let mut server = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let mut number = String::new();
         BufReader::new(server.stdout.take().unwrap()).read_line(&mut number).unwrap();
@@ -144,7 +145,7 @@ async fn a_window_is_shown_to_an_agent_once_a_person_allows_its_program() {
     let Some(mut screen) = Screen::open(&["xmessage"]) else { return };
     let folder = Folder::new();
     let (mut core, thread, id) = begun(&folder, &mut screen).await;
-    let project = folder.path().canonicalize().unwrap().join("project");
+    let project = host::real(folder.path()).unwrap().join("project");
 
     // Its title is told neither in the list nor by a search.
     let listed = ran(&mut core, thread.id, "boite window list").await;
@@ -276,6 +277,7 @@ async fn a_card_closes_with_whoever_waits_for_it() {
     asked(&mut core).await;
     core.ask::<Stop>(json!({ "threadId": thread.id })).await;
     assert_eq!(closed(&mut core).await, Answer::Expired);
+    core.rests(thread.id).await;
     // Two that ask the same wait for one answer.
     fs::write(
         folder.path().join("project/script"),
@@ -288,6 +290,19 @@ async fn a_card_closes_with_whoever_waits_for_it() {
     answer(&core, thread.id, &card, Answer::Once).await;
     core.finished(turn.id).await;
     assert_eq!(core.last_words(thread.id).await.matches("path: ").count(), 2);
+    // Who allowed a picture did not allow a clip.
+    let both = "boite window screenshot --process xmessage & boite window clip --process xmessage --seconds 1 & wait";
+    fs::write(folder.path().join("project/script"), both).unwrap();
+    let turn = core.prompt(thread.id, "/run sh script").await;
+    let cards = [asked(&mut core).await, asked(&mut core).await];
+    for card in &cards {
+        let is_picture = card.kind == CaptureKind::Screenshot;
+        answer(&core, thread.id, card, if is_picture { Answer::Once } else { Answer::Refuse }).await;
+    }
+    core.finished(turn.id).await;
+    let said = core.last_words(thread.id).await;
+    assert!(cards[0].kind != cards[1].kind && said.matches("path: ").count() == 1, "{said}");
+    assert!(said.contains("The person refused"), "{said}");
     // The core goes, and the card with it.
     core.prompt(thread.id, look).await;
     let card = asked(&mut core).await;

@@ -1,22 +1,26 @@
 //! What is said in a conversation: messages, made of parts.
 
 mod files;
+mod light;
+mod news;
+mod pages;
 
 pub use files::*;
+pub use light::*;
+pub use news::*;
+pub use pages::*;
 
 use crate::{
-    Audience::Watchers,
     CouncilId, DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
-    call::{events, methods},
-    hooks,
+    call::methods,
+    hooks, is_false,
     json::split,
     none,
     questions::{self, QuestionAnswer, QuestionOption},
     secrets::{CardStatus, Lifetime},
     settings::Language,
     steps::Deed,
-    turns::Turn,
     windows,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -116,6 +120,9 @@ pub enum Part {
         /// The [`DecisionAsk`](crate::questions::DecisionAsk) it is the card of, or one of an older Boite.
         #[serde(default, skip_serializing_if = "none")]
         decision: Option<Value>,
+        /// The [`AccessAsk`](crate::mails::AccessAsk) it is the card of, or one of an older Boite.
+        #[serde(default, skip_serializing_if = "none")]
+        mail_access: Option<Value>,
     },
     /// Its ids are plain text: those of an older Boite look otherwise.
     SecretRequest {
@@ -138,6 +145,9 @@ pub enum Part {
         post_tokens: Option<u64>,
         #[serde(default, skip_serializing_if = "none")]
         summary: Option<String>,
+        /// It was made while the agent worked on.
+        #[serde(default, skip_serializing_if = "none")]
+        background: Option<bool>,
     },
     Notice {
         notice: Value,
@@ -195,8 +205,9 @@ pub struct Thinking {
     pub text: String,
     #[serde(default, skip_serializing_if = "none")]
     pub started_at: Option<Time>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub finished_at: Option<Time>,
+    /// `null` while it goes on.
+    #[serde(default, deserialize_with = "crate::rules::some", skip_serializing_if = "none")]
+    pub finished_at: Option<Option<Time>>,
     #[serde(default, skip_serializing_if = "none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
@@ -212,9 +223,9 @@ pub struct Tool {
     pub tool_id: String,
     pub name: String,
     pub input: Value,
-    /// The input as it streams in, before it parses.
-    #[serde(default, skip_serializing_if = "none")]
-    pub input_text: Option<String>,
+    /// The input as it streams in, before it parses: `null` once it has.
+    #[serde(default, deserialize_with = "crate::rules::some", skip_serializing_if = "none")]
+    pub input_text: Option<Option<String>>,
     pub output: Option<String>,
     pub status: ToolStatus,
     #[serde(default, skip_serializing_if = "none")]
@@ -242,6 +253,35 @@ pub struct Tool {
     /// Only on a command the person ran.
     #[serde(default, skip_serializing_if = "none")]
     pub user_run: Option<UserRun>,
+    /// What this call tells of the agents inside the agent, where it names them.
+    #[serde(default, skip_serializing_if = "none")]
+    pub native_agents: Option<Vec<NativeUpdate>>,
+}
+
+/// What an agent tells of one that runs inside it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NativeUpdate {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+    pub status: NativeStatus,
+    #[serde(default, skip_serializing_if = "none")]
+    pub result: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeStatus {
+    Running,
+    Done,
+    Error,
+    Stopped,
+    /// Nobody tells of it any more.
+    Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -308,40 +348,13 @@ methods! {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ListParams {
-    pub thread_id: ThreadId,
-    #[serde(default, skip_serializing_if = "none")]
-    pub before: Option<MessageId>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub after: Option<MessageId>,
-    /// From this message of the conversation on, counted from the first.
-    #[serde(default, skip_serializing_if = "none")]
-    pub from: Option<usize>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub limit: Option<usize>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub max_bytes: Option<usize>,
-}
-
-/// A run of messages, oldest first. `before` and `after` name where the pages next to it start, `null` at an end.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Page {
-    pub messages: Vec<Json<Message>>,
-    pub before: Option<MessageId>,
-    pub after: Option<MessageId>,
-    /// Those of the messages, and whatever still waits.
-    pub turns: Vec<Turn>,
-    /// How many messages come before the page.
-    pub offset: usize,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ToolParams {
     pub thread_id: ThreadId,
     pub message_id: MessageId,
     pub tool_id: String,
+    /// Only what it changed in files.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub diffs_only: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -365,42 +378,4 @@ pub struct PartParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ThinkingAnswer {
     pub text: String,
-}
-
-events! {
-    Started = "message.started", |event| Watchers(event.0.head.thread_id), DEVICE;
-    /// Text added at the end of a text or thinking part.
-    Delta = "message.delta", |event| Watchers(event.thread_id), DEVICE;
-    /// A part appeared, or changed as a whole.
-    PartChanged = "message.part", |event| Watchers(event.thread_id), DEVICE;
-    Completed = "message.completed", |event| Watchers(event.thread_id), DEVICE;
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Started(pub Message);
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Delta {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub part_index: usize,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PartChanged {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub part_index: usize,
-    pub part: Json<Part>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Completed {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub state: MessageState,
 }

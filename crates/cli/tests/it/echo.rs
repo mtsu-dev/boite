@@ -23,12 +23,11 @@ async fn a_word_in_brackets_does_what_the_suite_expects() {
     }
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     let answer = QuestionAnswer { option_ids: vec!["short".into()], ..QuestionAnswer::default() };
-    core.call::<questions::Answer>(questions::AnswerParams { thread_id: thread.id, question_id: asked.id, answer })
-        .await;
+    core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, asked.id, answer)).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
 
     let said = core.messages(thread.id).await.pop().unwrap();
-    assert_eq!(words(&said.parts), "e2e allowed answered short \n");
+    assert_eq!(words(&said.parts), "e2e allowed answered short ");
     let parts: Vec<_> = said.parts.iter().map(|part| part.read().unwrap()).collect();
     let tools = parts.iter().filter_map(|part| match part {
         Part::Tool(tool) => Some((&*tool.name, tool.status, tool.documents.len())),

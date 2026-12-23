@@ -24,10 +24,20 @@ pub fn reply(status: StatusCode, content: &impl Serialize) -> Response<Body> {
     response
 }
 
+/// Plain words, for a program that shows them as they are.
+pub fn text(status: StatusCode, words: &'static str) -> Response<Body> {
+    let mut response = Response::new(whole(words));
+    *response.status_mut() = status;
+    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("text/plain;charset=utf-8"));
+    response
+}
+
 pub fn too_many() -> Response<Body> {
     reply(StatusCode::TOO_MANY_REQUESTS, &json!({ "error": "Too many attempts. Try again in a minute." }))
 }
 
 pub fn too_old() -> Response<Body> {
-    reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." }))
+    let mut response = Response::new(whole("unknown or expired ticket"));
+    *response.status_mut() = StatusCode::NOT_FOUND;
+    response
 }

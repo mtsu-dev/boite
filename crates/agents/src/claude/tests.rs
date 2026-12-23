@@ -1,11 +1,23 @@
 //! Lines Claude Code 2.1 really wrote, cut down to what is read of them.
 
+mod alone;
+mod answers;
+mod changes;
+mod fits;
+mod starts;
+mod words;
+
 use super::*;
-use crate::{Failure, Protocol, Reply};
+use crate::{Cached, Compaction, Failure, Launch, Protocol, Reply};
 use api::{
-    messages::{Document, ToolStatus},
-    threads::BackgroundKind,
+    context::ContextMode,
+    messages::{Document, Part, ToolStatus},
+    threads::{BackgroundKind, BackgroundState},
 };
+
+fn limited(tokens: u64) -> Session {
+    Session { compaction: Some(Compaction { tokens: Some(tokens), ..Compaction::default() }), ..Session::default() }
+}
 
 /// A conversation that moves to another core after every line.
 struct Talk(Box<dyn Codec>);
@@ -78,6 +90,16 @@ fn usage(results: u32) -> Event {
     })
 }
 
+const MODEL: &str = "claude-sonnet-5-6";
+
+/// It answers a prompt.
+fn begun() -> Talk {
+    let mut talk = Talk::new(&Session { model: Some(MODEL.into()), ..Session::default() });
+    let prompt = talk.prompt("one");
+    talk.reads([state(&prompt, "started"), init()]);
+    talk
+}
+
 #[test]
 fn an_edit_is_written_then_done() {
     let mut talk = Talk::new(&Session::default());
@@ -88,7 +110,8 @@ fn an_edit_is_written_then_done() {
     let input = json!({ "file_path": "/a", "old_string": "x", "new_string": "y" });
     let written = [
         json!({ "type": "message_start", "message": { "id": "m1", "model": "claude-sonnet-5-6",
-            "usage": { "input_tokens": 1000, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200 } } }),
+            "usage": { "input_tokens": 1000, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200,
+                "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 30 } } } }),
         json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "I fix." } }),
         json!({ "type": "content_block_start", "index": 1,
             "content_block": { "type": "tool_use", "id": "t1", "name": "Edit", "input": {} } }),
@@ -96,10 +119,12 @@ fn an_edit_is_written_then_done() {
             "delta": { "type": "input_json_delta", "partial_json": "{\"file" } }),
     ];
     let call = Tool { tool_id: "t1".into(), name: "Edit".into(), input: json!({}), ..Tool::default() };
-    let begun = Tool { input_text: Some(String::new()), ..call.clone() };
+    let begun = Tool { input_text: Some(Some(String::new())), ..call.clone() };
     let text = Event::Input { tool_id: "t1".into(), text: "{\"file".into() };
-    let context = |window| Event::Context { tokens: 1230, window };
-    let expected = [context(None), Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
+    let context = |window| Event::Context { tokens: 1230, window, breakdown: None };
+    let begins = Event::Request("m1".into());
+    let kept = Event::Cached(Some(Cached { seconds: 3600, most: None, reported: true }));
+    let expected = [begins, context(None), kept, Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
     assert_eq!(talk.reads(written.map(stream)), expected);
 
     let says = |block: Value, parent: Value| {
@@ -142,7 +167,7 @@ fn an_older_version_gives_no_cost() {
     old.as_object_mut().unwrap().remove("model_usage_since_last_result");
     let events = talk.reads([state(&prompt, "started"), old]);
     let used = Usage { input_tokens: 7, output_tokens: 2, ..Usage::default() };
-    assert_eq!(events, [Event::Usage(used), Event::Done(Outcome::Done)]);
+    assert_eq!(events[1..], [Event::Usage(used), Event::Done(Outcome::Done)]);
 }
 
 #[test]
@@ -177,6 +202,12 @@ fn what_it_left_running_starts_a_turn() {
     assert_eq!(events[0], Event::Background(vec![]));
     assert!(matches!(&events[2], Event::Begin { .. }), "{events:?}");
     assert_eq!(events.last(), Some(&Event::Done(Outcome::Done)));
+
+    let states = [("completed", BackgroundState::Completed), ("failed", BackgroundState::Error)];
+    for (status, state) in states.into_iter().chain([("stopped", BackgroundState::Cancelled)]) {
+        let over = json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "status": status });
+        assert_eq!(talk.reads([over]), [Event::Over { id: "b1".into(), state }]);
+    }
 }
 
 #[test]
@@ -194,7 +225,7 @@ fn a_failure_says_what_to_do() {
         ("server_error", 529, "Overloaded", Failure::Busy, "Claude is overloaded"),
         ("invalid_request", 400, "Prompt is too long", Failure::Other, "Claude refused the request as invalid. Prompt"),
         ("new_one", 400, "", Failure::Other, "Claude stopped on an API error (new_one)."),
-        ("unknown", 400, "Autocompact is thrashing: ", Failure::Other, "Claude could not compact this conversation"),
+        ("unknown", 400, "Autocompact is thrashing: ", Failure::Full, "Claude could not compact this conversation"),
     ] {
         let mut talk = Talk::new(&Session::default());
         let prompt = talk.prompt("one");
@@ -227,22 +258,33 @@ fn an_answer_goes_back_as_it_was_asked() {
     let session = Session::default();
     let mut talk = Talk::new(&session);
     talk.prompt("one");
+    // What is allowed for good is the person's to say, and ours to remember.
     let rule = json!({ "type": "addRules", "behavior": "allow", "destination": "localSettings" });
-    let offers = json!({ "permission_suggestions": [rule, { "type": "setMode", "mode": "acceptEdits" }] });
-    let (events, sent) = talk.asks("Bash", offers);
+    let (events, sent) = talk.asks("Bash", json!({ "permission_suggestions": [rule] }));
     assert!(matches!(&events[..], [Event::Ask(ask)] if ask.id == "r1") && sent.is_empty());
     let answer = |reply| Command::Answer { ask: "r1".into(), reply };
     let sent = talk.command(answer(Reply::Allow { always: true }));
-    let rules = json!([{ "type": "addRules", "behavior": "allow", "destination": "session" }]);
-    assert_eq!(sent[0]["response"]["response"]["updatedPermissions"], rules);
-    assert_eq!(talk.asks("Bash", json!({})).1.len(), 1, "the same call is allowed from now on");
+    let told = &sent[0]["response"]["response"];
+    assert_eq!((&told["behavior"], &told["updatedPermissions"]), (&json!("allow"), &Value::Null));
 
     // In Auto nobody is asked, whatever the program would rather do.
     let auto = Session { permission_mode: PermissionMode::BypassPermissions, ..session.clone() };
     let (_, sent) = talk.does(|codec, out| assert!(codec.adapt(&session, &auto, out)));
     assert_eq!(sent[0]["request"], json!({ "subtype": "set_permission_mode", "mode": "bypassPermissions" }));
-    let (events, sent) = talk.asks("Bash", json!({ "decision_reason_type": "safetyCheck" }));
-    assert_eq!((events.len(), &sent[0]["response"]["response"]["behavior"]), (0, &json!("deny")));
+    let check = |more: Value| {
+        let mut check = json!({ "suppress_always_allow_rule": true, "decision_reason": "\u{1b}[1;31mempty\u{1b}[0m" });
+        check.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        check
+    };
+    let (events, sent) = talk.asks("Bash", check(json!({})));
+    let told = &sent[0]["response"]["response"];
+    assert_eq!((events.len(), &told["behavior"]), (0, &json!("deny")));
+    assert!(told["message"].as_str().unwrap().contains("approval here (empty), and"), "{told}");
+    // A rule or a hook of the person asks all the same.
+    let rule = json!({ "matched_ask_rule": { "source": "userSettings" } });
+    for asks in [check(rule), json!({ "decision_reason_type": "hook" })] {
+        assert_eq!(talk.asks("Bash", asks).0.len(), 1);
+    }
 
     let other = Session { cwd: "/elsewhere".into(), ..auto.clone() };
     talk.does(|codec, out| assert!(!codec.adapt(&auto, &other, out), "a folder is for the life of a process"));
@@ -273,6 +315,7 @@ fn a_context_leaves_out_what_it_does_not_keep() {
         hooks: false,
         tools: Some(vec!["Bash".into(), "Read".into()]),
         rules: None,
+        partly: vec![],
     };
     let (args, marks) = started(Some(light.clone()));
     assert!(args.contains("--tools Bash,Read --strict-mcp-config --settings"), "{args}");
@@ -282,13 +325,21 @@ fn a_context_leaves_out_what_it_does_not_keep() {
     assert_eq!(started(Some(kept)), (started(None).0, "light,,".into()));
     assert_eq!(started(None).1, ",,");
 
+    // Its limit is said as the window that has it. One that no window has is left to it.
+    for (limit, window) in [(200_000, Some("233000")), (50_000, None), (990_000, None)] {
+        let (args, _) = launched(limited(limit));
+        let (_, said) = args.split_once("autoCompactWindow\":").unzip();
+        assert_eq!(said.and_then(|said| said.split([',', '}']).next()), window, "{args}");
+    }
+
     // A mochi works from its own brain.
     let session = Session { mochi: true, ..Session::default() };
     let mut out = Out::default();
     Claude::open(&session, &mut out);
     let (args, marks) = launched(session);
     assert!(args.contains(r#""disableAllHooks":true"#) && args.contains(r#""outputStyle":"default""#), "{args}");
-    assert_eq!(marks, ",,1");
+    assert!(args.contains(r#""claudeMdExcludes":["**"]"#), "{args}");
+    assert_eq!(marks, ",,");
     let opened: Value = serde_json::from_str(&out.stdin).unwrap();
     assert_eq!(opened["request"]["skills"], json!([]));
 }

@@ -4,8 +4,9 @@ use crate::{
     args::Args,
     boite::{Boite, Said},
     show::{at_line, from_here},
+    usage,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use api::{
     panel::Surface,
     questions::{Ask, AskParams, DecisionAsk, List, Question},
@@ -14,14 +15,16 @@ use api::{
 
 pub async fn ask(boite: Boite) -> Result<Said> {
     let (thread_id, text) = (boite.thread()?, boite.word(0, "a question")?.to_string());
-    let (options, multiple) = (boite.args.words[1..].to_vec(), boite.args.has("--multiple"));
+    let options = boite.args.words[1..].to_vec();
+    // The card of a decision has none, not even a no.
+    let multiple = boite.args.has("--multiple").then_some(true).into();
     let open = boite.args.text("--open").map(Into::into);
     let (options, decision) = match decision(&boite.args, &options)? {
         Some(decision) => (vec![], Some(decision)),
         None => (options, None),
     };
     let next = if decision.is_some() {
-        "Do none of it yet. The answer, Go or Not yet, arrives as a message quoting the title; go on with what needs no Go."
+        "Wait for the answer, a message: Go is good once, for exactly these lines; Not yet means nothing goes."
     } else {
         "Keep working. The answer arrives as a message quoting the question; without one, go on with a sensible default."
     };
@@ -34,12 +37,21 @@ fn decision(args: &Args, lines: &[String]) -> Result<Option<DecisionAsk>> {
     let (not_done, review) = (args.text("--not-done"), args.text("--review"));
     if !args.has("--decide") {
         if not_done.or(review).is_some() {
-            bail!("--not-done and --review go with --decide");
+            usage!("--not-done and --review go with ask --decide");
         }
         return Ok(None);
     }
-    let not_done = not_done.context("--decide needs --not-done: what you leave undone")?.into();
-    Ok(Some(DecisionAsk { lines: lines.to_vec(), not_done, review: review.map(reviewed).transpose()? }))
+    if lines.is_empty() {
+        usage!("ask --decide needs the title, then one argument per line of exactly what goes");
+    }
+    let Some(not_done) = not_done else { usage!("ask --decide needs --not-done \"<what you leave undone>\"") };
+    if args.has("--multiple") || args.has("--open") {
+        usage!(
+            "ask --decide takes no --multiple or --open: the card offers Go and Not yet, and --review opens what to check"
+        );
+    }
+    let not_done = not_done.into();
+    Ok(Some(DecisionAsk { lines: lines.to_vec(), not_done, review: review.map(reviewed).transpose()?, mail: None }))
 }
 
 fn reviewed(what: &str) -> Result<Surface> {
@@ -60,22 +72,23 @@ pub async fn list(boite: Boite) -> Result<Said> {
     if waiting.is_empty() {
         return Said::new(["questions: none".into()], &waiting);
     }
-    Said::new(waiting.iter().flat_map(lines), &waiting)
+    Said::new(waiting.iter().flat_map(|question| lines(question, None)), &waiting)
 }
 
-pub fn lines(question: &Question) -> Vec<String> {
+pub fn lines(question: &Question, machine: Option<&String>) -> Vec<String> {
     let kind = match (question.options.is_empty(), question.multiple) {
         (true, _) => "free text",
         (_, true) => "several options",
         (_, false) => "one option",
     };
     let or_text = if question.allow_text && !question.options.is_empty() { ", or text" } else { "" };
-    let first = format!("question {} ({}, {kind}{or_text}): {}", question.id, question.thread_id, question.text);
-    let options = question.options.iter().map(|option| format!("  option {}: {}", option.id, option.label));
-    let mut lines: Vec<_> = [first].into_iter().chain(options).collect();
+    let there = machine.map(|machine| format!("{machine}/")).unwrap_or_default();
+    let mut lines =
+        vec![format!("question {} ({there}{}, {kind}{or_text}): {}", question.id, question.thread_id, question.text)];
     if let Some(DecisionAsk { lines: goes, not_done, .. }) = &question.decision {
         lines.extend(goes.iter().map(|line| format!("  goes: {line}")));
         lines.push(format!("  not done: {not_done}\n  only the owner answers it"));
     }
+    lines.extend(question.options.iter().map(|option| format!("  option {}: {}", option.id, option.label)));
     lines
 }

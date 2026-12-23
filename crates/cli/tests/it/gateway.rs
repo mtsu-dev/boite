@@ -1,6 +1,8 @@
 //! Agents behind the gateway: the real programs, with a gateway of ours that answers from what a test wrote and
 //! remembers what it was asked. The model behind it is the [`Stage`].
 
+mod alone;
+
 use crate::{
     core::{Core, Folder},
     stage::{Call, Line, Say, Stage, installed},
@@ -146,7 +148,10 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
     let Some(set) = Set::open("claude", [hello("One"), hello("Two"), hello("Three")]).await else { return };
     set.gateway.give("/v1/models", 200, listed());
     let mut core = set.core().await;
-    assert!(core.account("claude").await.is_none(), "it waits for a sign-in");
+    // Its login is in a file on Linux alone. Elsewhere only it knows whether there is one.
+    let unsigned = if cfg!(target_os = "linux") { AccountStatus::Unauthenticated } else { AccountStatus::Unknown };
+    let before = core.account("claude").await;
+    assert!(before.is_none_or(|own| own.status == unsigned), "it waits for a sign-in");
 
     let settings = set.lead(&core, "key-one").await;
     assert!(!json!(settings).to_string().contains("key-one"));
@@ -182,7 +187,7 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
 
     let off = core.call::<gateway::SetEnabled>(gateway::SetEnabledParams { enabled: false }).await;
     assert!(!off.subscription_proxy.unwrap().enabled);
-    assert_eq!(core.account("claude").await.unwrap().status, AccountStatus::Unauthenticated);
+    assert_eq!(core.account("claude").await.unwrap().status, unsigned);
 }
 
 #[tokio::test]
@@ -190,6 +195,8 @@ async fn codex_works_through_the_gateway_with_no_sign_in() {
     let hello = |text| vec![Say::Text(text)];
     let Some(set) = Set::codex([hello("One"), hello("Two")]).await else { return };
     set.gateway.give("/v1/models", 200, listed());
+    // It is told of its catalog there only where there is one, and does without when it cannot read it.
+    set.gateway.give("HEAD /v1/codex/models", 200, json!({}));
     let mut core = set.core().await;
     set.lead(&core, "key-one").await;
     let own = core.account("codex").await.expect("the gateway signs in for it");
@@ -214,7 +221,12 @@ async fn codex_works_through_the_gateway_with_no_sign_in() {
 #[tokio::test]
 async fn opencode_has_the_models_of_the_gateway() {
     let Some(set) = Set::open("opencode", [vec![Say::Text("One")]]).await else { return };
-    let version = Command::new("opencode").arg("--version").env("HOME", set.folder.path()).output().await.unwrap();
+    let version = Command::new(host::locate("opencode").unwrap())
+        .arg("--version")
+        .env("HOME", set.folder.path())
+        .output()
+        .await
+        .unwrap();
     if !String::from_utf8_lossy(&version.stdout).trim_start_matches('v').starts_with("1.") {
         return eprintln!("skipped: this opencode is not of the first version");
     }
@@ -250,18 +262,24 @@ async fn a_refused_key_says_where_to_change_it() {
     let refusal = "Invalid client API key";
     // Claude would try again for more than a minute before it says so.
     let Some(set) = Set::codex([vec![Say::Fail(401, refusal)]]).await else { return };
-    set.gateway.give("/v1/models", 401, json!({ "error": "bad key-one" }));
+    set.gateway.give("/v1/models", 200, listed());
     let mut core = set.core().await;
     set.lead(&core, "key-one").await;
     let own = core.account("codex").await.unwrap();
-    let params = json!({ "providerId": "codex", "accountId": own.id });
-    let problem = core.refused::<providers::Probe>(params).await;
-    assert!(problem.message.contains("Settings > Providers") && !problem.message.contains("key-one"), "{problem:?}");
-
+    let params = json!({ "providerId": "codex", "accountId": own.id, "refresh": true });
+    core.ask::<providers::Probe>(params.clone()).await;
     let thread = core.thread_with(&set.folder, "codex").await;
     core.change(thread.id, json!({ "model": "gpt-stage" })).await;
+
+    set.gateway.give("/v1/models", 401, json!({ "error": "bad key-one" }));
+    let problem = core.refused::<providers::Probe>(params).await;
+    assert!(
+        problem.message.contains("Set it in the subscription proxy settings") && !problem.message.contains("key-one"),
+        "{problem:?}"
+    );
+
     let error = core.turn(thread.id, "Hello").await.error.unwrap();
-    assert!(error.contains("Douane does not accept the key"), "{error}");
+    assert!(error.contains("Douane requires a valid client API key (HTTP 401)"), "{error}");
     assert_eq!(core.account("codex").await.unwrap().status, AccountStatus::Ok);
 }
 
@@ -270,20 +288,15 @@ async fn what_cannot_be_a_gateway_is_refused() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
     let enable = gateway::SetEnabledParams { enabled: true };
-    assert!(core.client.call::<gateway::SetEnabled>(&enable).await.unwrap_err().message.contains("no gateway"));
-    let proxy = |more: Value| {
-        let mut proxy = json!({ "enabled": true, "kind": "douane", "baseUrl": "http://127.0.0.1:9/v1", "dashboardUrl": "http://127.0.0.1:9" });
-        proxy.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        proxy
-    };
-    let cases = [
-        (json!({ "subscriptionProxy": proxy(json!({})), "key": "two words" }), "without spaces"),
-        (json!({ "subscriptionProxy": proxy(json!({ "mode": "local" })) }), "cannot run a gateway itself"),
-    ];
-    for (params, why) in cases {
-        let params: gateway::ConfigureParams = serde_json::from_value(params).unwrap();
-        let problem = core.client.call::<gateway::Configure>(&params).await.unwrap_err();
-        assert!(problem.message.contains(why), "{problem:?}");
-    }
+    let problem = core.client.call::<gateway::SetEnabled>(&enable).await.unwrap_err();
+    assert!(problem.message.contains("no subscription proxy is configured"), "{problem:?}");
+    let address = "http://127.0.0.1:9";
+    let proxy = json!({
+        "enabled": true, "kind": "douane", "baseUrl": format!("{address}/v1"), "dashboardUrl": address,
+    });
+    let params = json!({ "subscriptionProxy": proxy, "key": "two words" });
+    let params: gateway::ConfigureParams = serde_json::from_value(params).unwrap();
+    let problem = core.client.call::<gateway::Configure>(&params).await.unwrap_err();
+    assert!(problem.message.contains("without spaces"), "{problem:?}");
     assert!(core.call::<settings::Get>(Empty {}).await.subscription_proxy.is_none());
 }

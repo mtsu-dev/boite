@@ -1,5 +1,6 @@
 //! What is still being tried. Each app has its own switches, and a phone may follow those of the desktop app.
 
+use super::apps::{self, App};
 use crate::{
     Caller,
     error::Result,
@@ -7,6 +8,7 @@ use crate::{
     update::VERSION,
 };
 use api::settings::{DesktopExperiments, Prefer, Preferences, Preferred};
+use std::sync::Arc;
 
 /// The builds, from the one everybody has.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -56,6 +58,55 @@ pub fn runs(setting: &str) -> bool {
     EXPERIMENTS.iter().all(|(_, first, name)| *name != setting || build(&VERSION) >= *first)
 }
 
+/// Whether there is such an experiment, in any build.
+pub fn exists(id: &str) -> bool {
+    EXPERIMENTS.iter().any(|(name, ..)| *name == id)
+}
+
+/// Those that each app switches by itself, in this build.
+pub fn switches() -> impl Iterator<Item = &'static str> {
+    let is_one = |(_, first, setting): &&(&str, Build, &str)| {
+        *first != Release && setting.is_empty() && build(&VERSION) >= *first
+    };
+    EXPERIMENTS.iter().filter(is_one).map(|(id, ..)| *id)
+}
+
+/// Those that run for an app that has some on: one that everybody has does, whatever it says.
+pub fn of_an_app(is_on: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    let runs = |(id, first, _): &&(&str, Build, &str)| *first == Release || (build(&VERSION) >= *first && is_on(id));
+    EXPERIMENTS.iter().filter(runs).map(|(id, ..)| *id).collect()
+}
+
+/// Why nobody can switch an experiment here, if so.
+pub fn has_no_switch(id: &str) -> Option<String> {
+    match EXPERIMENTS.iter().find(|(name, ..)| *name == id)?.1 {
+        Release => {
+            Some(format!("experiment.{id} is no longer an experiment: it is on in every build and has no switch"))
+        }
+        first => is_not_in(first).map(|why| format!("experiment.{id} {why}")),
+    }
+}
+
+/// Why this build does not have the experiment of a setting, if so.
+pub fn lacks(setting: &str) -> Option<String> {
+    let (id, first, _) = EXPERIMENTS.iter().find(|(.., name)| *name == setting)?;
+    is_not_in(*first).map(|why| format!("experiment.{id} {why}"))
+}
+
+/// Which builds have what is first in one, for somebody who runs another.
+fn is_not_in(first: Build) -> Option<String> {
+    let own = build(&VERSION);
+    let (builds, way) = match first {
+        Nightly => {
+            ("Nightly and Dev", "switch the update channel to Nightly in Settings > Machines and updates to try it")
+        }
+        Release | Dev => ("Dev", "it is still being built and no published build has it"),
+    };
+    let own_name = if own == Release { "a Release" } else { "a Nightly" };
+    (own < first)
+        .then(|| format!("runs in {builds} builds only, and this machine runs {own_name} ({}): {way}", *VERSION))
+}
+
 /// Whether this build has an experiment.
 pub fn has(id: &str) -> bool {
     EXPERIMENTS.iter().all(|(name, first, _)| *name != id || build(&VERSION) >= *first)
@@ -69,30 +120,41 @@ pub fn build(version: &str) -> Build {
     }
 }
 
-async fn prefer(ctx: Ctx, Preferences { experiments, language, .. }: Preferences) -> Result<Preferred> {
-    let mut hub = ctx.app.hub.lock();
-    if let Some(Some(origin)) = hub.origin(ctx.client) {
-        origin.language = Some(language);
-    }
-    // A phone may say so too.
-    let near = hub.desktop(ctx.client).filter(|_| ctx.caller == Caller::Owner);
-    let mut desktop = ctx.app.desktop.lock();
-    if let Some(near) = near
-        && (near || !desktop.near)
-    {
-        let is_on = |id: &&str| experiments.0.iter().any(|on| on == id);
-        let chosen = EXPERIMENTS.iter().map(|(id, ..)| *id).filter(is_on).map(String::from).collect();
-        desktop.near = near;
-        if desktop.chosen.replace(chosen) != desktop.chosen {
+async fn prefer(ctx: Ctx, said: Preferences) -> Result<Preferred> {
+    let app = Arc::new(App::read(&said)?);
+    let (before, preferred) = {
+        let mut hub = ctx.app.hub.lock();
+        let from = hub.origin(ctx.client).and_then(|origin| {
+            let origin = origin.as_mut()?;
+            origin.language = Some(said.language);
+            Some(origin.clone())
+        });
+        let before = ctx.app.apps.lock().hear(ctx.client, app.clone(), from, |client| hub.knows(client));
+        // A phone may say that it is a desktop app too.
+        let near = hub.desktop(ctx.client).filter(|_| ctx.caller == Caller::Owner);
+        let mut desktop = ctx.app.desktop.lock();
+        if let Some(near) = near.filter(|near| *near || !desktop.near)
+            && desktop.follow(&said, near)
+        {
             let (experiments, chosen) = desktop.told().unwrap_or_default();
             hub.emit(&DesktopExperiments { experiments, chosen });
         }
-    }
-    let (desktop, desktop_chosen) = desktop.told().unzip();
-    Ok(Preferred { ok: true, desktop, desktop_chosen })
+        let (desktop, desktop_chosen) = desktop.told().unzip();
+        (before, Preferred { ok: true, desktop, desktop_chosen })
+    };
+    ctx.app.write(|tx| apps::settle(tx, &app, before.as_deref()))?;
+    Ok(preferred)
 }
 
 impl Desktop {
+    /// Whether it chose others than those it had.
+    fn follow(&mut self, said: &Preferences, near: bool) -> bool {
+        let is_on = |id: &&str| said.experiments.0.iter().any(|on| on == id);
+        let chosen = EXPERIMENTS.iter().map(|(id, ..)| *id).filter(is_on).map(String::from).collect();
+        self.near = near;
+        self.chosen.replace(chosen) != self.chosen
+    }
+
     /// Those that run in this build, and those it chose, which a phone of another build reads its own way.
     fn told(&self) -> Option<(Vec<String>, Vec<String>)> {
         let chosen = self.chosen.as_ref()?;

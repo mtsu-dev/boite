@@ -7,11 +7,11 @@ use crate::{
     team::spawn,
 };
 use api::{
-    branches,
+    accounts, branches,
     composer::{self, Section, Standing},
     messages::{Part, Role},
     permissions,
-    threads::{self, ThreadParams},
+    threads::{self, PermissionMode, ThreadParams},
     turns::{self, ToolCompleted, TurnStatus},
 };
 
@@ -27,18 +27,19 @@ async fn what_waits_leaves_by_itself_and_once() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let input = key(Section::Inputs, thread.id);
+    // A client sent the last one already.
+    let sent = core.prompt_as("d", thread.id, "Four").await;
+    core.finished(sent.id).await;
     let running = core.busy(thread.id).await;
     let mut other = item("c", "Three");
     other["choice"] = json!({ "providerId": "echo", "accountId": thread.account_id, "permissionMode": "default",
-        "model": "another", "effort": null });
+        "model": thread.model, "effort": "low" });
     let file = keep(&core, note("A list")).await;
     let mut second = item("b", "Two");
     second["attachments"] = json!([file]);
     let queued = json!([item("a", "One"), second, other, item("d", "Four")]);
     let kept = put(&core.client, &input, 0, written("Not yet", queued)).await;
-    assert_eq!(waiting(&kept), (vec!["One", "Two", "Three", "Four"], None));
-    // A client sent the last one as well.
-    core.prompt_as("d", thread.id, "Four").await;
+    assert_eq!(waiting(&kept), (vec!["One", "Two", "Three"], None));
 
     // The core stops while they wait, and nobody is there when it is back.
     core.crash().await;
@@ -47,10 +48,10 @@ async fn what_waits_leaves_by_itself_and_once() {
     core.queue(&input, &["Three"]).await;
     let (joined, third) = (core.next_finished().await, core.next_finished().await);
     assert_eq!([joined.status, third.status], [TurnStatus::Done; 2]);
-    assert_eq!(core.said(thread.id).await, ["/busy No room.", "Four", "One\n\nTwo", "Three"]);
-    let models = [&joined, &third].map(|turn| turn.execution.model.as_deref());
-    assert_eq!(models, [thread.model.as_deref(), Some("another")], "{joined:?} {third:?}");
-    assert_eq!(core.row(thread.id).await.model, thread.model);
+    assert_eq!(core.said(thread.id).await, ["Four", "/busy No room.", "One\n\nTwo", "Three"]);
+    let efforts = [&joined, &third].map(|turn| turn.execution.effort.as_deref());
+    assert_eq!(efforts, [thread.effort.as_deref(), Some("low")], "{joined:?} {third:?}");
+    assert_eq!(core.row(thread.id).await.effort, thread.effort);
     let answers = core.messages(thread.id).await;
     assert!(answers.iter().any(|said| words(&said.parts).contains("note.txt")), "the agent has the file");
 
@@ -86,9 +87,18 @@ async fn what_cannot_leave_stays_and_says_why() {
     assert_eq!(core.queue(&input, &[]).await.revision, sent.record.revision + 1);
     core.next_finished().await;
 
+    // Or sent at once by a person who had not read it yet.
+    let mut value = written("", json!([item("e", "As it is")]));
+    value["input"]["queued"][0]["afterCompaction"] = json!(failed.id);
+    let asked = json!({ "section": "inputs", "id": thread, "expectedRevision": sent.record.revision + 1, "value": value,
+        "sendNow": true });
+    let sent = core.ask::<composer::Put>(asked).await;
+    assert_eq!(waiting(&sent.record), (vec![], None));
+    core.next_finished().await;
+
     // The plan is used up: it is waited for, and given up.
     let limit = item("c", "/limit 3600000");
-    let seen = sent.record.revision + 1;
+    let seen = sent.record.revision;
     put(&core.client, &input, seen, written("", json!([limit, item("d", "/loop look")]))).await;
     let held = core.queue(&input, &["/loop look"]).await;
     core.hear::<threads::Updated>(|threads::Updated(row)| json!(row)["retry"]["kind"] == "usage-limit").await;
@@ -152,13 +162,15 @@ async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let input = key(Section::Inputs, thread.id);
-    let running = core.prompt(thread.id, "[permission] Then [tool:1] on [sleep:100][tool:1] at last").await;
+    let running = core.prompt(thread.id, "[permission] Then [tool:1] on\n/hear\n[tool:1] at last").await;
     let asked = core.hear::<permissions::Requested>(|_| true).await.0;
     let mut other = item("b", "For another");
     other["choice"] = json!({ "providerId": "echo", "accountId": thread.account_id, "permissionMode": "default",
-        "model": "another", "effort": null });
+        "model": thread.model, "effort": "low" });
     put(&core.client, &input, 0, written("", json!([item("a", "Look here"), other]))).await;
-    core.allow(asked.id).await;
+    // Other permissions answer what was asked, and leave the prompt for this turn.
+    core.change(thread.id, json!({ "permissionMode": "yolo" })).await;
+    core.hear::<permissions::Resolved>(|answered| answered.request_id == asked.id).await;
 
     let ended = core.hear::<ToolCompleted>(|event| event.turn_id == running.id).await;
     core.queue(&input, &["For another"]).await;
@@ -172,7 +184,7 @@ async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
     assert_eq!(said, [user, agent, user, agent], "what it says next is below what it was told");
     assert_eq!(words(&messages[2].parts), "Look here");
     let answer = [&messages[1], &messages[3]].map(|said| words(&said.parts));
-    assert!(answer.concat().contains("Look here\n") && answer[1].ends_with(" at last\n"), "{answer:?}");
+    assert!(answer.concat().contains("Look here") && answer[1].ends_with(" at last"), "{answer:?}");
     core.stop().await;
 }
 
@@ -187,9 +199,57 @@ async fn what_waits_joins_a_turn_whose_next_call_began_at_once() {
     put(&core.client, &input, 0, written("", json!([item("a", "Look here")]))).await;
     core.allow(asked.id).await;
 
-    core.queue(&input, &[]).await;
+    let ended = core.hear::<ToolCompleted>(|event| event.turn_id == running.id).await.boundary;
+    let left = core.queue(&input, &[]).await;
     assert_eq!(core.messages(thread).await[2].head.turn_id, running.id);
+
+    // One that was written before that call ended, and comes after, is not late for it. One written since waits.
+    let late = put(&core.client, &input, left.revision, written("", json!([item("b", "And here")]))).await;
+    assert_eq!(waiting(&late), (vec![], None));
+    assert_eq!(core.said(thread).await.len(), 3);
+    let mut next = item("c", "For later");
+    next["afterBoundary"] = ended.into();
+    let kept = put(&core.client, &input, late.revision, written("", json!([next]))).await;
+    assert_eq!(waiting(&kept).0, ["For later"]);
     core.stop_turn(&running).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_waits_is_for_what_was_chosen_as_it_was_written() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let input = key(Section::Inputs, thread.id);
+    let other = core.ask::<accounts::Add>(json!({ "providerId": "echo", "label": "Other" })).await.id;
+    let running = core.prompt(thread.id, "[permission][tool:1] done").await;
+    let asked = core.hear::<permissions::Requested>(|_| true).await.0;
+    put(&core.client, &input, 0, written("", json!([item("a", "One")]))).await;
+    for account in [other, thread.account_id] {
+        core.change(thread.id, json!({ "accountId": account })).await;
+    }
+    core.allow(asked.id).await;
+    core.finished(running.id).await;
+    let left = core.queue(&input, &[]).await.revision;
+    let one = core.next_finished().await;
+    let of = core.messages(thread.id).await.into_iter().rfind(|said| said.head.role == Role::User).unwrap();
+    assert_eq!((of.head.turn_id, &*words(&of.parts)), (one.id, "One"), "what was chosen since is for the next turn");
+
+    // It goes where it was written for, and only the permissions are those of now.
+    let running = core.busy(thread.id).await;
+    let mut kept = put(&core.client, &input, left, written("", json!([item("b", "Two")]))).await;
+    core.change(thread.id, json!({ "accountId": other, "permissionMode": "acceptEdits" })).await;
+    let queued = &mut kept.value.as_mut().unwrap().input.queued;
+    queued.push(serde_json::from_value(item("c", "Three")).unwrap());
+    put(&core.client, &input, kept.revision, json!(kept.value)).await;
+    core.stop_turn(&running).await;
+    let [two, three] = [core.next_finished().await, core.next_finished().await].map(|turn| turn.execution);
+    assert_eq!([two.account_id, three.account_id], [thread.account_id, other]);
+    assert_eq!([two.permission_mode, three.permission_mode], [PermissionMode::AcceptEdits; 2]);
+    let row = core.row(thread.id).await;
+    assert_eq!((row.account_id, row.permission_mode), (other, PermissionMode::AcceptEdits));
+    // Each account goes on with a session of its own.
+    assert_ne!(two.session_generation, three.session_generation);
     core.stop().await;
 }
 

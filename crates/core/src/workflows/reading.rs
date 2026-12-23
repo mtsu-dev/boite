@@ -4,9 +4,10 @@ use super::{
     plan::{Checked, NAME, wrong},
     values::{holes, is_name},
 };
+use crate::context;
 use api::{
     team::CONVERSATION,
-    workflows::{Condition, Repeat, Shape, Step},
+    workflows::{Borrowed, Condition, Repeat, Shape, Step},
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -79,6 +80,8 @@ impl Reading<'_> {
             );
         }
         let (model, effort) = (text("model", 256)?, text("effort", 32)?);
+        let trimmed = |text: String| text.trim().to_string();
+        let (machine, project) = (text("machine", 128)?.map(trimmed), text("project", 4096)?.map(trimmed));
         let task = words(step.get("task"), &format!("{at}.task"), TASK)?;
         let title = step.get("title").map(|title| words(Some(title), &format!("{at}.title"), NAME)).transpose()?;
         let after = step.get("after").map(|after| self.after(after)).transpose()?;
@@ -101,6 +104,18 @@ impl Reading<'_> {
         let Ok(context) = context else {
             wrong!("{at}.context: expected a preset name or {{ preset, keep, drop, tools, rules }}")
         };
+        let compute = step.get("compute").map(|compute| borrowed(compute, at)).transpose()?;
+        if compute.is_some()
+            && (worktree || ["model", "profile", "effort", "context"].iter().any(|it| optional(it).is_some()))
+        {
+            wrong!("{at}.compute: the host owns model, effort, permissions, context and checkout");
+        }
+        if compute.is_some() && optional("project").is_some() {
+            wrong!("{at}.project: the shared-project host owns the checkout");
+        }
+        if let Some(Err(error)) = context.clone().map(context::read) {
+            wrong!("{at}.{}", error.problem().message);
+        }
         let profile = profile.filter(|name| name != CONVERSATION || profiles.contains(name));
         let id = self.id.to_string();
         let step = Step {
@@ -110,6 +125,8 @@ impl Reading<'_> {
             model,
             effort,
             context,
+            machine,
+            project,
             task,
             after,
             for_each,
@@ -118,6 +135,7 @@ impl Reading<'_> {
             repeat,
             checkpoint,
             worktree,
+            compute,
         };
         Ok((step, self.after))
     }
@@ -174,6 +192,26 @@ impl Reading<'_> {
         };
         Ok(Repeat { from: from.into(), until, max })
     }
+}
+
+/// The machine of somebody else that a step is for.
+fn borrowed(value: &Value, at: &str) -> Checked<Borrowed> {
+    let is_hex = |word: &str, long: &[usize]| {
+        long.contains(&word.len()) && word.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let is_sound = |it: &Borrowed| {
+        let ids = [&it.host.owner_core_id, &it.host.core_id];
+        ids.iter().all(|id| is_hex(id, &[64])) && is_hex(&it.base_commit, &[40, 64])
+    };
+    let Some(found) = serde_json::from_value::<Borrowed>(value.clone()).ok().filter(is_sound) else {
+        wrong!("{at}.compute: expected a shared-project endpoint and full base commit")
+    };
+    let names = [("sharedProjectId", 100), ("profileId", 128), ("host.projectId", 128)];
+    for (name, most) in names {
+        let given = name.split('.').try_fold(value, |value, part| value.get(part));
+        words(given, &format!("{at}.compute.{name}"), most)?;
+    }
+    Ok(found)
 }
 
 fn condition(value: &Value, field: &str) -> Checked<Condition> {

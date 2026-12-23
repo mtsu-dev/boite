@@ -86,8 +86,8 @@ methods! {
     /// All of them, or only the one that asks.
     Get = "agents.snapshot" (GetParams) -> Snapshot, DEVICE | AGENT;
     Save = "agents.profile.save" (SaveParams) -> Profile, OWNER;
-    /// An agent proposes a new one, on a card its person answers.
-    Create = "agents.create" (CreateParams) -> Requested, AGENT;
+    /// An agent makes a new one, or proposes it on a card its person answers: the settings say which.
+    Create = "agents.create" (CreateParams) -> CreateAnswer, AGENT;
     Approve = "agents.create.approve" (CardParams) -> Created, OWNER;
     /// The conversation of one, made again when it was lost.
     Open = "agents.open" (MochiParams) -> Opened, DEVICE;
@@ -96,6 +96,10 @@ methods! {
     SetAvatar = "agents.avatar.set" (SetAvatarParams) -> Profile, AGENT;
     GetConfig = "agents.runtime.get" (MochiParams) -> Config, DEVICE;
     Configure = "agents.runtime.configure" (ConfigureParams) -> Profile, OWNER;
+    /// The one that comes with Boite, made if there is none.
+    Ensure = "agents.builtin.ensure" (EnsureParams) -> Profile, OWNER;
+    /// It begins again: what it knew and how it was set are gone.
+    Reset = "agents.builtin.reset" (ResetParams) -> Profile, OWNER;
     SetLimits = "agents.limits.set" (Limits) -> Limits, OWNER;
     SetGrants = "agents.accounts.set" (GrantsParams) -> Vec<Grant>, OWNER;
     /// Its agent begins a session that knows only what its files say.
@@ -128,6 +132,26 @@ pub struct GetParams {
     /// Only the desk of this one, or none.
     #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub desk: Option<Option<MochiId>>,
+}
+
+/// Only a new one takes the name and the model.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EnsureParams {
+    pub kind: Builtin,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub selection: Option<Selection>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetParams {
+    pub agent_id: MochiId,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub selection: Option<Selection>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -163,6 +187,13 @@ pub struct CreateParams {
 pub struct Created {
     pub agent: Profile,
     pub thread_id: Option<ThreadId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CreateAnswer {
+    Made(Box<Created>),
+    Asked(Box<Requested>),
 }
 
 /// A card the person agrees with, and the value they chose instead when it is another.

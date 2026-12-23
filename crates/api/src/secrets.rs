@@ -5,10 +5,10 @@
 use crate::{
     AGENT,
     Audience::Everyone,
-    DEVICE, Done, ProjectId, RequestId, ThreadId, Time, TurnId,
+    DEVICE, Done, ProjectId, ThreadId, Time, TurnId,
     call::{events, methods},
     incidents::Scope,
-    none,
+    is_false, none,
     text::texts,
     threads::AboutParams,
 };
@@ -29,7 +29,7 @@ impl Typed {
 impl<'de> Deserialize<'de> for Typed {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         // The error of a library shows what it found instead.
-        let typed = String::deserialize(from).map_err(|_| de::Error::custom("a value is a text"))?;
+        let typed = String::deserialize(from).map_err(|_| de::Error::custom("expected text"))?;
         Ok(Self(Zeroizing::new(typed)))
     }
 }
@@ -65,12 +65,40 @@ impl FromStr for SecretRef {
         let is_one = text.strip_prefix("secret:sec_").is_some_and(|id| {
             (8..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
         });
-        // It may well be the value, given by mistake.
-        if is_one { Ok(Self(text.into())) } else { Err("a reference looks like secret:sec_...") }
+        // What it is instead stays unsaid: it may well be the value, given by mistake.
+        if is_one { Ok(Self(text.into())) } else { Err("expected a temporary secret:<id>; ask for it again") }
     }
 }
 
-texts!(SecretRef);
+/// What a card goes by. Whoever asks may choose it, to find the same card again.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CardId(String);
+
+impl CardId {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        let letters: [u8; 25] = crate::random("sreq_");
+        Self(str::from_utf8(&letters).expect("they are letters").into())
+    }
+}
+
+impl fmt::Display for CardId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for CardId {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let is_letter = |byte: u8| byte.is_ascii_alphanumeric() || b"_-".contains(&byte);
+        let is_one = (8..=64).contains(&text.len()) && text.bytes().all(is_letter);
+        if is_one { Ok(Self(text.into())) } else { Err("expected 8 to 64 letters, digits, _ or -") }
+    }
+}
+
+texts!(SecretRef, CardId);
 
 /// How long an agent may use a value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +126,7 @@ pub enum CardStatus {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretRequest {
-    pub id: RequestId,
+    pub id: CardId,
     pub thread_id: ThreadId,
     pub turn_id: TurnId,
     pub name: String,
@@ -115,7 +143,7 @@ pub struct SecretRequest {
 #[serde(rename_all = "camelCase")]
 pub struct SecretHeld {
     pub r#ref: SecretRef,
-    pub request_id: RequestId,
+    pub request_id: CardId,
     pub thread_id: ThreadId,
     pub name: String,
     pub lifetime: Lifetime,
@@ -151,13 +179,16 @@ pub struct AskParams {
     pub timeout_minutes: Option<u32>,
     /// The same one again is the same card.
     #[serde(default, skip_serializing_if = "none")]
-    pub request_id: Option<RequestId>,
+    pub request_id: Option<CardId>,
+    /// Of a key that a project had. None has any more.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub replace: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AskAnswer {
-    pub request_id: RequestId,
+    pub request_id: CardId,
     pub outcome: CardStatus,
     pub r#ref: Option<SecretRef>,
     pub storage: Storage,
@@ -179,13 +210,16 @@ pub enum Storage {
 #[serde(rename_all = "camelCase")]
 pub struct AnswerParams {
     pub thread_id: ThreadId,
-    pub request_id: RequestId,
+    pub request_id: CardId,
     #[serde(default, skip_serializing_if = "none")]
     pub value: Option<Typed>,
     #[serde(default)]
     pub lifetime: Lifetime,
     #[serde(default)]
     pub declined: bool,
+    /// For the project, as older clients could ask. Nothing is.
+    #[serde(default)]
+    pub keep: bool,
 }
 
 /// For a conversation, or for one that is yet to be made in this project.
@@ -315,7 +349,7 @@ pub struct Requested(pub SecretRequest);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resolved {
-    pub request_id: RequestId,
+    pub request_id: CardId,
     pub thread_id: ThreadId,
     pub status: CardStatus,
     pub r#ref: Option<SecretRef>,

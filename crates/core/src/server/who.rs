@@ -1,11 +1,17 @@
 //! Where a request comes from, and who makes it.
 
-use super::{Server, about::hostname};
+use super::{
+    Server,
+    about::hostname,
+    relay,
+    sealed::{Way, is_sealed},
+};
 use crate::{
     Caller,
+    agent::door,
     devices::{self, Known},
     error::{Error, Result},
-    group,
+    group, plugins,
     settings::settings,
     token,
 };
@@ -15,6 +21,18 @@ use std::net::IpAddr;
 
 /// What this machine calls itself.
 pub(crate) const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// What a program in front of the core says of whom it passes on.
+const PASSED: [&str; 8] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-forwarded-port",
+    "x-real-ip",
+    "tailscale-funnel-request",
+    relay::LINK,
+];
 
 impl Server {
     /// Takes the same time however much of the token is right.
@@ -28,22 +46,24 @@ impl Server {
     pub fn origin(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
         let host = text(headers, HOST).unwrap_or_default();
         let passed = text(headers, HeaderName::from_static("x-forwarded-for"));
+        let is_passed = PASSED.iter().any(|name| headers.contains_key(*name));
         match from.to_canonical() {
             from if !from.is_loopback() => Some(from),
-            _ if LOOPBACK.contains(&name_of(host)) && passed.is_none() => None,
+            _ if LOOPBACK.contains(&name_of(host)) && !is_passed => None,
             from => Some(passed.and_then(|passed| passed.rsplit(',').next()?.trim().parse().ok()).unwrap_or(from)),
         }
     }
 
-    /// Whether nobody reads along on the way of a distant client: a program of this machine, such as Tailscale, took
-    /// it in over HTTPS. The page it opened says so, or the name it asked for, which is the public address.
+    /// Whether nobody reads along on the way of a distant client.
     pub fn is_sealed(&self, headers: &HeaderMap, from: IpAddr) -> bool {
         let public = self.app.read(|view| settings(view)).ok().and_then(|settings| settings.public_url);
-        let is_public = |site: String| public.as_ref().is_some_and(|own| own.0 == site);
-        from.to_canonical().is_loopback()
-            && (text(headers, ORIGIN)
-                .is_some_and(|page| page.starts_with("https://") && !page.ends_with("tauri.localhost"))
-                || text(headers, HOST).is_some_and(|host| is_public(format!("https://{}", host.to_ascii_lowercase()))))
+        let way = Way {
+            from,
+            host: text(headers, HOST),
+            page: text(headers, ORIGIN),
+            relayed: text(headers, HeaderName::from_static(relay::LINK)),
+        };
+        is_sealed(&way, public.as_ref().map(|public| public.0.as_str()), &self.app.reach.own.lock())
     }
 
     /// Whether a page that opens a connection is ours: a browser says which site it is on. Programs say nothing.
@@ -81,21 +101,24 @@ impl Server {
 
     /// Who says hello, if they can prove it.
     pub fn whose(&self, hello: &Hello) -> Result<Known> {
-        match (&hello.grant, &hello.device, &hello.ticket, &hello.token) {
-            (Some(grant), ..) => devices::admit(self.app, grant, hello),
-            (_, Some(DeviceHello::Proof { id, at, nonce, sig }), ..) => {
+        match (&hello.token, &hello.grant, &hello.ticket, &hello.device) {
+            (None, Some(grant), None, _) => devices::admit(self.app, grant, hello),
+            (None, None, None, Some(DeviceHello::Proof { id, at, nonce, sig })) => {
                 group::sign_in(self.app, id, *at, nonce, sig, &hello.client)
             }
-            (_, _, Some(ticket), _) => group::enter(self.app, ticket, &hello.client),
-            (.., Some(token)) => {
+            (None, None, Some(ticket), _) => group::enter(self.app, ticket, &hello.client),
+            (Some(token), None, None, _) => {
                 let key = token::hash(token);
                 match self.holder(&key)? {
                     Some(Caller::Paired(id, _)) => devices::came(self.app, id),
                     Some(caller) => Ok(Known::new(caller, key)),
-                    None => Err(Error::Unauthorized("This token is not one of this core.".into())),
+                    None => Err(Error::Unauthorized("the token is wrong".into())),
                 }
             }
-            _ => Err(Error::Invalid("hello takes a token, a grant, a ticket or the signature of a device".into())),
+            _ => {
+                let one = "hello takes a token, a grant, a group ticket or a device signature";
+                Err(Error::Unauthorized(one.into()))
+            }
         }
     }
 
@@ -105,8 +128,8 @@ impl Server {
             return Ok(Some(Caller::Owner));
         }
         self.app.read(|view| {
-            let agent = view.one("SELECT id FROM runs WHERE token = ?1", [key])?;
-            Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?))
+            let agent = door::holder(view, key)?;
+            Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?).or_else(|| plugins::holder(self.app, key)))
         })
     }
 }

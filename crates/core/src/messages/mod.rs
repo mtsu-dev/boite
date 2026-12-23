@@ -2,40 +2,53 @@
 //!
 //! A part is kept twice when it is large: the [light copy](light) that a page shows, and the whole of it, compressed.
 
+mod diffs;
 mod history;
 mod light;
 mod moves;
 pub mod pages;
+pub mod proofs;
+mod shown;
+mod stopped;
+mod told;
 
-pub use history::{excerpt, so_far};
-pub use moves::{copy_through, move_from, remove_all};
+pub use history::{excerpt, fits, so_far};
+pub use moves::{copy_through, move_from, remove_all, remove_former};
+pub use shown::{live, show, written};
+pub use stopped::is_command;
+pub use told::{expanded, handover, prompt, request};
 
 use crate::{
-    attachments, brain,
+    attachments,
     error::{Error, Result},
-    goals, letters, origin,
+    letters, references,
     router::Routes,
     steps,
-    store::{Db, Tx, View},
+    store::{Db, Tx},
 };
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
     messages::{
-        Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartChanged,
-        PartParams, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer,
-        ToolParams, ToolPart,
+        Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartParams, Role,
+        Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolPart,
     },
-    threads::Thread,
-    turns::{Handover, Turn},
+    turns::{Operation, Turn},
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<List>(|view, asked| pages::asked(view, &view.live, &asked));
-    routes.read::<ToolPart>(|view, asked| Ok(ToolAnswer { part: Json::new(&call(view, &asked)?) }));
-    routes.read::<ToolOutput>(|view, asked| match call(view, &asked)? {
+    routes.read::<List>(|view, asked| pages::asked(view, &asked));
+    routes.read::<ToolPart>(|view, asked| {
+        let part = match shown::call(view, &asked)? {
+            Part::Tool(tool) if asked.diffs_only => Part::Tool(diffs::only(tool)),
+            part => part,
+        };
+        Ok(ToolAnswer { part: Json::new(&part) })
+    });
+    routes.read::<ToolOutput>(|view, asked| match shown::call(view, &asked)? {
         Part::Tool(tool) => Ok(ToolOutputAnswer { output: tool.output }),
         _ => Ok(ToolOutputAnswer { output: None }),
     });
@@ -46,7 +59,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 /// Where a part is: the place of its message in the journal, then its own in the message.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub message: i64,
     pub index: usize,
@@ -61,7 +74,7 @@ pub fn card(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, part: Part) -> Re
 
 /// Adds a message at the end of its conversation. Gives its place in the journal.
 pub fn add(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<i64> {
-    let message = tx.insert("INSERT INTO messages (data) VALUES (?1)", [serde_json::to_string(&head)?])?;
+    let message = moves::place(tx, &head)?;
     let parts =
         parts.iter().enumerate().map(|(index, part)| put(tx, Place { message, index }, part)).collect::<Result<_>>()?;
     tx.emit(&Started(Message { head, parts }));
@@ -77,28 +90,34 @@ pub fn publish(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<Message> {
 
 /// The parts of a message as a page shows them.
 pub fn heads(db: &Db, message: i64) -> Result<Vec<Json<Part>>> {
-    Ok(stored(db, message)?.into_iter().map(Json::trusted).collect())
+    Ok(stored(db, message)?.into_iter().map(|(head, _)| Json::trusted(head)).collect())
 }
 
-/// The same, each as the text it is stored as.
-fn stored(db: &Db, message: i64) -> Result<Vec<String>> {
-    db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], |row| row.get(0))
+/// The same, each as the text it is stored as, and whether there is more of it.
+fn stored(db: &Db, message: i64) -> Result<Vec<(String, bool)>> {
+    let sql = "SELECT head, body IS NOT NULL FROM parts WHERE message = ?1 ORDER BY idx";
+    db.all(sql, [message], |row| Ok((row.get(0)?, row.get(1)?)))
+}
+
+/// The whole of a part.
+fn kept(db: &Db, Place { message, index }: Place) -> Result<Part> {
+    read(db, "message = ?1 AND idx = ?2", (message, index as i64))
 }
 
 /// Writes a part, new or not. Gives the copy that a page shows.
 pub fn put(tx: &mut Tx, place: Place, part: &Part) -> Result<Json<Part>> {
     let held = attachments::hold(tx, place, part)?;
     let (part, Place { message, index }) = (held.as_ref().unwrap_or(part), place);
-    let (head, body) = pack(part, serde_json::to_string(part)?)?;
+    let (head, body) = pack(part, Role::Assistant, serde_json::to_string(part)?)?;
     let sql = "INSERT INTO parts (message, idx, head, body) VALUES (?1, ?2, ?3, ?4)
                ON CONFLICT DO UPDATE SET head = excluded.head, body = excluded.body";
     tx.execute(sql, (message, index as i64, &head, body))?;
     Ok(Json::trusted(head))
 }
 
-/// The two columns of a part whose JSON is `whole`.
-pub fn pack(part: &Part, whole: String) -> Result<(String, Option<Vec<u8>>)> {
-    Ok(match light::copy(part) {
+/// The two columns of a part of a message with this role, whose JSON is `whole`.
+pub fn pack(part: &Part, role: Role, whole: String) -> Result<(String, Option<Vec<u8>>)> {
+    Ok(match light::copy(part, light::Look::kept(role)) {
         Some(light) => (serde_json::to_string(&light)?, Some(zstd::encode_all(whole.as_bytes(), 3)?)),
         None => (whole, None),
     })
@@ -107,11 +126,11 @@ pub fn pack(part: &Part, whole: String) -> Result<(String, Option<Vec<u8>>)> {
 /// Changes a part that is there, and tells those who see it.
 pub fn edit(tx: &mut Tx, place: Place, change: impl FnOnce(&mut Part)) -> Result<()> {
     let head = head(tx, place.message)?;
-    let mut part = read(tx, "message = ?1 AND idx = ?2", (place.message, place.index as i64))?;
+    let mut part = kept(tx, place)?;
     change(&mut part);
-    let shown = put(tx, place, &part)?;
+    let copy = put(tx, place, &part)?;
     let Head { id: message_id, thread_id, turn_id, .. } = head;
-    tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part: shown });
+    show(tx, (thread_id, message_id), place.index, &part, &copy)?;
     steps::tell(tx, thread_id, turn_id, message_id, place.index, &part);
     Ok(())
 }
@@ -138,9 +157,8 @@ pub fn fail(tx: &mut Tx, turn: &Turn, why: &str) -> Result<()> {
     };
     let index = tx.one::<u32>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default() as usize;
     let Head { thread_id, id: message_id, .. } = head(tx, message)?;
-    let part = put(tx, Place { message, index }, &part)?;
-    tx.emit(&PartChanged { thread_id, message_id, part_index: index, part });
-    Ok(())
+    let copy = put(tx, Place { message, index }, &part)?;
+    show(tx, (thread_id, message_id), index, &part, &copy)
 }
 
 /// Whether the agent said anything in a turn.
@@ -148,6 +166,16 @@ pub fn answered(db: &Db, turn: TurnId) -> Result<bool> {
     let sql = "SELECT 1 FROM messages JOIN parts ON message = messages.seq WHERE turn = ?1
         AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'error' LIMIT 1";
     Ok(db.one::<i64>(sql, [turn])?.is_some())
+}
+
+/// Whether the last thing its agent did in a turn was to compact, with no answer after it. A person can ask for just
+/// that too.
+pub fn ends_on_a_compaction(db: &Db, turn: &Turn) -> Result<bool> {
+    let sql = "SELECT head ->> 'type' FROM messages JOIN parts ON message = messages.seq
+        WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'thinking'
+        ORDER BY message DESC, idx DESC LIMIT 1";
+    let is_last = db.one::<String>(sql, [turn.id])?.is_some_and(|last| last == "compaction");
+    Ok(is_last && turn.execution.operation != Some(Operation::Compact) && !is_command(&prompt_of(db, turn.id)?.0))
 }
 
 /// What an agent answered in a turn: the last message that says something.
@@ -159,6 +187,12 @@ pub fn answer(db: &Db, turn: TurnId) -> Result<Option<String>> {
     Ok(db.one::<String>(sql, [turn])?.map(|said| said.trim().into()))
 }
 
+/// The first message its agent wrote in a turn.
+pub fn first_reply(db: &Db, turn: TurnId) -> Result<Option<MessageId>> {
+    let sql = "SELECT id FROM messages WHERE turn = ?1 AND data ->> 'role' = 'assistant' ORDER BY seq LIMIT 1";
+    db.one(sql, [turn])
+}
+
 /// What a conversation was first asked, as whoever asked it wrote it.
 pub fn first_asked(db: &Db, thread: ThreadId) -> Result<Option<String>> {
     let sql =
@@ -168,9 +202,12 @@ pub fn first_asked(db: &Db, thread: ThreadId) -> Result<Option<String>> {
     db.one(sql, [thread])
 }
 
-/// How many times a person, or an agent in the place of one, wrote in a conversation.
+/// How many times a person, or an agent in the place of one, wrote in a conversation. A goal and a loop repeat what was
+/// written once.
 pub fn prompts(db: &Db, thread: ThreadId) -> Result<u32> {
-    let sql = "SELECT count(*) FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'";
+    let sql = "SELECT count(*) FROM messages LEFT JOIN parts ON message = messages.seq AND idx = 0
+                WHERE thread = ?1 AND messages.data ->> 'role' = 'user'
+                AND coalesce(head ->> '$.activity.iteration', 1) <= 1";
     Ok(db.one(sql, [thread])?.unwrap_or_default())
 }
 
@@ -218,20 +255,6 @@ fn whole(db: &Db, message: MessageId, index: usize) -> Result<Part> {
     read(db, "message = (SELECT seq FROM messages WHERE id = ?1) AND idx = ?2", (message, index as i64))
 }
 
-/// The whole of a call. While it runs, the clients know more of it than the journal.
-fn call(view: &View, asked: &ToolParams) -> Result<Part> {
-    let running = view.live.get(asked.thread_id);
-    let mut live = running.into_iter().flat_map(|running| running.parts_of(asked.message_id)).map(|(_, part)| part);
-    match live.find(|part| matches!(part, Part::Tool(tool) if tool.tool_id == asked.tool_id)) {
-        Some(part) => Ok(part.clone()),
-        None => read(
-            view,
-            "message = (SELECT seq FROM messages WHERE id = ?1) AND head ->> 'toolId' = ?2",
-            (asked.message_id, &asked.tool_id),
-        ),
-    }
-}
-
 pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     let sql = format!("SELECT head, body FROM parts WHERE {which}");
     let found = db.all(&sql, params, |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?)))?.pop();
@@ -239,7 +262,7 @@ pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     unpack(&head, body)
 }
 
-fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
+pub fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
     Ok(match body {
         Some(body) => serde_json::from_slice(&zstd::decode_all(&*body)?)?,
         None => serde_json::from_str(head)?,
@@ -260,6 +283,11 @@ pub fn calls(db: &Db, message: i64) -> Result<Vec<(usize, Tool)>> {
     found.into_iter().map(|(index, head)| Ok((index as usize, serde_json::from_str(&head)?))).collect()
 }
 
+/// The last call of a turn that has yet to end.
+pub fn at_work(db: &Db, turn: TurnId) -> Result<Option<Tool>> {
+    Ok(whole_calls(db, "turn = ?1 AND head ->> 'status' = 'running'", turn)?.pop())
+}
+
 /// Every call of a conversation that did what it was for, whole.
 pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
     whole_calls(db, "thread = ?1 AND head ->> 'status' = 'done'", thread)
@@ -268,6 +296,32 @@ pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
 /// The calls of a message that ran to their end, well or not.
 pub fn ended(db: &Db, message: i64) -> Result<Vec<Tool>> {
     whole_calls(db, "messages.seq = ?1 AND head ->> 'status' IN ('done', 'error')", message)
+}
+
+/// A call that gives work to an agent inside its agent or tells of one, as the index `parts_native` says it.
+const NATIVE: &str = "head ->> 'type' = 'tool'
+    AND (lower(head ->> 'name') IN ('agent', 'task', 'subagent') OR head ->> 'nativeAgents' IS NOT NULL)";
+
+/// Whether this is one.
+pub fn is_native(call: &Tool) -> bool {
+    call.native_agents.is_some() || ["agent", "task", "subagent"].contains(&&*call.name.to_lowercase())
+}
+
+/// Those of a conversation, whole, and their turns.
+pub fn native_calls(db: &Db, thread: ThreadId) -> Result<Vec<(TurnId, Tool)>> {
+    let sql = format!(
+        "SELECT turn, head, body FROM parts JOIN messages ON message = messages.seq
+          WHERE thread = ?1 AND {NATIVE} ORDER BY messages.seq, idx"
+    );
+    let found = db.all(&sql, [thread], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)))?;
+    found.into_iter().map(|(turn, head, body)| Ok((turn, unpack(&head, body)?))).collect()
+}
+
+/// Whether a turn has some.
+pub fn has_native_calls(db: &Db, turn: TurnId) -> Result<bool> {
+    let sql =
+        format!("SELECT 1 FROM parts JOIN messages ON message = messages.seq WHERE turn = ?1 AND {NATIVE} LIMIT 1");
+    Ok(db.one::<i64>(&sql, [turn])?.is_some())
 }
 
 fn whole_calls(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Tool>> {
@@ -287,35 +341,6 @@ pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
         Kind::File => Part::File(File { mime_type, data, name, source: None, outline: outline() }),
     });
     std::iter::once(Part::from(text)).chain(attached).collect()
-}
-
-/// What an agent is told for a turn: the prompt, after what was said before when it knows nothing of it.
-pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
-    let message = opening(tx, turn)?;
-    let ((mut text, attachments), head) = (said(tx, message)?, head(tx, message)?);
-    if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
-        text = goals::told(own, &text);
-    }
-    let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
-    text = brain::expand(tx, head.thread_id, text)?;
-    // A command of the agent has to come first.
-    if !text.starts_with('/') {
-        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
-    }
-    if is_new {
-        text = history::tell(tx, head.thread_id, message, text)?;
-    }
-    Ok((text, attachments))
-}
-
-/// What a turn has an agent told that knows nothing of its conversation.
-pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
-    let message = opening(tx, turn)?;
-    let thread = head(tx, message)?.thread_id;
-    if tx.get::<Thread>(thread)?.session_id.is_some() {
-        return Ok(None);
-    }
-    Ok(so_far(tx, thread, message)?.map(|(_, handover)| handover))
 }
 
 /// The message a turn begins with.
@@ -347,16 +372,35 @@ pub fn texts(db: &Db, turn: TurnId) -> Result<Vec<String>> {
     texts.filter(|text| !text.as_ref().is_ok_and(|text| text.trim().is_empty())).collect()
 }
 
-/// What a person sent, read back from the message at a place.
+/// What a person sent, read back from the message at a place, as its agent is told of it.
 pub fn said(db: &Db, message: i64) -> Result<(String, Vec<Attachment>)> {
+    let (texts, attachments) = sent_in(db, message)?;
+    Ok((texts.into_iter().map(|part| part.text).collect(), attachments))
+}
+
+/// The words of a person, and what these point at.
+pub type Written = (String, Vec<Value>);
+
+/// The same as the person wrote it.
+pub fn as_written(db: &Db, message: i64) -> Result<(Written, Vec<Attachment>)> {
+    let (texts, attachments) = sent_in(db, message)?;
+    let mut written = (String::new(), vec![]);
+    for (text, references) in texts.into_iter().map(references::written) {
+        written.0 += &text;
+        written.1.extend(references);
+    }
+    Ok((written, attachments))
+}
+
+fn sent_in(db: &Db, message: i64) -> Result<(Vec<Text>, Vec<Attachment>)> {
     let count = db.one::<i64>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default();
-    let (mut said, mut attachments) = (String::new(), vec![]);
+    let (mut said, mut attachments) = (vec![], vec![]);
     for index in 0..count {
         let (kind, mime_type, data, name) = match read(db, "message = ?1 AND idx = ?2", (message, index))? {
             Part::Image(Image { mime_type, data, alt, .. }) => (Kind::Image, mime_type, data, alt),
             Part::File(File { mime_type, data, name, .. }) => (Kind::File, mime_type, data, name),
-            Part::Text(Text { text, .. }) => {
-                said += &text;
+            Part::Text(text) => {
+                said.push(text);
                 continue;
             }
             _ => continue,
@@ -368,28 +412,4 @@ pub fn said(db: &Db, message: i64) -> Result<(String, Vec<Attachment>)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_is_added_to_a_turn_comes_after_what_began_it() {
-        let db = Db::empty();
-        let say = |turn: TurnId, role: &str, label: Option<&str>| {
-            let row = "INSERT INTO messages (data)
-                       VALUES (json_object('id', ?1, 'turnId', ?2, 'role', ?3)) RETURNING seq";
-            let message = db.one::<i64>(row, (MessageId::new(), turn, role)).unwrap().unwrap();
-            let part = "INSERT INTO parts (message, idx, head)
-                        VALUES (?1, 0, json_object('type', 'text', 'text', '', 'displayText', ?2)) RETURNING seq";
-            db.one::<i64>(part, (message, label)).unwrap();
-            message
-        };
-        let (asked, resumed) = (TurnId::new(), TurnId::new());
-        say(asked, "user", None);
-        say(resumed, "system", Some("Resumed after a crash"));
-        say(asked, "assistant", None);
-        let more =
-            [asked, resumed].map(|turn| vec![say(turn, "user", None), say(turn, "system", Some(letters::LABEL))]);
-        say(asked, "system", None);
-        assert_eq!([asked, resumed].map(|turn| added(&db, turn).unwrap()), more);
-    }
-}
+mod tests;

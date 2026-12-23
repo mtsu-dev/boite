@@ -1,0 +1,41 @@
+//! What a mochi had beside its profile in the Boite before this one: what its person answered it, what it has yet to be
+//! told, and what its nights, its routines apart and a merge left.
+
+pub use super::{
+    apart::Past,
+    decisions::Answers,
+    desk::{Follow, take_over as follow},
+    merge::Kept as Merged,
+    session::Last,
+    tidy::Nights,
+};
+
+use super::{Mochi, state};
+use crate::{
+    error::Result,
+    store::{Document, Tx},
+};
+use api::RoutineId;
+
+pub struct Habits {
+    pub past: Vec<(RoutineId, Past)>,
+    pub nights: Option<Nights>,
+    /// What it was made of, while that can be undone.
+    pub merged: Option<Merged>,
+    pub answers: Option<Answers>,
+    pub session: Option<Last>,
+    /// How many of its turns its person has yet to read.
+    pub unread: u32,
+}
+
+impl Habits {
+    pub fn take_over(self, tx: &mut Tx, mochi: &Mochi) -> Result<()> {
+        let (id, thread) = (mochi.profile.id, mochi.thread());
+        self.past.into_iter().try_for_each(|(routine, past)| past.put(tx, routine))?;
+        self.nights.map_or(Ok(()), |nights| nights.put(tx, id))?;
+        self.merged.map_or(Ok(()), |merged| merged.put(tx, id))?;
+        self.answers.map_or(Ok(()), |answers| answers.take_over(tx, thread))?;
+        self.session.map_or(Ok(()), |session| session.take_over(tx, thread))?;
+        state::take_over(tx, thread, self.unread)
+    }
+}

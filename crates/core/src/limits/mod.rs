@@ -4,10 +4,14 @@
 //! An account has one [`Reading`], whoever it comes from. The accounts of a [gateway](crate::gateway) are read as one,
 //! and take the place of those of this machine while it serves its agents.
 
-mod alerts;
+pub mod alerts;
+mod antigravity;
 mod claude;
-mod codex;
-mod reset;
+pub mod codex;
+mod grok;
+mod opencode;
+mod page;
+pub mod reset;
 pub mod room;
 
 pub use alerts::{due, title};
@@ -19,15 +23,15 @@ use crate::{
     hub::{ClientId, Frame, To},
     policy,
     providers::Provider,
-    router::{Ctx, Routes},
+    router::{Caller, Ctx, Routes},
     shared::Shared,
     store::{Db, Document, Tx},
 };
 use api::{
-    AccountId, Time,
+    AccountId, Method, Time,
     accounts::{
-        Account, ConfigureQuota, ConfigureQuotaParams, Limits, Observation, Quota, QuotaProgress, QuotaStatus, Quotas,
-        QuotasParams, QuotasUpdated, ResetQuota, SetAlert,
+        Account, ConfigureQuota, ConfigureQuotaParams, CreditKind, Credits, Limits, Observation, Quota, QuotaProgress,
+        QuotaStatus, Quotas, QuotasParams, QuotasUpdated, ResetOutcome, ResetQuota, SetAlert,
     },
     policy::Rule,
 };
@@ -35,26 +39,31 @@ use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
+    env,
     sync::Arc,
     time::Duration,
 };
 use tokio::{sync::Semaphore, time::timeout};
 
 /// How long a reading is enough for whoever opens the page, and for whoever asks again.
-const FRESH: Duration = Duration::from_secs(60);
+pub const FRESH: Duration = Duration::from_secs(60);
 const AGAIN: Duration = Duration::from_secs(10);
 /// How long a provider that gave none is left alone, whoever asks.
 const FAILED: Duration = Duration::from_secs(300);
 const PATIENCE: Duration = Duration::from_secs(45);
 /// How many accounts of a provider are read at the same time.
 const TOGETHER: usize = 2;
-/// The protocols whose agents say it.
-const TELL: [&str; 3] = ["claude-sdk", "codex-appserver", "muse"];
 /// The accounts whose owner does not want to know.
 pub const OFF: &str = "limits.off";
 
-/// The accounts that are being asked about.
-pub type Asking = Shared<AccountId, ()>;
+/// What is being asked of the providers.
+#[derive(Default)]
+pub struct Asking {
+    accounts: Shared<AccountId, ()>,
+    /// By the folder of the login: two accounts can be of the same one.
+    resets: Shared<String, ResetOutcome>,
+    lent: antigravity::Lent,
+}
 
 /// How much whoever asks wants an answer of now.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +75,17 @@ pub enum Haste {
 }
 
 impl Haste {
+    /// A device does not hurry the providers of its owner.
+    pub fn of(caller: Caller, method: &str, refresh: bool) -> Result<Self> {
+        if refresh && caller.is_guest() {
+            refuse!(
+                { "method": method, "principal": "device" },
+                "{method}: paired devices read the last reading; refresh must be false or absent"
+            );
+        }
+        Ok(if refresh { Self::Again } else { Self::Look })
+    }
+
     /// Whether to ask again, after an answer or a failure of `asked`.
     pub fn is_due(self, asked: Option<Time>, failed: bool, now: Time) -> bool {
         let wait = match self {
@@ -103,19 +123,62 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<ResetQuota, _>(reset::reset);
 }
 
-/// The providers that can be asked.
-#[derive(Clone, Copy)]
+/// Who says how far an account is.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Claude,
     Codex,
+    Grok,
+    OpenCode,
+    OpenCode2,
+    Antigravity,
+    /// Its agent alone, while it works.
+    Muse,
 }
 
-fn source(provider: &Provider) -> Option<Source> {
-    match &*provider.id {
-        "claude" => Some(Source::Claude),
-        "codex" => Some(Source::Codex),
-        _ => None,
+impl Source {
+    /// Nobody asks for an agent that is turned off.
+    fn of(provider: &Provider, account: &Account) -> Option<Self> {
+        provider.is_on().ok()?;
+        match &*provider.id {
+            "claude" => Some(Self::Claude),
+            "codex" => Some(Self::Codex),
+            "grok" => Some(Self::Grok),
+            "opencode" => Some(Self::OpenCode),
+            "opencode-v2" => Some(Self::OpenCode2),
+            _ if provider.speaks == "muse" => Some(Self::Muse),
+            _ if provider.is("antigravity") && account.isolation_dir.is_some() => Some(Self::Antigravity),
+            _ => None,
+        }
     }
+
+    async fn ask(self, app: &'static App, account: &Account) -> Result<Limits> {
+        match self {
+            Self::Claude => claude::ask(app, account).await,
+            Self::Codex => codex::ask(app, account).await,
+            Self::Grok => grok::ask(app, account).await,
+            Self::OpenCode | Self::OpenCode2 => opencode::ask(app, account, self == Self::OpenCode2).await,
+            Self::Antigravity => antigravity::ask(app, account).await,
+            Self::Muse => Ok(Limits::default()),
+        }
+    }
+}
+
+/// Whether an answer says anything of a plan.
+fn is_something(limits: &Limits) -> bool {
+    let is_paid =
+        |credits: &Credits| matches!(credits.kind, CreditKind::Balance) || credits.enabled.unwrap_or_default();
+    !limits.windows.is_empty()
+        || limits.reset_credits.is_some()
+        || limits.credits.as_ref().is_some_and(is_paid)
+        || limits.scoped_windows.iter().flatten().any(|(_, windows)| !windows.is_empty())
+}
+
+/// A variable as the agent of an account has it.
+fn variable(app: &App, account: &Account, name: &str) -> Result<Option<String>> {
+    let env = app.providers.get(&account.provider_id)?.env(account.isolation_dir.as_deref());
+    let own = env.into_iter().rev().find(|(known, _)| known == name).map(|(_, value)| value);
+    Ok(own.unwrap_or_else(|| env::var(name).ok()).filter(|value| !value.is_empty()))
 }
 
 async fn list(ctx: Ctx, asked: QuotasParams) -> Result<Vec<Quota>> {
@@ -123,30 +186,34 @@ async fn list(ctx: Ctx, asked: QuotasParams) -> Result<Vec<Quota>> {
         let what = "quotas.list requestId must be a non-empty string of at most 128 characters";
         return Err(Error::Invalid(what.into()));
     }
-    // A device does not hurry the providers of its owner.
-    let haste = if asked.refresh && !ctx.caller.is_guest() { Haste::Again } else { Haste::Look };
+    let haste = Haste::of(ctx.caller, Quotas::NAME, asked.refresh)?;
     look(ctx.app, haste, asked.request_id.map(|id| (ctx.client, id))).await?;
     ctx.app.read(|view| all(view, view.app))
 }
 
 /// Reads again every plan whose reading is old enough. `listener` hears of each as it comes.
 pub async fn look(app: &'static App, haste: Haste, listener: Option<(ClientId, String)>) -> Result<()> {
+    let tell = |quota: Quota| {
+        if let Some((client, request_id)) = &listener {
+            let frame = Frame::event(&QuotaProgress { request_id: request_id.clone(), quota });
+            app.hub.lock().send(To::Client(*client), frame);
+        }
+    };
     if quotas::read(app, haste).await?.is_some() {
+        app.read(|view| all(view, app))?.into_iter().for_each(tell);
         return Ok(());
     }
     let mut rooms = HashMap::<String, Arc<Semaphore>>::new();
     let accounts = app.read(|view| view.rows::<Account>("ORDER BY rowid", []))?;
     let reads = accounts.into_iter().map(|account| {
         let room = rooms.entry(account.provider_id.clone()).or_insert_with(|| Arc::new(Semaphore::new(TOGETHER)));
-        let (room, listener) = (room.clone(), listener.clone());
+        let (room, tell) = (room.clone(), &tell);
         async move {
             let _room = room.acquire().await;
             read(app, &account, haste).await?;
-            if let Some((client, request_id)) = listener {
-                let quota = app.read(|view| quota(view, app, account))?;
-                let frame = Frame::event(&QuotaProgress { request_id, quota });
-                app.hub.lock().send(To::Client(client), frame);
-            }
+            let mut rows = [app.read(|view| quota(view, app, account))?];
+            app.read(|view| alerts::show(view, &mut rows))?;
+            rows.into_iter().for_each(tell);
             Ok(())
         }
     });
@@ -156,7 +223,7 @@ pub async fn look(app: &'static App, haste: Haste, listener: Option<(ClientId, S
 /// Asks the provider of an account, unless it was a moment ago. Whoever comes meanwhile has the same answer.
 pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<()> {
     let Ok(provider) = app.providers.get(&account.provider_id) else { return Ok(()) };
-    let Some(source) = source(&provider) else { return Ok(()) };
+    let Some(source) = Source::of(&provider, account).filter(|source| *source != Source::Muse) else { return Ok(()) };
     let find = async {
         let due = app.read(|view| {
             let kept = Reading::of(view, account.id)?;
@@ -167,11 +234,8 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
             return Ok(());
         }
         let ask = async {
-            let limits = match source {
-                Source::Claude => claude::ask(app, account).await?,
-                Source::Codex => codex::ask(app, account).await?,
-            };
-            if limits.windows.is_empty() {
+            let limits = source.ask(app, account).await?;
+            if !is_something(&limits) {
                 refuse!("No subscription usage limits were returned. Retrying in five minutes.");
             }
             Ok(limits)
@@ -181,7 +245,7 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
         let found = timeout(PATIENCE, ask).await.map_err(|_| late()).flatten();
         app.write(|tx| keep(tx, account, found))
     };
-    app.limits.get(account.id, find).await
+    app.limits.accounts.get(account.id, find).await
 }
 
 fn keep(tx: &mut Tx, account: &Account, found: Result<Limits>) -> Result<()> {
@@ -241,7 +305,7 @@ pub fn tell(tx: &mut Tx) -> Result<()> {
 
 fn configure(tx: &mut Tx, ConfigureQuotaParams { account_id, enabled }: ConfigureQuotaParams) -> Result<Vec<Quota>> {
     let account = tx.get::<Account>(account_id)?;
-    if source(&*tx.app.providers.get(&account.provider_id)?).is_none() {
+    if Source::of(&*tx.app.providers.get(&account.provider_id)?, &account).is_none() {
         refuse!("{} does not say how much of its plan is used.", account.label);
     }
     let mut off: BTreeSet<AccountId> = tx.document(OFF)?;
@@ -254,7 +318,8 @@ fn configure(tx: &mut Tx, ConfigureQuotaParams { account_id, enabled }: Configur
     all(tx, tx.app)
 }
 
-/// The accounts of a gateway pay for what its agent does, and this one for nothing.
+/// The accounts of a gateway pay for what its agent does, and this one for nothing. OpenCode still has its own models
+/// beside those of the gateway.
 fn is_served(db: &Db, provider: &Provider) -> Result<bool> {
     Ok(gateway::of(db, provider)?.is_some_and(|gateway| gateway.pays()))
 }
@@ -268,7 +333,8 @@ fn is_unwanted(db: &Db, account: AccountId) -> Result<bool> {
     Ok(db.document::<BTreeSet<AccountId>>(OFF)?.contains(&account))
 }
 
-fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
+/// Every account as it was last read.
+pub fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
     let mut rows = match quotas::rows(db)? {
         Some(rows) => rows,
         None => {
@@ -282,26 +348,33 @@ fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
 
 fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
     let provider = app.providers.get(&account.provider_id).ok();
-    let tells = provider.as_ref().is_some_and(|provider| TELL.contains(&&*provider.speaks));
+    let source = provider.as_ref().and_then(|provider| Source::of(provider, &account));
+    let kept = Reading::of(db, account.id)?;
+    // An agent that nobody can ask may still say so while it works.
+    let is_heard = kept.heard && provider.as_ref().is_some_and(|provider| provider.is_on().is_ok());
+    let tells = source.is_some() || is_heard;
     let is_served = provider.as_ref().map_or(Ok(false), |provider| is_served(db, provider))?;
     let is_unwanted = is_unwanted(db, account.id)?;
     let forbidden = policy::check(Rule::QuotaReads).err().filter(|_| tells && !is_unwanted);
     let kept = match &forbidden {
-        _ if is_served => Reading::default(),
+        _ if is_served || !tells => Reading::default(),
         Some(error) => Reading { error: Some(error.problem().message), ..Reading::default() },
-        None => Reading::of(db, account.id)?,
+        None => kept,
     };
     let status = match &kept {
-        _ if is_served => QuotaStatus::Unsupported,
+        _ if is_served || !tells => QuotaStatus::Unsupported,
         _ if is_unwanted || forbidden.is_some() => QuotaStatus::Disabled,
         Reading { error: Some(_), .. } => QuotaStatus::Unavailable,
         Reading { at: Some(_), .. } => QuotaStatus::Ready,
-        _ if tells => QuotaStatus::Unavailable,
-        _ => QuotaStatus::Unsupported,
+        _ => QuotaStatus::Unavailable,
+    };
+    let provider_name = match source {
+        Some(Source::OpenCode | Source::OpenCode2) => "OpenCode Go".into(),
+        _ => provider.map_or_else(|| account.provider_id.clone(), |provider| provider.name.clone()),
     };
     Ok(Quota {
         account_id: account.id.to_string(),
-        provider_name: provider.map_or_else(|| account.provider_id.clone(), |provider| provider.name.clone()),
+        provider_name,
         provider_id: account.provider_id,
         label: account.label,
         enabled: !is_unwanted,

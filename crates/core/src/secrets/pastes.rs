@@ -3,15 +3,19 @@
 //! Their prompt only has its reference. It is lent when the turn of that prompt starts, as if its agent had asked for
 //! it: before that no agent can use it, and one that nobody sends is soon forgotten.
 
-use super::{MINUTE, SOON, check_link, held, keep, set_timer, uses::Value};
+use super::{
+    MINUTE, SOON, check_link, held, keep, set_timer,
+    uses::{LARGEST as BYTES, Value},
+    wrong,
+};
 use crate::{
-    error::{Error, Result, refuse},
+    error::{Result, refuse},
     store::{Db, Tx},
 };
 use api::{
-    ProjectId, RequestId, ThreadId, Time, TurnId,
+    ProjectId, ThreadId, Time, TurnId,
     projects::Project,
-    secrets::{Lifetime, ProtectParams, Protected, SecretRef},
+    secrets::{CardId, Lifetime, ProtectParams, Protected, SecretRef},
     threads::Thread,
 };
 
@@ -43,6 +47,10 @@ impl Place {
         }
     }
 
+    pub fn is_for_new_in(&self, own: ProjectId) -> bool {
+        matches!(self, Self::Draft { thread: None, project: Some(project), .. } if *project == own)
+    }
+
     pub fn is_sent_for(&self, own: TurnId) -> bool {
         matches!(self, Self::Sent { turn, .. } if *turn == own)
     }
@@ -64,23 +72,30 @@ impl Place {
 }
 
 pub fn protect(tx: &mut Tx, asked: ProtectParams) -> Result<Protected> {
-    check_link(tx.app, tx.client)?;
+    check_link(tx.app, tx.client, "secrets.protect: expected an encrypted link")?;
     let project = match (asked.thread_id, asked.project_id) {
         (Some(thread), _) => {
             let thread = tx.get::<Thread>(thread)?;
             if thread.archived {
-                refuse!("This conversation is archived. Bring it back to write in it.");
+                let why = "cannot protect a key in an archived conversation";
+                refuse!({ "field": "archived", "expected": false }, "{why}");
             }
             thread.project_id
         }
         (None, Some(project)) => Some(tx.get::<Project>(project)?.id),
-        (None, None) => return Err(Error::Invalid("secrets.protect: it takes a threadId or a projectId".into())),
+        (None, None) => {
+            return Err(wrong("projectId", "a thread id or a project id", "expected a thread id or a project id"));
+        }
     };
-    let values = asked.values.into_iter().map(Value::new).collect::<Result<Vec<_>>>()?;
     let mut pastes = tx.app.secrets.pastes.lock();
-    if !(1..=LARGEST).contains(&values.len()) || pastes.len() + values.len() > MOST {
-        refuse!("A paste has 1 to {LARGEST} keys, and at most {MOST} wait to be sent.");
+    if !(1..=LARGEST).contains(&asked.values.len()) || pastes.len() + asked.values.len() > MOST {
+        let why = format!("expected 1 to {LARGEST} keys and at most {MOST} pending");
+        return Err(wrong("values", "a bounded batch", why));
     }
+    let values = asked.values.into_iter().map(Value::new).collect::<Option<Vec<_>>>();
+    let Some(values) = values else {
+        return Err(wrong("values", "nonempty keys", format!("expected keys of 1 to {BYTES} bytes")));
+    };
     let mut refs = vec![];
     for value in values {
         let (r#ref, lifetime) = (SecretRef::new("paste_"), asked.lifetime);
@@ -102,7 +117,10 @@ pub fn send(tx: &mut Tx, thread: &Thread, turn: TurnId, prompt: &str) -> Result<
         let is_ready = pastes.get(r#ref).is_some_and(|paste| paste.place.is_for(thread, tx.now));
         let is_lent = |lent: &super::Lent| lent.about.thread_id == thread.id && !lent.is_over(tx.now);
         if !is_ready && !tx.app.secrets.keys.lock().get(r#ref).is_some_and(is_lent) {
-            refuse!("This protected key expired or belongs to another conversation. Paste it again here.");
+            refuse!(
+                { "field": "prompt", "expected": "a live key in this conversation" },
+                "This protected key expired or belongs to another conversation. Paste it again here."
+            );
         }
     }
     for r#ref in &refs {
@@ -123,7 +141,7 @@ pub fn lend(tx: &mut Tx, thread: ThreadId, turn: TurnId) -> Result<()> {
         return Ok(());
     }
     for (r#ref, Paste { value, lifetime, .. }) in sent {
-        keep(tx, turn, held(r#ref, RequestId::new(), thread, NAME, lifetime, tx.now), value);
+        keep(tx, turn, held(r#ref, CardId::new(), thread, NAME, lifetime, tx.now), value);
     }
     set_timer(tx)
 }

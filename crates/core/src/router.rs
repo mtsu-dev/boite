@@ -10,23 +10,32 @@
 //! The first two are quick by contract, for the other requests of the client wait behind them.
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, log, misread, refuse},
     hub::{ClientId, Frame, To},
-    mochis, policy,
+    logs::story,
+    mochis, plugins, policy,
     store::{Tx, View},
     stub,
 };
-use api::{Method, Request, SessionId, ThreadId, devices::Role, policy::Rule, secrets};
+use api::{
+    Method, Request, SessionId, ThreadId,
+    devices::Role,
+    merges::Merge,
+    plugins::{GetSettings, permissions::Permissions},
+    policy::Rule,
+    secrets,
+};
 use futures_util::{FutureExt, future::BoxFuture};
 use serde::Serialize;
 use serde_json::{
-    json,
+    Value, json,
     value::{RawValue, to_raw_value},
 };
 use std::{
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -41,6 +50,15 @@ pub enum Caller {
     Paired(SessionId, Role),
     /// The agent of a conversation.
     Agent(ThreadId),
+    /// A program of a plugin.
+    Plugin(Plugin),
+}
+
+/// A plugin, and what it may do for as long as its token is good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub id: &'static str,
+    pub granted: Permissions,
 }
 
 impl Caller {
@@ -49,11 +67,24 @@ impl Caller {
             Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
             Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
             Self::Agent(_) => callers & api::AGENT != 0,
+            // Its permissions name what it may call and hear.
+            Self::Plugin(_) => false,
         }
     }
 
     pub fn is_agent(self) -> bool {
         matches!(self, Self::Agent(_))
+    }
+
+    /// What it is, as the log and the refusals name it.
+    pub fn principal(self) -> &'static str {
+        match self {
+            Self::Core => "core",
+            Self::Owner | Self::Paired(_, Role::Owner) => "owner",
+            Self::Paired(_, Role::Device) => "session",
+            Self::Agent(_) => "agent",
+            Self::Plugin(_) => "plugin",
+        }
     }
 
     /// Whether it is a device that may do less than the owner.
@@ -88,7 +119,26 @@ struct Call<'a> {
 struct Reply {
     id: Box<RawValue>,
     in_pieces: bool,
+    /// What was asked, by whom and when, for the log.
+    asked: (Arc<str>, Caller, Instant),
+    /// Whether a parameter it cannot take is a refusal like any other: see [`REFUSING`].
+    refuses: bool,
 }
+
+/// The calls whose clients take every "no" for the same one, a wrong parameter too. Each begins with one of these.
+const REFUSING: [&str; 11] = [
+    "agents.merge",
+    "artifacts.viewBlock",
+    "attachments.",
+    "browser.",
+    "collaboration.unarchive",
+    "devices.",
+    "projects.",
+    "questions.ask",
+    "secrets.",
+    "threads.snooze",
+    "transcripts.",
+];
 
 /// What a slow method works with.
 #[derive(Clone, Copy)]
@@ -180,7 +230,13 @@ impl Call<'_> {
 
 impl Reply {
     fn frame(&self, result: &Result<impl Serialize>) -> Frame {
-        let frame = Frame::answer(&self.id, result);
+        let (method, caller, at) = &self.asked;
+        story::answered(method, *caller, at.elapsed(), result.as_ref().err());
+        let refusal = result.as_ref().err().filter(|_| self.refuses).and_then(Error::as_refusal);
+        let frame = match refusal {
+            Some(refusal) => Frame::answer(&self.id, &Err::<(), _>(refusal)),
+            None => Frame::answer(&self.id, result),
+        };
         if self.in_pieces { frame.in_pieces(&self.id) } else { frame }
     }
 }
@@ -203,11 +259,35 @@ fn unread<M: Method>(text: &str) -> Error {
     if let Some((_, got)) = reason.split_once("expected an id such as ").and_then(|(_, id)| id.split_once(", got ")) {
         let name = field.rsplit('.').next().unwrap_or(field);
         let got = got.split('"').nth(1).unwrap_or(got);
+        if M::NAME == Merge::NAME && field.starts_with("agentIds") {
+            return mochis::absent(got);
+        }
         let noun = name.trim_end_matches("Id").to_lowercase();
         return Error::Gone(format!("unknown {noun} {got}"), json!({ name: got, "field": field }));
     }
     let about = if field.is_empty() && !reason.starts_with("missing field") { M::NAME } else { field };
-    Error::Invalid(misread(about, &reason))
+    Error::Invalid(misread(about, &reason)).of_call(M::NAME)
+}
+
+/// What a device does with a method and may do no more, when it asks for more: a revision tells what was in a file once,
+/// a fresh reading asks the provider, and a card is of the mochi that drew it.
+fn narrowed(method: &str, params: Option<&RawValue>) -> Option<&'static str> {
+    let is = |name: &str, is: fn(&Value) -> bool| {
+        let params = params.and_then(|params| serde_json::from_str::<Value>(params.get()).ok());
+        params.as_ref().and_then(|params| params.get(name)).is_some_and(is)
+    };
+    match method {
+        "git.diff" => {
+            is("ref", |given| given != "" && given != "HEAD").then_some("compare the working tree with HEAD only")
+        }
+        "quotas.list" | "subscriptionProxy.quotas" => {
+            is("refresh", |given| given == true).then_some("read the last reading; refresh must be false or absent")
+        }
+        "agents.settings.apply" => {
+            is("value", |_| true).then_some("apply a card as it was proposed; value must be absent")
+        }
+        _ => None,
+    }
 }
 
 /// The conversation a request is about.
@@ -223,16 +303,33 @@ fn named(params: Option<&RawValue>) -> Option<ThreadId> {
 impl App {
     /// Refuses what is not for its caller.
     fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
-        if !caller.may(route.callers) {
-            let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
-            refuse!("{method} is {whom}.");
+        if caller.is_guest()
+            && let Some(what) = narrowed(method, params)
+        {
+            refuse!({ "method": method, "principal": "session" }, "{method}: paired devices {what}");
+        }
+        if let Caller::Plugin(plugin) = caller {
+            // Whose settings it asks for is looked at with the answer.
+            if method != GetSettings::NAME {
+                plugins::check(plugin, method, params)?;
+            }
+        } else if !caller.may(route.callers) {
+            if !caller.is_agent() {
+                refuse!({ "method": method, "principal": "session" }, "{method} is for the owner only");
+            }
+            let may_device = route.callers & api::DEVICE != 0;
+            let who = if may_device { "the owner and paired devices call it" } else { "it is for the owner only" };
+            refuse!({ "method": method, "principal": "agent" }, "{method} is not one of the agent's methods: {who}");
         }
         route.closed_by.map_or(Ok(()), policy::check)?;
         let Caller::Agent(own) = caller else { return Ok(()) };
-        if named(params) != Some(own) {
-            refuse!("An agent speaks for its own conversation only.");
+        let asked = named(params);
+        if asked != Some(own) {
+            let named = asked.map_or_else(|| "undefined".into(), |asked| asked.to_string());
+            refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {named}");
         }
-        self.read(|view| mochis::refuse_call(view, own, method))
+        self.read(|view| mochis::refuse_call(view, own, method))?;
+        contacts::refuse_tool(self, own, method)
     }
 
     /// Answers one request of a client.
@@ -244,16 +341,20 @@ impl App {
             let masked = self.secrets.known.over(params.get()).into_owned();
             RawValue::from_string(masked).unwrap_or_else(|_| to_raw_value(&()).expect("null"))
         });
-        let reply = Reply { id, in_pieces: request.progress };
+        let asked = (Arc::from(&*request.method), caller, Instant::now());
+        let refuses = REFUSING.iter().any(|calls| request.method.starts_with(calls));
+        let reply = Reply { id, in_pieces: request.progress, asked, refuses };
         let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {
             Some(route) => self.check(caller, route, (&request.method, request.params)).and_then(|()| {
-                tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
-                    .unwrap_or_else(|_| Err(panicked(&request.method)))
+                tokio::task::block_in_place(|| {
+                    self.coming.wait(call.params.map_or("", RawValue::get))?;
+                    catch_unwind(AssertUnwindSafe(|| (route.run)(&call)))
+                        .unwrap_or_else(|_| Err(panicked(&request.method)))
+                })
             }),
-            None => stub::answer(&request.method)
-                .map(|answer| self.hub.lock().send(To::Client(client), call.reply.frame(&Ok(answer)))),
+            None => Err(stub::unknown(&request.method)),
         };
         if let Err(error) = done {
             self.hub.lock().send(To::Client(client), call.reply.frame(&Err::<(), _>(error)));

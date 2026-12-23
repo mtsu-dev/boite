@@ -1,10 +1,12 @@
-//! What it takes to bring a release from its publisher: room for it, the download, and the checks. `name` is what a
-//! person calls it.
+//! What it takes to bring a release from its publisher: room for it, the download, and the checks. `name` is what the
+//! log and a refusal call it.
 
-use super::{super::file::Install, Shelf, unpack};
+pub use super::shelf::drop_part;
+use super::{super::file::Install, Shelf, shelf, unpack};
 use crate::{
     error::{Error, Result, log, refuse},
-    token, web,
+    token,
+    web::{self, Heard},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -24,16 +26,23 @@ const PACE: Duration = Duration::from_millis(250);
 /// What has to be left of a disk once the release is on it.
 const MARGIN: u64 = 256 << 20;
 
+/// As a person reads a size.
+fn megabytes(bytes: u64) -> String {
+    format!("{} MB", (bytes + (1 << 19)) >> 20)
+}
+
 /// Refuses what the disk cannot hold. `part` is where it is downloaded to, and may have some of it already.
 pub fn check_room(name: &str, install: &Install, part: &Path) -> Result<()> {
     let there = fs::metadata(part).map_or(0, |part| part.len());
-    let unpacked: u64 = install.files.iter().map(|file| file.bytes).sum();
-    let needed = (install.archive_bytes + unpacked + MARGIN).saturating_sub(there);
+    // A program that is no archive is not there twice.
+    let unpacked = if install.is_program() { 0 } else { install.files.iter().map(|file| file.bytes).sum() };
+    let needed = install.archive_bytes.saturating_sub(there) + unpacked + MARGIN;
     match part.parent().and_then(host::room) {
-        Some(room) if room < needed => refuse!(
-            "{name} needs {} MB on this disk, and {} are free. Make some room, then try again.",
-            needed / 1_000_000,
-            room / 1_000_000
+        Some((free, _)) if free < needed => refuse!(
+            { "providerId": name, "neededBytes": needed, "freeBytes": free },
+            "not enough free space for {name}: {} needed, {} free",
+            megabytes(needed),
+            megabytes(free)
         ),
         _ => Ok(()),
     }
@@ -42,43 +51,48 @@ pub fn check_room(name: &str, install: &Install, part: &Path) -> Result<()> {
 /// `heard` is told now and then how far it is. What came stays in `part` for the next try, unless that is hopeless.
 pub async fn download(name: &str, install: &Install, part: &Path, heard: impl Fn(u64)) -> Result<()> {
     let whole = install.archive_bytes;
-    let (mut far, mut told, mut waits) = (0, None::<Instant>, AGAIN.iter());
+    let mut far = fs::metadata(part).map_or(0, |part| part.len());
+    let (mut told, mut waits, mut same) = (None::<Instant>, AGAIN.iter(), shelf::same(part, install));
+    if far > 0 {
+        log!(Info, "resuming the download of {name} at {} of {}", megabytes(far), megabytes(whole));
+    }
+    heard(far);
     loop {
-        let before = far;
-        let step = |received| {
-            far = received;
-            if told.is_none_or(|told| told.elapsed() >= PACE) {
-                told = Some(Instant::now());
-                heard(received);
+        let (before, known) = (far, same.clone());
+        let step = |said: Heard| match said {
+            Heard::Begins(named) => {
+                same = named.map(String::from);
+                shelf::note(part, install, named);
+            }
+            Heard::Has(received) => {
+                far = received;
+                if told.is_none_or(|told| told.elapsed() >= PACE) {
+                    told = Some(Instant::now());
+                    heard(received);
+                }
             }
         };
-        let error = match web::download(&install.url, part, whole, SILENCE, step).await {
+        let error = match web::download(&install.url, part, whole, SILENCE, known.as_deref(), step).await {
             Ok(()) => return Ok(()),
-            Err(Error::Internal(error)) if is_full(&error) => refuse!(
-                "This disk is full, with {} of the {} MB of {name}. Make some room, then try again to go on from there.",
-                far / 1_000_000,
-                whole / 1_000_000
-            ),
             Err(Error::Internal(error)) => error,
             Err(refused) => {
-                fs::remove_file(part)?;
-                let why = refused.problem().message;
-                refuse!("{name} {} cannot be downloaded: {why}. Install it yourself, or try later.", install.version)
+                drop_part(part)?;
+                return Err(refused);
             }
         };
+        let at = format!("{} of {}", megabytes(far), megabytes(whole));
+        if is_full(&error) {
+            refuse!("the disk is full at {at} of {name}; make some room, then install again to resume");
+        }
         if far > before {
             waits = AGAIN.iter();
         }
-        log!("{name}: {error:#}, after {far} of {whole} bytes");
-        match waits.next() {
-            Some(wait) => sleep(Duration::from_secs(*wait)).await,
-            None => refuse!(
-                "The download of {name} stopped at {} of {} MB: {error:#}. Check the connection, then try again to go \
-                 on from there.",
-                far / 1_000_000,
-                whole / 1_000_000
-            ),
-        }
+        let Some(wait) = waits.next() else {
+            let tries = AGAIN.len();
+            refuse!("{error:#} at {at}, and {tries} retries did not get past it; install again to resume");
+        };
+        log!("downloading {name}: {error:#} at {at}, retrying in {wait} s");
+        sleep(Duration::from_secs(*wait)).await;
     }
 }
 
@@ -87,14 +101,12 @@ fn is_full(error: &anyhow::Error) -> bool {
 }
 
 /// Refuses what is not the very file that was announced.
-pub async fn check(name: &str, install: &Install, part: &Path) -> Result<()> {
-    let file = part.to_path_buf();
-    if spawn_blocking(move || digest(&file)).await?? != install.sha256.to_lowercase() {
-        fs::remove_file(part)?;
-        refuse!(
-            "What was downloaded is not {name} {}: its digest is another one. Try again to download it once more.",
-            install.version
-        );
+pub async fn check(install: &Install, part: &Path) -> Result<()> {
+    let (file, announced) = (part.to_path_buf(), install.sha256.to_lowercase());
+    let found = spawn_blocking(move || digest(&file)).await??;
+    if found != announced {
+        drop_part(part)?;
+        refuse!("{} hashes to {found}, the descriptor expected {announced}", install.url);
     }
     Ok(())
 }
@@ -103,16 +115,17 @@ pub async fn check(name: &str, install: &Install, part: &Path) -> Result<()> {
 pub async fn shelve(shelf: Shelf, install: Install, part: &Path) -> Result<()> {
     let part = part.to_path_buf();
     spawn_blocking(move || {
-        let bench = shelf.bench()?;
+        let (folder, bench) = (shelf.folder(&install.version), shelf.bench()?);
         let done = unpack(&part, install.format, &install.files, &bench);
         // What cannot be unpacked now never will be.
-        if part.exists() {
-            fs::remove_file(part)?;
+        drop_part(&part)?;
+        if let Err(error) = done {
+            shelf::remove(&bench)?;
+            return Err(Error::Refused(format!("{error:#}")));
         }
-        if done.is_err() {
-            fs::remove_dir_all(&bench)?;
-        }
-        Ok(fs::rename(bench, done.map(|()| shelf.folder(&install.version))?)?)
+        // What is there is of a release that did not get so far.
+        shelf::remove(&folder)?;
+        Ok(fs::rename(bench, folder)?)
     })
     .await?
 }

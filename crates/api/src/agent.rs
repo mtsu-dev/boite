@@ -1,12 +1,17 @@
 //! What an agent asks about itself, through the `boite` command.
 
+mod state;
+
+pub use state::*;
+
 use crate::{
-    AGENT, AccountId, Json, ProjectId, ThreadId, Time, TurnId,
+    AGENT, AccountId, Json, ProjectId, ThreadId, TurnId,
     call::methods,
     context::Asked,
     letters::Address,
     none,
     threads::{Thread, ThreadParams},
+    worktrees::Start,
 };
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +52,8 @@ pub struct Place {
     pub branch: Option<String>,
     /// Whether `cwd` is not the folder of the project itself.
     pub worktree: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub worktree_start: Option<Start>,
     pub provider_id: String,
     pub model: String,
 }
@@ -84,6 +91,9 @@ pub struct AddedProject {
     pub project: Known,
     /// Not when it was one already: nothing changed then.
     pub added: bool,
+    /// The name of the other machine that it is on.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -124,51 +134,6 @@ pub struct Grouped {
     pub id: String,
     pub name: String,
     pub projects: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StateParams {
-    /// An owner names none.
-    #[serde(default, skip_serializing_if = "none")]
-    pub thread_id: Option<ThreadId>,
-    pub domain: String,
-}
-
-/// A part of what the user sees in the app.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "domain", rename_all = "camelCase")]
-pub enum Reading {
-    Version { version: Version },
-    Inbox { inbox: Vec<InboxRow> },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Version {
-    pub version: String,
-    pub channel: String,
-    /// The updates it follows. None yet.
-    pub track: Option<String>,
-    pub platform: String,
-    pub arch: String,
-    pub build: String,
-    /// The version of Bun, for the TypeScript core.
-    pub bun: Option<String>,
-}
-
-/// A conversation that waits for the user, or has something new to read.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InboxRow {
-    pub thread_id: ThreadId,
-    pub title: String,
-    pub project: Option<String>,
-    /// `question`, `permission`, `failed` or `done`.
-    pub kind: String,
-    /// `needs` the user, or `updates` to read.
-    pub section: String,
-    pub nested: bool,
-    pub at: Time,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -289,6 +254,9 @@ pub struct ModelSet {
     /// The owner has to approve it first.
     #[serde(default, skip_serializing_if = "none")]
     pub asked: Option<bool>,
+    /// Its turn was being stopped already.
+    #[serde(default, skip_serializing_if = "none")]
+    pub stopping: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

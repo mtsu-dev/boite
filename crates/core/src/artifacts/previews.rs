@@ -56,6 +56,8 @@ pub struct Preview {
     path: String,
     /// The folder of the page, without a link on the way: all that is served.
     folder: PathBuf,
+    /// The same as the conversation names it. A link on the way may lead elsewhere one day.
+    way: PathBuf,
     /// The start of each path. Whoever does not know it finds nothing.
     token: String,
     port: u16,
@@ -72,14 +74,19 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
     let app = ctx.app;
     let cwd = files::folder(app, thread_id).await?;
     app.read(|view| super::in_use(view, thread_id))?;
-    let (found, metadata) = files::existing(&cwd, &path)?;
-    if !metadata.is_file() || !super::is_page(&found.relative) {
+    let (found, _) = files::a_file(&cwd, ("artifacts.preview path", &path))?;
+    if !super::is_page(&found.relative) {
         refuse!("artifacts.preview path must be an HTML file");
     }
-    let folder = found.absolute.parent().expect("a file is in a folder").canonicalize()?;
+    let folder = host::real(found.absolute.parent().expect("a file is in a folder"))?;
     let path = found.relative;
+    let way = cwd.join(&path).parent().expect("a file is in a folder").to_path_buf();
     let same = |open: &Preview| open.thread == thread_id && open.path == path && open.folder == folder;
-    let known = app.previews.lock().iter().find(|open| same(open)).map(|open| (open.token.clone(), open.port));
+    let known = {
+        let mut previews = app.previews.lock();
+        let at = previews.iter().position(same);
+        at.map(|at| looked_at(&mut previews, at)).map(|open| (open.token.clone(), open.port))
+    };
     let (token, port) = match known {
         Some(known) => known,
         None => {
@@ -87,7 +94,7 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
             let (token, port) = (token::new(), doors[0].local_addr()?.port());
             let serving = tokio::spawn(serve(app, doors, port)).abort_handle();
             let preview =
-                Preview { thread: thread_id, path: path.clone(), folder, token: token.clone(), port, serving };
+                Preview { thread: thread_id, path: path.clone(), folder, way, token: token.clone(), port, serving };
             let mut previews = app.previews.lock();
             previews.retain(|open| open.thread != thread_id || open.path != path);
             let over = (previews.len() + 1).saturating_sub(MOST);
@@ -102,9 +109,16 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
     Ok(Previewing { url, shown: panel::show(app, thread_id, surface) })
 }
 
+/// The last to be looked at is the last to be closed for another.
+fn looked_at(previews: &mut [Preview], at: usize) -> &Preview {
+    previews[at..].rotate_left(1);
+    previews.last().expect("it was found there")
+}
+
 /// It works too once the file is gone.
 pub async fn close(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Result<Done> {
-    let path = files::inside(&files::folder(ctx.app, thread_id).await?, &path)?.relative;
+    let path =
+        files::inside(&files::folder(ctx.app, thread_id).await?, ("artifacts.previewClose path", &path))?.relative;
     ctx.app.previews.lock().retain(|open| open.thread != thread_id || open.path != path);
     Ok(DONE)
 }
@@ -163,12 +177,15 @@ async fn connect(app: &'static App, stream: TcpStream, port: u16) {
 
 async fn answer(app: &'static App, port: u16, path: &str, headers: &HeaderMap) -> Option<Response<Body>> {
     let (token, path) = path.strip_prefix('/')?.split_once('/')?;
-    let folder = {
+    let (folder, way) = {
         let mut previews = app.previews.lock();
         let at = previews.iter().position(|open| open.port == port && open.token == token)?;
-        previews[at..].rotate_left(1);
-        previews.last()?.folder.clone()
+        let open = looked_at(&mut previews, at);
+        (open.folder.clone(), open.way.clone())
     };
+    if host::real(&way).ok()? != folder {
+        return None;
+    }
     let (file, mime) = beside(&folder, path)?;
     let is_near = policy::forbids(Rule::PreviewsRemoteResources);
     let policy = [POLICY, if is_near { NEAR } else { "" }].concat();
@@ -189,10 +206,10 @@ fn beside(folder: &Path, asked: &str) -> Option<(PathBuf, &'static str)> {
     }
     let mime = web(&asked)?;
     // Whoever puts a link in the place of the folder does not widen what is served.
-    if folder.canonicalize().ok()? != folder {
+    if host::real(folder).ok()? != folder {
         return None;
     }
-    let file = files::existing(folder, &asked).ok()?.0.absolute;
+    let file = files::existing(folder, &*asked).ok()?.0.absolute;
     // A link has a name of its own.
     let is_hidden = file.strip_prefix(folder).ok()?.iter().any(|piece| piece.to_string_lossy().starts_with('.'));
     (!is_hidden).then_some((file, mime))
@@ -207,7 +224,7 @@ mod tests {
     fn a_page_is_given_what_is_beside_it_and_no_more() {
         let outside = env::temp_dir().join(format!("boite-preview-{}", process::id()));
         fs::create_dir_all(outside.join("site/.git")).unwrap();
-        let folder = outside.canonicalize().unwrap().join("site");
+        let folder = host::real(&outside).unwrap().join("site");
         for name in ["a b.js", "notes.txt", ".env.js", ".git/hook.js", "../secret.js"] {
             fs::write(folder.join(name), "1").unwrap();
         }

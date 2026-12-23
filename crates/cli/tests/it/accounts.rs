@@ -1,8 +1,14 @@
 //! Who pays: accounts with a folder of their own, and sign-ins played by scripts. No test signs in anywhere.
 
+#[cfg(unix)]
+mod known;
+#[cfg(unix)]
+mod linked;
+mod share;
+
 use crate::{
-    core::{Core, Folder},
-    providers::{alone, describe, script},
+    core::{Core, Folder, script, sh},
+    providers::{alone, describe},
 };
 use api::{
     AccountId, Empty,
@@ -36,9 +42,10 @@ fn agent(folder: &Folder, id: &str, more: Value) {
     describe(folder, id, json!([]), file);
 }
 
-async fn add(core: &Core, provider: &str, own: bool) -> Account {
+pub async fn add(core: &Core, provider: &str, own: bool) -> Account {
     let label = " Work ".into();
-    let params = accounts::AddParams { provider_id: provider.into(), label, use_default_location: !own };
+    let params =
+        accounts::AddParams { provider_id: provider.into(), label, use_default_location: !own, antigravity_cli: None };
     core.call::<accounts::Add>(params).await
 }
 
@@ -57,15 +64,17 @@ fn read(path: impl AsRef<Path>) -> String {
 #[tokio::test]
 async fn an_account_of_its_own_has_what_the_person_has() {
     let folder = Folder::new();
-    let person = folder.path().join("home/.hermes");
+    let person = folder.path().join("home").join(".hermes");
     fs::create_dir_all(person.join("skills/one")).unwrap();
-    fs::write(person.join("config"), format!("hooks = {}/hooks", person.display())).unwrap();
+    let config =
+        |home: &Path| format!("skills = {}\n# {0:?} or {}", home.join("skills").display(), sh(&home.join("skills")));
+    fs::write(person.join("config"), config(&person)).unwrap();
     fs::write(folder.path().join("home/.hermes.json"), r#"{"servers":{"a":1},"secret":"mine"}"#).unwrap();
     agent(
         &folder,
         "sharer",
         json!({
-            "shared": [{ "variable": "HERMES_HOME", "paths": ["config", "skills", "absent"], "retarget": { "config": ["hooks"] } }],
+            "shared": [{ "variable": "HERMES_HOME", "paths": ["config", "skills", "absent"], "retarget": { "config": ["skills"] } }],
             "sharedKeys": [{ "variable": "HERMES_HOME", "path": "state.json", "home": "~/.hermes.json", "keys": ["servers"] }],
             "seedFiles": { "settings/first": "seed" },
         }),
@@ -76,7 +85,7 @@ async fn an_account_of_its_own_has_what_the_person_has() {
     let account = add(&core, "sharer", true).await;
     assert_eq!((&*account.label, account.status), ("Work", AccountStatus::Unauthenticated));
     let own = Path::new(account.isolation_dir.as_ref().unwrap()).to_path_buf();
-    assert_eq!(read(own.join("config")), format!("hooks = {}/hooks", own.display()));
+    assert_eq!(read(own.join("config")), config(&own));
     assert_eq!(read(own.join("settings/first")), "seed");
     assert!(own.join("skills/one").exists() && !own.join("absent").exists());
     let state = || serde_json::from_str::<Value>(&read(own.join("state.json"))).unwrap();
@@ -109,7 +118,7 @@ async fn an_account_of_its_own_has_what_the_person_has() {
 #[tokio::test]
 async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
     let folder = Folder::new();
-    let person = folder.path().join("home/.hermes");
+    let person = folder.path().join("home").join(".hermes");
     for inside in ["hooks", "plugins/one", "plugins/.cache"] {
         fs::create_dir_all(person.join(inside)).unwrap();
     }
@@ -130,10 +139,10 @@ async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
         { "variable": "HERMES_HOME", "path": "plugins", "format": "modules" },
         { "path": "~/.claude/settings.json", "format": "events" },
     ]);
-    let shared = json!([{ "variable": "HERMES_HOME", "paths": ["hooks", "plugins", "rules"] }]);
+    let shared = json!([{ "variable": "HERMES_HOME", "paths": ["hooks", "plugins"] }]);
     agent(&folder, "hooked", json!({ "capabilities": can, "hookSources": from, "shared": shared }));
     let core = alone(&folder).await;
-    let own = add(&core, "hooked", true).await.isolation_dir.unwrap();
+    add(&core, "hooked", true).await;
     let read = async || {
         let all = core.call::<api::hooks::Read>(Empty {}).await.providers;
         all.into_iter().find(|one| one.provider_id == "hooked").unwrap()
@@ -145,13 +154,10 @@ async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
     let [account] = &told.accounts[..] else { panic!("{told:?}") };
     assert_eq!((&*account.label, &account.problems[..]), ("Work", &[][..]));
 
-    // The account wrote rules before its person had some, and a hook is no longer what it was.
-    fs::write(Path::new(&own).join("rules"), "its own").unwrap();
-    fs::write(person.join("rules"), "of the person").unwrap();
+    // A hook is no longer what it was.
     fs::write(person.join("hooks/b.json"), "{ not").unwrap();
     let told = read().await;
-    let missed: Vec<_> = told.accounts[0].problems.iter().map(|missed| &*missed.path).collect();
-    assert_eq!((&missed[..], &*told.sources[0].path), (&["rules"][..], "~/.hermes/hooks/b.json"));
+    assert_eq!((told.accounts[0].problems.len(), &*told.sources[0].path), (0, "~/.hermes/hooks/b.json"));
     assert!(told.sources[0].error.as_ref().unwrap().contains("not valid JSON"), "{told:?}");
     core.stop().await;
 }
@@ -159,9 +165,8 @@ async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
 #[tokio::test]
 async fn a_program_signs_someone_in() {
     let folder = Folder::new();
-    let signs = folder.path().join("signs");
-    script(
-        &signs,
+    let signs = script(
+        &folder.path().join("signs"),
         r#"
         echo "Terms: https://agent.example/terms"
         printf '\033[1mOpen https://agent.example/oauth?state=1\033[0m\n' >&2
@@ -208,35 +213,36 @@ async fn a_program_signs_someone_in() {
 #[tokio::test]
 async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
     let folder = Folder::new();
-    let signs = folder.path().join("signs");
-    script(
-        &signs,
+    let signs = script(
+        &folder.path().join("signs"),
         r#"
         printf 'Code? '
         read code
         test "$code" = right && echo "$PLACE" > "$HERMES_HOME/auth.json"
-        echo "over in $PWD""#,
+        echo "over in $(pwd -W 2> /dev/null || pwd)""#,
     );
     let login = json!({ "command": [signs, "it's"], "terminal": true, "env": { "PLACE": "{isolationDir}" } });
     agent(&folder, "drawer", json!({ "login": login }));
     let mut core = alone(&folder).await;
     let account = add(&core, "drawer", true).await;
     let (id, own) = (account.id, account.isolation_dir.unwrap());
+    // A shell tells where it is without the links on the way.
+    let places = [Path::new(&own), &host::real(Path::new(&own)).unwrap()].map(|path| format!("over in {}", sh(path)));
     let refused = core.client.call::<accounts::SignIn>(&of(id)).await.unwrap_err();
-    assert!(refused.message.contains("from a terminal"), "{}", refused.message);
+    assert!(refused.message.contains("no login command"), "{}", refused.message);
 
     for (code, status) in [("wrong", AccountStatus::Unauthenticated), ("right", AccountStatus::Ok)] {
         let size = accounts::SignInTerminalParams { account_id: id, cols: 200, rows: 24 };
         let shell = core.call::<accounts::SignInTerminal>(size).await;
         assert_eq!((shell.id.to_string(), &shell.cwd), (format!("login:{id}"), &own));
-        core.call::<terminals::Write>(WriteParams { id: shell.id, data: format!("{code}\n") }).await;
+        core.call::<terminals::Write>(WriteParams { id: shell.id, data: format!("{code}\r") }).await;
         let mut screen = shell.output;
         core.hear::<Printed>(|event| {
             screen += &event.data;
-            screen.contains(&format!("over in {own}"))
+            places.iter().any(|place| screen.contains(place))
         })
         .await;
-        core.call::<terminals::Write>(WriteParams { id: shell.id, data: "exit\n".into() }).await;
+        core.call::<terminals::Write>(WriteParams { id: shell.id, data: "exit\r".into() }).await;
         core.hear::<Exited>(|event| event.id == shell.id).await;
         if status == AccountStatus::Ok {
             let updated = core.hear::<accounts::Updated>(|event| event.0.status == status).await.0;
@@ -260,9 +266,8 @@ async fn an_agent_signs_someone_in_itself() {
     // The browser of the person came back to an address of this machine, where the agent listens.
     let agent_listens = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = agent_listens.local_addr().unwrap().port();
-    let acp = folder.path().join("acp");
-    script(
-        &acp,
+    let acp = script(
+        &folder.path().join("acp"),
         &format!(
             r#"
         read hello; echo 'Starting up'; echo '{{"jsonrpc":"2.0","id":1,"result":{{}}}}'
@@ -272,12 +277,14 @@ async fn an_agent_signs_someone_in_itself() {
         read nothing"#
         ),
     );
-    let codex = folder.path().join("codex");
-    script(
-        &codex,
+    let codex = script(
+        &folder.path().join("codex"),
         r#"
         read hello; echo '{"id":1,"result":{}}'
         read initialized; read start
+        case "$start" in
+            *account/read*) echo '{"id":2,"result":{"account":{"email":"me@example.com"}}}'; read nothing; exit;;
+        esac
         echo '{"id":2,"result":{"loginId":"a","verificationUrl":"https://agent.example/device","userCode":"AB-12"}}'
         echo '{}' > "$HERMES_HOME/auth.json"
         echo '{"method":"account/login/completed","params":{"loginId":"a","success":true,"error":null}}'
@@ -349,7 +356,7 @@ async fn an_agent_says_how_its_account_is_doing() {
     assert_eq!(core.call::<accounts::Threads>(of(thread.account_id)).await.count, 1);
     let turn = core.prompt(thread.id, "/slow 300\none two three").await;
     let refused = core.client.call::<accounts::Remove>(&of(thread.account_id)).await.unwrap_err();
-    assert!(refused.message.contains("at work"), "{}", refused.message);
+    assert!(refused.message.contains("is running a turn"), "{}", refused.message);
     core.finished(turn.id).await;
 
     let turn = core.prompt(thread.id, "/signout").await;

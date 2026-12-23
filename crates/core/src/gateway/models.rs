@@ -3,20 +3,32 @@
 use super::{Gateway, Way, offer::Offer};
 use crate::{
     App,
-    error::{Error, Result},
+    error::{Error, Result, refuse},
+    providers::Provider,
     store::Db,
 };
-use agents::claude::start;
-use api::providers::Model;
+use agents::{claude::start, dsh::ROUTE};
+use api::{providers::Model, settings::ProxyKind};
+use http_body_util::LengthLimitError;
+use hyper::{Method, StatusCode, header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
 
 const DOCUMENT: &str = "gateway.models";
 
+const PATIENCE: Duration = Duration::from_secs(15);
+const LARGEST: usize = 4 << 20;
+const MOST: usize = 10_000;
+
 /// Its last list, and whose it is.
 #[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Listed {
     route: String,
     offers: Vec<Offer>,
+    /// It also has them as Codex reads them, under the names that Codex gives them. An older one does not.
+    has_catalog: bool,
 }
 
 /// Whose a model is. A proprietary one runs in the agent of its vendor alone.
@@ -46,25 +58,95 @@ const ROUTES: [(&str, Vendor); 10] = [
 /// Those that anybody may serve, whatever else is in their name.
 const OPEN: [&str; 8] = ["gpt-oss", "kimi", "qwen", "llama", "deepseek", "mistral", "mixtral", "glm"];
 
+fn away(why: &str) -> Error {
+    Error::Unavailable(why.into())
+}
+
+/// Refuses an agent that runs through a gateway alone where none serves it, or without the one model it has.
+pub async fn check(app: &'static App, provider: &Provider, refresh: bool) -> Result<()> {
+    let name = &provider.name;
+    let Some(gateway) = app.read(|view| super::of(view, provider))? else {
+        refuse!(
+            { "providerId": provider.id },
+            "{name} runs only through Douane; turn it on in Settings to list its model"
+        );
+    };
+    let known = |db: &Db| gateway.offers(db);
+    let mut offers = app.read(|view| known(view))?;
+    if refresh || offers.is_none() {
+        gateway.list(app, provider).await?;
+        offers = app.read(|view| known(view))?;
+    }
+    if offers.is_none_or(|offers| offers.is_empty()) {
+        return Err(away(&format!("{} does not serve {ROUTE}, the only model {name} runs on", gateway.name())));
+    }
+    Ok(())
+}
+
 impl Gateway {
-    /// Whether Boite reads its list. The others have it from the gateway themselves.
+    /// Whether Boite reads its list. The others have it from the gateway themselves, or have one model alone.
     pub fn lists(&self) -> bool {
-        !matches!(self.way, Way::Grok | Way::Antigravity)
+        match self.way {
+            Way::Claude | Way::Codex | Way::OpenCode | Way::OpenCode2 => true,
+            Way::Grok | Way::Antigravity | Way::Muse | Way::Dsh => false,
+        }
     }
 
     /// Asks it for its models, and keeps them.
-    pub async fn list(&self, app: &'static App) -> Result<()> {
-        let said = self.get("models", "list its models").await?.unwrap_or_default();
-        let Some(rows) = said["data"].as_array() else {
-            return Err(Error::Unavailable(format!("{} lists no models at its address.", self.name())));
-        };
+    pub async fn list(&self, app: &'static App, provider: &Provider) -> Result<()> {
         let mut offers = Vec::<Offer>::new();
-        for offer in rows.iter().filter_map(Offer::of) {
+        for offer in self.rows().await?.iter().filter_map(Offer::of) {
             if offers.iter().all(|known| known.model.id != offer.model.id) {
                 offers.push(offer);
             }
         }
-        app.write(|tx| tx.put_document(DOCUMENT, &Listed { route: self.route(), offers }))
+        let asks = self.way == Way::Codex && self.kind == ProxyKind::Douane;
+        let found = if asks { Some(self.finds_catalog().await) } else { None };
+        let offers = app.write(|tx| {
+            let has_catalog = found.map_or_else(|| self.has_catalog(tx), Ok)?;
+            tx.put_document(DOCUMENT, &Listed { route: self.route(), offers, has_catalog })?;
+            self.offers(tx)
+        })?;
+        match self.way {
+            Way::Claude | Way::Codex if offers.as_ref().is_none_or(Vec::is_empty) => {
+                Err(away(&format!("Subscription proxy listed no compatible models for {}", provider.name)))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    async fn rows(&self) -> Result<Vec<Value>> {
+        let failed = |why: &str| away(&format!("Subscription proxy model discovery {why}"));
+        let page = format!("{}/models", self.api);
+        let answer = self.ask(Method::GET, page, PATIENCE, LARGEST).await.map_err(|error| {
+            failed(match error.is::<LengthLimitError>() {
+                true => "expected a bounded response",
+                false => "could not reach the configured API URL",
+            })
+        })?;
+        match answer.status() {
+            StatusCode::UNAUTHORIZED => return Err(away(&self.refused())),
+            status if !status.is_success() => return Err(failed(&format!("returned HTTP {}", status.as_u16()))),
+            _ => {}
+        }
+        let said: Value =
+            serde_json::from_slice(answer.body()).map_err(|_| failed("expected an OpenAI models response"))?;
+        let rows = said["data"].as_array().filter(|rows| rows.len() <= MOST);
+        rows.cloned().ok_or_else(|| failed("expected a bounded data array"))
+    }
+
+    /// Codex takes such a list instead of its own, and does not start with an address that has none.
+    async fn finds_catalog(&self) -> bool {
+        let page = format!("{}/codex/models", self.api);
+        self.ask(Method::HEAD, page, Duration::from_secs(3), LARGEST).await.is_ok_and(|answer| {
+            let kind = answer.headers().get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok());
+            answer.status().is_success() && kind.is_some_and(|kind| kind.starts_with("application/json"))
+        })
+    }
+
+    pub(super) fn has_catalog(&self, db: &Db) -> Result<bool> {
+        let listed: Listed = db.document(DOCUMENT)?;
+        Ok(listed.has_catalog && listed.route == self.route())
     }
 
     /// What this one offers its agent, unless it was never asked.
@@ -91,7 +173,8 @@ impl Gateway {
                 Way::OpenCode | Way::OpenCode2 => {
                     vendor.is_none_or(|vendor| vendor == Vendor::Meta) && has("openai").unwrap_or(true)
                 }
-                Way::Grok | Way::Antigravity => false,
+                Way::Dsh => id == ROUTE,
+                Way::Grok | Way::Antigravity | Way::Muse => false,
             }
     }
 
@@ -148,7 +231,7 @@ impl Gateway {
                     effort.default = None;
                 }
             }
-            Way::Codex | Way::Grok | Way::Antigravity => {
+            Way::Codex | Way::Grok | Way::Antigravity | Way::Muse | Way::Dsh => {
                 if let Some(effort) = &mut model.effort {
                     let level = effort.levels.iter().find(|level| level.id == "high").or(effort.levels.first());
                     effort.default = effort.default.take().or_else(|| level.map(|level| level.id.clone()));
@@ -255,7 +338,7 @@ mod tests {
             Model { id: id.into(), effort: Some(effort), ..Model::default() }
         };
         let starts = |way: Way| {
-            let to = Address { kind: ProxyKind::Douane, api: String::new(), key: Default::default() };
+            let to = Address { kind: ProxyKind::Douane, api: String::new(), is_here: false, key: Default::default() };
             let models = Gateway { to, way }.joined(["claude-opus-5-6", "claude-sonnet-5-6"].map(own).into(), offers());
             models.into_iter().map(|model| model.effort.unwrap().default.unwrap_or_default()).collect::<Vec<_>>()
         };

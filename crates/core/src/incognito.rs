@@ -4,14 +4,24 @@
 use crate::{
     App,
     error::{Result, log, refuse},
-    threads, token,
+    router::Ctx,
+    store::{Db, Tx},
+    threads,
 };
 use api::{
+    ThreadId,
     projects::{Project, ProjectKind},
-    threads::CreateParams,
+    threads::{CreateParams, Thread},
 };
-use std::{fs, path::PathBuf, time::Duration};
-use tokio::{task::spawn_blocking, time::sleep};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{
+    task::{JoinHandle, spawn_blocking},
+    time::sleep,
+};
 
 /// How long the processes of a conversation have to leave its folder. What they still hold goes at the next start.
 const LEAVE: Duration = Duration::from_millis(500);
@@ -20,43 +30,95 @@ fn root(app: &App) -> PathBuf {
     app.dir.join("incognito")
 }
 
-/// Makes the folder of a new one.
-pub fn folder(app: &App, project: &Project, asked: &CreateParams) -> Result<String> {
+/// Makes the folder of a new one, which has its name.
+pub fn folder(app: &App, project: &Project, asked: &CreateParams, thread: ThreadId) -> Result<String> {
     if project.kind != Some(ProjectKind::Drafts) {
-        refuse!("An incognito conversation starts in the drafts only.");
+        refuse!(
+            { "projectId": project.id, "field": "incognito", "expected": "the drafts project" },
+            "an incognito conversation starts in the drafts project only"
+        );
     }
-    if asked.cwd.is_some() || asked.worktree.is_some() {
-        refuse!("An incognito conversation works in a folder that Boite makes for it, and nowhere else.");
+    if asked.cwd.as_ref().is_some_and(|cwd| !cwd.is_empty()) {
+        refuse!(
+            { "field": "cwd", "expected": "absent with incognito" },
+            "incognito and cwd exclude each other: an incognito conversation works in a folder the core makes"
+        );
     }
-    let folder = root(app).join(token::id::<8>(""));
+    let folder = root(app).join(thread.to_string());
     fs::create_dir_all(&folder)?;
     Ok(folder.to_string_lossy().into())
+}
+
+/// Whether a folder is of an incognito conversation, and so ours to erase.
+fn is_ours(app: &App, folder: &Path) -> bool {
+    folder.parent() == Some(&root(app))
+}
+
+/// Refuses to erase one while another conversation works in its folder.
+pub fn refuse_shared(db: &Db, thread: &Thread, family: &[ThreadId]) -> Result<()> {
+    let others = "SELECT id, data ->> 'title', data ->> 'cwd' FROM threads WHERE NOT archived";
+    let others = db.all(others, [], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?;
+    let holder =
+        others.into_iter().find(|(id, _, cwd)| !family.contains(id) && Path::new(cwd).starts_with(&thread.cwd));
+    if let Some((id, title, _)) = holder {
+        refuse!(
+            {
+                "path": thread.cwd,
+                "threadId": id,
+                "threadTitle": title,
+                "field": "path",
+                "expected": "a folder no other conversation uses",
+            },
+            "thread \"{title}\" ({id}) works there: archive it first ({})", thread.cwd
+        );
+    }
+    Ok(())
+}
+
+/// Erases the folder of one that is gone before whoever put it away is answered. What a process still holds is for
+/// [`erase`].
+async fn erase_first(app: &'static App, folder: &str) {
+    let folder = PathBuf::from(folder);
+    if is_ours(app, &folder) {
+        let _ = threads::erase_folder(folder).await;
+    }
+}
+
+/// Does what may put a conversation away for good, and has its folder gone before anybody hears of it.
+pub async fn folder_first<T>(ctx: Ctx, id: ThreadId, change: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
+    let before = ctx.app.read(|view| view.find::<Thread>(id))?;
+    let done = ctx.app.write_for(ctx.caller, Some(ctx.client), change)?;
+    if let Some(before) = before.filter(|before| before.incognito)
+        && ctx.app.read(|view| view.find::<Thread>(id))?.is_none()
+    {
+        erase_first(ctx.app, &before.cwd).await;
+    }
+    Ok(done)
 }
 
 /// Erases the folder of one that is gone, and never another.
 pub fn erase(app: &'static App, folder: String) {
     let folder = PathBuf::from(folder);
-    if folder.parent() != Some(&root(app)) {
+    if !is_ours(app, &folder) {
         return;
     }
     tokio::spawn(async move {
         sleep(LEAVE).await;
-        let erased = spawn_blocking(move || fs::remove_dir_all(folder)).await;
-        if let Ok(Err(error)) = erased {
-            log!("an incognito folder stays until the next start: {error}");
+        if let Err(error) = threads::erase_folder(folder).await {
+            log!("an incognito folder stays until the next start: {error:?}");
         }
     });
 }
 
-/// A core starts or ends: none is left.
-pub fn sweep(app: &'static App) {
+/// A core starts or ends: none is left. Their folders go behind the start, which waits for no agent to leave.
+pub fn sweep(app: &'static App) -> JoinHandle<()> {
     if let Err(error) = app.write(threads::erase_incognito) {
         log!("incognito conversations: {error:?}");
     }
     let root = root(app);
-    if root.exists()
-        && let Err(error) = fs::remove_dir_all(&root)
-    {
-        log!("incognito folders: {error}");
-    }
+    spawn_blocking(move || {
+        if let Err(error) = host::remove_folder(&root) {
+            log!("incognito folders: {error}");
+        }
+    })
 }

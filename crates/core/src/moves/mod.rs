@@ -15,20 +15,24 @@ mod mochis;
 mod nests;
 mod offer;
 pub mod parcel;
+mod plain;
 mod project;
 mod sent;
 mod state;
 mod work;
 
 pub use arrivals::expire;
+pub use brain::PLAIN;
 pub use former::{Former, answered, take_over};
 pub use guests::hear;
-pub use mochis::leaving_of as leaving;
+pub use mochis::{at_work, leaving_of as leaving, queue};
 pub use nests::{files, hear as hear_mochi};
 pub use offer::{Agent, Answer, Asked};
+pub use project::{relocate, to_project};
+pub use work::remote as repository;
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, log},
     goals,
     group::{self, Member},
@@ -79,7 +83,7 @@ impl Row for Move {
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Machines, _>(machines);
-    routes.write::<ToMachine>(to_machine);
+    routes.call::<ToMachine, _>(to_machine);
     routes.write::<Cancel>(|tx, ThreadParams { thread_id }| {
         refuse_locked(&tx.get(thread_id)?)?;
         drop_wish(tx, thread_id)?;
@@ -94,15 +98,25 @@ pub fn routes(routes: &mut Routes) {
 pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| {
         // Those in the trash have nowhere to go.
-        for Move { thread, request, .. } in tx.rows::<Move>("WHERE id IN (SELECT id FROM threads)", [])? {
-            tell(tx, thread, &request, Event::Restarted)?;
-            rested(tx, thread)?;
+        for it in tx.rows::<Move>("WHERE id IN (SELECT id FROM threads)", [])? {
+            go_on(tx, &it)?;
         }
         for thread in tx.rows::<Thread>("WHERE data ->> 'pendingMove' IS NOT NULL", [])? {
             project::rested(tx, &thread)?;
         }
         arrivals::recover(tx)
     })
+}
+
+fn go_on(tx: &mut Tx, Move { thread, request, state, mochi, .. }: &Move) -> Result<()> {
+    tell(tx, *thread, request, Event::Restarted)?;
+    // One that was cut goes once the other machine has put away what it had of it: its branch is taken until then.
+    if matches!(state, State::Moving { .. }) && mochi.is_none() { Ok(()) } else { rested(tx, *thread) }
+}
+
+/// A conversation of the core before this one is here: its move goes on, if it was under way.
+pub fn came_in(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.find::<Move>(thread)?.map_or(Ok(()), |it| go_on(tx, &it))
 }
 
 fn put(tx: &mut Tx, now: &Move) -> Result<()> {
@@ -156,12 +170,19 @@ pub fn said(tx: &mut Tx, thread: &Thread) -> Result<()> {
     if is_waiting { drop_wish(tx, thread.id) } else { Ok(()) }
 }
 
+/// The same for what waits to be said.
+pub fn queued(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Some(thread) = tx.find::<Thread>(thread)? else { return Ok(()) };
+    refuse_locked(&thread)?;
+    said(tx, &thread)
+}
+
 /// The first turn after a move begins: its agent is told of it ahead of what was said, which may be older.
 pub fn begun(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let Some(notice) = tx.get::<Thread>(turn.thread_id)?.move_note else { return Ok(()) };
     let message = messages::opening(tx, turn.id)?;
     // A command of the agent has to come first: the next prompt says it.
-    if messages::said(tx, message)?.0.starts_with('/') {
+    if messages::is_command(&messages::said(tx, message)?.0) {
         return Ok(());
     }
     let notice = serde_json::to_value(notice)?;
@@ -184,8 +205,10 @@ pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if let Some(above) = row.parent_thread_id {
         return rested(tx, above);
     }
-    let Some(Move { request, mochi, .. }) = tx.find::<Move>(thread)? else { return Ok(()) };
-    let rests = if mochi.is_some() { mochis::at_work(tx, thread)?.is_none() } else { turns::is_free(tx, thread)? };
+    let Some(Move { request, mochi, .. }) = tx.find::<Move>(thread)? else {
+        return contacts::machines::rested(tx, thread);
+    };
+    let rests = if mochi.is_some() { at_work(tx, thread)?.is_none() } else { turns::is_free(tx, thread)? };
     if rests { tell(tx, thread, &request, Event::Rested) } else { Ok(()) }
 }
 
@@ -212,6 +235,7 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
     if now.state != before.state {
         let was_locked = is_locked(&tx.get(thread)?);
         put(tx, &now)?;
+        tx.then(|app| app.stirred.ring());
         // The agent that waits for more has files open, and will hear nothing more.
         turns::review(tx, thread);
         if was_locked && !is_locked(&tx.get(thread)?) {
@@ -223,11 +247,16 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
     }
     let Some(to) = target(&before.state).cloned() else { return Ok(()) };
     match step {
-        Step::Send => tx.then(move |app| drop(tokio::spawn(send(app, now)))),
+        Step::Send => tx.then(move |app| drop(tokio::spawn(send(app, now, false)))),
         Step::Ask => group::call(tx, &to.core_id)?,
         // Its files alone make nothing there, and may be sent again.
         Step::Discard if before.mochi.is_some() => {}
-        Step::Discard => tx.then(move |app| drop(tokio::spawn(discard(app, to.core_id, before.request)))),
+        Step::Discard => tx.then(move |app| {
+            tokio::spawn(async move {
+                discard(app, to.core_id, before.request).await;
+                app.write(|tx| rested(tx, thread)).unwrap_or_else(|error| log!("{thread}: {error:?}"));
+            });
+        }),
         Step::Leave => {
             goals::pause(tx, thread)?;
             turns::stop_all(tx, thread)?;
@@ -244,8 +273,8 @@ fn scratch(app: &App, name: &str) -> PathBuf {
     app.dir.join("moves").join(token::hash(name))
 }
 
-/// Sends all of it, which makes nothing that anybody sees over there.
-async fn send(app: &'static App, now: Move) {
+/// Sends all of it, which makes nothing that anybody sees over there. Whoever looks on hears why it did not go.
+async fn send(app: &'static App, now: Move, looks_on: bool) {
     let folder = scratch(app, &now.request);
     let sent = match (target(&now.state), now.mochi) {
         (None, _) => return,
@@ -256,11 +285,13 @@ async fn send(app: &'static App, now: Move) {
         (Some(to), None) => sent::hand_over(app, now.thread, &now.request, to, &folder).await,
     };
     let _ = fs::remove_dir_all(&folder).await;
-    let Move { thread, request, .. } = now;
+    let (thread, request) = (now.thread, now.request);
     let told = app.write(|tx| {
         // What began here since then is not over there.
         let event = match sent.and_then(|()| settled(tx, thread)) {
             Ok(()) => Event::Held,
+            // The memory of a mochi may learn more once its last turn is over. It goes after that.
+            Err(_) if now.mochi.is_some() && !looks_on && at_work(tx, thread)?.is_some() => Event::Restarted,
             Err(error) => Event::Failed(error.problem().message),
         };
         tell(tx, thread, &request, event)

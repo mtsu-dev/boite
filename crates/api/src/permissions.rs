@@ -5,6 +5,7 @@ use crate::{
     DEVICE, Done, RequestId, ThreadId, Time, TurnId,
     call::{events, methods},
     messages::Decision,
+    none,
     threads::AboutParams,
 };
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,9 @@ pub struct Permission {
     pub input: Value,
     pub description: Option<String>,
     pub created_at: Time,
+    /// The one that the same tool may be allowed in for good.
+    #[serde(default, skip_serializing_if = "none")]
+    pub folder: Option<String>,
 }
 
 methods! {
@@ -33,9 +37,19 @@ methods! {
 pub struct AnswerParams {
     pub request_id: RequestId,
     pub decision: Decision,
-    /// Answers the same call the same way for the rest of the conversation.
+    /// Allows it for the rest of the conversation too, as far as `scope` says.
     #[serde(default)]
     pub always: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub scope: Option<Scope>,
+}
+
+/// The very same call, or the tool in the folder of the request.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Scope {
+    Call,
+    Folder,
 }
 
 events! {
@@ -52,4 +66,7 @@ pub struct Resolved {
     pub request_id: RequestId,
     pub thread_id: ThreadId,
     pub decision: Decision,
+    /// Nobody answered it: its turn ended first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unanswered: Option<bool>,
 }

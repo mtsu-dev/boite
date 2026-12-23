@@ -58,6 +58,9 @@ async fn prove(ctx: Ctx, asked: ProveParams) -> Result<Message> {
     spawn_blocking(move || {
         let mut parts = vec![ctx.app.read(|view| proof::find(view, &asked))?];
         if let Some(path) = &asked.path {
+            if path.trim().is_empty() {
+                return proof::invalid("path", "expected a file of the folder of the conversation");
+            }
             parts.push(kept(ctx.app, &cwd, path)?);
         }
         ctx.app.write(|tx| say_now(tx, thread, &parts))
@@ -78,10 +81,7 @@ fn kept(app: &'static App, cwd: &Path, path: &str) -> Result<Part> {
 
 /// The copy of a file of the folder, after its name, its path there and its type.
 fn copied(app: &'static App, cwd: &Path, path: &str, most: u64) -> Result<(String, String, String, Stored)> {
-    let (found, metadata) = files::existing(cwd, path)?;
-    if !metadata.is_file() {
-        refuse!("{path} is not a file.");
-    }
+    let (found, _) = files::a_file(cwd, ("artifacts.publish path", path))?;
     let name = found.relative.rsplit('/').next().unwrap_or_default().to_string();
     let extension = words::extension(&name);
     let mut mime = files::mime(&extension);
@@ -121,16 +121,16 @@ pub fn say_now(tx: &mut Tx, thread: ThreadId, parts: &[Part]) -> Result<Message>
 }
 
 pub fn last_turn(db: &Db, thread: ThreadId) -> Result<TurnId> {
-    match turns::last_begun(db, thread)? {
+    match turns::last_own(db, thread)? {
         Some(turn) => Ok(turn.id),
-        None => refuse!("Nothing was said in this conversation yet: there is no answer to add this to."),
+        None => refuse!("This needs a conversation with a turn: there is no answer to add it to yet."),
     }
 }
 
 /// Nothing is published in a conversation that is put away.
 fn in_use(db: &Db, thread: ThreadId) -> Result<()> {
     if db.get::<Thread>(thread)?.archived {
-        refuse!("This conversation is put away. Bring it back first.");
+        refuse!("This needs an active thread: bring this conversation back first.");
     }
     Ok(())
 }
@@ -147,7 +147,7 @@ async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
         let app = ctx.app;
         let (file, Artifact { name, mime_type, view, .. }) = app.read(|view| find(view, &asked))?;
         let bytes = file.bytes();
-        let given = attachments::given(app, &file, mime_type, name.clone(), asked.copy)?;
+        let given = attachments::given(app, asked.thread_id, &file, (mime_type, name.clone()), asked.copy)?;
         let mime_type = given.mime.clone();
         let url = if asked.copy.ticket == Some(false) {
             let Given { path, mime, .. } = given;

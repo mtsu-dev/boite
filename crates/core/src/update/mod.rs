@@ -15,7 +15,7 @@ mod window;
 mod work;
 
 pub use change::{begin, give_up, run as change, try_out};
-pub use release::JOURNAL;
+pub use release::{JOURNAL, PROCESSOR};
 
 use crate::{
     App,
@@ -30,7 +30,7 @@ use api::{
     Refresh, Time,
     policy::{Rule, UpdateRule},
     update::{
-        Cancel, Changed, Channel, Everything, EverythingParams, Follow, FollowParams, Get, GetApp, Install,
+        AppStatus, Cancel, Changed, Channel, Everything, EverythingParams, Follow, FollowParams, Get, GetApp, Install,
         InstallParams, MoveInstall, Moved, NotStarted, PendingMove, Report, Started, Status,
     },
 };
@@ -102,6 +102,11 @@ impl Updates {
         matches!(*self.state.borrow(), State::Installing(_))
     }
 
+    /// What the desktop app said last of its own updates.
+    pub fn of_app(&self) -> Option<AppStatus> {
+        self.window.status()
+    }
+
     /// Whether there is anything to look for: somebody else looks after the others.
     fn looks(&self) -> bool {
         matches!(self.place, Place::Folder(_) | Place::Phone(_))
@@ -109,7 +114,7 @@ impl Updates {
 }
 
 /// What only the tests may set.
-fn debug(name: &str) -> Option<String> {
+pub fn debug(name: &str) -> Option<String> {
     cfg!(debug_assertions).then(|| env::var(name).ok()).flatten()
 }
 
@@ -186,6 +191,9 @@ pub fn due(tx: &mut Tx) -> Result<()> {
 }
 
 fn look(tx: &mut Tx) -> Result<()> {
+    if let Place::Folder(folder) = &tx.app.update.place {
+        folder.drop_copies();
+    }
     if tx.app.update.looks() { step(tx, Event::Look).map(drop) } else { Ok(()) }
 }
 
@@ -196,7 +204,7 @@ fn install(tx: &mut Tx, version: String) -> Result<Status> {
 
 async fn follow(Ctx { app, .. }: Ctx, FollowParams { channel, consent }: FollowParams) -> Result<Status> {
     if channel == Channel::Nightly && !consent {
-        let why = "core.updateChannel.consent: expected true, given once the owner confirms Switch to Nightly";
+        let why = "consent: expected true, given once the owner confirms Switch to Nightly";
         return Err(Error::Invalid(why.into()));
     }
     policy::check(Rule::UpdatesServer)?;
@@ -222,9 +230,15 @@ async fn follow(Ctx { app, .. }: Ctx, FollowParams { channel, consent }: FollowP
 }
 
 async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<Started> {
+    let asked = [
+        (Rule::UpdatesAgents, !params.agents.is_empty()),
+        (Rule::UpdatesServer, params.server.is_some()),
+        (Rule::UpdatesApp, params.app.is_some()),
+    ];
+    asked.into_iter().filter(|(_, asked)| *asked).try_for_each(|(rule, _)| policy::check(rule))?;
     let (mut agents, mut failed) = (vec![], vec![]);
     for provider_id in params.agents {
-        match updates::bring(app, &provider_id) {
+        match updates::bring(app, &provider_id).await {
             Ok(()) => agents.push(provider_id),
             Err(error) => failed.push(NotStarted { provider_id, message: error.problem().message }),
         }
@@ -244,7 +258,7 @@ async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<St
     })
 }
 
-fn status(app: &App) -> Status {
+pub fn status(app: &App) -> Status {
     let updates = &app.update;
     let (state, chosen) = (updates.state.borrow().clone(), updates.chosen.lock().clone());
     let release = state.release();

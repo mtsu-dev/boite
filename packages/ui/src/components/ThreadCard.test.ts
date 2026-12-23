@@ -561,7 +561,7 @@ test('an unreachable machine is said once: by the card head above, by its place,
   expect(flat.title).not.toContain('Offline');
   expect(document.querySelector('[data-testid=thread-where] [data-testid=thread-offline]')).not.toBeNull();
   // Recent names the machine as a place, with its state: no second chip.
-  const host = hostMark(machine.label, 'offline');
+  const host = hostMark(machine, 'offline');
   expect(await showRow({ where: { project: project.name, host, text: `${project.name} ${host.text}` } })).toMatchObject({ chips: 0, places: 1 });
 });
 

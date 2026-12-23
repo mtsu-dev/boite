@@ -8,7 +8,11 @@ use api::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::{net::TcpStream as Tcp, time::timeout};
+use std::time::Duration;
+use tokio::{
+    net::TcpStream as Tcp,
+    time::{sleep, timeout},
+};
 use yawc::{Frame, OpCode, Options, WebSocket};
 
 /// A tab as the panel of a person shows it.
@@ -20,9 +24,12 @@ struct Panel<'a> {
 }
 
 impl<'a> Panel<'a> {
-    async fn open(core: &'a Core, thread_id: ThreadId) -> Self {
-        let asked = json!({ "threadId": thread_id, "maxWidth": 640 });
-        let path = core.ask::<browser::Stream>(asked).await.path;
+    async fn open(core: &'a Core, thread_id: ThreadId, width: u32) -> Self {
+        let asked = json!({ "threadId": thread_id, "maxWidth": width });
+        let path = match core.ask::<browser::Stream>(asked).await {
+            browser::StreamPath::Open { path } => path,
+            browser::StreamPath::Pull { .. } => panic!("a tab of ours has a stream"),
+        };
         let host = core.url.trim_start_matches("http://");
         let stream = Tcp::connect(host).await.unwrap();
         let address = format!("ws://{host}{path}").parse().unwrap();
@@ -52,25 +59,31 @@ impl<'a> Panel<'a> {
 
     /// Waits for the next picture, and takes it.
     async fn picture(&mut self) -> Vec<u8> {
-        loop {
-            match Self::next(&mut self.socket).await.expect("the tab is open") {
-                Ok(page) => self.page = page,
-                Err(jpeg) => {
-                    self.socket.send(Frame::text(r#"{"type":"ack"}"#)).await.unwrap();
-                    assert!(jpeg.starts_with(b"\xff\xd8"));
-                    return jpeg;
+        let taken = async {
+            loop {
+                match Self::next(&mut self.socket).await.expect("the tab is open") {
+                    Ok(page) => self.page = page,
+                    Err(jpeg) => {
+                        self.socket.send(Frame::text(r#"{"type":"ack"}"#)).await.unwrap();
+                        assert!(jpeg.starts_with(b"\xff\xd8"));
+                        return jpeg;
+                    }
                 }
             }
-        }
+        };
+        timeout(PATIENCE, taken).await.expect("a picture comes")
     }
 
     async fn until(&mut self, met: impl Fn(&browser::Page) -> bool) {
-        while !met(&self.page) {
-            match Self::next(&mut self.socket).await.expect("the tab is open") {
-                Ok(page) => self.page = page,
-                Err(_) => self.socket.send(Frame::text(r#"{"type":"ack"}"#)).await.unwrap(),
+        let told = async {
+            while !met(&self.page) {
+                match Self::next(&mut self.socket).await.expect("the tab is open") {
+                    Ok(page) => self.page = page,
+                    Err(_) => self.socket.send(Frame::text(r#"{"type":"ack"}"#)).await.unwrap(),
+                }
             }
-        }
+        };
+        timeout(PATIENCE, told).await.expect("the page is told so");
     }
 
     async fn try_input(&self, id: &str, mut input: Value) -> Result<browser::InputAnswer, String> {
@@ -98,9 +111,11 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     let Some(core) = start(&folder).await else { return };
     let (site, thread) = (serve(), core.thread(&folder).await.id);
     act(&core, thread, json!({ "kind": "open", "url": format!("{site}/live") })).await.unwrap();
-    let mut panel = Panel::open(&core, thread).await;
+    // The window of Chrome has borders on some systems.
+    let wide = act(&core, thread, json!({ "kind": "evaluate", "expression": "innerWidth" })).await.unwrap().value;
+    let mut panel = Panel::open(&core, thread, 640).await;
     let first = panel.page.clone();
-    assert_eq!((first.title.as_str(), first.width, first.sizing), ("Live", 1280, browser::Sizing::Free));
+    assert_eq!((first.title.as_str(), Some(first.width.into()), first.sizing), ("Live", wide, browser::Sizing::Free));
 
     panel.input(json!({ "kind": "tap", "x": 0.2, "y": 0.5 })).await;
     panel.picture().await;
@@ -120,7 +135,7 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
 
     // The agent keeps its hands off a page that a person uses.
     let refused = act(&core, thread, json!({ "kind": "press", "key": "a" })).await.unwrap_err();
-    assert!(refused.contains("The user is using browser tab"), "{refused}");
+    assert!(refused.contains("the user is using browser tab"), "{refused}");
 
     panel.input(json!({ "kind": "viewport", "width": 500, "height": 700, "fit": true })).await;
     panel.until(|page| page.width == 500).await;
@@ -128,16 +143,97 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     let asked = |after: Option<&str>| {
         serde_json::from_value(json!({ "threadId": thread, "maxWidth": 320, "after": after })).unwrap()
     };
-    let browser::FrameAnswer::New(one) = core.call::<browser::Frame>(asked(None)).await else { panic!("a picture") };
-    let same = core.call::<browser::Frame>(asked(Some(&one.page.id))).await;
-    assert!(matches!(same, browser::FrameAnswer::Same { id, .. } if id == one.page.id));
+    // The interface waits and asks again when it reads that this is too early.
+    let (first, again) = (asked(None), asked(None));
+    let (one, early) =
+        tokio::join!(core.client.call::<browser::Frame>(&first), core.client.call::<browser::Frame>(&again));
+    let one = match one {
+        Ok(browser::FrameAnswer::New(one)) => one,
+        Ok(browser::FrameAnswer::Same { .. }) => panic!("the first picture is new"),
+        Err(problem) => panic!("who asks first has a picture: {}", problem.message),
+    };
+    let Err(early) = early else { panic!("who asks again at once waits") };
+    assert!(early.message.contains("wait before requesting"), "{}", early.message);
+    // The page may still draw itself at its new size. Once it is at rest, nothing comes again.
+    let mut last = one.page.id;
+    let rests = async {
+        loop {
+            sleep(Duration::from_millis(130)).await;
+            match core.call::<browser::Frame>(asked(Some(&last))).await {
+                browser::FrameAnswer::New(next) => last = next.page.id,
+                browser::FrameAnswer::Same { id, .. } => break assert_eq!(id, last),
+            }
+        }
+    };
+    timeout(PATIENCE, rests).await.expect("a page at rest has no new picture");
 
     let old = panel.page.id.clone();
     panel.input(json!({ "kind": "navigate", "url": format!("{site}/second") })).await;
     panel.until(|page| page.title == "Second").await;
     let refused = panel.try_input(&old, json!({ "kind": "tap", "x": 0.1, "y": 0.1 })).await.unwrap_err();
-    assert!(refused.contains("page changed"), "{refused}");
+    assert!(refused.contains("before interacting"), "{refused}");
     act(&core, thread, json!({ "kind": "close", "manual": true })).await.unwrap();
-    while Panel::next(&mut panel.socket).await.is_some() {}
+    let ends = async { while Panel::next(&mut panel.socket).await.is_some() {} };
+    timeout(PATIENCE, ends).await.expect("the pictures end with the tab");
+    core.stop().await;
+}
+
+/// The page draws nothing by itself: a panel is shown each size all the same.
+#[tokio::test]
+async fn a_page_at_rest_is_shown_at_each_size_it_is_given() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/second", serve()) })).await.unwrap();
+    let mut panel = Panel::open(&core, thread, 640).await;
+    panel.input(json!({ "kind": "viewport", "width": 500, "height": 700, "fit": true })).await;
+    panel.until(|page| (page.width, page.sizing) == (500, browser::Sizing::Fit)).await;
+    for _ in 0..4 {
+        // The agent sees it as a telephone does, then gives it back to the panel.
+        act(&core, thread, json!({ "kind": "preset", "preset": "iphone-15-pro" })).await.unwrap();
+        panel.until(|page| (page.width, page.sizing) == (393, browser::Sizing::Pinned)).await;
+        act(&core, thread, json!({ "kind": "reset-viewport" })).await.unwrap();
+        panel.until(|page| (page.width, page.sizing) == (500, browser::Sizing::Free)).await;
+    }
+    core.stop().await;
+}
+
+/// What the head of a JPEG says of its width.
+fn width_of(jpeg: &[u8]) -> u16 {
+    let mut at = 2;
+    loop {
+        let marker = jpeg[at + 1];
+        if (0xc0..=0xc2).contains(&marker) {
+            return u16::from_be_bytes([jpeg[at + 7], jpeg[at + 8]]);
+        }
+        at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    }
+}
+
+#[tokio::test]
+async fn a_wide_page_is_drawn_smaller_while_it_scrolls() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/long", serve()) })).await.unwrap();
+    act(&core, thread, json!({ "kind": "resize", "width": 1920, "height": 1080 })).await.unwrap();
+    let mut panel = Panel::open(&core, thread, 1920).await;
+    let scrolls = async {
+        let mut widths = vec![];
+        for _ in 0..30 {
+            panel.input(json!({ "kind": "scroll", "x": 0, "y": 40 })).await;
+            widths.push(width_of(&panel.picture().await));
+            // Its size is still that of the page.
+            assert_eq!(panel.page.width, 1920);
+        }
+        // A machine that draws fewer than some ten a second gives none that is smaller.
+        let is_known = |width: &u16| *width == 1920 || *width == 960;
+        assert!(widths.iter().all(is_known), "{widths:?}");
+        // Once it rests it is sharp again.
+        while widths.last() != Some(&1920) {
+            widths.push(width_of(&panel.picture().await));
+        }
+    };
+    timeout(PATIENCE, scrolls).await.expect("it rests sharp");
     core.stop().await;
 }

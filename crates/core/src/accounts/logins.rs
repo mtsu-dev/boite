@@ -4,40 +4,35 @@
 //! some wait for the browser to come back to an address of this very machine, which a phone cannot reach: the person
 //! pastes that address, and it is called from here.
 
+mod attempt;
 mod back;
 mod talk;
 
-use super::{forget_refusal, look, prepare, status};
+use super::{
+    connect, linked, look, prepare, scratch,
+    standing::{standing, status},
+};
 use crate::{
     App,
-    errand::{Errand, Said},
+    errand::Errand,
     error::{Error, Result, log, refuse},
-    limits,
     providers::{self, Provider, behind, models},
     router::{Ctx, Routes},
-    store::Tx,
-    terminals, token,
+    store::View,
+    terminals,
 };
-use agents::{Env, Out};
+use agents::Env;
 use api::{
     AccountId, DONE, Done,
-    accounts::{
-        self, Account, AccountStatus, InputParams, Login,
-        LoginState::{self, Failed, Running},
-        Named,
-    },
+    accounts::{self, Account, AccountStatus, InputParams, Login, LoginState::Running, Named},
     terminals::TerminalId,
 };
-use host::Spec;
-use std::{collections::HashMap, env, iter, mem::take, sync::Arc, time::Duration};
-use talk::{Heard, Talk};
-use tokio::{
-    sync::mpsc,
-    time::{Instant, sleep_until},
-};
-
-/// How long the person has. The codes themselves do not live longer.
-const PATIENCE: Duration = Duration::from_secs(15 * 60);
+use attempt::Attempt;
+use host::{ChildId, Spec};
+use serde_json::json;
+use std::{collections::HashMap, env, iter, sync::Arc};
+use talk::Talk;
+use tokio::sync::mpsc;
 
 /// The sign-ins that run, by account.
 pub type Logins = HashMap<AccountId, Followed>;
@@ -46,10 +41,13 @@ pub struct Followed {
     /// The last thing it said.
     news: Login,
     orders: mpsc::UnboundedSender<Order>,
+    child: ChildId,
 }
 
 enum Order {
     Write(String),
+    /// Something about the sign-in that its program does not know.
+    Tell(String),
     /// Whoever holds the other end hears when it is over.
     Cancel(mpsc::Sender<()>),
 }
@@ -68,6 +66,11 @@ pub fn routes(routes: &mut Routes) {
     });
 }
 
+/// The programs that sign an account in now.
+pub fn signing_in(view: &View) -> Vec<(ChildId, AccountId)> {
+    view.app.logins.lock().iter().map(|(account, login)| (login.child, *account)).collect()
+}
+
 /// Ends the sign-in of an account, if one runs, and waits until it is over.
 pub async fn cancel(app: &'static App, account: AccountId) -> Result<Done> {
     let (over, mut hears) = mpsc::channel(1);
@@ -82,14 +85,14 @@ pub async fn cancel(app: &'static App, account: AccountId) -> Result<Done> {
 
 /// What a sign-in runs, with the agent's own program where it names that.
 fn command(provider: &Provider, login: &providers::Login) -> Result<Vec<String>> {
-    let program = provider.installed()?;
     let fill = |text: &String| provider.places.fill(text).unwrap_or_else(|| text.clone());
     match login.command.split_first() {
         Some((name, args)) if provider.is_named(name) => {
+            let program = provider.installed()?;
             Ok(iter::once(behind(&program.path)).chain(program.script.iter().chain(args).cloned()).collect())
         }
         Some(_) => Ok(login.command.iter().map(fill).collect()),
-        None => refuse!("{} has no sign-in that Boite can run.", provider.name),
+        None => refuse!({ "field": "login.command" }, "the login command is empty"),
     }
 }
 
@@ -107,16 +110,25 @@ fn env(provider: &Provider, login: &providers::Login, folder: Option<&str>) -> E
 pub fn in_terminal(app: &'static App, id: AccountId) -> Result<(Vec<String>, Env, String)> {
     let account = app.read(|view| view.get::<Account>(id))?;
     let provider = app.providers.get(&account.provider_id)?;
+    provider.is_on()?;
+    let person = || env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
+    if linked::is_it(&account) {
+        // It has a menu for that.
+        let program = app.read(|view| linked::needed(view, &provider))?;
+        return Ok((vec![program], linked::env(), person()));
+    }
     let Some(login) = provider.login.as_ref().filter(|login| login.terminal) else {
-        refuse!("{} does not sign in from a terminal.", provider.name);
+        refuse!(
+            { "accountId": id, "providerId": provider.id, "field": "login.terminal", "expected": true },
+            "{} does not sign in from a terminal", provider.name
+        );
     };
     if app.logins.lock().contains_key(&id) {
-        refuse!("{} is already being signed in.", account.label);
+        return Err(running(&account));
     }
-    prepare(&provider, &account);
+    prepare(app, &provider, &account);
     let folder = account.isolation_dir.as_deref();
-    let home = || env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
-    Ok((command(&provider, login)?, env(&provider, login, folder), folder.map_or_else(home, String::from)))
+    Ok((command(&provider, login)?, env(&provider, login, folder), folder.map_or_else(person, String::from)))
 }
 
 /// The shell an account signed in from has ended. If it can work now, it may be as someone else, unless the sign-in was
@@ -126,7 +138,10 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
         // It may have been removed meanwhile, with its folder.
         let Some(account) = tx.find::<Account>(id)? else { return Ok(None) };
         let provider = app.providers.get(&account.provider_id)?;
-        let found = status(&provider, account.isolation_dir.as_deref());
+        let found = match linked::is_it(&account) {
+            true => standing(tx, &provider, None)?,
+            false => status(&provider, account.isolation_dir.as_deref()),
+        };
         if cancelled || found == AccountStatus::Unauthenticated {
             look(tx, id, false)?;
             return Ok(None);
@@ -141,15 +156,6 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
     }
 }
 
-fn connect(tx: &mut Tx, id: AccountId, found: AccountStatus) -> Result<()> {
-    tx.edit(id, |account: &mut Account| {
-        account.status = found;
-        account.login_revision = Some(token::id::<12>(""));
-    })?;
-    forget_refusal(tx, id)?;
-    limits::forget(tx, id, false)
-}
-
 fn read_models(app: &'static App, account: Account, provider: Arc<Provider>) {
     tokio::spawn(async move {
         if let Err(Error::Internal(error)) = models::read(app, account, true).await {
@@ -158,173 +164,91 @@ fn read_models(app: &'static App, account: Account, provider: Arc<Provider>) {
     });
 }
 
+fn running(account: &Account) -> Error {
+    let message = format!("a login is already running for {}", account.label);
+    Error::Because(message, json!({ "accountId": account.id }))
+}
+
 fn start(app: &'static App, id: AccountId) -> Result<Done> {
     let account = app.read(|view| view.get::<Account>(id))?;
     let provider = app.providers.get(&account.provider_id)?;
-    let program = provider.installed()?;
-    let Some(folder) = account.isolation_dir.clone() else {
-        refuse!("{} is the login that {} already uses: sign in with it, outside Boite.", account.label, provider.name);
+    provider.is_on()?;
+    let Some(login) = provider.login.as_ref().filter(|login| !login.terminal) else {
+        refuse!(
+            { "accountId": id, "providerId": provider.id, "field": "login" },
+            "{} has no login command Boite can run", provider.name
+        );
     };
-    let Some(login) = &provider.login else { refuse!("{} has no sign-in that Boite can run.", provider.name) };
-    if login.terminal {
-        refuse!("{} signs in from a terminal: open that of {}.", provider.name, account.label);
+    let Some(folder) = account.isolation_dir.clone() else {
+        refuse!(
+            { "accountId": id, "providerId": provider.id, "field": "isolationDir" },
+            "{} uses {}'s own location: log it in with your own {} CLI, outside Boite",
+            account.label, provider.name, provider.short_name
+        );
+    };
+    let is_open = terminals::is_open(app, TerminalId::SignIn(id));
+    if is_open || app.logins.lock().contains_key(&id) {
+        return Err(running(&account));
     }
-    prepare(&provider, &account);
+    prepare(app, &provider, &account);
 
     let mut talk = Talk::with(&provider, login);
     let (path, args) = match talk {
         // The agent itself is asked.
-        Some(_) => (program.path.clone(), provider.args.clone()),
+        Some(_) => (provider.installed()?.path.clone(), provider.args.clone()),
         None => {
             let mut words = command(&provider, login)?;
             (words.remove(0), words)
         }
     };
     let env = env(&provider, login, Some(&folder));
+    let scratch = scratch(&provider.quirks, Some(&folder));
 
     let (orders, hears) = mpsc::unbounded_channel();
     let news = Login { account_id: id, state: Running, output: String::new(), url: None, exit_code: None };
     let mut logins = app.logins.lock();
     if logins.contains_key(&id) {
-        refuse!("{} is already being signed in.", account.label);
+        return Err(running(&account));
     }
-    let mut errand = Errand::start(app, Spec { program: path, args, env, cwd: folder, ..Spec::default() })?;
-    logins.insert(id, Followed { news: news.clone(), orders });
+    let mut errand = Errand::start(app, Spec { program: path, args, env, cwd: folder, scratch, ..Spec::default() })?;
+    logins.insert(id, Followed { news: news.clone(), orders, child: errand.id() });
     drop(logins);
     app.hub.lock().emit(&news);
+    log!(Info, "Login started for account {id} of {}", provider.id);
     if let Some(talk) = &mut talk {
         errand.write(talk.open());
     }
     tokio::spawn(async move {
-        let mut attempt = Attempt { app, account, provider, errand, talk, news };
-        let mut cancelled = None;
-        let ended = attempt.follow(hears, &mut cancelled).await;
-        if let Err(error) = attempt.end(ended) {
+        let attempt = Attempt { app, account, provider, talk, news, orders: hears };
+        if let Err(error) = attempt.run(errand).await {
             log!("sign-in of {id}: {error:?}");
         }
-        drop(cancelled);
     });
     Ok(DONE)
 }
 
 async fn input(ctx: Ctx, InputParams { account_id, text }: InputParams) -> Result<Done> {
-    let (asks, url, orders) = match ctx.app.logins.lock().get(&account_id) {
-        Some(login) => {
-            let account = ctx.app.read(|view| view.get::<Account>(account_id))?;
-            let provider = ctx.app.providers.get(&account.provider_id)?;
-            let asks = provider.login.as_ref().is_some_and(|login| Talk::with(&provider, login).is_none());
-            (asks, login.news.url.clone(), login.orders.clone())
-        }
-        None => refuse!("No sign-in is running for this account."),
+    let app = ctx.app;
+    let known = app.logins.lock().get(&account_id).map(|login| (login.news.url.clone(), login.orders.clone()));
+    let Some((url, orders)) = known else {
+        refuse!({ "accountId": account_id }, "no login is running for {account_id}");
     };
-    if asks {
+    let account = app.read(|view| view.get::<Account>(account_id))?;
+    let provider = app.providers.get(&account.provider_id)?;
+    let talk = provider.login.as_ref().and_then(|login| Talk::with(&provider, login));
+    let field = |why: String| Error::Because(why, json!({ "accountId": account_id, "field": "text" }));
+    match talk {
         // One that has just ended says so itself.
-        let _ = orders.send(Order::Write(text + "\n"));
-        return Ok(DONE);
-    }
-    back::call(text.trim(), url.as_deref().unwrap_or_default()).await
-}
-
-struct Attempt {
-    app: &'static App,
-    account: Account,
-    provider: Arc<Provider>,
-    errand: Errand,
-    talk: Option<Talk>,
-    news: Login,
-}
-
-/// Why a sign-in failed, and the code its program ended with.
-type Ended = Result<(), (String, i32)>;
-
-impl Attempt {
-    /// Until it is signed in, or will not be. Whoever cancels it goes to `cancelled`, and waits there.
-    async fn follow(
-        &mut self,
-        mut orders: mpsc::UnboundedReceiver<Order>,
-        cancelled: &mut Option<mpsc::Sender<()>>,
-    ) -> Ended {
-        let end = Instant::now() + PATIENCE;
-        loop {
-            tokio::select! {
-                said = self.errand.next() => match (said, &mut self.talk) {
-                    (Said::Line(line), Some(talk)) => {
-                        let mut out = Out::default();
-                        match talk.hear(&line, &mut out) {
-                            Heard::Nothing => {}
-                            Heard::Text(text) => self.tell(&text),
-                            Heard::Ended(ended) => return ended.map_err(|why| (why, 1)),
-                        }
-                        self.errand.write(out.stdin);
-                    }
-                    (Said::Line(line) | Said::Complaint(line), _) => self.tell(&line),
-                    (Said::Ended { code: Some(0) }, None) => return Ok(()),
-                    (Said::Ended { code }, _) => return Err((take(&mut self.news.output), code.unwrap_or(1).max(1))),
-                },
-                order = orders.recv() => match order {
-                    Some(Order::Write(text)) => self.errand.write(text),
-                    Some(Order::Cancel(over)) => {
-                        *cancelled = Some(over);
-                        return Err(("The sign-in was cancelled.".into(), 1));
-                    }
-                    None => return Err((String::new(), 1)),
-                },
-                () = sleep_until(end) => return Err(("The sign-in took too long. Start it again.".into(), 1)),
-            }
+        None => drop(orders.send(Order::Write(text + "\n"))),
+        Some(talk) if talk.is_codex() => {
+            return Err(field("enter the displayed code on the Codex sign-in page".into()));
+        }
+        Some(_) => {
+            let call = back::find(&text, url.as_deref()).map_err(field)?;
+            tokio::spawn(async move { orders.send(Order::Tell(back::call(call).await)) });
         }
     }
-
-    fn tell(&mut self, text: &str) {
-        let text = plain(text);
-        let text = text.trim();
-        if text.is_empty() {
-            return;
-        }
-        // The terms of use may come first: the first address stands until one that looks like a sign-in.
-        if let Some(link) = text.split_whitespace().find(|word| word.starts_with("https://"))
-            && self.news.url.as_ref().is_none_or(|known| !signs_in(known) && signs_in(link))
-        {
-            self.news.url = Some(link.into());
-        }
-        self.news.output = text.into();
-        if let Some(login) = self.app.logins.lock().get_mut(&self.account.id) {
-            login.news = self.news.clone();
-        }
-        self.app.hub.lock().emit(&self.news);
-    }
-
-    fn end(self, ended: Ended) -> Result<()> {
-        let Self { app, account, provider, errand, mut news, .. } = self;
-        drop(errand);
-        app.logins.lock().remove(&account.id);
-        let connected = app.write(|tx| {
-            let found = status(&provider, account.isolation_dir.as_deref());
-            let ended = ended.and_then(|()| match found {
-                AccountStatus::Unauthenticated => {
-                    Err(("The sign-in ended, but the agent is not signed in. Try again.".into(), 1))
-                }
-                _ => Ok(()),
-            });
-            match ended {
-                Ok(()) => {
-                    (news.state, news.exit_code) = (LoginState::Done, Some(0));
-                    connect(tx, account.id, found)?;
-                }
-                Err((why, code)) => (news.state, news.output, news.exit_code) = (Failed, why, Some(code)),
-            }
-            tx.emit(&news);
-            Ok(news.state == LoginState::Done)
-        })?;
-        if connected {
-            read_models(app, account, provider);
-        }
-        Ok(())
-    }
-}
-
-fn signs_in(link: &str) -> bool {
-    let link = link.to_lowercase();
-    ["auth", "redirect_uri", "client_id", "user_code", "/device", "/login"].iter().any(|word| link.contains(word))
+    Ok(DONE)
 }
 
 /// A text without what only a terminal understands: colours, and links behind words.

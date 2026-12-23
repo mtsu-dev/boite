@@ -3,6 +3,7 @@
 use crate::{
     AGENT, Done, MochiId, ProjectId, QuestionId, ThreadId, Time,
     call::methods,
+    letters::LetterStatus,
     none,
     permissions::Permission,
     pulls::Badge,
@@ -19,6 +20,8 @@ methods! {
     /// What a person does to a conversation, but to delete it.
     Act = "resident.act" (ActParams) -> Acted, AGENT;
     Answer = "resident.answer" (AnswerParams) -> Done, AGENT;
+    /// Words of a mochi for a conversation of another machine. One here gets a letter as any other.
+    Send = "resident.send" (SendParams) -> Sent, AGENT;
 }
 
 /// Who calls, and the projects where it works: nobody when the caller is no mochi.
@@ -28,13 +31,19 @@ pub struct Viewed {
     pub agent_id: Option<MochiId>,
     pub name: Option<String>,
     pub projects: Vec<Ward>,
+    /// What a mochi that comes with Boite began: it leads that alone.
+    #[serde(default, skip_serializing_if = "none")]
+    pub started: Option<Vec<ThreadId>>,
 }
 
+/// One of another machine is `<core>/<project>`, named `<machine>/<name>`, and its folder is not said.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ward {
-    pub id: ProjectId,
+    pub id: String,
     pub name: String,
     pub path: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -79,6 +88,9 @@ pub struct Row {
     /// Where it worked, when that is no longer there.
     #[serde(default, skip_serializing_if = "none")]
     pub folder_gone: Option<String>,
+    /// Where it is, when that is another machine.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -134,4 +146,21 @@ pub struct AnswerParams {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub skip: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendParams {
+    pub thread_id: ThreadId,
+    pub machine: String,
+    pub target: ThreadId,
+    pub text: String,
+    /// The same request again sends nothing twice.
+    pub request_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Sent {
+    pub id: String,
+    pub status: LetterStatus,
 }

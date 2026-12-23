@@ -1,0 +1,108 @@
+//! Who a browser is for a site: the profile of its tabs and the passkeys it signs in with.
+
+use super::{Typed, pages::serve, start};
+use crate::core::Folder;
+use api::{browser::Command as Act, settings};
+use serde_json::json;
+
+#[tokio::test]
+async fn a_tab_opens_in_the_profile_it_names() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, typed) = (serve(), Typed { folder: &folder, thread: core.thread(&folder).await.id });
+    let work = |agent| json!({ "browserProfiles": [{ "id": "p-work", "name": "Work", "userAgent": agent }] });
+    let wrong = [
+        json!({ "mode": "other", "value": "ok" }),
+        json!({ "mode": "suffix", "value": "x\r\nX-Injected: yes" }),
+        json!({ "mode": "suffix", "value": "mozilla/5.0 (X11) Chrome/158.0.0.0" }),
+    ];
+    for agent in wrong {
+        core.refused::<settings::Set>(work(agent)).await;
+    }
+    core.refused::<settings::Set>(json!({ "browserProfiles": [{ "id": "p-1", "name": "Private" }] })).await;
+    core.refused::<settings::Set>(json!({ "browserDefaultProfile": "private" })).await;
+    core.ask::<settings::Set>(work(json!({ "mode": "suffix", "value": " Bounty/1 " }))).await;
+
+    let listed = typed.say(&["profiles"]).await;
+    assert!(listed.contains("Work") && listed.contains("p-work"), "{listed}");
+    let (page, agent) = (format!("{site}/second"), ["eval", "navigator.userAgent"]);
+    typed.say(&["open", "-q", &page]).await;
+    typed.say(&["eval", "document.cookie = 'who=Ada'"]).await;
+    assert!(!typed.say(&agent).await.contains("Bounty"));
+    // One of another profile knows nothing of it, and one that keeps nothing neither.
+    for profile in ["WORK", "private"] {
+        typed.say(&["open", "-q", &page, "--profile", profile]).await;
+        assert_eq!(typed.say(&["eval", "document.cookie"]).await, "", "{profile}");
+        assert_eq!(typed.say(&agent).await.ends_with(" Bounty/1"), profile == "WORK");
+    }
+    let unknown = typed.run(&["open", &page, "--profile", "Nobody"], "").await.unwrap_err();
+    assert!(unknown.contains("no browser profile is named Nobody; browser profiles lists them"), "{unknown}");
+
+    // An agent adds one for a second account, once for each name.
+    typed.say(&["profiles", "add", "Second", "account"]).await;
+    let again = typed.say(&["profiles", "add", "second account"]).await;
+    assert!(again.contains("Already listed: browser profile Second account (p-"), "{again}");
+    core.stop().await;
+}
+
+/// A sign-in that is not kept on the disk is one until the browser ends, though no tab of it is open any more.
+#[tokio::test]
+async fn a_sign_in_stays_when_the_last_tab_leaves_its_profile() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, thread) = (serve(), core.thread(&folder).await.id);
+    let typed = Typed { folder: &folder, thread };
+    let work = json!({ "browserProfiles": [{ "id": "p-work", "name": "Work" }] });
+    core.ask::<settings::Set>(work).await;
+    typed.say(&["open", "-q", &format!("{site}/second")]).await;
+    let signed_in = async || typed.say(&["eval", "document.cookie"]).await;
+    typed.say(&["eval", "document.cookie = 'who=Ada'"]).await;
+    for (profile, cookie) in [("Work", ""), ("default", "who=Ada")] {
+        let moves = json!({ "threadId": thread, "action": { "kind": "profile-switch", "profile": profile } });
+        let moved = core.ask::<Act>(moves).await;
+        assert_eq!(moved.title.as_deref(), Some("Second"));
+        assert_eq!(signed_in().await, cookie, "{profile}");
+    }
+    typed.say(&["close"]).await;
+    typed.say(&["open", "-q", &format!("{site}/second")]).await;
+    assert_eq!(signed_in().await, "who=Ada");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_passkey_is_made_used_and_refused() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let door = serve().replace("127.0.0.1", "localhost") + "/door";
+    typed.say(&["open", "-q", &door]).await;
+    let waits = async |button: &str, what: &str| {
+        let clicked = typed.say(&["click", &format!("text={button}")]).await;
+        assert!(clicked.contains(&format!("boite browser passkey {what} pk-")), "{clicked}");
+        let told = typed.say(&["passkey"]).await;
+        let id = told.split_whitespace().find(|word| word.starts_with("pk-"));
+        id.unwrap_or_else(|| panic!("{told}")).to_string()
+    };
+    let said = || typed.say(&["get", "text", "#said"]);
+
+    let id = waits("Register", "create").await;
+    let made = typed.say(&["passkey", "create", &id, "made.json"]).await;
+    let kept = std::fs::read_to_string(folder.path().join("made.json")).unwrap();
+    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let key = kept["keyValue"].as_str().unwrap();
+    assert!(made.starts_with("✓ The site registered passkey ") && !made.contains(key), "{made}");
+    let account = said().await;
+    // What was written is never written over.
+    let id = waits("Register", "create").await;
+    typed.run(&["passkey", "create", &id, "made.json"], "").await.unwrap_err();
+    typed.say(&["passkey", "cancel", &id]).await;
+    assert_eq!(said().await, "NotAllowedError");
+
+    let id = waits("Sign in", "use").await;
+    let signed = typed.say(&["passkey", "use", &id, "made.json"]).await;
+    assert!(signed.starts_with("✓ Signed in to http://localhost") || signed.starts_with("✓ Signed in to localhost"));
+    assert_eq!(said().await, account);
+    let gone = typed.run(&["passkey", "cancel", &id], "").await.unwrap_err();
+    assert!(gone.contains(&format!("no passkey request {id} waits in this conversation")), "{gone}");
+    core.stop().await;
+}
