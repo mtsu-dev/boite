@@ -144,7 +144,9 @@ async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
         core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await;
         holds(&core.last_words(child).await, &[told, "Continue your task from where it stopped"]);
         assert_eq!(row(&core, child).await["model"], "small");
-        ["held", "go", "decided"].map(|name| std::fs::remove_file(gate(name)).unwrap());
+        for name in ["held", "go", "decided"] {
+            std::fs::remove_file(gate(name)).unwrap();
+        }
         core.hear::<Finished>(|event| event.0.thread_id == id).await;
     }
     core.stop().await;
