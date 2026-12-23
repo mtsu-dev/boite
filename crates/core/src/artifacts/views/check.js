@@ -3,7 +3,7 @@
   function text(value) {
     if (value instanceof Error) return value.stack || String(value);
     if (typeof value === "string") return value;
-    try { return JSON.stringify(value); } catch { return String(value); }
+    try { return JSON.stringify(value); } catch (error) { return String(value); }
   }
   window.addEventListener("error", function (event) {
     note(text(event.error || event.message || "a script failed") + " (line " + event.lineno + ")");
@@ -29,9 +29,10 @@
     return name + " ends " + Math.ceil(found.getBoundingClientRect().right - width + 4) + "px past the right edge";
   }
   window.addEventListener("load", function () {
+    parent.postMessage({ boiteCheck: 1, loaded: true }, "*");
     setTimeout(async function () {
       var value;
-      try { if (window.boiteCheck) value = await window.boiteCheck(); } catch { note("check script: " + text(error)); }
+      try { if (window.boiteCheck) value = await window.boiteCheck(); } catch (error) { note("check script: " + text(error)); }
       var root = document.documentElement;
       parent.postMessage({ boiteCheck: 1, height: Math.ceil(Math.max(root.scrollHeight > root.clientHeight ? root.scrollHeight : 0, root.getBoundingClientRect().height)), wide: wide(), value: value }, "*");
     }, 400);

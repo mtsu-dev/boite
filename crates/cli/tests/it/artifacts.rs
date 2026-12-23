@@ -303,3 +303,32 @@ async fn a_preview_serves_a_page_with_the_files_beside_it() {
     soon("nobody listens once it is put away", async || TcpStream::connect(&door).is_err()).await;
     core.stop().await;
 }
+
+/// A page is checked at the pace of whoever reads it: a video plays, and what a script throws is said.
+#[tokio::test]
+async fn a_check_waits_for_what_its_script_waits_for() {
+    let folder = Folder::new();
+    let project = folder.path().join("project");
+    let clip = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/view-kit/before.webm");
+    fs::copy(clip, project.join("clip.webm")).unwrap();
+    fs::write(project.join("clip.html"), "<video src=\"clip.webm\" muted></video>").unwrap();
+    let plays = "
+        const video = document.querySelector('video');
+        await video.play();
+        while (video.currentTime < 0.3) await new Promise(requestAnimationFrame);
+        return 'played';";
+    fs::write(project.join("plays.js"), plays).unwrap();
+    fs::write(project.join("throws.js"), "throw Error('nothing plays')").unwrap();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let lines = ["view check clip.html --script plays.js", "view check clip.html --script throws.js"];
+    core.turn(thread, &commands(lines)).await;
+    let said: String = core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect();
+    core.stop().await;
+    if said.contains("no available browser") {
+        return eprintln!("skipped: no browser on this machine");
+    }
+    for expected in [r#"result: 816px "played""#, r#"result: 330px "played""#, "check script: Error: nothing plays"] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+}
