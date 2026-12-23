@@ -862,7 +862,7 @@ merges.
   makes dear.
 - A list that an agent gives again while it runs (the skills of Codex) counts by
   the order it was asked in: an older answer is dropped, and a prompt that calls a
-  skill waits for the last one.
+  skill waits for the last one, for five seconds at most.
 - What Boite sets in Codex goes with each conversation, over what the person set
   (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
   does not open a conversation with a key it cannot read, so a new one waits for

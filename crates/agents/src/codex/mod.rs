@@ -208,7 +208,7 @@ impl Codex {
                 self.servers = servers.map(|(name, server)| (name.clone(), server["enabled"] != false)).collect();
                 self.open_thread(out);
             }
-            (Asked::Skills(which), listed) => self.skills_listed(which, &listed.unwrap_or_default(), out),
+            (Asked::Skills(which), listed) => self.skills_listed(which, listed.ok(), out),
             (Asked::Hooks, Ok(listed)) => Self::hooks_listed(&listed, out),
             (Asked::Models, Ok(listed)) => self.models_listed(&listed, out),
             (Asked::Open, Ok(opened)) => {

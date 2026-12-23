@@ -1,7 +1,7 @@
 //! How a conversation opens: what waits for it, which one it is, what it goes without.
 
 use super::{
-    super::opening::{ENDS, READS},
+    super::opening::{ENDS, LISTS, READS},
     *,
 };
 use crate::Compaction;
@@ -69,7 +69,29 @@ fn a_prompt_waits_for_the_last_list_of_skills() {
         event => panic!("{event:?}"),
     };
     assert_eq!(events.iter().map(names).collect::<Vec<_>>(), [["new"]]);
-    assert_eq!(asked[0]["params"]["input"][1], json!({ "type": "skill", "name": "new", "path": "/new.md" }));
+    let named = json!({ "type": "skill", "name": "new", "path": "/new.md" });
+    assert_eq!(asked[0]["params"]["input"][1], named);
+    talk.hear([notice("turn/started", json!({ "turn": { "id": "u" } })), over("completed", Value::Null)]);
+    let (_, asked) = talk.hear([changed()]);
+    talk.tell(prompt("/new again"));
+    let (events, asked) = talk.hear([refusal(&asked[0]["id"], "not now")]);
+    assert_eq!((events, &asked[0]["params"]["input"][1]), (vec![], &named), "it could not read them again");
+}
+
+#[test]
+fn a_prompt_goes_without_a_list_of_skills_that_never_comes() {
+    let mut talk = Talk::open(Session::default());
+    talk.hear([notice("skills/changed", json!({}))]);
+    assert!(talk.0.unanswered().is_none(), "no prompt waits for it");
+    assert_eq!(talk.tell(prompt("/new go")), (vec![], vec![]));
+    assert_eq!(talk.0.unanswered().map(|(_, limit)| limit), Some(LISTS));
+    let mut out = Out::default();
+    assert!(talk.0.late(&mut out) && talk.0.unanswered().is_none());
+    let (_, asked) = said(out);
+    assert_eq!(
+        (&asked[0]["method"], &asked[0]["params"]["input"][0]["text"]),
+        (&json!("turn/start"), &json!("/new go"))
+    );
 }
 
 #[test]
