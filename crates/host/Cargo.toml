@@ -26,6 +26,8 @@ x11rb = { version = "0.13", default-features = false, features = ["composite", "
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGDataProvider", "CGImage", "CGWindow"] }
 
 [target.'cfg(windows)'.dependencies]
 base64.workspace = true

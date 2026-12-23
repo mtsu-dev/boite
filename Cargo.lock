@@ -653,6 +653,8 @@ dependencies = [
  "getrandom 0.4.4",
  "libc",
  "libloading",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "rustix 1.1.6",
  "serde",
  "serde_json",
