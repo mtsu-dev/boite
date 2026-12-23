@@ -7,6 +7,7 @@ use crate::{
     error::{Error, Result, log},
     store::Tx,
     turns::{
+        now::can_be_cut,
         pause,
         run::Run,
         session::{look::look, over::note_files},
@@ -117,7 +118,7 @@ impl Agent {
                     stdin += &out.stdin;
                 } else if goes_on && codec.steers() {
                     drafts::join(tx, turn_id)?;
-                } else if goes_on && !run.is_calling() && drafts::is_due(tx, turn_id)? {
+                } else if goes_on && !run.is_calling() && can_be_cut(tx, turn_id)? && drafts::is_due(tx, turn_id)? {
                     let mut out = Out::default();
                     codec.yields(&mut out);
                     run.yields = run.yields || !out.stdin.is_empty();

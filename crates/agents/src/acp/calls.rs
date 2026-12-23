@@ -181,8 +181,8 @@ fn document(told: &Value) -> Option<Document> {
 
 impl Acp {
     pub(super) fn permission(&mut self, id: Value, params: &Value, out: &mut Out) {
-        let (call, options) = (&params["toolCall"], &params["options"]);
-        let (name, title) = (text(&call["toolCallId"]), string(&call["title"]));
+        let (told, options) = (&params["toolCall"], &params["options"]);
+        let (name, title) = (text(&told["toolCallId"]), string(&told["title"]));
         let question = self.agent == Agent::Antigravity && antigravity::is_question(&name, options);
         // A subagent of OpenCode asks as well when no prompt runs.
         let is_allowed = self.agent == Agent::OpenCode2 && self.session.permission_mode == PermissionMode::Yolo;
@@ -191,9 +191,12 @@ impl Acp {
             return decide(&id, option, out);
         }
         self.release(out);
+        // The calls of a subagent are not told of here: nothing would say that this one is over.
+        let is_own = params["sessionId"].as_str() == self.session.resume.as_deref();
+        let call = if is_own { name.clone() } else { String::new() };
         if self.session.permission_mode == PermissionMode::Yolo && !question {
             let option = pick(options, ["allow_once", "allow_always"]);
-            self.permits(&name, &option);
+            self.permits(&call, &option);
             return decide(&id, option, out);
         }
         let about = if question {
@@ -202,11 +205,11 @@ impl Acp {
             let (options, text) = (list(options).map(option).collect(), title.unwrap_or("Antigravity asks".into()));
             About::Question { text, options, allow_text: false, multiple: false }
         } else {
-            let tool = string(&call["name"]).or(title.clone()).unwrap_or_else(|| name.clone());
-            About::Permission { tool, input: call["rawInput"].clone(), description: title, path: None }
+            let tool = string(&told["name"]).or(title.clone()).unwrap_or_else(|| name.clone());
+            About::Permission { tool, input: told["rawInput"].clone(), description: title, path: None }
         };
         let ask = id.to_string();
-        self.asks.insert(ask.clone(), Asking { id, options: options.clone(), call: name, is_question: false });
+        self.asks.insert(ask.clone(), Asking { id, options: options.clone(), call, is_question: false });
         out.event(Event::Ask(Box::new(Ask { id: ask, about })));
     }
 
@@ -262,7 +265,7 @@ impl Acp {
 
     /// An agent may run what it was allowed before it says that it does.
     fn permits(&mut self, call: &str, option: &Value) {
-        if !option.is_null() && !self.cards.knows(call) {
+        if !option.is_null() && !call.is_empty() && !self.cards.knows(call) {
             self.permitted.insert(call.into());
         }
     }

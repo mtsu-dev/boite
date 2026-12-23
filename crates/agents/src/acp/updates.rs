@@ -82,11 +82,12 @@ impl Acp {
     }
 
     fn say(&mut self, said: &str, message: String, out: &mut Out) {
+        let last = self.message.replace(message.clone());
         if self.agent == Agent::Antigravity {
             return self.output.say(said, out);
         }
         // Two messages in a row are two paragraphs.
-        if self.message.replace(message.clone()).is_some_and(|last| last != message) {
+        if last.is_some_and(|last| last != message) {
             out.event(Event::Text("\n\n".into()));
         }
         out.event(Event::Text(said.into()));

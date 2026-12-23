@@ -161,3 +161,21 @@ fn the_limit_of_a_conversation_is_that_of_its_server() {
         assert_eq!(scene.todo, [start(buffer)]);
     }
 }
+
+/// The person may stop some words and write others before the server is there with the limit.
+#[test]
+fn words_wait_for_a_server_that_starts_again() {
+    let mut scene = Scene::new(Some(500), &[("/work", 600)]);
+    scene.asks("session/new", json!({ "cwd": "/work" }));
+    scene.does(|bridge, steps| bridge.started(Ok(()), steps));
+    scene.opens();
+    scene.todo.clear();
+    let number = scene.prompts("one");
+    assert!(matches!(scene.todo.remove(0), Do::Start(_)));
+    scene.stops();
+    assert_eq!(scene.answer(number)["result"]["stopReason"], "cancelled");
+    scene.prompts("two");
+    assert_eq!(scene.todo, [], "nothing takes a call yet");
+    scene.does(|bridge, steps| bridge.started(Ok(()), steps));
+    assert_eq!(scene.call(&format!("{OWN}/prompt")).body.unwrap()["text"], "two");
+}
