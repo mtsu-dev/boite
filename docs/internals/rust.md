@@ -731,6 +731,27 @@ The room is opened before the agent hears anything. Where none can be closed the
 tests of the room say `NOT RUN` rather than pass in silence. What may be done is read again before and after each
 command: once the record is gone or another one, the room closes and what runs in it ends.
 
+## Projects of two people that belong together
+
+An association is one row on both sides (`core/src/contacts/shared/`): two projects, and what each owner lets the other
+side do in its own. Each side keeps what only it knows beside that (`Kept`), and every change goes through `Kept::save`,
+which ends what the change no longer allows in the same transaction.
+
+- **Asking the other side** is `queue::ask`: the request goes with the name of the association and with what each owner
+  consented to, over the link of the contact (`contact.project`), and `hear.rs` answers it. A consent that changed
+  meanwhile is another one, so the request is refused rather than answered under the wrong one. What has to arrive is a
+  row in `shared_queue` until it did.
+- **A job** (`work/`) is a row on both sides too. `here.rs` is the machine that does it: a child of the conversation its
+  owner chose, bound from its start, whose end is read from git and not from the agent. `there.rs` is the one that asked:
+  the job is written before it is asked for, and has the same name on both sides, so it is never done twice. A step of a
+  workflow can be a job (`workflows/lent.rs`): each change of the job is told to the step in the same transaction.
+- **Who works for whom** is `closed::bound`: a job, or a conversation that read a letter which came through an
+  association. Both are held in as above, may call only what `closed::may_call` lists, and find only the files that are
+  lent to all they work for (`lent.rs`).
+- **What the other side did** is in `shared_deeds` (`deeds.rs`), with no text, no path and no name of a file. A model of
+  the owner may look at it (`review.rs`). It is told nothing else, has no tools, and what it finds ends an association only
+  if a refusal of this core says the same.
+
 ## Adding something
 
 - **A method**: declare it in `api/src/<domain>.rs`, never in the folder beside
