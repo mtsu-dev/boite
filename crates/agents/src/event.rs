@@ -7,7 +7,7 @@ use api::{
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, Phase},
+    threads::{self, BackgroundKind, BackgroundState, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -129,6 +129,11 @@ pub enum Event {
     Tasks(Vec<threads::Task>),
     /// What it left running, whole each time. It outlives the turn, and keeps the process open.
     Background(Vec<Background>),
+    /// How one of these ended, told before it is no longer among them or after.
+    Over {
+        id: String,
+        state: BackgroundState,
+    },
     /// What the person might ask next.
     Suggestion(String),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.

@@ -57,8 +57,10 @@ pub struct Codex {
     turn: Turn,
     /// The commands that outlived their turn, by the id of their call.
     left: BTreeMap<String, String>,
-    /// The file of each of its skills, once it listed them.
-    skills: Option<BTreeMap<String, String>>,
+    /// The file of each of its skills.
+    skills: BTreeMap<String, String>,
+    /// How often they were asked for, and which of these questions was answered last.
+    skill_lists: (u32, u32),
     /// Where a command may write, as the person's own configuration has it.
     workspace: Value,
     /// The person's MCP servers, and whether each is on.
@@ -116,7 +118,7 @@ impl Change {
 enum Asked {
     Hello,
     Config,
-    Skills,
+    Skills(u32),
     Hooks,
     Models,
     Open,
@@ -200,7 +202,7 @@ impl Codex {
                 self.servers = servers.map(|(name, server)| (name.clone(), server["enabled"] != false)).collect();
                 self.open_thread(out);
             }
-            (Asked::Skills, listed) => self.skills_listed(&listed.unwrap_or_default(), out),
+            (Asked::Skills(which), listed) => self.skills_listed(which, &listed.unwrap_or_default(), out),
             (Asked::Hooks, Ok(listed)) => Self::hooks_listed(&listed, out),
             (Asked::Models, Ok(listed)) => self.models_listed(&listed, out),
             (Asked::Open, Ok(opened)) => {

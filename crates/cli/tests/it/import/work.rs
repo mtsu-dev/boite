@@ -235,7 +235,7 @@ async fn nothing_goes_on_by_itself() {
     assert_eq!(runs[0].nodes[0].instances[0].thread_id, Some(child));
     assert_eq!((seen.config.any_model, seen.config.profiles.len()), (Some(false), 1));
     let letters = seen.messages.iter().map(|letter| (&*letter.id, letter.status)).collect::<Vec<_>>();
-    assert_eq!(letters, [("one", LetterStatus::Delivered), ("other", LetterStatus::Expired)]);
+    assert_eq!(letters, [("one", LetterStatus::Uncertain), ("other", LetterStatus::Expired)]);
 
     let find = |section, id: String| core.call::<composer::Get>(Key { section, id });
     for (section, id) in [(Section::Inputs, parent.to_string()), (Section::Drafts, "draft".into())] {

@@ -39,6 +39,7 @@ const STEPS: &[&str] = &[
     include_str!("names.sql"),
     include_str!("panel_apps.sql"),
     include_str!("contacts.sql"),
+    include_str!("letters.sql"),
     include_str!("natives.sql"),
 ];
 /// The version of the journal this program reads and writes.

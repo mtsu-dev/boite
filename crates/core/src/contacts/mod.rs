@@ -225,7 +225,7 @@ fn get(db: &Db, id: &str) -> Result<Known> {
 
 /// Whether what asks is a contact, and no machine of the owner.
 pub fn is_one(app: &'static App, id: &str) -> bool {
-    app.read(|view| find(view, id)).is_ok_and(|known| known.is_some())
+    app.read(|view| knows(view, id)).unwrap_or_default()
 }
 
 /// Whether this is the core of a contact.

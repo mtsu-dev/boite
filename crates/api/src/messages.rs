@@ -3,10 +3,12 @@
 mod files;
 mod light;
 mod news;
+mod pages;
 
 pub use files::*;
 pub use light::*;
 pub use news::*;
+pub use pages::*;
 
 use crate::{
     CouncilId, DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
@@ -20,7 +22,6 @@ use crate::{
     settings::Language,
     steps::Deed,
     team::NativeUpdate,
-    turns::Turn,
     windows,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -318,38 +319,6 @@ methods! {
     ToolPart = "messages.toolPart" (ToolParams) -> ToolAnswer, DEVICE;
     ToolOutput = "messages.toolOutput" (ToolParams) -> ToolOutputAnswer, DEVICE;
     ThinkingText = "messages.thinking" (PartParams) -> ThinkingAnswer, DEVICE;
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListParams {
-    pub thread_id: ThreadId,
-    #[serde(default, skip_serializing_if = "none")]
-    pub before: Option<MessageId>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub after: Option<MessageId>,
-    /// From this message of the conversation on, counted from the first.
-    #[serde(default, skip_serializing_if = "none")]
-    pub from: Option<usize>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub limit: Option<usize>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub max_bytes: Option<usize>,
-    #[serde(flatten)]
-    pub light: Light,
-}
-
-/// A run of messages, oldest first. `before` and `after` name where the pages next to it start, `null` at an end.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Page {
-    pub messages: Vec<Json<Message>>,
-    pub before: Option<MessageId>,
-    pub after: Option<MessageId>,
-    /// Those of the messages, and whatever still waits.
-    pub turns: Vec<Turn>,
-    /// How many messages come before the page.
-    pub offset: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

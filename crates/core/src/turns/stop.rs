@@ -8,7 +8,7 @@ use super::{
 use crate::{drafts, error::Result, goals, mochis, pulls, store::Tx, talk, team, wakes};
 use agents::{Command, Outcome};
 use api::{
-    Stopped, ThreadId,
+    Stopped, ThreadId, TurnId,
     threads::{Thread, ThreadParams, ThreadStatus},
     turns::{StopParams, Turn, TurnStatus},
 };
@@ -25,7 +25,11 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
         return Ok(Stopped { stopped: true });
     }
     let team = turns.is_empty() && team::stopped(tx, thread_id)?;
-    let rest = turns.is_empty() && expected_turn_id.is_none() && stop_rest(tx, thread_id)?;
+    let is_all = turns.is_empty() && expected_turn_id.is_none();
+    if is_all {
+        talk::stopped(tx, thread_id)?;
+    }
+    let rest = is_all && stop_rest(tx, thread_id)?;
     Ok(Stopped { stopped: team || rest })
 }
 
@@ -43,6 +47,11 @@ pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
 /// Ends what the agent of a conversation left running.
 pub fn stop_background(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if tx.get::<Thread>(thread)?.background_work.is_some() { tell(tx, thread, &Command::Interrupt) } else { Ok(()) }
+}
+
+/// A turn that waits to begin does not.
+pub fn drop_queued(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    end(tx, turn, End::Said(Outcome::Stopped), None)
 }
 
 /// Ends what goes on in a conversation without a turn.

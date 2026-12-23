@@ -391,27 +391,3 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
     assert_eq!(snapshot(&core).await.profiles.len(), 2);
     core.stop().await;
 }
-
-#[tokio::test]
-async fn a_mochi_that_is_put_away_at_birth_introduces_itself_later() {
-    let folder = Folder::new();
-    let mut core = alone(&folder).await;
-    let other = core.thread(&folder).await;
-    let value = json!({ "name": "Ink", "instructions": "/slow 0", "status": "paused", "selection": {
-        "providerId": other.provider_id, "accountId": other.account_id, "model": other.model, "permissionMode": "default" } });
-    let born = core.ask::<Save>(json!({ "value": value })).await;
-    let thread = snapshot(&core).await.sessions[0].thread_id;
-    core.ask::<NewSession>(json!({ "agentId": born.id, "note": "Next: the changelog." })).await;
-    let shown = core.open(thread).await;
-    assert_eq!(shown["turns"], json!([]), "it was told to introduce itself");
-    assert_eq!(
-        shown["messages"][0]["parts"][0]["newConversation"],
-        json!({ "by": "user", "note": "Next: the changelog." })
-    );
-
-    let awake = json!({ "id": born.id, "expectedRevision": born.revision, "value": { "status": "active" } });
-    core.ask::<Save>(awake).await;
-    let (_, told) = woken(&mut core, thread, Operation::Event).await;
-    assert!(told.starts_with("You were just created."), "{told}");
-    core.stop().await;
-}

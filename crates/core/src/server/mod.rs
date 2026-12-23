@@ -96,9 +96,10 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Restart>(|tx, _| Ok(end(tx, Ending::Core)));
 }
 
-/// Whether a path is how machines of a group reach one another.
+/// Whether a path is how machines come into a group, and clients go from one to another. What machines ask of each other
+/// is looked at [there](group::hear): some are linked without a group.
 fn is_of_group(path: &str) -> bool {
-    matches!(path, group::ASK | group::JOIN) || path.starts_with(relay::ROUTE)
+    path == group::JOIN || path.starts_with(relay::ROUTE)
 }
 
 fn end(tx: &mut Tx, what: Ending) -> Done {
@@ -328,7 +329,7 @@ impl Server {
             match group::hear(self.app, request).await {
                 Ok(heard) => {
                     drop(knock);
-                    return heard.answer(self.app).await;
+                    return heard.answer(self.app).await.reply();
                 }
                 Err(refusal) => refusal,
             }

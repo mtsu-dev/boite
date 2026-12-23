@@ -106,7 +106,7 @@ pub async fn check(ctx: Ctx, asked: CheckParams) -> Result<Checked> {
 /// Refuses a step that names something this machine cannot run it on, before anything starts.
 async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) -> Result<()> {
     for (i, step) in steps.iter().enumerate() {
-        let is_plain = step.model.is_none() && step.effort.is_none() && step.context.is_none();
+        let is_plain = matches!(step, Step { model: None, effort: None, context: None, project: None, .. });
         if !is_plain && let Err(error) = team::prepare(app, root, launch::wanted(step, false)).await {
             let at = if field == "step" { field.into() } else { format!("{field}[{i}]") };
             return Err(Error::Invalid(format!("{at} ({}): {}", step.id, error.problem().message)));

@@ -24,12 +24,11 @@ const CUSTOM: &str = "custom";
 /// What a request comes to on an agent, or `None` for everything it has. A preset leaves out what this agent can go
 /// without, and the answer says what really stayed. What somebody asks for by its name is done in full or refused.
 pub fn resolve(provider: &Provider, asked: Option<Asked>) -> Result<Option<ContextMode>> {
-    let asked = match asked {
-        None => return Ok(None),
-        Some(Asked::Preset(preset)) => Parts { preset: Some(preset), ..Parts::default() },
-        Some(Asked::Parts(parts)) => *parts,
+    let Some(asked) = asked else { return Ok(None) };
+    let (dropped, names_tools) = match &asked {
+        Asked::Preset(_) => (vec![], false),
+        Asked::Parts(parts) => (parts.drop.clone(), parts.tools.is_some()),
     };
-    let (dropped, names_tools) = (asked.drop.clone(), asked.tools.is_some());
     let Some(mut context) = read(asked)? else { return Ok(None) };
     fit(&provider.name, &Ability::of(provider), &mut context, &dropped, names_tools)?;
     Ok(Some(context).filter(|context| !is_everything(context)))
@@ -98,7 +97,12 @@ fn is_everything(context: &ContextMode) -> bool {
     *instructions && *guides && *mcp && *hooks && tools.is_none() && rules.is_none() && partly.is_empty()
 }
 
-fn read(asked: Parts) -> Result<Option<ContextMode>> {
+/// The same whatever the agent is.
+pub fn read(asked: Asked) -> Result<Option<ContextMode>> {
+    let asked = match asked {
+        Asked::Preset(preset) => Parts { preset: Some(preset), ..Parts::default() },
+        Asked::Parts(parts) => *parts,
+    };
     let preset = asked.preset.as_deref().unwrap_or(FULL);
     let Some((_, mut kept, tools)) = PRESETS.into_iter().find(|(name, ..)| *name == preset) else {
         refuse!("context.preset: expected full, light, neutral");

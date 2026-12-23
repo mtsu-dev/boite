@@ -74,13 +74,36 @@ pub fn follow(
             reason: None,
         });
     }
-    finish(tx, thread_id, before, BackgroundState::Ended, Some(BackgroundEnd::NoLongerReported))?;
+    finish(tx, thread_id, before, BackgroundState::Ended, Some(BackgroundEnd::NoLongerReported), known)?;
     tell(tx, thread_id, known)
+}
+
+/// The agent tells how one of them ended.
+pub fn over(
+    tx: &mut Tx,
+    thread: ThreadId,
+    known: &mut Vec<BackgroundRecord>,
+    id: &str,
+    state: BackgroundState,
+) -> Result<()> {
+    let why = Some(BackgroundEnd::ProviderReported);
+    if let Some(index) = known.iter().position(|record| record.task.id == id) {
+        let gone = known.remove(index);
+        finish(tx, thread, vec![gone], state, why, known)?;
+        return tell(tx, thread, known);
+    }
+    // It may have left it out first.
+    let mut all = ended(tx, thread)?;
+    let unsaid = |record: &&mut BackgroundRecord| record.task.id == id && record.state == BackgroundState::Ended;
+    let Some(record) = all.iter_mut().rev().find(unsaid) else { return Ok(()) };
+    (record.state, record.reason) = (state, why);
+    Ended(all).put(tx, thread)?;
+    tell(tx, thread, known)
 }
 
 /// Its agent is about to be closed, because a person stopped all of it.
 pub fn cancel(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) -> Result<()> {
-    finish(tx, thread, std::mem::take(known), BackgroundState::Cancelled, None)?;
+    finish(tx, thread, std::mem::take(known), BackgroundState::Cancelled, None, known)?;
     tell(tx, thread, known)
 }
 
@@ -100,7 +123,7 @@ pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, wh
         let more = [("backgroundLost".to_string(), json!(true))].into_iter().collect();
         messages::add(tx, head, &[Part::Text(Text { text, more, ..Text::default() })])?;
     }
-    finish(tx, thread, std::mem::take(known), BackgroundState::Ended, Some(why))?;
+    finish(tx, thread, std::mem::take(known), BackgroundState::Ended, Some(why), known)?;
     tell(tx, thread, known)
 }
 
@@ -123,12 +146,13 @@ fn finish(
     gone: Vec<BackgroundRecord>,
     state: BackgroundState,
     reason: Option<BackgroundEnd>,
+    left: &[BackgroundRecord],
 ) -> Result<()> {
     if gone.is_empty() {
         return Ok(());
     }
     let now = tx.now;
-    team::work_ended(tx, thread, &gone, reason)?;
+    team::work_ended(tx, thread, &gone, reason, left)?;
     let mut all = ended(tx, thread)?;
     all.extend(gone.into_iter().map(|record| BackgroundRecord {
         state,

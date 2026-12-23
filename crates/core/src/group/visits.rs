@@ -2,7 +2,7 @@
 //! it, and whether it answers at all.
 
 use super::{
-    SEEN, ask, keep, merge, required, roster,
+    SEEN, ask, keep, links, merge, required, roster,
     roster::{Member, Roster},
     speak,
 };
@@ -53,7 +53,7 @@ pub fn call(tx: &mut Tx, id: &str) -> Result<()> {
 
 /// Tells a machine all that waits for it. Until it answers, this is tried again, less and less often.
 pub fn visit(tx: &mut Tx, id: String) -> Result<()> {
-    let Some(member) = roster(tx)?.and_then(|roster| roster.member(&id).cloned()) else { return Ok(()) };
+    let Ok(member) = links::machine(tx, &id) else { return Ok(()) };
     let missed = {
         let mut peers = tx.app.group.peers.lock();
         let peer = peers.entry(id.clone()).or_default();
@@ -94,6 +94,14 @@ pub fn has_answered(app: &App, id: &str) -> bool {
 
 async fn tell(app: &'static App, member: &Member) -> Result<()> {
     let id = &member.card.core_id;
+    if member.is_linked() {
+        // Letters are all that waits for it.
+        let asked = mail::hand_over(app, member).await?;
+        return app.write(|tx| match mail::again(tx, id, &asked)? {
+            Some(again) => timers::set(tx, &Timer::Visit(id.clone()), again),
+            None => timers::unset(tx, &Timer::Visit(id.clone())),
+        });
+    }
     if !app.read(|view| agrees(view, app, id))? {
         let mine = app.read(|view| required(view))?;
         let told = ask::ask::<ask::Sync>(app, member, &mine).await?;

@@ -12,9 +12,9 @@ use super::{
     send::FRESH,
 };
 use crate::{
-    App,
+    App, contacts,
     error::{Result, refuse},
-    group::{self, Member, ask},
+    group::{self, Member, ask, links},
     letters, projects,
     store::{Db, Tx},
     words::start,
@@ -66,20 +66,21 @@ pub struct Sent {
 
 /// A letter from here to a conversation of another machine, which has no title before that one answered.
 pub fn letter(tx: &Tx, from: &Thread, to: Address, text: String) -> Result<Letter> {
+    let machine = links::machine(tx, &to.core_id)?.card.name;
     if let Some(why) = held(tx, from, &to.core_id)? {
         refuse!("{why}");
     }
-    let machine = group::member(tx, &to.core_id)?.card.name;
     let to_title = to.thread_id.to_string();
     let letter = letters::new(tx, letters::name(), Origin::Agent, from, from, text);
-    Ok(Letter { to, to_title, to_machine: machine, ..letter })
+    Ok(Letter { to, to_title, to_machine: machine, status: LetterStatus::Queued, ..letter })
 }
 
-/// Everything that waits for a machine, or for a contact, the oldest first.
+/// Everything that waits for a machine or for a reader there, or for a contact, the oldest first.
 pub fn waiting(db: &Db, machine: &str) -> Result<Vec<Letter>> {
-    let mut all = letters::all(db, "WHERE status = 'queued' AND data ->> '$.to.coreId' = ?1 ORDER BY seq", [machine])?;
-    // Those of a child go with the news of it.
-    all.retain(|letter| !letters::is_family(letter));
+    let open = "WHERE status IN ('queued', 'received', 'uncertain') AND data ->> '$.to.coreId' = ?1 ORDER BY seq";
+    let mut all = letters::all(db, open, [machine])?;
+    // Those of a child go with the news of it, and nobody asks about a stale one.
+    all.retain(|letter| !letters::is_family(letter) && letter.expires_at > Time::now());
     Ok(all)
 }
 
@@ -125,7 +126,7 @@ pub fn sender(tx: &mut Tx, letter: &Letter) -> Result<Option<Correspondent>> {
         letters::reject(tx, letter, why.unwrap_or(REVOKED))?;
         return Ok(None);
     };
-    if config(tx, from.id)?.paused {
+    if config(tx, from.id)?.paused && letter.status == LetterStatus::Queued {
         return Ok(None);
     }
     card(tx, tx.app, &from).map(Some)
@@ -149,11 +150,13 @@ pub fn card(db: &Db, app: &App, from: &Thread) -> Result<Correspondent> {
 
 /// What a machine says of a letter it was sent.
 pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
-    let Some(before) = letters::find(tx, id)?.filter(|letter| letter.status == LetterStatus::Queued) else {
-        return Ok(());
+    let is_open = |letter: &Letter| {
+        matches!(letter.status, LetterStatus::Queued | LetterStatus::Received | LetterStatus::Uncertain)
     };
+    let Some(before) = letters::find(tx, id)?.filter(is_open) else { return Ok(()) };
     let status = match receipt.status {
-        State::Queued | State::Received | State::Uncertain => LetterStatus::Queued,
+        State::Queued | State::Received => LetterStatus::Received,
+        State::Uncertain => LetterStatus::Uncertain,
         State::Delivered => LetterStatus::Delivered,
         State::Expired => LetterStatus::Expired,
         State::Rejected => LetterStatus::Rejected,
@@ -171,18 +174,32 @@ pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
 
 /// A machine does not answer: whoever wrote to it can see that.
 pub fn unreachable(tx: &mut Tx, machine: &str) -> Result<()> {
-    for letter in waiting(tx, machine)?.into_iter().filter(|letter| letter.error.is_none()) {
-        let why = Some("Machine unreachable; retrying until expiry".into());
+    let why = Some("Machine unreachable; retrying until expiry".to_string());
+    for letter in waiting(tx, machine)?.into_iter().filter(|letter| letter.error != why) {
+        let why = why.clone();
         letters::stirred(tx, &letter);
         letters::take_over(tx, &Letter { error: why, ..letter })?;
     }
     Ok(())
 }
 
-/// Nothing waits any more for a machine that is out of the group.
+/// Nothing waits any more for a machine that is out of the group or linked no longer, or comes from it.
 pub fn settle(tx: &mut Tx) -> Result<()> {
-    for letter in letters::all(tx, "WHERE status = 'queued' AND data ->> '$.to.coreId' <> ?1", [HERE])? {
-        if letter.contact.is_none() && group::member(tx, &letter.to.core_id).is_err() {
+    let open = "WHERE status IN ('queued', 'received', 'uncertain') ORDER BY seq";
+    let is_out = |tx: &Tx, letter: &Letter| {
+        let mut ends = [&letter.from.core_id, &letter.to.core_id].into_iter().filter(|id| *id != HERE);
+        !contacts::is_outside(letter) && ends.any(|id| links::machine(tx, id).is_err())
+    };
+    for letter in letters::all(tx, open, [])? {
+        if letter.from.core_id != HERE
+            && is_out(tx, &letter)
+            && let Some(reader) = letter.to.thread_id.thread()
+        {
+            letters::recall(tx, reader)?;
+        }
+    }
+    for letter in letters::all(tx, "WHERE status IN ('queued', 'received') ORDER BY seq", [])? {
+        if is_out(tx, &letter) {
             letters::reject(tx, &letter, REVOKED)?;
         }
     }
@@ -230,7 +247,7 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
             to_machine: group::own_name(),
             created_at: tx.now,
             expires_at: letter.expires_at.min(tx.now + FRESH),
-            status: LetterStatus::Queued,
+            status: LetterStatus::Received,
             error: None,
             answered: None,
             contact: None,
@@ -256,7 +273,8 @@ pub fn standing(app: &'static App, machine: &str, Sent { id, from_thread_id }: &
 
 pub fn receipt(app: &App, letter: Letter) -> Receipt {
     let status = match letter.status {
-        LetterStatus::Queued => State::Received,
+        LetterStatus::Queued | LetterStatus::Received => State::Received,
+        LetterStatus::Uncertain => State::Uncertain,
         LetterStatus::Delivered => State::Delivered,
         LetterStatus::Expired => State::Expired,
         LetterStatus::Rejected => State::Rejected,

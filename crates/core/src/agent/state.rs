@@ -52,7 +52,7 @@ fn version(view: &View) -> Result<Version> {
     })
 }
 
-/// An address of mail with its first letter and its domain only: `a…@example.com`.
+/// An address of mail with its first letter and its domain.
 fn veiled(text: &str) -> String {
     let is_name = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
     let mut said = String::new();

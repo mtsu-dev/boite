@@ -46,7 +46,7 @@ impl Codex {
                 (State::Shut, Command::Prompt(_) | Command::Compact) => return self.open_thread(out),
                 // It may name a skill.
                 (State::Ready, Command::Prompt(prompt))
-                    if prompt.text.trim_start().starts_with('/') && self.skills.is_none() =>
+                    if prompt.text.trim_start().starts_with('/') && self.skill_lists.0 != self.skill_lists.1 =>
                 {
                     return;
                 }
@@ -152,7 +152,7 @@ impl Codex {
         // The menu writes `/name`. Codex reads `$name`, and the file beside it.
         let rest = text.trim_start();
         let name = rest.strip_prefix('/').and_then(|rest| rest.split(char::is_whitespace).next());
-        let skill = name.and_then(|name| Some((name.to_string(), self.skills.as_ref()?.get(name)?)));
+        let skill = name.and_then(|name| Some((name.to_string(), self.skills.get(name)?)));
         if skill.is_some() {
             let slash = text.len() - rest.len();
             text.replace_range(slash..=slash, "$");

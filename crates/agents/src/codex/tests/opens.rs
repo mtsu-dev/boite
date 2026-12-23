@@ -52,6 +52,27 @@ fn what_comes_too_early_waits() {
 }
 
 #[test]
+fn a_prompt_waits_for_the_last_list_of_skills() {
+    let list = |name: &str| {
+        let path = format!("/{name}.md");
+        json!({ "data": [{ "skills": [{ "name": name, "enabled": true, "path": path }] }] })
+    };
+    let mut talk = Talk::open(Session::default());
+    let changed = || notice("skills/changed", json!({}));
+    let (_, asked) = talk.hear([changed(), changed()]);
+    let [older, newer] = &asked[..] else { panic!("{asked:?}") };
+    assert_eq!(talk.tell(prompt("/new go")), (vec![], vec![]));
+    let answer = |to: &Value, name: &str| json!({ "id": to["id"], "result": list(name) });
+    let (events, asked) = talk.hear([answer(newer, "new"), answer(older, "old")]);
+    let names = |event: &Event| match event {
+        Event::Commands(menu) => menu.iter().map(|command| command.name.clone()).collect::<Vec<_>>(),
+        event => panic!("{event:?}"),
+    };
+    assert_eq!(events.iter().map(names).collect::<Vec<_>>(), [["new"]]);
+    assert_eq!(asked[0]["params"]["input"][1], json!({ "type": "skill", "name": "new", "path": "/new.md" }));
+}
+
+#[test]
 fn a_conversation_codex_put_away_is_found_again() {
     let open = |fault: &str| {
         let session = Session { resume: Some("t".into()), ..Session::default() };

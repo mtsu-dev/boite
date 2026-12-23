@@ -139,15 +139,14 @@ pub fn folder(child: &Thread, left: Option<Left>) -> Option<OwnFolder> {
         Some(_) if is_at_work(thread) => FolderState::Active,
         Some(_) => FolderState::Kept,
     };
-    let left = left.unwrap_or_default();
     Some(OwnFolder {
         branch,
         path: thread.cwd.clone(),
         base: thread.worktree_start.as_ref().map(|start| start.commit.clone()),
         state,
-        commits: Some(left.commits),
-        dirty: left.dirty.then_some(true),
-        error: left.error,
+        commits: left.as_ref().map(|left| left.commits),
+        dirty: left.as_ref().map(|left| left.dirty),
+        error: left.and_then(|left| left.error),
     })
 }
 

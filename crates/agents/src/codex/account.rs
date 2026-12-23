@@ -54,11 +54,16 @@ impl Codex {
 
     pub(super) fn list_skills(&mut self, again: bool, out: &mut Out) {
         let which = json!({ "cwds": [self.session.cwd], "forceReload": again });
-        self.rpc.ask(out, "skills/list", which, Asked::Skills);
+        self.skill_lists.0 += 1;
+        self.rpc.ask(out, "skills/list", which, Asked::Skills(self.skill_lists.0));
     }
 
-    /// The person's skills are the commands of the conversation.
-    pub(super) fn skills_listed(&mut self, listed: &Value, out: &mut Out) {
+    /// The person's skills are the commands of the conversation. Codex may answer an older question last.
+    pub(super) fn skills_listed(&mut self, which: u32, listed: &Value, out: &mut Out) {
+        if which != self.skill_lists.0 {
+            return;
+        }
+        self.skill_lists.1 = which;
         let folders = list(&listed["data"]);
         let skills = folders.flat_map(|folder| list(&folder["skills"]));
         let (mut commands, mut files) = (vec![], BTreeMap::new());
@@ -74,7 +79,7 @@ impl Codex {
                 commands.push(threads::Command { name, description, hint: None });
             }
         }
-        self.skills = Some(files);
+        self.skills = files;
         out.event(Event::Commands(commands));
     }
 

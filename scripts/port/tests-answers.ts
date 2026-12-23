@@ -8,12 +8,13 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Attachment, Message, MessagePart, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
 import type { CoreClient } from '../../packages/core/src/client.ts';
+import { answered, asked, written } from './tests-names.ts';
 
 /** A core as the bridge has it. */
 export interface Far {
   dataDir: string;
-  /** Asks and waits, as the owner. */
-  now<M extends RpcMethodName>(method: M, params: RpcMethods[M]['params']): RpcMethods[M]['result'];
+  /** Asks and waits, as the owner or as who has this key. */
+  now<M extends RpcMethodName>(method: M, params: RpcMethods[M]['params'], as?: string): RpcMethods[M]['result'];
   /** Another client of the owner, for what may need this thread before it answers. */
   client(): Promise<CoreClient>;
   /** What the core said of itself when it started. */
@@ -76,10 +77,54 @@ function answers(far: Far): Answers {
   const rows = <T>(sql: string, ...given: string[]): T[] => {
     const journal = new Database(join(far.dataDir, 'boite.db'), { readonly: true });
     try {
-      return (journal.query(sql).all(...given) as { data: string }[]).map(({ data }) => JSON.parse(data) as T);
+      return (journal.query(sql).all(...asked(given)) as { data: string }[]).map(({ data }) => answered(JSON.parse(data) as T));
     } finally {
       journal.close();
     }
+  };
+  /** Changes the rows of the journal behind the back of the core, as a test does with the one it has in its own process. */
+  const change = <T>(work: (journal: Database) => T): T => {
+    const journal = new Database(join(far.dataDir, 'boite.db'));
+    try {
+      journal.run('PRAGMA busy_timeout = 5000');
+      return journal.transaction(work).immediate(journal);
+    } finally {
+      journal.close();
+    }
+  };
+  /** A record over the one that is there: what the contract does not tell of it stays. */
+  const put = (table: 'projects' | 'threads' | 'turns', given: { id: string }): void => {
+    const record = written(table, given);
+    change((journal) => {
+      const before = journal.query(`SELECT data FROM ${table} WHERE id = ?`).get(record.id) as { data: string } | null;
+      const data = JSON.stringify({ ...(before === null ? {} : JSON.parse(before.data) as object), ...record });
+      journal.query(`INSERT INTO ${table} (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = excluded.data`).run(record.id, data);
+    });
+  };
+  const putMessage = (message: Message): void => {
+    const { parts, ...head } = written('messages', message);
+    change((journal) => {
+      journal.query('DELETE FROM messages WHERE id = ?').run(head.id);
+      const { lastInsertRowid } = journal.query('INSERT INTO messages (data) VALUES (?)').run(JSON.stringify(head));
+      parts.forEach((part, index) => journal.query('INSERT INTO parts (message, idx, head) VALUES (?, ?, ?)').run(lastInsertRowid, index, JSON.stringify(part)));
+    });
+  };
+  const document = <T>(id: string): T | undefined => rows<T>('SELECT data FROM documents WHERE id = ?', id)[0];
+  const putDocument = (id: string, data: unknown): void => {
+    change((journal) => journal.query('INSERT INTO documents VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = excluded.data').run(id, JSON.stringify(data)));
+  };
+  /** What the TypeScript core keeps under these names is a document here. */
+  const setting = (key: string): { read(): unknown; write(value: unknown): void } => {
+    const [, kind, id] = /^(delegation|coordination):(\w+)$/.exec(key) ?? [];
+    if (id === undefined) throw new Inside(`core.journal.getSetting('${key}')`);
+    if (kind === 'delegation') return { read: () => document(`team/${id}`), write: (value) => { putDocument(`team/${id}`, value); } };
+    return { read: () => document<{ config: unknown }>(`talk/${id}`)?.config, write: (config) => { putDocument(`talk/${id}`, { config, stopped: false }); } };
+  };
+  /** The key of who acts in a test, where that is an agent. */
+  const as = (who: unknown, threadId: string): string | undefined => {
+    if (who === 'agent') return tokenFor(far.dataDir, threadId);
+    if (who === undefined || who === 'user' || who === 'owner') return undefined;
+    throw new Inside(`a call by ${String(who)}`);
   };
   /** One of a list, or the refusal of the core for one that is not there. */
   const need = <T>(found: T | null | undefined, field: string, id: unknown): T => {
@@ -137,6 +182,8 @@ function answers(far: Far): Answers {
     ...same(now, NOW),
     ...same(later, LATER),
     'accounts.check': (accountId, ...more) => now('accounts.check', { accountId, ...none(more, 'core.accounts.check') }),
+    // What a file or a setting changed is found by itself.
+    'accounts.ensureDefaults': () => undefined,
     'accounts.list': accounts,
     'accounts.remove': async (accountId) => void await later('accounts.remove', { accountId }),
     'accounts.rename': (accountId, label) => now('accounts.rename', { accountId, label }),
@@ -176,6 +223,11 @@ function answers(far: Far): Answers {
     'coordination.directory': (threadId) => later('collaboration.directory', { threadId }),
     'coordination.get': (threadId) => now('collaboration.get', { threadId }),
     'coordination.identity': () => now('collaboration.identity', {}),
+    'coordination.pause': (threadId, reason = 'stop') => {
+      if (reason !== 'stop') throw new Inside(`core.coordination.pause('${String(reason)}')`);
+      const { config } = now('collaboration.get', { threadId });
+      if (!config.paused && config.mode !== 'off') putDocument(`talk/${String(threadId)}`, { config: { ...config, paused: true }, stopped: true });
+    },
     'coordination.peers': () => now('collaboration.peers', {}),
     'coordination.read': (threadId, target, limit, before, entry, offset, tool) => later('collaboration.read', { threadId, target, limit, before, entry, offset, tool }),
     'coordination.search': (threadId, query, ...more) => later('collaboration.search', { threadId, query, ...none(more, 'core.coordination.search') }),
@@ -186,6 +238,9 @@ function answers(far: Far): Answers {
     'delegation.config': (threadId) => now('delegation.get', { threadId }).config,
     'delegation.configure': (threadId, config) => now('delegation.configure', { threadId, config }),
     'delegation.get': (threadId) => now('delegation.get', { threadId }),
+    'delegation.models': (threadId, _, machine, refresh) => later('delegation.models', { threadId, machine, refresh }),
+    'delegation.resume': (threadId, agentId, who, ...more) => now('delegation.resume', { threadId, agentId, ...none(more, 'core.delegation.resume') }, as(who, threadId as string)),
+    'delegation.send': (params, ...more) => now('delegation.send', { ...params, ...none(more, 'core.delegation.send') }),
     'delegation.stop': (threadId, agentId, ...more) => now('delegation.stop', { threadId, agentId, ...none(more, 'core.delegation.stop') }).stopped,
     // What another core finds after it is the same: this one stops with its agents.
     drain: () => far.stop(),
@@ -204,6 +259,7 @@ function answers(far: Far): Answers {
       return row === undefined ? null : messages(row.threadId).find((one) => one.id === id) ?? null;
     },
     'journal.getProject': (id) => projects().find((one) => one.id === id) ?? null,
+    'journal.getSetting': (key) => setting(key).read(),
     'journal.getThread': thread,
     'journal.getTurn': (id) => rows<Turn>('SELECT data FROM turns WHERE id = ?', id)[0] ?? null,
     'journal.lastTurn': (id) => turns(id).at(-1) ?? null,
@@ -212,7 +268,12 @@ function answers(far: Far): Answers {
     'journal.listProjects': projects,
     'journal.listThreads': (projectId, { includeArchived = true } = {}) => now('threads.list', { includeArchived, ...(projectId === undefined ? {} : { projectId }) }),
     'journal.listTurns': turns,
+    'journal.putMessage': putMessage,
+    'journal.putProject': (project) => { put('projects', project); },
+    'journal.putThread': (row) => { put('threads', row); },
+    'journal.putTurn': (turn) => { put('turns', turn); },
     'journal.runningTurn': (id) => running(id) ?? null,
+    'journal.setSetting': (key, value) => { setting(key).write(value); },
     'journal.walkTurnMessages': (threadId, turnId) => messages(threadId).filter((one) => one.turnId === turnId),
     'mcp.list': () => now('mcp.list', {}),
     'plugins.state': (id) => need(now('plugins.list', {}).find((one) => one.id === id), 'id', id),
@@ -242,6 +303,8 @@ function answers(far: Far): Answers {
     get 'speech.local.installing'() { return now('speech.status', {}).installing as never; },
     get 'speech.local.root'() { return join(far.dataDir, 'speech') as never; },
     'threads.archive': (threadId, archived = true, ...more) => now('threads.archive', { threadId, archived, ...none(more, 'core.threads.archive') }),
+    'threads.agentState.background.get': (threadId) => now('threads.get', { threadId, limit: 1 }).background,
+    'threads.agentState.backgroundHistory.list': (threadId) => now('threads.get', { threadId, limit: 1 }).backgroundHistory ?? [],
     'threads.cancelRetry': (threadId) => now('turns.cancelRetry', { threadId }).cancelled,
     'threads.compact': (threadId, expectedSelectionVersion, ...more) => now('threads.compact', { threadId, expectedSelectionVersion, ...none(more, 'core.threads.compact') }),
     'threads.create': (params, ...more) => now('threads.create', { ...params, ...none(more, 'core.threads.create') }),
@@ -273,8 +336,11 @@ function answers(far: Far): Answers {
     'threads.stopTurn': (threadId, ...more) => now('turns.stop', { threadId, ...none(more, 'core.threads.stopTurn') }).stopped,
     'threads.unrewind': (threadId, messageId) => later('threads.unrewind', { threadId, messageId }),
     'threads.update': (params, ...more) => now('threads.update', { ...params, ...none(more, 'core.threads.update') }),
+    'workflows.control': (params, who) => now('workflows.control', params, as(who, params.threadId as string)),
     'workflows.get': (threadId, runId) => now('workflows.get', { threadId, runId }),
     'workflows.list': (threadId) => now('workflows.list', { threadId }),
+    'workflows.output': (threadId, value) => now('workflows.output', { threadId, value }, as('agent', threadId)),
+    'workflows.start': (params, who) => now('workflows.start', params, as(who, params.threadId as string)),
     'workforce.agentOfThread': (threadId) => {
       const { profiles, sessions } = mochis();
       const agentId = sessions.find((one) => one.threadId === threadId)?.agentId;
@@ -301,6 +367,7 @@ const NOW: Record<string, RpcMethodName> = {
   'contacts.revoke': 'contacts.revoke',
   'council.get': 'council.get',
   'council.list': 'council.list',
+  'council.stop': 'council.stop',
   'delegation.resultPage': 'delegation.result',
   'plugins.list': 'plugins.list',
   'speech.configure': 'speech.configure',
@@ -323,6 +390,8 @@ const NOW: Record<string, RpcMethodName> = {
   'workforce.triggers.remove': 'agents.trigger.remove',
 };
 const LATER: Record<string, RpcMethodName> = {
+  'council.again': 'council.again',
+  'council.start': 'council.start',
   'brain.configure': 'brain.configure',
   'brain.status': 'brain.status',
   'brain.sync': 'brain.sync',
@@ -334,7 +403,7 @@ const LATER: Record<string, RpcMethodName> = {
 
 function same(ask: (method: RpcMethodName, params: never) => unknown, methods: Record<string, RpcMethodName>): Answers {
   return Object.fromEntries(Object.entries(methods).map(([path, method]) =>
-    [path, (params = {}, ...more) => ask(method, { ...params, ...none(more, `core.${path}`) } as never)]));
+    [path, (params = {}, ...more) => ask(method, { ...params, ...none(more[0] === 'owner' ? more.slice(1) : more, `core.${path}`) } as never)]));
 }
 
 /** Nothing: what else such a function takes has no words in the contract. */

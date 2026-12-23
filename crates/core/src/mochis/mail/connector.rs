@@ -136,7 +136,11 @@ pub async fn give_client(ctx: Ctx, asked: ClientParams) -> Result<ClientGiven> {
     };
     let given = match (mochi, &asked.download_id) {
         (None, _) => {
-            check_link(app, Some(ctx.client))?;
+            check_link(
+                app,
+                Some(ctx.client),
+                "agents.mail.client: a client secret travels only over an encrypted link",
+            )?;
             let given = asked.client.as_ref().map(client::checked).transpose()?.ok_or_else(|| held(""))?;
             signin::keep_client(app, &server.id, to_server(given), true).await?;
             return Ok(ClientGiven { mailbox: app.write(|tx| link(tx, id, &server))?, redirect_uri: None });
@@ -197,7 +201,7 @@ pub async fn connect(ctx: Ctx, asked: ConnectParams) -> Result<Connecting> {
     policy::check(Rule::Mcp)?;
     let given = asked.client.as_ref().map(client::checked).transpose()?;
     if given.is_some() {
-        check_link(app, Some(ctx.client))?;
+        check_link(app, Some(ctx.client), "agents.mail.connect: a client secret travels only over an encrypted link")?;
     }
     let (mailbox, server) = app.write(|tx| {
         let mailbox = match (asked.mailbox_id, asked.agent_id) {
