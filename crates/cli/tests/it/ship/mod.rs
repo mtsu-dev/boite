@@ -6,22 +6,37 @@ use api::settings::Set;
 use client::Client;
 use serde_json::{Value, json};
 use std::{
+    env::consts::EXE_SUFFIX,
     fs,
     path::PathBuf,
     process::{Command, Output},
 };
 
-/// The program under the name it has in a package, and the command of agents that is packed with it.
-fn packed(folder: &Folder) -> PathBuf {
-    let place = folder.path().join("package");
-    fs::create_dir_all(&place).unwrap();
-    let program = place.join(format!("boite-core{}", std::env::consts::EXE_SUFFIX));
-    fs::hard_link(env!("CARGO_BIN_EXE_boite"), &program)
-        .or_else(|_| fs::copy(env!("CARGO_BIN_EXE_boite"), &program).map(drop))
-        .unwrap();
-    let command = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/core/shims/boite");
-    fs::copy(command, place.join("boite")).unwrap();
-    program
+/// The program under the name it has in a package, and the command of agents that is packed with it. It is on the disk
+/// of the program, where that is only another name of it: Linux starts no copy that some process still writes.
+struct Package(PathBuf);
+
+impl Package {
+    fn new(folder: &Folder) -> Self {
+        let place = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder.path().file_name().unwrap());
+        let _ = fs::remove_dir_all(&place);
+        fs::create_dir_all(&place).unwrap();
+        let package = Self(place);
+        fs::hard_link(env!("CARGO_BIN_EXE_boite"), package.program()).unwrap();
+        let command = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/core/shims/boite");
+        fs::copy(command, package.0.join("boite")).unwrap();
+        package
+    }
+
+    fn program(&self) -> PathBuf {
+        self.0.join(format!("boite-core{EXE_SUFFIX}"))
+    }
+}
+
+impl Drop for Package {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn record(folder: &Folder) -> Value {
@@ -36,7 +51,8 @@ fn said(output: Output) -> (bool, String) {
 #[tokio::test]
 async fn its_name_is_enough_to_be_the_core() {
     let folder = Folder::new();
-    let program = packed(&folder);
+    let package = Package::new(&folder);
+    let program = package.program();
     let core = Core::called(&program, &folder, &["--port", "0", "--lan", "--not-yet", "--channel", "dev"], []).await;
     let (_, welcome, _) = Client::connect(&core.url, &core.token, "test").await.unwrap();
     assert_eq!((record(&folder)["host"].as_str(), welcome.core.channel.as_str()), (Some("0.0.0.0"), "dev"));
@@ -55,9 +71,10 @@ async fn its_name_is_enough_to_be_the_core() {
 #[tokio::test]
 async fn it_says_why_it_does_not_start() {
     let folder = Folder::new();
-    let program = packed(&folder);
-    let start =
-        |args: &[&str]| said(Command::new(&program).args(args).env("BOITE_DATA_DIR", folder.data()).output().unwrap());
+    let package = Package::new(&folder);
+    let start = |args: &[&str]| {
+        said(Command::new(package.program()).args(args).env("BOITE_DATA_DIR", folder.data()).output().unwrap())
+    };
     let told = "boite-core: --port expects an integer between 0 and 65535, got no";
     assert_eq!(start(&["--port", "no"]), (false, told.into()));
     assert!(!start(&["--host", "nowhere.invalid"]).0);
@@ -65,12 +82,13 @@ async fn it_says_why_it_does_not_start() {
     assert!(!url.0 && url.1.starts_with("boite-core: "), "{url:?}");
 }
 
+#[cfg_attr(target_os = "macos", ignore = "a Mac has no second address of its own")]
 #[tokio::test]
 async fn it_listens_at_the_address_it_was_told_and_nowhere_else() {
     let folder = Folder::new();
-    let program = packed(&folder);
+    let package = Package::new(&folder);
     let env = [("BOITE_PUBLIC_URL", "https://box.example".to_string())];
-    let core = Core::called(&program, &folder, &["--host", "127.0.0.2", "--port", "0"], env).await;
+    let core = Core::called(&package.program(), &folder, &["--host", "127.0.0.2", "--port", "0"], env).await;
     assert_eq!(core.url, format!("http://127.0.0.2:{}", record(&folder)["port"]));
     let settings = core.ask::<Set>(json!({ "listenOnLan": true })).await;
     assert_eq!(settings.public_url.unwrap().0, "https://box.example");
