@@ -237,7 +237,8 @@ async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
         let mut screen = shell.output;
         core.hear::<Printed>(|event| {
             screen += &event.data;
-            screen.contains(&format!("over in {}", sh(Path::new(&own))))
+            // On a Mac its shell says more of the way there.
+            screen.split_once("over in ").is_some_and(|(_, at)| at.contains(&sh(Path::new(&own))))
         })
         .await;
         core.call::<terminals::Write>(WriteParams { id: shell.id, data: "exit\r".into() }).await;
