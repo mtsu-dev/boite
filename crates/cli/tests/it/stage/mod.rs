@@ -52,7 +52,7 @@ pub enum Say {
     Hold,
     /// It is not the subscription that pays, which only Douane tells.
     Unpaid,
-    /// The conversation takes that many tokens, whatever its length. Only `chat` counts so.
+    /// The conversation takes that many tokens, whatever its length. `responses` does not count so.
     Fills(u32),
     /// Instead of all the rest: the API refuses, with this status and this message.
     Fail(u16, &'static str),

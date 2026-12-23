@@ -4,6 +4,7 @@
 //! installed, the tests pass and say so.
 
 mod changes;
+mod copies;
 mod hooks;
 mod sessions;
 mod starts;

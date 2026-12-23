@@ -1,9 +1,9 @@
 //! The process of the test agent: it does what its prompts say, one step after the other.
 
 use super::{
-    BARE, Input, LEFT, Output, SESSION, TOLD,
+    BARE, Input, LEFT, Output, SESSION, TOLD, keeps,
     prompt::{Step, aside, passed, spoken, steps},
-    shapes::{call, commands, shown, tasks},
+    shapes::{COMPACTED, call, commands, compacted, shown, tasks},
     speech::{PACE, Said},
 };
 use api::{
@@ -26,10 +26,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How full its window is before it reads the prompt, what a call adds, and what compacting makes of it.
+/// How full its window is before it reads the prompt, and what a call adds.
 const FLOOR: u64 = 100;
 pub const CALL: u64 = 25;
-const COMPACTED: (Option<u64>, u64) = (Some(1800), 300);
 /// How long it takes to go on once what it left running is over.
 const LOOKS: Duration = Duration::from_millis(60);
 
@@ -79,9 +78,9 @@ pub fn run() {
                     agent.turn(&if bare { aside(&prompt) } else { steps(&prompt) });
                 }
             },
+            Input::Compact if keeps() => say(&Output::Failed("It keeps all of it.".into())),
             Input::Compact => {
-                let (before, after) = COMPACTED;
-                say(&Output::Compacted { before, after: Some(after), asked: true });
+                say(&compacted(Some(COMPACTED), true));
                 say(&Output::Done { words: 0 });
             }
             Input::Add { message, .. } => message.into_iter().for_each(|message| say(&Output::Untold(message))),
@@ -241,9 +240,8 @@ impl Agent {
             }
             "/context" => self.fills(rest.parse().unwrap_or(0)),
             "/compact" => {
-                let (before, after) = COMPACTED;
-                self.full = rest.is_empty().then_some(after);
-                say(&Output::Compacted { before, after: self.full, asked: false });
+                self.full = rest.is_empty().then_some(COMPACTED);
+                say(&compacted(self.full, false));
             }
             "/used" => say(&Output::Used(rest.parse().unwrap_or_default())),
             "/tasks" => say(&Output::Tasks(tasks(rest))),
@@ -263,7 +261,7 @@ impl Agent {
             "/call" => {
                 self.work(call(id, "fake_tool", json!({ "echo": true })), millis(5), "ok")?;
                 // Its next request says how much that was, whatever was known before.
-                self.fills(self.full.unwrap_or(COMPACTED.1) + CALL);
+                self.fills(self.full.unwrap_or(COMPACTED) + CALL);
             }
             "/show" => {
                 let (shown, output) = shown(id, rest);

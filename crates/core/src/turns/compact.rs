@@ -5,12 +5,12 @@
 //! the provider still reads the conversation [from its cache](api::threads::PromptCache). What applies is asked [when] a turn ended
 //! well, and again when that moment came, for anything can have changed by then.
 
-use super::{active, alone, check, last_own, pump};
+use super::{active, alone, check, copies, last_own, pump};
 use crate::{
     App, accounts,
     error::{Error, Result, log},
     goals, letters,
-    settings::{compaction, settings},
+    settings::{compaction, limit, settings},
     store::{Db, Tx},
     timers::{self, Timer},
 };
@@ -57,7 +57,7 @@ fn open(tx: &mut Tx, thread: ThreadId, label: &str, automatic: Option<bool>) -> 
 
 /// A turn is over: its conversation may be compacted later, if nothing else happens in it.
 pub fn consider(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    match when(tx, &tx.get(thread)?)? {
+    match soonest(tx, &tx.get(thread)?)? {
         Some(at) => timers::set(tx, &Timer::Compact(thread), at),
         None => timers::unset(tx, &Timer::Compact(thread)),
     }
@@ -85,16 +85,30 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     if !active(tx, id)?.is_empty() || goes_on(tx, &thread)? || check(tx, &thread, None).is_err() {
         return Ok(());
     }
-    match when(tx, &thread)? {
+    match soonest(tx, &thread)? {
         Some(at) if at > tx.now => timers::set(tx, &Timer::Compact(id), at),
+        Some(_) if copies::stands_in(tx, &thread)? => Ok(()),
+        // The time of a copy that is none any more says nothing of a turn.
+        Some(_) if when(tx, &thread)?.is_none_or(|at| at > tx.now) => Ok(()),
         Some(_) => open(tx, id, "Automatic compaction", Some(true)).map(drop),
         None => Ok(()),
     }
 }
 
+/// The moment to compact it, in a turn or by a copy that is ready: not while a person may go on at once.
+fn soonest(tx: &Tx, thread: &Thread) -> Result<Option<Time>> {
+    let own = when(tx, thread)?;
+    let limit = limit(&compaction(&settings(tx)?, thread));
+    if !copies::is_ripe(tx, thread, limit) {
+        return Ok(own);
+    }
+    let rested = last_own(tx, thread.id)?.and_then(|turn| turn.finished_at).map_or(tx.now, |ended| ended + PAUSE);
+    Ok(Some(own.map_or(rested, |own| own.min(rested))))
+}
+
 /// Whether a conversation at rest is about to be compacted, which comes before keeping it [warm](super::warm).
 pub fn is_planned(tx: &Tx, thread: &Thread) -> Result<bool> {
-    Ok(timers::is_set(tx, &Timer::Compact(thread.id))? && when(tx, thread)?.is_some())
+    Ok(timers::is_set(tx, &Timer::Compact(thread.id))? && soonest(tx, thread)?.is_some())
 }
 
 /// Whether something is about to begin a turn here by itself, which does not wait for this.
@@ -108,7 +122,7 @@ fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
     Ok(compaction(&settings(db)?, thread).auto_compact)
 }
 
-fn tokens(thread: &Thread) -> Option<u64> {
+pub fn tokens(thread: &Thread) -> Option<u64> {
     thread.context.as_ref().map(|context| context.tokens)
 }
 
@@ -127,11 +141,16 @@ fn when(db: &Db, thread: &Thread) -> Result<Option<Time>> {
     Ok(if is_now { Some(ended + PAUSE) } else { before_expiry(&rule, thread) })
 }
 
+/// From where on a conversation is near its limit.
+pub fn near(limit: u64) -> u64 {
+    WORTH_IT.max(limit / 5 * 4)
+}
+
 /// Whether a conversation is to be compacted as soon as it rests, with something left running or not.
 fn is_convenient(rule: &AutoCompact, tokens: Option<u64>, left_running: bool) -> bool {
     let limit = rule.tokens.map(|limit| u64::from(limit.0));
     let moment = if left_running { Moment::Background } else { Moment::TurnEnd };
-    let near = limit.map_or(0, |limit| WORTH_IT.max(limit / 5 * 4));
+    let near = limit.map_or(0, near);
     let is_full = limit.is_some_and(|limit| tokens >= Some(limit));
     is_full || rule.moments.0.contains(&moment) && tokens.unwrap_or(0) >= near
 }

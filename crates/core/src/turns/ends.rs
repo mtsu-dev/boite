@@ -11,8 +11,8 @@ use super::{
     active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
-    clock, compact, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, resets, resume,
-    warm,
+    clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, resets,
+    resume, warm,
 };
 use crate::{
     accounts::{set_status, signed_out},
@@ -224,6 +224,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         talk::stopped(tx, thread)?;
     }
     if !is_ping(&turn) {
+        copies::consider(tx, &turn)?;
         compact::consider(tx, thread)?;
     }
     warm::consider(tx, &turn)?;

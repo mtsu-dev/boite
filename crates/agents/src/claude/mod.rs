@@ -19,6 +19,7 @@ mod models;
 mod notices;
 mod past;
 mod pictures;
+mod splice;
 mod stream;
 
 use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, uuid};
@@ -35,6 +36,7 @@ pub use models::start;
 pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+pub use splice::since;
 use std::{collections::BTreeMap, mem::take, time::Duration};
 
 /// An effort that is a word in the prompt rather than an option.

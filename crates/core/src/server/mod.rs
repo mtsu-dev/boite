@@ -209,6 +209,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     browser::stop(app).await;
     desktop::pointer::close(app).await;
     desktop::computer::close(app).await;
+    turns::close_copies(app);
     if ending == Ending::All {
         turns::abandon(app);
         app.host.stop().await;

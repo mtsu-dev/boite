@@ -9,6 +9,7 @@ mod alone;
 mod begin;
 mod clock;
 mod compact;
+mod copies;
 mod ends;
 mod full;
 mod left;
@@ -33,6 +34,7 @@ pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_let
 pub use begin::{begin_waiting, let_go, pump, says_loss};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full};
+pub use copies::{Copies, close as close_copies};
 pub use ends::{Again, End};
 pub use left::{can_come_back, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};

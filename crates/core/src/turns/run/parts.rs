@@ -1,7 +1,7 @@
 //! What comes in an answer beside words and calls: notices, summaries, and what a person is asked.
 
 use super::Run;
-use crate::{asks, error::Result, guide, mochis, snooze, store::Tx, threads};
+use crate::{asks, error::Result, guide, mochis, snooze, store::Tx, threads, turns::copies};
 use agents::Ask;
 use api::{
     TurnId,
@@ -21,6 +21,7 @@ impl Run {
             }
             *pre_tokens = pre_tokens.or(measured);
             self.shortened(tx, *pre_tokens, *post_tokens)?;
+            copies::forget(tx, self.thread);
             mochis::compacted(tx, self.thread)?;
             guide::compacted(tx, self.thread)?;
         }

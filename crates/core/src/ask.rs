@@ -9,7 +9,7 @@ use crate::{
     error::{Error, Result, refuse},
     gateway,
 };
-use agents::{Codec, Command, Event, Launch, Out, Outcome, Prompt, Protocol, Session};
+use agents::{Codec, Command, Env, Event, Launch, Out, Outcome, Prompt, Protocol, Session};
 use api::{AccountId, accounts::Account};
 use host::Spec;
 use std::{collections::VecDeque, fs, mem::take, time::Duration};
@@ -66,7 +66,16 @@ pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(P
     fs::create_dir_all(&folder)?;
     let session = Session { cwd: folder.to_string_lossy().into_owned(), ..wanted };
     // A change, although it writes nothing in the journal: two accounts can share the files this prepares.
-    let (protocol, session, own) = app.write(|tx| accounts::outfit(app, tx, account, session))?;
+    let ready = app.write(|tx| accounts::outfit(app, tx, account, session))?;
+    launch(app, account, ready)
+}
+
+/// The same with what was made ready for it.
+fn launch(
+    app: &'static App,
+    account: &Account,
+    (protocol, session, own): (Protocol, Session, Env),
+) -> Result<(Protocol, Session, Errand)> {
     let Launch { program, args, env, .. } = protocol.launch(&session);
     let spec = Spec { program, args, env: [env, own].concat(), cwd: session.cwd.clone(), ..Spec::default() };
     let mut errand = Errand::with(app, account.id, spec)?;
@@ -91,13 +100,22 @@ pub struct Apart {
 impl Apart {
     pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<Self> {
         let name = app.providers.get(&account.provider_id)?.name.clone();
-        let (protocol, session, agent) = start(app, account, wanted)?;
-        let mut out = Out::default();
-        let codec = protocol.open(&session, &mut out);
-        Ok(Self { agent, protocol, session, codec, out, said: VecDeque::new(), name, complaint: String::new() })
+        Ok(Self::with(name, start(app, account, wanted)?))
     }
 
-    fn tell(&mut self, command: Command) {
+    /// One in the folder, and with the rest, of a conversation.
+    pub fn ready(app: &'static App, account: &Account, ready: (Protocol, Session, Env)) -> Result<Self> {
+        let name = app.providers.get(&account.provider_id)?.name.clone();
+        Ok(Self::with(name, launch(app, account, ready)?))
+    }
+
+    fn with(name: String, (protocol, session, agent): (Protocol, Session, Errand)) -> Self {
+        let mut out = Out::default();
+        let codec = protocol.open(&session, &mut out);
+        Self { agent, protocol, session, codec, out, said: VecDeque::new(), name, complaint: String::new() }
+    }
+
+    pub fn tell(&mut self, command: Command) {
         self.codec.command(command, &mut self.out);
     }
 

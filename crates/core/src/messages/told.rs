@@ -41,7 +41,7 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     // Nothing goes before a command, or it would be none.
     let is_command = is_command(&text);
     if is_new || its.missed.is_some() && !is_command {
-        text = history::tell(tx, row.thread_id, its.missed, message, text)?;
+        text = history::tell(tx, row.thread_id, (its.missed, its.is_summed), message, text)?;
     } else if !is_command {
         (text, attachments) = stopped::recall(tx, row.thread_id, message, text, attachments)?;
     }
