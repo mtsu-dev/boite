@@ -261,11 +261,11 @@ async fn a_film_ends_with_what_shows_it() {
     core.ask::<Close>(film(thread, json!({}))).await;
     open(&core, thread, PHONE).await;
     let last = play(4).await;
+    let count = |what: &str| sdk.calls().iter().filter(|call| call.contains(what)).count();
+    soon("none of the four leads here any more", async || count("reverse --remove") == 4).await;
     core.stop().await;
     last.ends().await;
-    let calls = sdk.calls();
-    let count = |what: &str| calls.iter().filter(|call| call.contains(what)).count();
-    assert_eq!((count(" tcp:"), count("reverse --remove")), (4, 4), "{calls:#?}");
+    assert_eq!(count(" tcp:"), 4, "{:#?}", sdk.calls());
 }
 
 #[tokio::test]
