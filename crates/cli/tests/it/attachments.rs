@@ -1,13 +1,12 @@
 //! Files that go with a prompt: how they come, who has them, and when they leave.
 
+mod answers;
 mod refused;
 
 use crate::core::{Core, Folder, PIXEL, soon};
 use api::{
     ById, MessageId, ThreadId,
-    attachments::{
-        Append, AppendParams, Appended, Begin, BeginParams, Cancel, Images, ImagesParams, Read, Upload, UploadParams,
-    },
+    attachments::{Append, AppendParams, Appended, Begin, BeginParams, Cancel, Images, Read, Upload, UploadParams},
     branches::{self, ForkParams, PointParams},
     messages::{Attachment, Image, Kind, Part, PartParams, Role},
     threads::{self, ThreadParams},
@@ -223,12 +222,18 @@ async fn a_file_that_cannot_go_is_refused_in_words() {
     assert_eq!(refused, "This file is no longer on this machine. Attach it again.");
     assert!(core.messages(thread.id).await.is_empty(), "nothing was said");
 
-    let asked = ImagesParams {
-        project_id: thread.project_id.unwrap(),
-        provider_id: "echo".into(),
-        account_id: thread.account_id,
-        model: None,
+    let asked = |more: (&str, Value)| {
+        let mut asked = json!({ "projectId": thread.project_id, "providerId": "echo", "accountId": thread.account_id,
+            "model": null });
+        asked[more.0] = more.1;
+        asked
     };
-    assert!(core.call::<Images>(asked).await.supported);
+    assert!(core.ask::<Images>(asked(("threadId", json!(thread.id)))).await.supported);
+    assert!(core.ask::<Images>(asked(("worktree", json!(true)))).await.supported);
+    let refused = core.refused::<Images>(asked(("incognito", json!(true)))).await;
+    assert!(refused.message.starts_with("drafts.images.incognito: "), "{refused:?}");
+    let elsewhere = core.incognito("echo").await;
+    let refused = core.refused::<Images>(asked(("threadId", json!(elsewhere.id)))).await;
+    assert!(refused.message.starts_with("drafts.images.threadId: "), "{refused:?}");
     core.stop().await;
 }
