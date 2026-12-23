@@ -264,16 +264,14 @@ async fn a_turn_goes_on_when_the_core_does_not() {
 #[tokio::test]
 async fn a_failure_says_what_codex_says() {
     let script = [
-        vec![Say::Fail(401, "Incorrect API key provided")],
         vec![Say::Fail(429, "Slow down")],
         vec![Say::Fail(500, "Oops")],
         vec![Say::Text("Back.")],
+        vec![Say::Fail(401, "Incorrect API key provided")],
     ];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
     let thread = core.thread_with(&set.folder, "codex").await;
-    let error = core.turn(thread.id, "try").await.error.unwrap();
-    assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
     for says in ["429 Too Many Requests", "high demand"] {
         let turn = core.prompt(thread.id, "try").await;
         let turn = core.given_up(&turn).await;
@@ -283,6 +281,8 @@ async fn a_failure_says_what_codex_says() {
     let turn = core.prompt(thread.id, "try").await;
     core.done(turn.id).await;
     assert_eq!(core.last_words(thread.id).await, "Back.");
+    let error = core.turn(thread.id, "try").await.error.unwrap();
+    assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
     core.stop().await;
 }
 

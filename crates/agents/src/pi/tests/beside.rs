@@ -35,5 +35,6 @@ fn a_call_that_leaves_work_running_is_lost_with_pi() {
     talk.hear(call("c", "watch", json!({ "background": true })));
     assert_eq!(talk.pi.lost(), ["serve", "watch"]);
     talk.hear(settled());
+    talk.does("get_session_stats", json!({}));
     assert_eq!(talk.pi.lost(), [""; 0]);
 }

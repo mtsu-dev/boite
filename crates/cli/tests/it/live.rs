@@ -109,8 +109,9 @@ async fn a_running_turn_takes_what_the_person_changes() {
     assert_eq!((ended.status, on.permission_mode), (TurnStatus::Done, PermissionMode::Yolo));
     assert_eq!((on.effort.as_deref(), on.selection_version), (Some("high"), thread.selection_version));
     assert_eq!(on.started_on, Some(StartedOn { effort: Some("low".into()), speed: None }));
+    // What waited in the box begins with what is chosen by then.
     let next = core.next_end(thread.id).await.execution;
-    assert_eq!((next.effort.as_deref(), next.permission_mode), (Some("low"), PermissionMode::Yolo));
+    assert_eq!((next.effort.as_deref(), next.permission_mode), (Some("high"), PermissionMode::Yolo));
     core.stop().await;
 }
 
