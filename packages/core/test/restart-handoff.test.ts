@@ -717,6 +717,42 @@ test('a queued turn runs once on the next core, and a turn the user stopped, by 
   } finally { await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 
+test.each([1, 2])('stopping a team ends the turn that goes on with its mail after %i restarts, and pauses the team', async restarts => {
+  const h = await startTestCore();
+  // At work until it is stopped, whatever its prompt means to the echo agent.
+  const restore = setDriver('echo', { protocol: 'echo', startTurn() {
+    const { promise, resolve } = Promise.withResolvers<TurnResult>();
+    return { done: promise, stop: () => resolve({ status: 'stopped', sessionId: 'native', usage: null }) };
+  } });
+  let next: Next | undefined;
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client, 'leads a team');
+    await client.call('delegation.configure', { threadId, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
+    const child = (await client.call('delegation.spawn', { threadId, task: 'a part of the work', requestId: 'worker' })).thread.id;
+    await waitFor(() => h.core.journal.lastTurn(child)?.status === 'running');
+    // The end of its one subagent opens a turn in the parent: nothing else of the team is at work.
+    await client.call('delegation.stop', { threadId, agentId: child });
+    await waitFor(() => h.core.journal.lastTurn(threadId)?.status === 'running');
+    client.close();
+    for (let restart = 1; restart <= restarts; restart += 1) {
+      await (next?.core ?? h.core).threads.handoff.begin(0);
+      if (next) { await next.server.stop(); await next.core.close(); } else await exit(h);
+      const { core } = next = startNext(h);
+      await waitFor(() => core.journal.listTurns(threadId)[restart]?.status === 'running');
+    }
+    const { core, server } = next!;
+    const continued = core.journal.lastTurn(threadId)!;
+    const owner = await connect(server.url, h.token);
+    await owner.call('delegation.stop', { threadId });
+    await waitFor(() => core.journal.getTurn(continued.id)?.status !== 'running');
+    owner.close();
+    expect(core.journal.listTurns(threadId).map(turn => [turn.execution?.operation, turn.status]))
+      .toEqual([['delegation', 'stopped'], ...Array.from({ length: restarts }, () => ['resume', 'stopped'])]);
+    expect({ paused: core.delegation.config(threadId).paused, final: core.journal.stopRequested(continued.id) }).toEqual({ paused: true, final: true });
+  } finally { restore(); await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
+});
+
 test('a core killed during the grace still hands its turn over, closed without an error', async () => {
   const h = await startTestCore({ onShutdown: () => undefined });
   let next: Next | undefined;

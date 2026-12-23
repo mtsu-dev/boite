@@ -20,6 +20,22 @@ export const LIMIT_RESUME_REQUEST = 'limit-resume_';
  */
 export const ADMITTED_RESUME_RECEIPT = `(instr(r.request_id, '${RESTART_REQUEST}') = 1 OR instr(r.request_id, '${LIMIT_RESUME_REQUEST}') = 1)`;
 
+/** How many restarts back a continuation is followed to the turn the first of them cut. */
+const SOURCE_DEPTH = 16;
+
+/** The turn the first restart cut, when `turn` is a restart's continuation, back through its receipts; else `turn` itself. */
+export function restartOrigin(core: Core, turn: Turn): Turn {
+  let origin = turn;
+  for (let depth = 0; depth < SOURCE_DEPTH && origin.execution?.operation === 'resume'; depth += 1) {
+    const receipt = core.journal.db.query('SELECT request_id FROM turn_requests WHERE thread_id = ? AND turn_id = ? AND instr(request_id, ?) = 1')
+      .get(origin.threadId, origin.id, RESTART_REQUEST) as { request_id: string } | null;
+    const source = receipt && core.journal.getTurn(receipt.request_id.slice(RESTART_REQUEST.length));
+    if (source?.threadId !== turn.threadId) break;
+    origin = source;
+  }
+  return origin;
+}
+
 export function restartCuts(core: Core): RestartCut[] {
   return (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];
 }

@@ -298,7 +298,8 @@ sent while the socket was down reach no client.
 
 ### Stop, pause and resume
 
-Stop subagents pauses the team and cancels queued and running children. Stopping or
+Stop subagents pauses the team and cancels queued and running children, with the
+parent turn their results opened, one a restart resumed included. Stopping or
 archiving the parent does the same. A parent turn that fails or that the system
 cuts (a provider error, an agent update) pauses nothing: the children keep
 working, and their results reach the parent at its next prompt. A team with

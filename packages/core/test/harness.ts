@@ -187,8 +187,9 @@ export async function echoThread(
 export async function letterTurn(harness: TestCore, from: string, to: string, text: string): Promise<Turn> {
   const { coordination, journal } = harness.core;
   for (const id of [from, to]) coordination.configure(id, { mode: 'brief', resources: '', remote: false, paused: false });
+  const before = new Set(journal.listTurns(to).map(turn => turn.id));
   await coordination.send({ threadId: from, to: coordination.get(to).self, text, requestId: crypto.randomUUID() });
-  const opened = () => journal.listTurns(to).findLast(turn => turn.execution?.operation === 'coordination');
+  const opened = () => journal.listTurns(to).find(turn => turn.execution?.operation === 'coordination' && !before.has(turn.id));
   await waitFor(() => opened() !== undefined);
   return opened()!;
 }
