@@ -148,6 +148,19 @@ impl Core {
         serde_json::from_value(self.open(thread).await).unwrap()
     }
 
+    /// What every conversation is at, for whoever waited in vain.
+    pub async fn standing(&self) -> String {
+        let mut said = String::new();
+        for thread in self.ask::<threads::List>(json!({})).await.read().unwrap() {
+            said += &format!("\n{} {:?} {}", thread.id, thread.status, thread.title);
+            for turn in self.open(thread.id).await["turns"].as_array().into_iter().flatten() {
+                let told = ["id", "status", "execution", "queuedAt", "startedAt", "finishedAt", "error"];
+                said += &format!("\n   {}", told.map(|field| turn[field].to_string()).join(" "));
+            }
+        }
+        said
+    }
+
     pub async fn finished(&mut self, turn: TurnId) -> Turn {
         self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
     }
