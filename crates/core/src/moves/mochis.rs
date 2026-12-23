@@ -331,8 +331,7 @@ async fn upload(app: &'static App, member: &Member, request: &str, packed: &Pack
 
 /// As much of the missing files as goes in one request.
 fn pieces(packed: &Packed, missing: &HashSet<String>, there: &Held) -> Vec<Piece> {
-    let mut room = parcel::PIECE;
-    let mut pieces = vec![];
+    let (mut room, mut pieces) = (parcel::PIECE, vec![]);
     for sha in missing {
         let Some(bytes) = packed.blobs.get(sha).filter(|_| room > 0) else { continue };
         let offset = there.at.get(sha).map_or(0, |at| (*at as usize).min(bytes.len()));

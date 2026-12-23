@@ -15,7 +15,7 @@ use api::{
 use serde_json::{Value, json};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{MAIN_SEPARATOR, Path, PathBuf},
 };
 
 /// A git that waits before one command for as long as the test wants, so that a core can end there.
@@ -186,6 +186,7 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
     let (before, now) = (near.row(thread).await, far.row(there).await);
     let [old, new] = [&before, &now].map(|row| PathBuf::from(row["cwd"].as_str().unwrap()));
     assert_eq!(state(&old), state(&new));
+    assert!(!now["cwd"].as_str().unwrap().ends_with(MAIN_SEPARATOR), "{new:?}");
     assert_eq!((&now["title"], &now["branch"]), (&before["title"], &before["branch"]));
 
     far.core.subscribe(there).await;
@@ -194,7 +195,7 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
     assert!(said[1].0 == "assistant" && said[1].1.contains("I paint the shed"), "{said:?}");
     far.core.turn(there, "What now?").await;
     let (_, told) = far.said(there).await.pop().unwrap();
-    assert!(told.contains("This conversation moved from") && told.contains(&*new.to_string_lossy()), "{told}");
+    assert!(told.contains("This conversation moved from") && told.contains(&now["cwd"].to_string()), "{told}");
     there
 }
 
