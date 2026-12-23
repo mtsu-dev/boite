@@ -62,7 +62,7 @@ pub use builtin::{ensure, operator};
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
-pub use facts::{Fact, hears, taken_up, tell, untold};
+pub use facts::{Fact, hears, taken_up, tell, untell, untold};
 pub use given::{End, over as goal_over, put_away};
 pub use guide::guide;
 pub use held::{Source, holds};

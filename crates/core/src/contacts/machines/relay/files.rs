@@ -33,7 +33,7 @@ const NAMED: usize = 20;
 pub struct Withdrawn {
     pub from: String,
     pub id: String,
-    at: Time,
+    pub at: Time,
 }
 
 /// An agent of another machine asks: this one files it as its own would be, once.

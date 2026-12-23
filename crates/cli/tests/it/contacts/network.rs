@@ -21,7 +21,7 @@ use std::{
 };
 
 /// What Tailscale says of a machine that others may reach by its name.
-const NAMED: &str = r#"{"BackendState":"Running","Self":{"DNSName":"box.tail0.ts.net.","TailscaleIPs":["100.64.0.7"]},"CertDomains":["box.tail0.ts.net"]}"#;
+pub const NAMED: &str = r#"{"BackendState":"Running","Self":{"DNSName":"box.tail0.ts.net.","TailscaleIPs":["100.64.0.7"]},"CertDomains":["box.tail0.ts.net"]}"#;
 const PAGE: &str = "https://login.tailscale.com/admin/invite/i1";
 
 /// The internet, with the servers of names and the one of Tailscale.

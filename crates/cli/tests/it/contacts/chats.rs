@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 impl Side {
     /// Its owner writes this to a contact, who may let its mochi read it.
-    async fn writes(&self, to: &Self, text: &str, chat: Option<&str>) {
+    pub async fn writes(&self, to: &Self, text: &str, chat: Option<&str>) {
         let mut asked = json!({ "coreId": to.id, "requestId": text.replace([' ', '?'], "-"), "text": text });
         if let Some(chat) = chat {
             asked["chat"] = json!(chat);
@@ -23,7 +23,7 @@ impl Side {
     }
 
     /// All that was said with a contact, once this is.
-    async fn read(&mut self, with: &Self, wanted: &str) -> (i64, Vec<Value>) {
+    pub async fn read(&mut self, with: &Self, wanted: &str) -> (i64, Vec<Value>) {
         let asked = json!({ "coreId": with.id });
         loop {
             let page = self.core().ask::<AsItIs<History>>(asked.clone()).await;
@@ -36,7 +36,7 @@ impl Side {
     }
 
     /// Asks for the Operator of the other side, which is told. Gives the number that the message has there.
-    async fn mentions(&self, to: &mut Self, text: &str) -> i64 {
+    pub async fn mentions(&self, to: &mut Self, text: &str) -> i64 {
         self.writes(to, text, Some("mention")).await;
         to.woken(&format!("\"mention\",\"{text}\"]")).await;
         to.read(self, text).await.0

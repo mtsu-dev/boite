@@ -19,11 +19,21 @@ use api::{
     contacts::{Decider, Message, Work, WorkParams, Worked},
     projects::Project,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Mutex;
 
 /// The longest brief: a card shows it whole.
 const BRIEF: usize = 4000;
+
+/// What became of the work that a message asked for, wherever that was.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    Declined,
+    Started,
+}
+
 const AT: (&str, &str) = ("contacts.bot.work", "project");
 /// One at a time, for work that is asked for twice is one conversation.
 static STARTING: Mutex<()> = Mutex::const_new(());
@@ -108,12 +118,29 @@ fn done(db: &Db, work: &WorkParams) -> Result<Option<ThreadId>> {
 
 /// What became of the work that a message asks for, which the Operator needs no notice of any more.
 fn record(tx: &mut Tx, mention: i64, started: Option<(&WorkParams, ThreadId)>) -> Result<()> {
-    let outcome = if started.is_some() { "started" } else { "declined" };
+    let outcome = if started.is_some() { Outcome::Started } else { Outcome::Declined };
     let (work, thread) = started.unzip();
     let sql = "INSERT OR IGNORE INTO contact_chat_work (seq, outcome, project, brief, thread)
         SELECT seq, ?2, ?3, ?4, ?5 FROM contact_messages WHERE seq = ?1";
-    tx.execute(sql, (mention, outcome, work.map(|work| &work.project), work.map(|work| &work.brief), thread))?;
+    tx.execute(sql, (mention, outcome.word(), work.map(|work| &work.project), work.map(|work| &work.brief), thread))?;
     tx.execute("DELETE FROM contact_chat_wakes WHERE seq = ?1", [mention]).map(drop)
+}
+
+impl Outcome {
+    fn word(self) -> &'static str {
+        if self == Self::Started { "started" } else { "declined" }
+    }
+
+    pub fn of(db: &Db, seq: i64) -> Result<Option<Self>> {
+        let outcome: Option<String> = db.one("SELECT outcome FROM contact_chat_work WHERE seq = ?1", [seq])?;
+        Ok(outcome.map(|outcome| if outcome == Self::Started.word() { Self::Started } else { Self::Declined }))
+    }
+
+    /// It was decided on another machine, whose plan and conversation this one does not know.
+    pub fn take(self, tx: &mut Tx, seq: i64) -> Result<()> {
+        tx.execute("INSERT OR IGNORE INTO contact_chat_work (seq, outcome) VALUES (?1, ?2)", (seq, self.word()))?;
+        tx.execute("DELETE FROM contact_chat_wakes WHERE seq = ?1", [seq]).map(drop)
+    }
 }
 
 async fn start(app: &'static App, work: WorkParams, by: Decider) -> Result<ThreadId> {

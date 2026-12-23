@@ -7,7 +7,7 @@ use super::{
     household, mail, merge, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
 };
 use crate::{
-    App, asks,
+    App, asks, contacts,
     error::{Result, refuse},
     moves::{
         Agent,
@@ -90,10 +90,12 @@ pub fn routines(db: &Db, id: MochiId) -> Result<Vec<parcel::Routine>> {
     Ok(all.collect())
 }
 
-/// What it was not told yet. A routine that is due is told by its schedule there, and who asked from outside asked here.
+/// What it was not told yet. A routine that is due is told by its schedule there, who asked from outside asked here, and
+/// a chat goes with its contact.
 pub fn facts(db: &Db, id: MochiId) -> Result<Vec<parcel::Fact>> {
     let sql = "SELECT key, text, at FROM facts WHERE mochi = ?1 AND turn IS NULL AND substr(key, 1, 7) <> 'remote:'
-        AND substr(key, 1, 8) <> 'routine:' AND substr(key, 1, 7) <> 'trigger' ORDER BY at, rowid";
+        AND substr(key, 1, 8) <> 'routine:' AND substr(key, 1, 7) <> 'trigger'
+        AND substr(key, 1, 13) <> 'contact-chat-' ORDER BY at, rowid";
     let all =
         db.all(sql, [id], |row| Ok(parcel::Fact { key: row.get(0)?, text: row.get(1)?, written: row.get(2)? }))?;
     if all.len() > FACTS {
@@ -164,6 +166,7 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     wakes::remark(tx, thread_id, Text { text: format!("Moved to {machine}"), ..Text::default() })?;
     forget_wakers(tx, id)?;
     asks::close_all(tx, thread_id)?;
+    contacts::operator_leaves(tx, id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1", [id])?;
     tx.execute("DELETE FROM desk WHERE mochi = ?1", [id])?;
     timers::unset(tx, &Timer::Facts(id))?;

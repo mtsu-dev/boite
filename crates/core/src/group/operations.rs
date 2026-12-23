@@ -113,8 +113,8 @@ operations! {
     Out = "relay.out", through::Out => Box<RawValue>, through::out;
     /// The same of one that nothing here is open to, and what it answers.
     Route = "contact.route", route::Asked => Box<RawValue>, route::hear;
-    /// What waits there for the home of the mochis, or goes there from it.
-    ContactHand = "contact.hand", machines::Hand => machines::Handed, machines::hear;
+    /// What waits there for the home of the mochis, or goes there from it: a contact too.
+    ContactHand = "contact.hand", machines::Hand => machines::Answer, machines::hear;
 
     /// How a setting stands there that an agent asks about.
     SettingRead = "setting.read", there::Which => there::Stand, there::read;

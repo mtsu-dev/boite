@@ -1,11 +1,13 @@
 //! What a contact is told as soon as it is linked, and then whenever there is something new: first who this side is,
 //! then what waits for it, in order.
 
-use super::{answers, ask, find, mail, messages, operations::Sync, sync};
+use super::{DOCUMENT, answers, ask, find, list, mail, messages, operations::Sync, sync};
 use crate::{
     App,
     error::{Error, Result, log},
+    store::Tx,
 };
+use api::contacts::Role;
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -51,4 +53,22 @@ async fn tell(app: &'static App, id: &str) -> Result<Option<Duration>> {
     }
     let next = mail::hand_over(app, &known).await?;
     Ok([soon, next].into_iter().flatten().min())
+}
+
+/// Every contact is to hear again who this is.
+pub fn tell_all(tx: &mut Tx) -> Result<()> {
+    let mut list = list(tx)?;
+    list.iter_mut().for_each(|known| known.sync_pending += 1);
+    tx.put_document(DOCUMENT, &list)?;
+    tx.then(move |app| list.iter().for_each(|known| news(app, &known.core_id)));
+    Ok(())
+}
+
+/// This machine answers at another address: those who call it hear of that while they still can.
+pub fn moved(app: &'static App) {
+    let told =
+        app.write(|tx| if list(tx)?.iter().any(|known| known.role == Role::Host) { tell_all(tx) } else { Ok(()) });
+    if let Err(error) = told {
+        log!("contacts: nobody was told where this machine is now: {:#}", error.into_anyhow());
+    }
 }

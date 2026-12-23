@@ -5,7 +5,7 @@
 //! A letter waits for the owner unless the contact is trusted, the two conversations were put in touch, or the owner let
 //! that one in. An agent that has no tools at all reads it all the same, and nobody goes on in that conversation then.
 
-use super::{changed, copies, flags, get, mail, notice, operator};
+use super::{changed, copies, flags, follow::Way, get, mail, notice, operator};
 use crate::{
     error::{Error, Result, log, refuse},
     letters,
@@ -289,4 +289,16 @@ pub fn release(tx: &mut Tx, contact: &str) -> Result<()> {
         readers.extend(letter.to.thread_id.thread().filter(|reader| !readers.contains(reader)));
     }
     readers.into_iter().try_for_each(|reader| turns::read_letters(tx, reader))
+}
+
+/// The contact is reached at another machine: what is held back for it is for that one.
+pub fn follow(tx: &mut Tx, way: &Way) -> Result<()> {
+    for thread in Read::ids(tx)? {
+        let mut read = Read::of(tx, thread)?;
+        if let Some(from) = read.from.iter_mut().find(|from| **from == way.from) {
+            *from = way.to.into();
+            read.put(tx, thread)?;
+        }
+    }
+    Ok(())
 }

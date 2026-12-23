@@ -7,14 +7,17 @@
 //! conversation of the other machine as one of the home, under an [alias].
 //!
 //! A contact that only another machine is linked to is asked by that one, its [holder](holders), under its own alias.
+//! Once such a contact [goes](parted) to the home, all of that goes with it.
 
 mod asks;
 mod files;
 mod holders;
+mod parted;
 
 pub use asks::{Ended, answered, cancel, forwarded, leave, limit, taken_back};
 pub use files::{WITHDRAWN, Withdrawn, file, tell_asker, tell_forward, withdrawn};
 pub use holders::{by_holder, heard_from, send_for};
+pub use parted::{adopt, part, wanted};
 
 use super::{Hand, Said, ask, home_id, others};
 use crate::{

@@ -4,7 +4,7 @@
 use super::{
     Known, MOST, changed,
     copies::{self, Through},
-    list, shown, tier,
+    handing, list, shown, tier,
 };
 use crate::{
     App,
@@ -66,7 +66,7 @@ pub fn told(app: &App, db: &Db) -> Result<Vec<Held>> {
             bot: known.bot.is_some(),
             capabilities: known.capabilities.clone().unwrap_or_default(),
             added_at: known.added_at,
-            reason: None,
+            reason: handing::why(db, app, &known.core_id)?,
         })
     };
     list(db)?.iter().take(MOST).map(held).collect()

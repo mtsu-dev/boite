@@ -90,7 +90,7 @@ pub fn settle(app: &'static App) {
     {
         let mut peers = app.contacts.peers.lock();
         for (id, peer) in &*peers {
-            if !known.iter().any(|known| known.core_id == *id) {
+            if !peer.leaves && !known.iter().any(|known| known.core_id == *id) {
                 peer.end(1000, "contact removed");
             }
         }
@@ -158,6 +158,14 @@ pub async fn prove<S: AsyncRead + AsyncWrite + Send + Unpin>(mut socket: WebSock
         Some(())
     })
     .await;
+}
+
+/// What whoever is called signed of the hello, if it says that first.
+pub async fn proof<S: AsyncRead + AsyncWrite + Send + Unpin>(socket: &mut WebSocket<S>) -> Option<String> {
+    match serde_json::from_slice(socket.next().await?.payload()).ok()? {
+        Frame::Proof { signature } => Some(signature),
+        _ => None,
+    }
 }
 
 /// Keeps a link until one of the two has enough. `side` is what this machine is on it, and `door` what it came through.

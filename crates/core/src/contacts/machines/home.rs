@@ -1,11 +1,11 @@
 //! Where the [Operator] of a group lives: on the machine that the owner names the home of the mochis. One that is
 //! elsewhere goes there. If the home has its own already, this one is a spare, and is [put away](super::away).
 
-use super::{Hand, Handed, Said, Stand, Withdrawn, ask, away, others, relay, stand};
+use super::{Answer, Hand, Said, Stand, Withdrawn, ask, away, others, relay, stand};
 use crate::{
     App, Caller,
     contacts::{
-        is_on, list,
+        handing, is_on, list,
         operator::{self, Operator},
     },
     error::{Result, log},
@@ -28,13 +28,29 @@ const SPARE: &str = "contacts:spare";
 /// The one here was put away for that of another machine, as `<group> <machine>`.
 pub const AWAY: &str = "contacts:bot-away";
 
-/// The Operator of this machine, when it has yet to leave for the home. One that serves contacts stays with them.
+/// How often the role changed so far, and to whom, as this machine remembers a home that has its own.
+fn role(home: &str, rev: u64) -> String {
+    format!("{home}:{rev}")
+}
+
+fn spare(db: &Db) -> Result<Option<String>> {
+    db.document(SPARE)
+}
+
+/// Whether the contacts of this machine may go to the home. Its Operator goes first, unless there is one already.
+pub fn lets_go(db: &Db, home: &str) -> Result<bool> {
+    let rev = stand(db)?.map(|stand| stand.rev).unwrap_or_default();
+    Ok(operator::living(db)?.is_none() || spare(db)? == Some(role(home, rev)))
+}
+
+/// The Operator of this machine, when it has yet to leave for the home. A spare serves its contacts until they went.
 fn bound(db: &Db, home: &str) -> Result<Option<(Operator, u64)>> {
     let Some(Stand { rev, .. }) = stand(db)?.filter(|stand| stand.home.as_deref() == Some(home)) else {
         return Ok(None);
     };
     let Some(operator) = operator::living(db)?.filter(|_| is_on(db)) else { return Ok(None) };
-    let stays = !list(db)?.is_empty() || moves::leaving(db, operator.thread)?.is_some();
+    let serves = spare(db)? == Some(role(home, rev)) && !list(db)?.is_empty();
+    let stays = serves || moves::leaving(db, operator.thread)?.is_some();
     Ok((!stays).then_some((operator, rev)))
 }
 
@@ -46,14 +62,19 @@ pub fn waits(db: &Db, member: &str) -> Result<bool> {
 pub async fn meet(app: &'static App, member: &Member) -> Result<()> {
     let home = &member.card.core_id;
     let Some((operator, rev)) = app.read(|view| bound(view, home))? else { return Ok(()) };
-    let role = Some(format!("{home}:{rev}"));
-    if app.read(|view| view.document::<Option<String>>(SPARE))? == role {
+    let is_spare = |view: &Db| Ok(spare(view)? == Some(role(home, rev)) && list(view)?.is_empty());
+    if app.read(|view| is_spare(view))? {
         return away::by_itself(app, &member.card.name).await;
     }
     match ask::<machines::ContactHand>(app, member, &Hand::Bot).await? {
-        Said::So(Handed { bot: Some(true), .. }) => {
-            app.write(|tx| tx.put_document(SPARE, &role))?;
-            away::by_itself(app, &member.card.name).await
+        Said::So(Answer { bot: Some(true), .. }) => {
+            app.write(|tx| {
+                tx.put_document(SPARE, &Some(role(home, rev)))?;
+                // Its contacts go now, and it does once the last one went.
+                tx.then(handing::settle);
+                Ok(())
+            })?;
+            if app.read(|view| is_spare(view))? { away::by_itself(app, &member.card.name).await } else { Ok(()) }
         }
         Said::So(_) => {
             // The same move, however often this machine starts.
@@ -71,7 +92,7 @@ pub async fn meet(app: &'static App, member: &Member) -> Result<()> {
 
 /// The home said that it has its own.
 pub fn is_spare(tx: &mut Tx, Stand { home, rev, .. }: &Stand) -> Result<()> {
-    tx.put_document(SPARE, &home.as_ref().map(|home| format!("{home}:{rev}")))
+    tx.put_document(SPARE, &home.as_ref().map(|home| role(home, *rev)))
 }
 
 /// If the Operator of this machine should live elsewhere, that machine is asked now.
@@ -82,14 +103,14 @@ pub fn look(tx: &mut Tx) -> Result<()> {
 
 /// A turn is over. A spare that was at work goes now.
 pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let is_spare = tx.document::<Option<String>>(SPARE)?.is_some() && operator::is_it(tx, thread)?;
+    let is_spare = spare(tx)?.is_some() && operator::is_it(tx, thread)?;
     if is_spare { look(tx) } else { Ok(()) }
 }
 
 /// The group changed, or who has an Operator in it.
 pub fn settle(tx: &mut Tx) -> Result<()> {
     let has_one = operator::living(tx)?.is_some();
-    if !has_one && tx.document::<Option<String>>(SPARE)?.is_some() {
+    if !has_one && spare(tx)?.is_some() {
         tx.put_document(SPARE, &None::<String>)?;
     }
     look(tx)?;

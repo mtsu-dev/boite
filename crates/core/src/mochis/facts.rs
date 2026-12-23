@@ -187,6 +187,11 @@ pub fn untold(db: &Db, id: MochiId, begins: &str) -> Result<Option<String>> {
     db.one(sql, (id, begins))
 }
 
+/// What a mochi was not told yet, and need not hear any more.
+pub fn untell(tx: &mut Tx, id: MochiId, key: &str) -> Result<()> {
+    tx.execute("DELETE FROM facts WHERE mochi = ?1 AND key = ?2 AND turn IS NULL", (id, key)).map(drop)
+}
+
 /// The first line of an event.
 fn about(text: &str) -> String {
     cut(text.trim().lines().next().unwrap_or_default().trim(), 237)

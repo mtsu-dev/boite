@@ -1,7 +1,9 @@
 //! This machine calls a contact, and calls again each time it is cut off, for as long as they are contacts.
 
 use super::{
-    Known, ask, find, hello, invite, is_carried, is_on, lan, link,
+    Known, ask, find,
+    hello::{self, Call},
+    invite, is_carried, is_on, lan, link,
     public::{self, Place},
 };
 use crate::{
@@ -65,7 +67,7 @@ pub async fn keep(app: &'static App, id: String) {
             };
         };
         let called = tokio::select! {
-            called = call(app, &known) => called,
+            called = call(app, &known, Call::Link) => called,
             () = again.notified() => {
                 wait = Duration::ZERO;
                 continue;
@@ -99,8 +101,21 @@ fn to_call(app: &'static App, id: &str) -> Option<Known> {
     known.ok().flatten().filter(|known| known.role == Role::Guest && known.url.is_some() && is_carried(known))
 }
 
-async fn call(app: &'static App, known: &Known) -> Result<WebSocket<Overheard>, Failed> {
-    let (request, hello) = hello::say(app, known).map_err(|_| Failed::Away)?;
+/// Whether the machine that is known by its key answers there.
+pub async fn probe(app: &'static App, known: &Known, how: Call) -> Result<(), &'static str> {
+    let called = match call(app, known, how).await {
+        Err(Failed::Late) => call(app, known, how).await,
+        called => called,
+    };
+    match called {
+        Ok(_) => Ok(()),
+        Err(Failed::Refused | Failed::Late) => Err("it says no"),
+        Err(Failed::Away) => Err("nobody with its key is there"),
+    }
+}
+
+async fn call(app: &'static App, known: &Known, how: Call) -> Result<WebSocket<Overheard>, Failed> {
+    let (request, hello) = hello::say(app, known, how).map_err(|_| Failed::Away)?;
     let heard = Arc::new(Mutex::new(vec![]));
     let dial = async {
         let url = known.url.as_deref().unwrap_or_default();
@@ -111,7 +126,12 @@ async fn call(app: &'static App, known: &Known) -> Result<WebSocket<Overheard>, 
         anyhow::Ok(WebSocket::handshake_with_request(to, stream, options, request).await?)
     };
     let error = match timeout(LIMIT, dial).await.map_err(anyhow::Error::from).flatten() {
-        Ok(socket) => return Ok(socket),
+        Ok(socket) if how == Call::Link => return Ok(socket),
+        Ok(mut socket) => {
+            let proof = timeout(LIMIT, link::proof(&mut socket)).await.ok().flatten();
+            let is_it = proof.is_some_and(|proof| hello::proves(known, &hello, &proof));
+            return if is_it { Ok(socket) } else { Err(Failed::Away) };
+        }
         Err(error) => error,
     };
     let heard = String::from_utf8_lossy(&heard.lock()).into_owned();
