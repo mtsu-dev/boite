@@ -174,6 +174,14 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     let there = json!({ "agentId": id, "machine": far.id });
     let shown = near.core.ask::<moves::PreviewMochi>(there.clone()).await;
     assert_eq!((shown.brain.files, shown.brain.open_items, shown.problem), (200, 2, None));
+    #[cfg(unix)]
+    {
+        let link = brain(&near, id).await.join("notebooks/linked");
+        std::os::unix::fs::symlink("/", &link).unwrap();
+        let why = near.core.ask::<moves::PreviewMochi>(there.clone()).await.problem.unwrap();
+        assert!(why.contains("linked is a link"), "{why}");
+        fs::remove_file(link).unwrap();
+    }
     let busy = near.core.prompt(thread, "/ask Which paper?").await.id;
     let why = near.core.refused::<moves::MoveMochi>(there.clone()).await;
     assert!(why.message.contains("Ada has a turn running"), "{}", why.message);
