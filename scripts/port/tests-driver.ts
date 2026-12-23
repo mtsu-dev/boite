@@ -110,7 +110,7 @@ async function take(thread: string, prompt: string, say: (output: unknown) => vo
     if (known === undefined || playing === undefined) throw new Inside('a driver that is gone');
     const turn = playing.startTurn(contextOf(known, prompt, say));
     // The core adds nothing to the turn of this agent: what the test wants to come during it comes after.
-    if (turn.steer !== undefined) console.error('perhaps inside: a driver that takes more during its turn');
+    if (turn.steer !== undefined || turn.steerUser !== undefined) console.error('perhaps inside: a driver that takes more during its turn');
     started(turn);
     atWork.add(thread);
     const result = await turn.done;
