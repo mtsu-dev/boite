@@ -45,6 +45,9 @@ pub struct File {
     /// Files an account of its own starts with, by path.
     #[serde(default)]
     pub seed_files: Values,
+    /// The files where a person adds models to those it lists.
+    #[serde(default)]
+    pub model_sources: Vec<ModelSource>,
     /// Where it reads the hooks of a person.
     #[serde(default)]
     pub hook_sources: Vec<HookSource>,
@@ -126,6 +129,13 @@ pub struct SharedKeys {
 }
 
 #[derive(Deserialize)]
+pub struct ModelSource {
+    /// Whose folder `path` is in. Without it, `path` starts with `~/`.
+    pub variable: Option<String>,
+    pub path: String,
+}
+
+#[derive(Deserialize)]
 pub struct HookSource {
     /// Whose folder `path` is in. Without it, `path` starts with `~/`.
     pub variable: Option<String>,
@@ -189,6 +199,15 @@ pub struct Update {
     pub latest_npm: Option<String>,
     /// How it says itself which version is the last.
     pub latest_args: Vec<String>,
+    /// What takes the place of a copy that no installer looks after.
+    pub standalone: Option<Standalone>,
+}
+
+/// The package of npm that has the program for this system, and where in there. `{arch}` is the processor.
+#[derive(Deserialize)]
+pub struct Standalone {
+    pub npm: String,
+    pub path: String,
 }
 
 /// Where an executable may be.
@@ -198,6 +217,9 @@ pub struct Place {
     pub value: String,
     /// The only major version it is right for, when the same name has served two programs.
     pub major: Option<u32>,
+    /// What its updater has to find in its environment.
+    #[serde(default, rename = "updateEnv")]
+    pub update_env: Values,
 }
 
 #[derive(Clone, Copy, Deserialize)]

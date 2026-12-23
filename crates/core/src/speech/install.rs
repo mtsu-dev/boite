@@ -243,9 +243,9 @@ async fn bring(app: &'static App, added: Option<Added>, mut steps: Vec<Step>) ->
         let far = |far| app.speech.installs.update(|going| going.far = before + far);
         bring::download(name, &archive, &part, far).await?;
         if !archive.sha256.is_empty() {
-            bring::check(name, &archive, &part).await?;
+            bring::check(&archive, &part).await?;
         }
-        // What the Boite before this one knew of an unfinished one.
+        // What was known of it while it was unfinished.
         gone(&part.with_added_extension("json"))?;
         before += archive.archive_bytes;
         let Some(inner) = inner else {

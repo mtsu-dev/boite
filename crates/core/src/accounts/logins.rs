@@ -8,7 +8,10 @@ mod attempt;
 mod back;
 mod talk;
 
-use super::{connect, look, prepare, status};
+use super::{
+    connect, linked, look, prepare,
+    standing::{standing, status},
+};
 use crate::{
     App,
     errand::Errand,
@@ -108,6 +111,12 @@ pub fn in_terminal(app: &'static App, id: AccountId) -> Result<(Vec<String>, Env
     let account = app.read(|view| view.get::<Account>(id))?;
     let provider = app.providers.get(&account.provider_id)?;
     provider.is_on()?;
+    let person = || env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
+    if linked::is_it(&account) {
+        // It has a menu for that.
+        let program = app.read(|view| linked::needed(view, &provider))?;
+        return Ok((vec![program], linked::env(), person()));
+    }
     let Some(login) = provider.login.as_ref().filter(|login| login.terminal) else {
         refuse!(
             { "accountId": id, "providerId": provider.id, "field": "login.terminal", "expected": true },
@@ -119,8 +128,7 @@ pub fn in_terminal(app: &'static App, id: AccountId) -> Result<(Vec<String>, Env
     }
     prepare(app, &provider, &account);
     let folder = account.isolation_dir.as_deref();
-    let home = || env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
-    Ok((command(&provider, login)?, env(&provider, login, folder), folder.map_or_else(home, String::from)))
+    Ok((command(&provider, login)?, env(&provider, login, folder), folder.map_or_else(person, String::from)))
 }
 
 /// The shell an account signed in from has ended. If it can work now, it may be as someone else, unless the sign-in was
@@ -130,7 +138,10 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
         // It may have been removed meanwhile, with its folder.
         let Some(account) = tx.find::<Account>(id)? else { return Ok(None) };
         let provider = app.providers.get(&account.provider_id)?;
-        let found = status(&provider, account.isolation_dir.as_deref());
+        let found = match linked::is_it(&account) {
+            true => standing(tx, &provider, None)?,
+            false => status(&provider, account.isolation_dir.as_deref()),
+        };
         if cancelled || found == AccountStatus::Unauthenticated {
             look(tx, id, false)?;
             return Ok(None);

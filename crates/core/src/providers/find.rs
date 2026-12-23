@@ -3,16 +3,24 @@
 use super::{
     file::{Kind, Place, Profile},
     newest::{self, version_in},
+    updates::is_of_apt,
 };
 use api::Time;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    env, fs,
-    path::{Path, PathBuf},
+    env,
+    ffi::OsStr,
+    fs::{self, File},
+    io::Read,
+    path::{Component, Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
+
+/// What BoiteOS puts on `PATH` under the name of every agent, installed or not. It starts the one of that name which
+/// comes after it.
+const SHIM: &str = "/usr/lib/boiteos/agents/shim";
 
 /// What the `{places}` of one provider's file stand for.
 pub struct Places(Vec<(&'static str, String)>);
@@ -53,17 +61,40 @@ impl Program {
     }
 }
 
-/// What a launcher starts: `.name-version` beside it says which release, and the program is `name-bin-release`. An
-/// update replaces both, and leaves the launcher as it was. Any other program is the one that starts.
+/// The program that a launcher starts, which works as well without it. Any other program is the one that starts.
 pub fn behind(program: &str) -> String {
-    let started = || {
-        let launcher = Path::new(program);
-        let name = launcher.file_stem()?.to_str()?;
-        let release = fs::read_to_string(launcher.with_file_name(format!(".{name}-version"))).ok()?;
-        let started = format!("{name}-bin-{}{}", release.trim(), env::consts::EXE_SUFFIX);
-        Some(launcher.with_file_name(started)).filter(|started| started.is_file())
+    let launcher = Path::new(program);
+    let started = released(launcher).or_else(|| packed(launcher));
+    started.map_or_else(|| program.into(), |started| started.to_string_lossy().into_owned())
+}
+
+/// `.name-version` beside the launcher says which release, and the program is `name-bin-release`. An update replaces
+/// both, and leaves the launcher as it was.
+fn released(launcher: &Path) -> Option<PathBuf> {
+    let name = launcher.file_stem()?.to_str()?;
+    let release = fs::read_to_string(launcher.with_file_name(format!(".{name}-version"))).ok()?;
+    let started = format!("{name}-bin-{}{}", release.trim(), env::consts::EXE_SUFFIX);
+    Some(launcher.with_file_name(started)).filter(|started| started.is_file())
+}
+
+/// The package of Codex starts a Node that stays beside the program for as long as it runs. A `codex` that leads
+/// anywhere else is there for a reason of its own.
+fn packed(launcher: &Path) -> Option<PathBuf> {
+    let script = host::real(launcher).ok()?;
+    if launcher.file_name()? != "codex" || !script.ends_with("@openai/codex/bin/codex.js") {
+        return None;
+    }
+    let (system, target) = match env::consts::OS {
+        "linux" => ("linux", "unknown-linux-musl"),
+        "macos" => ("darwin", "apple-darwin"),
+        _ => return None,
     };
-    started().map_or_else(|| program.into(), |started| started.to_string_lossy().into_owned())
+    let processor = if env::consts::ARCH == "x86_64" { "x64" } else { "arm64" };
+    let program = format!("codex-{system}-{processor}/vendor/{}-{target}/bin/codex", env::consts::ARCH);
+    let package = script.parent()?.parent()?;
+    // npm has what is of one system inside the package, pnpm and Bun have it beside.
+    let folders = [package.join("node_modules/@openai"), package.parent()?.to_path_buf()];
+    folders.map(|folder| folder.join(&program)).into_iter().find(|program| program.is_file())
 }
 
 /// The version of a program, as of the date of its file.
@@ -89,6 +120,8 @@ pub struct Found {
     pub version: Option<Version>,
     /// The program that is the right one only in a certain version, which nobody asked yet.
     pub unsure: Option<Unsure>,
+    /// What its updater has to find in its environment.
+    pub update_env: BTreeMap<String, String>,
 }
 
 impl Found {
@@ -127,9 +160,12 @@ impl<'a> Search<'a> {
                 // The places after it are right only when this one is not.
                 (Some(_), None) => {
                     let unsure = Some((program, profile.update.version_args.clone()));
-                    return Found { unsure, ..Found::default() };
+                    return Found { unsure, update_env: place.update_env.clone(), ..Found::default() };
                 }
-                _ => return Found { program: Some(program), date, version, unsure: None },
+                _ => {
+                    let update_env = place.update_env.clone();
+                    return Found { program: Some(program), date, version, unsure: None, update_env };
+                }
             }
         }
         Found::default()
@@ -141,7 +177,9 @@ impl<'a> Search<'a> {
             Kind::File => self.file(&place.value, places)?,
             Kind::Npm => return self.package(&place.value),
         };
-        Some(Program { path: path.to_string_lossy().into_owned(), script: None })
+        let folders = env::var_os("PATH").map(|folders| env::split_paths(&folders).collect::<Vec<_>>());
+        let is_none = stands_for_none(&path, Path::new(SHIM), &folders.unwrap_or_default());
+        (!is_none).then(|| Program { path: path.to_string_lossy().into_owned(), script: None })
     }
 
     fn file(&self, value: &str, places: &Places) -> Option<PathBuf> {
@@ -154,15 +192,22 @@ impl<'a> Search<'a> {
 
     /// `package#program`, as its `package.json` says where the program is.
     fn package(&self, value: &str) -> Option<Program> {
-        let (package, name) = value.split_once('#').unwrap_or((value, ""));
+        let (package, name) = value.split_once('#').map_or((value, None), |(package, name)| (package, Some(name)));
         self.packages.iter().find_map(|packages| {
             let folder = packages.join(package);
             let about: Value = serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()?;
-            let script = match &about["bin"] {
-                Value::Object(all) => all.get(name).or_else(|| all.values().next())?.as_str()?,
-                one => one.as_str()?,
+            let script = match (&about["bin"], name) {
+                (Value::Object(all), Some(name)) => all.get(name)?.as_str()?,
+                (Value::Object(all), None) => all.values().next()?.as_str()?,
+                (one, _) => one.as_str()?,
             };
-            let script = folder.join(script.trim_start_matches("./"));
+            // Whatever a package says of itself, only what is in it is started.
+            let script = script.trim_start_matches("./");
+            let is_inside = Path::new(script).components().all(|part| matches!(part, Component::Normal(_)));
+            if about["name"] != *package || !is_inside {
+                return None;
+            }
+            let script = folder.join(script);
             // The Node that the package was installed with, before any other.
             let own = [packages.join("../../bin/node"), packages.join("../node.exe")];
             let node = own.into_iter().find(|node| node.is_file()).or_else(|| host::locate("node"));
@@ -171,6 +216,15 @@ impl<'a> Search<'a> {
             script.is_file().then(|| Program { path: text(node), script: Some(text(script)) })
         })
     }
+}
+
+/// Whether a program is [the shim](SHIM) of an agent that this machine does not have.
+fn stands_for_none(program: &Path, shim: &Path, folders: &[PathBuf]) -> bool {
+    let is_shim = |path: &Path| host::real(shim).is_ok_and(|shim| host::real(path).is_ok_and(|path| path == shim));
+    let (true, Some(own), Some(name)) = (is_shim(program), program.parent(), program.file_name()) else { return false };
+    let is_own = |folder: &PathBuf| host::real(folder).ok() == host::real(own).ok();
+    let after = folders.iter().rposition(is_own).map_or(0, |at| at + 1);
+    !folders[after..].iter().map(|folder| folder.join(name)).any(|path| path.is_file() && !is_shim(&path))
 }
 
 /// Every folder of global packages there may be, whatever the system: the ones it does not have are not there.
@@ -201,20 +255,122 @@ fn packages() -> Vec<PathBuf> {
     all
 }
 
+/// npm gives every file it installs one and the same date, so the day it came here counts too. An update leaves a wrapper
+/// as it was, so it is as new as the newest of what it may start.
 fn date(path: &str) -> Option<Time> {
-    let since = fs::metadata(behind(path)).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some(Time(since.as_millis() as i64))
+    let day = |program: &str| {
+        let about = fs::metadata(behind(program)).ok()?;
+        let since = about.modified().ok().max(about.created().ok())?.duration_since(UNIX_EPOCH).ok()?;
+        Some(Time(since.as_millis() as i64))
+    };
+    let own = day(path)?;
+    Some(wrapped(path).iter().filter_map(|copy| day(copy)).fold(own, Time::max))
 }
 
-/// Asks a program for its version, which is remembered even when it would not say, until its file changes. `None` when it
-/// does not answer in time.
-pub async fn ask((program, args): Unsure) -> Option<(String, Version)> {
+/// The copies of an agent that a wrapper first on `PATH` may start, such as one that limits what every agent takes.
+/// Nobody reads which one, so they are all those of its name that come after it. None for what is no wrapper.
+pub fn wrapped(program: &str) -> Vec<String> {
+    let Some(name) = Path::new(program).file_name().and_then(OsStr::to_str).filter(|_| is_wrapper(program)) else {
+        return vec![];
+    };
+    let mut found = host::places(name).map(|path| path.to_string_lossy().into_owned());
+    // One that a file names outright is what it says.
+    if found.next().as_deref() != Some(program) {
+        return vec![];
+    }
+    let mut last = real(program);
+    found.filter(|copy| real(copy) != std::mem::replace(&mut last, real(copy))).collect()
+}
+
+/// The copy that is installed: of a wrapper, the first program after it that is none.
+pub fn unwrapped(program: &str) -> String {
+    let copies = wrapped(program);
+    copies.iter().find(|copy| !is_wrapper(copy)).or(copies.last()).map_or_else(|| program.into(), Clone::clone)
+}
+
+/// A script that no package manager put there.
+fn is_wrapper(program: &str) -> bool {
+    let mut start = [0; 2];
+    let is_read = File::open(program).and_then(|mut file| file.read_exact(&mut start)).is_ok();
+    let is_packed = || real(program).iter().any(|part| part == "node_modules") || is_of_apt(program);
+    cfg!(unix) && is_read && start == *b"#!" && !is_packed()
+}
+
+/// Where the links to a program lead.
+pub fn real(program: &str) -> PathBuf {
+    host::real(program).unwrap_or_else(|_| program.into())
+}
+
+pub fn version_args(args: Vec<String>) -> Vec<String> {
+    if args.is_empty() { vec!["--version".into()] } else { args }
+}
+
+/// What is remembered of a program that was asked for its version, even when it would not say, until its file changes.
+pub fn said(program: &Program, text: Option<String>) -> (String, Version) {
     let shown = program.shown().to_string();
     let date = date(&shown).unwrap_or(Time(0));
-    let version = ["--version".to_string()];
-    let args = if args.is_empty() { &version[..] } else { &args };
-    let args: Vec<&str> = program.script.iter().chain(args).map(String::as_str).collect();
+    (shown, Version { date, text })
+}
+
+/// Asks a program for its version. `None` when it does not answer in time.
+pub async fn ask((program, args): Unsure) -> Option<(String, Version)> {
+    let args = version_args(args);
+    let args: Vec<&str> = program.script.iter().chain(&args).map(String::as_str).collect();
     let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await.ok()?;
-    let text = version_in(&said.stdout).or_else(|| version_in(&said.stderr));
-    Some((shown, Version { date, text }))
+    Some(self::said(&program, version_in(&said.stdout).or_else(|| version_in(&said.stderr))))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_shim_is_an_agent_only_with_one_behind_it() {
+        let folder = env::temp_dir().join(format!("boite-shims-{}", std::process::id()));
+        let at = |inside: &str| folder.join(inside);
+        for inside in ["shims", "programs"] {
+            fs::create_dir_all(at(inside)).unwrap();
+        }
+        fs::write(at("shim"), "").unwrap();
+        symlink(at("shim"), at("shims/mine")).unwrap();
+        let is_none = |program: &str, folders: [&str; 2]| stands_for_none(&at(program), &at("shim"), &folders.map(at));
+        assert!(is_none("shims/mine", ["shims", "programs"]));
+        fs::write(at("programs/mine"), "").unwrap();
+        assert!(!is_none("shims/mine", ["shims", "programs"]));
+        assert!(is_none("shims/mine", ["programs", "shims"]), "it starts only what comes after it");
+        assert!(!is_none("programs/mine", ["shims", "programs"]));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_package_is_started_by_what_it_says_of_itself() {
+        let folder = env::temp_dir().join(format!("boite-packages-{}", std::process::id()));
+        let packages = folder.join("lib/node_modules");
+        fs::create_dir_all(folder.join("bin")).unwrap();
+        fs::write(folder.join("bin/node"), "").unwrap();
+        let put = |package: &str, about: Value| {
+            fs::create_dir_all(packages.join(package)).unwrap();
+            fs::write(packages.join(package).join("package.json"), about.to_string()).unwrap();
+            fs::write(packages.join(package).join("cli.js"), "").unwrap();
+        };
+        put("one", json!({ "name": "one", "bin": "./cli.js" }));
+        put("@a/two", json!({ "name": "@a/two", "bin": { "two": "cli.js" } }));
+        put("other", json!({ "name": "another", "bin": "cli.js" }));
+        put("outside", json!({ "name": "outside", "bin": "../one/cli.js" }));
+        put("empty", json!({ "name": "empty", "bin": "gone.js" }));
+        let versions = Versions::default();
+        let search = Search { packages: vec![packages.clone()], ..Search::new(&versions) };
+        let script = |value: &str| search.package(value).and_then(|program| program.script);
+        let at = |package: &str| Some(packages.join(package).join("cli.js").to_string_lossy().into_owned());
+        for value in ["one", "one#one"] {
+            assert_eq!(script(value), at("one"), "one bin has no name to look for");
+        }
+        assert_eq!([script("@a/two"), script("@a/two#two")], [at("@a/two"), at("@a/two")]);
+        for value in ["@a/two#three", "other", "outside", "empty", "nowhere"] {
+            assert_eq!(script(value), None, "{value}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

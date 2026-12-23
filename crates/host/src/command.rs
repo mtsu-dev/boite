@@ -48,7 +48,12 @@ pub fn locate_program(name: &str) -> Result<PathBuf, Option<PathBuf>> {
     places(name, &path).find(|path| !crate::os::is_script(path)).ok_or_else(|| locate(name))
 }
 
-fn places(name: &str, path: &OsStr) -> impl Iterator<Item = PathBuf> {
+/// All that a name stands for, the first one first.
+pub fn places(name: &str) -> impl Iterator<Item = PathBuf> {
+    within(name, &env::var_os("PATH").unwrap_or_default())
+}
+
+fn within(name: &str, path: &OsStr) -> impl Iterator<Item = PathBuf> {
     let folders: Vec<_> = env::split_paths(path).collect();
     let all = folders.into_iter().flat_map(move |folder| crate::os::names(name).map(move |name| folder.join(name)));
     all.filter(|path| crate::os::is_program(path))

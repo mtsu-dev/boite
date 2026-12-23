@@ -21,7 +21,7 @@ use api::{
     turns::{Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 /// How many of those that ended are remembered.
@@ -220,10 +220,38 @@ pub fn lose(
 }
 
 fn show(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, text: &str) -> Result<i64> {
+    say(tx, thread_id, turn_id, text, ("backgroundLost", json!(true)))
+}
+
+/// `more` tells the clients what it is.
+fn say(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, text: &str, more: (&str, Value)) -> Result<i64> {
     let (id, role, state) = (MessageId::new(), Role::System, MessageState::Complete);
     let head = Head { id, thread_id, turn_id, role, state, created_at: tx.now };
-    let more = [("backgroundLost".to_string(), json!(true))].into_iter().collect();
+    let more = [(more.0.to_string(), more.1)].into_iter().collect();
     messages::add(tx, head, &[Part::Text(Text { text: text.into(), more, ..Text::default() })])
+}
+
+/// Its agent is about to be closed, because its program is replaced. The conversation says so, and so does what its agent
+/// is told next.
+pub fn replaced(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) -> Result<()> {
+    let Some(provider) = known.first().map(|record| record.provider_id.clone()) else { return Ok(()) };
+    let name = tx.app.providers.get(&provider).map_or(provider, |provider| provider.name.clone());
+    let text = format!(
+        "An update of {name} ended your background work ({}). Check its result and start again what did not finish, then \
+         go on with your task.",
+        names(known)
+    );
+    leave(tx, thread, &text)?;
+    let last = "SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1";
+    // A turn that stands still says it itself, when it goes on.
+    if !turns::has_running(tx, thread)?
+        && let Some(turn) = tx.one::<TurnId>(last, [thread])?
+    {
+        let label = format!("Background work ended by the {name} update");
+        say(tx, thread, turn, &text, ("displayText", json!(label)))?;
+    }
+    // Nobody else hears of it: whoever left it goes on.
+    cancel(tx, thread, known)
 }
 
 /// The next prompt of a conversation begins with this.

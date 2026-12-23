@@ -10,7 +10,7 @@ use crate::{
     attachments::for_agent,
     error::{Result, log, refuse},
     import, messages,
-    providers::{Provider, models},
+    providers::{Provider, small},
     router::Ctx,
     settings::settings,
     store::{Db, Tx},
@@ -270,7 +270,7 @@ fn writer_with(app: &App, db: &Db, account: &Account, model: Option<String>) -> 
     };
     let model = match model {
         Some(model) => Some(model),
-        None => models::small(db, &provider, protocol, account.id)?,
+        None => small::model(db, &provider, protocol, account.id)?,
     };
     let effort = (protocol == Protocol::Codex).then(|| "low".into());
     Ok(Some(Writer { provider, account: account.id, model, effort }))

@@ -16,7 +16,7 @@ use crate::{
     context,
     error::{Result, refuse},
     messages,
-    providers::models,
+    providers::small,
     store::{Db, Row, Tx},
     team, threads,
     timers::{self, Timer},
@@ -122,7 +122,7 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     let provider = tx.app.providers.get(&parent.provider_id)?;
     let (protocol, _) = provider.runnable()?;
     // A small model is enough, if its person lets it use one.
-    let small = models::small(tx, &provider, protocol, parent.account_id)?;
+    let small = small::model(tx, &provider, protocol, parent.account_id)?;
     let to = Selection { model: small.clone(), ..mochi.profile.own.selection.clone() };
     let runs_on = match small {
         Some(_) if super::allowed::allows(tx, mochi, &mochi.config(), &to)? => (small, None),

@@ -80,8 +80,8 @@ async fn the_whole_way_with_a_muse_of_this_test() {
     let folder = Folder::new();
     install(&folder, "1.4.14-R1", HOST);
     let mut core = Core::start(&folder).await;
-    let params = accounts::AddParams { provider_id: "muse".into(), label: "Mine".into(), use_default_location: false };
-    let account = core.call::<accounts::Add>(params).await;
+    let params = json!({ "providerId": "muse", "label": "Mine" });
+    let account = core.ask::<accounts::Add>(params).await;
     let of = || accounts::Named { account_id: account.id };
     core.call::<accounts::SignIn>(of()).await;
     let link = Some("https://muse.example/device?code=AB-12");

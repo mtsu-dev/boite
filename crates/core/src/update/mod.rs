@@ -238,7 +238,7 @@ async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<St
     asked.into_iter().filter(|(_, asked)| *asked).try_for_each(|(rule, _)| policy::check(rule))?;
     let (mut agents, mut failed) = (vec![], vec![]);
     for provider_id in params.agents {
-        match updates::bring(app, &provider_id) {
+        match updates::bring(app, &provider_id).await {
             Ok(()) => agents.push(provider_id),
             Err(error) => failed.push(NotStarted { provider_id, message: error.problem().message }),
         }

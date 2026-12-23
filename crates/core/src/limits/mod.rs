@@ -11,7 +11,7 @@ pub mod codex;
 mod grok;
 mod opencode;
 mod page;
-mod reset;
+pub mod reset;
 pub mod room;
 
 pub use alerts::{due, title};
@@ -31,18 +31,15 @@ use api::{
     AccountId, Method, Time,
     accounts::{
         Account, ConfigureQuota, ConfigureQuotaParams, CreditKind, Credits, Limits, Observation, Quota, QuotaProgress,
-        QuotaStatus, Quotas, QuotasParams, QuotasUpdated, ResetOutcome, ResetQuota, SetAlert, Window,
+        QuotaStatus, Quotas, QuotasParams, QuotasUpdated, ResetOutcome, ResetQuota, SetAlert,
     },
     policy::Rule,
 };
 use futures_util::future::try_join_all;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
     env,
-    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -64,7 +61,7 @@ pub const OFF: &str = "limits.off";
 pub struct Asking {
     accounts: Shared<AccountId, ()>,
     /// By the folder of the login: two accounts can be of the same one.
-    resets: Shared<PathBuf, ResetOutcome>,
+    resets: Shared<String, ResetOutcome>,
     lent: antigravity::Lent,
 }
 
@@ -177,18 +174,6 @@ fn is_something(limits: &Limits) -> bool {
         || limits.scoped_windows.iter().flatten().any(|(_, windows)| !windows.is_empty())
 }
 
-/// A window as most providers tell of one: its end in seconds, in milliseconds or as a date.
-fn window(id: &str, label: &str, used: f64, end: &Value) -> Window {
-    let resets_at = match end {
-        Value::Number(at) => at.as_f64().map(|at| if at < 1e12 { at * 1000.0 } else { at } as i64),
-        Value::String(at) => at.parse::<Timestamp>().ok().map(Timestamp::as_millisecond),
-        _ => None,
-    };
-    let used_percent = used.clamp(0.0, 100.0);
-    let (id, label, resets_at) = (id.into(), label.into(), resets_at.map(Time));
-    Window { id, label, used_percent, resets_at, primary: None, outside_percent: None }
-}
-
 /// A variable as the agent of an account has it.
 fn variable(app: &App, account: &Account, name: &str) -> Result<Option<String>> {
     let env = app.providers.get(&account.provider_id)?.env(account.isolation_dir.as_deref());
@@ -226,7 +211,9 @@ pub async fn look(app: &'static App, haste: Haste, listener: Option<(ClientId, S
         async move {
             let _room = room.acquire().await;
             read(app, &account, haste).await?;
-            tell(app.read(|view| quota(view, app, account))?);
+            let mut rows = [app.read(|view| quota(view, app, account))?];
+            app.read(|view| alerts::show(view, &mut rows))?;
+            rows.into_iter().for_each(tell);
             Ok(())
         }
     });

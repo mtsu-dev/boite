@@ -5,7 +5,7 @@ use super::{start::Asked, words};
 use crate::{
     App,
     error::Result,
-    providers::models,
+    providers::{models, small},
     store::View,
     team::{self, Ready, Wanted},
 };
@@ -52,7 +52,7 @@ fn taker<'a>(model: &str, listed: &'a [Model]) -> Option<&'a str> {
     let current: Vec<_> = named.iter().copied().filter(|known| !known.legacy).collect();
     let of = |models: &[&'a Model]| {
         let same = models.iter().find(|known| known.id.eq_ignore_ascii_case(model)).map(|known| &*known.id);
-        same.or_else(|| models::newest(models.iter().copied(), |id| line(id) == line(model)))
+        same.or_else(|| small::newest(models.iter().copied(), |id| line(id) == line(model)))
     };
     let start = named.iter().find(|known| known.default).or(current.first());
     of(&current).or_else(|| of(&named)).or(start.map(|known| &*known.id))

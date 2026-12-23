@@ -198,7 +198,7 @@ async fn a_file_that_was_changed_is_not_installed() {
     let asked = core.ask::<Install>(json!({ "model": "whistle" })).await;
     assert_eq!((asked.ready, asked.models.total_bytes), (false, 1_517_200 + 16_919_407));
     let error = landed(&core).await.error.unwrap();
-    assert!(error.contains("its digest is another one"), "{error}");
+    assert!(error.contains("hashes to"), "{error}");
     assert_eq!((used(&core).await, there(&folder, "runtime-whistle")), (before, vec![]));
     let model_of_it =
         "huggingface.co/Cactus-Compute/whistle/resolve/b358ddadd89b7a713b5aa131f23032d3cca1b251/whistle.cact";
@@ -211,7 +211,8 @@ async fn a_file_that_was_changed_is_not_installed() {
     // The model in use works on while another one comes with its own engine.
     write(&folder, "whistle.cact", b"");
     assert!(configure(&core, json!({ "model": "whistle" })).await.unwrap().ready);
-    internet.stick("registry.npmjs.org/sherpa-onnx-linux-x64/-/sherpa-onnx-linux-x64-1.13.8.tgz", &model(1), 100_000);
+    let engine = "registry.npmjs.org/sherpa-onnx-linux-x64/-/sherpa-onnx-linux-x64-1.13.8.tgz";
+    internet.stick(engine, &vec![0; 11_089_653], 100_000);
     let asked = core.ask::<Install>(json!({ "model": "parakeet-v3" })).await;
     assert!(asked.models.installing && asked.ready);
     some(&core).await;

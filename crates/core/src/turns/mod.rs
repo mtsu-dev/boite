@@ -26,7 +26,7 @@ mod stop;
 mod switched;
 
 pub use after::{not_woken, was_accident};
-use after::{review_loss, work_lost};
+use after::{review_loss, work_lost, work_replaced};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump, says_loss};
@@ -37,8 +37,8 @@ pub use left::{can_come_back, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{
-    active, has_running, is_free, is_quiet, last, last_begun, last_work, programs, running, schedule, shown_last,
-    working,
+    active, has_running, is_free, is_quiet, last, last_begun, last_work, left_running, moving, programs, running,
+    schedule, shown_last, working,
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{

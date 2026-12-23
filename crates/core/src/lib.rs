@@ -182,7 +182,7 @@ pub struct App {
     /// Accounts whose agent is asked who they are.
     checks: accounts::identity::Checks,
     /// What was last told of the things that an account of its own does not [share](accounts::share).
-    missed: Mutex<HashMap<AccountId, Vec<String>>>,
+    missed: Mutex<HashMap<PathBuf, Vec<String>>>,
     /// What came of the person's [hooks].
     hooks: hooks::Ledger,
     /// Accounts, and gateways, that are being asked what is left of their plans.
@@ -360,6 +360,7 @@ impl App {
         speech::open(self);
         // Its accounts first: an agent that has one needs no other.
         let old = import::open(self, import)?;
+        providers::installs::settle(&self.dir);
         providers::reload(self)?;
         accounts::start(self)?;
         let survivors = terminals::recover(self, survivors)?;
@@ -369,6 +370,7 @@ impl App {
         asks::always::start(self)?;
         root::start(self)?;
         turns::recover(self, survivors)?;
+        agent::distrust(self)?;
         secrets::recover(self)?;
         windows::recover(self)?;
         drafts::start(self)?;

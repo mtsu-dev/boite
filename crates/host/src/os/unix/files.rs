@@ -44,6 +44,15 @@ pub fn new_file(folder: &Path, identity: [u64; 2], name: &str) -> io::Result<fs:
     Ok(openat(&folder, name, flags, Mode::from_raw_mode(0o666))?.into())
 }
 
+/// What tells a file from the same one after a change: a write moves its dates, and another file in its place has
+/// another number.
+pub fn stamp(path: &Path) -> Option<[i128; 4]> {
+    let about = fs::metadata(path).ok()?;
+    let moment = |seconds: i64, more: i64| i128::from(seconds) * 1_000_000_000 + i128::from(more);
+    let (written, changed) = (moment(about.mtime(), about.mtime_nsec()), moment(about.ctime(), about.ctime_nsec()));
+    Some([about.ino().into(), about.size().into(), written, changed])
+}
+
 /// Whether a path still names this file.
 pub fn is_at(file: &fs::File, path: &Path) -> bool {
     identity_of(file).is_ok_and(|own| identity(path).is_ok_and(|there| there == own))

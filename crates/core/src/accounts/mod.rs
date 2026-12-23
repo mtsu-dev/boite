@@ -4,27 +4,29 @@
 //! agent takes for the person's: it keeps the login there, and finds [what they share](share) with the others.
 
 pub mod identity;
+pub mod linked;
 pub mod logins;
+mod remove;
 pub mod share;
+mod standing;
+
+pub use standing::{session_file, standing, status};
 
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    gateway, limits, mochis,
-    providers::{AuthKind, Provider, behind, models, pi},
+    gateway, limits,
+    providers::{self, Provider, behind, models, pi},
     router::{Ctx, Routes},
     store::{Db, Row, Tx},
-    token, turns,
+    token,
 };
 use agents::{Env, Protocol, Session};
 use api::{
-    AccountId, DONE, Done, Time,
-    accounts::{
-        self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, Removed, RenameParams, Updated,
-    },
+    AccountId, Time,
+    accounts::{self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, RenameParams, Updated},
     threads::Thread,
 };
-use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -70,7 +72,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<accounts::Check, _>(|Ctx { app, .. }, CheckParams { account_id, refresh }| async move {
         if refresh { identity::check(app, account_id).await } else { app.write(|tx| look(tx, account_id, false)) }
     });
-    routes.call::<accounts::Remove, _>(remove);
+    routes.call::<accounts::Remove, _>(remove::remove);
     logins::routes(routes);
 }
 
@@ -102,7 +104,7 @@ pub fn start(app: &'static App) -> Result<()> {
         let (gone, kept): (Vec<_>, Vec<_>) =
             tx.rows::<Account>("", [])?.into_iter().partition(|account| account.provider_id == RETIRED);
         for account in &gone {
-            forget(tx, account)?;
+            remove::forget(tx, account)?;
             log!(Info, "removed the account {} of {RETIRED}, which Boite no longer has", account.id);
         }
         // Read anew: how it is found out changes with the versions of Boite and of the agents.
@@ -139,15 +141,24 @@ pub fn review(tx: &mut Tx, moved: impl Fn(&Provider) -> bool) -> Result<()> {
 fn add(app: &'static App, asked: AddParams) -> Result<Account> {
     let provider = app.providers.get(&asked.provider_id)?;
     let label = if asked.label.trim().is_empty() { "Account".into() } else { checked(&asked.label)? };
-    let isolated = !asked.use_default_location || provider.isolation.always_isolated;
+    let linked = asked.antigravity_cli.map(|asked| linked::find(app, &provider, &asked)).transpose()?;
+    let isolated = linked.is_none() && (!asked.use_default_location || provider.isolation.always_isolated);
     if isolated && provider.profile.isolation.is_empty() && provider.login.is_none() {
         refuse!("{} has one login on this machine, the one it already uses.", provider.name);
     }
-    app.write(|tx| {
+    let account = app.write(|tx| {
+        if linked.is_some() {
+            linked::keep(tx, linked.as_deref())?;
+        }
         let account = new(tx, &provider, label, isolated)?;
         tx.put(&account)?;
         Ok(account)
-    })
+    })?;
+    if linked.is_some() {
+        // The agent can work now, though Boite did not install it.
+        providers::reload(app)?;
+    }
+    Ok(account)
 }
 
 fn checked(label: &str) -> Result<String> {
@@ -186,7 +197,11 @@ fn new(tx: &Tx, provider: &Provider, label: String, isolated: bool) -> Result<Ac
 /// said here.
 pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result<(Protocol, Session, Env)> {
     let provider = app.providers.get(&account.provider_id)?;
-    let (protocol, program) = provider.runnable()?;
+    if linked::is_it(account) {
+        let program = behind(&linked::needed(db, &provider)?);
+        return Ok((Protocol::Acp, Session { program, args: vec!["acp".into()], ..session }, linked::env()));
+    }
+    let (protocol, program) = (provider.runnable()?.0, &provider.installed()?.path);
     prepare(app, &provider, account);
     let mut session = Session {
         program: behind(program),
@@ -204,15 +219,19 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
     Ok((protocol, session, env))
 }
 
-/// Makes the folder of an account ready for its agent, which starts right after. What cannot be shared is no reason
-/// not to work, and is told once.
-fn prepare(app: &App, provider: &Provider, account: &Account) {
+/// Gives an account of its own what it shares with the person, as they have it now.
+pub fn prepare(app: &App, provider: &Provider, account: &Account) {
     let Some(folder) = &account.isolation_dir else { return };
-    let missed = share::prepare(provider, Path::new(folder));
+    share_with(app, provider, &account.label, Path::new(folder));
+}
+
+/// Gives a home of an agent what the person has. What cannot be shared is no reason not to work, and is told once.
+pub fn share_with(app: &App, provider: &Provider, label: &str, home: &Path) {
+    let missed = share::prepare(provider, home);
     let said: Vec<_> = missed.iter().map(|missed| format!("{}: {}", missed.path, missed.message)).collect();
-    let before = app.missed.lock().insert(account.id, said.clone()).unwrap_or_default();
+    let before = app.missed.lock().insert(home.into(), said.clone()).unwrap_or_default();
     if said != before && !said.is_empty() {
-        log!("accounts: {} ({}) does not share {}", account.label, provider.id, said.join("; "));
+        log!("accounts: {label} ({}) does not share {}", provider.id, said.join("; "));
     }
 }
 
@@ -223,52 +242,6 @@ pub fn home(app: &App, account: &Account) -> Result<PathBuf> {
     }
     let homes = share::homes(&*app.providers.get(&account.provider_id)?);
     Ok(homes.into_iter().next().unwrap_or_default())
-}
-
-/// The first file an agent keeps its login in, from its folder.
-pub fn session_file(provider: &Provider) -> Option<&str> {
-    let own = provider.profile.session.as_ref().filter(|files| !files.is_empty());
-    own.unwrap_or(&provider.auth.session).first().map(String::as_str)
-}
-
-/// Whether an agent can work with a login. Whoever the gateway serves needs none.
-fn standing(db: &Db, provider: &Provider, folder: Option<&str>) -> Result<AccountStatus> {
-    Ok(match gateway::of(db, provider)? {
-        Some(_) => AccountStatus::Ok,
-        // It has no login, and nobody else to pay.
-        None if provider.protocol == Some(Protocol::Dsh) => AccountStatus::Unauthenticated,
-        None => status(provider, folder),
-    })
-}
-
-/// What the files of a login say of it.
-fn status(provider: &Provider, folder: Option<&str>) -> AccountStatus {
-    let auth = &provider.auth;
-    let own = provider.profile.session.as_ref();
-    let files = own.filter(|files| !files.is_empty()).unwrap_or(&auth.session);
-    if auth.kind == AuthKind::None {
-        return AccountStatus::Ok;
-    }
-    if files.is_empty() && auth.sqlite.is_none() {
-        return AccountStatus::Unknown;
-    }
-    let homes = folder.map_or_else(|| share::homes(provider), |folder| vec![folder.into()]);
-    let signed_in = homes.iter().any(|home| {
-        !files.is_empty() && files.iter().all(|file| home.join(file).exists())
-            || auth.sqlite.as_ref().is_some_and(|base| has_rows(&home.join(&base.file), &base.tables))
-    });
-    match signed_in {
-        true => AccountStatus::Ok,
-        // It works without, or it keeps the login somewhere else.
-        false if auth.optional || own.is_some_and(Vec::is_empty) => AccountStatus::Unknown,
-        false => AccountStatus::Unauthenticated,
-    }
-}
-
-/// A database the agent keeps its logins in.
-fn has_rows(file: &Path, tables: &[String]) -> bool {
-    let Ok(base) = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY) else { return false };
-    tables.iter().any(|table| base.query_row(&format!("SELECT 1 FROM \"{table}\" LIMIT 1"), [], |_| Ok(())).is_ok())
 }
 
 /// The one of these that work would go to by itself: signed in for sure if there is one, and rather the login this
@@ -366,65 +339,4 @@ pub fn changed_hands(tx: &mut Tx, which: impl Fn(&Account) -> bool) -> Result<()
         }
     }
     limits::tell(tx)
-}
-
-/// The account goes with its login. Its conversations stay, and wait for another.
-async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
-    let app = ctx.app;
-    app.read(|view| removable(view, id))?;
-    logins::cancel(app, id).await?;
-    let _left = app.errands.clear(id).await;
-    app.write(|tx| {
-        // Something may have begun meanwhile.
-        let account = removable(tx, id)?;
-        if account.isolation_dir.is_none() {
-            let mut removed: BTreeSet<String> = tx.document(REMOVED)?;
-            removed.insert(account.provider_id.clone());
-            tx.put_document(REMOVED, &removed)?;
-        }
-        forget(tx, &account)?;
-        // An idle agent still has the login.
-        turns::let_go(tx, "providerId", &account.provider_id)
-    })?;
-    // Never what the row says: a folder of ours, or none. The folders it shares are links, which go alone.
-    let folder = folder(app, id);
-    let place = folder.display().to_string();
-    if let Err(error) = spawn_blocking(move || host::remove_folder(&folder)).await? {
-        refuse!("The account is removed, but {place} could not be deleted: {error}");
-    }
-    Ok(DONE)
-}
-
-/// Only an account that nothing runs on can go.
-fn removable(db: &Db, id: AccountId) -> Result<Account> {
-    let account = db.get::<Account>(id)?;
-    if mochis::uses(db, id)? {
-        refuse!(
-            { "accountId": id },
-            "this account is used by a mochi; choose another account in its settings first"
-        );
-    }
-    let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
-                AND data ->> '$.execution.accountId' = ?1 LIMIT 1";
-    if db.one::<i64>(busy, [id])?.is_some() {
-        refuse!(
-            { "accountId": id },
-            "this account is running a turn; stop it or wait for it before removing the account"
-        );
-    }
-    Ok(account)
-}
-
-/// Takes an account and all that is known of it out of the journal.
-fn forget(tx: &mut Tx, account: &Account) -> Result<()> {
-    let account_id = account.id;
-    tx.remove::<Account>(account_id)?;
-    tx.app.missed.lock().remove(&account_id);
-    tx.app.checks.refusals.lock().remove(&account_id);
-    forget_refusal(tx, account_id)?;
-    limits::forget(tx, account_id, true)?;
-    models::forget(tx, account_id)?;
-    mochis::revoke(tx, account_id)?;
-    tx.emit(&Removed { account_id });
-    Ok(())
 }

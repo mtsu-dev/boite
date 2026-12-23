@@ -1,7 +1,10 @@
 //! What Google says of the plan of an Antigravity account, for the sign-in that its server keeps. Nothing is started:
 //! each launch of that server unpacks more than a gigabyte before it answers.
 
-use super::{page, variable, window};
+use super::{
+    page::{self, window},
+    variable,
+};
 use crate::{
     App,
     error::{Result, refuse},

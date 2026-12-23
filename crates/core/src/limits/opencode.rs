@@ -1,6 +1,9 @@
 //! What OpenCode says of a Go subscription, for the key that either of its programs keeps.
 
-use super::{page, variable, window};
+use super::{
+    page::{self, window},
+    variable,
+};
 use crate::{
     App,
     error::{Result, refuse},

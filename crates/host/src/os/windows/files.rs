@@ -3,10 +3,14 @@
 use super::checked;
 use std::{
     ffi::OsString,
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io,
     mem::zeroed,
-    os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle},
+    os::windows::{
+        ffi::OsStringExt,
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
     path::{Component, Path, PathBuf, Prefix, absolute},
     ptr, slice,
 };
@@ -76,6 +80,13 @@ pub fn documents() -> Option<PathBuf> {
     // SAFETY: it is ours to free, whatever the result was, and nothing of it is used after this.
     unsafe { CoTaskMemFree(found.cast()) };
     path.filter(|path| !path.is_empty()).map(PathBuf::from)
+}
+
+/// What tells a file from the same one after a change: a write moves its date, and another file in its place is of
+/// another day.
+pub fn stamp(path: &Path) -> Option<[i128; 4]> {
+    let about = fs::metadata(path).ok()?;
+    Some([0, about.file_size().into(), about.last_write_time().into(), about.creation_time().into()])
 }
 
 /// Whether a path still names this file.

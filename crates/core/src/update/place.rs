@@ -122,7 +122,7 @@ impl Folder {
         // What came of this one goes on. The rest is of others.
         for path in fs::read_dir(&bench)?.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>()? {
             match path {
-                path if path == part => {}
+                path if path == part || path == part.with_added_extension("json") => {}
                 path if path.is_dir() => fs::remove_dir_all(path)?,
                 path => fs::remove_file(path)?,
             }
@@ -154,7 +154,7 @@ impl Folder {
                 Ok(about)
             });
             // Whatever is wrong with it now stays wrong.
-            fs::remove_file(part)?;
+            bring::drop_part(&part)?;
             Ok(done?)
         })
         .await?

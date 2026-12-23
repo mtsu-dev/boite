@@ -139,8 +139,9 @@ async fn dsh_is_there_only_with_the_gateway_that_serves_its_model() {
     };
     let (status, asked) = probe().await;
     assert_eq!(status, AccountStatus::Unauthenticated);
-    let refused = core.refused::<Probe>(asked).await.message;
-    assert_eq!(refused, "DeepSeek Harness runs only through Douane; turn it on in Settings to list its model");
+    let refused = core.refused::<Probe>(asked).await;
+    let expected = "DeepSeek Harness runs only through Douane; turn it on in Settings to list its model";
+    assert_eq!((&*refused.message, &refused.data.unwrap()["providerId"]), (expected, &json!("dsh")));
     set.lead(&core, true).await;
     let (status, asked) = probe().await;
     assert_eq!(status, AccountStatus::Ok);
@@ -149,7 +150,8 @@ async fn dsh_is_there_only_with_the_gateway_that_serves_its_model() {
     let efforts = models[0].effort.as_ref().unwrap();
     assert_eq!((models.len(), &*models[0].id, efforts.default.as_deref()), (1, ROUTE, Some("max")));
     set.gateway.give("/v1/models", 200, json!({ "data": [{ "id": "opencode_go/another" }] }));
-    let refused = core.refused::<Probe>(asked).await.message;
+    let again = json!({ "providerId": "dsh", "accountId": asked["accountId"], "refresh": true });
+    let refused = core.refused::<Probe>(again).await.message;
     let expected = format!("Douane does not serve {ROUTE}, the only model DeepSeek Harness runs on");
     assert_eq!(refused, expected);
     core.stop().await;

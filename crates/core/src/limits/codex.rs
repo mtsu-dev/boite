@@ -17,9 +17,24 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
     let mut codex = Talk::open(app, account).await?;
     match codex.ask("account/rateLimits/read", json!({})).await? {
         Ok(said) => Ok(codex::limits(&said)),
-        // Its own words can hold what the server of the account answered.
-        Err(_) => refuse!("Codex could not read the limits of this account. Look at its sign-in in Providers."),
+        Err(fault) => refuse!("{}", refusal(&fault)),
     }
+}
+
+/// Only a sign-in that is missing or rejected is the fault of the account: nobody repairs one that works because
+/// OpenAI could not be reached.
+fn refusal(fault: &str) -> String {
+    let said = fault.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    let token = says(&["token"]) && says(&["expired", "invalid", "revoked"]);
+    if token || says(&["authentication required", "not logged in", "unauthorized", "401"]) {
+        return "Codex is not signed in to a subscription. Look at its sign-in in Providers.".into();
+    }
+    if says(&["error sending request", "timed out", "timeout", "time out", "connect", "dns", "network"]) {
+        return "Codex could not reach OpenAI to read the limits of this account. Boite asks again in five minutes."
+            .into();
+    }
+    format!("Codex could not read the limits of this account: {}", fault.chars().take(200).collect::<String>())
 }
 
 /// A Codex that works on nothing: it answers for its account. It ends when this is dropped.
@@ -66,5 +81,22 @@ impl Talk {
                 Said::Ended { .. } => refuse!("Codex ended before it answered."),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refusal;
+
+    #[test]
+    fn the_sign_in_is_blamed_only_when_codex_blames_it() {
+        let said = refusal("codex account authentication required to read rate limits");
+        assert!(said.ends_with("Look at its sign-in in Providers."), "{said}");
+        let said = refusal("failed to fetch codex rate limits: error sending request for url (https://example.com)");
+        assert!(said.starts_with("Codex could not reach OpenAI") && !said.contains("sign-in"), "{said}");
+        assert_eq!(
+            refusal("unexpected payload"),
+            "Codex could not read the limits of this account: unexpected payload"
+        );
     }
 }

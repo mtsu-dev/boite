@@ -1,5 +1,9 @@
 //! Agents kept up to date: by the npm that installed them, by their own updater, or by Boite.
 
+mod left;
+#[cfg(unix)]
+mod places;
+
 use crate::{
     core::{Core, Folder, script, sh, soon},
     installs::{RUN, installed, listed, offer, program, releases, sha256},
@@ -14,10 +18,11 @@ use api::{
     },
     messages::{Delta, Role},
     providers, scheduler, settings,
+    threads::{Snooze, SnoozeParams},
     turns::{Stop, StopParams, TurnStatus},
 };
 use serde_json::json;
-use std::{env::consts::EXE_SUFFIX, fs, path::Path};
+use std::{env::consts::EXE_SUFFIX, fs, path::Path, time::Duration};
 
 /// An agent that says it is of the version in the file beside it, and works as the test agent does. Its version 3 is
 /// broken.
@@ -92,6 +97,14 @@ fn named(id: &str) -> ProviderParams {
     ProviderParams { provider_id: id.into() }
 }
 
+/// The time of the next look at the agents comes. A timer that is set wakes the others.
+async fn is_time(core: &Core, folder: &Folder) {
+    folder.journal().execute(r#"UPDATE timers SET at = 0 WHERE what = '"Updates"'"#, ()).unwrap();
+    let thread_id = core.thread(folder).await.id;
+    let until = Some(Time::now() + Duration::from_secs(3600));
+    core.call::<Snooze>(SnoozeParams { thread_id, until }).await;
+}
+
 #[tokio::test]
 async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
@@ -118,23 +131,24 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
         assert_eq!(skipped.pending, pending);
     }
 
-    // One conversation works, and another asks for something meanwhile.
+    // One conversation works, and the core goes down meanwhile. The next one goes on waiting.
     let (at_work, waits) = (core.thread_with(&folder, "theirs").await, core.thread_with(&folder, "theirs").await);
     core.prompt(at_work.id, "/slow 300\none two three four five six").await;
     core.hear::<Delta>(|_| true).await;
-    core.call::<Update>(named("theirs")).await;
-    let waiting = seen(&mut core, "theirs", |row| row.waiting_for.is_some()).await;
-    assert_eq!((waiting.state, waiting.waiting_thread_ids), (UpdateState::Updating, Some(vec![at_work.id])));
-    let second = core.prompt(waits.id, "and me").await;
-    assert_eq!((second.status, log().as_str()), (TurnStatus::Queued, ""));
-
-    // The core goes down meanwhile. The next one goes on waiting.
+    let waiting = core.call::<Update>(named("theirs")).await;
+    assert_eq!((waiting.state, waiting.waiting_for), (UpdateState::Updating, Some(1)));
+    assert_eq!(waiting.waiting_thread_ids, Some(vec![at_work.id]));
     core.crash().await;
+    assert_eq!(log(), "");
     let core = start(&folder, &internet).await;
     assert_eq!(row(&core.call::<Updates>(Refresh::default()).await, "theirs").state, UpdateState::Updating);
     soon("npm is started", async || !log().is_empty()).await;
+    let again = core.client.call::<Update>(&named("theirs")).await.unwrap_err();
+    assert_eq!(again.message, "theirs is already updating");
+    // From here on nothing of the agent starts.
+    let second = core.prompt(waits.id, "and me").await;
     let schedule = core.call::<scheduler::Get>(Empty {}).await;
-    assert_eq!((schedule.running.len(), schedule.queued.len()), (0, 1));
+    assert_eq!((second.status, schedule.running.len(), schedule.queued.len()), (TurnStatus::Queued, 0, 1));
 
     // It goes down in the middle. What npm does goes on, and so does what waits for it.
     core.crash().await;
@@ -154,9 +168,12 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     internet.put(registry, r#"{ "version": "3.0.0" }"#);
     let automatic = json!({ "autoUpdateHarnesses": true });
     core.call::<settings::Set>(automatic.as_object().unwrap().clone()).await;
-    refresh(&core).await;
+    assert!(row(&refresh(&core).await, "theirs").pending);
+    is_time(&core, &folder).await;
     let failed = seen(&mut core, "theirs", |row| row.state == UpdateState::Failed).await;
-    assert!(failed.message.as_ref().unwrap().contains("does not start on this machine"), "{failed:?}");
+    let message = failed.message.as_ref().unwrap();
+    assert!(message.starts_with("`npm install -g @some/agent@3.0.0` left theirs unable to start ("), "{message}");
+    assert!(message.ends_with("; Boite put back 2.0.0; Boite skips 3.0.0 until a newer release"), "{message}");
     assert_eq!((failed.current.as_deref(), failed.skipped.as_deref()), (Some("2.0.0"), Some("3.0.0")));
     assert!(
         !failed.pending
@@ -173,16 +190,19 @@ async fn an_agent_updates_itself_and_its_reasons_are_told() {
     fs::write(folder.path().join("version"), "1.0.0").unwrap();
     let solo = format!(
         "case \"$1\" in\n\
-         --version) read version < '{at}/version'; echo \"solo v$version\";;\n\
+         --version) echo asked >> '{at}/asked'; read version < '{at}/version'; echo \"solo v$version\";;\n\
          check) echo 'looking'; echo '{{ \"latestVersion\": \"1.2.0\" }}';;\n\
-         update) [ -e '{at}/go' ] || {{ echo working; echo 'error: the disk is locked' >&2; echo bye; exit 1; }}\n\
+         update) echo \"$HOW\" > '{at}/how'\n\
+         [ -e '{at}/no' ] && {{ echo working; echo 'error: the disk is locked' >&2; echo bye; exit 1; }}\n\
+         [ -e '{at}/shy' ] && {{ echo 'o  Update skipped: permission denied'; echo; echo 'T  Done'; exit; }}\n\
          echo 1.2.0 > '{at}/version';;\n\
          esac"
     );
     script(&folder.path().join("bin/solo"), &solo);
     script(&folder.path().join("bin/lost"), "echo 1.0.0");
     let with = |id: &str, update| {
-        let profile = json!({ "executable": [{ "kind": "path", "value": id }], "update": update });
+        let place = json!([{ "kind": "path", "value": id, "updateEnv": { "HOW": "by hand" } }]);
+        let profile = json!({ "executable": place, "update": update });
         describe(&folder, id, json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
     };
     with("solo", json!({ "args": ["update"], "latestArgs": ["check"] }));
@@ -192,18 +212,38 @@ async fn an_agent_updates_itself_and_its_reasons_are_told() {
     let rows = refresh(&core).await;
     let lost = row(&rows, "lost");
     assert_eq!((lost.state, lost.failed_phase, lost.pending), (UpdateState::Failed, Some(Phase::Check), false));
-    assert!(lost.message.unwrap().contains("404"));
+    assert_eq!(lost.message.unwrap(), "the npm registry answered 404 for nobody-has-it");
     assert!(row(&rows, "solo").pending);
 
+    // It fails, then ends well with nothing done, then does it.
+    let (no, shy) = (folder.path().join("no"), folder.path().join("shy"));
+    fs::write(&no, "").unwrap();
+    fs::write(&shy, "").unwrap();
+    let reasons = [
+        "`update` exited with 1: error: the disk is locked",
+        "solo ran its updater and still reports 1.0.0: Update skipped: permission denied",
+    ];
+    for (reason, file) in reasons.into_iter().zip([no, shy]) {
+        core.call::<Update>(named("solo")).await;
+        let failed = seen(&mut core, "solo", |row| row.message.as_deref() == Some(reason)).await;
+        assert_eq!((failed.failed_phase, failed.pending), (Some(Phase::Install), true));
+        fs::remove_file(file).unwrap();
+    }
     core.call::<Update>(named("solo")).await;
-    let failed = seen(&mut core, "solo", |row| row.state == UpdateState::Failed).await;
-    assert_eq!((failed.failed_phase, failed.pending), (Some(Phase::Install), true));
-    let message = failed.message.unwrap();
-    assert!(message.contains("still at 1.0.0") && message.contains("the disk is locked"), "{message}");
-    fs::write(folder.path().join("go"), "").unwrap();
-    core.call::<Update>(named("solo")).await;
-    let done = seen(&mut core, "solo", |row| row.state == UpdateState::Idle).await;
-    assert_eq!((done.current.as_deref(), done.message), (Some("1.2.0"), None));
+    let done = seen(&mut core, "solo", |row| row.current.as_deref() == Some("1.2.0")).await;
+    assert_eq!((done.state, done.message, done.pending), (UpdateState::Idle, None, false));
+    assert_eq!(fs::read_to_string(folder.path().join("how")).unwrap(), "by hand\n");
+    let refused = core.client.call::<Update>(&named("solo")).await.unwrap_err();
+    assert_eq!(refused.message, "solo is already on its newest known version");
+    core.stop().await;
+
+    // The next core knows all that without asking anybody.
+    let asked = || fs::read_to_string(folder.path().join("asked")).unwrap().lines().count();
+    let before = asked();
+    let core = start(&folder, &internet).await;
+    let known = row(&core.call::<Updates>(Refresh::default()).await, "solo");
+    assert_eq!((known.current, known.latest), (Some("1.2.0".into()), Some("1.2.0".into())));
+    assert!(known.checked_at.is_some() && asked() == before);
     core.stop().await;
 }
 
@@ -281,7 +321,8 @@ async fn a_release_of_boite_follows_its_publisher() {
     core.call::<Install>(named("kept")).await;
     let done = installed(&mut core, "kept").await;
     assert!(matches!(&done, InstallState::Installed { version, .. } if version == "1.0.0"), "{done:?}");
-    assert_eq!(row(&refresh(&core).await, "kept").failed_phase, Some(Phase::Check));
+    let quiet = row(&refresh(&core).await, "kept");
+    assert_eq!((quiet.state, quiet.latest.as_deref(), quiet.pending), (UpdateState::Idle, Some("1.0.0"), false));
 
     let entry = json!({ "binary": RUN, "checksum": sha256(&new), "size": new.len() });
     let manifest = json!({ "version": "1.1.0", "platforms": { "here": entry } });
@@ -297,8 +338,8 @@ async fn a_release_of_boite_follows_its_publisher() {
     let available = listed(&core.call::<providers::List>(Empty {}).await, "kept")["install"]["available"].clone();
     assert_eq!(available, "1.1.0");
     assert_eq!(core.call::<Update>(named("kept")).await.state, UpdateState::Updating);
-    let done = seen(&mut core, "kept", |row| row.current.as_deref() == Some("1.1.0")).await;
-    assert_eq!((done.state, done.pending), (UpdateState::Idle, false));
-    assert_eq!(releases(&folder, "kept"), [folder.data().join("agents/kept/1.1.0")]);
+    let is_done = |row: &AgentUpdate| row.state == UpdateState::Idle && row.current.as_deref() == Some("1.1.0");
+    assert!(!seen(&mut core, "kept", is_done).await.pending);
+    assert_eq!(releases(&folder, "kept"), [folder.data().join("agents/kept/releases/1.1.0")]);
     core.stop().await;
 }

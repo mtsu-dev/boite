@@ -231,12 +231,25 @@ pub struct Summary {
     pub environment: Environment,
     /// The errors first.
     pub problems: Vec<Trouble>,
+    #[serde(default)]
+    pub turn_problems: Vec<TurnTrouble>,
     /// Those the lines name, and those that moved.
     pub threads: Vec<Mentioned>,
     pub log_files: Vec<LogFile>,
     /// How many lines there are of each level.
     pub counts: BTreeMap<Level, usize>,
     pub since: Time,
+}
+
+/// The turns that failed for one cause.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnTrouble {
+    pub cause: String,
+    pub threads: usize,
+    pub recovered: usize,
+    pub failed: usize,
+    pub unknown: usize,
 }
 
 /// Lines of the same place at the same level, however many.

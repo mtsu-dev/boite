@@ -73,23 +73,6 @@ pub fn gateway(db: &Db, provider: &Provider) -> Result<Address> {
     }
 }
 
-/// Makes sure that the gateway has the model, before anybody picks it.
-pub async fn check(app: &'static App, provider: &Provider) -> Result<()> {
-    let Some(gateway) = app.read(|view| super::of(view, provider))? else {
-        refuse!("{} runs only through Douane; turn it on in Settings to list its model", provider.name);
-    };
-    let listed = gateway.get("models", "list its models").await?.unwrap_or_default();
-    if !rows(&listed["data"]).any(|model| model["id"] == ROUTE) {
-        let (gateway, agent) = (gateway.name(), &provider.name);
-        return Err(Error::Unavailable(format!("{gateway} does not serve {ROUTE}, the only model {agent} runs on")));
-    }
-    Ok(())
-}
-
-fn rows(listed: &Value) -> impl Iterator<Item = &Value> {
-    listed.as_array().into_iter().flatten()
-}
-
 /// Answers a process of dsh, if its token is that of one.
 pub async fn answer(
     app: &'static App,

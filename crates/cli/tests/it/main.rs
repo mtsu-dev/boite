@@ -15,6 +15,7 @@ mod brain;
 mod browser;
 #[cfg(unix)]
 mod builtins;
+mod capabilities;
 mod children;
 mod choices;
 mod claude;

@@ -14,7 +14,7 @@ use crate::{
     secrets::mask::Mask,
     settings::settings,
     store::Tx,
-    turns::{active, alone::slip_letters, left, live, pause, run::Run},
+    turns::{active, alone::slip_letters, left, live, pause, run::Run, work_replaced},
     words,
 };
 use agents::{Codec, Command, Event, Out, Protocol, TOKEN};
@@ -206,8 +206,15 @@ impl Agent {
             let stays = !run.background.is_empty() && thread.cwd != run.session.cwd;
             full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some();
             full = full || is_old && !stays;
-            // The update waits for a turn that began before it.
-            full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
+            // The update waits for a turn that began before it, and only for so long for what was left running.
+            let is_replaced = !full && run.turn.is_none() && updates::is_held(tx.app, &thread.provider_id);
+            if is_replaced && !is_waiting(tx, run.thread)? {
+                full = true;
+                if !run.background.is_empty() {
+                    background::replaced(tx, run.thread, &mut run.background)?;
+                    work_replaced(tx, run.thread)?;
+                }
+            }
             full = full || rests && plugins::is_held(tx, tx.app, thread.account_id)?;
             // Turned off, or of an account that is gone.
             full = full || rests && !accounts::is_usable(tx, &thread)?;
@@ -364,8 +371,7 @@ impl Agent {
             {
                 tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
                 let goes_on = !run.interrupted;
-                // What it left running would go with its process.
-                if goes_on && !run.is_calling() && run.background.is_empty() && pause::begin(tx, turn_id)? {
+                if goes_on && !run.is_calling() && pause::begin(tx, turn_id)? {
                     let mut out = Out::default();
                     codec.command(Command::Interrupt, &mut out);
                     run.interrupted = true;

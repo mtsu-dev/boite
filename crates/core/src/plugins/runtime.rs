@@ -96,10 +96,10 @@ pub async fn bun(app: &'static App, heard: impl Fn(f64)) -> Result<PathBuf> {
         files: vec![InstallFile { path, bytes }],
         latest: None,
     };
-    let part = shelf.part(sha256)?;
+    let part = shelf.part(&archive)?;
     bring::check_room(NAME, &archive, &part)?;
     bring::download(NAME, &archive, &part, |came| heard(came as f64 / archive_bytes as f64)).await?;
-    bring::check(NAME, &archive, &part).await?;
+    bring::check(&archive, &part).await?;
     bring::shelve(shelf, archive, &part).await?;
     Ok(program)
 }

@@ -222,7 +222,7 @@ async fn a_tool_that_is_not_the_one_we_know_is_not_installed() {
     let mut core = internet.core(&folder).await;
     let thread = core.thread(&folder).await;
     let refused = core.client.call::<Tool>(&ThreadParams { thread_id: thread.id }).await.unwrap_err();
-    assert!(refused.message.contains("its digest is another one"), "{}", refused.message);
+    assert!(refused.message.contains("hashes to"), "{}", refused.message);
     assert_eq!(refused.code, api::code::UNAVAILABLE, "an agent may go on with one of its own");
     let left: Vec<_> = fs::read_dir(folder.data().join("tools/agent-desktop")).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");

@@ -142,6 +142,12 @@ fn miss(tx: &mut Tx, thread: &Thread, turn: &Turn, names: String, why: Interrupt
     go_on_after(tx, turn, Cause::Work(names, why))
 }
 
+/// An update of its agent ended what a conversation at rest had left running, and it goes on after that.
+pub fn work_replaced(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    let thread = tx.get::<Thread>(id)?;
+    if team::is_child(tx, &thread)? { team::go_on(tx, &thread) } else { review_loss(tx, id) }
+}
+
 /// The agent of a conversation at rest ended over what it had left running: another one looks at what is left of it. It
 /// does so once until a person writes, for one that ends each time would never be done.
 pub fn review_loss(tx: &mut Tx, id: ThreadId) -> Result<()> {

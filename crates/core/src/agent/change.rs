@@ -4,50 +4,49 @@
 //! asked. It is the document `model/<target>`: a selection that somebody else makes meanwhile, or a turn that starts,
 //! puts an end to it.
 
-use super::model::{is_connected, picked, said};
+use super::{
+    card,
+    model::{is_connected, picked, said},
+};
 use crate::{
-    asks::{self, Draw},
+    App, asks,
     error::{Error, Result, log, refuse},
     mochis,
-    providers::AuthKind,
     store::{Db, Document, Tx},
-    talk, threads, turns,
+    talk, team, threads, turns,
 };
 use api::{
     AccountId, QuestionId, ThreadId, TurnId,
     accounts::Account,
     agent::{Applies, ModelSet, Pick},
-    questions::{Question, QuestionAnswer, QuestionOption},
+    questions::{Question, QuestionAnswer},
     threads::{Thread, UpdateParams},
     turns::{Operation, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, time::Duration};
-
-/// A context of this many tokens is dear to read again.
-const DEAR: u64 = 100_000;
-
-/// How long a provider keeps what it read.
-const WARM: Duration = Duration::from_secs(60 * 60);
+use std::collections::HashMap;
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Change {
+pub struct Change {
     source: ThreadId,
     /// The choices of both ends when it was asked for.
     versions: (u64, u64),
-    pick: Pick,
+    pub pick: Pick,
     /// Where that runs.
     account: AccountId,
     /// Does not wait for the turn of the target to end by itself.
-    now: bool,
+    pub now: bool,
     /// The turn it stopped, which goes on afterwards.
     stopped: Option<TurnId>,
+    /// Why the last turn of a subagent that is to go on was cut, once it only waits for this.
+    #[serde(default)]
+    resumes: Option<String>,
     card: Option<QuestionId>,
     approved: bool,
 }
 
 /// Who may change a conversation without asking again: the document `trusts/<target>`. The next choice that a person
-/// makes ends it.
+/// makes ends it, and so does the end of this core.
 #[derive(Default, Serialize, Deserialize)]
 struct Trust {
     version: u64,
@@ -83,6 +82,12 @@ fn running(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
     Ok(turns::active(db, thread)?.into_iter().next())
 }
 
+/// Whether a conversation may not speak to another one. Somebody may have put an end to it.
+fn is_beyond(db: &Db, from: &Thread, to: &Thread) -> Result<bool> {
+    let is_near = from.id == to.id || to.parent_thread_id == Some(from.id);
+    Ok(!is_near && talk::refusal(db, from.id, to)?.is_some())
+}
+
 pub fn change(
     tx: &mut Tx,
     source: ThreadId,
@@ -93,7 +98,7 @@ pub fn change(
 ) -> Result<ModelSet> {
     let (from, to) = (tx.get::<Thread>(source)?, tx.get::<Thread>(target)?);
     let child = to.parent_thread_id == Some(source);
-    if source != target && !child && talk::refusal(tx, source, &to)?.is_some() {
+    if is_beyond(tx, &from, &to)? {
         refuse!("target: expected a reachable local thread");
     }
     if now && !child {
@@ -122,14 +127,16 @@ pub fn change(
     if !mochis::may_run(tx, target, account, pick.model.clone())? {
         refuse!("model: a mochi runs only on the models its settings allow");
     }
+    let mut stopped = None;
     if let Some(held) = pending(tx, target)? {
-        if held.source != source || held.card.is_some() {
+        if held.source != source || held.card.is_some() && !held.approved {
             refuse!("target: another model request is pending");
         }
         forget(tx, target)?;
+        stopped = held.stopped;
     }
     let before = picked(&to);
-    if (account.id, &pick.model, &pick.effort) == (to.account_id, &before.model, &before.effort) {
+    if stopped.is_none() && (account.id, &pick.model, &pick.effort) == (to.account_id, &before.model, &before.effort) {
         return Ok(said(&to, account, before, Applies::Unchanged));
     }
     let versions = (from.selection_version, to.selection_version);
@@ -138,8 +145,9 @@ pub fn change(
         versions,
         pick: pick.clone(),
         account: account.id,
-        now,
-        stopped: None,
+        now: now || stopped.is_some(),
+        stopped,
+        resumes: None,
         card: None,
         approved: false,
     });
@@ -168,11 +176,16 @@ pub fn moved(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 pub fn rested(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     let mut goes_on = false;
     for target in concerned(tx, turn.thread_id)? {
-        let Some(change) = pending(tx, target)? else { continue };
-        // What a turn that failed or was stopped wanted is not wanted any more, except of a subagent.
-        if change.source == turn.thread_id && turn.status != TurnStatus::Done && !change.now {
-            give_up(tx, target)?;
-            continue;
+        let Some(mut change) = pending(tx, target)? else { continue };
+        if turn.status != TurnStatus::Done && !change.now {
+            // What a turn that failed or was stopped wanted is not wanted any more, nor what waited for it. A subagent
+            // has no next turn by itself: its parent may have it go on once it is changed.
+            if target != turn.thread_id || tx.get::<Thread>(target)?.parent_thread_id != Some(change.source) {
+                give_up(tx, target)?;
+                continue;
+            }
+            change.now = true;
+            Some(change).put(tx, target)?;
         }
         goes_on |= advance(tx, target)?;
     }
@@ -185,6 +198,23 @@ fn give_up(tx: &mut Tx, target: ThreadId) -> Result<()> {
     change.card.filter(|_| !change.approved).map_or(Ok(()), |card| asks::take_back(tx, card))
 }
 
+/// A subagent is to go on, and `why` says what cut its last turn. Whether that waits until its owner said what it goes
+/// on with.
+pub fn holds(tx: &mut Tx, target: ThreadId, why: &str) -> Result<bool> {
+    let Some(change) = pending(tx, target)?.filter(|change| change.card.is_some() && !change.approved) else {
+        return Ok(false);
+    };
+    Some(Change { resumes: Some(why.into()), ..change }).put(tx, target).map(|()| true)
+}
+
+/// It is stopped again, so it is not to go on any more.
+pub fn stays(tx: &mut Tx, target: ThreadId) -> Result<()> {
+    match pending(tx, target)?.filter(|change| change.resumes.is_some()) {
+        Some(change) => Some(Change { resumes: None, ..change }).put(tx, target),
+        None => Ok(()),
+    }
+}
+
 /// Does what can be done of a change now: asks for it, stops the turn it does not wait for, or makes it. Whether the
 /// turn it stopped goes on.
 fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
@@ -192,16 +222,24 @@ fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
     let (Some(from), Some(to)) = (tx.find::<Thread>(change.source)?, tx.find::<Thread>(target)?) else {
         return forget(tx, target).map(|()| false);
     };
-    if change.versions != (from.selection_version, to.selection_version) || to.archived || from.archived {
-        return give_up(tx, target).map(|()| false);
-    }
-    // Its account may have been signed out or taken away since.
-    let account = tx.find::<Account>(change.account)?.filter(is_connected);
-    let Some(account) = account else { return give_up(tx, target).map(|()| false) };
-    if !mochis::may_run(tx, target, &account, change.pick.model.clone())? {
-        return give_up(tx, target).map(|()| false);
-    }
     let turn = running(tx, target)?;
+    if change.stopped.is_some() && turn.is_some() {
+        // Whatever becomes of the change, that turn is over first.
+        return Ok(false);
+    }
+    if change.versions != (from.selection_version, to.selection_version) || to.archived || from.archived {
+        return drop_it(tx, &change, target);
+    }
+    if is_beyond(tx, &from, &to)? {
+        return drop_it(tx, &change, target);
+    }
+    // Its account may have been signed out or taken away since, or its provider turned off.
+    let is_there = |account: &Account| tx.app.providers.available().iter().any(|known| known.id == account.provider_id);
+    let account = tx.find::<Account>(change.account)?.filter(|account| is_connected(account) && is_there(account));
+    let Some(account) = account else { return drop_it(tx, &change, target) };
+    if !mochis::may_run(tx, target, &account, change.pick.model.clone())? {
+        return drop_it(tx, &change, target);
+    }
     let own = running(tx, change.source)?;
     if !change.now && (turn.is_some() || own.is_some()) {
         return Ok(false);
@@ -212,8 +250,8 @@ fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
         }
         let trust = Trust::of(tx, target)?;
         let known = trust.version == change.versions.1 && trust.sources.get(&from.id) == Some(&change.versions.0);
-        if !known || account.id != to.account_id || is_warm(tx, &to) || to.speed != change.pick.speed {
-            change.card = Some(card(tx, &from, &to, &account, &change, turn.is_some())?);
+        if !known || account.id != to.account_id || card::is_warm(tx, &to) || to.speed != change.pick.speed {
+            change.card = Some(card::draw(tx, (&from, &to), &account, &change, turn.is_some())?);
             return Some(change).put(tx, target).map(|()| false);
         }
         change.approved = true;
@@ -233,9 +271,7 @@ fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
 fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<bool> {
     let target = to.id;
     forget(tx, target)?;
-    let Pick { model, effort, speed } = change.pick;
-    let runs = format!("{} ({} effort)", model.as_deref().unwrap_or("default"), effort.as_deref().unwrap_or("default"));
-    let mut done = format!("switched your model to {runs} and stopped your last turn for it");
+    let Pick { model, effort, speed } = change.pick.clone();
     if change.account == to.account_id {
         let thread = tx.edit(target, |thread: &mut Thread| {
             (thread.model, thread.effort, thread.speed) = (model, effort, speed);
@@ -247,94 +283,64 @@ fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<bool> {
             trust.sources.entry(target).and_modify(|version| *version = thread.selection_version);
             trust.put(tx, target)?;
         }
-    } else {
-        // Whoever was trusted was so on the account it leaves.
-        Trust::forget(tx, target)?;
-        let moves = UpdateParams {
-            thread_id: target,
-            title: None,
-            account_id: Some(change.account),
-            require_saved_session: false,
-            expected_selection_version: None,
-            model: Some(model),
-            effort: Some(effort),
-            speed: Some(speed),
-            permission_mode: None,
-        };
-        match threads::update(tx, moves) {
-            Err(Error::Internal(error)) => return Err(Error::Internal(error)),
-            // The new agent cannot do what the conversation is set to. The turn that was stopped goes on where it was.
-            Err(error) => {
-                log!("{target} stays on its account: {}", error.problem().message);
-                done = "stopped your last turn to switch your model, which was not possible".into();
-            }
-            Ok(_) => {}
+        return let_go(tx, &change, target, true);
+    }
+    // Whoever was trusted was so on the account it leaves.
+    Trust::forget(tx, target)?;
+    let moves = UpdateParams {
+        thread_id: target,
+        title: None,
+        account_id: Some(change.account),
+        require_saved_session: false,
+        expected_selection_version: None,
+        model: Some(model),
+        effort: Some(effort),
+        speed: Some(speed),
+        permission_mode: None,
+    };
+    let is_made = match threads::update(tx, moves) {
+        Err(Error::Internal(error)) => return Err(Error::Internal(error)),
+        // The new agent cannot do what the conversation is set to.
+        Err(error) => {
+            log!("{target} stays on its account: {}", error.problem().message);
+            false
         }
+        Ok(_) => true,
+    };
+    let_go(tx, &change, target, is_made)
+}
+
+/// A change that does not happen after all.
+fn drop_it(tx: &mut Tx, change: &Change, target: ThreadId) -> Result<bool> {
+    give_up(tx, target)?;
+    let_go(tx, change, target, false)
+}
+
+/// The turn that a change stopped or held back goes on, on what the conversation runs on now.
+fn let_go(tx: &mut Tx, change: &Change, target: ThreadId, is_made: bool) -> Result<bool> {
+    let thread = tx.get::<Thread>(target)?;
+    if thread.archived {
+        return Ok(false);
+    }
+    if let Some(why) = &change.resumes {
+        return team::take_up(tx, &thread, why).map(|()| true);
     }
     if change.stopped.is_none() {
         return Ok(false);
     }
+    let Pick { model, effort, .. } = picked(&thread);
+    let (model, effort) = (model.as_deref().unwrap_or("default"), effort.as_deref().unwrap_or("default"));
+    let runs = format!("{}/{model} ({effort} effort)", thread.provider_id);
+    let done = if is_made {
+        format!("switched your model to {runs} and stopped your last turn for it")
+    } else {
+        format!("stopped your last turn to switch your model, but the switch did not happen: you still run on {runs}")
+    };
     let text = format!(
         "Your parent {done}. Continue your task from where it stopped: check what is already done before redoing \
          anything, then finish and end with your result."
     );
     turns::go_on(tx, target, Operation::Delegation, text, "Model switched by its parent").map(|()| true)
-}
-
-/// Whether another choice has the agent read a long conversation again, and pay for it.
-fn is_warm(tx: &Tx, thread: &Thread) -> bool {
-    thread.context.as_ref().is_some_and(|context| context.tokens > DEAR && tx.now - context.at < WARM)
-}
-
-/// The owner says whether a change is made, in the conversation whose agent wants it.
-fn card(tx: &mut Tx, from: &Thread, to: &Thread, account: &Account, change: &Change, runs: bool) -> Result<QuestionId> {
-    let (pick, before, moves) = (&change.pick, picked(to), account.id != to.account_id);
-    let (warm, slower) = (is_warm(tx, to), to.speed != pick.speed);
-    let (place, when) = (
-        if from.id == to.id { "this conversation".into() } else { format!("\"{}\" ({})", to.title, to.id) },
-        match (change.now, runs) {
-            (true, true) => "now, stopping its running turn and continuing it on the new model",
-            (true, false) => "now",
-            _ => "from the next turn",
-        },
-    );
-    let effort = |pick: &Pick| pick.effort.clone().unwrap_or_else(|| "default".into());
-    let label = |provider: &str, pick: &Pick| {
-        let speed = pick.speed.as_ref().map(|speed| format!(", {speed}")).unwrap_or_default();
-        format!("{provider}/{} ({} effort{speed})", pick.model.as_deref().unwrap_or("default"), effort(pick))
-    };
-    let mut text = if before.model == pick.model && !moves {
-        format!("Change effort from {} to {} in {place} {when}?", effort(&before), effort(pick))
-    } else {
-        let on = if moves { format!(" on account \"{}\" ({})", account.label, account.id) } else { String::new() };
-        let (old, new) = (label(&to.provider_id, &before), label(&account.provider_id, pick));
-        format!("Switch {place} from {old} to {new}{on} {when}?")
-    };
-    if moves {
-        text.push_str(
-            " A new session starts on that account with context from this conversation, and its usage counts there.",
-        );
-        if tx.app.providers.get(&account.provider_id)?.auth.kind == AuthKind::ApiKey {
-            text.push_str(" That account is billed per token.");
-        }
-    }
-    if warm {
-        text.push_str(" The next turn may resend the entire conversation without its prompt cache.");
-    }
-    if slower {
-        text.push_str(" This model cannot keep the current speed.");
-    }
-    let option = |id: &str, label: &str, about: Option<&str>| QuestionOption {
-        id: id.into(),
-        label: label.into(),
-        description: about.map(Into::into),
-    };
-    let mut options = vec![option("refuse", "Keep current settings", None), option("once", "Approve once", None)];
-    if (from.id == to.id || to.parent_thread_id == Some(from.id)) && !warm && !slower && !moves {
-        let about = "Only for this agent and target, until you pick again.";
-        options.push(option("allow", "Allow future model and effort changes", Some(about)));
-    }
-    asks::draw(tx, from.id, Draw { text, options, model_switch: Some(true), ..Draw::default() })
 }
 
 /// The owner answered the card of a change.
@@ -351,7 +357,10 @@ pub fn answered(tx: &mut Tx, card: &Question, answer: Option<QuestionAnswer>) ->
                 Some(change).put(tx, target)?;
                 advance(tx, target)?;
             }
-            _ => forget(tx, target)?,
+            _ => {
+                forget(tx, target)?;
+                let_go(tx, &change, target, false)?;
+            }
         }
     }
     Ok(())
@@ -364,4 +373,21 @@ fn trust(tx: &mut Tx, target: ThreadId, change: &Change) -> Result<()> {
     }
     trust.sources.insert(change.source, change.versions.0);
     trust.put(tx, target)
+}
+
+/// A core that starts trusts nobody yet.
+pub fn distrust(app: &'static App) -> Result<()> {
+    app.write(|tx| Trust::ids(tx)?.into_iter().try_for_each(|target| Trust::forget(tx, target)))
+}
+
+/// A conversation is put away: what was allowed to it, or about it, is not once it comes back.
+pub fn put_away(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    Trust::forget(tx, thread)?;
+    for target in Trust::ids(tx)? {
+        let mut trust = Trust::of(tx, target)?;
+        if trust.sources.remove(&thread).is_some() {
+            trust.put(tx, target)?;
+        }
+    }
+    Ok(())
 }

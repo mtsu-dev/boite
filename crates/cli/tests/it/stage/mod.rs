@@ -13,7 +13,7 @@ use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
     body::{Frame, Incoming},
-    header::{CONTENT_TYPE, HeaderMap, HeaderValue},
+    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue},
     server::conn::http1,
     service::service_fn,
 };
@@ -83,6 +83,8 @@ struct Play {
 pub struct Call {
     /// The method and the path, with what is asked of it.
     pub what: String,
+    /// What it brought, if that was JSON.
+    pub body: Value,
     headers: HeaderMap,
 }
 
@@ -174,7 +176,8 @@ impl Stage {
         play.open.send_replace(play.asked.len());
     }
 
-    /// What a path answers from now on. A model only answers so to whoever reads.
+    /// What a path answers from now on. A model only answers so to whoever reads. A method before the path is that one
+    /// alone.
     pub fn give(&self, path: &'static str, status: u16, answer: Value) {
         self.play.lock().unwrap().given.insert(path, (status, answer));
     }
@@ -204,19 +207,22 @@ impl Drop for Stage {
 type Body = Either<Full<Bytes>, StreamBody<BoxStream<'static, Result<Frame<Bytes>, Infallible>>>>;
 
 async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Response<Body>, Infallible> {
-    let (path, call) = (request.uri().path(), format!("{} {}", request.method(), request.uri()));
+    let (head, body) = request.into_parts();
+    let body = body.collect().await.map(|body| body.to_bytes()).unwrap_or_default();
+    let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    let (path, what) = (head.uri.path(), format!("{} {}", head.method, head.uri));
     let given = {
         let mut play = play.lock().unwrap();
-        play.calls.push(Call { what: call, headers: request.headers().clone() });
-        play.given.get(path).filter(|_| request.method() == Method::GET || dialect(path).is_none()).cloned()
+        play.calls.push(Call { what, body: request.clone(), headers: head.headers });
+        let alone = play.given.get(&*format!("{} {path}", head.method));
+        let read = || play.given.get(path).filter(|_| head.method == Method::GET || dialect(path).is_none());
+        alone.or_else(read).cloned()
     };
     if let Some((status, answer)) = given {
         return Ok(whole(status, answer.to_string()));
     }
-    let known = dialect(path).filter(|_| request.method() == Method::POST);
+    let known = dialect(path).filter(|_| head.method == Method::POST);
     let Some(Dialect { answer, refusal, limit, aside }) = known else { return Ok(whole(404, "{}".into())) };
-    let body = request.into_body().collect().await.map(|body| body.to_bytes()).unwrap_or_default();
-    let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
     if let Some(aside) = aside.filter(|_| request["stream"] != true) {
         return Ok(whole(200, aside(&request).to_string()));
     }
@@ -285,5 +291,7 @@ fn tools(request: &Value) -> impl Iterator<Item = (Option<&str>, &Value)> {
 
 fn whole(status: u16, text: String) -> Response<Body> {
     let body = Either::Left(Full::new(text.into()));
-    Response::builder().status(status).header(CONTENT_TYPE, "application/json").body(body).unwrap()
+    let answer = Response::builder().status(status).header(CONTENT_TYPE, "application/json");
+    let answer = if status == 405 { answer.header(ALLOW, "POST") } else { answer };
+    answer.body(body).unwrap()
 }

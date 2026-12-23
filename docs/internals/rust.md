@@ -723,25 +723,40 @@ merges.
 
 ## The programs of the agents
 
-- A release that Boite installs is a folder, `<data>/agents/<agent>/<version>`,
-  complete or not there: it is unpacked beside and renamed. `.in-use` names the
-  one that new processes start from. A process keeps the release it started with,
-  and one that nothing uses goes when a newer one is in use (`installs/shelf.rs`).
+- A release that Boite installs is a folder, `<data>/agents/<agent>/releases/<version>`,
+  whose note `.install-complete.json` is the only proof that it is whole. `current`
+  leads to the one that new processes start from. The TypeScript core reads the same
+  folders, so changing over downloads nothing. A process keeps the release it started
+  with, and one that nothing uses goes when a newer one is in use (`installs/shelf.rs`,
+  `clear.rs`).
+- A file can name the publisher of its agent, which then says which release is the
+  last (`installs/offer.rs`). When nobody answers, the one of the file is installed.
 - Anything that came down a line is a stranger's. Its size and digest are those
   that were announced before it is opened, and only the files that the agent's
   file names leave an archive (`installs/unpack.rs`).
 - `web::download` is the one way to bring a file: it goes on where it stopped and
   gives up on silence, never on size.
-- The person's own program is updated in its place, by the npm that installed it
-  or by its own updater (`updates/own.rs`). `is_held` keeps the agent's turns
-  queued meanwhile, and one that runs stands still after its next call
-  (`turns/pause.rs`). Whether it worked is judged by the version the program says
-  it is, not by what the updater claims.
+- The person's own program is updated in its place (`updates/run.rs`): by the npm
+  that installed it (`npm.rs`), by the apt of a phone (`apt.rs`), by its own updater,
+  or, for a copy that no installer brought, by the program of its last release
+  (`alone.rs`). `is_held` keeps the agent's turns queued meanwhile, and one that runs
+  stands still after its next call (`turns/pause.rs`).
+- Whether it worked is judged by the version the program says it is, not by what the
+  updater claims (`end.rs`). A release that does not start is taken back, and is not
+  offered again.
+- The updater belongs to the host: a core that restarts leaves it at work, and the
+  next one sees its end. An update that nobody asked for also waits for the background
+  work of the agent, for two hours at most (`wait.rs`).
 - A launcher that starts a versioned program beside it, as Muse Code has, is
   followed at each start (`find::behind`): an update removes the program that was
-  there before.
+  there before. The Node that npm, pnpm or Bun starts Codex with is left out the
+  same way: it would stay beside each Codex for nothing. Its updater alone goes
+  through it, since only that launcher says how Codex was installed.
 - The models of an account are what its agent lists when it starts on none in
-  particular (`providers/models.rs`). Claude Code still runs a model that its list
+  particular (`providers/models.rs`). The list is kept with what it was read from:
+  the program, the file of its provider, the configuration of the person
+  (`providers/origin.rs`). When one of them changed, the old list answers at once and
+  the agent is asked again behind it. Claude Code still runs a model that its list
   dropped, and describes it only when it starts on it: `models::hold` reads the
   one that a conversation is on, which stays as an older one through later lists.
   A provider file that names models adds to that list; it is the whole of it only
@@ -902,6 +917,32 @@ places where the Boite before this one had them: nobody downloads one twice.
 - Giving up a transcription leaves the model where it is. The process looks
   between two pieces whether anybody still waits.
 
+## The accounts of the agents
+
+- An account is a folder of its own that its agent takes for the person's, or the
+  login the agent already had there. `accounts/standing.rs` says from the files
+  whether it can work. Claude Code and Codex are also asked who it is
+  (`identity.rs`), and what they say wins, unless a turn was refused meanwhile.
+- `share.rs` gives each account what the person set for their own: folders are
+  links, files are copies. A mark says which ones came from here, in the form of the
+  TypeScript core. What the account had in the same place is kept beside it.
+- One account of Antigravity has no folder: it is the person's own `agy`
+  (`linked.rs`), of which Boite keeps nothing but the address.
+- `gateway::of` says which gateway serves an agent now. Everything the agent starts
+  with to go through it is in `gateway/lead.rs`, every page it is asked for goes
+  through `Address::ask`, and nothing else knows that there is one but what reads its
+  models and its quotas. An agent whose models a gateway lists needs no program here
+  for that.
+- An account has one reading of its plan (`limits/`), whoever it comes from: its
+  agent at work, or its provider when somebody looks. A reset that is spent has a name
+  written down before it is asked for, so an attempt nobody saw the end of goes on
+  under that name and spends nothing twice (`limits/reset.rs`).
+- An agent asks for another model with a card in its conversation
+  (`agent/change.rs`). The owner can trust it with the next ones, until they choose
+  themselves, put the conversation away or start another core. A turn that was
+  stopped for a change goes on whatever becomes of the change, and a subagent that
+  is told to go on while its card waits does so once that is answered.
+
 ## What people add
 
 How a plugin is written is in [plugins](plugins.md). What the core does for one is in `plugins/`:
@@ -933,7 +974,8 @@ What the tests of plugins put in place of the world: `BOITE_WEB`, `BOITE_BUN=<fi
 
 - What an agent used is in its turn, and nowhere else. `usage.rs` reads a year of
   turns from one index and sums them. A conversation that is removed leaves its
-  turns' numbers behind, without its name.
+  turns' numbers behind, without its name. A turn of an older Boite that does not say
+  how its agent counted is `estimated`.
 - The prices are `prices.json`, then what `models.dev` says, once a day while
   somebody looks. `scripts/model-rates.ts` writes the first.
 - There is one log. `log!` writes a warning, `log!(Info, ..)` another level, and a

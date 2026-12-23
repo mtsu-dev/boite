@@ -77,7 +77,8 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     let everything = async |what: Value| refused::<Everything>(&core, what).await.1["policy"].clone();
     assert_eq!(everything(json!({ "agents": ["two"], "app": "9.9.9" })).await, "updates.agents");
     assert_eq!(everything(json!({ "agents": [], "app": "9.9.9" })).await, "updates.app");
-    let rows = core.call::<Updates>(Refresh { refresh: true }).await;
+    assert_eq!(refused::<Updates>(&core, json!({ "refresh": true })).await.1["policy"], "updates.agents");
+    let rows = core.call::<Updates>(Refresh { refresh: false }).await;
     assert_eq!(rows.iter().map(|row| (&*row.provider_id, row.checked_at)).collect::<Vec<_>>(), [("two", None)]);
 
     // A file that is broken allows nothing. One that is gone allows everything.

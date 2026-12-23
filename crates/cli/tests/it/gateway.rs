@@ -1,6 +1,8 @@
 //! Agents behind the gateway: the real programs, with a gateway of ours that answers from what a test wrote and
 //! remembers what it was asked. The model behind it is the [`Stage`].
 
+mod alone;
+
 use crate::{
     core::{Core, Folder},
     stage::{Call, Line, Say, Stage, installed},
@@ -190,6 +192,8 @@ async fn codex_works_through_the_gateway_with_no_sign_in() {
     let hello = |text| vec![Say::Text(text)];
     let Some(set) = Set::codex([hello("One"), hello("Two")]).await else { return };
     set.gateway.give("/v1/models", 200, listed());
+    // It is told of its catalog there only where there is one, and does without when it cannot read it.
+    set.gateway.give("HEAD /v1/codex/models", 200, json!({}));
     let mut core = set.core().await;
     set.lead(&core, "key-one").await;
     let own = core.account("codex").await.expect("the gateway signs in for it");
@@ -250,16 +254,22 @@ async fn a_refused_key_says_where_to_change_it() {
     let refusal = "Invalid client API key";
     // Claude would try again for more than a minute before it says so.
     let Some(set) = Set::codex([vec![Say::Fail(401, refusal)]]).await else { return };
-    set.gateway.give("/v1/models", 401, json!({ "error": "bad key-one" }));
+    set.gateway.give("/v1/models", 200, listed());
     let mut core = set.core().await;
     set.lead(&core, "key-one").await;
     let own = core.account("codex").await.unwrap();
-    let params = json!({ "providerId": "codex", "accountId": own.id });
-    let problem = core.refused::<providers::Probe>(params).await;
-    assert!(problem.message.contains("Settings > Providers") && !problem.message.contains("key-one"), "{problem:?}");
-
+    let params = json!({ "providerId": "codex", "accountId": own.id, "refresh": true });
+    core.ask::<providers::Probe>(params.clone()).await;
     let thread = core.thread_with(&set.folder, "codex").await;
     core.change(thread.id, json!({ "model": "gpt-stage" })).await;
+
+    set.gateway.give("/v1/models", 401, json!({ "error": "bad key-one" }));
+    let problem = core.refused::<providers::Probe>(params).await;
+    assert!(
+        problem.message.contains("Set it in the subscription proxy settings") && !problem.message.contains("key-one"),
+        "{problem:?}"
+    );
+
     let error = core.turn(thread.id, "Hello").await.error.unwrap();
     assert!(error.contains("Douane requires a valid client API key (HTTP 401)"), "{error}");
     assert_eq!(core.account("codex").await.unwrap().status, AccountStatus::Ok);

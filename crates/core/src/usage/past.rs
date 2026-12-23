@@ -9,7 +9,7 @@ use api::{
     ProjectId, ThreadId, Time,
     usage::{HistoryParams, Past, Project, Row, Spender},
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// How many conversations each ranking has.
 const RANKED: usize = 10;
@@ -32,7 +32,7 @@ impl Spending<'_> {
         let Counted { models, days, places } = self.counted(&edges, is_asked)?;
 
         let wanted = provider_id.as_deref();
-        let mut by_project = HashMap::<Option<ProjectId>, Total>::new();
+        let mut by_project = BTreeMap::<Option<ProjectId>, Total>::new();
         let mut incognito = Total::default();
         let mut spenders = vec![];
         for place in &places {
@@ -40,7 +40,7 @@ impl Spending<'_> {
             if is_asked(place) {
                 let total = self.total(&models, &place.sums, wanted);
                 incognito.join(if place.is_incognito { total } else { Total::default() });
-                spenders.extend(place.id.filter(|_| !(self.is_guest && place.is_deleted)).map(|id| (id, total)));
+                spenders.extend(place.id.filter(|_| !(self.is_guest && place.is_gone)).map(|id| (id, total)));
             }
         }
         let projects = by_project.into_iter().filter_map(|(project_id, Total { turns, usage, .. })| {
@@ -64,7 +64,7 @@ impl Spending<'_> {
         let mut days = vec![Sorted::new(); edges.len() - 1];
         let mut places = self.places()?;
         // Those that are gone, and those a rewind holds apart, which can still come back.
-        let mut nowhere = Place { is_deleted: true, ..Place::default() };
+        let mut nowhere = Place { is_gone: true, ..Place::default() };
         let mut day = 0;
         over(self.db, "finished >= ?1 AND finished < ?2 ORDER BY finished", (from, until), |turn| {
             while turn.at >= edges[day + 1] {
@@ -87,9 +87,10 @@ impl Spending<'_> {
         for (bucket, sums) in days.iter().enumerate() {
             for (sums, (provider, model)) in sums.iter().zip(&models.0) {
                 if sums.turns > 0 && wanted.is_none_or(|wanted| wanted == provider) {
-                    let (Total { usage, turns, reported, priced }, price) = sums.priced(&self.prices, model.as_deref());
+                    let (Total { usage, turns, reported, priced, estimated }, price) =
+                        sums.priced(&self.prices, model.as_deref());
                     let (provider_id, model) = (provider.clone(), model.clone());
-                    rows.push(Row { bucket, provider_id, model, turns, reported, priced, usage, price });
+                    rows.push(Row { bucket, provider_id, model, turns, reported, priced, estimated, usage, price });
                 }
             }
         }

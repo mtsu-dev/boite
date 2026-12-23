@@ -2,7 +2,10 @@
 //! is no such file, or its token is over, Claude Code itself says it: only that program can read the keychain of a Mac
 //! and renew its own login.
 
-use super::{is_something, page, window};
+use super::{
+    is_something,
+    page::{self, window},
+};
 use crate::{
     App, accounts, ask,
     errand::Said,

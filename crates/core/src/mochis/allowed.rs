@@ -35,7 +35,14 @@ pub fn check_pick(tx: &Tx, asked: &UpdateParams) -> Result<()> {
         return Ok(());
     }
     let thread = tx.get::<Thread>(asked.thread_id)?;
-    let account = tx.get::<Account>(asked.account_id.unwrap_or(thread.account_id))?;
+    let account = match asked.account_id {
+        Some(account) => tx.get::<Account>(account)?,
+        // The change itself says that the account was removed.
+        None => match tx.find::<Account>(thread.account_id)? {
+            Some(account) => account,
+            None => return Ok(()),
+        },
+    };
     if !may_run(tx, thread.id, &account, asked.model.clone().unwrap_or(thread.model))? {
         let name = of_thread(tx, thread.id)?.map(|mochi| mochi.name().to_string()).unwrap_or_default();
         refuse!("model: {name} runs only on the models its settings allow; change its model in its settings");

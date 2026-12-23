@@ -20,7 +20,12 @@ const ALL: &str = "Continue this existing conversation";
 async fn begin(folder: &Folder) -> (Core, ThreadId, AccountId, AccountId) {
     let core = Core::start(folder).await;
     let thread = core.thread(folder).await;
-    let new = AddParams { provider_id: "echo".into(), label: "Second".into(), use_default_location: true };
+    let new = AddParams {
+        provider_id: "echo".into(),
+        label: "Second".into(),
+        use_default_location: true,
+        antigravity_cli: None,
+    };
     let second = core.call::<Add>(new).await.id;
     (core, thread.id, thread.account_id, second)
 }

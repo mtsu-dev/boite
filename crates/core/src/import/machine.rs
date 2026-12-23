@@ -10,6 +10,7 @@ use super::{
     rows,
 };
 use crate::{
+    accounts::linked,
     brain,
     devices::{self, Paired},
     error::{Error, Result, log},
@@ -33,6 +34,7 @@ use api::{
     workflows::Template,
 };
 use rusqlite::OptionalExtension;
+use serde::Deserialize;
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
@@ -102,6 +104,8 @@ impl Old {
         let unasked = asked.into_iter().filter(|(_, is_on)| !is_on).map(|(id, _)| id).collect::<Vec<_>>();
         let key = self.setting::<Option<String>>("subscription-proxy-key")?;
         let key = key.map_or(Value::Null, |text| json!({ "text": text, "revision": token::new() }));
+        let linked = self.setting::<Option<String>>(linked::PROGRAM)?;
+        let resets = self.setting::<BTreeMap<String, Value>>("quota-reset-attempts")?;
         let token = json!(self.setting::<Option<String>>("subscription-proxy-management-token")?);
         let devices = self.beside::<Paired>("a paired device", DEVICES, [self.mode != Mode::Trial])?;
         let paused = self.setting::<Option<Limits>>("agents:limits")?.unwrap_or(Limits { paused: false });
@@ -118,6 +122,8 @@ impl Old {
                 under(tx, brain::KEPT, json!(folder))?;
                 under(tx, gateway::KEY, key)?;
                 under(tx, gateway::TOKEN, token)?;
+                under(tx, linked::PROGRAM, json!(linked))?;
+                limits::reset::take_over(tx, resets)?;
                 whips::take_over(tx, &whips)?;
                 workflows::take_over_templates(tx, templates)?;
                 // Their folders are the same: two nights at once would write the same memory.
@@ -126,6 +132,14 @@ impl Old {
                     mochis::set_limits(tx, limits)?;
                 }
                 self.agents()?;
+                self.releases();
+                #[derive(Default, Deserialize)]
+                struct Skips {
+                    skipped: BTreeMap<String, String>,
+                }
+                let skips = fs::read(self.folder.join("harness-updates.json"));
+                let skips = skips.map(|text| serde_json::from_slice(&text).unwrap_or_default());
+                providers::updates::take_over(tx, skips.unwrap_or_else(|_| Skips::default()).skipped)?;
                 if !held.is_empty() {
                     log!("import: these settings stay off until you turn them on here: {}", held.join(", "));
                 }
@@ -200,6 +214,17 @@ impl Old {
             }
         }
         Ok(())
+    }
+
+    /// What it installed of agents, which it may still run.
+    fn releases(&self) {
+        for agent in fs::read_dir(self.folder.join("agents")).into_iter().flatten().flatten() {
+            let id = agent.file_name().to_string_lossy().into_owned();
+            let there = providers::Shelf::new(&self.folder, &id);
+            if let Err(error) = providers::Shelf::new(&self.app.dir, &id).take_over(&there) {
+                log!("import: the release of {id} stays there: {}", error.problem().message);
+            }
+        }
     }
 
     /// Brings in what the turns used whose conversations do not come, so that a year of spending is a whole one.

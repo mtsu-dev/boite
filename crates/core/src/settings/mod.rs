@@ -13,6 +13,7 @@ use crate::{
     logs::story,
     mobiles, plugins,
     policy::{self, Rules},
+    providers::updates,
     router::Routes,
     store::{Db, Tx},
     threads, transcripts, turns,
@@ -22,7 +23,8 @@ use api::{
     policy::Rule,
     rules::SyncKey,
     settings::{
-        CompactionPolicy, Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated,
+        CompactionPolicy, Follow, FollowParams, Get, Instruct, InstructParams, ModelFavorite, ModelFavorites,
+        ProxyMode, Set, Settings, Updated,
     },
     threads::Thread,
 };
@@ -129,6 +131,14 @@ fn refused(wrong: check::Wrong) -> Error {
     Error::Wrong(wrong.message, json!({ "field": name }))
 }
 
+/// Which of two lists of favorites stays: the greater.
+fn rank(list: &ModelFavorites) -> Result<(u64, String)> {
+    let named = |one: &ModelFavorite| {
+        (one.provider_id.clone(), one.model.id.clone(), one.model.name.clone(), one.account.clone())
+    };
+    Ok((list.at, serde_json::to_string(&list.items.0.iter().map(named).collect::<Vec<_>>())?))
+}
+
 pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     if let Some((name, _)) = change.iter().find(|(name, value)| !experiments::runs(name) && **value == json!(true)) {
         refuse!("{name} is an experiment, which this build of Boite does not have.");
@@ -158,8 +168,8 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     }
     tx.then(|app| app.panel_apps.ring());
     let before = settings(tx)?;
-    // Two machines may change the list at once: the later one stays.
-    if wanted.model_favorites.at < before.model_favorites.at {
+    // Two machines may change the list at once: the later one stays, and of two of the same time the same everywhere.
+    if rank(&wanted.model_favorites)? < rank(&before.model_favorites)? {
         change.remove("modelFavorites");
     }
     let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
@@ -201,6 +211,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     }
     if settings.subscription_proxy != before.subscription_proxy {
         gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
+    }
+    if settings.auto_update_harnesses != before.auto_update_harnesses {
+        updates::chosen(tx);
     }
     tx.emit(&Updated(settings.clone()));
     if let (Value::Object(before), Value::Object(now)) = (json!(before), json!(settings)) {

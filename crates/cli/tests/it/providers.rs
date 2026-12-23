@@ -7,7 +7,7 @@ use api::{
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
-use std::fs;
+use std::{env::consts::EXE_SUFFIX, fs};
 
 /// A file of the person's own, with what `more` says besides or instead.
 pub fn describe(folder: &Folder, id: &str, executable: Value, more: Value) {
@@ -49,14 +49,17 @@ async fn an_agent_is_found_wherever_its_file_says() {
     script(&at("bin/named"), "");
     script(&at("bin/node"), "");
     script(&at("home/tools/placed"), "");
-    script(&at("data/agents/kept/1.0.0/kept"), "");
-    fs::write(at("data/agents/kept/.in-use"), r#"{ "version": "1.0.0", "installedAt": 1 }"#).unwrap();
+    let kept = at("data/agents/kept/releases/1.0.0");
+    script(&kept.join("kept"), "");
+    let whole = json!({ "version": "1.0.0", "files": [format!("kept{EXE_SUFFIX}")], "installedAt": 1 });
+    fs::write(kept.join(".install-complete.json"), whole.to_string()).unwrap();
+    host::link_folder(&kept, &at("data/agents/kept/current")).unwrap();
     fs::create_dir_all(at("npm/lib/node_modules/@some/packed")).unwrap();
     fs::write(at("npm/lib/node_modules/@some/packed/run.js"), "").unwrap();
     host::make_program(&at("npm/lib/node_modules/@some/packed/run.js")).unwrap();
     let package = json!({ "name": "@some/packed", "bin": { "packed": "./run.js" } });
     fs::write(at("npm/lib/node_modules/@some/packed/package.json"), package.to_string()).unwrap();
-    let placed_in = |program: &str| format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    let placed_in = |program: &str| format!("{program}{}", EXE_SUFFIX);
     // Two programs that go by the same name, one for each major version.
     script(&at("bin/twin"), &format!("echo asked >> '{}'; echo twin 2.1.0", sh(&at("asked"))));
     describe(
@@ -71,7 +74,11 @@ async fn an_agent_is_found_wherever_its_file_says() {
     describe(&folder, "packed", packed, json!({ "protocol": "acp" }));
     describe(&folder, "inside", json!([{ "kind": "file", "value": "{npmRoot}/@some/packed/run.js" }]), json!({}));
     describe(&folder, "first", json!([{ "kind": "path", "value": "twin", "major": 1 }]), json!({}));
-    describe(&folder, "second", json!([{ "kind": "path", "value": "twin", "major": 2 }]), json!({}));
+    // One that cannot say its version leaves the place to the next.
+    script(&at("bin/silent"), "exit 1");
+    let after =
+        json!([{ "kind": "path", "value": "silent", "major": 2 }, { "kind": "path", "value": "twin", "major": 2 }]);
+    describe(&folder, "second", after, json!({}));
     describe(&folder, "broken", json!([{ "kind": "path", "value": "named", "major": "two" }]), json!({}));
     describe(&folder, "claude", json!([]), json!({}));
 
@@ -118,9 +125,20 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let added = core.call::<providers::AddLocal>(agent.clone()).await;
     assert_eq!(added.provider_id, "my-agent");
     let again = core.client.call::<providers::AddLocal>(&agent).await.unwrap_err();
-    assert_eq!(again.code, code::INVALID_PARAMS);
-    let relative = providers::LocalAgent { name: "Other".into(), command: "./mine".into(), ..agent };
-    assert!(core.client.call::<providers::AddLocal>(&relative).await.is_err());
+    assert_eq!((again.code, &*again.message), (code::INVALID_PARAMS, "a provider with the id my-agent already exists"));
+    let other = providers::LocalAgent { name: "Other".into(), ..agent };
+    let env = |name: &str, value: &str| [(name.to_string(), value.to_string())].into_iter().collect();
+    let cases = [
+        ("command", providers::LocalAgent { command: "./mine".into(), ..other.clone() }),
+        ("command", providers::LocalAgent { command: "nowhere-at-all".into(), ..other.clone() }),
+        ("args[1]", providers::LocalAgent { args: vec!["acp".into(), String::new()], ..other.clone() }),
+        ("env.NOT-A-NAME", providers::LocalAgent { env: env("NOT-A-NAME", "x"), ..other.clone() }),
+        ("env.KEY", providers::LocalAgent { env: env("KEY", ""), ..other }),
+    ];
+    for (field, wrong) in cases {
+        let refused = core.client.call::<providers::AddLocal>(&wrong).await.unwrap_err();
+        assert_eq!(refused.data.unwrap()["field"], field);
+    }
 
     let switch = |on| providers::SetEnabledParams { provider_id: "echo".into(), enabled: on };
     let listing = core.call::<providers::SetEnabled>(switch(false)).await;
@@ -141,7 +159,7 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
 
     let remove = |id: &str| api::installs::ProviderParams { provider_id: id.into() };
     assert!(
-        core.client.call::<providers::RemoveLocal>(&remove("echo")).await.unwrap_err().message.contains("Turn it off")
+        core.client.call::<providers::RemoveLocal>(&remove("echo")).await.unwrap_err().message.contains("turn it off")
     );
     assert!(find(&core.call::<providers::RemoveLocal>(remove("my-agent")).await, "my-agent").is_none());
     core.stop().await;
@@ -204,5 +222,118 @@ async fn the_agent_is_asked_for_its_models_once() {
     let echo = core.account("echo").await.unwrap().id;
     let wrong = core.client.call::<providers::Probe>(&asked(echo, false)).await.unwrap_err();
     assert!(wrong.message.contains("not one of lister"), "{}", wrong.message);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_list_is_read_again_behind_the_answer_once_something_of_it_changed() {
+    let folder = Folder::new();
+    let at = folder.path().display();
+    let config = folder.path().join("home/.hermes/config");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "one\n").unwrap();
+    // An agent that lists what its configuration has, then what its program knows.
+    let program = |first: &str, own: &str| {
+        let text = format!(
+            "case \"$1\" in --version) exit 0;; esac\necho asked >> '{at}/asked'\n{first}\n\
+             read models < '{at}/home/.hermes/config'\n\
+             export BOITE_ECHO_MODELS=\"$models{own}\"\nexec '{}' \"$@\"",
+            env!("CARGO_BIN_EXE_boite")
+        );
+        let next = script(&folder.path().join("bin/next"), &text);
+        fs::rename(&next, next.with_file_name(format!("reader{EXE_SUFFIX}"))).unwrap();
+    };
+    program("", "");
+    let more = json!({
+        "modelSources": [{ "variable": "HERMES_HOME", "path": "config" }],
+        "profiles": { std::env::consts::OS: {
+            "executable": [{ "kind": "path", "value": "reader" }], "isolation": { "HERMES_HOME": "{isolationDir}" },
+        } },
+    });
+    describe(&folder, "reader", json!([]), more);
+    let mut core = alone(&folder).await;
+    let id = core.account("reader").await.unwrap().id;
+    let asked = |refresh: bool| json!({ "providerId": "reader", "accountId": id, "refresh": refresh });
+    let count = || fs::read_to_string(folder.path().join("asked")).unwrap().lines().count();
+    let look = async |core: &Core| core.ask::<providers::Probe>(asked(false)).await.models.read().unwrap().len();
+    let heard = async |core: &mut Core, many: usize| {
+        core.hear::<Probed>(|event| event.account_id == id && event.models.read().unwrap().len() == many).await;
+    };
+    assert_eq!((look(&core).await, look(&core).await), (1, 1));
+
+    fs::write(&config, "one two\n").unwrap();
+    assert_eq!(look(&core).await, 1, "nobody waits for the new one");
+    heard(&mut core, 2).await;
+    program("", " three");
+    assert_eq!(look(&core).await, 2);
+    heard(&mut core, 3).await;
+    assert_eq!((look(&core).await, count()), (3, 3));
+
+    // One that does not start is left alone for a while, or until it is another one.
+    program("exit 1", "");
+    core.refused::<providers::Probe>(asked(true)).await;
+    assert_eq!((look(&core).await, look(&core).await), (3, 3));
+    program("", " three four");
+    assert_eq!(look(&core).await, 3);
+    heard(&mut core, 4).await;
+    assert_eq!(count(), 5);
+
+    // What it reads while it changes is a list of no time.
+    program(&format!("echo more >> '{}'", config.display()), "");
+    let problem = core.refused::<providers::Probe>(asked(true)).await;
+    let why = "the agent or its model configuration changed twice during discovery; refresh models";
+    assert_eq!((&*problem.message, look(&core).await, count()), (why, 4, 7));
+    core.stop().await;
+}
+
+/// Its bytes and its dates are those of the one before, and the account has the file of the person only once its agent
+/// starts.
+#[cfg(unix)]
+#[tokio::test]
+async fn another_release_and_another_shared_file_give_another_list() {
+    use crate::{accounts::add, core::soon};
+    use std::os::unix::fs::symlink;
+    let folder = Folder::new();
+    let at = |inside: &str| folder.path().join(inside);
+    let config = at("home/.hermes/config");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "one\n").unwrap();
+    let text = format!(
+        "case \"$1\" in --version) exit 0;; esac\necho asked >> '{}'\nread models < \"$HERMES_HOME/config\"\n\
+         export BOITE_ECHO_MODELS=\"$models\"\nexec '{}' \"$@\"",
+        at("asked").display(),
+        env!("CARGO_BIN_EXE_boite")
+    );
+    script(&at("releases/1/reader"), &text);
+    fs::create_dir(at("releases/2")).unwrap();
+    fs::hard_link(at("releases/1/reader"), at("releases/2/reader")).unwrap();
+    let lead = |release: &str| {
+        symlink(at(release), at("bin/next")).unwrap();
+        fs::rename(at("bin/next"), at("bin/reader")).unwrap();
+    };
+    lead("releases/1/reader");
+    let more = json!({
+        "modelSources": [{ "variable": "HERMES_HOME", "path": "config" }],
+        "shared": [{ "variable": "HERMES_HOME", "paths": ["config"] }],
+        "profiles": { std::env::consts::OS: {
+            "executable": [{ "kind": "path", "value": "reader" }], "isolation": { "HERMES_HOME": "{isolationDir}" },
+        } },
+    });
+    describe(&folder, "reader", json!([]), more);
+    let mut core = alone(&folder).await;
+    let id = add(&core, "reader", true).await.id;
+    let asked = json!({ "providerId": "reader", "accountId": id, "refresh": false });
+    let look = async |core: &Core| core.ask::<providers::Probe>(asked.clone()).await.models.read().unwrap().len();
+    let count = || fs::read_to_string(at("asked")).unwrap().lines().count();
+    assert_eq!((look(&core).await, look(&core).await, count()), (1, 1, 1));
+
+    fs::write(&config, "one two\n").unwrap();
+    assert_eq!(look(&core).await, 1);
+    core.hear::<Probed>(|event| event.account_id == id && event.models.read().unwrap().len() == 2).await;
+    assert_eq!((look(&core).await, count()), (2, 2));
+
+    lead("releases/2/reader");
+    assert_eq!(look(&core).await, 2);
+    soon("the other program is asked", async || count() == 3).await;
     core.stop().await;
 }

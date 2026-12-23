@@ -5,7 +5,7 @@
 
 use super::{family, new::created, row, shown};
 use crate::{
-    agent::door,
+    agent::{self, door},
     artifacts::previews,
     asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
@@ -245,6 +245,7 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
     council::stop_round(tx, id, "The thread that started it was deleted.")?;
     turns::cut(tx, id)?;
     asks::close_all(tx, id)?;
+    agent::put_away(tx, id)?;
     close_all(tx, id)?;
     let thread = tx.get(id)?;
     far::removed(tx, id)?;

@@ -1,6 +1,7 @@
 //! What Boite makes of its [log](crate::logs) when something went wrong: what the problems are, a file a developer can
 //! solve them from, and the issue it goes with. All of it passes through the [`Veil`] first.
 
+mod causes;
 mod issue;
 mod summary;
 

@@ -1,6 +1,9 @@
 //! Who pays: accounts with a folder of their own, and sign-ins played by scripts. No test signs in anywhere.
 
+#[cfg(unix)]
 mod known;
+#[cfg(unix)]
+mod linked;
 mod share;
 
 use crate::{
@@ -41,7 +44,8 @@ fn agent(folder: &Folder, id: &str, more: Value) {
 
 pub async fn add(core: &Core, provider: &str, own: bool) -> Account {
     let label = " Work ".into();
-    let params = accounts::AddParams { provider_id: provider.into(), label, use_default_location: !own };
+    let params =
+        accounts::AddParams { provider_id: provider.into(), label, use_default_location: !own, antigravity_cli: None };
     core.call::<accounts::Add>(params).await
 }
 
@@ -233,7 +237,8 @@ async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
         let mut screen = shell.output;
         core.hear::<Printed>(|event| {
             screen += &event.data;
-            screen.contains(&format!("over in {}", sh(Path::new(&own))))
+            // On a Mac its shell says more of the way there.
+            screen.split_once("over in ").is_some_and(|(_, at)| at.contains(&sh(Path::new(&own))))
         })
         .await;
         core.call::<terminals::Write>(WriteParams { id: shell.id, data: "exit\r".into() }).await;

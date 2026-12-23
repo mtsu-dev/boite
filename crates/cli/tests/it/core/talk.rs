@@ -55,8 +55,8 @@ impl Core {
             Some(account) => account,
             // An agent that nobody signed in on this machine has none by itself.
             None => {
-                let (provider_id, label) = (provider.into(), String::new());
-                self.call::<accounts::Add>(accounts::AddParams { provider_id, label, use_default_location: true }).await
+                let params = json!({ "providerId": provider, "label": "", "useDefaultLocation": true });
+                self.ask::<accounts::Add>(params).await
             }
         };
         let params = json!({ "projectId": project, "providerId": provider, "accountId": account.id,
