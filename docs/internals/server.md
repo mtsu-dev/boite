@@ -269,10 +269,12 @@ killed in an agent's TMPDIR once left a folder of mode 000 in it, and reading
 that folder failed every update before the copy. Before the core admits the
 update, so while its turns still run, the job checks that the disk holds the
 snapshot plus 1 GB; otherwise the server goes on working with the reason in its
-status. That check once came only after the admission: on a full disk the update
-cut 34 running turns, then was not installed. The job checks again once
-admitted; if the room went in the meantime, it starts the untouched server
-again. When the data directory sits on another filesystem than
+status, kept while the same version is on offer. That check once came only after
+the admission: on a full disk the update cut 34 running turns, then was not
+installed. The core gives the job 15 minutes, since adding up the data directory
+is slow on a cold disk, and reports a job that ended sooner at once. The job
+checks again once admitted; if the room went in the meantime, it starts the
+untouched server again. When the data directory sits on another filesystem than
 the installation, the same room is checked beside the data directory too,
 since a rollback must then copy the snapshot across; the live data already
 sits on that disk, so the copy is the only thing added there. A copy cut short is

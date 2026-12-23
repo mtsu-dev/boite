@@ -28,6 +28,8 @@ export interface ServerUpdateOptions {
 const FRESH_MS = 60_000;
 /** A lookup is two or three small answers; past this, the offer in hand installs. */
 const RECHECK_MS = 10_000;
+/** How long a worker may take to say it is ready: it adds up the data directory first, which a cold or network disk answers slowly. */
+const READY_MS = 15 * 60_000;
 
 /** One updater per core, shared by all its owner clients; a desktop update remains the shell's. */
 export class ServerUpdates {
@@ -329,7 +331,7 @@ export class ServerUpdates {
       try { await this.#androidPlatform!.launch((cmd, args) => this.#run(cmd, args), installation, file); }
       catch (error) { if (this.#abort === abort) this.#workerLaunched = false; throw error; }
       if (abort.signal.aborted || this.#closed) return;
-      this.#waitForAdmission(directory, id, abort, 15 * 60_000);
+      this.#waitForAdmission(directory, id, abort);
       return;
     }
     const installation = this.#installation!;
@@ -366,24 +368,27 @@ export class ServerUpdates {
     catch (error) { if (this.#abort === abort) this.#workerLaunched = false; throw error; }
     if (abort.signal.aborted || this.#closed) return;
     this.#move({ phase: 'waiting' });
-    // The worker first adds up the data directory, which takes a cold or busy disk a while.
-    this.#waitForAdmission(directory, id, abort, 120_000);
+    this.#waitForAdmission(directory, id, abort);
   }
 
-  #waitForAdmission(directory: string, id: string, abort: AbortController, timeout: number): void {
-    const readyDeadline = Date.now() + timeout;
+  #waitForAdmission(directory: string, id: string, abort: AbortController): void {
+    const readyDeadline = Date.now() + READY_MS;
     const poll = () => {
       if (this.#closed || abort.signal.aborted) return;
       if (existsSync(join(directory, 'error'))) {
         const error = readFileSync(join(directory, 'error'), 'utf8');
         this.#cancelFiles(); this.#abort = null;
+        // As after a rollback: the next check that finds this version keeps the reason, and installs nothing by itself.
+        if (this.#installation) this.#failed = { version: this.#state.version, error };
         this.#move({ phase: 'error', error });
         return;
       }
       if (!existsSync(join(directory, 'ready'))) {
-        if (Date.now() > readyDeadline) {
+        // The recovery of a worker that ended before it was admitted removes its directory.
+        const gone = !existsSync(directory);
+        if (gone || Date.now() > readyDeadline) {
           this.#cancelFiles(); this.#abort = null;
-          this.#move({ phase: 'error', error: 'The update worker did not start; the server was left running' });
+          this.#move({ phase: 'error', error: `The update worker ${gone ? 'stopped before it was ready' : 'was not ready in time'}; the server was left running` });
           return;
         }
       } else {

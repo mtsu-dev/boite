@@ -253,7 +253,13 @@ export async function applyServerUpdate(file: string, platform: ServerUpdatePlat
   let refusal: string | null;
   try { refusal = missingRoom(plan, disk, options.spareBytes); }
   catch (error) { refusal = error instanceof Error ? error.message : String(error); }
-  writeFileSync(join(directory, refusal === null ? 'ready' : 'error'), refusal === null ? '' : `Server update was not installed. ${refusal}`, { mode: 0o600 });
+  if (refusal === null) writeFileSync(join(directory, 'ready'), '', { mode: 0o600 });
+  else {
+    // The archive serves nothing any more, and the disk may lack even the few bytes of a reason, which the core must never read half written.
+    rmSync(join(directory, 'payload.zip'), { force: true });
+    writeFileSync(join(directory, 'error.tmp'), `Server update was not installed. ${refusal}`, { mode: 0o600 });
+    renameSync(join(directory, 'error.tmp'), join(directory, 'error'));
+  }
   while (!existsSync(join(directory, 'admitted'))) {
     if (!existsSync(directory) || existsSync(join(directory, 'cancelled')) || await platform.mainPid(plan.installation.service) !== plan.originalPid) {
       rmSync(directory, { recursive: true, force: true });
@@ -267,7 +273,7 @@ export async function applyServerUpdate(file: string, platform: ServerUpdatePlat
     const pid = await platform.mainPid(plan.installation.service);
     if (pid !== 0 && pid !== plan.originalPid) throw new Error('The service restarted before the update; its new process was left untouched');
     // Checked again: the wait for admission can be long, and a full disk once stopped the service halfway through the copy.
-    const short = missingRoom(plan, disk, options.spareBytes);
+    const short = refusal ?? missingRoom(plan, disk, options.spareBytes);
     if (short !== null) throw new Error(short);
     await platform.control(plan.installation.service, 'stop');
     if (await platform.mainPid(plan.installation.service) !== 0) throw new Error('The server service did not stop');

@@ -994,6 +994,28 @@ test('an update the disk has no room for is refused before the server cuts any t
     await worker;
     expect(existsSync(operation)).toBe(false);
     expect({ stops, controls: f.controls }).toEqual({ stops: 0, controls: [] });
+    // The same version is offered again: the reason stays beside it.
+    const refused = h.core.serverUpdates.snapshot().error;
+    expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'error', version: '2.1.0', error: refused });
+  } finally { await h.stop(); f.stop(); }
+});
+
+test('a worker that ends before it is ready is reported at once, and the server goes on', async () => {
+  const f = await updateFixture();
+  let stops = 0;
+  const platform: ServerUpdatePlatform = { ...f.platform, inspect: async () => f.plan.installation, mainPid: async () => process.pid,
+    // Killed while it adds up the data: only its unit's recovery runs.
+    launch: async (_run, _executable, plan) => { await recoverServerUpdate(plan, platform); } };
+  const h = await startTestCore({ onShutdown: () => { stops++; }, serverUpdates: { platform, pollMs: 5,
+    findOffer: async () => ({ version: '2.1.0', publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' }),
+    prepare: async () => f.plan.archiveHash } });
+  try {
+    const client = await h.connect();
+    await client.call('core.updateStatus', { refresh: true });
+    await client.call('core.updateInstall', { version: '2.1.0' });
+    await waitFor(() => h.core.serverUpdates.snapshot().phase === 'error');
+    expect(h.core.serverUpdates.snapshot().error).toBe('The update worker stopped before it was ready; the server was left running');
+    expect({ stops, controls: f.controls }).toEqual({ stops: 0, controls: [] });
   } finally { await h.stop(); f.stop(); }
 });
 
