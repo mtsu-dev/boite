@@ -81,10 +81,7 @@ impl Begun {
         write_all(&launch.files, |text| text.contains(TOKEN).then(|| text.replace(TOKEN, &token)))?;
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let program = (spec.program.clone(), line);
-        // The echo: the host starts what it runs itself, which no installer has to replace.
-        if *app.program.as_os_str() == *spec.program {
-            spec.program.clear();
-        }
+        spec.program = agent::on_host(app, spec.program);
         Ok(Self {
             id,
             token,
