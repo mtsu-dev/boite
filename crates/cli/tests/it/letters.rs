@@ -61,7 +61,7 @@ async fn an_agent_that_takes_additions_hears_in_the_middle_of_its_turn() {
     assert!(core.last_words(parent).await.contains(&child.to_string()));
 
     // One that does not hears once it is free.
-    let turn = core.prompt(parent, "/ask ready?").await;
+    let turn = core.prompt(parent, "/alone\n/ask ready?").await;
     let question = core.hear::<api::questions::Asked>(|_| true).await.0;
     let child = spawn(&core, parent, "it is there").await;
     core.hear::<team::Changed>(|_| true).await;

@@ -255,7 +255,7 @@ async fn an_incognito_conversation_leaves_nothing() {
     }
     assert!(found[0].matches.is_empty() && found[1].matches.iter().all(|found| found.thread_id == plain.id));
     // Another process finds nothing to go on with, so it is told what was said.
-    core.change(hidden.id, json!({ "effort": "high" })).await;
+    core.change(hidden.id, json!({ "model": "other" })).await;
     core.turn(hidden.id, "and a cymbal").await;
     let told = core.last_words(hidden.id).await;
     assert!(told.contains("xylophone") && told.trim_end().ends_with("and a cymbal"), "{told}");

@@ -47,7 +47,7 @@ async fn a_full_window_is_compacted() {
     with_rule(&core, json!({ "tokens": 1000, "moments": [] })).await;
     let turn = core.turn(thread.id, "/context 1000\nlong").await;
     alone(&mut core, &turn).await;
-    assert_eq!(core.row(thread.id).await.context.unwrap().tokens, 10);
+    assert_eq!(core.row(thread.id).await.context.unwrap().tokens, 300);
     let last = |parts: Vec<Part>| match parts.last() {
         Some(Part::Compaction { trigger, .. }) => *trigger,
         other => panic!("{other:?}"),
@@ -92,7 +92,7 @@ async fn a_conversation_left_full_is_compacted_as_it_is_shown() {
     alone(&mut core, &turn).await;
     look(&core, None).await;
     look(&core, Some(full)).await;
-    soon("the agent is ready again", async || core.row(full).await.context.unwrap().tokens == 10).await;
+    soon("the agent is ready again", async || core.row(full).await.context.unwrap().tokens == 300).await;
     assert_eq!((turns(&core, full).await.len(), turns(&core, stopped).await.len()), (2, 1));
     assert_eq!(turns(&core, stopped).await[0].id, failed.id, "a failure is for its person to look at");
     core.stop().await;

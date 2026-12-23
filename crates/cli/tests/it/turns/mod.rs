@@ -106,7 +106,7 @@ async fn an_agent_that_lost_the_conversation_is_told_it_again() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     core.turn(thread.id, "before").await;
-    let turn = core.prompt(thread.id, "/lose\nafter").await;
+    let turn = core.prompt(thread.id, "/lose\n/alone\nafter").await;
     let more = SteerParams {
         thread_id: thread.id,
         turn_id: turn.id,
@@ -123,8 +123,8 @@ async fn an_agent_that_lost_the_conversation_is_told_it_again() {
     let said = said(&core, thread.id).await;
     let answers = said.iter().filter(|(role, _)| *role == Role::Assistant).map(|(_, text)| text.as_str());
     let [_, answer, last] = answers.collect::<Vec<_>>()[..] else { panic!("{said:?}") };
-    assert!(answer.contains("User: before") && answer.ends_with("after\n"), "{answer}");
-    assert_eq!(last, "and more\n", "it takes nothing while it speaks, so this is the next turn");
+    assert!(answer.contains("User: before") && answer.ends_with("after"), "{answer}");
+    assert_eq!(last, "and more", "it takes nothing while it speaks, so this is the next turn");
 
     // There is nothing to tell here, so the next one has lost it too.
     let thread = core.thread(&folder).await;
@@ -287,7 +287,7 @@ async fn what_is_added_too_late_is_the_next_turn() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let turn = core.prompt(thread.id, "/slow 200\none two three").await;
+    let turn = core.prompt(thread.id, "/alone\n/slow 200\none two three").await;
     core.hear::<PartChanged>(|_| true).await;
     let steer = SteerParams {
         thread_id: thread.id,

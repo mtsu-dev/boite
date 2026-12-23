@@ -69,7 +69,7 @@ async fn a_prompt_that_is_edited_is_said_anew() {
 
     core.rewind(id, prompts[1]).await;
     core.say(id, "other").await;
-    assert_eq!(core.last_words(id).await, "other\n", "its agent already knows what came before");
+    assert_eq!(core.last_words(id).await, "other", "its agent already knows what came before");
     assert_ne!(core.row(id).await.session_id, first, "the process that knew more is gone");
     assert!(core.unrewind(id, prompts[1]).await.is_none());
 
@@ -81,7 +81,7 @@ async fn a_prompt_that_is_edited_is_said_anew() {
     core.say(id, "again").await;
     let told = core.last_words(id).await;
     assert!(told.contains("User: one\n") && told.contains("[Error: no]") && !told.contains("after\n"), "{told}");
-    assert!(told.ends_with("again\n"), "{told}");
+    assert!(told.ends_with("again"), "{told}");
     core.stop().await;
 }
 
@@ -106,7 +106,7 @@ async fn a_fork_goes_on_from_where_it_was_taken() {
     assert_eq!((core.messages(whole.id).await.len(), core.messages(cut.id).await.len()), (2, 3));
     core.subscribe(whole.id).await;
     core.say(whole.id, "three").await;
-    assert_eq!(core.last_words(whole.id).await, "three\n");
+    assert_eq!(core.last_words(whole.id).await, "three");
     core.say(cut.id, "three").await;
     assert!(core.last_words(cut.id).await.contains("User: two\n"));
     assert_eq!(core.messages(id).await.len(), 4, "the one it comes from is as it was");
