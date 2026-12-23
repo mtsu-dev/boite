@@ -44,7 +44,7 @@ use find::{Unsure, Version, Versions};
 pub use installs::{Shelf, bring, names, tidy, unpack, unzip};
 use loaded::Loaded;
 use parking_lot::Mutex;
-pub use provider::Provider;
+pub use provider::{Provider, is_on_host};
 use providers::Listing;
 use serde_json::{Value, json};
 use std::{

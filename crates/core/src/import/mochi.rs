@@ -74,7 +74,7 @@ impl Old {
             // That Boite looked for links below it only, and here nothing on the way to the folder may be one.
             Some(root) => host::real(&root).unwrap_or(root).join(self.kept::<PathBuf>("agents:brain-dir", id)?),
         };
-        let habits = self.habits(&profile, session.thread_id)?;
+        let habits = self.habits(&profile, session.thread_id, &brain)?;
         let mut waits = self.kept::<Pending>("agents:pending", id)?;
         if self.goes_on() {
             waits.facts.extend(self.beside::<Held>(format!("what a pass of {id} was told"), TAKEN, [id])?);

@@ -76,7 +76,7 @@ Those of the mochis:
 | `agents:apart-run:`, `agents:tidy-run:`, `agents:keeper:` | a pass that was under way ends: its conversation is put away and is not taken up. What it had been told goes back to the mochi, which is read |
 | `agents:memory-pass:` | what the last pass did, shown beside the next one |
 | `agents:budget-noted:` | that the thread says already why nothing wakes the mochi today: it may say so twice on the day of the update |
-| `agents:morning-offer:`, `agents:own-prompt:` | that a mochi was told once of something that was new in that Boite: this one does not tell it |
+| `agents:morning-offer:` | that a mochi was told once of something that was new in that Boite: this one does not tell it |
 | `agents:context:` | which of its notes its session has read: it is given all of them once more |
 | `agents:pace:` | read, but for `wakes`: what a turn was told that ran as that Boite ended. That turn is taken up with all of it in its prompt |
 | `agents:stall:` | since when a conversation is silent: seen again in what it said last |

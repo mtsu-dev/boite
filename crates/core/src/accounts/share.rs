@@ -22,9 +22,10 @@ use std::{
 const SHARED: &str = "XDG_";
 
 /// Where an agent keeps what a variable moves, for someone who never set that variable. The first that exists.
-const HOMES: [(&str, &str); 13] = [
+const HOMES: [(&str, &str); 14] = [
     ("CLAUDE_CONFIG_DIR", ".claude"),
     ("CODEX_HOME", ".codex"),
+    ("DSH_AGENTS_HOME", ".agents"),
     ("DSH_HOME", ".dsh"),
     ("GEMINI_HOME", ".gemini"),
     ("GROK_HOME", ".grok"),

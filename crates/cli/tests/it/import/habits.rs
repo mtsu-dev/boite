@@ -82,6 +82,59 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
     assert!(logged(&folder).contains("1 conversations left the desks of the mochis"));
 }
 
+/// One from before a mochi had a prompt of its own, whose Boite told nothing of that yet or had done so.
+#[tokio::test]
+async fn a_mochi_hears_once_which_instructions_no_longer_reach_it() {
+    for is_told in [false, true] {
+        let folder = Folder::new();
+        let before = Before::in_place(&folder);
+        let own = before.thread(1, 900);
+        let id = a_mochi(&before, own);
+        before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+        let rules = folder.path().join("rules");
+        write(&rules, "AGENTS.md", "Always say please.\n");
+        before.keep("brain", &json!({ "path": rules, "enabled": true }));
+        if is_told {
+            before.keep(&format!("agents:own-prompt:{id}"), &json!({ "turnId": null }));
+        }
+        before.left();
+
+        let mut core = Core::start(&folder).await;
+        core.turn(own, "and now").await;
+        let told = core.last_words(own).await;
+        let file = host::real(rules.join("AGENTS.md")).unwrap();
+        let line = format!("no longer reach you; you work from your own brain. They are in:\n- {}\n", file.display());
+        assert_eq!(told.contains(&line), !is_told, "{told}");
+        core.turn(own, "and then").await;
+        let told = core.last_words(own).await;
+        assert!(told.contains("and then") && !told.contains("no longer reach you"), "{told}");
+        core.stop().await;
+    }
+}
+
+/// Those that its agent found by itself in the folder of its person are named too.
+#[tokio::test]
+async fn a_mochi_hears_of_the_instructions_that_its_agent_read_by_itself() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let own = before.thread(1, 900);
+    a_mochi(&before, own);
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    let claude = "UPDATE agent_entities SET data = json_set(data, '$.selection.providerId', 'claude')";
+    before.db.execute(&format!("{claude} WHERE kind = 'profile'"), []).unwrap();
+    let home = folder.path().join("home").join(".claude");
+    write(&home, "CLAUDE.md", "Always say please.\n");
+    before.left();
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let told = "SELECT data FROM documents WHERE id = 'told/' || ?1";
+    let told = folder.journal().query_row(told, [own], |row| row.get::<_, String>(0)).unwrap();
+    let file = json!(format!("- {}", host::real(home.join("CLAUDE.md")).unwrap().display())).to_string();
+    assert!(told.contains(file.trim_matches('"')), "{told}");
+    core.stop().await;
+}
+
 /// The folder that a person chose for them went to another disk since, and a link stands where it was.
 #[cfg(unix)]
 #[tokio::test]
