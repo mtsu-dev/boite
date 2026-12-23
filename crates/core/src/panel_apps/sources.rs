@@ -7,7 +7,7 @@
 use crate::{
     App,
     error::{Error, Result, refuse},
-    policy, projects, veil, web,
+    policy, veil, web,
 };
 use api::{
     ThreadId,
@@ -142,7 +142,7 @@ pub async fn read(app: &'static App, thread: ThreadId, spec: &SourceSpec) -> Opt
             updated_at: thread.updated_at,
         })),
         SourceSpec::File { path } => {
-            let folder = projects::folder_of(&db.find::<Project>(thread.project_id?).ok()??).ok()?;
+            let folder = db.find::<Project>(thread.project_id?).ok()??.path;
             let is_json = path.to_ascii_lowercase().ends_with(".json");
             check_text(app, &path)?;
             let bytes = spawn_blocking(move || file(Path::new(&folder), &path)).await.ok()??;
