@@ -5,6 +5,7 @@ use crate::{
     error::Result,
     goals, letters,
     store::{Db, Tx},
+    turns,
 };
 use api::{
     ThreadId,
@@ -44,6 +45,14 @@ impl Parent {
                 status: LetterStatus::Queued,
                 ..letters::of_team(tx, id, origin, child, child, text)?
             }),
+        }
+    }
+
+    /// Has it read what waits for it, unless that still has something to wait for.
+    pub fn reads(&self, tx: &mut Tx) -> Result<()> {
+        match self {
+            Self::Here(parent) if letters::waits(tx, parent.id)? => turns::read_letters(tx, parent.id),
+            _ => Ok(()),
         }
     }
 

@@ -105,7 +105,7 @@ fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
         || thread.pending_move.is_some()
         || thread.open_questions > 0
         || agent::held(tx, thread)?.is_some()
-        || team::others_work(tx, id, &[])?
+        || team::has_work(tx, id)?
         || letters::waits(tx, id)?
         || goals::controls(&tasks::activity(tx, id)?).is_some()
         || workflows::is_at_work(tx, id)?
