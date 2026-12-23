@@ -1,0 +1,81 @@
+//! `boite ask`: a question the agent does not wait for.
+
+use crate::{
+    args::Args,
+    boite::{Boite, Said},
+    show::{at_line, from_here},
+};
+use anyhow::{Context, Result, bail};
+use api::{
+    panel::Surface,
+    questions::{Ask, AskParams, DecisionAsk, List, Question},
+    threads::AboutParams,
+};
+
+pub async fn ask(boite: Boite) -> Result<Said> {
+    let (thread_id, text) = (boite.thread()?, boite.word(0, "a question")?.to_string());
+    let (options, multiple) = (boite.args.words[1..].to_vec(), boite.args.has("--multiple"));
+    let open = boite.args.text("--open").map(Into::into);
+    let (options, decision) = match decision(&boite.args, &options)? {
+        Some(decision) => (vec![], Some(decision)),
+        None => (options, None),
+    };
+    let next = if decision.is_some() {
+        "Do none of it yet. The answer, Go or Not yet, arrives as a message quoting the title; go on with what needs no Go."
+    } else {
+        "Keep working. The answer arrives as a message quoting the question; without one, go on with a sensible default."
+    };
+    let asked = boite.call::<Ask>(AskParams { thread_id, text, options, multiple, open, decision }).await?;
+    Said::new([format!("asked: {}", asked.question_id), next.into()], &asked)
+}
+
+/// What a mochi waits for a Go for: each word after the title is a line of it.
+fn decision(args: &Args, lines: &[String]) -> Result<Option<DecisionAsk>> {
+    let (not_done, review) = (args.text("--not-done"), args.text("--review"));
+    if !args.has("--decide") {
+        if not_done.or(review).is_some() {
+            bail!("--not-done and --review go with --decide");
+        }
+        return Ok(None);
+    }
+    let not_done = not_done.context("--decide needs --not-done: what you leave undone")?.into();
+    Ok(Some(DecisionAsk { lines: lines.to_vec(), not_done, review: review.map(reviewed).transpose()? }))
+}
+
+fn reviewed(what: &str) -> Result<Surface> {
+    Ok(match what.split_once(':') {
+        None if what == "diff" => Surface::Diff { path: None },
+        Some(("diff", path)) => Surface::Diff { path: Some(from_here(path)?) },
+        Some(("http" | "https", _)) => Surface::Browser { url: what.into(), artifact: None },
+        _ => {
+            let (path, line) = at_line(what);
+            Surface::File { path: from_here(path)?, line }
+        }
+    })
+}
+
+pub async fn list(boite: Boite) -> Result<Said> {
+    boite.no_more_than(0)?;
+    let waiting = boite.call::<List>(AboutParams { thread_id: Some(boite.thread()?) }).await?;
+    if waiting.is_empty() {
+        return Said::new(["questions: none".into()], &waiting);
+    }
+    Said::new(waiting.iter().flat_map(lines), &waiting)
+}
+
+pub fn lines(question: &Question) -> Vec<String> {
+    let kind = match (question.options.is_empty(), question.multiple) {
+        (true, _) => "free text",
+        (_, true) => "several options",
+        (_, false) => "one option",
+    };
+    let or_text = if question.allow_text && !question.options.is_empty() { ", or text" } else { "" };
+    let first = format!("question {} ({}, {kind}{or_text}): {}", question.id, question.thread_id, question.text);
+    let options = question.options.iter().map(|option| format!("  option {}: {}", option.id, option.label));
+    let mut lines: Vec<_> = [first].into_iter().chain(options).collect();
+    if let Some(DecisionAsk { lines: goes, not_done, .. }) = &question.decision {
+        lines.extend(goes.iter().map(|line| format!("  goes: {line}")));
+        lines.push(format!("  not done: {not_done}\n  only the owner answers it"));
+    }
+    lines
+}

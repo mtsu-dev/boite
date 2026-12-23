@@ -1,0 +1,230 @@
+//! Files that go with a prompt: how they come, who has them, and when they leave.
+
+use crate::core::{Core, Folder, PIXEL, soon};
+use api::{
+    MessageId, ThreadId,
+    attachments::{
+        Append, AppendParams, Appended, Begin, BeginParams, Images, ImagesParams, Read, Upload, UploadParams,
+    },
+    branches::{self, ForkParams, PointParams},
+    messages::{Attachment, Image, Kind, Part, PartParams, Role},
+    threads::{self, ThreadParams},
+    turns,
+};
+use base64::prelude::{BASE64_STANDARD, Engine};
+use client::Client;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const MB: usize = 1 << 20;
+
+fn image(data: &str) -> Attachment {
+    Attachment { kind: Kind::Image, mime_type: "image/png".into(), data: data.into(), name: Some("dot.png".into()) }
+}
+
+fn text(name: &str, text: &str) -> Attachment {
+    let data = BASE64_STANDARD.encode(text);
+    Attachment { kind: Kind::File, mime_type: "text/plain".into(), data, name: Some(name.into()) }
+}
+
+/// What is in a folder, which may not be there.
+fn inside(folder: &Path) -> Vec<PathBuf> {
+    fs::read_dir(folder).into_iter().flatten().map(|entry| entry.unwrap().path()).collect()
+}
+
+/// Nobody is told when the core clears a folder.
+pub async fn emptied(folder: &Path) {
+    soon("the core clears it", async || inside(folder).is_empty()).await;
+}
+
+/// The path an agent was given, from what it repeats.
+fn given(words: &str) -> PathBuf {
+    let line = words.lines().find(|line| line.starts_with('{')).unwrap_or_else(|| panic!("no file in {words}"));
+    serde_json::from_str::<Value>(line).unwrap()["path"].as_str().unwrap().into()
+}
+
+impl Core {
+    async fn attach(&mut self, thread: ThreadId, attachments: Vec<Attachment>, ids: Vec<Option<&str>>) {
+        let asked = json!({ "threadId": thread, "prompt": "Look.", "attachments": attachments, "attachmentIds": ids });
+        let turn = self.ask::<turns::Start>(asked).await;
+        self.finished(turn.id).await;
+    }
+
+    async fn fork(&self, thread_id: ThreadId, message_id: MessageId) -> ThreadId {
+        let asked = ForkParams { point: PointParams { thread_id, message_id }, worktree: false };
+        let fork = self.call::<branches::Fork>(asked).await.read().unwrap().id;
+        self.subscribe(fork).await;
+        fork
+    }
+
+    /// Why something is refused.
+    async fn refusal<M: api::Method>(&self, params: M::Params) -> String {
+        match self.client.call::<M>(&params).await {
+            Ok(_) => panic!("{} was accepted", M::NAME),
+            Err(problem) => problem.message,
+        }
+    }
+}
+
+async fn append(client: &Client, id: &str, offset: usize, piece: &[u8]) -> Result<Appended, String> {
+    let asked = AppendParams { id: id.into(), offset: offset as u64, data: BASE64_STANDARD.encode(piece) };
+    client.call::<Append>(&asked).await.map_err(|problem| problem.message)
+}
+
+fn begin(bytes: usize) -> BeginParams {
+    BeginParams { name: "../a film.bin".into(), mime_type: "video/mp4".into(), bytes: bytes as u64 }
+}
+
+/// How much memory a process has, or had at most, in bytes.
+#[cfg(target_os = "linux")]
+fn memory(pid: u32, which: &str) -> usize {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let line = status.lines().find_map(|line| line.strip_prefix(which)).unwrap();
+    line.trim_matches(|letter: char| !letter.is_ascii_digit()).parse::<usize>().unwrap() << 10
+}
+
+#[tokio::test]
+async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
+    const PIECES: usize = 40;
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let (files, incoming) = (folder.data().join("files"), folder.data().join("incoming"));
+    #[cfg(target_os = "linux")]
+    let before = memory(core.pid(), "VmRSS:");
+
+    let piece = |index: usize| vec![index as u8; MB];
+    let id = core.call::<Begin>(begin(PIECES * MB)).await.id;
+    for index in 0..PIECES - 1 {
+        let answer = append(&core.client, &id, index * MB, &piece(index)).await.unwrap();
+        assert_eq!((answer.offset, answer.file.is_none()), (((index + 1) * MB) as u64, true));
+    }
+    assert!(inside(&files).is_empty(), "nobody sees a file that is not whole");
+    assert_eq!(
+        append(&core.client, &id, 0, b"a").await.unwrap_err(),
+        format!("offset: expected {} and no pending write", (PIECES - 1) * MB)
+    );
+    let last = AppendParams { id, offset: ((PIECES - 1) * MB) as u64, data: BASE64_STANDARD.encode(piece(PIECES - 1)) };
+    let film = core.call::<Append>(last).await.file.expect("it is whole");
+    #[cfg(target_os = "linux")]
+    {
+        let more = memory(core.pid(), "VmHWM:").saturating_sub(before);
+        // 15 for this one, and 18 for one of 240: what a few pieces weigh on their way, whatever the size.
+        assert!(more < 20 * MB, "it took {} MB", more / MB);
+    }
+
+    core.attach(thread, vec![film.clone()], vec![]).await;
+    let path = given(&core.last_words(thread).await);
+    assert!(path.starts_with(&files) && path.ends_with("file-.._a film.bin"), "{path:?}");
+    let written = fs::read(&path).unwrap();
+    assert!(written.len() == PIECES * MB && written.chunks(MB).enumerate().all(|(index, read)| read == piece(index)));
+    let head = core.messages(thread).await[0].head.id;
+    let part = PartParams { thread_id: thread, message_id: head, part_index: 1 };
+    assert!(core.refusal::<Read>(part.into()).await.ends_with(&*path.to_string_lossy()), "it says where it is");
+
+    // A client that leaves takes what it was sending with it.
+    let (other, events) = core.another().await;
+    let id = other.call::<Begin>(&begin(3)).await.unwrap().id;
+    append(&other, &id, 0, b"ab").await.unwrap();
+    assert_eq!(
+        append(&core.client, &id, 2, b"c").await.unwrap_err(),
+        "id: expected an active upload on this connection"
+    );
+    assert_eq!(inside(&incoming).len(), 1);
+    drop((other, events));
+    emptied(&incoming).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_image_is_kept_once_and_shown_before_it_is_there() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let sent = core.call::<Upload>(UploadParams { attachment: image(PIXEL) }).await.id;
+    core.attach(thread, vec![image("")], vec![Some(&sent)]).await;
+    core.attach(thread, vec![image(PIXEL), text("a.txt", "")], vec![]).await;
+    assert_eq!(inside(&folder.data().join("files")).len(), 2, "the image, and a file without a byte");
+
+    let said = core.said_by(Role::User, thread).await;
+    for message in core.messages(thread).await.iter().filter(|message| said.contains(&message.head.id)) {
+        let Part::Image(Image { data, outline, .. }) = message.parts[1].read().unwrap() else { panic!("an image") };
+        assert_eq!((data.as_str(), outline.data_deferred, outline.bytes), ("", Some(true), Some(70)));
+        assert_eq!((outline.width, outline.height), (Some(1), Some(1)));
+        assert!(outline.preview.unwrap().starts_with("data:image/png;base64,"));
+        let part = PartParams { thread_id: thread, message_id: message.head.id, part_index: 1 };
+        assert_eq!(core.call::<Read>(part.into()).await.data, PIXEL);
+    }
+    let journal = folder.journal();
+    let copies = "SELECT count(*) FROM parts WHERE instr(head, ?1) + instr(body, ?1)";
+    assert_eq!(journal.query_row(copies, [&PIXEL[60..]], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    // To edit a prompt is to have its files again.
+    let rewound = core.rewind(thread, said[1]).await;
+    let back = rewound.attachments.iter().map(|file| file.data.as_str()).collect::<Vec<_>>();
+    assert_eq!(back, [PIXEL, ""]);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_file_stays_for_as_long_as_a_message_has_it() {
+    let folder = Folder::new();
+    let files = folder.data().join("files");
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.attach(thread, vec![text("notes.txt", "the plan")], vec![]).await;
+    let path = given(&core.last_words(thread).await);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "the plan");
+    let fork = core.fork(thread, core.said_by(Role::User, thread).await[0]).await;
+
+    let forget = "UPDATE trash SET at = 0; UPDATE timers SET at = 0";
+    core.call::<threads::Remove>(ThreadParams { thread_id: thread }).await;
+    core.stop().await;
+    folder.journal().execute_batch(forget).unwrap();
+    // What a crash can leave: a file no journal knows, and half of one.
+    fs::create_dir_all(files.join("unknown")).unwrap();
+    fs::write(files.join("unknown/file-a"), "a").unwrap();
+    fs::write(folder.data().join("incoming/half"), "a").unwrap();
+
+    let mut core = Core::start(&folder).await;
+    assert!(inside(&folder.data().join("incoming")).is_empty());
+    core.subscribe(fork).await;
+    core.attach(fork, vec![], vec![]).await;
+    let told = core.last_words(fork).await;
+    assert!(told.contains(&format!("[File: notes.txt, at {}]", path.display())), "a new agent can open it: {told}");
+    assert!(path.exists(), "the fork has it");
+
+    core.call::<threads::Remove>(ThreadParams { thread_id: fork }).await;
+    core.stop().await;
+    folder.journal().execute_batch(forget).unwrap();
+    let core = Core::start(&folder).await;
+    emptied(&files).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_go_is_refused_in_words() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let upload = async |attachment| core.refusal::<Upload>(UploadParams { attachment }).await;
+    let sentence = "dot.png: the attachment data is not base64 (no data: prefix, no line breaks)";
+    assert_eq!(upload(image("data:image/png;base64,AAAA")).await, sentence);
+    let named = Attachment { data: "upload:x:1".into(), ..text("a.txt", "") };
+    assert_eq!(upload(named.clone()).await, "a.txt: expected the bytes of the file in base64");
+    let start = json!({ "threadId": thread.id, "prompt": "Look.", "attachments": [named] });
+    let refused = core.refusal::<turns::Start>(serde_json::from_value(start).unwrap()).await;
+    assert_eq!(refused, "This file is no longer on this machine. Attach it again.");
+    assert!(core.messages(thread.id).await.is_empty(), "nothing was said");
+
+    let asked = ImagesParams {
+        project_id: thread.project_id.unwrap(),
+        provider_id: "echo".into(),
+        account_id: thread.account_id,
+        model: None,
+    };
+    assert!(core.call::<Images>(asked).await.supported);
+    core.stop().await;
+}

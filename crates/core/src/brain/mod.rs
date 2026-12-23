@@ -1,0 +1,233 @@
+//! The brain: one folder of rules and skills that a person shares with all their agents.
+//!
+//! Each new session is told its instructions and which skills there are ([`folder`]). The profiles of the agents can lead
+//! to it as well, for what runs outside Boite ([`links`]), and git keeps it the same on several machines ([`sync`]). The
+//! folder is read whenever somebody needs it, so an edit counts from the next prompt on.
+
+mod folder;
+mod links;
+mod sync;
+
+use crate::{
+    App, accounts,
+    error::{Error, Result, log, refuse},
+    git,
+    router::{Ctx, Routes},
+    store::Db,
+    threads,
+};
+use agents::Protocol;
+use api::{
+    ThreadId, Time,
+    brain::{self, Commands, Config, Configure, Get, LinkSkills, LinkSkillsParams, Status, Sync},
+    git::GitStatus,
+    threads::{Command, Thread},
+};
+use folder::Folder;
+use links::{Failure, Ours};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
+pub use sync::due;
+use tokio::task::spawn_blocking;
+
+pub const KEPT: &str = "brain";
+const KNOWN: &str = "brain-state";
+/// The longest pause between two pulls: a day, in minutes.
+const RAREST: u32 = 24 * 60;
+
+/// What Boite did with the folder.
+#[derive(Default, Serialize, Deserialize)]
+struct Known {
+    last_sync: Option<Time>,
+    /// Why the last pull that nobody asked for failed.
+    pull_error: Option<String>,
+    links: Vec<Ours>,
+    /// By the path of what should have been one.
+    failed: BTreeMap<String, Failure>,
+}
+
+pub fn routes(routes: &mut Routes) {
+    routes.call::<Commands, _>(|ctx, _| async move { spawn_blocking(move || commands(ctx.app)).await? });
+    routes.call::<Get, _>(|ctx, _| status(ctx.app));
+    routes.call::<Configure, _>(configure);
+    routes.call::<Sync, _>(|ctx, _| async move {
+        sync::run(ctx.app, true).await?;
+        status(ctx.app).await
+    });
+    routes.call::<LinkSkills, _>(|ctx, LinkSkillsParams { harness }| async move {
+        let _alone = ctx.app.brain.lock().await;
+        spawn_blocking(move || {
+            let Some(folder) = folder(ctx.app)? else {
+                refuse!("Connect a brain folder first: its skills are linked.")
+            };
+            links::give_skills(ctx.app, &folder, harness)
+        })
+        .await??;
+        status(ctx.app).await
+    });
+}
+
+/// Repairs the links that went while no core ran, and pulls what is new if the person wants that.
+pub fn start(app: &'static App) -> Result<()> {
+    let config = app.read(|view| config(view))?;
+    tokio::spawn(async move {
+        if let Err(error) = relink(app).await {
+            log!("brain: its links are not repaired: {}", error.problem().message);
+        }
+        if config.path.is_some() && config.auto_pull.is_some_and(|pull| pull.on_startup) {
+            sync::pull(app).await;
+        }
+    });
+    Ok(())
+}
+
+fn config(db: &Db) -> Result<Config> {
+    db.document(KEPT)
+}
+
+/// Whether an agent is told what Boite is.
+pub fn guides(db: &Db) -> Result<bool> {
+    Ok(config(db)?.boite_guide != Some(false))
+}
+
+/// The folder as it is now, if one is connected.
+fn folder(app: &'static App) -> Result<Option<Folder>> {
+    app.read(|view| config(view))?.path.map(|path| Folder::read(&path)).transpose()
+}
+
+/// What the agent of a conversation is told of the folder.
+pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
+    let Config { path: Some(path), enabled: true, .. } = config(db)? else { return Ok(String::new()) };
+    Folder::read(&path)?.told(&thread.provider_id, &listed(app, db, thread)?)
+}
+
+/// The skills that Claude Code lists to its model by itself, unless its conversation has no tool for them.
+fn listed(app: &App, db: &Db, thread: &Thread) -> Result<HashSet<PathBuf>> {
+    let tools = thread.context_mode.as_ref().and_then(|context| context.tools.as_ref());
+    let is_blind = tools.is_some_and(|tools| !tools.iter().any(|tool| tool == "Skill"));
+    if is_blind || app.providers.get(&thread.provider_id)?.protocol != Some(Protocol::Claude) {
+        return Ok(HashSet::new());
+    }
+    let home = accounts::home(app, &db.get(thread.account_id)?)?;
+    let own = [home.join("skills"), Path::new(&thread.cwd).join(".claude/skills")];
+    let skills = own.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
+    Ok(skills.filter_map(|skill| skill.path().join("SKILL.md").canonicalize().ok()).collect())
+}
+
+/// The skills that a person calls, which need no more than a folder. One that cannot be read has none.
+fn commands(app: &'static App) -> Result<Vec<Command>> {
+    let Ok(Some(folder)) = folder(app) else { return Ok(vec![]) };
+    let mut seen = HashSet::new();
+    let called = folder.called().filter(|(entry, _)| seen.insert(entry.name.clone()));
+    let command = |entry: &brain::Entry| Command {
+        name: entry.name.clone(),
+        description: Some(entry.description.clone()),
+        hint: None,
+    };
+    Ok(called.map(|(entry, _)| command(entry)).collect())
+}
+
+/// Puts what a skill says in the place of the `/name` that calls it, unless the agent has a command of that name.
+pub fn expand(db: &Db, thread: ThreadId, prompt: String) -> Result<String> {
+    let Some(called) = prompt.strip_prefix('/') else { return Ok(prompt) };
+    let name = called.split(char::is_whitespace).next().unwrap_or_default();
+    let own = threads::commands(db, thread)?;
+    let Some(path) = config(db)?.path.filter(|_| !own.iter().any(|command| command.name == name)) else {
+        return Ok(prompt);
+    };
+    let Ok(folder) = Folder::read(&path) else { return Ok(prompt) };
+    let skill = folder.called().find(|(entry, body)| entry.name == name && !body.trim().is_empty());
+    Ok(skill.map_or_else(|| prompt.clone(), |(_, body)| body.clone() + &called[name.len()..]))
+}
+
+async fn configure(ctx: Ctx, wanted: Config) -> Result<Status> {
+    if let Some(path) = &wanted.path
+        && !(Path::new(path).is_absolute() && Path::new(path).is_dir())
+    {
+        return Err(Error::Invalid(format!("brain.path {path}: expected the absolute path of a folder that exists")));
+    }
+    if wanted.enabled && wanted.path.is_none() {
+        return Err(Error::Invalid("brain.path is required when enabled".into()));
+    }
+    if wanted.auto_pull.is_some_and(|pull| pull.interval_minutes > RAREST) {
+        return Err(Error::Invalid(format!("brain.autoPull.intervalMinutes: expected 0 to {RAREST}, 0 for never")));
+    }
+    let alone = ctx.app.brain.lock().await;
+    ctx.app.write(|tx| {
+        let before = config(tx)?;
+        let config = Config {
+            auto_pull: wanted.auto_pull.or(before.auto_pull),
+            global_instructions: wanted.global_instructions.or(before.global_instructions),
+            boite_guide: wanted.boite_guide.or(before.boite_guide),
+            ..wanted
+        };
+        if config.path != before.path {
+            let known: Known = tx.document(KNOWN)?;
+            tx.put_document(KNOWN, &Known { last_sync: None, pull_error: None, ..known })?;
+        }
+        tx.put_document(KEPT, &config)?;
+        sync::schedule(tx, &config)?;
+        tx.emit(&config);
+        Ok(())
+    })?;
+    relink(ctx.app).await?;
+    drop(alone);
+    status(ctx.app).await
+}
+
+/// Whether the folder is for whatever runs on this machine, not only for the agents of Boite.
+fn is_global(config: &Config) -> bool {
+    config.enabled && config.global_instructions == Some(true)
+}
+
+/// Has the profiles lead to the folder, or not any more.
+async fn relink(app: &'static App) -> Result<()> {
+    spawn_blocking(move || {
+        let config = app.read(|view| config(view))?;
+        let is_global = is_global(&config);
+        let folder = config.path.filter(|_| is_global).map(|path| Folder::read(&path)).transpose()?;
+        links::apply(app, folder.as_ref())
+    })
+    .await?
+}
+
+async fn status(app: &'static App) -> Result<Status> {
+    let mut status = spawn_blocking(move || look(app)).await??;
+    if let Some(path) = status.config.path.as_ref().map(PathBuf::from).filter(|path| path.join(".git").exists()) {
+        match git::status(&app.statuses, &path).await {
+            Ok(git) => {
+                let dirty = !git.changes.is_empty();
+                let GitStatus { branch, upstream, ahead, behind, .. } = git;
+                status.git = Some(brain::Git { branch, upstream, ahead, behind, dirty });
+            }
+            Err(error) => status.problems.push(error.problem().message),
+        }
+    }
+    Ok(status)
+}
+
+fn look(app: &'static App) -> Result<Status> {
+    let (config, known) = app.read(|view| Ok((config(view)?, view.document::<Known>(KNOWN)?)))?;
+    let mut status = Status { last_sync: known.last_sync, ..Status::default() };
+    let folder = config.path.as_ref().map(|path| Folder::read(path)).transpose();
+    let folder = folder.unwrap_or_else(|error| {
+        status.problems.push(error.problem().message);
+        None
+    });
+    status.links = links::all(folder.as_ref().filter(|_| is_global(&config)), &known);
+    if let Some(folder) = folder {
+        status.skills = Some(links::coverage(&folder, &known));
+        // What would end every turn is said here first.
+        let told = ["claude", "antigravity"].map(|agent| folder.told(agent, &HashSet::new()));
+        status.problems = folder.problems;
+        let wrong = told.into_iter().find_map(Result::err).filter(|_| config.enabled);
+        status.problems.extend(wrong.map(|error| error.problem().message));
+        status.entries = folder.all.into_iter().map(|(entry, _)| entry).collect();
+    }
+    status.problems.extend(known.pull_error);
+    Ok(Status { config, ..status })
+}

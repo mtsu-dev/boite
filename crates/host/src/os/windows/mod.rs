@@ -1,0 +1,254 @@
+//! Windows.
+
+mod awake;
+mod changes;
+pub mod desktop;
+mod firewall;
+mod group;
+pub mod machine;
+mod processes;
+mod screen;
+pub mod view;
+
+pub use awake::Awake;
+pub use changes::Changes;
+pub use firewall::Firewall;
+pub use group::{Group, Orphans, Table};
+pub use machine::room;
+pub use processes::{FOLLOWS, end_process};
+pub use screen::{Screen, conpty, open};
+
+use super::{Driven, short_name};
+use crate::{command::locate, frame::Exit};
+use anyhow::{Context, Result};
+use std::{
+    env, fs, io,
+    os::windows::{io::AsRawHandle, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{ExitStatus, Stdio},
+    ptr::null_mut,
+};
+use tokio::{
+    net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
+    process::Command,
+};
+use windows_sys::Win32::{
+    Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation},
+    Security::{
+        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+        SECURITY_ATTRIBUTES,
+    },
+    System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS},
+};
+
+pub type Stream = NamedPipeClient;
+
+/// Quoted for Python, which is what reads it: a link holds `&`, and `cmd` would take what follows for a command.
+pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"'"#;
+
+/// The system does that well by itself.
+pub fn share_memory() {}
+
+/// A folder nobody but this user can look into, as every folder of a profile is.
+pub fn private_folder(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)
+}
+
+/// Lets a file that Boite wrote be started: here its name is enough.
+pub fn make_program(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// A file, there already or not. The folder it is in says who can read it.
+pub fn private_file(path: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+}
+
+/// A path as another program wrote it: programs that write bytes write UTF-8.
+pub fn path_of(bytes: &[u8]) -> PathBuf {
+    String::from_utf8_lossy(bytes).into_owned().into()
+}
+
+/// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
+pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
+    let mut command = std::process::Command::new("cmd");
+    command.args(["/d", "/c", "mklink", "/J"]).arg(to).arg(from).creation_flags(CREATE_NO_WINDOW);
+    let made = command.stdin(Stdio::null()).output()?;
+    if made.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&made.stderr))) }
+}
+
+/// A file that is another one, elsewhere. Windows lets only an administrator do it, or a machine for developers.
+pub fn link_file(from: &Path, to: &Path) -> io::Result<()> {
+    std::os::windows::fs::symlink_file(from, to).map_err(|error| match error.raw_os_error() {
+        Some(code) if code == ERROR_PRIVILEGE_NOT_HELD as i32 => io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Windows refused a file symlink. Press Win+R, open ms-settings:developers, enable Developer Mode, then \
+             retry in Boite.",
+        ),
+        _ => error,
+    })
+}
+
+/// Makes `link` another folder. For a moment there is none, for Windows renames nothing over a junction.
+pub fn turn_link(link: &Path, to: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(link).is_ok() {
+        fs::remove_dir(link)?;
+    }
+    link_folder(to, link)
+}
+
+/// Goes on as another program, in a process of its own. Comes back only with why it cannot.
+pub fn turn_into(command: &mut std::process::Command) -> io::Error {
+    match command.spawn() {
+        Ok(_) => std::process::exit(0),
+        Err(error) => error,
+    }
+}
+
+/// Nobody looks after a process here.
+pub fn succeeded_by(_pid: u32) -> io::Result<()> {
+    Ok(())
+}
+
+/// Pipes live in one namespace for the whole machine, so the name says which data folder this one serves.
+fn pipe(dir: &Path) -> io::Result<String> {
+    Ok(format!(r"\\.\pipe\boite-host-{}", short_name(dir)?))
+}
+
+/// Where the chat apps of this machine listen for what a person is doing.
+pub fn chat_apps() -> Vec<PathBuf> {
+    (0..10).map(|number| format!(r"\\.\pipe\discord-ipc-{number}").into()).collect()
+}
+
+/// Speaks to a program that listens at a path of its own.
+pub async fn dial(path: &Path) -> io::Result<Stream> {
+    ClientOptions::new().open(path)
+}
+
+pub async fn connect(dir: &Path) -> io::Result<Stream> {
+    ClientOptions::new().open(pipe(dir)?)
+}
+
+/// Where the core finds the host.
+pub struct Listener {
+    name: String,
+    next: NamedPipeServer,
+}
+
+impl Listener {
+    pub fn bind(dir: &Path) -> Result<Self> {
+        let name = pipe(dir)?;
+        let next = instance(&name, true).with_context(|| format!("could not listen on {name}"))?;
+        Ok(Self { name, next })
+    }
+
+    pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+        self.next.connect().await?;
+        let next = instance(&self.name, false)?;
+        Ok(std::mem::replace(&mut self.next, next))
+    }
+}
+
+/// A pipe that only its owner may open. By default everybody on the machine may read one.
+fn instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+    let mut security = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, ..Default::default() };
+    let text = wide("D:P(A;;GA;;;OW)");
+    // SAFETY: the text ends with a zero, and the system writes the address of what it allocates in a field that is ours.
+    let made = unsafe {
+        let descriptor = &raw mut security.lpSecurityDescriptor;
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(text.as_ptr(), SDDL_REVISION_1, descriptor, null_mut())
+    };
+    checked(made)?;
+    // SAFETY: the attributes are complete and outlive the call, and what was allocated is freed once, after it.
+    unsafe {
+        let options = ServerOptions::new().first_pipe_instance(first).clone();
+        let pipe = options.create_with_security_attributes_raw(name, (&raw mut security).cast());
+        LocalFree(security.lpSecurityDescriptor);
+        pipe
+    }
+}
+
+/// Starts a browser, which is told the numbers of the two handles it inherits.
+pub fn drive(mut command: Command) -> io::Result<Driven> {
+    let ((to, orders), (from, answers)) = (inherited()?, inherited()?);
+    let (reads, writes) = (orders.as_raw_handle() as usize, answers.as_raw_handle() as usize);
+    command.arg(format!("--remote-debugging-io-pipes={reads},{writes}"));
+    let (child, group) = Group::spawn(&mut command)?;
+    Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
+}
+
+/// A pipe of which a child has the other end.
+fn inherited() -> io::Result<(NamedPipeServer, fs::File)> {
+    let name = format!(r"\\.\pipe\boite-browser-{:016x}", getrandom::u64().map_err(io::Error::other)?);
+    let ours = instance(&name, true)?;
+    let theirs = fs::File::options().read(true).write(true).open(&name)?;
+    // SAFETY: the handle is open.
+    checked(unsafe { SetHandleInformation(theirs.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
+    Ok((ours, theirs))
+}
+
+/// The browsers this system may have, the one that updates itself first. Edge comes with Windows.
+pub fn browsers() -> Vec<PathBuf> {
+    let programs = [
+        r"Google\Chrome\Application\chrome.exe",
+        r"Microsoft\Edge\Application\msedge.exe",
+        r"Chromium\Application\chrome.exe",
+        r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    ];
+    let folders =
+        ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].map(|name| env::var_os(name).map(PathBuf::from));
+    programs.iter().flat_map(|program| folders.iter().flatten().map(move |folder| folder.join(program))).collect()
+}
+
+/// What has a browser draw on the graphics card. It chooses well by itself here.
+pub fn graphics() -> Option<&'static [&'static str]> {
+    Some(&[])
+}
+
+/// Text as the system takes it.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// What a function of the system says with a `BOOL`.
+fn checked(done: i32) -> io::Result<()> {
+    if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Starts the host so that nothing ends it with the core: no console, no pipe back, and out of the job the core may be
+/// in, where that job allows it.
+pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+    let start = |flags| {
+        let log = fs::File::create(dir.join("host.log"))?;
+        let mut command = std::process::Command::new(program);
+        command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+        command.creation_flags(flags).spawn().map(drop)
+    };
+    let alone = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    start(alone | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(alone))
+}
+
+/// The shell of this user, and what it is started with.
+pub fn shell() -> (PathBuf, Vec<String>) {
+    match locate("pwsh").or_else(|| locate("powershell")) {
+        Some(shell) => (shell, vec!["-NoLogo".into()]),
+        None => (env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from), vec![]),
+    }
+}
+
+/// The files a program of that name can be.
+pub fn names(program: &str) -> impl Iterator<Item = String> + use<> {
+    let endings = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    let program = program.to_string();
+    let named = Path::new(&program).extension().is_some().then(|| program.clone());
+    let endings: Vec<_> = endings.split(';').map(|ending| format!("{program}{}", ending.to_lowercase())).collect();
+    named.into_iter().chain(endings)
+}
+
+pub fn is_program(path: &Path) -> bool {
+    path.is_file()
+}
+
+pub fn exit(status: ExitStatus) -> Exit {
+    Exit { code: status.code(), signal: None }
+}

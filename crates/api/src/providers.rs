@@ -1,0 +1,168 @@
+//! Providers: the agents Boite can run, each described by a file.
+
+use crate::{
+    AccountId,
+    Audience::Everyone,
+    DEVICE, Empty, Json, OWNER, Time,
+    call::{events, methods},
+    installs::ProviderParams,
+    none,
+    policy::Fault,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+methods! {
+    List = "providers.list" (Empty) -> Listing, DEVICE;
+    /// Reads every file again, and looks for the agents again.
+    Reload = "providers.reload" (Empty) -> Listing, OWNER;
+    SetEnabled = "providers.setEnabled" (SetEnabledParams) -> Listing, OWNER;
+    AddLocal = "providers.addLocal" (LocalAgent) -> Added, OWNER;
+    RemoveLocal = "providers.removeLocal" (ProviderParams) -> Listing, OWNER;
+    Probe = "providers.probe" (ProbeParams) -> Catalog, DEVICE;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Listing {
+    pub loaded: Vec<Json<Provider>>,
+    pub rejected: Vec<Fault>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetEnabledParams {
+    pub provider_id: String,
+    pub enabled: bool,
+}
+
+/// An agent of this machine that speaks ACP, and the command that starts it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LocalAgent {
+    pub name: String,
+    /// A name to find in `PATH`, or an absolute path.
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Added {
+    pub provider_id: String,
+    pub loaded: Vec<Json<Provider>>,
+    pub rejected: Vec<Fault>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeParams {
+    pub provider_id: String,
+    pub account_id: AccountId,
+    /// Ask the agent now, and wait for what it says.
+    #[serde(default)]
+    pub refresh: bool,
+    /// Ask the agent, and answer with what is known meanwhile.
+    #[serde(default)]
+    pub revalidate: bool,
+    /// The model that a conversation is on, for what its agent only says of it when it starts on it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+}
+
+/// The models an agent offers an account, as of some moment.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Catalog {
+    pub models: Json<Vec<Model>>,
+    pub probed_at: Time,
+}
+
+events! {
+    Updated = "providers.updated", |_| Everyone, DEVICE;
+    Probed = "providers.probed", |_| Everyone, DEVICE;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Updated(pub Listing);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Probed {
+    pub provider_id: String,
+    pub account_id: AccountId,
+    pub models: Json<Vec<Model>>,
+    pub probed_at: Time,
+    /// The account has just been signed in.
+    #[serde(default, skip_serializing_if = "none")]
+    pub sign_in: Option<bool>,
+}
+
+/// What a client needs of a provider. Its file says more; the rest passes through as it is written.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub short_name: String,
+    pub protocol: String,
+    pub available: bool,
+    pub enabled: bool,
+    pub models: Vec<Model>,
+    /// It has models that need no account.
+    #[serde(default, skip_serializing_if = "none")]
+    pub sign_in_optional: Option<bool>,
+    /// How far the release that Boite can bring is, when there is one for this machine.
+    #[serde(default, skip_serializing_if = "none")]
+    pub install: Option<crate::installs::InstallState>,
+}
+
+/// A model an agent offers, from its provider's file or from the agent itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub default: bool,
+    /// Kept for the conversations that use it.
+    #[serde(default)]
+    pub legacy: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<Efforts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speeds: Vec<Choice>,
+    /// `false` for one that sees none, whatever its agent does.
+    #[serde(default, skip_serializing_if = "none")]
+    pub images: Option<bool>,
+}
+
+/// How hard a model can be asked to think.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Efforts {
+    pub levels: Vec<Choice>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub default: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub description: Option<String>,
+}
+
+impl Choice {
+    /// One that its agent gave no label.
+    pub fn named(id: &str) -> Self {
+        let label = match id {
+            "xhigh" => "Extra high".into(),
+            "extra-low" => "Extra low".into(),
+            _ => id.get(..1).unwrap_or_default().to_uppercase() + id.get(1..).unwrap_or_default(),
+        };
+        Self { id: id.into(), label, description: None }
+    }
+}
+
+// For the callers that have not moved yet.
+pub type RemoveLocalParams = ProviderParams;

@@ -1,0 +1,341 @@
+//! Going back in a conversation, and going on from a point of it in another one.
+//!
+//! The agent has to know what the person sees and nothing else. Where a turn left a [`Checkpoint`] and its agent can go
+//! back to one, its own conversation resumes there. Otherwise it starts another, and the next prompt
+//! [tells it](messages::prompt) what was said. The files of the turns that go [go back](checkpoints::rewind) with them.
+
+use super::{new::created, opened::whole, refuse_busy};
+use crate::{
+    aside::Seen,
+    attachments, checkpoints, drafts,
+    error::{Result, log, refuse},
+    goals, messages, moves,
+    router::Ctx,
+    snapshot::Undo,
+    store::{Db, Document, Tx},
+    turns::{self, Elsewhere},
+    usage,
+    worktrees::{self, Made, New},
+};
+use agents::Protocol;
+use api::{
+    Json, MessageId, ThreadId, TurnId,
+    activity::Activity,
+    branches::{
+        Checkpoint, Files, ForkOrigin, ForkParams, Memory, PointParams, Restored, RewindParams, Rewound, Truncated,
+        Unrewound,
+    },
+    messages::{Head, MessageState, Role},
+    projects::Project,
+    threads::{Context, Thread, ThreadStatus},
+    turns::Turn,
+    worktrees::Start,
+};
+use serde::{Deserialize, Serialize};
+
+/// What a rewind took out, for as long as it can be put back. Its messages and turns are in the journal, under the name
+/// of a conversation that does not exist.
+#[derive(Default, Serialize, Deserialize)]
+struct Rewind(Option<Held>);
+
+#[derive(Serialize, Deserialize)]
+struct Held {
+    under: ThreadId,
+    first: MessageId,
+    session_id: Option<String>,
+    session_resume_at: Option<String>,
+    context: Option<Context>,
+    /// Of the conversation once cut. It has changed since if this has.
+    generation: u64,
+    /// Its goal and its loop, before and after.
+    activity: [Activity; 2],
+    /// What gives the files back.
+    files: Option<Undo>,
+}
+
+impl Document for Rewind {
+    const NAME: &'static str = "rewound";
+    type Id = ThreadId;
+}
+
+pub async fn rewind(ctx: Ctx, asked: RewindParams) -> Result<Rewound> {
+    let (thread, turns) = ctx.app.read(|view| {
+        let (thread, seq) = editable(view, asked.point)?;
+        // Those it takes out whole: one that goes on from an earlier message has done more than what goes.
+        let sql = "SELECT id FROM turns WHERE thread = ?1 AND data ->> 'startedAt' IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM messages WHERE turn = turns.id AND seq < ?2) ORDER BY queued, rowid";
+        let whole = view.all(sql, (thread.id, seq), |row| row.get::<_, TurnId>(0))?;
+        Ok((thread, whole))
+    })?;
+    let (files, undo) = checkpoints::rewind(ctx.app, &thread, &turns).await;
+    let cut = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| cut(tx, asked, files, undo.as_ref()));
+    if let (Err(_), Some(undo)) = (&cut, &undo) {
+        back(ctx, undo).await;
+    }
+    cut
+}
+
+/// Gives the files back as they were before a change that the messages did not follow.
+async fn back(ctx: Ctx, undo: &Undo) {
+    if let Err(error) = checkpoints::undo(ctx.app, undo).await {
+        log!("files of a change that was refused: {error:?}");
+    }
+}
+
+/// The conversation of a message that can be edited, and the place of that message.
+fn editable(db: &Db, point: PointParams) -> Result<(Thread, i64)> {
+    let thread = db.get::<Thread>(point.thread_id)?;
+    if thread.archived {
+        refuse!("This conversation is archived. Bring it back to write in it.");
+    }
+    moves::refuse_locked(&thread)?;
+    refuse_busy(db, &thread)?;
+    let (seq, head) = find(db, point)?;
+    if head.role != Role::User {
+        refuse!("Only a message you sent can be edited.");
+    }
+    Ok((thread, seq))
+}
+
+fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Undo>) -> Result<Rewound> {
+    let RewindParams { point, keep } = asked;
+    let PointParams { thread_id, message_id } = point;
+    let (thread, seq) = editable(tx, point)?;
+    let (prompt, attachments) = messages::said(tx, seq)?;
+    let attachments = attachments::give_back(tx.app, tx, attachments)?;
+    let checkpoint = checkpoint(tx, &thread, seq)?;
+    let session = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
+
+    forget(tx, thread_id)?;
+    let under = ThreadId::new();
+    messages::move_from(tx, thread_id, seq, under)?;
+    let activity = goals::cut(tx, thread_id, under)?;
+    let generation = go_on(tx, thread_id, checkpoint.unzip(), None)?;
+    let Thread { session_id, session_resume_at, context, .. } = thread;
+    let files_back = undo.cloned();
+    let out = Held {
+        under,
+        first: message_id,
+        session_id,
+        session_resume_at,
+        context,
+        generation,
+        activity,
+        files: files_back,
+    };
+    Rewind(Some(out)).put(tx, thread_id)?;
+    if !keep {
+        forget(tx, thread_id)?;
+    }
+    tx.emit(&Truncated(point));
+    Ok(Rewound { thread: whole(tx, thread_id)?, prompt, attachments, preview_references: vec![], session, files })
+}
+
+pub async fn unrewind(ctx: Ctx, point: PointParams) -> Result<Unrewound> {
+    let undo = ctx.app.read(|view| taken_out(view, point))?.files;
+    let redo = match &undo {
+        // The files first: when one changed since, all of it stays as it is.
+        Some(undo) => Some(checkpoints::undo(ctx.app, undo).await?),
+        None => None,
+    };
+    let files = redo.as_ref().map(checkpoints::restored).unwrap_or_default();
+    let put_back = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| put_back(tx, point, files));
+    if let (Err(_), Some(redo)) = (&put_back, &redo) {
+        back(ctx, redo).await;
+    }
+    put_back
+}
+
+/// What the last rewind of a conversation took out, if it was from this message on and nothing happened since.
+fn taken_out(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Result<Held> {
+    let thread = db.get::<Thread>(thread_id)?;
+    moves::refuse_locked(&thread)?;
+    refuse_busy(db, &thread)?;
+    let kept = Rewind::of(db, thread_id)?.0;
+    let kept = kept.filter(|kept| kept.first == message_id && kept.generation == thread.session_generation);
+    let Some(kept) = kept else {
+        refuse!("These messages can no longer be put back: the conversation has changed since.");
+    };
+    Ok(kept)
+}
+
+fn put_back(tx: &mut Tx, point: PointParams, files: Files) -> Result<Unrewound> {
+    let (thread_id, kept) = (point.thread_id, taken_out(tx, point)?);
+    messages::move_from(tx, kept.under, 0, thread_id)?;
+    goals::give_back(tx, thread_id, kept.activity)?;
+    go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), kept.context)?;
+    Rewind::forget(tx, thread_id)?;
+    tx.emit(&Restored(point));
+    Ok(Unrewound { thread: whole(tx, thread_id)?, files })
+}
+
+/// Has the next prompt go on from `session`, or from what it is told when there is none. An agent that knows more leaves.
+fn go_on(
+    tx: &mut Tx,
+    id: ThreadId,
+    session: (Option<String>, Option<String>),
+    context: Option<Context>,
+) -> Result<u64> {
+    drafts::pause(tx, id)?;
+    let now = tx.now;
+    let thread = tx.edit(id, |thread: &mut Thread| {
+        (thread.session_id, thread.session_resume_at) = session;
+        thread.session_generation += 1;
+        thread.context = context;
+        thread.status = ThreadStatus::Idle;
+        (thread.retry, thread.recovery, thread.wake) = (None, None, None);
+        thread.updated_at = now;
+    })?;
+    turns::review(tx, id);
+    Ok(thread.session_generation)
+}
+
+/// What the last rewind took out will not come back: something else is said, or the conversation goes.
+pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if let Some(Held { under, .. }) = Rewind::of(tx, thread)?.0 {
+        tx.execute("DELETE FROM checkpoints WHERE id IN (SELECT id FROM turns WHERE thread = ?1)", [under])?;
+        usage::keep(tx, under)?;
+        messages::remove_all(tx, under)?;
+        Rewind::forget(tx, thread)?;
+    }
+    Ok(())
+}
+
+pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Result<Json<Thread>> {
+    let (source, project) = ctx.app.read(|view| {
+        copied(view, point)?;
+        let source = view.get::<Thread>(point.thread_id)?;
+        let project = source.project_id.map(|project| view.get::<Project>(project)).transpose()?;
+        Ok((source, project))
+    })?;
+    if !worktree {
+        return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| copy(tx, point, None));
+    }
+    let Some(project) = project else { refuse!("Only a conversation of a project can be forked into a worktree.") };
+    // From where the source is, or the agent would not find what it speaks of.
+    let Some(commit) = worktrees::head(ctx.app, &project, &source.cwd).await? else {
+        refuse!("{} has no commit to start from.", source.cwd);
+    };
+    let start = Some(Start { commit, fallback: None });
+    let new = New { title: Some(source.title), start, branch: None };
+    worktrees::add(ctx, &project, new, |tx, made| copy(tx, point, Some(made))).await
+}
+
+/// The message a fork ends with, once it is whole.
+fn copied(db: &Db, point: PointParams) -> Result<(i64, Head)> {
+    let (seq, head) = find(db, point)?;
+    if head.state == MessageState::Streaming {
+        refuse!("This message is still being written. Fork once it is complete.");
+    }
+    Ok((seq, head))
+}
+
+fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thread>> {
+    let (seq, head) = copied(tx, point)?;
+    // An agent finds its conversation by the folder it was in.
+    let source: Thread = tx.get(point.thread_id)?;
+    moves::refuse_locked(&source)?;
+    let checkpoint = if own.is_none() { checkpoint(tx, &source, seq + 1)? } else { None };
+    let thread = copy_to(tx, source, (seq, head), checkpoint, own)?;
+    created(tx, &thread)
+}
+
+/// A conversation as it was when a question was asked beside it, which ends with that question and its answer.
+pub fn fork_aside(tx: &mut Tx, id: ThreadId, seen: Seen, question: String, answer: String) -> Result<Json<Thread>> {
+    let source = tx.get::<Thread>(id)?;
+    if source.archived {
+        refuse!("This conversation is archived. Bring it back to go on from it.");
+    }
+    moves::refuse_locked(&source)?;
+    let place = find(tx, PointParams { thread_id: id, message_id: seen.last })?;
+    // Its agent never heard the question: it is told everything.
+    let thread = copy_to(tx, source, place, None, None)?;
+    let later = "DELETE FROM parts WHERE message = (SELECT max(seq) FROM messages WHERE thread = ?1) AND idx >= ?2";
+    tx.execute(later, (thread.id, seen.parts))?;
+    let (asked, answered) = ((tx.now, vec![question.into()]), (tx.now, vec![answer.into()]));
+    turns::add_done(tx, &thread, &Elsewhere { asked, answered, ended: tx.now })?;
+    created(tx, &thread)
+}
+
+fn copy_to(
+    tx: &mut Tx,
+    source: Thread,
+    (seq, head): (i64, Head),
+    checkpoint: Option<(String, String)>,
+    own: Option<&Made>,
+) -> Result<Thread> {
+    if source.incognito {
+        refuse!("An incognito conversation cannot be forked: the copy would outlive it.");
+    }
+    let from = source.id;
+    let mode = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
+    let (session_id, session_resume_at) = checkpoint.unzip();
+    let thread = Thread {
+        cwd: own.map_or(source.cwd, |made| made.path.clone()),
+        branch: own.map_or(source.branch, |made| Some(made.branch.clone())),
+        worktree_start: own.map_or(source.worktree_start, |made| Some(made.start.clone())),
+        branch_naming_pending: false,
+        worktree_removed: None,
+        folder_gone: None,
+        id: ThreadId::new(),
+        parent_thread_id: None,
+        fork_origin: Some(ForkOrigin {
+            thread_id: source.id,
+            message_id: Some(head.id),
+            turn_id: Some(head.turn_id),
+            mode,
+        }),
+        title: format!("{} (fork)", source.title),
+        session_id,
+        session_resume_at,
+        session_generation: 0,
+        selection_version: 0,
+        status: ThreadStatus::Idle,
+        running_since: None,
+        context: None,
+        open_questions: 0,
+        unread: false,
+        archived: false,
+        archived_at: None,
+        done_at: None,
+        pinned: false,
+        snoozed_until: None,
+        wake: None,
+        retry: None,
+        recovery: None,
+        background_work: None,
+        pull_request_watches: vec![],
+        activity_controls: None,
+        background_wait: None,
+        subagent_questions: vec![],
+        remote_subagents: None,
+        machine_move: None,
+        pending_move: None,
+        move_note: None,
+        created_at: tx.now,
+        updated_at: tx.now,
+        ..source
+    };
+    tx.put(&thread)?;
+    messages::copy_through(tx, from, seq, thread.id)?;
+    Ok(thread)
+}
+
+/// The place of a message in the journal, and what it is.
+fn find(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Result<(i64, Head)> {
+    let seq = messages::seq(db, thread_id, message_id)?;
+    Ok((seq, messages::head(db, seq)?))
+}
+
+/// Where the agent can go back to so as to know all that comes before the message at `seq` and nothing after it.
+fn checkpoint(tx: &Tx, thread: &Thread, seq: i64) -> Result<Option<(String, String)>> {
+    let last = "SELECT turn FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT 1";
+    let Some(turn) = tx.one(last, (thread.id, seq))? else { return Ok(None) };
+    // A checkpoint is the end of a turn. One that goes on after `seq` has none that fits.
+    let goes_on = tx.one::<i64>("SELECT 1 FROM messages WHERE turn = ?1 AND seq >= ?2", (turn, seq))?.is_some();
+    let Turn { execution, checkpoint, .. } = tx.get::<Turn>(turn)?;
+    let same = execution.provider_id == thread.provider_id && execution.account_id == thread.account_id;
+    let goes_back = tx.app.providers.get(&thread.provider_id)?.protocol.is_some_and(Protocol::goes_back);
+    let checkpoint = checkpoint.filter(|_| same && goes_back && !goes_on && !thread.is_private());
+    Ok(checkpoint.map(|Checkpoint { session_id, entry }| (session_id, entry)))
+}

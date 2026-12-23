@@ -11,7 +11,7 @@ import { deflateSync } from 'node:zlib';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { connect } from '../../../packages/core/src/client.ts';
-import { startCore, type RunningCore, type StartCoreOptions } from './core.ts';
+import { reopenJournal, startJournalCore, type RunningCore, type StartCoreOptions } from './core.ts';
 
 /** 100 turns: a user prompt and an assistant answer each. */
 const TURNS = 100;
@@ -93,6 +93,10 @@ function png(width: number, height: number): string {
   ]).toString('base64');
 }
 
+/** The id of what a role says in a turn of the fixture `name`, as long as those of a core. */
+export const fixtureMessage = (index: number, role: string, name = 'fixture'): string => `msg_${name}${String(index).padStart(19 - name.length, '0')}${role[0]}`;
+export const fixtureTurn = (index: number, name = 'fixture'): string => `trn_${name}${String(index).padStart(20 - name.length, '0')}`;
+
 /** Writes the turns and messages of the fixture into the stopped core's journal. Returns the bytes of `parts` written. */
 export function seedLongThread(dataDir: string, threadId: string): { messages: number; bytes: number } {
   const db = new Database(join(dataDir, 'journal.db'));
@@ -103,7 +107,7 @@ export function seedLongThread(dataDir: string, threadId: string): { messages: n
   const message = db.prepare('INSERT INTO messages (id, thread_id, turn_id, role, parts, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.transaction(() => {
     for (let index = 0; index < TURNS; index += 1) {
-      const turnId = `turn_fixture${String(index).padStart(4, '0')}`;
+      const turnId = fixtureTurn(index);
       const at = start + index * 60_000;
       turn.run(turnId, threadId, 'done', at, at, at + 50_000);
       const userParts: unknown[] = [{ type: 'text', text: prose(300) }];
@@ -127,7 +131,7 @@ export function seedLongThread(dataDir: string, threadId: string): { messages: n
         const json = JSON.stringify(parts);
         bytes += json.length;
         messages += 1;
-        message.run(`msg_fixture${String(index).padStart(4, '0')}${role[0]}`, threadId, turnId, role, json, 'complete', at + offset);
+        message.run(fixtureMessage(index, role), threadId, turnId, role, json, 'complete', at + offset);
       }
     }
   })();
@@ -150,7 +154,7 @@ export interface LongThreadAgent { providerId: string; model?: string; effort?: 
 
 export async function startCoreWithLongThread(options: StartCoreOptions = {}, projectPath?: string, seed: (dataDir: string, threadId: string) => { messages: number; bytes: number } = seedLongThread,
   agent: LongThreadAgent = { providerId: 'echo' }): Promise<{ core: RunningCore; long: string; short: string; messages: number; bytes: number }> {
-  const first = await startCore(options);
+  const first = await startJournalCore(options);
   let long: string;
   let short: string;
   try {
@@ -181,6 +185,6 @@ export async function startCoreWithLongThread(options: StartCoreOptions = {}, pr
   await Bun.sleep(1_000);
   const seeded = seed(first.dataDir, long);
   await Bun.sleep(1_500);
-  const core = await startCore({ ...options, dataDir: first.dataDir });
+  const core = await reopenJournal(first.dataDir, options);
   return { core, long, short, ...seeded };
 }

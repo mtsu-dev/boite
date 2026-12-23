@@ -1,0 +1,181 @@
+//! What each turn changed, and files that go back with the messages.
+
+use super::{add_project, converse};
+use crate::{
+    attachments::emptied,
+    core::{Core, Folder, git, repository, write},
+};
+use api::{
+    ThreadId, TurnId,
+    branches::{self, FilesStatus},
+    messages::Role,
+    questions, threads,
+    turns::TurnStatus,
+};
+use serde_json::json;
+use std::{fs, path::Path};
+
+#[tokio::test]
+async fn what_a_turn_changed_is_kept_apart_from_what_the_person_does() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    write(&path, "src/main.rs", "the person's\n");
+    git(&path, &["add", "."]);
+    let before = (git(&path, &["status", "--porcelain"]), git(&path, &["ls-files", "--stage"]));
+
+    let turn = work(&mut core, thread.id, || write(&path, "made.txt", "by the agent")).await;
+    // The next one waits for what the first one left.
+    core.turn(thread.id, "more").await;
+
+    let trees = "SELECT data ->> '$.before.tree', data ->> '$.after.tree' FROM checkpoints WHERE id = ?1";
+    let (from, to): (String, String) =
+        folder.journal().query_row(trees, [turn.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(git(&path, &["diff-tree", "-r", "--name-status", &from, &to]), "A\tmade.txt");
+    assert_eq!(git(&path, &["show", &format!("{from}:src/main.rs")]), "the person's");
+    fs::remove_file(path.join("made.txt")).unwrap();
+    assert_eq!((git(&path, &["status", "--porcelain"]), git(&path, &["ls-files", "--stage"])), before);
+    assert_eq!(git(&path, &["log", "--all", "--format=%s"]), "first");
+    core.stop().await;
+}
+
+/// A turn whose agent does `something` to the files.
+async fn work(core: &mut Core, thread: ThreadId, something: impl FnOnce()) -> TurnId {
+    let turn = core.prompt(thread, "/ask go on?").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    something();
+    let answer = json!({ "threadId": thread, "questionId": asked.id, "optionIds": [], "text": "yes" });
+    core.ask::<questions::Answer>(answer).await;
+    core.finished(turn.id).await;
+    turn.id
+}
+
+#[tokio::test]
+async fn files_go_back_and_forth_with_the_messages() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let read = |name: &str| fs::read_to_string(path.join(name)).ok();
+    let state = || (read("made.txt"), read("src/main.rs"));
+    let left = || (Some("by the agent".into()), Some("edited twice".into()));
+
+    work(&mut core, id, || write(&path, "src/main.rs", "edited")).await;
+    work(&mut core, id, || {
+        write(&path, "src/main.rs", "edited twice");
+        write(&path, "made.txt", "by the agent");
+    })
+    .await;
+    let prompts = core.said_by(Role::User, id).await;
+    let back = core.rewind(id, prompts[1]).await.files.unwrap();
+    assert_eq!((back.status, back.count, state()), (FilesStatus::Restored, 2, (None, Some("edited".into()))));
+    let point = json!({ "threadId": id, "messageId": prompts[1] });
+    let forth = core.ask::<branches::Unrewind>(point.clone()).await;
+    assert_eq!((forth.files.count, state()), (2, left()));
+
+    // What the person did since is never lost: then all of it stays as it is.
+    core.rewind(id, prompts[1]).await;
+    write(&path, "made.txt", "mine");
+    let problem = core.refused::<branches::Unrewind>(point.clone()).await;
+    assert!(problem.message.starts_with("made.txt changed"), "{}", problem.message);
+    assert_eq!((core.messages(id).await.len(), read("src/main.rs").as_deref()), (2, Some("edited")));
+    fs::remove_file(path.join("made.txt")).unwrap();
+    assert_eq!((core.ask::<branches::Unrewind>(point).await.files.count, state()), (2, left()));
+
+    // Going back changes the messages even so, and says what it left.
+    write(&path, "made.txt", "mine");
+    let back = core.rewind(id, prompts[0]).await.files.unwrap();
+    assert_eq!((back.status, read("src/main.rs").as_deref()), (FilesStatus::Unavailable, Some("edited twice")));
+    assert!(back.reason.unwrap().starts_with("made.txt changed") && back.busy.is_none());
+    assert_eq!(core.messages(id).await.len(), 0);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_folder_outside_git_goes_back_too() {
+    let folder = Folder::new();
+    let (path, copies) = (folder.path().join("project"), folder.data().join("copies"));
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    write(&path, "letter.txt", "mine\r\n");
+    work(&mut core, id, || write(&path, "letter.txt", "by the agent")).await;
+    let prompt = core.said_by(Role::User, id).await[0];
+    let back = core.rewind(id, prompt).await.files.unwrap();
+    let letter = fs::read_to_string(path.join("letter.txt")).unwrap();
+    assert_eq!((back.status, back.count, &*letter), (FilesStatus::Restored, 1, "mine\r\n"), "{:?}", back.reason);
+    assert!(!path.join(".git").exists());
+    assert_eq!(fs::read_dir(&copies).unwrap().count(), 1);
+
+    // The copies go with the last conversation that needed them.
+    core.ask::<threads::Remove>(json!({ "threadId": id })).await;
+    core.stop().await;
+    folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
+    let core = Core::start(&folder).await;
+    emptied(&copies).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_folder_around_the_core_has_no_copy() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let project = add_project(&core, folder.path()).await;
+    let id = converse(&core, &project, json!({})).await.unwrap().id;
+    work(&mut core, id, || write(folder.path(), "letter.txt", "by the agent")).await;
+    let prompt = core.said_by(Role::User, id).await[0];
+    let back = core.rewind(id, prompt).await.files.unwrap();
+    assert_eq!(back.status, FilesStatus::Unavailable, "the journal would go back too");
+    assert!(back.reason.unwrap().contains("holds too much"));
+    assert!(!folder.data().join("copies").exists());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let mut core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let source = converse(&core, &project, json!({ "title": "One", "worktree": {} })).await.unwrap();
+    core.turn(source.id, "hello").await;
+    write(Path::new(&source.cwd), "work.txt", "committed");
+    git(Path::new(&source.cwd), &["add", "."]);
+    git(Path::new(&source.cwd), &["commit", "-q", "-m", "work"]);
+
+    let last = core.said_by(Role::Assistant, source.id).await[0];
+    let point = json!({ "threadId": source.id, "messageId": last, "worktree": true });
+    let fork = core.ask::<branches::Fork>(point).await.read().unwrap();
+    assert!(fork.title.ends_with(" (fork)"), "{}", fork.title);
+    assert_eq!(fork.fork_origin.unwrap().mode, branches::Memory::Seeded);
+    assert!(fork.cwd != source.cwd && fork.branch != source.branch);
+    assert_eq!(fs::read_to_string(Path::new(&fork.cwd).join("work.txt")).unwrap(), "committed");
+    assert_eq!(core.turn(fork.id, "and here?").await.status, TurnStatus::Done);
+    assert!(core.last_words(fork.id).await.contains("User: hello\n"), "a new agent is told what was said");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_is_ready_still_waits_for_the_copy_of_the_files() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    // Git takes a second to read such a file.
+    git(&path, &["config", "filter.slow.clean", "sleep 1; cat"]);
+    write(&path, ".git/info/attributes", "*.slow filter=slow\n");
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.turn(thread.id, "hello").await;
+
+    write(&path, "a.slow", "text");
+    let turn = core.turn(thread.id, "and now").await;
+    let took = turn.finished_at.unwrap().0 - turn.started_at.unwrap().0;
+    assert!(took >= 700, "it was given its prompt after {took} ms at most");
+
+    // Whoever goes back at once waits for the copy too.
+    work(&mut core, thread.id, || write(&path, "a.slow", "by the agent")).await;
+    let prompt = core.said_by(Role::User, thread.id).await[2];
+    let back = core.rewind(thread.id, prompt).await.files.unwrap();
+    assert_eq!((back.status, back.count), (FilesStatus::Restored, 1), "{:?}", back.reason);
+    assert_eq!(fs::read_to_string(path.join("a.slow")).unwrap(), "text");
+    core.stop().await;
+}

@@ -1,0 +1,377 @@
+//! Muse Code, as `muse serve` speaks: JSON-RPC, one conversation a process.
+//!
+//! Boite names every order it gives, and a turn has the name of the order that started it. Words added to a turn that
+//! ends before Muse read them start another one by themselves. For Boite, the turn goes on.
+
+mod account;
+mod asks;
+mod drawn;
+mod items;
+mod launch;
+mod notices;
+
+use crate::{
+    Codec, Command, Event, Failure, Out, Outcome, Prompt, Session,
+    read::text,
+    rpc::{self, Fault, Message, Rpc},
+    uuid,
+    writing::Writing,
+};
+use api::{messages::Part, turns::Usage};
+use asks::Wait;
+use drawn::Drawn;
+use items::Kind;
+pub use launch::launch;
+use launch::posture;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, mem::take};
+
+/// The one version of its protocol that this speaks.
+const SPOKEN: u64 = 1;
+/// Whose models Muse is asked for.
+const MAKER: &str = "meta";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Muse {
+    rpc: Rpc<Asked>,
+    session: Session,
+    /// Muse's own name for the conversation.
+    name: Option<String>,
+    state: State,
+    /// What Muse has not been told yet, in order.
+    waiting: Vec<Command>,
+    turn: Turn,
+    /// The model and the approval mode the conversation has now.
+    model: String,
+    mode: String,
+    /// The last summary that was shown. Muse can tell of it again.
+    summary: String,
+    /// The size of the window, once Muse measured it.
+    window: Option<u64>,
+}
+
+/// What an answer of Muse is for.
+#[derive(Debug, Serialize, Deserialize)]
+enum Asked {
+    Hello,
+    Models,
+    Open,
+    /// The conversation takes this approval mode, or this model.
+    Mode(String),
+    Model(String),
+    Turn,
+    /// Whether the turn takes what is added to it, by the name of the order.
+    Steer(String),
+    Compact,
+    /// Whether it takes the answers to its questions, by their name.
+    Answers(String),
+    /// Whatever it changes comes as a notice.
+    Nothing,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+enum State {
+    /// Muse starts, opens the conversation or changes something of it.
+    #[default]
+    Opening,
+    /// It could not, or closed it since. The next prompt opens it again.
+    Shut,
+    Ready,
+    /// A turn was asked for, and has not begun.
+    Starting,
+    Running(String),
+    /// It summarises the conversation, even when the person no longer waits for that.
+    Compacting,
+}
+
+/// What only matters until the turn is over.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Turn {
+    /// The name of the order that started it.
+    order: String,
+    used: Usage,
+    /// What it did, by the id of each item, and what of their texts is shown.
+    items: BTreeMap<String, Kind>,
+    drawn: Drawn,
+    writing: Writing,
+    /// What was added, until Muse shows that it read it.
+    added: Vec<Added>,
+    /// How it ended, if Muse does not go on with what was added.
+    end: Option<Outcome>,
+    /// The person asked for a summary, and waits for it.
+    is_compaction: bool,
+    /// What Muse waits for, by the id of its card.
+    asks: BTreeMap<String, Wait>,
+    /// The stage each approval is at.
+    stages: BTreeMap<String, Value>,
+    /// The answers to the questions that came together, until there are all of them.
+    answers: Vec<Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Added {
+    order: String,
+    /// It, without its words.
+    prompt: Prompt,
+    /// Muse said that it will read it, in this turn or in another.
+    is_taken: bool,
+}
+
+impl Muse {
+    pub fn open(session: &Session, out: &mut Out) -> Self {
+        let mut muse = Self { session: session.clone(), name: session.resume.clone(), ..Self::default() };
+        let hello = json!({
+            "clientInfo": { "name": "boite", "title": "Boite", "version": env!("CARGO_PKG_VERSION") },
+            "capabilities": { "userInputDialogs": true },
+        });
+        muse.rpc.ask(out, "initialize", hello, Asked::Hello);
+        muse
+    }
+
+    fn order(&mut self, method: &str, params: Value, to: Asked, out: &mut Out) {
+        self.named(uuid('7'), method, params, to, out);
+    }
+
+    /// Gives an order about the conversation, under a name.
+    fn named(&mut self, order: String, method: &str, mut params: Value, to: Asked, out: &mut Out) {
+        params["commandId"] = json!(order);
+        if let Some(name) = &self.name {
+            params["sessionId"] = json!(name);
+        }
+        self.rpc.ask(out, method, params, to);
+    }
+
+    fn answer(&mut self, to: Asked, result: Result<Value, Fault>, out: &mut Out) {
+        match (to, result) {
+            (Asked::Hello, Ok(told)) => match told["schema"]["version"].as_u64() {
+                Some(SPOKEN) => {
+                    rpc::notify(out, "initialized", json!({}));
+                    self.enter(out);
+                }
+                other => {
+                    let other = other.map_or("an unknown version".into(), |version| format!("version {version}"));
+                    let message = format!(
+                        "Muse speaks {other} of its protocol, and Boite version {SPOKEN}. Update Muse Code or Boite."
+                    );
+                    self.shut(Outcome::Failed { why: Failure::Other, message }, out);
+                }
+            },
+            (Asked::Models, Ok(listed)) => out.event(Event::Models(account::models(&listed))),
+            (Asked::Open, Ok(told)) => {
+                let opened = &told["session"];
+                let id = text(&opened["sessionId"]);
+                (self.model, self.mode) = (text(&opened["modelId"]), text(&opened["approvalMode"]["mode"]));
+                (self.state, self.name, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
+                out.event(Event::Session { id, resume_at: None });
+                self.rpc.ask(out, "model/list", json!({}), Asked::Models);
+            }
+            (Asked::Mode(mode), Ok(_)) => (self.mode, self.state) = (mode, State::Ready),
+            (Asked::Model(model), Ok(_)) => (self.model, self.state) = (model, State::Ready),
+            (Asked::Compact, Ok(told)) if told["status"] == "noop" => {
+                self.compacted(Outcome::Done, Some(items::nothing(&told["reason"])), out);
+            }
+            (Asked::Compact, Err(fault)) => self.compacted(account::refused(&fault), None, out),
+            (Asked::Steer(order), Ok(_)) => {
+                self.turn.added.iter_mut().filter(|added| added.order == order).for_each(|added| added.is_taken = true);
+            }
+            // The turn is over.
+            (Asked::Steer(order), Err(_)) => {
+                let Some(at) = self.turn.added.iter().position(|added| added.order == order) else { return };
+                out.untold(&self.turn.added.remove(at).prompt);
+                if self.turn.added.is_empty()
+                    && let Some(end) = self.turn.end.take()
+                {
+                    self.over(end, out);
+                }
+            }
+            (Asked::Answers(prompt), Err(_)) => {
+                self.order("userInput/cancel", json!({ "userInputId": prompt }), Asked::Nothing, out);
+            }
+            (Asked::Hello | Asked::Open, Err(fault)) => self.shut(account::refused(&fault), out),
+            (Asked::Mode(_) | Asked::Model(_) | Asked::Turn, Err(fault)) => match account::refused(&fault) {
+                lost @ Outcome::Failed { why: Failure::Lost, .. } => self.shut(lost, out),
+                refused => self.over(refused, out),
+            },
+            (Asked::Models, Err(_))
+            | (Asked::Turn | Asked::Compact | Asked::Answers(_), Ok(_))
+            | (Asked::Nothing, _) => {}
+        }
+    }
+
+    /// Goes on with the conversation, with a copy of its beginning, or starts one.
+    fn enter(&mut self, out: &mut Out) {
+        self.state = State::Opening;
+        let (method, params) = match (&self.name, &self.session.resume_at) {
+            (None, _) => {
+                let mode = posture(self.session.permission_mode).0;
+                let mut params = json!({ "workspaceRoot": self.session.cwd, "approvalMode": mode });
+                if let Some(model) = self.session.asked_model() {
+                    (params["modelId"], params["providerId"]) = (json!(model), json!(MAKER));
+                }
+                ("session/start", params)
+            }
+            (Some(_), None) => ("session/resume", json!({ "excludeItems": true })),
+            (Some(_), Some(turn)) => {
+                ("session/fork", json!({ "cutPoint": { "lastTurnId": turn }, "excludeItems": true }))
+            }
+        };
+        self.order(method, params, Asked::Open, out);
+    }
+
+    /// Tells Muse whatever it can take now.
+    fn go_on(&mut self, out: &mut Out) {
+        while let Some(next) = self.waiting.first() {
+            let (is_prompt, starts) = (matches!(next, Command::Prompt(_)), starts(next));
+            match self.state {
+                State::Shut if starts => return self.enter(out),
+                State::Opening | State::Starting => return,
+                State::Running(_) | State::Compacting if starts => return,
+                State::Shut | State::Ready | State::Running(_) | State::Compacting => {}
+            }
+            if is_prompt && self.changes(out) {
+                return;
+            }
+            let command = self.waiting.remove(0);
+            match (command, self.state.clone()) {
+                (Command::Prompt(prompt), _) => self.start(prompt, out),
+                (Command::Compact, _) => {
+                    self.order("session/compact", json!({}), Asked::Compact, out);
+                    (self.state, self.turn.is_compaction) = (State::Compacting, true);
+                }
+                (Command::Steer(prompt), State::Running(turn)) => {
+                    let kept = Prompt { added: prompt.added, ..Prompt::default() };
+                    let more = json!({ "expectedTurnId": turn, "input": input(prompt) });
+                    let order = uuid('7');
+                    self.named(order.clone(), "turn/steer", more, Asked::Steer(order.clone()), out);
+                    self.turn.added.push(Added { order, prompt: kept, is_taken: false });
+                }
+                (Command::Interrupt, State::Running(turn)) => {
+                    self.order("turn/interrupt", json!({ "turnId": turn }), Asked::Nothing, out);
+                }
+                // Nothing stops a summary. The person goes on, and the next prompt waits for it.
+                (Command::Interrupt, State::Compacting) if self.turn.is_compaction => {
+                    self.end(Outcome::Stopped, out);
+                }
+                // The turn they were for is over.
+                (Command::Steer(prompt), _) => out.untold(&prompt),
+                (Command::Interrupt | Command::Answer { .. }, _) => {}
+            }
+        }
+    }
+
+    /// Changes what the conversation has and the next turn should not, one thing at a time.
+    fn changes(&mut self, out: &mut Out) -> bool {
+        let mode = posture(self.session.permission_mode).0;
+        if self.mode != mode {
+            self.order("session/setApprovalMode", json!({ "mode": mode }), Asked::Mode(mode.into()), out);
+        } else if let Some(model) = self.session.asked_model().filter(|model| *model != self.model).map(String::from) {
+            let which = json!({ "model": { "modelId": model, "providerId": MAKER } });
+            self.order("session/setModel", which, Asked::Model(model), out);
+        } else {
+            return false;
+        }
+        self.state = State::Opening;
+        true
+    }
+
+    fn start(&mut self, prompt: Prompt, out: &mut Out) {
+        let mut turn = json!({ "input": input(prompt) });
+        if let Some(effort) = &self.session.effort {
+            turn["reasoningEffort"] = json!(effort);
+        }
+        self.turn.order = uuid('7');
+        self.named(self.turn.order.clone(), "turn/start", turn, Asked::Turn, out);
+        self.state = State::Starting;
+    }
+
+    /// The turn is over, and the conversation is there for another.
+    fn over(&mut self, outcome: Outcome, out: &mut Out) {
+        self.state = State::Ready;
+        self.end(outcome, out);
+    }
+
+    /// There is no conversation until the next prompt.
+    fn shut(&mut self, outcome: Outcome, out: &mut Out) {
+        self.state = State::Shut;
+        self.end(outcome, out);
+    }
+
+    fn end(&mut self, outcome: Outcome, out: &mut Out) {
+        let added = take(&mut self.turn).added.into_iter().map(|added| Command::Steer(added.prompt));
+        for command in added.chain(take(&mut self.waiting)) {
+            if let Command::Steer(prompt) = command {
+                out.untold(&prompt);
+            }
+        }
+        out.event(Event::Done(outcome));
+    }
+
+    /// The summary is made, or will not be. The person may no longer wait for it.
+    fn compacted(&mut self, outcome: Outcome, shown: Option<Part>, out: &mut Out) {
+        self.state = State::Ready;
+        if self.turn.is_compaction {
+            out.events.extend(shown.map(Event::part));
+            self.end(outcome, out);
+        }
+    }
+}
+
+impl Codec for Muse {
+    fn line(&mut self, line: &str, out: &mut Out) {
+        match self.rpc.read(line) {
+            Some(Message::Notice { method, params }) => self.notice(&method, &params, out),
+            // What it asks comes as a notice too, and is answered by an order.
+            Some(Message::Request { id, method, .. }) => {
+                rpc::refuse(out, &id, -32601, &format!("boite does not implement {method}"));
+            }
+            Some(Message::Answer { to, result }) => self.answer(to, result, out),
+            None => {}
+        }
+        self.go_on(out);
+    }
+
+    fn command(&mut self, command: Command, out: &mut Out) {
+        match command {
+            Command::Answer { ask, reply } => self.reply(&ask, reply, out),
+            // Muse has not even heard of the turn.
+            Command::Interrupt if self.waiting.iter().any(starts) => self.end(Outcome::Stopped, out),
+            command => self.waiting.push(command),
+        }
+        self.go_on(out);
+    }
+
+    /// The next prompt changes what can be. What it may touch is a matter of how it was started.
+    fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
+        let Session { model, effort, permission_mode, .. } = to.clone();
+        let is_near = Session { model, effort, permission_mode, ..from.clone() } == *to;
+        self.session = Session { resume_at: self.session.resume_at.take(), ..to.clone() };
+        is_near && posture(from.permission_mode).1 == posture(to.permission_mode).1
+    }
+
+    fn steers(&self) -> bool {
+        self.state != State::Compacting
+    }
+
+    fn save(&self) -> Value {
+        json!(self)
+    }
+}
+
+/// Whether it is what a turn starts with.
+fn starts(command: &Command) -> bool {
+    match command {
+        Command::Prompt(_) | Command::Compact => true,
+        Command::Steer(_) | Command::Interrupt | Command::Answer { .. } => false,
+    }
+}
+
+fn input(prompt: Prompt) -> Vec<Value> {
+    let (text, images) = prompt.split();
+    let text = Some(text).filter(|text| !text.is_empty()).map(|text| json!({ "type": "text", "text": text }));
+    let image = |(mime_type, data)| json!({ "type": "image", "base64Data": data, "mediaType": mime_type });
+    text.into_iter().chain(images.into_iter().map(image)).collect()
+}
+
+#[cfg(test)]
+mod tests;

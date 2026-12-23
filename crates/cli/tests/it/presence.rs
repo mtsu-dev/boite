@@ -1,0 +1,67 @@
+//! What a chat app of this machine is told of the work, with one that this test plays.
+
+use crate::core::{Core, Folder};
+use api::presence::{Set, SetParams, Status};
+use client::Client;
+use serde_json::{Value, json};
+use std::fs;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+};
+
+async fn hear(app: &mut UnixStream) -> Option<(u32, Value)> {
+    let (what, length) = (app.read_u32_le().await.ok()?, app.read_u32_le().await.unwrap());
+    let mut body = vec![0; length as usize];
+    app.read_exact(&mut body).await.unwrap();
+    Some((what, serde_json::from_slice(&body).unwrap()))
+}
+
+async fn say(app: &mut UnixStream, body: Value) {
+    let body = body.to_string();
+    app.write_u32_le(1).await.unwrap();
+    app.write_u32_le(body.len() as u32).await.unwrap();
+    app.write_all(body.as_bytes()).await.unwrap();
+}
+
+fn doing(details: &str) -> SetParams {
+    serde_json::from_value(json!({ "activity": { "details": details, "startedAt": 5, "button": "Boite" } })).unwrap()
+}
+
+#[tokio::test]
+async fn a_chat_app_shows_the_work_until_the_desktop_app_leaves() {
+    let folder = Folder::new();
+    let place = folder.path().join("run/app/com.discordapp.Discord");
+    fs::create_dir_all(&place).unwrap();
+    let listener = UnixListener::bind(place.join("discord-ipc-0")).unwrap();
+    let run = folder.path().join("run").to_string_lossy().into_owned();
+    let mut core = Core::start_with(&folder, [("XDG_RUNTIME_DIR", run)]).await;
+    let refused = core.client.call::<Set>(&doing("2 agents")).await.unwrap_err();
+    assert!(refused.message.contains("desktop app"), "{}", refused.message);
+
+    let (desktop, ..) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
+    assert!(desktop.call::<Set>(&doing("2 agents")).await.unwrap().active);
+    let mut app = listener.accept().await.unwrap().0;
+    assert_eq!(hear(&mut app).await.unwrap(), (0, json!({ "v": 1, "client_id": "1575628367301058630" })));
+    say(&mut app, json!({ "cmd": "DISPATCH", "evt": "READY", "data": { "user": { "username": "ada" } } })).await;
+    let shown = hear(&mut app).await.unwrap().1;
+    let activity = &shown["args"]["activity"];
+    assert_eq!((&activity["name"], &activity["details"]), (&json!("Boite Dev"), &json!("2 agents")));
+    assert_eq!((&activity["timestamps"]["start"], &activity["buttons"][0]["label"]), (&json!(5), &json!("Boite")));
+    say(&mut app, json!({ "cmd": "SET_ACTIVITY", "evt": null })).await;
+    let status = core.hear::<Status>(|status| !status.targets.is_empty()).await;
+    let target = (&*status.targets[0].socket, status.targets[0].user.as_deref());
+    assert_eq!(target, ("app/com.discordapp.Discord/discord-ipc-0", Some("ada")));
+
+    // It takes few changes, so it is told the last of many.
+    for details in ["3 agents", "4 agents", "5 agents"] {
+        desktop.call::<Set>(&doing(details)).await.unwrap();
+    }
+    assert_eq!(hear(&mut app).await.unwrap().1["args"]["activity"]["details"], "5 agents");
+
+    drop(desktop);
+    assert_eq!(hear(&mut app).await.unwrap().1["args"].get("activity"), None);
+    assert!(hear(&mut app).await.is_none());
+    assert!(!core.hear::<Status>(|status| status.targets.is_empty()).await.active);
+    core.stop().await;
+}
