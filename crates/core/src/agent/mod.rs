@@ -26,7 +26,11 @@ use api::{
     },
     threads::{Thread, ThreadParams, ThreadStatus},
 };
-use std::env::{consts, join_paths, split_paths, var_os};
+use std::{
+    env::{consts, join_paths, split_paths, var_os},
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+};
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Where>(place);
@@ -39,19 +43,26 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<SetModel, _>(model::set);
 }
 
-/// The variables of an agent process: `own`, then the way back to this core. Its `boite` is this very program,
-/// whatever other the machine has.
+/// The variables of an agent process: `own`, then the way back to this core.
 pub fn env(app: &App, thread: ThreadId, token: &str, mut own: Env) -> Result<Env> {
     let set = own.iter().rev().find(|(name, _)| name == "PATH").map(|(_, value)| value.clone().map(Into::into));
-    let path = set.unwrap_or_else(|| var_os("PATH")).unwrap_or_default();
-    let folders = app.program.parent().map(Into::into).into_iter().chain(split_paths(&path));
+    own.extend(command(app, set.unwrap_or_else(|| var_os("PATH")).unwrap_or_default())?);
     own.extend([
-        ("PATH".into(), Some(join_paths(folders)?.to_string_lossy().into_owned())),
         (env::URL.into(), Some(app.url.clone())),
         (env::TOKEN.into(), Some(token.into())),
         (env::THREAD.into(), Some(thread.to_string())),
     ]);
     Ok(own)
+}
+
+/// What makes `boite` this very program, whatever other the machine has on its `path`. A package can have the command
+/// in another folder than the core, and says where.
+pub fn command(app: &App, path: OsString) -> Result<Env> {
+    let named = var_os("BOITE_CLI_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from);
+    let folder = named.or_else(|| app.program.parent().map(Into::into));
+    let path = join_paths(folder.into_iter().chain(split_paths(&path)))?;
+    let text = |value: &OsStr| Some(value.to_string_lossy().into_owned());
+    Ok(vec![("PATH".into(), text(&path)), (env::CORE.into(), text(app.program.as_os_str()))])
 }
 
 fn place(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Place> {

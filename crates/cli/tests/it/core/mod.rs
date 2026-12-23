@@ -72,8 +72,18 @@ impl Core {
         args: &[&str],
         env: impl IntoIterator<Item = (&str, String)>,
     ) -> Self {
+        Self::called(program, folder, &[&["core", "--port", "0"], args].concat(), env).await
+    }
+
+    /// With all of its words.
+    pub async fn called(
+        program: &Path,
+        folder: &Folder,
+        words: &[&str],
+        env: impl IntoIterator<Item = (&str, String)>,
+    ) -> Self {
         let mut command = Command::new(program);
-        command.args(["core", "--port", "0"]).args(args);
+        command.args(words);
         Self::run(command, folder, env).await
     }
 
@@ -125,7 +135,8 @@ impl Core {
     /// Where the core of a folder is, and the token of its owner.
     fn written(folder: &Folder) -> (String, String) {
         let record: Value = serde_json::from_slice(&fs::read(folder.data().join("core.json")).unwrap()).unwrap();
-        (format!("http://127.0.0.1:{}", record["port"]), record["token"].as_str().unwrap().into())
+        let host = record["host"].as_str().filter(|host| *host != "0.0.0.0").unwrap_or("127.0.0.1");
+        (format!("http://{host}:{}", record["port"]), record["token"].as_str().unwrap().into())
     }
 
     /// Another core takes the place of this one: one that this one starts, or itself again.

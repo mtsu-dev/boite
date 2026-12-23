@@ -2,13 +2,13 @@
 //! already decoded, in the order it was said.
 
 use crate::{panel, store::News, terminal::Shells};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use api::{Method, Problem, code};
 use client::{Client, Events, Told};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    env, fs,
+    fs,
     path::PathBuf,
     sync::{
         Arc,
@@ -188,15 +188,5 @@ fn away() -> Problem {
 
 /// The data folder of the core, as the command line finds it.
 pub fn folder() -> Result<PathBuf> {
-    if let Some(folder) = env::var_os("BOITE_DATA_DIR") {
-        return Ok(folder.into());
-    }
-    let home = env::home_dir().context("this user has no home folder: set BOITE_DATA_DIR")?;
-    Ok(match env::consts::OS {
-        "windows" => {
-            env::var_os("LOCALAPPDATA").map_or_else(|| home.join("AppData/Local"), PathBuf::from).join("Boite3")
-        }
-        "macos" => home.join("Library/Application Support/Boite3"),
-        _ => env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from).join("boite3"),
-    })
+    client::folder::data(None, false)
 }

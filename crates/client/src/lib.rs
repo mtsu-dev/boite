@@ -6,6 +6,8 @@
 //! while let Some(event) = events.next().await {}
 //! ```
 
+pub mod folder;
+
 use anyhow::{Context, Result};
 use api::{
     Event, Incoming, Method, PROTOCOL, Problem, Request, code,

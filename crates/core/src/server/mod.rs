@@ -20,6 +20,7 @@ use crate::{
     import::Import,
     incognito, logs, mcp, mochis, policy,
     router::Routes,
+    settings,
     store::Tx,
     tickets, token, turns,
     update::{self, Place},
@@ -41,7 +42,7 @@ use hyper::{
 use hyper_util::rt::{TokioIo, TokioTimer};
 use reach::Listening;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Map, json};
 use std::{
     convert::Infallible,
     env,
@@ -54,7 +55,7 @@ use std::{
 };
 use strangers::Strangers;
 use tokio::{
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     sync::watch,
     time::{sleep, timeout},
 };
@@ -64,9 +65,6 @@ pub use answers::{Body, reply, whole};
 pub use reach::Reach;
 pub(crate) use who::LOOPBACK;
 pub use who::bearer;
-
-/// Where a core of this channel listens when nobody says: the first of these that is free.
-const PORTS: std::ops::RangeInclusive<u16> = 7347..=7356;
 
 struct Server {
     app: &'static App,
@@ -127,6 +125,10 @@ struct Record {
 #[derive(Default)]
 pub struct Start<'a> {
     pub port: Option<u16>,
+    /// The only address it answers at, whatever the settings say. `0.0.0.0` is all of them.
+    pub host: Option<String>,
+    /// How a proxy in front of it is reached.
+    pub public_url: Option<String>,
     /// The data folder of the Boite it takes over from.
     pub import: Option<Import<'a>>,
     /// Which of the Boites of this machine it is, `stable` or `dev`: a client tells them apart by it.
@@ -141,18 +143,23 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     done.inspect_err(|error| update::explain(dir, error))
 }
 
-async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Start<'_>) -> Result<Ending> {
+async fn serve(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending> {
     host::private_folder(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let record = dir.join("core.json");
     let last = fs::read(&record).ok().and_then(|text| serde_json::from_slice::<Record>(&text).ok());
     // Until this ends.
     let _lock = hold(dir, last.as_ref().map(|last| last.pid)).await?;
-    let listener = listen(port, last.as_ref().map(|last| last.port)).await?;
+    let listener = reach::listen(&start, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
 
-    let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port()), channel, import).await?;
+    let Start { host, public_url, import, channel, .. } = start;
+    let app = App::open(dir, program, format!("http://{}", reach::here(address)), channel, import).await?;
     update::settle(app).map_err(Error::into_anyhow)?;
+    if let Some(url) = public_url {
+        let change = Map::from_iter([("publicUrl".into(), url.into())]);
+        app.write(|tx| settings::set(tx, change)).map_err(Error::into_anyhow)?;
+    }
     let info = about::info(app, dir, Endpoint { host: address.ip().to_string(), port: address.port() });
     let written = Record {
         host: info.endpoint.host.clone(),
@@ -168,9 +175,9 @@ async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Star
     let server: &'static Server = Box::leak(Box::new(Server { app, token, info, ui, strangers: Strangers::new() }));
     log!(Info, "Boite {} started on {address}, process {}", server.info.version, server.info.pid);
     // Whoever started it may have stopped listening.
-    let _ = writeln!(io::stdout(), "boite-core ready http://{address}");
+    let _ = writeln!(io::stdout(), "boite-core ready {}", app.url);
     let here = Listening::open(server, listener);
-    tokio::spawn(reach::follow(server));
+    tokio::spawn(reach::follow(server, host.is_some()));
     let ending = server.ended().await;
     close(app, ending, here).await;
     Ok(ending)
@@ -214,20 +221,6 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     drop(here);
     log!(Info, "ended: {ending:?}");
     logs::close().await;
-}
-
-async fn listen(port: Option<u16>, last: Option<u16>) -> Result<TcpListener> {
-    if let Some(port) = port {
-        return TcpListener::bind(("127.0.0.1", port))
-            .await
-            .with_context(|| format!("could not listen on port {port}"));
-    }
-    for port in last.into_iter().chain(PORTS) {
-        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await {
-            return Ok(listener);
-        }
-    }
-    Ok(TcpListener::bind(("127.0.0.1", 0)).await?)
 }
 
 impl Server {
