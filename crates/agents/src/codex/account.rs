@@ -13,7 +13,11 @@ use api::{
     turns::Usage,
 };
 use serde_json::{Value, json};
-use std::array::from_fn;
+use std::{
+    array::from_fn,
+    collections::BTreeSet,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 /// Tokens as Codex counts them: the input, what of it the cache had, what of it the cache took, and the output.
 pub(super) type Counts = [u64; 4];
@@ -94,6 +98,8 @@ impl Codex {
 pub fn limits(said: &Value) -> Limits {
     let each = &said["rateLimitsByLimitId"];
     let plan = if each["codex"].is_object() { &each["codex"] } else { &said["rateLimits"] };
+    // The limits of something else are not those of the plan.
+    let plan = if matches!(plan["limitId"].as_str(), None | Some("codex")) { plan } else { &Value::Null };
     let windows = |seen: &Value| -> Vec<Window> {
         let short = if matches!(seen["planType"].as_str(), Some("free" | "go")) { 43_200 } else { 300 };
         let both = [("primary", short), ("secondary", 10_080)];
@@ -112,22 +118,42 @@ pub fn limits(said: &Value) -> Limits {
         windows: windows(plan),
         scoped_windows: spark.map(|windows| [("spark".into(), windows)].into()),
         reset_credits: count.map(|available_count| ResetCredits { available_count, next_expires_at: next() }),
-        credits: credits.is_object().then(|| Credits {
+        credits: credits["hasCredits"].is_boolean().then(|| Credits {
             kind: CreditKind::Balance,
             enabled: None,
             // It writes a number of dollars as a text.
-            remaining: credits["balance"].as_f64().or_else(|| credits["balance"].as_str()?.parse().ok()),
+            remaining: match credits["hasCredits"] == true {
+                true => credits["balance"].as_f64().or_else(|| credits["balance"].as_str()?.parse().ok()),
+                false => Some(0.0),
+            },
             limit: None,
             unlimited: credits["unlimited"] == true,
         }),
     }
 }
 
-/// The reset in reserve that is the first to be lost.
+/// The resets in reserve that can be used, as far as it tells of them.
+fn resets(said: &Value) -> impl Iterator<Item = &Value> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    list(&said["rateLimitResetCredits"]["credits"]).filter(move |reset| {
+        reset["status"] == "available"
+            && reset["resetType"] == "codexRateLimits"
+            && reset["id"].as_str().is_some_and(|id| !id.trim().is_empty())
+            // One whose end is not said may be over.
+            && (reset.get("expiresAt") == Some(&Value::Null) || reset["expiresAt"].as_i64().is_some_and(|at| at > now))
+    })
+}
+
+/// Whether it tells of every reset it counts. Without all of them nobody knows which is the first to be lost.
+pub fn is_whole(said: &Value) -> bool {
+    let count = said["rateLimitResetCredits"]["availableCount"].as_u64();
+    let known: BTreeSet<_> = resets(said).map(|reset| text(&reset["id"])).collect();
+    count.is_some_and(|count| count == 0 || count == known.len() as u64)
+}
+
+/// The reset in reserve that is the first to be lost. One that never ends can wait.
 pub fn next_reset(said: &Value) -> Option<&Value> {
-    let resets = list(&said["rateLimitResetCredits"]["credits"]);
-    let ready = resets.filter(|reset| reset["status"] == "available" && reset["resetType"] == "codexRateLimits");
-    ready.min_by_key(|reset| reset["expiresAt"].as_i64().unwrap_or(i64::MAX))
+    resets(said).min_by_key(|reset| reset["expiresAt"].as_i64().unwrap_or(i64::MAX))
 }
 
 fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
@@ -135,7 +161,7 @@ fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
     let label = match seen["windowDurationMins"].as_u64().unwrap_or(usual) {
         43_200.. => "Monthly".into(),
         10_080.. => "Weekly".into(),
-        minutes => format!("{} hours", minutes / 60),
+        minutes => format!("{} hours", minutes as f64 / 60.0),
     };
     let resets_at = seen["resetsAt"].as_i64().map(|seconds| Time(seconds * 1000));
     Some(Window { id: id.into(), label, used_percent, resets_at, primary: None, outside_percent: None })

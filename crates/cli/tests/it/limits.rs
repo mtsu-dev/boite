@@ -1,5 +1,7 @@
 //! How much of a plan is left: the programs are scripts, and the whole internet is a [`Stage`].
 
+mod others;
+
 use crate::{
     core::{Core, Folder},
     providers::script,
@@ -213,8 +215,8 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
         period: Period::Weekly,
         thresholds,
     };
-    let wrong = core.client.call::<accounts::SetAlert>(&alert(vec![20, 20])).await.unwrap_err();
-    assert!(wrong.message.contains("different"), "{}", wrong.message);
+    let wrong = core.client.call::<accounts::SetAlert>(&alert(vec![20, 100])).await.unwrap_err();
+    assert_eq!(wrong.message, "thresholds must be a list of at most 6 whole percentages left, from 0 to 99");
     let quotas = core.call::<accounts::SetAlert>(alert(vec![20, 70])).await;
     assert_eq!(quotas[0].alerts, Some([(Period::Weekly, vec![70, 20])].into()));
 

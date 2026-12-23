@@ -15,7 +15,11 @@ use std::mem::take;
 
 pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
     let mut codex = Talk::open(app, account).await?;
-    Ok(codex::limits(&codex.ask("account/rateLimits/read", json!({})).await?))
+    match codex.ask("account/rateLimits/read", json!({})).await? {
+        Ok(said) => Ok(codex::limits(&said)),
+        // Its own words can hold what the server of the account answered.
+        Err(_) => refuse!("Codex could not read the limits of this account. Look at its sign-in in Providers."),
+    }
 }
 
 /// A Codex that works on nothing: it answers for its account. It ends when this is dropped.
@@ -29,25 +33,25 @@ impl Talk {
         let (_, _, errand) = ask::start(app, account, Session::default())?;
         let mut talk = Self { errand, rpc: rpc::Rpc::default() };
         let info = json!({ "name": "boite", "title": "Boite", "version": *crate::update::VERSION });
-        talk.ask("initialize", json!({ "clientInfo": info, "capabilities": { "experimentalApi": true } })).await?;
+        let hello = json!({ "clientInfo": info, "capabilities": { "experimentalApi": true } });
+        if let Err(fault) = talk.ask("initialize", hello).await? {
+            refuse!("{fault}");
+        }
         let mut out = Out::default();
         rpc::notify(&mut out, "initialized", json!({}));
         talk.errand.write(out.stdin);
         Ok(talk)
     }
 
-    pub async fn ask(&mut self, method: &str, params: Value) -> Result<Value> {
+    /// Its answer, or the words it refuses with.
+    pub async fn ask(&mut self, method: &str, params: Value) -> Result<Result<Value, String>> {
         let mut out = Out::default();
         self.rpc.ask(&mut out, method, params, ());
         loop {
             self.errand.write(take(&mut out.stdin));
             match self.errand.next().await {
                 Said::Line(line) => match self.rpc.read(&line) {
-                    Some(rpc::Message::Answer { result: Ok(answer), .. }) => return Ok(answer),
-                    // Its own words can hold what the server of the account answered.
-                    Some(rpc::Message::Answer { .. }) => {
-                        refuse!("Codex could not read the limits of this account. Look at its sign-in in Providers.")
-                    }
+                    Some(rpc::Message::Answer { result, .. }) => return Ok(result.map_err(|fault| fault.message)),
                     Some(rpc::Message::Request { id, method, .. }) => {
                         rpc::refuse(
                             &mut out,
