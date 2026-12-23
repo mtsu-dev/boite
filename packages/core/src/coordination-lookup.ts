@@ -5,6 +5,7 @@ import { invalidParams } from './errors.ts';
 import { searchChat, type ChatSearch } from './chat-search.ts';
 import { assertSearchActive, searchJournalChat } from './journal-reads.ts';
 import { threadRef } from './contacts/project-policy.ts';
+import type { ReadAhead } from './journal/read-ahead.ts';
 
 /** At most this many words in a search. */
 const SEARCH_WORDS = 8;
@@ -116,6 +117,36 @@ export function readTranscript(db: Database, threadId: string, contact: AgentCon
 }
 
 /**
+ * The rows of a thread from its end, in the conversation's own order: an order
+ * by time reads and sorts the whole thread first. With `before`, those written
+ * earlier alone. A message's date sits behind its parts, up to thousands of
+ * pages of them, so it comes from the search index, which has it for every
+ * message but a system or an incognito one.
+ */
+function walkBack(threadId: string, before: number | undefined): [sql: string, ...params: (string | number)[]] {
+  if (before === undefined) return ['SELECT rowid AS row FROM messages WHERE thread_id = ? ORDER BY rowid DESC', threadId];
+  return [`SELECT rowid AS row FROM messages WHERE thread_id = ?
+    AND coalesce((SELECT k.created_at FROM message_search_keys k WHERE k.message_id = messages.id), created_at) < ? ORDER BY rowid DESC`, threadId, before];
+}
+
+/**
+ * Has the Worker of `journal/read-ahead.ts` read what `query` comes to before
+ * `readTranscript` runs: the walk to the end of the page, then its messages.
+ * The caller awaits, so it checks what the asker may read afterwards.
+ */
+export async function transcriptAhead(ahead: ReadAhead, threadId: string, query: TranscriptQuery): Promise<void> {
+  if (query.entry !== undefined) {
+    await ahead.rows('SELECT unicode(parts), created_at FROM messages WHERE id = ?', query.entry);
+    return;
+  }
+  const [walk, ...params] = walkBack(threadId, query.before);
+  // The row past the page only says that more remain: its content is not read.
+  const rows = await ahead.rows<{ row: number }>(`${walk} LIMIT ?`, ...params, query.limit + 1);
+  if (rows === null) return;
+  await ahead.rows('SELECT total(unicode(parts)), max(created_at) FROM messages WHERE rowid IN (SELECT value FROM json_each(?))', JSON.stringify(rows.slice(0, query.limit).map(({ row }) => row)));
+}
+
+/**
  * The newest `limit` entries before `before`, oldest first, and whether older
  * ones remain. Each carries the first `TRANSCRIPT_ENTRY_TEXT` characters of its text; a
  * longer one names its whole `length` and the `next` offset of the rest.
@@ -124,16 +155,18 @@ export function readTranscript(db: Database, threadId: string, contact: AgentCon
 export function transcript(db: Database, threadId: string, limit: number, before: number | undefined, held?: Held, sanitize?: (value: string) => string): { entries: AgentTranscriptEntry[]; more: boolean } {
   const entries: AgentTranscriptEntry[] = [];
   let more = false;
-  // The conversation's own order, walked back from its end on the thread index. An order by time reads and sorts the whole thread first.
-  const statement = db.prepare('SELECT id, role, parts, created_at FROM messages WHERE thread_id = ? AND created_at < ? ORDER BY rowid DESC');
+  const [walk, ...params] = walkBack(threadId, before);
+  // Its own statement: the walk stops early, and a cached statement left mid-iteration fails its next use.
+  const statement = db.prepare(walk);
   try {
-    for (const row of statement.iterate(threadId, before ?? Number.MAX_SAFE_INTEGER) as Iterable<Row>) {
+    for (const { row } of statement.iterate(...params) as Iterable<{ row: number }>) {
       if (entries.length === limit) { more = true; break; }
-      const { text, tools } = said(row, held, sanitize);
+      const message = db.query('SELECT id, role, parts, created_at FROM messages WHERE rowid = ?').get(row) as Row;
+      const { text, tools } = said(message, held, sanitize);
       // A message with neither text nor a tool: reasoning alone.
       if (text.length === 0 && tools.length === 0) continue;
       const page = stretch(text, 0, TRANSCRIPT_ENTRY_TEXT);
-      entries.push({ id: row.id, role: row.role, at: row.created_at, text: page.text, tools: pageTools(tools), ...(page.next === undefined ? {} : { length: text.length, next: page.next }) });
+      entries.push({ id: message.id, role: message.role, at: message.created_at, text: page.text, tools: pageTools(tools), ...(page.next === undefined ? {} : { length: text.length, next: page.next }) });
     }
   } finally { statement.finalize(); }
   return { entries: entries.reverse(), more };

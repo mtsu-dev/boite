@@ -1,6 +1,7 @@
 import { ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, type Attachment, type ImageAttachment, type Message, type MessagePart, type ProviderDescriptor } from '@boite/contracts';
 import { createHash } from 'node:crypto';
 import type { Journal } from './journal.ts';
+import { compactedMessages } from './journal/thread-stats.ts';
 import { refused } from './errors.ts';
 
 /** Character bounds are conservative transport limits, not a claimed token count. */
@@ -50,10 +51,7 @@ interface HistoryBoundary {
 function historyStart(journal: Journal, threadId: string): HistoryBoundary {
   const start = journal.getSetting(`${HISTORY_START_PREFIX}${threadId}`) as HistoryStart | undefined;
   const rowid = start === undefined ? null : journal.messageRowid(threadId, start.messageId);
-  const rows = journal.db
-    .query(`SELECT rowid AS row, id FROM messages WHERE thread_id = ? AND role IN ('assistant', 'system') AND parts LIKE '%"type":"compaction"%' ORDER BY rowid DESC`)
-    .all(threadId) as { row: number; id: string }[];
-  for (const row of rows) {
+  for (const row of compactedMessages(journal.db, threadId)) {
     if (rowid !== null && row.row <= rowid) break;
     const message = journal.getMessage(row.id, threadId);
     if (!message || (start && rowid === null && message.createdAt < start.at)) continue;

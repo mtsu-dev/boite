@@ -2,6 +2,7 @@ import { RpcErrorCode } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { RpcFailure } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
+import type { ColdReads } from './cold-reads.ts';
 import { ServerConnection } from './connection.ts';
 import { hello } from './hello.ts';
 import { clientField, logRpcTiming } from './connection-log.ts';
@@ -38,7 +39,7 @@ export function refuseFrame(connection: ServerConnection, raw: string, message: 
 }
 
 /** `signal` aborts when the connection closes before the answer; the hello path has none. */
-export async function handleFrame(core: Core, connection: ServerConnection, raw: string, signal?: AbortSignal): Promise<void> {
+export async function handleFrame(core: Core, connection: ServerConnection, raw: string, signal?: AbortSignal, cold?: ColdReads): Promise<void> {
   let frame: { id?: unknown; method?: unknown; params?: unknown; progress?: unknown };
   try {
     frame = JSON.parse(raw) as { id?: unknown; method?: unknown; params?: unknown; progress?: unknown };
@@ -74,11 +75,15 @@ export async function handleFrame(core: Core, connection: ServerConnection, raw:
   }
 
   const startedAt = performance.now();
+  const pages = cold?.before(connection, method, frame.params, signal) ?? null;
+  if (pages !== null && !(await pages)) return;
+  const ranAt = performance.now();
   try {
     // A synchronous read must leave before the next frame in the pump can
     // change the state and deliver its event ahead of this snapshot.
     // The handler's part up to its first await, or up to its throw, held the loop: a stall names it.
     const reply = core.loopWatch.run(`rpc ${clientField(method, 100)}`, () => core.router.dispatch(method, frame.params, { connection, ...(signal ? { signal } : {}) }));
+    cold?.held(method, performance.now() - ranAt);
     const result = reply instanceof Promise ? await reply : reply;
     logRpcTiming(core, connection, method, String(id), performance.now() - startedAt, null);
     // A client that counts what it receives gets a long answer in slices it can count.

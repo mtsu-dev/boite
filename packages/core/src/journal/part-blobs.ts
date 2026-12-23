@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { documentChars, documentStub, TOOL_DOCUMENTS_INLINE_CHARS, TOOL_OUTPUT_INLINE_CHARS, TOOL_OUTPUT_PREVIEW_CHARS } from '@boite/contracts';
 import type { Message, MessagePart, ToolDocument } from '@boite/contracts';
+import type { ReadAhead } from './read-ahead.ts';
 import { runWrite } from './statements.ts';
 import { attachmentMetadata, compactAttachment, isAttachment, previewDigests, type AttachmentPreviewOptions } from './attachment-previews.ts';
 
@@ -341,22 +342,48 @@ type MessageRow = { rowid: number; id: string; threadId: string; parts: string }
 /** What one bounded pass did: the last rowid it looked at, null once nothing is left. */
 export type PassResult = number | null;
 
+/** What a compaction pass works with besides the journal's connection. */
+export interface PassOptions {
+  /** Reads a row's pages before the event loop comes to them. */
+  ahead?: ReadAhead;
+  /** Runs what holds the event loop and tells the stall report what it took. */
+  timed?: <T>(label: string, run: () => T) => T;
+}
+
+/** Rows `moveInlineValues` looks at per call for the next heavy one, each on a page of its own at worst. */
+const SCAN_ROWS = 500;
+const SCAN = 'SELECT rowid AS rowid, id, octet_length(parts) AS bytes FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ' + SCAN_ROWS;
+
 /**
  * Moves the large values of one message written before `part_blobs` held
  * them, the first one after `afterRowid` whose row is at least
- * `BLOB_MIN_CHARS` bytes. Returns its rowid, or null once none is left. A
- * message still streaming is passed over: its row was written in the new shape
- * when it opened (`StreamBuffer.track`), and will be again when it ends.
+ * `BLOB_MIN_CHARS` bytes. Returns its rowid, or the last one looked at when
+ * `SCAN_ROWS` rows hold none, or null once none is left. A message still
+ * streaming is passed over: its row was written in the new shape when it opened
+ * (`StreamBuffer.track`), and will be again when it ends.
+ *
+ * The row is read twice on this thread, to take its values out and, when it is
+ * rewritten, to compare it and to free its pages: 5,200 pages for a 10 MB row.
+ * `ahead` finds it and reads them all first.
  */
-export async function moveInlineValues(db: Database, afterRowid: number, isOpen: (messageId: string) => boolean): Promise<PassResult> {
-  const row = db.query('SELECT rowid AS rowid, id, thread_id AS threadId, parts FROM messages WHERE rowid > ? AND octet_length(parts) >= ? ORDER BY rowid LIMIT 1')
-    .get(afterRowid, BLOB_MIN_CHARS) as MessageRow | null;
-  if (row === null) return null;
-  if (isOpen(row.id)) return row.rowid;
-  const [done] = await moveRows(db, [row], isOpen);
+export async function moveInlineValues(db: Database, afterRowid: number, isOpen: (messageId: string) => boolean, { ahead, timed = run }: PassOptions = {}): Promise<PassResult> {
+  type Scanned = { rowid: number; id: string; bytes: number };
+  const scanned = await ahead?.rows<Scanned>(SCAN, afterRowid) ?? timed(MOVE, () => db.query(SCAN).all(afterRowid) as Scanned[]);
+  const next = scanned.find(row => row.bytes >= BLOB_MIN_CHARS);
+  if (next === undefined) return scanned.length < SCAN_ROWS ? null : scanned.at(-1)!.rowid;
+  if (isOpen(next.id)) return next.rowid;
+  await ahead?.rows('SELECT unicode(parts), created_at FROM messages WHERE rowid = ?', next.rowid);
+  // Opened again, or the journal closed, while it was read.
+  if (isOpen(next.id)) return next.rowid;
+  const row = timed(MOVE, () => db.query('SELECT rowid AS rowid, id, thread_id AS threadId, parts FROM messages WHERE rowid = ? AND id = ?').get(next.rowid, next.id) as MessageRow | null);
+  if (row === null) return next.rowid;
+  const [done] = await moveRows(db, [row], isOpen, timed);
   // Written or opened while its values were compressed: the next tick reads it again.
   return done ? row.rowid : afterRowid;
 }
+
+const MOVE = 'journal compaction (message values)', RECODE = 'journal compaction (stored values)';
+const run = <T>(_label: string, work: () => T): T => work();
 
 /** The inline values of a stored part that the current rules move out: pictures beside an output that moved earlier too. */
 function inlineValues(part: Stored | null): string[] {
@@ -373,13 +400,13 @@ const STALE = new Error('the row changed while its values were compressed');
  * copy (SQLite reuses the largest rowid) is never written under the old id.
  * Returns, per row, whether it is done: moved, or nothing to move.
  */
-async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: string) => boolean): Promise<boolean[]> {
-  const parsed = rows.map(row => JSON.parse(row.parts) as (Stored | null)[]);
+async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: string) => boolean, timed: NonNullable<PassOptions['timed']>): Promise<boolean[]> {
+  const parsed = rows.map(row => timed(MOVE, () => JSON.parse(row.parts) as (Stored | null)[]));
   const values = parsed.map(parts => parts.flatMap(inlineValues));
   if (values.every(list => list.length === 0)) return rows.map(() => true);
   const packed = await packValues(values.flat());
   let guarded: ReturnType<Database['query']> | undefined;
-  return rows.map((row, at) => {
+  return rows.map((row, at) => timed(MOVE, () => {
     if (values[at]!.length === 0) return true;
     // Also true once the journal closed during the compression, before anything is prepared on it.
     if (isOpen(row.id)) return false;
@@ -395,7 +422,7 @@ async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: st
       if (error !== STALE) throw error;
       return false;
     }
-  });
+  }));
 }
 
 /**
@@ -404,21 +431,23 @@ async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: st
  * after `afterRowid`, reading about `budget` bytes of rows. A message still
  * streaming is passed over, as `moveInlineValues` does.
  */
-export async function moveInlineOutputs(db: Database, afterRowid: number, budget: number, isOpen: (messageId: string) => boolean): Promise<PassResult> {
+export async function moveInlineOutputs(db: Database, afterRowid: number, budget: number, isOpen: (messageId: string) => boolean, { timed = run }: PassOptions = {}): Promise<PassResult> {
   const next = db.query(`SELECT rowid AS rowid, id, thread_id AS threadId, parts FROM messages
     WHERE rowid > ? AND octet_length(parts) >= ${TOOL_OUTPUT_BLOB_MIN_CHARS} ORDER BY rowid LIMIT 1`);
   const rows: MessageRow[] = [];
   let cursor = afterRowid, read = 0;
-  while (read < budget) {
-    const row = next.get(cursor) as MessageRow | null;
-    if (row === null) break;
-    // A cheap test first: most rows have no tool output in that range.
-    if (row.parts.includes('"output":"') && !isOpen(row.id)) rows.push(row);
-    read += row.parts.length;
-    cursor = row.rowid;
-  }
+  timed(MOVE, () => {
+    while (read < budget) {
+      const row = next.get(cursor) as MessageRow | null;
+      if (row === null) break;
+      // A cheap test first: most rows have no tool output in that range.
+      if (row.parts.includes('"output":"') && !isOpen(row.id)) rows.push(row);
+      read += row.parts.length;
+      cursor = row.rowid;
+    }
+  });
   if (read === 0) return null;
-  const done = await moveRows(db, rows, isOpen);
+  const done = await moveRows(db, rows, isOpen, timed);
   // The cursor stops before the first row that could not be written.
   const stuck = done.indexOf(false);
   return stuck === -1 ? cursor : rows[stuck]!.rowid - 1;
@@ -430,28 +459,30 @@ export async function moveInlineOutputs(db: Database, afterRowid: number, budget
  * changed meanwhile (another digest, or already compressed) is left alone.
  * Returns the last rowid looked at, or null once none is left.
  */
-export async function recodePartBlobs(db: Database, afterRowid: number, budget: number, isClosed: () => boolean = () => false): Promise<PassResult> {
+export async function recodePartBlobs(db: Database, afterRowid: number, budget: number, isClosed: () => boolean = () => false, { timed = run }: PassOptions = {}): Promise<PassResult> {
   const next = db.query(`SELECT rowid AS rowid, field, data, digest FROM part_blobs WHERE rowid > ? AND codec = ${CODEC_TEXT} ORDER BY rowid LIMIT 1`);
   const rows: { rowid: number; field: string; data: string; digest: string }[] = [];
   let cursor = afterRowid, read = 0;
-  while (read < budget) {
-    const row = next.get(cursor) as { rowid: number; field: string; data: string; digest: string } | null;
-    if (row === null) break;
-    rows.push(row);
-    read += row.data.length;
-    cursor = row.rowid;
-  }
+  timed(RECODE, () => {
+    while (read < budget) {
+      const row = next.get(cursor) as { rowid: number; field: string; data: string; digest: string } | null;
+      if (row === null) break;
+      rows.push(row);
+      read += row.data.length;
+      cursor = row.rowid;
+    }
+  });
   if (rows.length === 0) return null;
   const packed = await packValues(rows.map(row => row.data));
   if (isClosed()) return afterRowid;
   const update = db.query(`UPDATE part_blobs SET data = ?, codec = ${CODEC_ZSTD}, preview = COALESCE(CAST(? AS TEXT), preview), chars = ? WHERE rowid = ? AND codec = ${CODEC_TEXT} AND digest = ?`);
   const measure = db.query(`UPDATE part_blobs SET chars = ? WHERE rowid = ? AND codec = ${CODEC_TEXT} AND digest = ? AND chars IS NULL`);
-  db.transaction(() => {
+  timed(RECODE, db.transaction(() => {
     for (const row of rows) {
       const zstd = packed.get(row.data);
       if (zstd) update.run(zstd, row.field === 'output' ? Buffer.from(row.data.slice(0, TOOL_OUTPUT_PREVIEW_CHARS), 'utf8') : null, row.data.length, row.rowid, row.digest);
       else measure.run(row.data.length, row.rowid, row.digest);
     }
-  })();
+  }));
   return cursor;
 }

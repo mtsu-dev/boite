@@ -24,6 +24,7 @@ import type { EventFrames, SocketData } from './server/connection.ts';
 import { OUTBOUND_MAX_BUFFERED_BYTES, ServerConnection } from './server/connection.ts';
 import { summaryRowSender } from './server/load-rows.ts';
 import { clientField, logConnectionClosed } from './server/connection-log.ts';
+import { ColdReads } from './server/cold-reads.ts';
 import { handleFrame, isLivenessHello, refuseFrame } from './server/frame.ts';
 import { authenticateToken } from './server/hello.ts';
 import { FrameQueue } from './server/frame-queue.ts';
@@ -88,6 +89,8 @@ export interface ServerOptions {
   host?: string;
   port?: number;
   helloTimeoutMs?: number;
+  /** How long a request holds the event loop before the next ones read ahead (`server/cold-reads.ts`); tests set 0. */
+  slowReadMs?: number;
   /** How long a relayed client may leave its buffer unread before it is told to reconnect; `OUTBOUND_CONGESTION_TIMEOUT_MS` by default. */
   relayCongestionTimeoutMs?: number;
   /**
@@ -423,7 +426,8 @@ export function startServer(options: ServerOptions): RunningServer {
     yield* relays.waitingPeers();
   }
   const frames = new Set<Promise<void>>();
-  const incoming = new FrameQueue((connection, raw, signal) => handleFrame(core, connection, raw, signal), {
+  const cold = new ColdReads(core, options.slowReadMs);
+  const incoming = new FrameQueue((connection, raw, signal) => handleFrame(core, connection, raw, signal, cold), {
     refuse: refuseFrame,
     warn: message => core.logs.record('warn', message, { source: 'rpc', event: 'rpc.detached-refused' }),
   });
