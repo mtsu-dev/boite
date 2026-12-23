@@ -360,7 +360,7 @@ impl App {
             self.hub.lock().send(To::Client(client), call.reply.frame(&Err::<(), _>(error)));
         }
         if started.elapsed() > Duration::from_millis(50) {
-            log!("slow: {} held its client for {:?}", request.method, started.elapsed());
+            log!(Debug, "slow: {} held its client for {:?}", request.method, started.elapsed());
         }
     }
 }

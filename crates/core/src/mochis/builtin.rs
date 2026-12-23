@@ -273,7 +273,7 @@ pub fn start(app: &'static App) -> Result<()> {
                 continue;
             }
             (own.domain, own.instructions) = (domain.into(), instructions.into());
-            log!("{}: the instructions of this version of Boite", own.name);
+            log!(Info, "{}: the instructions of this version of Boite", own.name);
             mochi.profile.revision += 1;
             mochi.profile.updated_at = tx.now;
             tx.put(&mochi)?;
