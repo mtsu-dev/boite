@@ -112,7 +112,7 @@ pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadP
         app.read(|view| Ok((directory::reachable(view, thread_id)?, reached(view, thread_id)?)))?;
     let (found, unavailable) = everywhere::<ask::Directory>(app, machines, Empty {}).await;
     agents.extend(found.into_iter().flat_map(|(from, all)| all.into_iter().map(move |one| theirs(&from, one))));
-    agents.iter_mut().for_each(|agent| name_us(app, &mut agent.core_id));
+    agents.iter_mut().for_each(|agent| name_us(app, &mut agent.core_id, &mut agent.machine));
     Ok(Directory { agents, unavailable })
 }
 
@@ -123,7 +123,7 @@ pub async fn search(Ctx { app, .. }: Ctx, SearchParams { thread_id, query }: Sea
         Ok((directory::find(view, reachable, &words)?, reached(view, thread_id)?))
     })?;
     let (found, unavailable) = everywhere::<ask::Search>(app, machines, Words { words }).await;
-    matches.iter_mut().for_each(|one| name_us(app, &mut one.contact.core_id));
+    matches.iter_mut().for_each(|Match { contact, .. }| name_us(app, &mut contact.core_id, &mut contact.machine));
     for (from, all) in found {
         matches.extend(all.into_iter().map(|one| Match { contact: theirs(&from, one.contact), ..one }));
     }
@@ -135,7 +135,7 @@ pub async fn read(Ctx { app, .. }: Ctx, asked: ReadParams) -> Result<Transcript>
     let target = address(app, target);
     if target.core_id == HERE {
         let mut found = app.read(|view| read::read(view, thread_id, target.thread_id, &page))?;
-        name_us(app, &mut found.contact.core_id);
+        name_us(app, &mut found.contact.core_id, &mut found.contact.machine);
         return Ok(found);
     }
     read::check(&page, false)?;

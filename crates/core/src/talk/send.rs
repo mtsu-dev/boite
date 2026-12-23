@@ -1,9 +1,9 @@
 //! A letter from one conversation to another.
 
-use super::{abroad, changed, config, mail, refusal};
+use super::{abroad, changed, config, directory, mail, refusal};
 use crate::{
     error::{Result, refuse},
-    group, letters, mochis,
+    group, letters, mochis, projects,
     store::{Db, Tx},
     team,
     timers::{self, Timer},
@@ -11,7 +11,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    letters::{Address, HERE, Letter, Mode, Origin},
+    letters::{Address, Correspondent, HERE, Letter, Mode, Origin},
     mochis as api_mochis,
     talk::{LONGEST, MergeBackParams, SendParams},
     threads::Thread,
@@ -66,7 +66,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
                 refuse!("{why}");
             }
             mochis::reached(tx, from.id, to, api_mochis::Origin::Touched)?;
-            letters::new(tx, letters::name(), Origin::Agent, &from, to, text)
+            named(tx, letters::new(tx, letters::name(), Origin::Agent, &from, to, text), &from, to)?
         }
         None => mail::letter(tx, &from, to, text)?,
     };
@@ -75,6 +75,20 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     turns::remember(tx, Some(&key), &id)?;
     post(tx, letter.clone())?;
     Ok(letters::find(tx, &id)?.unwrap_or(letter))
+}
+
+/// A letter with what its ends are now, for whoever reads it once they are gone.
+fn named(db: &Db, letter: Letter, from: &Thread, to: &Thread) -> Result<Letter> {
+    let own = directory::contact(db, from, config(db, from.id)?)?;
+    let from = Correspondent {
+        project: own.project,
+        agent: Some(own.agent),
+        branch: own.branch,
+        resources: own.resources,
+        mode: own.mode,
+        ..letter.from
+    };
+    Ok(Letter { from, to_project: projects::of(db, to)?.map(|project| project.name), ..letter })
 }
 
 /// A letter answers one that came from the same conversation.

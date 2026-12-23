@@ -21,7 +21,7 @@ use crate::{
     App,
     agent::started_by,
     error::{Result, refuse},
-    letters, mochis,
+    group, letters, mochis,
     router::Routes,
     settings::settings,
     store::{Db, Document, Tx},
@@ -246,15 +246,16 @@ fn told(app: &App, talk: Talk) -> Talk {
 }
 
 fn signed(app: &App, mut letter: Letter) -> Letter {
-    name_us(app, &mut letter.from.core_id);
-    name_us(app, &mut letter.to.core_id);
+    name_us(app, &mut letter.from.core_id, &mut letter.from.machine);
+    name_us(app, &mut letter.to.core_id, &mut letter.to_machine);
     letter
 }
 
 /// This core writes itself down as [`HERE`]. Whoever reads an address is given its id, which is good on every machine.
-fn name_us(app: &App, core_id: &mut String) {
+fn name_us(app: &App, core_id: &mut String, machine: &mut String) {
     if core_id == HERE {
         core_id.clone_from(&app.keys.id);
+        *machine = group::own_name();
     }
 }
 

@@ -253,6 +253,8 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     let woken = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
     assert_eq!(woken.execution.operation, Some(Operation::Delegation));
     let question = letters(&core, other).await.remove(0).letter;
+    let wrote = (question.from.project.as_deref(), question.from.agent.as_deref(), question.to_project.as_deref());
+    assert_eq!(wrote, (Some("project"), Some("echo echo"), Some("project")));
     let heard = core.last_words(other).await;
     holds(
         &heard,
