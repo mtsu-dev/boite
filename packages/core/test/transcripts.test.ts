@@ -411,6 +411,26 @@ test('Classic compacts a deleted conversation after 7 days, keeps its usage, and
   } finally { db.close(); }
 });
 
+test.each(['classic', 'delete'] as const)('%s has the Worker read what the purge of a deleted conversation comes to', async mode => {
+  await core();
+  const { threadId, file } = await importedThread();
+  await client.call('settings.set', { transcriptStorage: { mode } });
+  await client.call('threads.remove', { threadId });
+  age(threadId, file, 8);
+  const { journal, transcripts } = harness.core;
+  const own = journal.ahead.rows.bind(journal.ahead);
+  const still: boolean[] = [];
+  journal.ahead.rows = <T,>(sql: string, ...params: never[]): Promise<T[] | null> => {
+    if (sql.includes('FROM thread_deletions d')) still.push(journal.listDeletedThreads().some(thread => thread.id === threadId));
+    return own<T>(sql, ...params);
+  };
+  await transcripts.run();
+  expect(transcripts.progress().lastError).toBeNull();
+  expect(journal.getThread(threadId)).toBeNull();
+  expect(existsSync(file)).toBe(false);
+  expect(still).toEqual([true]);
+});
+
 test('a restored conversation is not compacted, and a session another thread names keeps its files', async () => {
   await core();
   const { threadId, file } = await importedThread();
