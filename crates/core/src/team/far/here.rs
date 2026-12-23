@@ -4,14 +4,16 @@
 //! is which of its conversations asks, and then only about the children that it had this one start.
 
 use super::{
-    Away, Guest, admit, next, state,
+    Away, Guest, admit, admit_guest, next, state,
     wire::{Allowed, Asked, GoesOn, Of, Page, Parent, Receipt, Route, Start, Started, Stop, Stopped, Stops, Words},
 };
 use crate::{
     App,
     error::{Error, Result, log, refuse},
     group::{self, Member, ask as operations},
-    letters, projects,
+    letters,
+    mochis::afar::here as steward,
+    projects,
     store::{Db, Document, Tx, View},
     team::{
         asking::give,
@@ -55,7 +57,7 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
     let here = group::own_name();
     let (stand_in, project) = app.read(|view| {
         admit(view, &from)?;
-        let project = project(view, start, &here)?;
+        let project = project(view, &from, start, &here)?;
         let mut stand_in = stand_in(view, &start.route.provider_id, projects::folder_of(&project, "")?)?;
         (stand_in.id, stand_in.project_id) = (parent, Some(project.id));
         stand_in.model = start.route.model.clone();
@@ -64,6 +66,7 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
         Ok((stand_in, project))
     })?;
     let chosen = route(app, &stand_in, &start.route, &here).await?;
+    let account = chosen.account_id;
     let ready =
         spawn::ready(app, &stand_in, chosen, start.context.clone(), start.permission_mode, start.worktree).await?;
     let child = app.write(|tx| {
@@ -72,6 +75,9 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
             return Ok(child);
         }
         admit(tx, &from)?;
+        if is_for_mochi(start) {
+            steward::of_child(tx, &from, parent, Some(project.id.as_str()), Some(account))?;
+        }
         let child = spawn::born(tx, &stand_in, ready, start.title.clone(), start.task.clone(), For::Elsewhere)?;
         let Start { parent: Parent { thread_id, title, project_id, project: of, .. }, .. } = &**start;
         tx.put(&Guest {
@@ -91,6 +97,7 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
             gone: false,
             workflow: start.workflow.unwrap_or_else(|| is_step(request)),
             ended: None,
+            mochi: is_for_mochi(start),
         })?;
         let name = &from.card.name;
         let by =
@@ -119,11 +126,12 @@ fn is_step(request: &str) -> bool {
     hash.is_some_and(|hash| hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
 }
 
+fn is_for_mochi(start: &Start) -> bool {
+    start.mochi == Some(true)
+}
+
 /// What a machine sends is no longer than what an agent of this one may say.
 fn check(start: &Start) -> Result<()> {
-    if start.mochi == Some(true) {
-        refuse!("delegation.start: this version of Boite does no work of a mochi for another machine");
-    }
     let parent = &start.parent;
     for (what, text, most) in [
         ("task", &start.task, spawn::TASK),
@@ -143,7 +151,11 @@ fn check(start: &Start) -> Result<()> {
 }
 
 /// Where a child works: in the project that was named, or in the one that has the name of its parent's.
-fn project(db: &Db, start: &Start, here: &str) -> Result<Project> {
+fn project(db: &Db, from: &Member, start: &Start, here: &str) -> Result<Project> {
+    if is_for_mochi(start) {
+        // Never one that has the name of its own.
+        return steward::of_child(db, from, start.parent.thread_id, start.project.as_deref(), None);
+    }
     if let Some(named) = &start.project {
         return threads::project(db, named);
     }
@@ -287,8 +299,7 @@ pub async fn stop(app: &'static App, from: Member, Stops { stops }: Stops) -> Re
 pub async fn letter(app: &'static App, from: Member, words: Words) -> Result<Receipt> {
     let Words { parent_id: parent, child_id: child, request_id, text, origin, seq, last, earlier_stops } = words;
     app.write(|tx| {
-        admit(tx, &from)?;
-        own(tx, &from, parent, child, "delegation.letter")?;
+        admit_guest(tx, &from, &own(tx, &from, parent, child, "delegation.letter")?)?;
         for before in earlier_stops.into_iter().chain([last]) {
             if let Some(seq) = before.stop {
                 halt(tx, child, seq, before.silent_stop == Some(true), before.workflow_stop == Some(true))?;
@@ -351,7 +362,7 @@ pub async fn is_wanted(app: &'static App, child: ThreadId) -> Option<bool> {
         let (to, asked) = app.read(|view| {
             let guest = view.get::<Guest>(child)?;
             let to = group::member(view, &guest.machine)?;
-            admit(view, &to)?;
+            admit_guest(view, &to, &guest)?;
             Ok((to, GoesOn { parent_id: guest.parent, child_id: child, stop: guest.stop }))
         })?;
         operations::ask::<operations::Resume>(app, &to, &asked).await

@@ -34,11 +34,12 @@ pub use join::{ROUTE as JOIN, unknown, welcome};
 pub use notify::{away, forward, subscribed};
 pub use roster::{Member, Roster};
 pub use tickets::enter;
-pub use visits::{call, has_answered, visit};
+pub use visits::{call, has_answered, soon, visit};
 
 use crate::{
     App, Caller, contacts, devices,
     error::{Error, Result, log, refuse},
+    mochis::afar,
     router::{Ctx, Routes},
     server,
     settings::settings,
@@ -70,7 +71,7 @@ use std::{
 };
 use tokio::{sync::watch, time::timeout};
 use view::{for_owner, shown};
-use visits::Peer;
+pub use visits::Peer;
 
 const DOCUMENT: &str = "group";
 /// When each machine last said something.
@@ -81,7 +82,7 @@ const FAREWELL: Duration = Duration::from_secs(6);
 /// What is known of the group only while the core runs.
 #[derive(Default)]
 pub struct Live {
-    peers: Mutex<HashMap<String, Peer>>,
+    pub peers: Mutex<HashMap<String, Peer>>,
     invited: Mutex<HashMap<String, join::Invited>>,
     /// How many machines came with an invitation.
     came: Mutex<Quota>,
@@ -193,6 +194,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     clients::settle(tx, roster)?;
     mail::settle(tx)?;
     far::settle(tx)?;
+    afar::settle(tx)?;
     tx.execute("DELETE FROM timers WHERE what LIKE '{\"Visit\":%'", [])?;
     for other in links::machines(tx, app)? {
         timers::set(tx, &Timer::Visit(other.card.core_id), tx.now)?;

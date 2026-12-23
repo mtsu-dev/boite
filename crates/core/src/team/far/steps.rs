@@ -2,7 +2,7 @@
 //! counts it among the subagents of the conversation.
 
 use super::{
-    Away, Guest, halt, next,
+    Away, Guest, next,
     there::{self, By},
     unread,
     wire::{Before, Ended, Used, Words},
@@ -71,7 +71,7 @@ pub fn stop(tx: &mut Tx, root: ThreadId, request: &str) -> Result<()> {
         Some(work) if work.halted.is_none() => work.halted = Some((seq, at_work)),
         _ => return Ok(()),
     }
-    halt(tx, away, false, false)
+    super::stop(tx, away, false)
 }
 
 /// The turn that the stop of a step ended here.

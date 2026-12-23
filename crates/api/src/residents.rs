@@ -3,6 +3,7 @@
 use crate::{
     AGENT, Done, MochiId, ProjectId, QuestionId, ThreadId, Time,
     call::methods,
+    letters::LetterStatus,
     none,
     permissions::Permission,
     pulls::Badge,
@@ -19,6 +20,8 @@ methods! {
     /// What a person does to a conversation, but to delete it.
     Act = "resident.act" (ActParams) -> Acted, AGENT;
     Answer = "resident.answer" (AnswerParams) -> Done, AGENT;
+    /// Words of a mochi for a conversation of another machine. One here gets a letter as any other.
+    Send = "resident.send" (SendParams) -> Sent, AGENT;
 }
 
 /// Who calls, and the projects where it works: nobody when the caller is no mochi.
@@ -33,9 +36,9 @@ pub struct Viewed {
     pub started: Option<Vec<ThreadId>>,
 }
 
+/// One of another machine is `<core>/<project>`, named `<machine>/<name>`, and its folder is not said.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ward {
-    /// With the id of its core and a `/` before it where that is another one.
     pub id: String,
     pub name: String,
     pub path: String,
@@ -143,4 +146,21 @@ pub struct AnswerParams {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub skip: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendParams {
+    pub thread_id: ThreadId,
+    pub machine: String,
+    pub target: ThreadId,
+    pub text: String,
+    /// The same request again sends nothing twice.
+    pub request_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Sent {
+    pub id: String,
+    pub status: LetterStatus,
 }

@@ -4,19 +4,21 @@
 //! that it was the mochi.
 
 use super::{
-    Mochi, called, desk, of_thread, pass, wakes,
+    Mochi,
+    afar::{self, here::Visitor, wire},
+    called, desk, of_thread, pass, wakes,
     words::{cut, text},
 };
 use crate::{
     asks,
     error::{Result, refuse},
-    messages, moves, pulls,
+    group, messages, moves, pulls,
     router::Ctx,
     store::{Db, Tx, View},
     talk, threads, turns, worktrees,
 };
 use api::{
-    Done,
+    Done, ThreadId,
     messages::Text,
     mochis::{Origin, Who},
     moves::MoveParams,
@@ -38,35 +40,48 @@ pub fn view(view: &View, asked: ThreadParams) -> Result<Viewed> {
     }
     let ward =
         |project: Project| Ward { id: project.id.to_string(), name: project.name, path: project.path, machine: None };
-    let projects = projects(view, &mochi)?.into_iter().map(ward).collect();
+    let mut projects: Vec<_> = projects(view, &mochi)?.into_iter().map(ward).collect();
+    projects.extend(afar::wards(view, view.app)?);
     Ok(Viewed { agent_id: Some(mochi.profile.id), name: Some(mochi.profile.own.name), projects, started: None })
 }
 
-pub fn list(view: &View, asked: ListParams) -> Result<Vec<Row>> {
-    const MOST: usize = 200;
-    refuse_elsewhere(asked.machine.as_ref())?;
+pub async fn list(ctx: Ctx, asked: ListParams) -> Result<Vec<Row>> {
+    match asked.machine.clone() {
+        Some(machine) => afar::list(ctx.app, asked, &machine).await,
+        None => ctx.app.read(|view| listed(view, &asked)),
+    }
+}
+
+fn listed(view: &View, asked: &ListParams) -> Result<Vec<Row>> {
     let mochi = called(view, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
     let projects = match &asked.project {
         Some(name) => vec![project(view, &mochi, name)?],
         None => projects(view, &mochi)?,
     };
+    rows(view, &projects, asked.archived == Some(true))
+}
+
+/// The conversations of some projects, those of the last change first.
+pub fn rows(db: &Db, projects: &[Project], archived: bool) -> Result<Vec<Row>> {
+    const MOST: usize = 200;
     let sql = "WHERE project = ?1 AND parent IS NULL AND archived = ?2 ORDER BY updated DESC";
     let mut found: Vec<Thread> = vec![];
     for project in projects {
-        found.extend(view.rows::<Thread>(sql, (project.id, asked.archived == Some(true)))?);
+        found.extend(db.rows::<Thread>(sql, (project.id, archived))?);
     }
     found.retain(|thread| thread.agent_session_id.is_none() && !thread.incognito);
     found.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
     found.truncate(MOST);
-    found.iter().map(|thread| row(view, thread)).collect()
+    found.iter().map(|thread| row(db, thread)).collect()
 }
 
 /// The projects where a mochi works: those that are there, but for the drafts of its person. One that comes with Boite
 /// has its own work.
 pub fn projects(db: &Db, mochi: &Mochi) -> Result<Vec<Project>> {
-    if mochi.profile.builtin.is_some() {
-        return Ok(vec![]);
-    }
+    if mochi.profile.builtin.is_some() { Ok(vec![]) } else { open_projects(db) }
+}
+
+pub fn open_projects(db: &Db) -> Result<Vec<Project>> {
     db.rows(
         "WHERE NOT coalesce(data ->> 'archived', 0) AND coalesce(data ->> 'kind', '') <> 'drafts' ORDER BY rowid",
         [],
@@ -86,26 +101,110 @@ pub fn closed(project: &Project) -> Option<String> {
 
 /// Whether a mochi does in a conversation what its person would.
 pub fn leads(db: &Db, mochi: &Mochi, thread: &Thread) -> Result<bool> {
-    if thread.agent_session_id.is_some() || thread.parent_thread_id.is_some() || thread.project_id.is_none() {
-        return Ok(false);
-    }
     if mochi.profile.builtin.is_some() {
-        return desk::started(db, mochi.profile.id, thread.id);
+        return Ok(is_ordinary(thread) && desk::started(db, mochi.profile.id, thread.id)?);
     }
-    Ok(projects(db, mochi)?.iter().any(|project| Some(project.id) == thread.project_id))
+    is_work(db, thread)
+}
+
+/// The work of its person: no mochi, no helper, in a project that is open.
+pub fn is_work(db: &Db, thread: &Thread) -> Result<bool> {
+    Ok(is_ordinary(thread) && open_projects(db)?.iter().any(|project| Some(project.id) == thread.project_id))
+}
+
+fn is_ordinary(thread: &Thread) -> bool {
+    thread.agent_session_id.is_none() && thread.parent_thread_id.is_none() && thread.project_id.is_some()
+}
+
+/// Who does what a person would in a conversation: a mochi, or one of another machine that looks after the projects here.
+#[derive(Clone)]
+pub enum Steward {
+    Own(Box<Mochi>),
+    Visitor(Box<Visitor>),
+}
+
+impl Steward {
+    /// The mochi that calls.
+    fn own(db: &Db, thread: ThreadId) -> Result<Self> {
+        Ok(Self::Own(Box::new(called(db, Who { thread_id: Some(thread), agent_id: None })?)))
+    }
+
+    /// The same as it is now, if it still is one, and a conversation that it leads.
+    pub fn led(&self, db: &Db, what: &str, target: ThreadId) -> Result<(Self, Thread)> {
+        let thread = db.find::<Thread>(target)?;
+        match self {
+            Self::Own(mochi) => {
+                let mochi = called(db, Who { thread_id: Some(mochi.thread()), agent_id: None })?;
+                match thread {
+                    Some(thread) if leads(db, &mochi, &thread)? => Ok((Self::Own(Box::new(mochi)), thread)),
+                    _ => refuse!("{target} is not an accessible project conversation"),
+                }
+            }
+            Self::Visitor(visitor) => {
+                let visitor = visitor.now(db)?;
+                match thread {
+                    Some(thread) if visitor.lease.all && is_work(db, &thread)? => {
+                        Ok((Self::Visitor(Box::new(visitor)), thread))
+                    }
+                    _ => refuse!(
+                        "{what}.target: {target} is not a thread of the projects available to {} from {} on {}",
+                        visitor.lease.name,
+                        visitor.machine.card.name,
+                        group::own_name()
+                    ),
+                }
+            }
+        }
+    }
+
+    fn projects(&self, db: &Db) -> Result<Vec<Project>> {
+        match self {
+            Self::Own(mochi) => projects(db, mochi),
+            Self::Visitor(visitor) if !visitor.lease.all => Ok(vec![]),
+            Self::Visitor(_) => open_projects(db),
+        }
+    }
+
+    /// One of the projects, by its id or its name.
+    fn project(&self, db: &Db, asked: &str) -> Result<Project> {
+        pick(self.projects(db)?, asked)
+    }
+
+    /// What it did stays on its desk, or comes there.
+    fn touch(&self, tx: &mut Tx, thread: ThreadId) -> Result<()> {
+        match self {
+            Self::Own(mochi) => desk::follow(tx, mochi.profile.id, thread, Origin::Touched),
+            Self::Visitor(visitor) => visitor.follow(tx, thread, false),
+        }
+    }
+
+    /// Says in a conversation that a mochi did something there, and not its person.
+    fn sign(&self, tx: &mut Tx, thread: &Thread, done: &str, rest: &str) -> Result<()> {
+        let who = match self {
+            Self::Own(mochi) => format!("{}, a mochi", mochi.name()),
+            Self::Visitor(visitor) => {
+                format!("{}, a personal mochi on {}", visitor.lease.name, visitor.machine.card.name)
+            }
+        };
+        wakes::remark(tx, thread.id, Text { text: format!("{done} by {who}{rest}."), ..Text::default() })
+    }
 }
 
 /// One of the projects, by its id or its name.
 fn project(db: &Db, mochi: &Mochi, asked: &str) -> Result<Project> {
+    pick(projects(db, mochi)?, asked)
+}
+
+fn pick(projects: Vec<Project>, asked: &str) -> Result<Project> {
     let asked = asked.trim();
     let is_it = |project: &Project| asked == project.id.as_str() || project.name.eq_ignore_ascii_case(asked);
-    match projects(db, mochi)?.into_iter().find(is_it) {
+    match projects.into_iter().find(is_it) {
         Some(project) => Ok(project),
         None => refuse!("{asked:?} is no active project; boite projects lists them"),
     }
 }
 
-fn row(db: &Db, thread: &Thread) -> Result<Row> {
+pub fn row(db: &Db, thread: &Thread) -> Result<Row> {
     let project = thread.project_id.map(|id| db.find::<Project>(id)).transpose()?.flatten();
     Ok(Row {
         id: thread.id,
@@ -130,55 +229,60 @@ fn row(db: &Db, thread: &Thread) -> Result<Row> {
     })
 }
 
-fn refuse_elsewhere(machine: Option<&String>) -> Result<()> {
-    if machine.is_some() {
-        refuse!("This version of Boite knows no other machine: leave it out.");
-    }
-    Ok(())
-}
-
-/// The mochi that calls, and a conversation that it leads.
-fn led(db: &Db, asked: &ReadParams) -> Result<(Mochi, Thread)> {
-    refuse_elsewhere(asked.machine.as_ref())?;
-    let mochi = called(db, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
-    match db.find::<Thread>(asked.target)? {
-        Some(thread) if leads(db, &mochi, &thread)? => Ok((mochi, thread)),
-        _ => refuse!("{} is not an accessible project conversation", asked.target),
+pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Detail> {
+    match &asked.machine {
+        Some(machine) => afar::read(ctx.app, asked.clone(), machine).await,
+        None => ctx.app.read(|view| {
+            let (_, thread) = Steward::own(view, asked.thread_id)?.led(view, "resident.thread", asked.target)?;
+            detail(view, &thread)
+        }),
     }
 }
 
-pub fn read(view: &View, asked: ReadParams) -> Result<Detail> {
+pub fn detail(db: &Db, thread: &Thread) -> Result<Detail> {
     const LONGEST: usize = 4_000;
-    let (_, thread) = led(view, &asked)?;
     let last = "WHERE thread = ?1 AND data ->> 'finishedAt' IS NOT NULL ORDER BY queued DESC, rowid DESC LIMIT 1";
-    let last = view.rows::<Turn>(last, [thread.id])?.pop();
-    let answer = last.map(|turn| messages::answer(view, turn.id)).transpose()?.flatten();
+    let last = db.rows::<Turn>(last, [thread.id])?.pop();
+    let answer = last.map(|turn| messages::answer(db, turn.id)).transpose()?.flatten();
     Ok(Detail {
-        thread: row(view, &thread)?,
-        questions: asks::questions(view, Some(thread.id))?,
-        permissions: asks::permissions(view, Some(thread.id))?,
+        thread: row(db, thread)?,
+        questions: asks::questions(db, Some(thread.id))?,
+        permissions: asks::permissions(db, Some(thread.id))?,
         last_answer: answer.map(|answer| cut(&answer, LONGEST)),
-        wake: thread.wake,
+        wake: thread.wake.clone(),
     })
 }
 
 pub async fn act(ctx: Ctx, asked: ActParams) -> Result<Acted> {
-    let (app, caller, client) = (ctx.app, ctx.caller, ctx.client);
+    if let Some(machine) = asked.on.machine.clone() {
+        return afar::act(ctx.app, asked, &machine).await;
+    }
+    let own = ctx.app.read(|view| Steward::own(view, asked.on.thread_id))?;
+    Ok(Acted { thread: act_as(ctx, &own, "resident.act", asked).await? })
+}
+
+/// Does it for that mochi. Gives how the conversation stands after it.
+pub async fn act_as(ctx: Ctx, who: &Steward, what: &str, asked: ActParams) -> Result<Row> {
+    let (app, caller, client, target) = (ctx.app, ctx.caller, ctx.client, asked.on.target);
     // These two take a while, and change the journal by themselves.
     let elsewhere = match asked.action {
-        Action::Recover => Some(recover(ctx, &asked).await?),
-        Action::Move => Some(go(ctx, &asked).await?),
+        Action::Recover => Some(recover(ctx, who, what, &asked).await?),
+        Action::Move => Some(go(ctx, who, what, &asked).await?),
         _ => None,
     };
     app.write_for(caller, Some(client), |tx| {
-        let (mochi, thread) = led(tx, &asked.on)?;
+        let (who, thread) = match who.led(tx, what, target) {
+            // It was done, and the project was taken back from that machine meanwhile.
+            Err(_) if elsewhere.is_some() && matches!(who, Steward::Visitor(_)) => return Ok(wire::hidden(target)),
+            led => led?,
+        };
         let done = elsewhere.map_or_else(|| change(tx, &thread, &asked), Ok)?;
         if let Some(done) = done {
             let why =
                 if asked.action == Action::Recover && !done.ends_with("again") { ": its folder was gone" } else { "" };
-            sign(tx, &mochi, &thread, &done, why)?;
+            who.sign(tx, &thread, &done, why)?;
         }
-        Ok(Acted { thread: row(tx, &tx.get(thread.id)?)? })
+        row(tx, &tx.get(thread.id)?)
     })
 }
 
@@ -207,13 +311,13 @@ fn change(tx: &mut Tx, thread: &Thread, asked: &ActParams) -> Result<Option<Stri
 }
 
 /// Gives a conversation a folder to work in again.
-async fn recover(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
+async fn recover(ctx: Ctx, who: &Steward, what: &str, asked: &ActParams) -> Result<Option<String>> {
     let app = ctx.app;
     let (thread_id, action, project_id) = app.read(|view| {
-        let (mochi, thread) = led(view, &asked.on)?;
-        let Some(action) = asked.recovery else { refuse!("resident.act.recovery: expected check, folder or worktree") };
+        let (who, thread) = who.led(view, what, asked.on.target)?;
+        let Some(action) = asked.recovery else { refuse!("{what}.recovery: expected check, folder or worktree") };
         let named = asked.project.as_ref().filter(|_| action == FolderAction::Folder);
-        let project = named.map(|named| project(view, &mochi, named)).transpose()?;
+        let project = named.map(|named| who.project(view, named)).transpose()?;
         Ok((thread.id, action, project.map(|project| project.id)))
     })?;
     let recovered = worktrees::recover(ctx, RecoverParams { thread_id, action, project_id }).await;
@@ -230,32 +334,37 @@ async fn recover(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
 }
 
 /// Has a conversation go on in another project.
-async fn go(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
+async fn go(ctx: Ctx, who: &Steward, what: &str, asked: &ActParams) -> Result<Option<String>> {
     let (thread_id, project) = ctx.app.read(|view| {
-        let (mochi, thread) = led(view, &asked.on)?;
-        Ok((thread.id, project(view, &mochi, asked.project.as_deref().unwrap_or_default())?))
+        let (who, thread) = who.led(view, what, asked.on.target)?;
+        Ok((thread.id, who.project(view, asked.project.as_deref().unwrap_or_default())?))
     })?;
     moves::to_project(ctx, MoveParams { thread_id, project_id: project.id, stop_background: None }).await?;
     Ok(Some(format!("Moved to {}", project.name)))
 }
 
-/// Says in a conversation that its mochi did something there, and not its person.
-fn sign(tx: &mut Tx, mochi: &Mochi, thread: &Thread, done: &str, rest: &str) -> Result<()> {
-    let text = format!("{done} by {}, a mochi{rest}.", mochi.name());
-    wakes::remark(tx, thread.id, Text { text, ..Text::default() })
+pub async fn answer(ctx: Ctx, asked: AnswerParams) -> Result<Done> {
+    if let Some(machine) = asked.on.machine.clone() {
+        return afar::answer(ctx.app, asked, &machine).await;
+    }
+    ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        let own = Steward::own(tx, asked.on.thread_id)?;
+        answer_as(tx, &own, "resident.answer", asked)
+    })
 }
 
-pub fn answer(tx: &mut Tx, asked: AnswerParams) -> Result<Done> {
-    let (mochi, thread) = led(tx, &asked.on)?;
+/// Answers in the place of its person.
+pub fn answer_as(tx: &mut Tx, who: &Steward, what: &str, asked: AnswerParams) -> Result<Done> {
+    let (who, thread) = who.led(tx, what, asked.on.target)?;
     let question = asks::questions(tx, Some(thread.id))?.into_iter().find(|open| open.id == asked.question_id);
     let Some(question) = question.filter(|question| !question.is_for_owner()) else {
-        refuse!("resident.answer.questionId: {} is not a pending question of {}", asked.question_id, thread.id);
+        refuse!("{what}.questionId: {} is not a pending question of {}", asked.question_id, thread.id);
     };
     let is_skipped = asked.skip == Some(true);
     let given = QuestionAnswer { option_ids: asked.option_ids, text: asked.text, ..QuestionAnswer::default() };
     let done = asks::answer(tx, question.id, (!is_skipped).then_some(given))?;
-    desk::follow(tx, mochi.profile.id, thread.id, Origin::Touched)?;
+    who.touch(tx, thread.id)?;
     let what = if is_skipped { "Question skipped" } else { "Question answered" };
-    sign(tx, &mochi, &thread, what, ", not by the user")?;
+    who.sign(tx, &thread, what, ", not by the user")?;
     Ok(done)
 }

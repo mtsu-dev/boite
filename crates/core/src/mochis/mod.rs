@@ -8,6 +8,7 @@
 //! [routine](routines) is a timer that tells it one, and a conversation of its [desk](desk) that ends tells it
 //! another. Where a turn of its own is over, [`ended`](wakes::ended) says what comes of it.
 
+pub mod afar;
 mod allowed;
 mod alone;
 mod apart;
@@ -56,7 +57,7 @@ pub mod triggers;
 mod view;
 mod wakes;
 
-pub use allowed::{check as check_route, check_pick, may_run};
+pub use allowed::{check as check_route, check_pick, may_run, may_run_afar};
 pub use alone::said_go;
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
@@ -190,7 +191,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SaveBrain>(folder::save);
     routes.write::<SetRoot>(folder::move_all);
     routes.write::<Note>(folder::note);
-    routes.write::<PutOnDesk>(desk::watch);
+    routes.call::<PutOnDesk, _>(desk::watch);
     routes.write::<Entrust>(given::entrust);
     routes.write::<Tell>(facts::from_outside);
     remote::routes(routes);
@@ -218,10 +219,11 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<setting::Request, _>(settings::request);
     routes.call::<setting::Apply, _>(settings::apply);
     routes.read::<residents::View>(resident::view);
-    routes.read::<residents::List>(resident::list);
-    routes.read::<residents::Read>(resident::read);
+    routes.call::<residents::List, _>(resident::list);
+    routes.call::<residents::Read, _>(resident::read);
     routes.call::<residents::Act, _>(resident::act);
-    routes.write::<residents::Answer>(resident::answer);
+    routes.call::<residents::Answer, _>(resident::answer);
+    routes.call::<residents::Send, _>(afar::send);
 }
 
 /// A turn is over. Whether its person is to hear of it, which is always so for one that no mochi made.

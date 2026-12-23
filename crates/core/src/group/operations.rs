@@ -8,6 +8,7 @@ use super::{
 use crate::{
     App,
     error::{Error, Result},
+    mochis::afar::{self, here as guests, wire as steward},
     moves::{self, parcel},
     settings::there,
     talk::{abroad, mail, read::Query},
@@ -21,7 +22,10 @@ use api::{
     team::{Models, ResultPage},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
 
 /// Something a machine asks of another.
 pub trait Operation {
@@ -102,11 +106,30 @@ operations! {
     MoveMochi = "bot.move", parcel::Parcel => parcel::Answer, moves::hear_mochi;
     /// Those, ahead of it.
     MochiFiles = "bot.move.files", parcel::Files => parcel::Held, moves::files;
+    /// Who the mochis of the two machines are.
+    Mochis = "bot.roster", steward::Cards => steward::Cards, afar::met;
+
+    /// The mochis here that look after the projects there, and what they follow.
+    Lease = "bot.lease", steward::Leases => steward::Page, guests::lease;
+    /// The conversations of those projects, for one of them.
+    BotThreads = "bot.threads", steward::Threads => steward::Rows, guests::threads;
+    /// One of these conversations.
+    BotThread = "bot.thread", steward::Thread => Value, guests::thread;
+    /// Something is to be done with it.
+    BotAct = "bot.act", steward::Act => steward::Done, guests::act;
+    /// An answer to what it asks.
+    BotAnswer = "bot.answer", steward::Answer => steward::Done, guests::answer;
+    /// A letter for it.
+    BotSend = "bot.send", steward::Send => steward::Sent, guests::send;
+    /// A new one, in one of those projects.
+    BotStart = "bot.start", steward::Start => Value, guests::start;
+    /// What happened there in the conversations that the mochis of the other side follow.
+    BotEvent = "bot.event", steward::Events => Value, afar::heard;
 
     /// How a setting stands there that an agent asks about.
     SettingRead = "setting.read", there::Which => there::Stand, there::read;
     /// It changed there.
-    SettingChanged = "setting.changed", there::Stand => serde_json::Value, there::heard;
+    SettingChanged = "setting.changed", there::Stand => Value, there::heard;
 }
 
 fn unknown(operation: &str) -> Error {

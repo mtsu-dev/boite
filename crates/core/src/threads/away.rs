@@ -9,7 +9,9 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
-    goals, import, incognito, letters, messages, mochis, moves, plugins, secrets,
+    goals, import, incognito, letters, messages,
+    mochis::{self, afar},
+    moves, plugins, secrets,
     settings::settings,
     store::{Tx, View},
     team::{self, far},
@@ -249,6 +251,7 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
 /// Its row is where it can come back from: nobody sees it any more.
 pub(super) fn removed(tx: &mut Tx, id: ThreadId, undoable: Option<bool>) -> Result<()> {
     tx.remove::<Thread>(id)?;
+    afar::stir(tx, id)?;
     tx.then(move |app| drop(app.asides.lock().remove(&id)));
     tx.emit(&Removed { thread_id: id, undoable });
     Ok(())

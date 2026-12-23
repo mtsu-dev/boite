@@ -9,6 +9,7 @@ use crate::{
         self, Member,
         ask::{self, SettingChanged, SettingRead},
     },
+    mochis::afar,
     store::Tx,
     team::far,
 };
@@ -17,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// What a machine lets the others of its group do on it.
-const SHARED: [&str; 2] = ["groupThreads", "groupBots"];
+const SHARED: [&str; 2] = ["groupThreads", BOTS];
+const BOTS: &str = "groupBots";
 
 #[derive(Serialize, Deserialize)]
 pub struct Which {
@@ -33,7 +35,7 @@ pub struct Stand {
 fn stand(settings: &Settings, key: &str) -> Result<Stand> {
     let value = match key {
         "groupThreads" => settings.group_threads,
-        "groupBots" => settings.group_bots,
+        BOTS => settings.group_bots,
         _ => return Err(Error::Invalid(format!("setting.key: expected {}", SHARED.join(" or ")))),
     };
     Ok(Stand { key: key.into(), value })
@@ -45,7 +47,12 @@ pub async fn read(app: &'static App, _: Member, Which { key }: Which) -> Result<
 
 /// It changed there.
 pub async fn heard(app: &'static App, from: Member, now: Stand) -> Result<Value> {
-    app.write(|tx| settle(tx, &from, &now))?;
+    app.write(|tx| {
+        if now.key == BOTS {
+            afar::allowed(tx, &from, now.value)?;
+        }
+        settle(tx, &from, &now)
+    })?;
     Ok(json!({ "ok": true }))
 }
 
@@ -60,6 +67,9 @@ fn settle(tx: &mut Tx, there: &Member, now: &Stand) -> Result<()> {
 
 /// They changed here. A machine that is off does not hear it.
 pub fn changed(tx: &mut Tx, before: &Settings, now: &Settings) -> Result<()> {
+    if before.group_bots != now.group_bots {
+        afar::opened(tx, now.group_bots)?;
+    }
     for key in SHARED {
         let value = stand(now, key)?.value;
         if value == stand(before, key)?.value {

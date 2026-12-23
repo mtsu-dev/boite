@@ -13,16 +13,19 @@ pub mod here;
 mod machines;
 pub mod news;
 pub mod steps;
+mod stops;
 pub mod there;
 pub mod threads;
 pub mod wire;
 
-pub use machines::{Wish, ask, called, dashed, named, unread};
+pub use machines::{Wish, ask, called, dashed, is_called, is_unknown, named, unread};
+pub use stops::{retire, stop, stop_all};
 
 use crate::{
     error::{Error, Result, refuse},
     goals,
     group::{self, Member},
+    mochis::afar::here as steward,
     projects,
     settings::settings,
     store::{Db, Row, Tx, View},
@@ -37,6 +40,7 @@ use api::{
     turns::TurnStatus,
 };
 use serde::{Deserialize, Serialize};
+use stops::Halt;
 use wire::State;
 
 /// The heaviest a child can be as its machine says it, in bytes.
@@ -74,15 +78,6 @@ pub struct Away {
     pub work: Option<steps::Work>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-struct Halt {
-    seq: i64,
-    /// Its parent stopped all it had, and needs not hear that it did.
-    silent: bool,
-    /// Its parent is put away, and so is the child.
-    retire: bool,
-}
-
 impl Row for Away {
     const TABLE: &'static str = "away";
     const NAME: &'static str = "subagent on another machine";
@@ -118,6 +113,9 @@ pub struct Guest {
     workflow: bool,
     #[serde(default)]
     ended: Option<(i64, TurnId)>,
+    /// Its parent is a mochi, which the owner of this machine lets into the projects and onto the accounts here.
+    #[serde(default)]
+    mochi: bool,
 }
 
 impl Row for Guest {
@@ -231,47 +229,11 @@ pub fn removed(tx: &mut Tx, id: ThreadId) -> Result<()> {
     retire(tx, id)
 }
 
-/// Its children elsewhere go with a parent that is put away. One whose machine did not say yet that it is there goes
-/// once it does.
-pub fn retire(tx: &mut Tx, root: ThreadId) -> Result<()> {
-    for away in tx.rows::<Away>("WHERE parent = ?1", [root])? {
-        halt(tx, away, true, true)?;
-    }
-    Ok(())
-}
-
 /// Nothing of a parent stays but the names of the children that have yet to hear of it.
 pub fn forget(tx: &mut Tx, root: ThreadId) -> Result<()> {
     tx.execute("DELETE FROM away WHERE parent = ?1 AND data ->> 'stop' IS NULL", [root])?;
     let empty = "UPDATE away SET data = json_set(data, '$.task', '', '$.title', '', '$.state', NULL) WHERE parent = ?1";
     tx.execute(empty, [root]).map(drop)
-}
-
-/// Stops a child elsewhere, as soon as its machine hears of it.
-pub fn stop(tx: &mut Tx, away: Away, silent: bool) -> Result<()> {
-    halt(tx, away, silent, false)
-}
-
-/// Stops all those of a parent, and says how many were at work as far as anybody knows here. The steps of a workflow go
-/// with its run.
-pub fn stop_all(tx: &mut Tx, root: ThreadId) -> Result<u32> {
-    let mut stopped = 0;
-    for away in tx.rows::<Away>("WHERE parent = ?1", [root])?.into_iter().filter(|away| away.work.is_none()) {
-        let works = away.thread().transpose()?.is_some_and(|thread| super::is_at_work(&thread));
-        stopped += u32::from(works);
-        stop(tx, away, true)?;
-    }
-    Ok(stopped)
-}
-
-fn halt(tx: &mut Tx, away: Away, silent: bool, retire: bool) -> Result<()> {
-    let seq = next(tx.now, away.seq);
-    let stop = match away.stop {
-        Some(before) => Halt { seq, silent: silent && before.silent, retire: retire || before.retire },
-        None => Halt { seq, silent, retire },
-    };
-    group::call(tx, &away.machine)?;
-    tx.put(&Away { seq, stop: Some(stop), ..away })
 }
 
 /// What a machine says of a child that it has, in its answer to a start or in its news.
@@ -361,6 +323,17 @@ fn admit(db: &Db, from: &Member) -> Result<()> {
         refuse!("{OFF}");
     }
     group::member(db, &from.card.core_id).map(drop)
+}
+
+/// The same for more work of a child here.
+fn admit_guest(db: &Db, from: &Member, guest: &Guest) -> Result<()> {
+    admit(db, from)?;
+    if guest.mochi {
+        let Thread { project_id, account_id, .. } = db.get(guest.id)?;
+        let project = project_id.as_ref().map(|project| project.as_str());
+        steward::of_child(db, from, guest.parent, project, Some(account_id))?;
+    }
+    Ok(())
 }
 
 /// How a child here stands, as its parent elsewhere is to see it.

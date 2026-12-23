@@ -12,7 +12,7 @@ mod state;
 pub use change::{answered, moved, rested};
 pub use done::{ended, goes_on, read, works_on};
 pub use projects::told;
-pub use start::{PROMPT, TITLE, answer, begin, note, note_letter, spawned, started_by, started_there};
+pub use start::{By, PROMPT, TITLE, answer, begin, note, note_letter, spawned, started_by, started_there};
 
 use crate::{App, error::Result, router::Routes, store::View};
 use agents::Env;

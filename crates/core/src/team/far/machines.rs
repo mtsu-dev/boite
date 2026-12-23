@@ -21,6 +21,13 @@ fn folded(name: &str) -> String {
     dashed(name).to_lowercase()
 }
 
+/// Whether an agent means this machine: by its name, its core or the start of that.
+pub fn is_called(Member { card, .. }: &Member, wanted: &str) -> bool {
+    let wanted = wanted.trim();
+    let is_start = wanted.len() >= 6 && wanted.chars().all(|letter| matches!(letter, '0'..='9' | 'a'..='f'));
+    card.core_id == wanted || folded(&card.name) == folded(wanted) || is_start && card.core_id.starts_with(wanted)
+}
+
 /// Another machine of the group by its name, its core or the start of that. `what` is the method that asks.
 pub fn named(view: &View, wanted: &str, what: &str) -> Result<Member> {
     let (wanted, own) = (wanted.trim(), group::own_name());
@@ -28,15 +35,7 @@ pub fn named(view: &View, wanted: &str, what: &str) -> Result<Member> {
     if group::roster(view)?.is_none() {
         refuse!("{what}.machine: this machine is in no group; --machine names another machine of its group");
     }
-    let is_start = wanted.len() >= 6 && wanted.chars().all(|letter| matches!(letter, '0'..='9' | 'a'..='f'));
-    let mut found: Vec<_> = others
-        .iter()
-        .filter(|Member { card, .. }| {
-            card.core_id == wanted
-                || folded(&card.name) == folded(wanted)
-                || is_start && card.core_id.starts_with(wanted)
-        })
-        .collect();
+    let mut found: Vec<_> = others.iter().filter(|other| is_called(other, wanted)).collect();
     if view.app.keys.id == wanted || found.is_empty() && folded(&own) == folded(wanted) {
         refuse!("{what}.machine: {own} is this machine; leave --machine out");
     }
@@ -95,13 +94,9 @@ pub async fn ask<O: Operation>(app: &'static App, to: &Member, body: &O::Body, w
              settings request groupThreads true --machine {} --why \"<{why}>\"",
             app.read(|view| Ok(called(&group::others(view, app)?, to)))?
         )),
-        Error::Refused(reason)
-            if reason.starts_with("operation: expected") || reason.starts_with("This machine does not know") =>
-        {
-            Error::Refused(format!(
-                "Boite on {name} is too old to {what}; the owner updates it in Settings, Machines and updates"
-            ))
-        }
+        Error::Refused(reason) if is_unknown(&reason) => Error::Refused(format!(
+            "Boite on {name} is too old to {what}; the owner updates it in Settings, Machines and updates"
+        )),
         Error::Refused(reason) => Error::Refused(format!("{name}: {reason}")),
         Error::Unavailable(reason) => Error::Unavailable(format!("{reason}{then}")),
         error => {
@@ -109,6 +104,11 @@ pub async fn ask<O: Operation>(app: &'static App, to: &Member, body: &O::Body, w
             unread(to)
         }
     })
+}
+
+/// Whether a machine refused what it was asked for because its Boite does not know it.
+pub fn is_unknown(reason: &str) -> bool {
+    reason.starts_with("operation: expected") || reason.starts_with("This machine does not know")
 }
 
 /// It answered, but what it said makes no sense.

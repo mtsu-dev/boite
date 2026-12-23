@@ -39,6 +39,8 @@ pub struct Parent {
     at: i64,
     #[serde(default)]
     stop: Option<i64>,
+    #[serde(default)]
+    mochi: bool,
 }
 
 /// Takes over the children elsewhere of a conversation, and its parent if it is itself such a child. If there is a reason
@@ -96,5 +98,6 @@ pub fn take_over(
         gone: false,
         workflow: false,
         ended: None,
+        mochi: it.mochi,
     })
 }

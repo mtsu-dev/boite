@@ -11,6 +11,7 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, log, refuse},
+    mochis::afar,
     moves,
     store::{Db, Tx},
     talk::mail,
@@ -45,6 +46,8 @@ pub struct Peer {
     pub missed: u32,
     /// Whether the last time it did not answer.
     away: bool,
+    /// What it was told of the mochis here.
+    pub mochis: afar::Told,
     noted: Option<Time>,
     /// One visit at a time.
     turn: Arc<tokio::sync::Mutex<()>>,
@@ -53,6 +56,14 @@ pub struct Peer {
 /// Something waits for a machine: it is visited now, even if it did not answer before.
 pub fn call(tx: &mut Tx, id: &str) -> Result<()> {
     timers::set(tx, &Timer::Visit(id.into()), tx.now)
+}
+
+/// Something waits for a machine that more may go with. One that is away hears it once it is back.
+pub fn soon(tx: &mut Tx, id: &str, after: Duration) -> Result<()> {
+    if tx.app.group.peers.lock().get(id).is_some_and(|peer| peer.away) {
+        return Ok(());
+    }
+    timers::set_first(tx, &Timer::Visit(id.into()), tx.now + after)
 }
 
 /// Tells a machine all that waits for it. Until it answers, this is tried again, less and less often.
@@ -118,6 +129,7 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
     let moved = moves::confirm(app, member).await;
     let asked = mail::hand_over(app, member).await?;
     far::news::hand_over(app, member).await?;
+    afar::hand_over(app, member).await?;
     moved?;
     app.write(|tx| match again(tx, id, &asked)? {
         // The list changed meanwhile: the timer is set for that already.
@@ -129,7 +141,7 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
 
 /// When a machine is to be visited again, if something still waits for it after the letters that were `asked` about.
 fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
-    if moves::waits(tx, id)? {
+    if moves::waits(tx, id)? || afar::waits(tx, id)? {
         return Ok(Some(tx.now));
     }
     let news = far::news::again(tx, tx.now, id)?;

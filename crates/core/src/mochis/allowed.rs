@@ -85,6 +85,22 @@ pub fn may_go_on(db: &Db, thread: &Thread) -> Result<bool> {
     allows(db, &mochi, &config, &to)
 }
 
+/// Refuses the child of a mochi on another machine a model that its person does not list. The accounts are up to the
+/// owner of that machine.
+pub fn may_run_afar(db: &Db, thread: ThreadId, provider: &str, model: Option<&str>) -> Result<()> {
+    let Some(mochi) = of_thread(db, thread)? else { return Ok(()) };
+    let team = mochi.config().subagents;
+    let same = |route: &api::team::Profile| route.provider_id == provider && Some(&*route.model) == model;
+    let is_listed = match &team.profiles[..] {
+        [] => team.any_model != Some(false),
+        listed => listed.iter().any(same),
+    };
+    if !is_listed {
+        refuse!("account/model access was withdrawn from this mochi");
+    }
+    Ok(())
+}
+
 /// Refuses a turn on what the person took back.
 pub fn check(db: &Db, thread: &Thread) -> Result<()> {
     if !may_go_on(db, thread)? {
