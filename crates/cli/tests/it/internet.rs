@@ -112,7 +112,8 @@ impl Internet {
         } else {
             ("200 OK", String::new())
         };
-        let answer = format!("HTTP/1.1 {status}\r\n{range}Content-Length: {}\r\n\r\n", body.len() - from);
+        let kind = if body.starts_with(b"{") { "Content-Type: application/json\r\n" } else { "" };
+        let answer = format!("HTTP/1.1 {status}\r\n{range}{kind}Content-Length: {}\r\n\r\n", body.len() - from);
         stream.write_all(answer.as_bytes()).await.ok()?;
         stream.write_all(&body[from.min(until)..until]).await.ok()?;
         stream.flush().await.ok()?;
