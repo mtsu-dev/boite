@@ -101,6 +101,13 @@ pub fn branch(session: &Session) -> Result<Option<String>> {
     Ok(Some(new))
 }
 
+/// Whether the conversation it goes on with is in the folder where pi looks for it.
+pub fn is_there(session: &Session) -> bool {
+    let kept = session.kept.as_deref().map(Path::new);
+    let found = kept.and_then(|kept| find(kept.parent()?, session.resume.as_ref()?));
+    found.is_some_and(|file| file.parent() == kept)
+}
+
 /// The one file of a conversation, in the folder of whichever has it.
 fn find(all: &Path, id: &str) -> Option<PathBuf> {
     let ending = file::ending(id);

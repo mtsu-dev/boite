@@ -5,7 +5,7 @@
 //! Each agent is held in its own words, in a file `protected.rs` beside its codec. This is the one place that calls
 //! them.
 
-use crate::{Env, Launch, Protocol, Session, acp, claude, codex, muse};
+use crate::{Env, Launch, Protocol, Session, acp, claude, codex, muse, pi};
 use api::threads::PermissionMode;
 use serde_json::{Map, Value, json};
 use std::{
@@ -107,11 +107,11 @@ pub fn refusal(protocol: Protocol, provider: &str, has_walls: bool) -> Option<&'
              boundary; generic ACP claims are insufficient",
         ),
         Protocol::Dsh => Some("DeepSeek Harness has no verified protected host boundary for its tools yet"),
+        _ if has_walls => None,
         Protocol::Pi => Some(
             "pi protected tools require its native extension and a supported native host boundary; native approvals \
              remain unavailable",
         ),
-        _ if has_walls => None,
         Protocol::Claude => {
             Some("Claude protected tools require a supported native host boundary and its userspace helper")
         }
@@ -137,11 +137,17 @@ pub fn keeps(protocol: Protocol, provider: &str, mode: PermissionMode) -> bool {
 }
 
 /// Nothing outside of its project is shown for it. Where an agent that reads what it finds around it works: beside the
-/// project, in a folder with nothing in it.
+/// project, in a folder with nothing in it. pi is told where it keeps its conversation.
 pub fn settle(protocol: Protocol, session: &mut Session) {
     session.attaches = false;
-    if let (Protocol::Acp | Protocol::Muse, Some(held)) = (protocol, &session.protected) {
-        session.cwd = Path::new(&held.folder).join("workspace").to_string_lossy().into_owned();
+    let Some(held) = &session.protected else { return };
+    let inside = |name: &str| Path::new(&held.folder).join(name).to_string_lossy().into_owned();
+    let (workspace, sessions) = (inside("workspace"), inside("sessions"));
+    if matches!(protocol, Protocol::Acp | Protocol::Muse | Protocol::Pi) {
+        session.cwd = workspace;
+    }
+    if protocol == Protocol::Pi {
+        session.kept = Some(sessions);
     }
 }
 
@@ -158,7 +164,8 @@ pub fn dress(
         Protocol::Codex => codex::protected::dress(launch),
         Protocol::Acp => return acp::protected::dress(session, launch, machine),
         Protocol::Muse => return muse::protected::dress(session, launch, machine),
-        Protocol::Echo | Protocol::Pi | Protocol::Dsh => {}
+        Protocol::Pi => return pi::protected::dress(session, launch, machine),
+        Protocol::Echo | Protocol::Dsh => {}
     }
     Ok(Wardrobe::default())
 }

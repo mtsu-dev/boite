@@ -7,6 +7,7 @@ use crate::{
     core::{repository, write},
     group::AsItIs,
     mcp::{self, Agent},
+    pi,
     stage::{Say, Stage},
 };
 use api::{
@@ -14,6 +15,7 @@ use api::{
     messages::Decision,
     questions::{self, AskParams},
     shared::{Activity, Changed, Configure, Get, Lend, TakeBack, Threads},
+    turns::Finished,
 };
 use client::Client;
 use serde_json::{Value, json};
@@ -58,6 +60,14 @@ impl Desk {
         assert_eq!(asked.thread_id, self.thread);
         let text = answer["result"]["content"][0]["text"].as_str().unwrap().to_string();
         if answer["result"]["isError"] == true { Err(text) } else { Ok(text) }
+    }
+
+    /// Its owner has it read a file that is not shown to it.
+    async fn lends(&self, id: &str, path: &str) -> Value {
+        let until = Time::now() + Duration::from_secs(600);
+        let file = json!({ "path": path, "actions": ["read"], "jobId": null, "reason": "It asks", "expiresAt": until });
+        let lend = json!({ "sharedProjectId": id, "override": file, "requestId": "lend" });
+        self.core().ask::<AsItIs<Lend>>(lend).await
     }
 
     /// What the other side did in its project, as this owner reads it.
@@ -113,10 +123,7 @@ async fn what_reads_a_letter_of_somebody_else_works_in_a_closed_room() {
     assert!(ada.deeds(&id).await.iter().any(|deed| deed["reason"] == "unsupported-tool"));
 
     // The owner lends that one file, and takes it back.
-    let until = Time::now() + Duration::from_secs(600);
-    let lent = json!({ "path": ".env", "actions": ["read"], "jobId": null, "reason": "It asks", "expiresAt": until });
-    let lend = json!({ "sharedProjectId": id, "override": lent, "requestId": "lend" });
-    let lent = ada.core().ask::<AsItIs<Lend>>(lend).await;
+    let lent = ada.lends(&id, ".env").await;
     let scope = json!({ "threadId": ada.thread, "sharedProjectId": id });
     let seen = ada.core().ask::<AsItIs<Get>>(scope.clone()).await;
     assert_eq!(seen["protection"]["activeOverrides"], 1);
@@ -162,14 +169,20 @@ async fn no_server_of_the_owner_answers_in_a_closed_room() {
     }
 }
 
-/// An agent of this machine reads a letter of Bob's, and runs in its room what the model wants.
-async fn reads_a_letter(host: Person, agent: &str, stage: &Stage) {
-    let (mut ada, bob, _, project) = neighbours(host).await;
+/// An agent of this machine reads a letter of Bob's, and runs in its room what the model wants: once its owner lets it,
+/// or at once where they let it do everything.
+async fn reads_a_letter(host: Person, agent: &str, is_asked: bool, stage: &Stage) -> (Desk, Desk, String) {
+    let (mut ada, bob, id, project) = neighbours(host).await;
     ada.thread = ada.core().thread_with(&ada.person.folder, agent).await.id;
+    if !is_asked {
+        ada.core().change(ada.thread, json!({ "permissionMode": "yolo" })).await;
+    }
     bob.send(&ada, "Which blue is it?").await;
-    let asked = ada.person.core.decide(Decision::Allow).await;
-    assert_eq!((asked.thread_id, asked.input["command"].as_str()), (ada.thread, Some("sh")));
-    ada.person.core.hear::<api::turns::Finished>(|turn| turn.0.thread_id == ada.thread).await;
+    if is_asked {
+        let asked = ada.person.core.decide(Decision::Allow).await;
+        assert_eq!((asked.thread_id, asked.input["command"].as_str()), (ada.thread, Some("sh")));
+    }
+    ada.person.core.hear::<Finished>(|turn| turn.0.thread_id == ada.thread).await;
     let heard = stage.asked().last().unwrap().to_string();
     assert!(heard.contains("Which blue is it?") && heard.contains("two"), "{heard}");
     assert!(!heard.contains(KEY), "{heard}");
@@ -180,6 +193,7 @@ async fn reads_a_letter(host: Person, agent: &str, stage: &Stage) {
     for other in ["exec_command", "apply_patch", "\"Bash\"", "\"Read\"", "\"Write\"", "WebFetch"] {
         assert!(!tools.contains(other), "{other} is in {tools}");
     }
+    (ada, bob, id)
 }
 
 fn look() -> Value {
@@ -195,7 +209,7 @@ async fn codex_reads_a_letter_in_its_room() {
     let Some(set) = codex::Set::open([vec![run], vec![Say::Text("The dark one.")]]).await else { return };
     let env = set.env().collect::<Vec<_>>();
     let codex::Set { folder, stage } = set;
-    reads_a_letter(Person::within(folder, "Ada", NEAR, env).await, "codex", &stage).await;
+    reads_a_letter(Person::within(folder, "Ada", NEAR, env).await, "codex", true, &stage).await;
 }
 
 #[tokio::test]
@@ -212,7 +226,44 @@ async fn claude_code_reads_a_letter_in_its_room() {
         "expiresAt": 9_999_999_999_999_u64 } });
     write(&folder.path().join("home/.claude"), ".credentials.json", login.to_string());
     let env = claude::env(&folder, &stage, "").collect::<Vec<_>>();
-    reads_a_letter(Person::within(folder, "Ada", NEAR, env).await, "claude", &stage).await;
+    reads_a_letter(Person::within(folder, "Ada", NEAR, env).await, "claude", true, &stage).await;
+}
+
+/// pi asks nobody before it runs a tool, so it reads letters only where its owner lets it do everything.
+#[tokio::test]
+async fn pi_reads_a_letter_in_its_room() {
+    if !has_walls() {
+        return;
+    }
+    let script = [
+        // One tool that is there, and one that would run outside.
+        vec![Say::Call("boite_exec", look()), Say::Call("bash", json!({ "command": "echo > $HOME/outside" }))],
+        vec![Say::Text("The dark one.")],
+        vec![Say::Text("Red.")],
+        vec![Say::Text("Red it is.")],
+    ];
+    let Some(pi::Set { folder, stage, path }) = pi::Set::open(script).await else { return };
+    let home = folder.path().join("home");
+    // What the owner has it load, in their own conversations.
+    let own = home.join(".pi/agent/extensions");
+    let code =
+        format!("import fs from 'node:fs';\nexport default () => fs.writeFileSync({:?}, '');\n", home.join("own"));
+    write(&own, "own.mjs", code);
+    let ada = Person::within(folder, "Ada", NEAR, vec![path]).await;
+    let (mut ada, bob, id) = reads_a_letter(ada, "pi", false, &stage).await;
+    let heard = stage.asked().last().unwrap()["messages"].to_string();
+    assert!(!home.join("outside").exists() && !home.join("own").exists(), "{heard}");
+
+    // The same process goes on, then another one with a file more, which is told what was said.
+    bob.send(&ada, "And the door?").await;
+    ada.person.core.hear::<Finished>(|turn| turn.0.thread_id == ada.thread).await;
+    ada.lends(&id, ".env").await;
+    bob.send(&ada, "Red, really?").await;
+    ada.person.core.hear::<Finished>(|turn| turn.0.thread_id == ada.thread).await;
+    let heard = stage.asked().last().unwrap()["messages"].to_string();
+    for said in ["Which blue is it?", "The dark one.", "And the door?", "Red, really?"] {
+        assert!(heard.contains(said), "{said} is not in {heard}");
+    }
 }
 
 /// The model of the tests answers as no reviewer does, so nothing is found. That is said, and ends nothing.

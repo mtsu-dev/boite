@@ -75,7 +75,10 @@ pub fn launch(session: &Session) -> Launch {
         None => args.push("--no-session".into()),
     }
     args.extend(model(session));
-    args.extend(context(session));
+    // One that is held in leaves out all of that and more, and has tools of ours that `--no-tools` would take away.
+    if session.protected.is_none() {
+        args.extend(context(session));
+    }
     let mut files = vec![];
     let mut add = |modules: &[(&str, &str)]| {
         let path = |name: &str| Path::new(&session.additions).join(name).to_string_lossy().into_owned();
