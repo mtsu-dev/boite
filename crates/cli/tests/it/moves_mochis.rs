@@ -82,6 +82,8 @@ async fn send(near: &mut Machine, far: &Machine, id: MochiId) -> moves::MochiMov
 /// It goes, and lives there alone, with all that it had.
 async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId) -> ThreadId {
     let (home, before) = (brain(near, id).await, files(&brain(near, id).await));
+    // What a write that was cut left there is no file of its brain.
+    fs::write(home.join(".MEMORY.md.0123456789abcdef01234567.tmp"), "half").unwrap();
     let moved = send(near, far, id).await;
     assert_eq!((moved.agent_id, &moved.machine), (id, &far.id));
     assert_eq!((has(near, id).await, has(far, id).await), (false, true));

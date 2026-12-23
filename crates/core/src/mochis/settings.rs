@@ -5,7 +5,7 @@
 //! mochi before its card is drawn, so that nobody is asked for what cannot be.
 
 use super::{
-    Mochi, all, allowed, alone, builtin, meant, profile, route_named, routines, schedule,
+    Mochi, all, allowed, alone, builtin, meant, pictures, profile, route_named, routines, schedule,
     words::{start, text},
 };
 use crate::{
@@ -93,7 +93,7 @@ impl State {
             Key::Name => Draft { name: self.free_name(tx, read_as(key, wanted)?)?, ..own },
             Key::Domain => Draft { domain: read_as(key, wanted)?, ..own },
             Key::Instructions => Draft { instructions: read_as(key, wanted)?, ..own },
-            Key::Avatar => Draft { avatar: read_as(key, wanted)?, ..own },
+            Key::Avatar => Draft { avatar: pictures::wanted(read_as(key, wanted)?)?, ..own },
             Key::Status => Draft { status: read_as(key, wanted)?, ..own },
             Key::Notify => Draft { notify: read_as(key, wanted)?, ..own },
             Key::Watch => Draft { watch_minutes: read_as(key, wanted)?, ..own },

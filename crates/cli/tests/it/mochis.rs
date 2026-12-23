@@ -1,7 +1,7 @@
 //! Mochis: who one is to its agent, what wakes it, and what its person hears of it.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, commands},
     team::alone,
 };
 use api::{
@@ -380,13 +380,17 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("approved: the mochi \"Ink\" exists") && told.contains(&made.agent.id.to_string()), "{told}");
 
-    let twin = json!({ "threadId": thread, "name": "ink" });
-    assert!(core.refused::<Create>(twin).await.message.contains("a mochi named \"Ink\" already exists"));
+    let twin = core.refused::<Create>(json!({ "threadId": thread, "name": "ink" })).await.message;
+    assert!(twin.contains("a mochi named \"Ink\" already exists"));
     core.set(json!({ "agentBotCreation": "free" })).await;
     let Wanted::Made(made) = core.ask::<Create>(json!({ "threadId": thread, "name": "Quill" })).await else {
         panic!("a card where the person asked for none")
     };
     assert_eq!((&*made.agent.own.name, made.agent.own.selection.effort.as_deref()), ("Quill", None));
+    core.turn(thread, &commands(["settings mochi create Sepia"])).await;
+    let shown = snapshot(&core).await;
+    let sepia = shown.profiles.iter().find(|profile| profile.own.name == "Sepia").expect("an agent makes one");
+    assert!(shown.routines.iter().any(|routine| routine.agent_id == sepia.id), "with its morning brief");
     core.stop().await;
 }
 

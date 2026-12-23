@@ -49,7 +49,7 @@ fn compared(cwd: &Path, path: &str, edits: &Edits) -> Result<AgentDiff> {
     let side = files::side(&cwd.join(path))?;
     let now = if let Side::Some(bytes) = &side { String::from_utf8_lossy(bytes).into_owned() } else { String::new() };
     let before = undone(edits, &now);
-    let partial = before.is_none();
+    let (partial, is_gone) = (before.is_none(), matches!(side, Side::None));
     let (old, new) = match before {
         Some(old) => (if old.is_empty() { Side::None } else { Side::Some(old.into()) }, side),
         None => {
@@ -59,7 +59,7 @@ fn compared(cwd: &Path, path: &str, edits: &Edits) -> Result<AgentDiff> {
     };
     let status = match (&old, &new) {
         (Side::None, _) => GitChangeStatus::Added,
-        (_, Side::None) => GitChangeStatus::Deleted,
+        _ if is_gone => GitChangeStatus::Deleted,
         _ => GitChangeStatus::Modified,
     };
     Ok(AgentDiff { diff: files::compare(path.into(), None, status, old, new), partial })

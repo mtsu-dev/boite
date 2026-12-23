@@ -283,6 +283,7 @@ async fn an_edit_and_a_pause_let_go_of_what_waits() {
     assert!(tested.outcome == Outcome::Fired && tested.turn_id.is_some());
     told(&mut core, thread).await;
     assert_eq!(core.ask::<Test>(test).await.turn_id, tested.turn_id, "the same one is sent once");
+    assert_eq!(snapshot(&core).await.status[0].today.wakes, 0, "its person began it");
     let edited = core.ask::<Save>(changed(&trigger, trigger.revision, json!({ "name": "Edited" }))).await.trigger;
     let late = core.refused::<Save>(changed(&trigger, trigger.revision, json!({ "name": "Late" }))).await;
     assert!(late.message.contains("expected revision"), "{}", late.message);

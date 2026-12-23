@@ -3,7 +3,10 @@
 //! What cannot go is refused before anything is sent, and by the machine it comes to before anything is written: a
 //! path that leaves the folder or that its system cannot write, a file that is not the one of the list.
 
-use crate::error::{Result, refuse};
+use crate::{
+    disk,
+    error::{Result, refuse},
+};
 use api::moves::Contents;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -86,6 +89,8 @@ fn walk(folder: &Path, under: &str, all: &mut Manifest) -> Result<()> {
             } else {
                 refuse!("{} is in too many folders", entry.path().display());
             }
+        } else if disk::is_part(name) {
+            continue;
         } else if kind.is_file() {
             all.files.push((path, entry.metadata()?.len(), String::new()));
         } else {

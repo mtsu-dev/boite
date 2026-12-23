@@ -200,7 +200,8 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
         .partition(|fact| is_asked(fact) || remote::is_from_one(&fact.key) || triggers::is_one(&fact.key));
     let due = alone.into_iter().filter(|fact| only.is_none() && fact.at <= tx.now);
     let first = due.min_by_key(|fact| (!is_asked(fact), triggers::is_test(&fact.key)));
-    let is_asked = first.as_ref().is_some_and(is_asked);
+    // Its person began it, in a conversation or with the test of a trigger: no wake of its own.
+    let is_asked = first.as_ref().is_some_and(|fact| is_asked(fact) || triggers::is_test(&fact.key));
     let told = match first {
         None => together(tx, mochi, only, others)?,
         Some(Waiting { key, text: prompt, .. }) => {

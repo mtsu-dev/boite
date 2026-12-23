@@ -3,7 +3,7 @@
 use super::{Mochi, all, meant, profile};
 use crate::{
     App, disk,
-    error::{Error, Result},
+    error::{Error, Result, refuse},
     router::Ctx,
     store::Tx,
     token::hash,
@@ -18,6 +18,7 @@ use std::{
     path::PathBuf,
     time::{Duration, SystemTime},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 const LARGEST: usize = 512 * 1024;
 /// How long one that nobody wears is kept: a person who tries several wears one of them soon.
@@ -39,11 +40,17 @@ pub async fn put(ctx: Ctx, asked: PutPictureParams) -> Result<Picture> {
     let Some(((kind, extension, start), text)) = kind else {
         return Err(wrong(format!("expected data:<type>;base64,<bytes> with a type among {kinds}"), json!({})));
     };
-    if text.len() > LARGEST.div_ceil(3) * 4 {
+    let too_large = || {
         let why = format!("expected a base64 data: URL of at most {LARGEST} bytes");
-        return Err(wrong(why, json!({ "max": LARGEST })));
+        Err(wrong(why, json!({ "max": LARGEST })))
+    };
+    if text.len() > LARGEST.div_ceil(3) * 4 {
+        return too_large();
     }
     let bytes = BASE64_STANDARD.decode(text).unwrap_or_default();
+    if bytes.len() > LARGEST {
+        return too_large();
+    }
     if !bytes.starts_with(start) {
         return Err(wrong(format!("the bytes are not a {kind} image"), json!({ "expected": kind })));
     }
@@ -65,6 +72,30 @@ pub async fn get(ctx: Ctx, asked: Picture) -> Result<PictureData> {
         Error::Gone(why, json!({ "field": "avatar" }))
     };
     Ok(PictureData { data_url: found.ok_or_else(missing)? })
+}
+
+/// The face that an agent asks for.
+pub fn wanted(avatar: String) -> Result<String> {
+    if !is_face(avatar.trim()) {
+        refuse!(
+            "avatar: expected one or two characters (an emoji, letters), a robot code such as bot:d.1.2.3.4.1.1.0, an imported picture (img:<16 hex digits>), or \"\" for the robot its id draws"
+        );
+    }
+    Ok(avatar)
+}
+
+fn is_face(avatar: &str) -> bool {
+    let is_robot = avatar.strip_prefix("bot:").is_some_and(|code| {
+        let mut parts = code.split('.');
+        let kind = parts.next().is_some_and(|kind| matches!(kind, "a" | "b" | "c" | "d"));
+        let numbers: Vec<_> = parts.collect();
+        let is_number = |part: &&str| matches!(part.len(), 1 | 2) && part.bytes().all(|byte| byte.is_ascii_digit());
+        kind && matches!(numbers.len(), 4 | 7) && numbers.iter().all(is_number)
+    });
+    let is_picture = avatar
+        .strip_prefix("img:")
+        .is_some_and(|id| id.len() == 16 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+    is_robot || is_picture || avatar.graphemes(true).count() <= 2
 }
 
 /// The face that a mochi has, for another to wear: one that nobody chose is drawn from its id.
@@ -99,7 +130,7 @@ pub fn has(app: &App, avatar: &str) -> bool {
 pub fn wear(tx: &mut Tx, asked: SetAvatarParams) -> Result<Profile> {
     let mochi = meant(tx, asked.thread_id, asked.agent.as_deref())?;
     let seen = mochi.profile.revision;
-    profile::change(tx, mochi, seen, [("avatar".to_string(), json!(asked.avatar))].into_iter().collect())
+    profile::change(tx, mochi, seen, [("avatar".to_string(), json!(wanted(asked.avatar)?))].into_iter().collect())
 }
 
 fn folder(app: &App) -> PathBuf {

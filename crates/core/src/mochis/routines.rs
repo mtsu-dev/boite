@@ -17,7 +17,7 @@ use api::{
     routines::{Builtin, Routine, RoutineParams, SaveParams, Schedule},
     threads::{PermissionMode, Thread},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 pub const MOST: usize = 50;
@@ -88,6 +88,16 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Routine> {
     }
     // Whoever names the conversation of a mochi speaks for it.
     let of_agent = asked.thread_id.is_some() || matches!(tx.caller, Caller::Agent(_));
+    write(tx, &mochi, before, asked.value, of_agent)
+}
+
+fn write(
+    tx: &mut Tx,
+    mochi: &Mochi,
+    before: Option<Routine>,
+    value: Map<String, Value>,
+    of_agent: bool,
+) -> Result<Routine> {
     let new = json!({ "id": RoutineId::new(), "revision": 0, "createdAt": tx.now, "enabled": true });
     let mut fields = before.as_ref().map_or(Ok(new), serde_json::to_value)?;
     let state = [
@@ -102,12 +112,12 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Routine> {
         "checkSeen",
         "quietRun",
     ];
-    if of_agent && before.is_none() && asked.value.get("builtin").is_some_and(|builtin| !builtin.is_null()) {
+    if of_agent && before.is_none() && value.get("builtin").is_some_and(|builtin| !builtin.is_null()) {
         refuse!(
             "builtin: only the owner adds the morning brief; ask for it with boite settings mochi request morningBrief <HH:mm> --why <reason>"
         );
     }
-    for (name, value) in asked.value {
+    for (name, value) in value {
         // An agent sends back what it was shown; how the routine went is not for it to say.
         if !state.contains(&name.as_str()) || (name == "builtin" && before.is_none()) {
             fields[name] = value;
@@ -124,9 +134,9 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Routine> {
     routine.apart = routine.apart.filter(|apart| *apart);
     routine.schedule = schedule::checked(routine.schedule)?;
     if of_agent {
-        refuse_agent(tx, &mochi, before.as_ref(), &routine)?;
+        refuse_agent(tx, mochi, before.as_ref(), &routine)?;
     }
-    refuse_more(tx, &mochi, before.as_ref(), &routine)?;
+    refuse_more(tx, mochi, before.as_ref(), &routine)?;
     rearm(before.as_ref(), &mut routine, tx.now);
     routine.revision += 1;
     tx.put(&routine)?;
@@ -205,14 +215,15 @@ pub fn arm(tx: &mut Tx, routine: &Routine) -> Result<()> {
     }
 }
 
-/// The brief of a new mochi, which its person may change.
+/// The brief of a new mochi, which its person may change, whoever made the mochi.
 pub fn morning(tx: &mut Tx, mochi: MochiId, time: Option<&str>) -> Result<()> {
     let schedule = json!({ "kind": "daily", "time": time.unwrap_or(MORNING_TIME), "timezone": schedule::zone() });
     let value = json!({
         "agentId": mochi, "name": "Morning brief", "prompt": MORNING, "schedule": schedule, "builtin": "morning", "apart": true,
     });
     let Value::Object(value) = value else { return Ok(()) };
-    save(tx, SaveParams { id: None, expected_revision: None, thread_id: None, value }).map(drop)
+    let mochi = tx.get(mochi)?;
+    write(tx, &mochi, None, value, false).map(drop)
 }
 
 pub fn brief(db: &Db, mochi: MochiId) -> Result<Option<Routine>> {

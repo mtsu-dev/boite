@@ -62,6 +62,7 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
         ("projects", json!(["project"]), "reaches every active project"),
         ("eventWakes", json!(true), "no longer a mochi setting"),
         ("alone", json!("push"), "only after the user answered Go"),
+        ("avatar", json!("a robot"), "one or two characters"),
     ] {
         let told = core.refused::<Request>(about(key, value)).await.message;
         assert!(told.contains(why), "{key}: {told}");
