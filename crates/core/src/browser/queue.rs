@@ -4,14 +4,17 @@
 use super::{commands, tabs::Held};
 use crate::{
     App,
-    error::{Result, log, refuse},
+    error::{Result, refuse},
     hub::ClientId,
+    logs::story,
 };
 use api::{
     ThreadId, Time,
     browser::{Action, Blocking, Reply, Step, Stuck},
+    logs::Level,
 };
 use parking_lot::Mutex;
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::Notify,
@@ -147,12 +150,13 @@ pub async fn run(
     };
     let (action, step, now) = (&running.action, said(told.step), Time::now());
     let on = told.tab.map(|tab| format!(" on tab {tab}")).unwrap_or_default();
-    log!(
+    let message = format!(
         "Browser {action} of thread {thread}{on} stalled at its {step} step for {} ms, {} ms after it started; its \
          queue moved on",
         (now - told.since).as_millis(),
         (now - running.since).as_millis()
     );
+    story::about(thread, Level::Warn, ("browser", "browser.command-stalled"), message, Value::Null);
     if let Some(tab) = held {
         // It may still change its page: until it ends, nothing else is done there.
         app.browsers.edit(thread, &tab, |held| held.stuck = Some(Stuck { action: action.clone(), since: now.0 }));

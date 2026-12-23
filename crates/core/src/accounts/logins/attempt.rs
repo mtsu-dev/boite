@@ -9,13 +9,18 @@ use crate::{
     App,
     errand::{Errand, Said},
     error::{Result, log},
+    logs::story,
     providers::Provider,
 };
 use agents::Out;
-use api::accounts::{
-    Account, AccountStatus, Login,
-    LoginState::{self, Failed},
+use api::{
+    accounts::{
+        Account, AccountStatus, Login,
+        LoginState::{self, Failed},
+    },
+    logs::Level,
 };
+use serde_json::json;
 use std::{borrow::Cow, mem::take, pin::pin, sync::Arc, time::Duration};
 use tokio::{
     sync::mpsc,
@@ -160,7 +165,9 @@ impl Attempt {
             Err((why, _)) if why == CANCELLED => log!(Info, "Login cancelled for account {id} of {agent}"),
             Err((why, code)) => {
                 let why = if why.is_empty() { "no reason printed".into() } else { sites(why) };
-                log!("Login failed for account {id} of {agent}, exit code {code}: {why}");
+                let message = format!("Login failed for account {id} of {agent}, exit code {code}: {why}");
+                let data = json!({ "accountId": id, "providerId": agent, "exitCode": code });
+                story::told(Level::Warn, "accounts", "account.login.failed", message, data);
             }
         }
         if ended.is_ok() {

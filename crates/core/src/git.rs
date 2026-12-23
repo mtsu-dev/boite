@@ -11,14 +11,16 @@ pub use status::look;
 use crate::{
     error::{Error, Result, log, refuse},
     files,
+    logs::story,
     router::Routes,
 };
 use api::{
     ThreadId,
     git::{Diff, Status},
+    logs::Level,
     threads::ThreadParams,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
@@ -171,7 +173,9 @@ impl Git {
         let is_late = took >= self.limit;
         let took = took.as_secs_f32();
         match output {
-            None if is_late => log!("{of}git {what} did not end within {} s", self.limit.as_secs()),
+            None if is_late => {
+                self.warn("git.timeout", format!("git {what} did not end within {} s", self.limit.as_secs()));
+            }
             // Who asked for it hears why.
             None => log!(Debug, "{of}git {what} did not start"),
             Some(output) if !output.status.success() => {
@@ -182,11 +186,18 @@ impl Git {
                 if is_answer {
                     log!(Debug, "{of}git {what} ended with {code} after {took:.1} s: {why}");
                 } else {
-                    log!("{of}git {what} ended with {code} after {took:.1} s: {why}");
+                    self.warn("git.failed", format!("git {what} ended with {code} after {took:.1} s: {why}"));
                 }
             }
             Some(_) if took > SLOW.as_secs_f32() => log!(Debug, "{of}git {what} took {took:.1} s"),
             Some(_) => {}
+        }
+    }
+
+    fn warn(&self, event: &str, message: String) {
+        match self.thread {
+            Some(thread) => story::about(thread, Level::Warn, ("git", event), message, Value::Null),
+            None => story::told(Level::Warn, "git", event, message, Value::Null),
         }
     }
 

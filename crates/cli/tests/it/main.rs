@@ -78,6 +78,7 @@ mod plugins;
 mod pointer;
 mod policy;
 mod presence;
+mod problems;
 mod projects;
 mod providers;
 mod pulls;
