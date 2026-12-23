@@ -190,17 +190,19 @@ fn about(error: Error, thread: ThreadId) -> Error {
 
 /// What changed in a folder since its last commit. However many ask at once, git is asked once.
 pub async fn status(statuses: &Shared<PathBuf, GitStatus>, cwd: &Path) -> Result<GitStatus> {
-    let look = async {
-        let git = Git::at(cwd);
-        let (status, counts, prefix) = try_join!(
-            git.run(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"]),
-            // It fails before the first commit, when no line counts.
-            git.finish(["diff-index", "--numstat", "-M", "--no-ext-diff", "--no-textconv", "-z", "HEAD"], &[]),
-            git.line(["rev-parse", "--show-prefix"]),
-        )?;
-        Ok(read_status(&status, &read_counts(&counts.stdout), &prefix))
-    };
-    statuses.get(cwd.into(), look).await
+    statuses.get(cwd.into(), look(cwd)).await
+}
+
+/// The same for whoever just changed something: an answer that others already wait for may be of before that.
+pub async fn look(cwd: &Path) -> Result<GitStatus> {
+    let git = Git::at(cwd);
+    let (status, counts, prefix) = try_join!(
+        git.run(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"]),
+        // It fails before the first commit, when no line counts.
+        git.finish(["diff-index", "--numstat", "-M", "--no-ext-diff", "--no-textconv", "-z", "HEAD"], &[]),
+        git.line(["rev-parse", "--show-prefix"]),
+    )?;
+    Ok(read_status(&status, &read_counts(&counts.stdout), &prefix))
 }
 
 type Counts = HashMap<Vec<u8>, (Option<u32>, Option<u32>)>;
