@@ -5,7 +5,6 @@ use crate::{
     DEVICE, Done, RequestId, ThreadId, Time, TurnId,
     call::{events, methods},
     messages::Decision,
-    none,
     threads::AboutParams,
 };
 use serde::{Deserialize, Serialize};

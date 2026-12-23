@@ -20,7 +20,7 @@ use crate::{
     remote::Access,
     routines::Routine,
     rules::given,
-    settings::{Requested, SettingAsk},
+    settings::Requested,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

@@ -23,7 +23,9 @@ use agents::{Env, Protocol};
 use api::{
     AccountId, Json,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
-    merge, providers,
+    merge,
+    policy::Fault,
+    providers,
 };
 pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
 use file::{File, Kind, Profile};
@@ -32,7 +34,7 @@ use find::{Found, Places, Program, Search, Unsure, Versions};
 use installs::Release;
 pub use installs::{Shelf, bring};
 use parking_lot::Mutex;
-use providers::{Listing, Rejected};
+use providers::Listing;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -79,7 +81,7 @@ pub struct Providers {
 #[derive(Default)]
 struct Loaded {
     all: Vec<Arc<Provider>>,
-    rejected: Vec<Rejected>,
+    rejected: Vec<Fault>,
 }
 
 /// One agent. What its file says is within reach of it.
@@ -227,7 +229,7 @@ impl Loaded {
                 if loaded.all.iter().any(|provider| provider.id == file.id) {
                     let message = format!("There already is an agent with the id {}.", file.id);
                     let expected = "an id no other agent uses".into();
-                    return Err(Rejected { file: name, field: "id".into(), expected, message });
+                    return Err(Fault { file: name, field: "id".into(), expected, message });
                 }
                 Ok(file)
             });
