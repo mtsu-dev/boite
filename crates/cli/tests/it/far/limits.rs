@@ -8,7 +8,7 @@ use crate::{
     team::alone,
 };
 use api::{
-    ThreadId,
+    ThreadId, Time,
     team::{self, Child},
     threads, turns,
 };
@@ -74,6 +74,27 @@ async fn back(core: Core, folder: &Folder) -> Core {
     core.crash().await;
     folder.journal().execute("UPDATE timers SET at = 0", []).unwrap();
     Core::start(folder).await
+}
+
+/// A laptop is off for the night, and the plan comes back before it does.
+#[tokio::test]
+async fn a_child_waits_for_a_parent_that_is_off_for_long() {
+    let folders = [Folder::new(), Folder::new()];
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let child = it.spawn("[usage-limit:3600000] The shed is blue").await;
+    it.child(child, |child| child.thread.read().unwrap().retry.is_some()).await;
+    it.near.crash().await;
+    for _ in 0..4 {
+        it.far = back(it.far, &folders[1]).await;
+        let asks_later = "SELECT at FROM timers WHERE what LIKE '%Retry%'";
+        let later = || folders[1].journal().query_row(asks_later, [], |row| row.get::<_, i64>(0)).unwrap_or(0);
+        soon("it asks again later", async || later() > Time::now().0).await;
+        assert!(it.far.row(child).await.recovery.unwrap().detail.is_none());
+    }
+    it.near = Core::start(&folders[0]).await;
+    it.far = back(it.far, &folders[1]).await;
+    soon("it goes on", async || goes_on(&it, child).await).await;
 }
 
 async fn goes_on(it: &Far, child: ThreadId) -> bool {
