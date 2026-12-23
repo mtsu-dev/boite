@@ -128,6 +128,8 @@ enum Asked {
     Hooks,
     Models,
     Open,
+    /// The last turn of this copy of the conversation.
+    Copied(String),
     Unarchive,
     Turn,
     /// Whether the turn takes what is added to it.
@@ -211,12 +213,8 @@ impl Codex {
             (Asked::Skills(which), listed) => self.skills_listed(which, listed.ok(), out),
             (Asked::Hooks, Ok(listed)) => Self::hooks_listed(&listed, out),
             (Asked::Models, Ok(listed)) => self.models_listed(&listed, out),
-            (Asked::Open, Ok(opened)) => {
-                let id = text(&opened["thread"]["id"]);
-                (self.served, self.is_direct) = (string(&opened["model"]), opened["modelProvider"] == "openai");
-                (self.state, self.thread, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
-                out.event(Event::Session { id, resume_at: None });
-            }
+            (Asked::Open, Ok(opened)) => self.opened(&opened, out),
+            (Asked::Copied(id), listed) => self.copied(id, &listed.unwrap_or_default(), out),
             (Asked::Open, Err(fault)) if fault.message.contains("codex unarchive") => {
                 self.rpc.ask(out, "thread/unarchive", json!({ "threadId": self.thread }), Asked::Unarchive);
             }

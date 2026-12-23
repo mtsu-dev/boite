@@ -126,8 +126,31 @@ fn a_conversation_goes_back_to_one_of_its_turns() {
     let (_, asked) = talk.hear([answer(2, Value::Null)]);
     let point = json!([asked[0]["method"], asked[0]["params"]["threadId"], asked[0]["params"]["lastTurnId"]]);
     assert_eq!(point, json!(["thread/fork", "t", "u"]));
-    let (events, _) = talk.hear([json!({ "id": asked[0]["id"], "result": { "thread": { "id": "copy" } } })]);
+    let copied = |asked: &[Value]| json!({ "id": asked[0]["id"], "result": { "thread": { "id": "copy" } } });
+    let (events, asked) = talk.hear([copied(&asked)]);
+    assert_eq!((events, &asked[0]["method"]), (vec![], &json!("thread/turns/list")));
+    let (events, _) = talk.hear([json!({ "id": asked[0]["id"], "result": { "data": [{ "id": "u" }] } })]);
     assert_eq!(events, [Event::Session { id: "copy".into(), resume_at: None }]);
+
+    // An older Codex copies what comes after it too, and another one does not know of this turn.
+    let whole = |asked: &[Value]| json!({ "id": asked[0]["id"], "result": { "data": [{ "id": "later" }] } });
+    let unknown = |asked: &[Value]| refusal(&asked[0]["id"], "unknown method");
+    for says in [whole as fn(&[Value]) -> Value, unknown] {
+        let mut talk = Talk(Codex::open(&session, &mut Out::default()));
+        talk.tell(prompt("go"));
+        talk.hear([answer(1, json!({}))]);
+        let (_, asked) = talk.hear([answer(2, Value::Null)]);
+        let (_, asked) = talk.hear([copied(&asked)]);
+        let (events, asked) = talk.hear([says(&asked)]);
+        assert_eq!((events.len(), failure(&events[0])), (1, Failure::Lost), "it is told again");
+        let left = json!([asked[0]["method"], asked[0]["params"]["threadId"]]);
+        assert_eq!(left, json!(["thread/archive", "copy"]));
+    }
+    let mut talk = Talk(Codex::open(&session, &mut Out::default()));
+    talk.hear([answer(1, json!({}))]);
+    let (_, asked) = talk.hear([answer(2, Value::Null)]);
+    let (events, _) = talk.hear([refusal(&asked[0]["id"], "lastTurnId 'u' was not found")]);
+    assert_eq!(failure(&events[0]), Failure::Lost);
 }
 
 #[test]

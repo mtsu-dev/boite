@@ -42,6 +42,34 @@ impl Codex {
         }
     }
 
+    /// The conversation is there. An older Codex copies all of one that was to end at a turn, and does not say so.
+    pub(super) fn opened(&mut self, opened: &Value, out: &mut Out) {
+        let id = text(&opened["thread"]["id"]);
+        (self.served, self.is_direct) = (string(&opened["model"]), opened["modelProvider"] == "openai");
+        if self.session.resume_at.is_none() {
+            return self.is_open(id, out);
+        }
+        let last = json!({ "threadId": id, "limit": 1, "sortDirection": "desc", "itemsView": "summary" });
+        self.rpc.ask(out, "thread/turns/list", last, Asked::Copied(id));
+    }
+
+    pub(super) fn copied(&mut self, id: String, listed: &Value, out: &mut Out) {
+        if listed["data"][0]["id"].as_str() == self.session.resume_at.as_deref() {
+            return self.is_open(id, out);
+        }
+        if self.thread.as_ref() != Some(&id) {
+            self.rpc.ask(out, "thread/archive", json!({ "threadId": id }), Asked::Nothing);
+        }
+        self.state = State::Shut;
+        let message = "Codex did not say that the conversation ends where it should".into();
+        self.over(Outcome::Failed { why: Failure::Lost, message }, out);
+    }
+
+    fn is_open(&mut self, id: String, out: &mut Out) {
+        (self.state, self.thread, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
+        out.event(Event::Session { id, resume_at: None });
+    }
+
     /// The next prompt may name a skill, and the last list of them is still to come.
     pub(super) fn waits_for_skills(&self) -> bool {
         let first = if let Some(Command::Prompt(prompt)) = self.waiting.first() { &*prompt.text } else { "" };

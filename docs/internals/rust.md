@@ -866,7 +866,9 @@ merges.
 - What Boite sets in Codex goes with each conversation, over what the person set
   (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
   does not open a conversation with a key it cannot read, so a new one waits for
-  the release that `initialize` says it is.
+  the release that `initialize` says it is. An older one copies the whole of a
+  conversation that was to end at a turn, and does not say so: the copy is looked at
+  before its first prompt, and one that knows too much is left for a new one.
 - Muse Code says the efforts of its models only in a catalog of its own folder
   (`muse/catalog.rs`). Words added to one of its turns that it did not read before
   the end start another turn by themselves: for Boite, the turn goes on.

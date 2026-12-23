@@ -155,7 +155,7 @@ fn failure(error: &Value, resets_at: Option<i64>) -> Outcome {
         || says("Selected model is at capacity")
     {
         Failure::Busy
-    } else if says("no rollout found") || says("thread not found") {
+    } else if ["no rollout found", "thread not found", "lastTurnId"].into_iter().any(says) {
         Failure::Lost
     } else {
         Failure::Other
