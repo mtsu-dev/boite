@@ -81,7 +81,7 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
     // A script that forgot its command takes no page of help for an answer.
     let whole = person.run(&["help"]);
     assert_eq!((whole.code, &*whole.output), (Some(0), ""));
-    assert!(whole.errors.contains("boite where"), "{}", whole.errors);
+    assert!(whole.errors.contains("\n  where  "), "{}", whole.errors);
     for family in ["task", "delegate", "browser", "design", "workflow", "secret", "logs", "window"] {
         let told = person.run(&["help", family]).output;
         assert!(told.contains(&format!("boite {family}")) || told.contains(&format!("\n  {family}")), "{told}");

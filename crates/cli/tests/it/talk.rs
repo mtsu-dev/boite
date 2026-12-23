@@ -314,7 +314,7 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     let own = core.ask::<talk::Get>(json!({ "threadId": one })).await.own.core_id;
     let lines = ["threads --json", &format!("threads send {own}/{far} Is it dry? --json")];
     let told = said(&mut core, one, &commands(lines)).await;
-    assert_eq!(told.matches(&format!("\"coreId\":\"{own}\"")).count(), 4, "two are listed, and two ends:\n{told}");
+    assert_eq!(told.matches(&format!("\"coreId\":\"{own}\"")).count(), 5, "three are listed, and two ends:\n{told}");
     core.hear::<Finished>(|event| event.0.thread_id == far).await;
 
     let allow = |thread: ThreadId, mode: &str, paused: bool| json!({ "threadId": thread, "config": { "mode": mode, "resources": "", "remote": true, "paused": paused } });

@@ -4,10 +4,11 @@ mod told;
 
 use crate::{
     boite::{Boite, Said, word},
-    usage,
+    show, usage,
 };
 use anyhow::{Context, Result, bail};
 use api::{
+    panel::Surface,
     threads::ThreadParams,
     workflows::{
         Action, Check, CheckParams, Control, ControlParams, Edit, EditParams, Extend, ExtendParams, Get, GetParams,
@@ -58,16 +59,30 @@ pub async fn templates(boite: Boite) -> Result<Said> {
 }
 
 pub async fn save(boite: Boite) -> Result<Said> {
-    let (name, plan) = (boite.word(0, "a name for the plan")?.into(), plan(&boite, 1, "workflow save")?);
-    let asked = SaveTemplateParams { thread_id: boite.thread()?, name, plan, template_id: None };
+    let (thread_id, name) = (boite.thread()?, boite.word(0, "a name, then a plan or a run id")?.to_string());
+    let plan = match boite.args.words.get(1) {
+        Some(run_id) if run_id.starts_with("wfr_") => {
+            json!(boite.call::<Get>(GetParams { thread_id, run_id: run_id.clone() }).await?.plan)
+        }
+        _ => plan(&boite, 1, "workflow save")?,
+    };
+    let before = kept(&boite).await?.into_iter().find(|one| one.name == name.trim());
+    let asked = SaveTemplateParams { thread_id, name, plan, template_id: None };
     let template = boite.call::<SaveTemplate>(asked).await?;
-    Said::new([format!("template: {}", template.id), format!("name: {}", template.name)], &template)
+    let mut lines = vec![format!("template: {}", template.id), format!("name: {}", template.name)];
+    let replaced =
+        |one: Template| format!("replaced: the plan of {} steps saved under this name", one.plan.steps.len());
+    lines.extend(before.map(replaced));
+    Said::new(lines, &template)
 }
 
 async fn begin(boite: Boite, plan: Value) -> Result<Said> {
     let asked = StartParams { thread_id: boite.thread()?, plan, request_id: boite.request_id() };
     let run = boite.call::<Start>(asked).await?;
+    // A panel that nobody can open takes nothing from the run.
+    let shown = show::open(&boite, Surface::Workflow { run_id: Some(run.id.to_string()) }).await;
     let mut lines = lines(&run);
+    lines.push(format!("shown to the user: {}", if shown.is_ok_and(|panel| panel.shown) { "yes" } else { "no" }));
     lines.push(
         "The results arrive as one message when the run ends. Do other work or end your turn; do not poll.".into(),
     );
