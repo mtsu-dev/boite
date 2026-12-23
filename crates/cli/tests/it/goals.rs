@@ -1,6 +1,6 @@
 //! What a conversation does beside its turns, and between them.
 
-use crate::core::{Core, Folder, soon, words};
+use crate::core::{Core, Folder, script, sh, soon, words};
 use api::{
     ThreadId,
     activity::{Activity, ActivityChanged, ControlActivity, SetActivity},
@@ -14,7 +14,7 @@ use api::{
 };
 use host::Host;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{env::consts::OS, fs, path::Path};
 
 fn aside(thread_id: ThreadId, name: &str, question: &str) -> AskAsideParams {
     AskAsideParams { thread_id, question: question.into(), request_id: format!("question-{name}") }
@@ -243,6 +243,34 @@ async fn a_goal_outlives_its_agent_and_an_accident_but_not_a_core_that_was_close
     let core = Core::start(&folder).await;
     let goal = core.open(id).await["activity"]["goal"].clone();
     assert_eq!((&goal["status"], &goal["error"]), (&json!("paused"), &json!("Core restarted. Resume to continue.")));
+    core.stop().await;
+}
+
+/// Its host still runs for as long as an agent takes to end, and starts no other.
+#[tokio::test]
+async fn what_comes_due_as_the_core_closes_is_for_the_next_one() {
+    let folder = Folder::new();
+    folder.offers("deaf", &["one"]);
+    let file = folder.data().join("providers/deaf.json");
+    let mut deaf: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let boite = sh(Path::new(env!("CARGO_BIN_EXE_boite")));
+    let program = script(&folder.path().join("deaf"), &format!("trap '' TERM\nexec '{boite}' \"$@\""));
+    deaf["profiles"][OS]["executable"] = json!([{ "kind": "file", "value": program }]);
+    fs::write(file, deaf.to_string()).unwrap();
+    let mut core = Core::start(&folder).await;
+    let (stays, id) = (core.thread_with(&folder, "deaf").await.id, core.thread(&folder).await.id);
+    core.prompt(stays, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    core.sets(id, json!({ "loop": { "prompt": "tick", "intervalMs": 0, "maxIterations": 1 } })).await;
+    core.stop().await;
+
+    let mut core = Core::start(&folder).await;
+    core.subscribe(id).await;
+    let left = core.open(id).await;
+    let own = &left["activity"]["loop"];
+    assert_eq!((&own["error"], &left["turns"]), (&json!("Core restarted. Resume to continue."), &json!([])));
+    core.control(id, "loop", "resume").await;
+    core.comes(|now| now["loop"]["status"] == "complete").await;
     core.stop().await;
 }
 
