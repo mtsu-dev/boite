@@ -56,7 +56,11 @@ fn passkeys_in(document: &Value, depth: usize) -> Vec<Passkey> {
         Value::Object(fields) => match passkey_of(document) {
             Some(passkey) => vec![passkey],
             None if depth == 0 => vec![],
-            None => HOLDERS.iter().filter_map(|name| fields.get(*name)).flat_map(|held| passkeys_in(held, depth - 1)).collect(),
+            None => HOLDERS
+                .iter()
+                .filter_map(|name| fields.get(*name))
+                .flat_map(|held| passkeys_in(held, depth - 1))
+                .collect(),
         },
         _ => vec![],
     }
@@ -163,11 +167,14 @@ pub async fn passkey(boite: &Boite, typed: &[String]) -> Result<Said> {
         return Said::new(lines, &json!({ "requests": requests }));
     }
     ensure!(["use", "create", "cancel"].contains(&command.as_str()), USAGE);
-    let id = id.with_context(|| format!("browser passkey {command} needs the request id browser passkey status shows"))?;
+    let id =
+        id.with_context(|| format!("browser passkey {command} needs the request id browser passkey status shows"))?;
     match (command.as_str(), file) {
         ("cancel", None) => {
             boite.answer(PasskeyDecision::Cancel, &id, None).await?;
-            let line = format!("✓ Refused {id}; the page heard what closing its dialog would say, and may offer another way in");
+            let line = format!(
+                "✓ Refused {id}; the page heard what closing its dialog would say, and may offer another way in"
+            );
             Said::new([line], &json!({ "ok": true, "cancelled": true }))
         }
         ("cancel", Some(_)) => bail!(USAGE),
@@ -193,11 +200,14 @@ async fn sign_in(boite: &Boite, id: &str, file: &str) -> Result<Said> {
     ensure!(text.len() as u64 <= LARGEST, "{name} holds more than {} MB; give the vault item alone", LARGEST >> 20);
     // Never with what is wrong in it: that can be a key.
     let document = serde_json::from_str(&text).map_err(|_| {
-        anyhow!("{name} is not JSON: give a vault item (bw get item), an export, or a file browser passkey create wrote")
+        anyhow!(
+            "{name} is not JSON: give a vault item (bw get item), an export, or a file browser passkey create wrote"
+        )
     })?;
     let all = passkeys_in(&document, 6);
     let site = &request.rp_id;
-    let of_site: Vec<_> = all.iter().filter(|one| one.rp_id.eq_ignore_ascii_case(site)).take(OFFERED).cloned().collect();
+    let of_site: Vec<_> =
+        all.iter().filter(|one| one.rp_id.eq_ignore_ascii_case(site)).take(OFFERED).cloned().collect();
     if of_site.is_empty() {
         ensure!(!all.is_empty(), "{name} holds no passkey: a vault item keeps them in login.fido2Credentials");
         let others: BTreeSet<_> = all.iter().map(|one| one.rp_id.as_str()).collect();
@@ -239,7 +249,9 @@ async fn create(boite: &Boite, id: &str, file: &str) -> Result<Said> {
     let [passkey, site] = ["credentialId", "rpId"].map(|name| made[name].as_str().unwrap_or_default());
     let lines = [
         format!("✓ The site registered passkey {passkey} for {who} at {site}"),
-        format!("  saved with its private key to {path}: add it to the vault item's login.fido2Credentials, then delete the file"),
+        format!(
+            "  saved with its private key to {path}: add it to the vault item's login.fido2Credentials, then delete the file"
+        ),
     ];
     let value = json!({ "ok": true, "path": path });
     made.as_object_mut().map(|made| made.remove("keyValue"));
@@ -292,11 +304,18 @@ mod tests {
         let passkey = Passkey {
             credential_id: URL_SAFE_NO_PAD.encode([1; 32]),
             rp_id: "shop.example".into(),
-            private_key: URL_SAFE_NO_PAD.encode([&[0x30, 0x81][..], &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]].concat()),
+            private_key: URL_SAFE_NO_PAD
+                .encode([&[0x30, 0x81][..], &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]].concat()),
             user_handle: None,
             sign_count: Some(1),
         };
-        let made = MadePasskey { passkey, discoverable: true, rp_name: None, user_name: Some("ada".into()), user_display_name: None };
+        let made = MadePasskey {
+            passkey,
+            discoverable: true,
+            rp_name: None,
+            user_name: Some("ada".into()),
+            user_display_name: None,
+        };
         let kept = for_a_vault(&made, Time(1_797_588_000_000));
         assert_eq!(kept["credentialId"], format!("b64.{}", made.passkey.credential_id));
         assert_eq!([&kept["keyCurve"], &kept["counter"], &kept["discoverable"]], ["P-256", "1", "true"]);

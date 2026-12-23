@@ -8,6 +8,7 @@ mod chromes;
 mod commands;
 mod downloads;
 mod guard;
+mod host;
 mod kinds;
 mod limits;
 mod pages;
@@ -16,12 +17,13 @@ mod profiles;
 mod queue;
 mod recipes;
 mod script;
+mod streams;
 mod tabs;
 mod takes;
 mod viewers;
 
 pub use downloads::download_name;
-pub use viewers::upgrade;
+pub use streams::upgrade;
 
 use crate::{
     App, Caller,
@@ -32,7 +34,10 @@ use crate::{
 };
 use api::{
     ThreadId,
-    browser::{Action, Command, CommandParams, ImportCookies, PasskeyCancel, Reply, Status, Tabs},
+    browser::{
+        Action, Command, CommandParams, HostAttach, HostDetach, HostReply, ImportCookies, PasskeyCancel, Reply, Status,
+        Tabs,
+    },
     questions::OpenPage,
     threads::{Thread, ThreadParams},
 };
@@ -47,15 +52,19 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<OpenPage, _>(pages::open);
     routes.call::<ImportCookies, _>(profiles::import);
     routes.call::<PasskeyCancel, _>(passkeys::cancel);
+    routes.call::<HostAttach, _>(host::attach);
+    routes.call::<HostDetach, _>(host::detach);
+    routes.call::<HostReply, _>(host::reply);
     viewers::routes(routes);
 }
 
 #[derive(Default)]
 pub struct Browsers {
     chromes: chromes::Chromes,
+    host: host::Host,
     of: Mutex<HashMap<ThreadId, Conversation>>,
     downloads: downloads::Downloads,
-    tickets: Mutex<Vec<viewers::Ticket>>,
+    tickets: Mutex<Vec<streams::Ticket>>,
     viewers: Mutex<viewers::Viewers>,
     /// What the program that started last says it is.
     brand: Mutex<Option<(PathBuf, (String, String, bool))>>,
@@ -64,7 +73,8 @@ pub struct Browsers {
 async fn status(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Tabs> {
     app.read(|view| view.get::<Thread>(thread_id).map(drop))?;
     let (live, tabs) = app.tabs(thread_id);
-    let reason = ::browser::find().err().map(|error| format!("{error:#}"));
+    let found = || ::browser::find().err().map(|error| format!("{error:#}"));
+    let reason = if app.browsers.host.is_attached() { None } else { found() };
     Ok(Tabs { live, tabs, available: reason.is_none(), reason })
 }
 
@@ -108,12 +118,16 @@ async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<R
 impl App {
     /// What an agent is told of its browser.
     fn browser_status(&'static self, thread: ThreadId) -> Value {
-        let mut told = json!({ "hosted": false, "machine": machine_name(), "tabs": self.tabs(thread).1 });
+        let hosted = self.browsers.host.is_attached();
+        let mut told = json!({ "hosted": hosted, "machine": machine_name(), "tabs": self.tabs(thread).1 });
         match ::browser::find() {
+            _ if hosted => told["available"] = true.into(),
             Ok(path) => {
                 told["available"] = true.into();
                 told["browser"] = json!({ "path": path });
-                if let Some((_, (name, version, vendor))) = self.browsers.brand.lock().as_ref().filter(|(of, _)| *of == path) {
+                if let Some((_, (name, version, vendor))) =
+                    self.browsers.brand.lock().as_ref().filter(|(of, _)| *of == path)
+                {
                     told["browser"] = json!({ "path": path, "name": name, "version": version, "vendor": vendor });
                 }
             }
@@ -157,6 +171,17 @@ pub fn turn_begins(tx: &mut Tx, thread: ThreadId) {
 /// The turn that ran is over.
 pub fn turn_ends(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| takes::turn_ends(app, thread));
+}
+
+/// Gives back the memory of a tab that nobody uses, and says whether there was one: it loses nothing that a person would
+/// miss, since it loads again.
+pub async fn gives_memory(app: &'static App) -> bool {
+    let Some(family) = app.browsers.sleeping() else { return false };
+    log!("this machine is short of memory: a browser tab that nobody uses was put away until it is needed");
+    for tab in family {
+        tab.unload().await;
+    }
+    true
 }
 
 /// The person has other profiles than before.

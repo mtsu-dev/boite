@@ -79,7 +79,9 @@ fn check_passkey(decision: PasskeyDecision, request: Option<&str>, passkeys: Opt
     }
     let passkeys = passkeys.unwrap_or_default();
     need!((1..=20).contains(&passkeys.len()), "browser passkey use needs 1 to 20 passkeys");
-    let binary = |text: &str, most| has(text, most) && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte));
+    let binary = |text: &str, most| {
+        has(text, most) && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+    };
     for passkey in passkeys {
         let id = binary(&passkey.credential_id, 1366);
         need!(id, "a passkey credentialId must be base64url of at most 1024 bytes");
@@ -109,7 +111,9 @@ pub fn check_cookies(cookies: &[Cookie]) -> Result<()> {
 }
 
 fn is_download(id: &str) -> bool {
-    id.strip_prefix("dl-").is_some_and(|rest| (1..=36).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'))
+    id.strip_prefix("dl-").is_some_and(|rest| {
+        (1..=36).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    })
 }
 
 fn is_recording(id: &str) -> bool {
@@ -124,7 +128,8 @@ pub fn is_request(id: &str) -> bool {
 fn is_host(site: &str) -> bool {
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte);
     let six = site.strip_prefix('[').and_then(|site| site.strip_suffix(']'));
-    let is_six = |inner: &str| !inner.is_empty() && inner.bytes().all(|byte| byte.is_ascii_hexdigit() || b":.".contains(&byte));
+    let is_six =
+        |inner: &str| !inner.is_empty() && inner.bytes().all(|byte| byte.is_ascii_hexdigit() || b":.".contains(&byte));
     has(site, 253) && (six.is_some_and(is_six) || site.bytes().all(plain))
 }
 

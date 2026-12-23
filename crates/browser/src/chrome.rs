@@ -1,24 +1,17 @@
-//! Finds a browser on this machine, starts it with no window, and keeps the tabs it opens.
+//! A browser with no window: starts it, keeps the tabs it opens, and hears what happens to them.
 
 use crate::{
+    program::{IDENTITY, Identity, address, flags, last_line},
     tab::Tab,
     wire::{Event, Session, Wire},
 };
 use anyhow::{Context, Result};
-use host::{Driven, browsers, drive, graphics, locate};
+use host::{Driven, drive};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    env, fs,
-    path::{MAIN_SEPARATOR, Path, PathBuf},
-    process::Stdio,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, fs, path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, BufReader},
     process::Command,
     sync::{
         mpsc::{UnboundedReceiver, UnboundedSender},
@@ -27,40 +20,11 @@ use tokio::{
     time::timeout,
 };
 
-/// Names the browser to use. No other is looked for then.
-pub const VARIABLE: &str = "BOITE_BROWSER";
 /// Where a tab is before its first page.
-const NOWHERE: &str = "about:blank";
-/// `off` where the graphics card misbehaves.
-const GRAPHICS: &str = "BOITE_BROWSER_GPU";
-const NAMES: [&str; 8] = [
-    "google-chrome",
-    "google-chrome-stable",
-    "chromium",
-    "chromium-browser",
-    "microsoft-edge",
-    "microsoft-edge-stable",
-    "brave-browser",
-    "chrome-headless-shell",
-];
+pub const NOWHERE: &str = "about:blank";
 /// A disk that spins, and a first start that fills a profile.
-const STARTS_WITHIN: Duration = Duration::from_secs(30);
+pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(30);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
-
-/// The program `VARIABLE` names, else the first browser of the Chromium family there is.
-pub fn find() -> Result<PathBuf> {
-    if let Some(named) = env::var_os(VARIABLE).filter(|named| !named.is_empty()) {
-        let found = locate(&named.to_string_lossy());
-        return found.with_context(|| format!("{VARIABLE} names {}, which does not exist", named.display()));
-    }
-    let known = browsers().into_iter().find(|program| program.is_file());
-    known.or_else(|| NAMES.iter().find_map(|name| locate(name))).with_context(|| {
-        format!(
-            "no Chromium-based browser (Chrome, Chromium, Edge or Brave) was found on this machine; install one or set \
-             {VARIABLE} to its executable"
-        )
-    })
-}
 
 /// What happens to a browser that nobody asked for.
 pub enum Told {
@@ -108,21 +72,14 @@ fn whole<'a, D: serde::Deserializer<'a>>(from: D) -> Result<u64, D::Error> {
     f64::deserialize(from).map(|number| number as u64)
 }
 
-/// What it says it is. Sites turn away one that says it has no window.
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Identity {
-    pub user_agent: String,
-    pub metadata: Value,
-}
-
 pub struct Chrome {
-    root: Session,
-    driven: tokio::sync::Mutex<Driven>,
-    tabs: watch::Sender<HashMap<String, Arc<Tab>>>,
+    pub(crate) root: Session,
+    /// None when the desktop app shows its tabs.
+    pub(crate) driven: Option<tokio::sync::Mutex<Driven>>,
+    pub(crate) tabs: watch::Sender<HashMap<String, Arc<Tab>>>,
     /// The page it opened by itself, for the first tab.
     spare: Mutex<Option<Arc<Tab>>>,
-    told: UnboundedSender<Told>,
+    pub(crate) told: UnboundedSender<Told>,
     identity: Mutex<Option<Identity>>,
     /// Who waits for a page that is no tab, by what its cookies are apart in.
     rooms: Mutex<HashMap<String, oneshot::Sender<Session>>>,
@@ -130,11 +87,11 @@ pub struct Chrome {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Target {
-    target_id: String,
-    title: String,
-    url: String,
-    opener_id: Option<String>,
+pub(crate) struct Target {
+    pub target_id: String,
+    pub title: String,
+    pub url: String,
+    pub opener_id: Option<String>,
     browser_context_id: Option<String>,
 }
 
@@ -147,8 +104,8 @@ struct Attached {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Named {
-    target_id: String,
+pub(crate) struct Named {
+    pub target_id: String,
 }
 
 impl Chrome {
@@ -172,16 +129,8 @@ impl Chrome {
         let mut driven = drive(command).with_context(|| format!("could not start {}", program.display()))?;
         let last = last_line(driven.child.stderr.take());
         let (to, from) = driven.pipe.take().context("it has no pipe")?;
-        let (root, events) = Wire::new(to, from).session("");
-        let chrome = Arc::new(Self {
-            root,
-            driven: driven.into(),
-            tabs: watch::Sender::default(),
-            spare: Mutex::default(),
-            told,
-            identity: Mutex::default(),
-            rooms: Mutex::default(),
-        });
+        let (root, events) = Wire::piped(to, from).session("");
+        let chrome = Arc::new(Self::of(root, Some(driven.into()), told));
         tokio::spawn(chrome.clone().follow(events));
         if let Err(error) =
             timeout(STARTS_WITHIN, chrome.meet(folder, downloads, rename)).await.unwrap_or_else(|late| Err(late.into()))
@@ -191,6 +140,11 @@ impl Chrome {
             return Err(error.context(format!("{} did not start: {last}", program.display())));
         }
         Ok(chrome)
+    }
+
+    pub(crate) fn of(root: Session, driven: Option<tokio::sync::Mutex<Driven>>, told: UnboundedSender<Told>) -> Self {
+        let (tabs, spare, identity, rooms) = Default::default();
+        Self { root, driven, tabs, spare, told, identity, rooms }
     }
 
     /// Asks to be told of each page, and reads what the browser is in the first.
@@ -217,6 +171,9 @@ impl Chrome {
 
     /// A new tab, on no page yet.
     pub async fn open(&self) -> Result<Arc<Tab>> {
+        if self.is_hosted() {
+            return self.open_view().await;
+        }
         if let Some(spare) = self.spare.lock().take() {
             return Ok(spare);
         }
@@ -235,6 +192,10 @@ impl Chrome {
         }
         let apart = json!({ "disposeOnDetach": true });
         let Made { browser_context_id: context } = self.root.ask("Target.createBrowserContext", apart).await?;
+        if self.is_hosted() {
+            let session = self.room_view(&context).await?;
+            return Ok((context, session));
+        }
         let (made, session) = oneshot::channel();
         self.rooms.lock().insert(context.clone(), made);
         self.root.order("Target.createTarget", json!({ "url": NOWHERE, "browserContextId": context })).await?;
@@ -262,19 +223,9 @@ impl Chrome {
         Ok(cookies)
     }
 
-    /// What it is called and its version, and whether it names who made it: some sites refuse one that does not.
+    /// What it is called and its version, and whether it names who made it.
     pub fn brand(&self) -> Option<(String, String, bool)> {
-        #[derive(Clone, Deserialize)]
-        struct Brand {
-            brand: String,
-            version: String,
-        }
-        let list = self.identity.lock().as_ref()?.metadata["fullVersionList"].clone();
-        let mut brands: Vec<Brand> = serde_json::from_value(list).ok()?;
-        // Among them is one that means nothing, so that no site relies on their order: `Not.A/Brand`.
-        brands.retain(|brand| !(brand.brand.starts_with("Not") && brand.brand.ends_with("Brand")));
-        brands.sort_by_key(|brand| brand.brand == "Chromium");
-        brands.into_iter().next().map(|Brand { brand, version }| (brand.clone(), version, brand != "Chromium"))
+        self.identity.lock().as_ref()?.brand()
     }
 
     pub async fn give_cookies(&self, cookies: &[Value]) -> Result<()> {
@@ -285,12 +236,14 @@ impl Chrome {
     pub async fn end(&self) {
         self.told.send(Told::Ended).ok();
         let _ = timeout(ENDS_WITHIN, self.root.send("Browser.close", json!({}))).await;
-        let mut driven = self.driven.lock().await;
+        // The app goes on, with none of the views.
+        let Some(driven) = &self.driven else { return self.let_go() };
+        let mut driven = driven.lock().await;
         let _ = timeout(ENDS_WITHIN, driven.child.wait()).await;
         driven.end();
     }
 
-    async fn follow(self: Arc<Self>, mut events: UnboundedReceiver<Event>) {
+    pub(crate) async fn follow(self: Arc<Self>, mut events: UnboundedReceiver<Event>) {
         while let Some(event) = events.recv().await {
             if let Err(error) = self.hear(&event) {
                 eprintln!("the browser said something else: {error:#}");
@@ -302,8 +255,14 @@ impl Chrome {
         self.told.send(Told::Ended).ok();
     }
 
-    fn hear(&self, event: &Event) -> Result<()> {
+    fn hear(self: &Arc<Self>, event: &Event) -> Result<()> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct About {
+            target_info: Target,
+        }
         match event.name.as_str() {
+            "Target.targetCreated" if self.is_hosted() => self.window(event.read::<About>()?.target_info),
             "Target.attachedToTarget" => self.attached(event.read()?),
             "Target.detachedFromTarget" => {
                 #[derive(Deserialize)]
@@ -317,12 +276,7 @@ impl Chrome {
                 }
             }
             "Target.targetInfoChanged" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Changed {
-                    target_info: Target,
-                }
-                let Changed { target_info: now } = event.read()?;
+                let now = event.read::<About>()?.target_info;
                 if let Some(tab) = self.tab(&now.target_id) {
                     tab.is_at(&now.url, &now.title);
                 }
@@ -356,7 +310,7 @@ impl Chrome {
         Ok(())
     }
 
-    fn tab(&self, target: &str) -> Option<Arc<Tab>> {
+    pub(crate) fn tab(&self, target: &str) -> Option<Arc<Tab>> {
         self.tabs.borrow().get(target).cloned()
     }
 
@@ -372,89 +326,17 @@ impl Chrome {
             room.send(session).ok();
             return;
         }
-        let tab =
-            Tab::attach(&self.root, &session_id, &target.target_id, self.identity.lock().as_ref(), self.told.clone());
+        let tab = Tab::attach(
+            &self.root,
+            &session_id,
+            &target.target_id,
+            None,
+            self.identity.lock().as_ref(),
+            self.told.clone(),
+        );
         self.tabs.send_modify(|tabs| drop(tabs.insert(target.target_id, tab.clone())));
         if let Some(by) = target.opener_id.and_then(|opener| self.tab(&opener)) {
             self.told.send(Told::Opened { by, tab }).ok();
         }
     }
-}
-
-/// Read in a page of a file: `about:blank` is not told these.
-const IDENTITY: &str = r#"(async () => {
-  const wanted = ['architecture', 'bitness', 'formFactors', 'fullVersionList', 'model', 'platformVersion', 'wow64'];
-  const said = navigator.userAgentData ? await navigator.userAgentData.getHighEntropyValues(wanted) : null;
-  const metadata = JSON.parse(JSON.stringify(said).replaceAll('HeadlessChrome', 'Google Chrome'));
-  return { userAgent: navigator.userAgent, metadata };
-})()"#;
-
-fn flags(folder: &Path) -> Vec<String> {
-    let off = env::var(GRAPHICS).is_ok_and(|set| set.eq_ignore_ascii_case("off"));
-    let card = graphics().filter(|_| !off);
-    // A screencast is as sharp as the screen is, whatever a page is told. On the processor that is paid four times.
-    let scale = if card.is_some() { 2 } else { 1 };
-    let mut flags: Vec<String> = card.unwrap_or(&["--disable-gpu"]).iter().map(ToString::to_string).collect();
-    flags.extend([
-        format!("--force-device-scale-factor={scale}"),
-        // Chrome 157 divides it by the scale twice.
-        format!("--screen-info={{{}x{}}}", 1920 * scale * scale, 1080 * scale * scale),
-        format!("--user-data-dir={}", folder.display()),
-    ]);
-    flags.extend(FLAGS.map(String::from));
-    flags
-}
-
-const FLAGS: [&str; 24] = [
-    // Where nothing draws for a page, it has no WebGL rather than one that takes every processor.
-    "--disable-software-rasterizer",
-    "--headless=new",
-    "--remote-debugging-pipe",
-    "--window-size=1280,800",
-    "--hide-scrollbars",
-    "--mute-audio",
-    "--no-first-run",
-    "--no-default-browser-check",
-    // Every tab counts as shown: which of them sleeps is ours to say.
-    "--disable-background-timer-throttling",
-    "--disable-renderer-backgrounding",
-    "--disable-backgrounding-occluded-windows",
-    "--disable-background-networking",
-    "--disable-component-update",
-    "--disable-sync",
-    "--disk-cache-size=67108864",
-    "--disable-features=Translate,MediaRouter,OptimizationHints,BackForwardCache",
-    // Neither may ask this person for the password of their session.
-    "--password-store=basic",
-    "--use-mock-keychain",
-    // A site refuses a browser that says it is driven, and that flag shows a bar unless the next one is there.
-    "--disable-blink-features=AutomationControlled",
-    "--test-type",
-    // A window that a page opens becomes a tab.
-    "--disable-popup-blocking",
-    "--no-pings",
-    "--disable-breakpad",
-    NOWHERE,
-];
-
-/// A file as a page names it.
-fn address(path: &Path) -> String {
-    let path = path.to_string_lossy().replace(MAIN_SEPARATOR, "/");
-    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/:-_.~".contains(&byte);
-    let escaped = path.bytes().map(|byte| if plain(byte) { char::from(byte).into() } else { format!("%{byte:02X}") });
-    format!("file:///{}", escaped.collect::<String>().trim_start_matches('/'))
-}
-
-/// The last thing a browser wrote of itself, which says why one does not start.
-fn last_line(errors: Option<impl AsyncRead + Send + Unpin + 'static>) -> Arc<Mutex<String>> {
-    let last = Arc::new(Mutex::new(String::new()));
-    if let Some(errors) = errors {
-        let (kept, mut lines) = (last.clone(), BufReader::new(errors).lines());
-        tokio::spawn(async move {
-            while let Ok(Some(line)) = lines.next_line().await {
-                *kept.lock() = line.chars().take(400).collect();
-            }
-        });
-    }
-    last
 }

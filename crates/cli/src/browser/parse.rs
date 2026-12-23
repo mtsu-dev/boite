@@ -7,7 +7,8 @@ use api::browser::{
 };
 use serde_json::json;
 
-const SCREENS: &str = "iphone-se, iphone-15-pro, pixel-8, galaxy-s24, ipad-mini, ipad-pro-11, laptop-1366x768, desktop-1920x1080";
+const SCREENS: &str =
+    "iphone-se, iphone-15-pro, pixel-8, galaxy-s24, ipad-mini, ipad-pro-11, laptop-1366x768, desktop-1920x1080";
 const BUTTONS: &str = "left, right, middle, back, forward";
 
 pub struct Asked {
@@ -94,7 +95,8 @@ fn action(words: &mut Words) -> Result<Action> {
         "wait" => wait(words)?,
         "dialog" => {
             let decision = words.next().unwrap_or_else(|| "status".into());
-            let decision = one::<Decision>(&decision).context("browser dialog takes accept [text], dismiss or status")?;
+            let decision =
+                one::<Decision>(&decision).context("browser dialog takes accept [text], dismiss or status")?;
             Action::Dialog { decision, text: words.text() }
         }
         "snapshot" | "get" | "is" | "eval" | "evaluate" | "diagnostics" | "diagnostics-clear" | "network" => {

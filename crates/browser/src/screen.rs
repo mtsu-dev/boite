@@ -41,6 +41,13 @@ pub struct Picture {
     at: Instant,
 }
 
+impl Picture {
+    /// One that nobody waits for another after.
+    pub(crate) fn still(jpeg: Vec<u8>, width: u32, height: u32) -> Self {
+        Self { jpeg, width, height, number: 0, at: Instant::now() }
+    }
+}
+
 /// A session of its own on a tab, which stays awake for as long as somebody looks at it.
 pub(crate) struct Look {
     pub tab: Arc<Tab>,
@@ -65,8 +72,13 @@ impl Tab {
         struct Attached {
             session_id: String,
         }
-        let asked = json!({ "targetId": self.id, "flatten": true });
-        let Attached { session_id } = self.root.ask("Target.attachToTarget", asked).await?;
+        // A view of the desktop app has one session for everybody.
+        let session_id = if self.is_hosted {
+            self.session.id.clone()
+        } else {
+            let asked = json!({ "targetId": self.id, "flatten": true });
+            self.root.ask::<Attached>("Target.attachToTarget", asked).await?.session_id
+        };
         let (session, events) = self.root.sibling(&session_id);
         self.watchers.fetch_add(1, Relaxed);
         let look = Look { tab: self.clone(), session, events };
@@ -177,6 +189,10 @@ impl Drop for Look {
     fn drop(&mut self) {
         self.tab.watchers.fetch_sub(1, Relaxed);
         self.tab.uses.send_replace(Instant::now());
+        if self.tab.is_hosted {
+            drop(self.session.send("Page.stopScreencast", json!({})));
+            return;
+        }
         self.session.forget();
         drop(self.tab.root.send("Target.detachFromTarget", json!({ "sessionId": self.session.id })));
     }

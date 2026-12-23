@@ -2,18 +2,20 @@
 
 use crate::{
     Told,
-    chrome::Identity,
+    console::{Shows, holds_documents},
+    dialogs::Answers,
     hears::{prepare, say},
     kit::{Evaluated, Frame},
     net::Calls,
     passkeys::{Asks, hold},
+    program::Identity,
     snapshot::Seen,
     wire::Session,
 };
 use anyhow::{Context, Result, anyhow};
 use api::{
     Time,
-    browser::{ColorScheme, Complaint, Decision, Dialog, Health, Sizing},
+    browser::{ColorScheme, Complaint, Dialog, Health, Sizing},
 };
 use parking_lot::Mutex;
 use serde::{Serialize, de::DeserializeOwned};
@@ -27,7 +29,10 @@ use std::{
     time::Instant,
 };
 use tokio::{
-    sync::{mpsc::UnboundedSender, watch},
+    sync::{
+        mpsc::{UnboundedSender, unbounded_channel},
+        watch,
+    },
     time::timeout_at,
 };
 
@@ -36,8 +41,10 @@ const COMPLAINTS: usize = 100;
 const PAST: usize = 100;
 
 pub struct Tab {
-    /// Its number in the browser, which is also that of the frame it shows.
+    /// Its number in the browser.
     pub id: String,
+    /// Whether the desktop app shows it, in a view of its own.
+    pub is_hosted: bool,
     pub(crate) session: Session,
     pub(crate) root: Session,
     pub(crate) page: watch::Sender<Page>,
@@ -49,19 +56,23 @@ pub struct Tab {
     pub(crate) apart: Mutex<HashMap<String, Session>>,
     pub(crate) identity: Mutex<Option<Identity>>,
     /// How the questions of the page are answered.
-    pub(crate) answers: Mutex<(Decision, Option<String>)>,
-    pub(crate) seen: Mutex<Option<Seen>>,
+    pub(crate) answers: Mutex<Answers>,
+    pub(crate) seen: Mutex<Seen>,
     /// The size somebody last fitted the page to, for when the agent gives it back.
     pub(crate) fitted: Mutex<Option<(u32, u32)>>,
     pub(crate) watchers: AtomicU32,
     /// When a person last acted in the page, and where they hold the button of their mouse.
     pub(crate) driven: watch::Sender<Option<tokio::time::Instant>>,
     pub(crate) held: Mutex<Option<(f64, f64)>>,
+    /// Where an action left the pointer.
+    pub(crate) pointer: Mutex<Option<(f64, f64)>>,
     /// When somebody last needed the page, and whether it sleeps since. Nobody woke a new one.
     pub(crate) uses: watch::Sender<tokio::time::Instant>,
     pub(crate) asleep: tokio::sync::Mutex<bool>,
     /// The frames in the page: a download names the one it began in.
     pub(crate) inner: Mutex<HashSet<String>>,
+    /// The page it shows, for whether its console is listened to.
+    pub(crate) console: UnboundedSender<Shows>,
     /// What gives the channel of the script that holds its passkeys, and whose turn it is to set who answers them.
     pub(crate) key: String,
     pub(crate) passkeys: tokio::sync::Mutex<()>,
@@ -93,7 +104,9 @@ pub struct Page {
     pub past: VecDeque<Past>,
     /// Whether somebody asked what it asks its servers for.
     pub listed: bool,
-    pub dialogs: Vec<Dialog>,
+    /// The last questions that an action raised, and how many there ever were.
+    pub dialogs: VecDeque<Dialog>,
+    pub dialogs_raised: usize,
     pub sizing: Sizing,
     /// The size it was told to have, else that of its window.
     pub size: Option<(u32, u32)>,
@@ -137,17 +150,24 @@ impl Page {
 }
 
 impl Tab {
+    /// The tab of a session. `frame` is that of its page in a view of the desktop app: in a browser of ours it has the
+    /// number of the tab.
     pub(crate) fn attach(
         root: &Session,
         session: &str,
         target: &str,
+        frame: Option<String>,
         identity: Option<&Identity>,
         told: UnboundedSender<Told>,
     ) -> Arc<Self> {
         let (session, events) = root.sibling(session);
-        let main = Frame { session: session.clone(), id: target.into(), number: 0, shown_in: None };
+        let is_hosted = frame.is_some();
+        let id = frame.unwrap_or_else(|| target.into());
+        let main = Frame { session: session.clone(), id, number: 0, shown_in: None };
+        let (console, shown) = unbounded_channel();
         let tab = Arc::new(Self {
             id: target.into(),
+            is_hosted,
             session,
             root: root.clone(),
             page: watch::Sender::default(),
@@ -155,15 +175,17 @@ impl Tab {
             framed: AtomicU32::default(),
             apart: Mutex::default(),
             identity: Mutex::default(),
-            answers: Mutex::new((Decision::Accept, None)),
+            answers: Mutex::default(),
             seen: Mutex::default(),
             fitted: Mutex::default(),
             watchers: AtomicU32::default(),
             driven: watch::Sender::default(),
             held: Mutex::default(),
+            pointer: Mutex::default(),
             uses: watch::Sender::new(tokio::time::Instant::now()),
-            asleep: true.into(),
+            asleep: (!is_hosted).into(),
             inner: Mutex::default(),
+            console,
             key: String::from_utf8_lossy(&api::random::<40>("")).into(),
             passkeys: tokio::sync::Mutex::default(),
             told,
@@ -174,10 +196,17 @@ impl Tab {
         let tell = |method: &str, params: Value| drop(tab.session.send(method, params));
         tell("Page.enable", json!({}));
         tell("Log.enable", json!({}));
-        hold(&tab.session, &tab.key);
+        if is_hosted {
+            tell("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }));
+        } else {
+            holds_documents(&tab.session);
+            hold(&tab.session, &tab.key);
+            // The app says each title of its views.
+            tokio::spawn(tab.clone().titles());
+        }
         prepare(&tab.session);
         tokio::spawn(tab.clone().follow(events));
-        tokio::spawn(tab.clone().titles());
+        tokio::spawn(tab.clone().follow_console(shown));
         tab
     }
 
@@ -208,7 +237,14 @@ impl Tab {
 
     /// Whether it had no page yet.
     pub fn is_nowhere(&self) -> bool {
-        matches!(self.page().url.as_str(), "" | "about:blank")
+        self.stands().1
+    }
+
+    /// The document that is there, and whether it is one of nowhere. Read at once: whoever holds the page and asks for
+    /// it again waits for ever when somebody is to change it in between.
+    pub(crate) fn stands(&self) -> (u64, bool) {
+        let page = self.page();
+        (page.document, matches!(page.url.as_str(), "" | "about:blank"))
     }
 
     /// Runs a script as one of the page's own.
@@ -291,6 +327,8 @@ impl Tab {
     pub(crate) fn is_at(self: &Arc<Self>, url: &str, title: &str) {
         self.change(|page| {
             let moved = page.url != url || page.title != title;
+            // Nobody else says that a view of the app is at another place of the same document.
+            page.moves += u64::from(self.is_hosted && page.url != url);
             (page.url, page.title) = (url.into(), title.into());
             moved
         });

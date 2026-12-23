@@ -15,7 +15,8 @@ const VALUED: [&str; 3] = ["--tab", "--about", "--usage"];
 fn is_text(words: &[String]) -> bool {
     let Some((command, rest)) = words.split_first() else { return false };
     let is_plain = |(at, word): &(usize, &String)| {
-        (*word == "-" || !word.starts_with('-')) && !at.checked_sub(1).is_some_and(|before| VALUED.contains(&rest[before].as_str()))
+        (*word == "-" || !word.starts_with('-'))
+            && !at.checked_sub(1).is_some_and(|before| VALUED.contains(&rest[before].as_str()))
     };
     let plain: Vec<_> = rest.iter().enumerate().filter(is_plain).map(|(_, word)| word.as_str()).collect();
     let before = match (command.as_str(), plain.first()) {
@@ -43,7 +44,9 @@ pub fn sort(typed: Vec<String>) -> Vec<String> {
                 its.push(word);
                 break;
             }
-            Some(has_value) => ours.extend([Some(word), if has_value { typed.next() } else { None }].into_iter().flatten()),
+            Some(has_value) => {
+                ours.extend([Some(word), if has_value { typed.next() } else { None }].into_iter().flatten())
+            }
             None if word == "--" => break,
             None => its.push(word),
         }
@@ -164,7 +167,10 @@ mod tests {
             ("browser run - --json", "browser -- run - --json"),
             ("browser run --json -- a.js --thread", "browser --json -- run a.js --thread"),
             ("browser profiles add A B --json", "browser --json -- profiles add A B"),
-            ("browser recipe run --json --tab browser:x find --json", "browser --json -- recipe run --tab browser:x find --json"),
+            (
+                "browser recipe run --json --tab browser:x find --json",
+                "browser --json -- recipe run --tab browser:x find --json",
+            ),
             ("browser recipe save find --about x - --thread q", "browser -- recipe save find --about x - --thread q"),
             ("browser recipe show find --json", "browser --json -- recipe show find"),
             ("ask --json x", "ask --json x"),

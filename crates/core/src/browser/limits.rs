@@ -9,8 +9,21 @@ use std::ops::RangeInclusive;
 const SIDES: RangeInclusive<u64> = 240..=3840;
 const WAITS: RangeInclusive<u64> = 100..=15_000;
 const KEYS: [&str; 15] = [
-    "Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End",
-    "PageUp", "PageDown", "Space", "Insert",
+    "Enter",
+    "Tab",
+    "Escape",
+    "Backspace",
+    "Delete",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Space",
+    "Insert",
 ];
 const HOLDS: [&str; 6] = ["Control+", "Ctrl+", "Alt+", "Shift+", "Meta+", "Cmd+"];
 const ELEMENT: &str = "browser selector must contain 1 to 4000 characters";
@@ -41,7 +54,9 @@ pub fn check(action: &Action) -> Result<()> {
         }
         Action::Navigate { url } => need!(is_page(url), "browser url must be an absolute HTTP or HTTPS address"),
         Action::ProfileAdd { name } => need!(
-            is_named(name) && !name.contains(char::is_control) && !["default", "private"].contains(&name.trim().to_lowercase().as_str()),
+            is_named(name)
+                && !name.contains(char::is_control)
+                && !["default", "private"].contains(&name.trim().to_lowercase().as_str()),
             "a browser profile name is 1 to 40 characters other than default or private"
         ),
         Action::ProfileSwitch { profile } => {
@@ -147,8 +162,9 @@ fn check_read(action: &Action) -> Result<()> {
         Action::Wait(wait) => {
             need!(within(wait.timeout_ms, WAITS), "browser wait timeout must be an integer from 100 to 15000 ms");
             let texts = [&wait.selector, &wait.text, &wait.url];
-            let conditions =
-                texts.iter().filter(|text| text.is_some()).count() + usize::from(wait.r#fn.is_some()) + usize::from(wait.load.is_some());
+            let conditions = texts.iter().filter(|text| text.is_some()).count()
+                + usize::from(wait.r#fn.is_some())
+                + usize::from(wait.load.is_some());
             if wait.ms.is_some() {
                 need!(
                     conditions == 0 && within(wait.ms, 0..=*WAITS.end()),
@@ -210,7 +226,8 @@ fn is_key(key: &str) -> bool {
         }
         key = rest;
     }
-    let number = key.strip_prefix('F').and_then(|number| number.parse::<u8>().ok().filter(|_| !number.starts_with('0')));
+    let number =
+        key.strip_prefix('F').and_then(|number| number.parse::<u8>().ok().filter(|_| !number.starts_with('0')));
     let mut letters = key.chars();
     let is_letter = matches!((letters.next(), letters.next()), (Some(letter), None) if !letter.is_whitespace());
     KEYS.contains(&key) || is_letter || number.is_some_and(|number| (1..=12).contains(&number))

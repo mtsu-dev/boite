@@ -4,7 +4,9 @@ use crate::boite::word;
 use anyhow::Result;
 use api::{
     Time,
-    browser::{Acted, Action, Blocking, Decision, Dialog, Download, DownloadState, NetworkCall, NetworkDetail, Reply, Stuck},
+    browser::{
+        Acted, Action, Blocking, Decision, Dialog, Download, DownloadState, NetworkCall, NetworkDetail, Reply, Stuck,
+    },
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -45,7 +47,8 @@ pub fn lines(action: &Action, reply: &Reply) -> Result<Vec<String>> {
             value["profiles"].as_array().into_iter().flatten().map(line).collect()
         }
         Action::ProfileAdd { .. } => {
-            let (did, name) = (if value["created"] == true { "Added" } else { "Already listed:" }, text(&value["name"]));
+            let (did, name) =
+                (if value["created"] == true { "Added" } else { "Already listed:" }, text(&value["name"]));
             vec![format!(
                 "✓ {did} browser profile {name} ({}); open --profile {name:?} signs in there",
                 text(&value["id"])
@@ -96,7 +99,10 @@ fn status(value: &Value) -> Result<Vec<String>> {
         let mark = if tab.active { '*' } else { ' ' };
         let profile = tab.profile_name.map(|name| format!("  [{name}]")).unwrap_or_default();
         let stuck = tab.stuck.map(|Stuck { action, since }| {
-            format!("  still running the {action} given up at {}; only close works on this tab until it ends", iso(Time(since)))
+            format!(
+                "  still running the {action} given up at {}; only close works on this tab until it ends",
+                iso(Time(since))
+            )
         });
         let passkey = tab.passkey["id"].as_str().map(|id| {
             format!("  its page waits for an answer to passkey request {id}; boite browser passkey status shows it")
@@ -157,7 +163,7 @@ fn acted(action: &Action, reply: &Reply, did: &Acted) -> Vec<String> {
     }
     for Dialog { r#type, message, accepted, value } in &did.dialogs {
         let answer = if *accepted { "accepted" } else { "dismissed" };
-        let with = value.as_ref().map(|value| format!(" with {value:?}")).unwrap_or_default();
+        let with = value.iter().flatten().next().map(|value| format!(" with {value:?}")).unwrap_or_default();
         lines.push(format!("  {type} {message:?} {answer}{with}"));
     }
     lines.extend(did.note.as_ref().map(|note| format!("  note: {note}")));
@@ -176,10 +182,13 @@ fn acted(action: &Action, reply: &Reply, did: &Acted) -> Vec<String> {
 pub fn size(bytes: u64) -> String {
     let units = [(1_u64 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")];
     let unit = units.iter().find(|(unit, _)| bytes >= *unit);
-    unit.map_or_else(|| format!("{bytes} B"), |(unit, name)| {
-        let digits = if *name == "GB" { 2 } else { 1 };
-        format!("{:.digits$} {name}", bytes as f64 / *unit as f64)
-    })
+    unit.map_or_else(
+        || format!("{bytes} B"),
+        |(unit, name)| {
+            let digits = if *name == "GB" { 2 } else { 1 };
+            format!("{:.digits$} {name}", bytes as f64 / *unit as f64)
+        },
+    )
 }
 
 /// Its id and its state first, then where it comes from and what to beware of.
@@ -228,15 +237,53 @@ fn network(has_started: bool, calls: &[NetworkCall]) -> Vec<String> {
 
 /// Headers that a browser writes by itself, and those of an answer that say nothing of how to call its server again.
 const WRITTEN: [&str; 14] = [
-    "cookie", "host", "origin", "referer", "user-agent", "content-length", "connection", "accept-encoding",
-    "accept-language", "sec-*", "priority", "upgrade-insecure-requests", "cache-control", "pragma",
+    "cookie",
+    "host",
+    "origin",
+    "referer",
+    "user-agent",
+    "content-length",
+    "connection",
+    "accept-encoding",
+    "accept-language",
+    "sec-*",
+    "priority",
+    "upgrade-insecure-requests",
+    "cache-control",
+    "pragma",
 ];
 const NOISE: [&str; 31] = [
-    "date", "server", "vary", "etag", "age", "expires", "last-modified", "accept-ranges", "alt-svc", "via", "nel",
-    "report-to", "reporting-endpoints", "strict-transport-security", "content-security-policy*", "permissions-policy",
-    "cross-origin-*", "x-content-type-options", "x-frame-options", "x-xss-protection", "referrer-policy", "cf-*",
-    "server-timing", "timing-allow-origin", "content-encoding", "transfer-encoding", "connection", "keep-alive",
-    "access-control-*", "cache-control", "pragma",
+    "date",
+    "server",
+    "vary",
+    "etag",
+    "age",
+    "expires",
+    "last-modified",
+    "accept-ranges",
+    "alt-svc",
+    "via",
+    "nel",
+    "report-to",
+    "reporting-endpoints",
+    "strict-transport-security",
+    "content-security-policy*",
+    "permissions-policy",
+    "cross-origin-*",
+    "x-content-type-options",
+    "x-frame-options",
+    "x-xss-protection",
+    "referrer-policy",
+    "cf-*",
+    "server-timing",
+    "timing-allow-origin",
+    "content-encoding",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "access-control-*",
+    "cache-control",
+    "pragma",
 ];
 
 fn detail(detail: &NetworkDetail) -> Vec<String> {

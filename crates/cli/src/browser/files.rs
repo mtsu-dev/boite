@@ -31,9 +31,7 @@ pub fn shown(path: &Path) -> Result<&str> {
     path.to_str().context("this folder has a name that is no text")
 }
 
-pub fn picture(
-    screenshot: &Screenshot, output: Option<&str>, tab: Option<String>,
-) -> Result<(Value, Vec<String>)> {
+pub fn picture(screenshot: &Screenshot, output: Option<&str>, tab: Option<String>) -> Result<(Value, Vec<String>)> {
     let bytes = STANDARD.decode(&screenshot.base64)?;
     ensure!(bytes.starts_with(&PNG), "browser returned a non-PNG screenshot");
     let path = output.map_or_else(|| unnamed("png"), |output| Ok(absolute(output)?))?;
@@ -54,7 +52,10 @@ fn below_here(wanted: &str) -> Result<PathBuf> {
     let here = fs::canonicalize(".")?;
     if !real.starts_with(&here) {
         let (here, there) = (here.display(), absolute(path)?);
-        bail!("a download is saved under the working directory {here}, not {}; move it afterwards if the task needs it elsewhere", there.display());
+        bail!(
+            "a download is saved under the working directory {here}, not {}; move it afterwards if the task needs it elsewhere",
+            there.display()
+        );
     }
     Ok(real.join(boite_core::download_name(wanted)))
 }
@@ -78,15 +79,22 @@ fn free(name: &str) -> Result<PathBuf> {
 impl Boite {
     /// Reads a file of the core piece after piece. What was written of it is gone when it does not end.
     async fn fetch(
-        &self, path: &Path, bytes: u64, tab: Option<&str>, part: impl Fn(u64) -> Action, check: impl Fn(&[u8]) -> Result<()>,
+        &self,
+        path: &Path,
+        bytes: u64,
+        tab: Option<&str>,
+        part: impl Fn(u64) -> Action,
+        check: impl Fn(&[u8]) -> Result<()>,
     ) -> Result<String> {
         let (mut file, mut offset, mut sum) = (create(path)?, 0, digest::Context::new(&SHA256));
         let copied = async {
             while offset < bytes {
                 let read = self.act(tab.map(Into::into), part(offset)).await?.value.unwrap_or_default();
-                let piece = STANDARD.decode(read["base64"].as_str().context("the browser returned no part of its file")?)?;
+                let piece =
+                    STANDARD.decode(read["base64"].as_str().context("the browser returned no part of its file")?)?;
                 let next = offset + piece.len() as u64;
-                let is_next = !piece.is_empty() && next <= bytes && read["nextOffset"] == next && read["done"] == (next == bytes);
+                let is_next =
+                    !piece.is_empty() && next <= bytes && read["nextOffset"] == next && read["done"] == (next == bytes);
                 ensure!(is_next, "the browser returned another part of its file than the next one");
                 if offset == 0 {
                     check(&piece)?;
@@ -149,7 +157,11 @@ impl Boite {
             max_bytes: Some(RECORDING_CHUNK),
         };
         let is_kind = |head: &[u8]| {
-            let is = if kind == "mp4" { head.get(4..8) == Some(b"ftyp") } else { head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) };
+            let is = if kind == "mp4" {
+                head.get(4..8) == Some(b"ftyp")
+            } else {
+                head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+            };
             ensure!(is, "recording is not {}", kind.to_uppercase());
             Ok(())
         };

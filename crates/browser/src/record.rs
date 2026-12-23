@@ -1,13 +1,7 @@
 //! A tab filmed as an MP4 with no sound. Another page of the same Chrome, which nobody sees, encodes the pictures
 //! (`record.js`) and holds the video until it is read.
 
-use crate::{
-    Chrome,
-    kit::Evaluated,
-    screen::Look,
-    tab::Tab,
-    wire::Session,
-};
+use crate::{Chrome, kit::Evaluated, screen::Look, tab::Tab, wire::Session};
 use anyhow::{Context, Result, bail};
 use api::browser::{Codec, Ending, RECORDING_MAX, Recording};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -99,7 +93,8 @@ impl Take {
         let side = |name: &str| metrics["cssVisualViewport"][name].as_f64().unwrap_or_default().round();
         let (width, height) = size(side("clientWidth"), side("clientHeight"));
         let weight = weight(width, height, rate);
-        let start = [first["data"].clone(), json!(width), json!(height), json!(kind), json!(weight), json!(RECORDING_MAX)];
+        let start =
+            [first["data"].clone(), json!(width), json!(height), json!(kind), json!(weight), json!(RECORDING_MAX)];
         room.call::<Value>("start", &start).await?;
         let look = tab.look().await?;
         let (told, film) = watch::channel(Film::Runs);
@@ -163,9 +158,7 @@ async fn encoder(room: &Room, codec: Codec, machine: &str) -> Result<String> {
         none if none.is_empty() => "It records no MP4 codec.".into(),
         others => format!("It records {others}."),
     };
-    bail!(
-        "{label} recording is not available on {machine}: its browser does not encode {label} into MP4. {others}"
-    )
+    bail!("{label} recording is not available on {machine}: its browser does not encode {label} into MP4. {others}")
 }
 
 /// How large a video of a page is: as large as the page within 1920 by 1080, and even, as encoders want it.

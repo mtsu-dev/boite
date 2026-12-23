@@ -70,7 +70,8 @@ fn client(text: &str) -> Option<(usize, usize)> {
 }
 
 pub fn is_console(url: &str) -> bool {
-    let host = url.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#', ':']).next().unwrap_or_default());
+    let host =
+        url.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#', ':']).next().unwrap_or_default());
     ["console.cloud.google.com", "console.developers.google.com"].contains(&host.to_lowercase().as_str())
 }
 

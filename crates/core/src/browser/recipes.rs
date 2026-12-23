@@ -11,7 +11,12 @@ use api::{
     browser::{Action, LastRun, Recipe},
 };
 use serde_json::{Value, json};
-use std::{collections::{BTreeSet, HashSet}, fs, io::ErrorKind, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fs,
+    io::ErrorKind,
+    path::PathBuf,
+};
 
 const MOST: usize = 200;
 

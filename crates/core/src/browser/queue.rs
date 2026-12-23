@@ -164,5 +164,7 @@ pub async fn run(
         });
     }
     let took = patience(action, told.step).as_secs();
-    refuse!("browser {action} gave up after its {step} step took {took} s; the conversation's next browser command runs now")
+    refuse!(
+        "browser {action} gave up after its {step} step took {took} s; the conversation's next browser command runs now"
+    )
 }

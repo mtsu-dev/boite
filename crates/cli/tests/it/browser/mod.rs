@@ -1,6 +1,7 @@
 //! The browser of a conversation, with a real Chrome that has no window, on pages this test serves. What a person or an
 //! agent sees of it, not how it is driven.
 
+mod host;
 mod pages;
 mod panel;
 
@@ -23,7 +24,7 @@ async fn start(folder: &Folder) -> Option<Core> {
     let mut env = vec![("HOME", folder.path().to_string_lossy().into_owned())];
     // One made for tests, before the one of a person.
     env.extend(
-        host::locate("chrome-headless-shell").map(|path| ("BOITE_BROWSER", path.to_string_lossy().into_owned())),
+        ::host::locate("chrome-headless-shell").map(|path| ("BOITE_BROWSER", path.to_string_lossy().into_owned())),
     );
     let core = Core::start_with(folder, env).await;
     let thread_id = core.thread(folder).await.id;
@@ -193,6 +194,13 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     let asked = typed.say(&["click", "-q", "text=Ask"]).await;
     assert!(asked.contains("prompt \"Who is it?\" accepted with \"Grace\""), "{asked}");
     assert_eq!(typed.say(&["get", "title"]).await, "Said Grace");
+    let next = typed.say(&["dialog", "status"]).await;
+    assert!(next.contains(r#""next": "accept""#) && next.contains(r#""value": "Grace""#), "{next}");
+    // What a page asks later is nobody's to confirm by accident.
+    typed.say(&["eval", "setTimeout(() => document.title = 'Later ' + confirm('Really?'), 500); 1"]).await;
+    core.hear::<Changed>(|changed| changed.tabs.iter().any(|tab| tab.title == "Later false")).await;
+    assert_eq!(typed.say(&["dialog", "status"]).await, next);
+    assert!(typed.say(&["diagnostics"]).await.contains("confirm dialog: Really?"));
 
     typed.say(&["click", "-q", "text=Sign in"]).await;
     typed.say(&["click", "-q", "text=Open a window"]).await;
@@ -227,7 +235,7 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
 #[tokio::test]
 async fn a_tab_that_nobody_uses_sleeps() {
     let folder = Folder::new();
-    let Some(program) = host::locate("chrome-headless-shell").or_else(|| ::browser::find().ok()) else {
+    let Some(program) = ::host::locate("chrome-headless-shell").or_else(|| ::browser::find().ok()) else {
         return println!("skipped: no Chrome on this machine");
     };
     let (told, _heard) = tokio::sync::mpsc::unbounded_channel();
@@ -238,11 +246,19 @@ async fn a_tab_that_nobody_uses_sleeps() {
     let mut page = tab.changes();
     let (dozing, seen) = (tab.clone(), tab.changes());
     // Once it slept, it is not to sleep again before its title is read.
-    let patience = move || if seen.borrow().title == "Asleep" { PATIENCE } else { Duration::from_millis(50) };
+    let patience = move || Duration::from_millis(if seen.borrow().title == "Asleep" { 500 } else { 50 });
     tokio::spawn(async move { dozing.doze(patience).await });
     timeout(PATIENCE, page.wait_for(|page| page.title == "Asleep")).await.expect("it sleeps").unwrap();
     let title = serde_json::from_value(json!({ "kind": "get", "what": "title" })).unwrap();
+    tab.wake().await.unwrap();
     assert_eq!(::browser::act(&tab, &title).await.unwrap().value, Some("Awake".into()));
+    // Asleep once more, it gives its memory back, and loads again for whoever comes.
+    timeout(PATIENCE, page.wait_for(|page| page.title == "Asleep")).await.expect("it sleeps again").unwrap();
+    assert!(tab.sleeps_since().is_some());
+    tab.unload().await;
+    assert!(page.borrow_and_update().crashed && tab.sleeps_since().is_none());
+    tab.wake().await.unwrap();
+    timeout(PATIENCE, page.wait_for(|page| page.title == "Up")).await.expect("it loads again").unwrap();
     chrome.end().await;
 }
 

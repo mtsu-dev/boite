@@ -1,10 +1,11 @@
 //! What an agent does with its tabs: opening one, going somewhere in it, acting in its page.
 
 use super::{
-    downloads, failed, guard, profiles, takes,
+    downloads, failed, guard, profiles,
     queue::Running,
     recipes,
     tabs::{HOLD, Held},
+    takes,
 };
 use crate::{
     App,
@@ -59,7 +60,10 @@ async fn in_a_tab(
 ) -> Result<Reply> {
     if let Action::Open { profile, reuse, .. } = action {
         let wanted = profile.as_deref().map(|profile| profiles::find(app, profile)).transpose()?;
-        if *reuse && wanted.is_none() && let Ok(held) = app.browsers.held(thread, None) {
+        if *reuse
+            && wanted.is_none()
+            && let Ok(held) = app.browsers.held(thread, None)
+        {
             yields(&held, action)?;
             let reply = act(app, thread, &held, action, running).await?;
             return Ok(Reply { profile: Some(held.profile), ..reply });
@@ -92,13 +96,7 @@ async fn in_a_tab(
 }
 
 /// Acts in a page that is awake, and remembers that it did: never what was typed or run, which can be a password.
-async fn act(
-    app: &'static App,
-    thread: ThreadId,
-    held: &Held,
-    action: &Action,
-    running: &Running,
-) -> Result<Reply> {
+async fn act(app: &'static App, thread: ThreadId, held: &Held, action: &Action, running: &Running) -> Result<Reply> {
     if let Some(stuck) = &held.stuck
         && !matches!(action, Action::Close { .. })
     {
@@ -173,10 +171,7 @@ async fn perform(app: &'static App, thread: ThreadId, held: &Held, action: &Acti
 async fn no_page(app: &'static App, thread: ThreadId, held: &Held, before: &[String], action: &Action) -> Reply {
     let mut all = app.browsers.downloads.has_changed();
     let begun = |_: &_| app.downloads_of(thread).iter().any(|download| !before.contains(&download.id));
-    let _ = tokio::time::timeout(BEGINS, async {
-        while !begun(&()) && all.changed().await.is_ok() {}
-    })
-    .await;
+    let _ = tokio::time::timeout(BEGINS, async { while !begun(&()) && all.changed().await.is_ok() {} }).await;
     let page = held.tab.page();
     let (url, title) = (if page.url.is_empty() { "about:blank".into() } else { page.url.clone() }, page.title.clone());
     let (Action::Open { url: asked, .. } | Action::Navigate { url: asked }) = action else { return Reply::default() };
@@ -197,13 +192,7 @@ async fn open(app: &'static App, thread: ThreadId, profile: &str, running: &Runn
 
 /// Shows the page of a tab with the sign-ins of another profile. It is another tab of another browser under the same
 /// name, so that whoever watches it goes on.
-async fn switch(
-    app: &'static App,
-    thread: ThreadId,
-    held: Held,
-    wanted: &str,
-    running: &Running,
-) -> Result<Reply> {
+async fn switch(app: &'static App, thread: ThreadId, held: Held, wanted: &str, running: &Running) -> Result<Reply> {
     let profile = profiles::find(app, wanted)?;
     let same = Reply { tab_id: Some(held.name.clone()), profile: Some(profile.clone()), ..Reply::default() };
     if profile == held.profile {

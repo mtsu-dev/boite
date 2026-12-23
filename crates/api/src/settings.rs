@@ -113,6 +113,7 @@ settings! {
     // The browser and the windows that agents see.
     browser_profiles: Items<BrowserProfile, 32>;
     browser_default_profile: ProfileId = ProfileId("default".into());
+    #[serde(skip_serializing_if = "BuiltinProfiles::is_unset")]
     browser_builtin_profiles: BuiltinProfiles;
     window_capture_exclusions: Items<Program, 100>;
     dexter_pointer_url: Option<Socket>;

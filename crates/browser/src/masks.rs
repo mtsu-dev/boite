@@ -222,7 +222,7 @@ mod tests {
         for (body, told) in [
             (
                 r#"{"user":"ada","password":"hunter2","tokens":["a"]}"#,
-                r#"{"password":"<hidden, 7 characters>","tokens":"<hidden, 5 characters>","user":"ada"}"#,
+                r#"{"user":"ada","password":"<hidden, 7 characters>","tokens":"<hidden, 5 characters>"}"#,
             ),
             (r#"{"sent":"{\"pin\":1234}"}"#, r#"{"sent":"{\"pin\":\"<hidden, 4 characters>\"}"}"#),
             ("user%5Bpassword%5D=a%26b&n=1", "user%5Bpassword%5D=<hidden, 3 characters>&n=1"),

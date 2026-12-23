@@ -63,7 +63,10 @@ pub fn check_gesture(gesture: &Gesture) -> Result<()> {
             need!(near, "remote scroll must stay within 2000 pixels and start inside the page");
         }
         Gesture::Navigate { url } => {
-            need!(is_page(url) && has(url, 4096), "remote address must be an absolute HTTP or HTTPS URL of at most 4096 characters");
+            need!(
+                is_page(url) && has(url, 4096),
+                "remote address must be an absolute HTTP or HTTPS URL of at most 4096 characters"
+            );
         }
         Gesture::SelectAll | Gesture::ResetViewport | Gesture::History { .. } | Gesture::Reload => {}
     }

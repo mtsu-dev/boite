@@ -17,8 +17,15 @@ pub struct StreamParams {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct StreamPath {
-    pub path: String,
+#[serde(untagged)]
+pub enum StreamPath {
+    Open {
+        path: String,
+    },
+    /// A tab that the desktop app shows has no stream: its pictures are asked for one by one.
+    Pull {
+        pull: bool,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

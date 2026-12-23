@@ -1,6 +1,6 @@
 //! Where a tab goes: to an address, back and forward, or to the page of a tab it takes the place of.
 
-use crate::tab::Tab;
+use crate::{console::is_near, tab::Tab};
 use anyhow::{Context, Result, bail};
 use api::browser::{ColorScheme, Direction, Reply, Sizing};
 use serde::Deserialize;
@@ -34,10 +34,21 @@ impl Tab {
         if self.is_nowhere() {
             self.session.order("Page.enable", json!({})).await?;
         }
+        // A view of the app asks for a page before anybody hears of it.
+        if self.is_hosted && !is_near(url) {
+            drop(self.session.send("Runtime.disable", json!({})));
+            self.turns_to(url.into(), None);
+        }
         let asked = self.session.ask("Page.navigate", json!({ "url": url }));
         // A server that says nothing for so long is waited for in the page.
         let loading = || Gone { loader_id: Some(String::new()), ..Gone::default() };
-        timeout(LOADS_WITHIN, asked).await.unwrap_or_else(|_| Ok(loading()))
+        let gone: Result<Gone> = timeout(LOADS_WITHIN, asked).await.unwrap_or_else(|_| Ok(loading()));
+        // The page stays, and so does whoever listens to it.
+        if gone.as_ref().is_ok_and(|gone| gone.is_download || gone.error_text.is_some()) {
+            let stays = self.page().url.clone();
+            self.turns_to(stays, None);
+        }
+        gone
     }
 
     /// Whether the document after `before` came in time.
@@ -53,7 +64,7 @@ impl Tab {
 
     /// Shows an address, and returns once its document is there.
     pub async fn go(&self, url: &str) -> Result<()> {
-        let (before, first) = (self.page().document, self.is_nowhere());
+        let (before, first) = self.stands();
         let gone = self.leave_for(url).await?;
         if let Some(error) = gone.error_text.filter(|error| error != ABORTED) {
             bail!("{url} could not be opened: {error}");
@@ -66,8 +77,8 @@ impl Tab {
 
     /// The same for an agent, which is told what is there. A person, who opens it `by_hand`, sees it come.
     pub(crate) async fn arrive(self: &Arc<Self>, url: &str, by_hand: bool) -> Result<Reply> {
-        let (before, first) = (self.page().document, self.is_nowhere());
-        self.page.send_modify(|page| page.dialogs.clear());
+        let (before, first) = self.stands();
+        let raised = self.page().dialogs_raised;
         let Gone { loader_id, error_text, is_download } = self.leave_for(url).await?;
         if is_download {
             return Ok(Reply { value: Some(json!({ "download": true })), ..Reply::default() });
@@ -79,7 +90,12 @@ impl Tab {
             // The address stays, for them to correct.
             self.is_at(url, "");
             let value = json!({ "ok": false, "url": url, "error": error });
-            return Ok(Reply { url: Some(url.into()), title: Some(String::new()), value: Some(value), ..Reply::default() });
+            return Ok(Reply {
+                url: Some(url.into()),
+                title: Some(String::new()),
+                value: Some(value),
+                ..Reply::default()
+            });
         }
         if by_hand {
             if first {
@@ -95,20 +111,31 @@ impl Tab {
             // Its title comes to the browser by another way, a moment later.
             let title: Option<String> = self.main().call("get", &[json!("title")]).await.ok();
             title.into_iter().for_each(|title| self.page.send_modify(|page| page.title = title));
-            if let Some(status) = self.page().http_error {
-                told["note"] = format!("the server answered {status}").into();
-            }
+            let refused = self.page().http_error.map(|status| format!("the server answered {status}"));
+            told["note"] = json!(self.checked().await.or(refused));
         } else {
             told["loading"] = true.into();
             told["note"] = "the page is still loading; use snapshot to inspect its state".into();
         }
+        if told["note"].is_null() {
+            told.as_object_mut().map(|told| told.remove("note"));
+        }
         let page = self.page();
         (told["url"], told["title"]) = (page.url.as_str().into(), page.title.as_str().into());
-        if !page.dialogs.is_empty() {
-            told["dialogs"] = json!(page.dialogs);
+        let dialogs = page.dialogs_since(raised);
+        if !dialogs.is_empty() {
+            told["dialogs"] = json!(dialogs);
         }
         drop(page);
         Ok(self.at(told))
+    }
+
+    /// Passes the check that a site puts before its page, and waits for what comes after it.
+    pub(crate) async fn checked(&self) -> Option<String> {
+        let note = self.pass_check().await?;
+        let document = self.page().document;
+        let _ = self.rest(document).await;
+        Some(note)
     }
 
     /// An answer that says where the page is.
@@ -164,7 +191,10 @@ impl Tab {
         struct Entry {
             id: i64,
         }
-        let before = (self.page().document, self.page().moves);
+        let before = {
+            let page = self.page();
+            (page.document, page.moves)
+        };
         if direction == Direction::Reload {
             self.session.order("Page.reload", json!({})).await?;
         } else {

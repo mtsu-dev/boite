@@ -8,7 +8,10 @@ use super::{
 };
 use crate::talk::ago;
 use anyhow::{Context, Result, anyhow, bail};
-use api::{Time, browser::{Action, Recipe}};
+use api::{
+    Time,
+    browser::{Action, Recipe},
+};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -45,7 +48,10 @@ pub async fn recipe(boite: &Boite, typed: &[String]) -> Result<Said> {
             let recipes = boite.recipes().await?;
             let mut lines: Vec<_> = recipes.iter().flat_map(told).collect();
             if lines.is_empty() {
-                lines.push("no recipe on this machine yet; once a task works as a script, keep it with browser recipe save".into());
+                lines.push(
+                    "no recipe on this machine yet; once a task works as a script, keep it with browser recipe save"
+                        .into(),
+                );
             }
             Said::new(lines, &json!({ "recipes": recipes }))
         }
@@ -105,7 +111,8 @@ async fn save(boite: &Boite, mut words: Words) -> Result<Said> {
     let refused = |action: &Action| boite_core::browser_refusal(action).map_or(Ok(()), |problem| Err(anyhow!(problem)));
     refused(&Action::RecipeGet { name: name.clone() })?;
     let file = named.next().filter(|file| !file.is_empty());
-    let file = file.with_context(|| format!("browser recipe save {name} needs the script file, or - to read it from stdin"))?;
+    let file =
+        file.with_context(|| format!("browser recipe save {name} needs the script file, or - to read it from stdin"))?;
     if about.is_none() || usage.is_none() {
         // A script that was repaired keeps what was said of it.
         let before = boite.recipe(&name).await.ok();
@@ -173,7 +180,8 @@ impl Boite {
     pub(super) async fn recipes_of(&self, url: &str) -> Option<String> {
         let bare = |host: &str| host.strip_prefix("www.").unwrap_or(host).to_string();
         let host = bare(&host(url)?);
-        let is_below = |one: &str, other: &str| one.strip_suffix(other).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
+        let is_below =
+            |one: &str, other: &str| one.strip_suffix(other).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
         let is_of = |recipe: &Recipe| {
             let sites: BTreeSet<_> = recipe.sites.iter().map(|site| bare(site)).collect();
             sites.iter().any(|site| is_below(&host, site) || is_below(site, &host))

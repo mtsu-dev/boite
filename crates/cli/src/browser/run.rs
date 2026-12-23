@@ -102,7 +102,11 @@ pub fn host(url: &str) -> Option<String> {
 impl Boite {
     /// Runs a script to its end. Each of its steps is printed when it is done.
     pub(super) async fn script(
-        &self, source: &str, name: &str, args: &[String], mut tab: Option<String>,
+        &self,
+        source: &str,
+        name: &str,
+        args: &[String],
+        mut tab: Option<String>,
     ) -> Result<Ran> {
         let start = format!("{SCOPE}\nstart({}, {}, {})", json!(source), json!(name), json!(args));
         let (mut next, mut sites) = (Script { start: Some(start), answers: vec![] }, BTreeSet::new());
@@ -139,7 +143,11 @@ impl Boite {
 
     /// One step of a script.
     async fn perform(
-        &self, label: &str, asked: &Asked, tab: &mut Option<String>, sites: &mut BTreeSet<String>,
+        &self,
+        label: &str,
+        asked: &Asked,
+        tab: &mut Option<String>,
+        sites: &mut BTreeSet<String>,
     ) -> Result<Value> {
         let (reply, mut lines) = self.step(asked).await?;
         let action = &asked.action;
@@ -193,7 +201,8 @@ impl Boite {
             return Ok(Ran { lines, value: json!({ "steps": steps, "result": result }), sites });
         }
         let page = self.tab_of(tab.as_deref()).await;
-        let page = page.map(|page| format!("; the page is {}  {}", titled(page["title"].as_str()), told::text(&page["url"])));
+        let page =
+            page.map(|page| format!("; the page is {}  {}", titled(page["title"].as_str()), told::text(&page["url"])));
         let line = format!("✓ {steps} {}{}", if steps == 1 { "step" } else { "steps" }, page.unwrap_or_default());
         Ok(Ran { lines: vec![line], value: json!({ "steps": steps }), sites })
     }

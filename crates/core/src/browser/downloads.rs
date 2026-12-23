@@ -230,6 +230,24 @@ impl App {
         };
         Ok((kept.shown.clone(), kept.guid.clone(), kept.sealed))
     }
+
+    /// A download that the core itself reads, whatever it holds, and then deletes: how the mailbox of a mochi is given a
+    /// client of Google.
+    pub fn take_download(&self, thread: ThreadId, id: &str, most: u64) -> Result<Vec<u8>> {
+        let (Download { state, bytes, .. }, guid, _) = self.download(thread, id)?;
+        match state {
+            DownloadState::Done if bytes > most => {
+                refuse!("download {id} holds {bytes} bytes, more than the {most} expected")
+            }
+            DownloadState::Done => {}
+            DownloadState::Downloading => refuse!("download {id} is still running; browser download wait {id}"),
+            DownloadState::Canceled => refuse!("download {id} canceled"),
+            DownloadState::Failed => refuse!("download {id} failed"),
+        }
+        let read = fs::read(self.downloads().join(&guid));
+        self.forget_downloads(|kept| kept.guid == guid);
+        Ok(read.map_err(anyhow::Error::from)?)
+    }
 }
 
 pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<Value> {

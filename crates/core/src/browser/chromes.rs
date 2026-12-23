@@ -1,6 +1,10 @@
 //! The Chrome of each profile: started when a tab needs it, ended when none has for a while.
 
-use super::{failed, profiles, queue::Running, tabs::{Held, TABS}};
+use super::{
+    failed, profiles,
+    queue::Running,
+    tabs::{Held, TABS},
+};
 use crate::{
     App,
     disk::write_private,
@@ -8,19 +12,19 @@ use crate::{
     server::machine_name,
 };
 use ::browser::{Chrome, Tab, Told};
-use api::{ThreadId, browser::Step};
+use api::{ThreadId, browser::Step, settings::Engine};
 use futures_util::future::join_all;
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 use tokio::{
-    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{Instant, sleep, sleep_until},
 };
 
@@ -29,9 +33,8 @@ const IDLE: Duration = Duration::from_secs(60);
 /// A page can change its title all the time. Clients are told of it this often.
 const PACE: Duration = Duration::from_millis(100);
 
-/// How long a tab that nobody uses or watches stays awake: what it left moving costs a processor for no one. Longer
-/// than any one command.
-const NAP: Duration = Duration::from_secs(90);
+/// How long a tab that nobody uses or watches stays awake: what it left moving costs a processor for no one.
+const NAP: Duration = Duration::from_secs(30);
 const AT_WORK: Duration = Duration::from_secs(5 * 60);
 /// In the folder of a profile: its cookies. Chrome writes its own late, and never those that pass with it.
 const COOKIES: &str = "boite-cookies.json";
@@ -96,6 +99,10 @@ impl App {
 
     /// Lets a tab sleep once nobody uses it. A turn at work comes back to its tab.
     pub(super) fn lull(&'static self, thread: ThreadId, tab: Arc<Tab>) {
+        // The app says when one of its views may.
+        if tab.is_hosted {
+            return;
+        }
         let works = move || {
             let schedule = self.read(|view| crate::turns::schedule(view));
             schedule.is_ok_and(|schedule| schedule.running.iter().any(|turn| turn.thread_id == thread))
@@ -114,31 +121,51 @@ impl App {
         if let Some(chrome) = self.browsers.chromes.0.lock().get(profile) {
             return Ok(chrome.clone());
         }
-        let machine = machine_name();
-        let program = ::browser::find()
-            .map_err(|reason| Error::Refused(format!("the agent browser cannot start on {machine}: {reason:#}")))?;
-        if profile == profiles::PRIVATE {
-            let _ = fs::remove_dir_all(&folder);
-        }
         host::private_folder(&self.dir.join("browser")).map_err(anyhow::Error::from)?;
-        let agent = profiles::agent(self, profile)?;
         let (told, heard) = unbounded_channel();
-        let started = Chrome::start(&program, &folder, &self.downloads_folder()?, agent, told).await;
-        let chrome = match started {
-            Ok(chrome) => chrome,
-            Err(error) => refuse!("the agent browser could not start on {machine}: {error:#}"),
+        let is_hosted = self.browsers.host.is_attached() && profiles::engine(self, profile)? == Engine::App;
+        let chrome = if is_hosted {
+            // The views keep the cookies of the app. A copy is kept here, so that a sign-in follows the profile whether
+            // the app shows it or not.
+            host::private_folder(&folder).map_err(anyhow::Error::from)?;
+            self.views(profile, told).await?
+        } else {
+            self.start_chrome(profile, &folder, told).await?
         };
-        *self.browsers.brand.lock() = chrome.brand().map(|brand| (program, brand));
         // One that cannot be read is no reason to do without a browser: a person signs in again.
-        let cookies =
+        let kept =
             fs::read(folder.join(COOKIES)).ok().and_then(|text| serde_json::from_slice::<Vec<Value>>(&text).ok());
-        if let Some(cookies) = cookies {
-            if let Err(error) = chrome.give_cookies(&cookies).await {
+        if let Some(kept) = kept {
+            let given = if is_hosted { chrome.give_missing(kept).await } else { chrome.give_cookies(&kept).await };
+            if let Err(error) = given {
                 log!("the saved cookies of browser profile {profile} are lost: {error:#}");
             }
         }
         self.browsers.chromes.0.lock().insert(profile.into(), chrome.clone());
         tokio::spawn(self.follow(profile.into(), chrome.clone(), heard));
+        Ok(chrome)
+    }
+
+    /// A Chrome of our own on the folder of a profile.
+    async fn start_chrome(
+        &'static self,
+        profile: &str,
+        folder: &Path,
+        told: UnboundedSender<Told>,
+    ) -> Result<Arc<Chrome>> {
+        let machine = machine_name();
+        let program = ::browser::find()
+            .map_err(|reason| Error::Refused(format!("the agent browser cannot start on {machine}: {reason:#}")))?;
+        if profile == profiles::PRIVATE {
+            let _ = fs::remove_dir_all(folder);
+        }
+        let agent = profiles::agent(self, profile)?;
+        let started = Chrome::start(&program, folder, &self.downloads_folder()?, agent, told).await;
+        let chrome = match started {
+            Ok(chrome) => chrome,
+            Err(error) => refuse!("the agent browser could not start on {machine}: {error:#}"),
+        };
+        *self.browsers.brand.lock() = chrome.brand().map(|brand| (program, brand));
         Ok(chrome)
     }
 
@@ -185,6 +212,7 @@ impl App {
         let same = |_: &String, known: &mut Arc<Chrome>| !Arc::ptr_eq(known, &chrome);
         self.browsers.chromes.0.lock().retain(same);
         if profile == profiles::PRIVATE
+            && !chrome.is_hosted()
             && let Err(error) = fs::remove_dir_all(self.profile_folder(&profile))
         {
             log!("the folder of private tabs stays until the next one: {error}");
@@ -204,7 +232,12 @@ impl App {
                 let conversation = thread.and_then(|thread| of.get_mut(&thread));
                 match conversation.filter(|of| of.tabs.len() < TABS) {
                     Some(conversation) => {
+                        let family = conversation.tabs.iter().find(|held| held.tab.id == by.id);
+                        let family = family.map(|held| held.family.clone());
                         conversation.add(profile, tab.clone());
+                        if let (Some(family), Some(held)) = (family, conversation.tabs.last_mut()) {
+                            held.family = family;
+                        }
                         thread.into_iter().for_each(|thread| self.lull(thread, tab.clone()));
                     }
                     // One too many, or that of a script, which nobody would see.

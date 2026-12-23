@@ -48,9 +48,7 @@ fn find_in(settings: &Settings, wanted: &str) -> Option<String> {
 
 pub fn find(app: &'static App, wanted: &str) -> Result<String> {
     let found = find_in(&app.read(|view| settings(view))?, wanted);
-    found.ok_or_else(|| {
-        Error::Refused(format!("no browser profile is named {wanted}; browser profiles lists them"))
-    })
+    found.ok_or_else(|| Error::Refused(format!("no browser profile is named {wanted}; browser profiles lists them")))
 }
 
 pub fn list(app: &'static App) -> Result<Value> {

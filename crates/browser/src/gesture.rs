@@ -55,7 +55,8 @@ impl Tab {
             Gesture::Viewport { width, height, fit, follow } => {
                 // The panel of a viewer changes by itself. It does not undo what somebody chose.
                 if !(*follow == Some(true) && self.page().sizing == Sizing::Pinned) {
-                    self.resize(Some((*width, *height)), if fit.is_some() { Sizing::Fit } else { Sizing::Pinned }).await?;
+                    self.resize(Some((*width, *height)), if fit.is_some() { Sizing::Fit } else { Sizing::Pinned })
+                        .await?;
                 }
             }
             Gesture::ResetViewport => self.resize(None, Sizing::Pinned).await?,

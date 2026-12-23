@@ -2,20 +2,23 @@
 
 use crate::{
     Told,
-    chrome::Identity,
     kit::Remote,
+    program::Identity,
     tab::{Page, Tab},
     wire::{Event, Session},
 };
 use anyhow::Result;
-use api::{
-    Time,
-    browser::{Complaint, Decision, Dialog},
-};
+use api::{Time, browser::Complaint};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedReceiver;
+
+/// What is asked of a server.
+#[derive(Default, Deserialize)]
+struct Wanted {
+    url: String,
+}
 
 /// The most letters kept of a complaint.
 const COMPLAINT: usize = 1000;
@@ -136,8 +139,22 @@ impl Tab {
                 self.apart.lock().retain(|_, session| session.id != session_id);
             }
             "Log.entryAdded" | "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" => {
-                let complaint = complaint(event)?;
+                let complaint = complained(event)?;
                 self.page.send_modify(|page| page.complain(complaint));
+            }
+            "Fetch.requestPaused" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Paused {
+                    request_id: String,
+                    request: Wanted,
+                }
+                let Paused { request_id, request } = event.read()?;
+                if self.is_page(event)? {
+                    self.leaves_for(request.url, Some(request_id));
+                } else {
+                    self.goes_on(&request_id);
+                }
             }
             name if name.starts_with("Network.") => {
                 let mut read = Ok(());
@@ -146,6 +163,19 @@ impl Tab {
                     false
                 });
                 read?;
+                if self.is_hosted && name == "Network.requestWillBeSent" {
+                    #[derive(Default, Deserialize)]
+                    #[serde(rename_all = "camelCase", default)]
+                    struct Sent {
+                        r#type: String,
+                        frame_id: String,
+                        request: Wanted,
+                    }
+                    let Sent { r#type: kind, frame_id, request } = event.read()?;
+                    if kind == "Document" && frame_id == self.main().id {
+                        self.leaves_for(request.url, None);
+                    }
+                }
             }
             _ => {}
         }
@@ -154,12 +184,12 @@ impl Tab {
 
     /// Whether a frame is this page or one in it.
     pub(crate) fn has(&self, frame: &str) -> bool {
-        self.id == frame || self.inner.lock().contains(frame)
+        self.main().id == frame || self.inner.lock().contains(frame)
     }
 
     /// Whether an event is of the page, not of a frame in it.
     fn is_page(&self, event: &Event) -> Result<bool> {
-        Ok(frame(event)? == self.id)
+        Ok(frame(event)? == self.main().id)
     }
 
     fn navigated(self: &Arc<Self>, event: &Event) -> Result<()> {
@@ -171,6 +201,7 @@ impl Tab {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Shown {
+            id: String,
             parent_id: Option<String>,
             url: String,
             #[serde(default)]
@@ -185,10 +216,7 @@ impl Tab {
         }
         self.drop_frame(None);
         let url = frame.unreachable_url.unwrap_or(frame.url) + &frame.url_fragment;
-        // The console of a page of this machine is what its author wants to read. Any other page can tell that somebody
-        // listens, and some sites then turn the browser away.
-        let listens = if is_near(&url) { "Runtime.enable" } else { "Runtime.disable" };
-        drop(self.session.send(listens, json!({})));
+        self.turns_to(url.clone(), None);
         self.change(|page| {
             page.document += 1;
             (page.starting, page.ready, page.loaded) = (false, false, false);
@@ -198,30 +226,13 @@ impl Tab {
             page.asks = None;
             true
         });
+        if self.is_hosted {
+            // One that comes back from history has the number it had there.
+            self.frames.lock()[0].id = frame.id;
+            return Ok(());
+        }
         let document = self.page().document;
         tokio::spawn(self.clone().hear_passkeys(document, frame.security_origin));
-        Ok(())
-    }
-
-    /// A question stops every script of the page until it has its answer.
-    fn answer(&self, event: &Event) -> Result<()> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Asked {
-            r#type: String,
-            message: String,
-            default_prompt: Option<String>,
-        }
-        let Asked { r#type: kind, message, default_prompt } = event.read()?;
-        let (decision, text) = self.answers.lock().clone();
-        let leaves = kind == "beforeunload";
-        let accepted = leaves || kind == "alert" || decision != Decision::Dismiss;
-        let value = (accepted && kind == "prompt").then(|| text.or(default_prompt).unwrap_or_default());
-        let answer = json!({ "accept": accepted, "promptText": value.clone().unwrap_or_default() });
-        drop(self.session.send("Page.handleJavaScriptDialog", answer));
-        if !leaves {
-            self.page.send_modify(|page| page.dialogs.push(Dialog { r#type: kind, message, accepted, value }));
-        }
         Ok(())
     }
 }
@@ -237,7 +248,7 @@ fn frame(event: &Event) -> Result<String> {
 }
 
 /// What a page complains of: an entry of its log, a line of its console, or what one of its scripts threw.
-fn complaint(event: &Event) -> Result<Complaint> {
+fn complained(event: &Event) -> Result<Complaint> {
     #[derive(Deserialize)]
     struct Added {
         entry: Entry,
@@ -279,8 +290,12 @@ fn complaint(event: &Event) -> Result<Complaint> {
             ("exception", "error".into(), text.into(), said["url"].as_str().map(Into::into))
         }
     };
+    Ok(complaint(kind, &level, &text, url))
+}
+
+pub fn complaint(kind: &str, level: &str, text: &str, url: Option<String>) -> Complaint {
     let text = text.chars().take(COMPLAINT).collect();
-    Ok(Complaint { at: Time::now(), kind: kind.into(), level, text, url })
+    Complaint { at: Time::now(), kind: kind.into(), level: level.into(), text, url }
 }
 
 /// Has a document say what it asks its servers for and which frames have a process of their own, then lets it go on:
@@ -301,11 +316,4 @@ pub fn say(session: &Session, Identity { user_agent, metadata }: &Identity) {
         identity["userAgentMetadata"] = metadata.clone();
     }
     drop(session.send("Emulation.setUserAgentOverride", identity));
-}
-
-/// Whether an address is on this machine or in its own network's names.
-fn is_near(url: &str) -> bool {
-    let host = url.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
-    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
-    url.starts_with("file:") || matches!(name, "127.0.0.1" | "[::1]" | "localhost") || name.ends_with(".localhost")
 }

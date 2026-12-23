@@ -8,20 +8,17 @@ use crate::{
     wire::Session,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use api::browser::{MadePasskey, PASSKEY_WAITS_MS, Passkey, PasskeyDecision, PasskeyKind, PasskeyRequest, PasskeyUser};
-use base64::{
-    Engine,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use api::browser::{PASSKEY_WAITS_MS, Passkey, PasskeyDecision, PasskeyKind, PasskeyRequest, PasskeyUser};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, pin::pin, sync::Arc, time::Duration};
 use tokio::time::{sleep, timeout};
 
+mod lends;
+
+use lends::{SETS_WITHIN, refuse_all, standard};
+
 const SCRIPT: &str = include_str!("passkeys.js");
-/// How each authenticator says it is reached: Chrome asks only those that a site names. `cable` is a phone.
-const WAYS: [&str; 5] = ["internal", "usb", "nfc", "ble", "cable"];
-const SETS_WITHIN: Duration = Duration::from_secs(5);
 /// Longer than the page gives Chrome to sign (`GOES`).
 const GOES_WITHIN: Duration = Duration::from_secs(20);
 const ALLOWED: usize = 64;
@@ -70,25 +67,6 @@ pub fn hold(session: &Session, key: &str) {
     let source = format!("({SCRIPT})({}, {});", json!(key), PASSKEY_WAITS_MS + BACKSTOP_MS);
     let script = json!({ "source": source, "runImmediately": true });
     drop(session.send("Page.addScriptToEvaluateOnNewDocument", script));
-}
-
-/// Authenticators that hold nothing and know nobody. Chrome drops them with any session of the page.
-fn refuse_all(session: &Session) {
-    drop(session.send("WebAuthn.enable", json!({ "enableUI": false })));
-    for way in WAYS {
-        drop(session.send("WebAuthn.addVirtualAuthenticator", authenticator(way, false)));
-    }
-}
-
-fn authenticator(way: &str, knows: bool) -> Value {
-    json!({ "options": {
-        "protocol": "ctap2", "transport": way, "hasResidentKey": true, "hasUserVerification": true,
-        "isUserVerified": knows, "automaticPresenceSimulation": true,
-    } })
-}
-
-async fn set(session: &Session, method: &str, params: Value) -> Result<Value> {
-    timeout(SETS_WITHIN, session.ask(method, params)).await.unwrap_or_else(|_| Err(anyhow!("no answer")))
 }
 
 impl Tab {
@@ -157,7 +135,8 @@ impl Tab {
     }
 
     async fn asked(self: &Arc<Self>, heard: Heard, origin: &str, channel: &str) {
-        let is_it = |page: &Page| page.asks.as_ref().is_some_and(|asks| asks.number == heard.n && asks.channel == channel);
+        let is_it =
+            |page: &Page| page.asks.as_ref().is_some_and(|asks| asks.number == heard.n && asks.channel == channel);
         if heard.gone {
             self.ends_asking(is_it);
             return;
@@ -208,7 +187,9 @@ impl Tab {
         let request = request.filter(|request| request.id == id).with_context(gone)?;
         let lent = match (decision, request.kind) {
             (PasskeyDecision::Use, PasskeyKind::Get) => Some(chosen(&request, passkeys)?),
-            (PasskeyDecision::Create, PasskeyKind::Create) | (PasskeyDecision::Cancel | PasskeyDecision::Status, _) => None,
+            (PasskeyDecision::Create, PasskeyKind::Create) | (PasskeyDecision::Cancel | PasskeyDecision::Status, _) => {
+                None
+            }
             (_, PasskeyKind::Get) => bail!("passkey request {id} signs in: answer it with use or cancel"),
             (_, PasskeyKind::Create) => bail!("passkey request {id} makes a passkey: answer it with create or cancel"),
         };
@@ -256,91 +237,10 @@ impl Tab {
         let made = self.made(&lenders, &settled.id.unwrap_or_default(), request).await?;
         Ok(json!({ "ok": true, "passkey": made }))
     }
-
-    async fn lend(&self, passkey: Option<&Passkey>) -> Result<Vec<Value>> {
-        let session = &self.session;
-        // Chrome would let one that refuses answer.
-        set(session, "WebAuthn.disable", json!({})).await?;
-        set(session, "WebAuthn.enable", json!({ "enableUI": false })).await?;
-        let mut lenders = vec![];
-        for way in WAYS {
-            match set(session, "WebAuthn.addVirtualAuthenticator", authenticator(way, true)).await {
-                Ok(made) => lenders.push(made["authenticatorId"].clone()),
-                // A window keeps the one it was opened with.
-                Err(error) if error.to_string().contains("only supports one internal authenticator") => {}
-                Err(error) => return Err(error),
-            }
-        }
-        let Some(passkey) = passkey else { return Ok(lenders) };
-        let mut credential = json!({
-            "credentialId": standard(&passkey.credential_id), "rpId": passkey.rp_id,
-            "privateKey": standard(&passkey.private_key), "signCount": passkey.sign_count.unwrap_or_default(),
-            "isResidentCredential": passkey.user_handle.is_some(),
-        });
-        if let Some(user) = &passkey.user_handle {
-            credential["userHandle"] = standard(user).into();
-        }
-        for lender in &lenders {
-            let given = json!({ "authenticatorId": lender, "credential": credential });
-            let refused = || format!("the browser refused passkey {}", passkey.credential_id);
-            set(session, "WebAuthn.addCredential", given).await.with_context(refused)?;
-        }
-        Ok(lenders)
-    }
-
-    /// The passkey that the page had made, with its key.
-    async fn made(&self, lenders: &[Value], id: &str, request: &PasskeyRequest) -> Result<MadePasskey> {
-        #[derive(Deserialize)]
-        struct Held {
-            credentials: Vec<Credential>,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Credential {
-            credential_id: String,
-            private_key: String,
-            rp_id: Option<String>,
-            user_handle: Option<String>,
-            sign_count: u32,
-            is_resident_credential: bool,
-        }
-        for lender in lenders {
-            let held = set(&self.session, "WebAuthn.getCredentials", json!({ "authenticatorId": lender })).await?;
-            let Held { credentials } = serde_json::from_value(held)?;
-            let Some(made) = credentials.into_iter().find(|made| url_safe(&made.credential_id) == id) else { continue };
-            let user = request.user.as_ref();
-            return Ok(MadePasskey {
-                passkey: Passkey {
-                    credential_id: id.into(),
-                    rp_id: made.rp_id.unwrap_or_else(|| request.rp_id.clone()),
-                    private_key: url_safe(&made.private_key),
-                    user_handle: made.user_handle.filter(|user| !user.is_empty()).map(|user| url_safe(&user)),
-                    sign_count: Some(made.sign_count),
-                },
-                discoverable: made.is_resident_credential,
-                rp_name: request.rp_name.clone().filter(|name| !name.is_empty()),
-                user_name: user.map(|user| user.name.clone()),
-                user_display_name: user.map(|user| user.display_name.clone()),
-            });
-        }
-        bail!(
-            "the site registered passkey {id}, but the browser did not hand its key over: remove it from the account, \
-             or sign in another way"
-        )
-    }
 }
 
 fn left(request: &PasskeyRequest) -> Duration {
     Duration::from_millis((request.until - api::Time::now().0).max(0) as u64)
-}
-
-/// Chrome writes bytes in one base64, a person's passkeys come in the other.
-fn standard(text: &str) -> String {
-    URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).map(|bytes| STANDARD.encode(bytes)).unwrap_or_default()
-}
-
-fn url_safe(text: &str) -> String {
-    STANDARD.decode(text).map(|bytes| URL_SAFE_NO_PAD.encode(bytes)).unwrap_or_default()
 }
 
 /// What a page asks for, when `origin`, which Chrome says it is of, may ask for that: a page can say that it is any
@@ -402,7 +302,8 @@ mod tests {
 
     #[test]
     fn a_page_asks_for_its_own_site_alone() {
-        let heard = json!({ "n": 1, "kind": "get", "origin": "https://accounts.example", "rpId": "example", "timeoutMs": 0 });
+        let heard =
+            json!({ "n": 1, "kind": "get", "origin": "https://accounts.example", "rpId": "example", "timeoutMs": 0 });
         let of = |changes: Value, origin: &str| {
             let mut heard = heard.clone();
             for (name, value) in changes.as_object().unwrap() {
@@ -413,7 +314,10 @@ mod tests {
         let own = "https://accounts.example";
         assert_eq!(of(json!({}), own), Some(121_000));
         assert_eq!(of(json!({ "timeoutMs": 30_000 }), own), Some(31_000));
-        assert_eq!(of(json!({ "origin": "https://accounts.example:8443" }), "https://accounts.example:8443"), Some(121_000));
+        assert_eq!(
+            of(json!({ "origin": "https://accounts.example:8443" }), "https://accounts.example:8443"),
+            Some(121_000)
+        );
         for (changes, origin) in [
             (json!({}), "https://shop.test"),
             (json!({ "rpId": "other.example" }), own),

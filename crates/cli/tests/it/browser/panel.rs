@@ -8,7 +8,11 @@ use api::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::{net::TcpStream as Tcp, time::timeout};
+use std::time::Duration;
+use tokio::{
+    net::TcpStream as Tcp,
+    time::{sleep, timeout},
+};
 use yawc::{Frame, OpCode, Options, WebSocket};
 
 /// A tab as the panel of a person shows it.
@@ -22,7 +26,10 @@ struct Panel<'a> {
 impl<'a> Panel<'a> {
     async fn open(core: &'a Core, thread_id: ThreadId) -> Self {
         let asked = json!({ "threadId": thread_id, "maxWidth": 640 });
-        let path = core.ask::<browser::Stream>(asked).await.path;
+        let path = match core.ask::<browser::Stream>(asked).await {
+            browser::StreamPath::Open { path } => path,
+            browser::StreamPath::Pull { .. } => panic!("a tab of ours has a stream"),
+        };
         let host = core.url.trim_start_matches("http://");
         let stream = Tcp::connect(host).await.unwrap();
         let address = format!("ws://{host}{path}").parse().unwrap();
@@ -129,6 +136,10 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
         serde_json::from_value(json!({ "threadId": thread, "maxWidth": 320, "after": after })).unwrap()
     };
     let browser::FrameAnswer::New(one) = core.call::<browser::Frame>(asked(None)).await else { panic!("a picture") };
+    // The interface waits and asks again when it reads this.
+    let early = core.client.call::<browser::Frame>(&asked(None)).await.unwrap_err();
+    assert!(early.message.contains("wait before requesting"), "{}", early.message);
+    sleep(Duration::from_millis(130)).await;
     let same = core.call::<browser::Frame>(asked(Some(&one.page.id))).await;
     assert!(matches!(same, browser::FrameAnswer::Same { id, .. } if id == one.page.id));
 

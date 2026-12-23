@@ -40,6 +40,8 @@ pub struct Held {
     pub name: String,
     pub profile: String,
     pub tab: Arc<Tab>,
+    /// The tab that it was opened from, by whatever way: Chrome may keep them all in one process.
+    pub family: String,
     /// When a person last acted in it.
     pub used: Option<Instant>,
     /// The question that a person opened it from.
@@ -68,6 +70,7 @@ impl Conversation {
         let held = Held {
             name: name.clone(),
             profile: profile.into(),
+            family: tab.id.clone(),
             tab,
             used: None,
             question: None,
@@ -112,6 +115,18 @@ impl Browsers {
         of.iter().find(|(_, of)| of.tabs.iter().any(|held| held.tab.id == tab.id)).map(|(thread, _)| *thread)
     }
 
+    /// The tab that sleeps for the longest, with those that end with it, when nobody needs any of them.
+    pub fn sleeping(&self) -> Option<Vec<Arc<Tab>>> {
+        let of = self.of.lock();
+        let held: Vec<_> = of.values().flat_map(|of| &of.tabs).collect();
+        let families = held.iter().filter_map(|one| {
+            let family: Vec<_> = held.iter().filter(|other| other.family == one.family).map(|held| &held.tab).collect();
+            family.iter().all(|tab| tab.sleeps_since().is_some()).then(|| (one.tab.sleeps_since(), family))
+        });
+        let (_, family) = families.min_by_key(|(since, _)| *since)?;
+        Some(family.into_iter().cloned().collect())
+    }
+
     /// Refuses one tab too many.
     pub fn check_room(&self, thread: ThreadId) -> Result<()> {
         let of = self.of.lock();
@@ -151,7 +166,7 @@ fn told(held: &Held, conversation: &Conversation, names: &HashMap<String, String
         profile: held.profile.clone(),
         profile_name: names.get(&held.profile).cloned(),
         active: conversation.active.as_ref() == Some(&held.name),
-        view: None,
+        view: held.tab.is_hosted.then(|| held.tab.id.clone()),
         stuck: held.stuck.clone(),
         health: Some(page.health()),
         passkey: held.asks(),
