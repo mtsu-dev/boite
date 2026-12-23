@@ -3,7 +3,7 @@
 use super::{chosen::named_by, far};
 use crate::{
     App,
-    error::{Result, refuse},
+    error::{Result, log, refuse},
     providers::{Provider, models},
     router::Ctx,
     store::{Db, Document, View},
@@ -104,6 +104,21 @@ pub async fn known_with(app: &'static App, parent: &Thread, model: Option<&str>)
         }
         _ => Ok(known),
     }
+}
+
+/// The same, once the agents of these choices were asked how hard they can think: some only say it of the model they are
+/// on.
+pub async fn known_deep(app: &'static App, parent: &Thread, choices: &[ModelChoice]) -> Result<Models> {
+    let asked = choices.iter().map(async |choice| {
+        let account = app.read(|view| view.get::<Account>(choice.account_id))?;
+        models::hold(app, &account, &choice.model).await
+    });
+    for (told, choice) in join_all(asked).await.into_iter().zip(choices) {
+        if let Err(error) = told {
+            log!("levels of {}: {}", label(choice), error.problem().message);
+        }
+    }
+    app.read(|view| catalog(view, parent))
 }
 
 /// Whose lists to ask for: those that nobody has yet, all of them, or that of one provider if it is not new.
