@@ -295,7 +295,7 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     std::fs::write(before.folder.join("mochi-remote-secrets.json"), opens.to_string()).unwrap();
     let gmail = json!({ "agentId": id, "provider": "google", "serverId": "gmail", "connector": "Gmail",
         "status": "connected", "hasClient": true, "connectedAt": 5 });
-    entity("mailbox", "agt_mailbox_0000000000000000001", gmail);
+    entity("mailbox", "agt_mailbox_00000000000000000001", gmail);
 
     let mut core = before.taken_over(&folder, other).await;
     let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;

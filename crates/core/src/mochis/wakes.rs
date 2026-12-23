@@ -179,15 +179,21 @@ struct Told {
 pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnId> {
     let (id, thread) = (mochi.profile.id, mochi.thread());
     let waiting = facts::of(tx, "mochi = ?1 AND turn IS NULL", id)?;
-    // Who sent it reads the answer, or its trigger says what to do about it: nothing else is told in that turn.
+    // Who sent it reads the answer, or its trigger says what to do about it: nothing else that wakes is told then.
     let (alone, others): (Vec<_>, Vec<_>) =
         waiting.into_iter().partition(|fact| remote::is_from_one(&fact.key) || triggers::is_one(&fact.key));
     let due = alone.into_iter().filter(|fact| only.is_none() && fact.at <= tx.now);
     let told = match due.min_by_key(|fact| triggers::is_test(&fact.key)) {
         None => together(tx, mochi, only, others)?,
+        Some(Waiting { key, text, .. }) if triggers::is_one(&key) => {
+            let label = triggers::label(tx, &key)?;
+            let (beside, mut keys) = events(facts::of(tx, "mochi = ?1 AND turn IS NULL AND NOT wakes", id)?);
+            keys.push(key);
+            let prompt = [Some(text), beside].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+            Told { operation: Operation::Event, label, prompt, keys }
+        }
         Some(Waiting { key, text: prompt, .. }) => {
-            let label = if triggers::is_one(&key) { triggers::label(tx, &key)? } else { remote::label(tx, &key)? };
-            Told { operation: Operation::Event, label, prompt, keys: vec![key] }
+            Told { operation: Operation::Event, label: remote::label(tx, &key)?, prompt, keys: vec![key] }
         }
     };
     let turn = turns::add_alone(tx, thread, told.operation, told.prompt, &told.label)?.id;
@@ -204,6 +210,14 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
     }
     turns::pump(tx, thread)?;
     Ok(turn)
+}
+
+/// What is told beside something else, and the keys of those that fit.
+fn events(facts: Vec<Waiting>) -> (Option<String>, Vec<String>) {
+    let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
+    let taken = fitting(&lines, LONGEST);
+    let text = (taken > 0).then(|| format!("{EVENTS}\n{}", list(&lines, LONGEST, "more, told next time")));
+    (text, facts.into_iter().take(taken).map(|fact| fact.key).collect())
 }
 
 fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting>) -> Result<Told> {
@@ -226,12 +240,10 @@ fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting
         // The latest matter most to a routine that looks at everything.
         facts.reverse();
     }
-    let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
-    let taken = fitting(&lines, LONGEST);
-    if taken > 0 {
-        parts.push(format!("{EVENTS}\n{}", list(&lines, LONGEST, "more, told next time")));
-        keys.extend(facts.into_iter().take(taken).map(|fact| fact.key));
-    }
+    let (text, told) = events(facts);
+    let taken = told.len();
+    parts.extend(text);
+    keys.extend(told);
     let (operation, label) = match routine {
         Some(routine) => (Operation::Routine, format!("Routine · {}", routine.name)),
         None if taken == 1 => (Operation::Event, "1 project event".into()),
