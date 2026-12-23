@@ -222,6 +222,10 @@ test('a truncation that meets a reader gives way at once, writes go on, and it i
   expect(errors).toEqual([]);
 });
 
+test('SQLite keeps its temporary data in memory: creating a file can wait on what other programs do to the disk', () => {
+  expect(open().db.query('PRAGMA temp_store').get()).toEqual({ temp_store: 2 });
+});
+
 test('a write waits a minute for the checkpoint Worker, a checkpoint on the main thread five seconds for a reader', () => {
   const target = open({ idleMs: 0, worker: () => { throw new Error('no Worker here'); } });
   expect(target.db.query('PRAGMA busy_timeout').get()).toEqual({ timeout: 60_000 });
