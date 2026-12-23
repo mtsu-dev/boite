@@ -128,6 +128,9 @@ fn is_named(data: &str) -> bool {
 
 /// Has the core keep the files of a prompt before it is said: from here on, all of them are named.
 pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String>]) -> Result<()> {
+    if !sent.is_empty() && sent.len() != files.len() {
+        refuse!("attachment upload IDs must align with attachments: expected a string or null for every attachment");
+    }
     for (file, id) in files.iter_mut().zip(sent) {
         let Some(id) = id else { continue };
         let Some(stored) = app.read(|view| Stored::find(view, id))? else {

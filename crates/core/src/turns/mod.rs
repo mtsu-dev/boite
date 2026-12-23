@@ -28,7 +28,9 @@ pub use now::{
     active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
 };
 pub use pause::{Update, paused, unpause};
-pub use requests::{REPEATED, forget_requests, made, remember, request_in};
+pub use requests::{
+    REPEATED, content, forget_requests, made, made_saying, remember, remember_saying, request_in, reused,
+};
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;
@@ -37,7 +39,7 @@ pub use stop::{make_way, stop, stop_all, stop_one};
 
 use crate::{
     attachments::{for_agent, settle},
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     goals, messages, moves, origin,
     providers::models,
     router::Routes,
@@ -61,6 +63,7 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
+use serde_json::json;
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -78,13 +81,33 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start);
+    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start_now);
     routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
     routes.write::<Resume>(resume::resume);
     routes.write::<CancelRetry>(resume::cancel);
+}
+
+/// The turn a client asks for now. One that runs already is that client's to wait for, or to add to.
+fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
+    let thread_id = asked.thread_id;
+    if let Some(request) = &asked.client_request_id {
+        requests::check_request(request)?;
+        let said = content(&asked.prompt, &asked.attachments);
+        if let Some(turn) = made_saying(tx, Some(&request_in(thread_id, request)), &said)? {
+            return tx.get(turn);
+        }
+    }
+    let thread = tx.get::<Thread>(thread_id)?;
+    check(tx, &thread, asked.expected_selection_version)?;
+    if !is_free(tx, thread_id)? {
+        let row = threads::row(tx, &thread)?;
+        let data = json!({ "threadId": thread_id, "reason": "turn-in-flight", "thread": row });
+        return Err(Error::Because("this thread already has an in-flight turn".into(), data));
+    }
+    start(tx, asked)
 }
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
@@ -116,7 +139,8 @@ fn say_as(
     from: Option<SentFrom>,
 ) -> Result<Turn> {
     let request = asked.client_request_id.map(|request| request_in(asked.thread_id, &request));
-    if let Some(turn) = made(tx, request.as_deref())? {
+    let said = content(&asked.prompt, &asked.attachments);
+    if let Some(turn) = made_saying(tx, request.as_deref(), &said)? {
         return tx.get(turn);
     }
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
@@ -135,7 +159,7 @@ fn say_as(
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
-    remember(tx, request.as_deref(), turn.id)?;
+    remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
     pump(tx, thread.id)?;
     tx.get(turn.id)
 }
@@ -257,17 +281,21 @@ pub fn add_past(tx: &mut Tx, thread: &Thread, id: TurnId, began: Time, ended: Ti
 }
 
 fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
+    requests::check_request(&asked.client_request_id)?;
     let request = request_in(asked.thread_id, &asked.client_request_id);
-    if made::<TurnId>(tx, Some(&request))?.is_some() {
+    let said = format!("steer {}", content(&asked.prompt, &asked.attachments));
+    if made_saying::<TurnId>(tx, Some(&request), &said)?.is_some() {
         return Ok(Steered { accepted: true });
     }
+    let thread = tx.get::<Thread>(asked.thread_id)?;
+    check(tx, &thread, asked.expected_selection_version)?;
     let turn = tx.get::<Turn>(asked.turn_id)?;
     if turn.status != TurnStatus::Running {
         return Ok(Steered { accepted: false });
     }
     let from = origin::here(tx);
     say_in(tx, &turn, asked.prompt, asked.attachments, from)?;
-    remember(tx, Some(&request), turn.id)?;
+    remember_saying(tx, Some(&request), turn.id, Some(&said))?;
     Ok(Steered { accepted: true })
 }
 

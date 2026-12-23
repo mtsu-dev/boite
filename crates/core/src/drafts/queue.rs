@@ -39,7 +39,7 @@ pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     let record = find(tx, key_of(thread_id))?;
     let thread = tx.get::<Thread>(thread_id)?;
     let own = turns::request_in(thread_id, &asked.client_request_id);
-    let sent = turns::made::<String>(tx, Some(&own))?;
+    let sent = turns::made_saying::<String>(tx, Some(&own), &turns::content(&asked.prompt, &[]))?;
     // A subagent that was done with goes on when its owner speaks to it.
     if thread.archived && thread.parent_thread_id.is_some() && sent.is_none() {
         threads::archive(tx, ArchiveParams { thread_id, archived: Some(false), only_if_idle: false })?;
@@ -88,7 +88,9 @@ fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Re
     });
     let is_it = |item: &&Queued| item.request.as_ref().is_some_and(|request| request.id == request_id);
     match value.input.queued.iter().find(is_it) {
-        Some(item) if item.text != prompt => refuse!("clientRequestId was already used for different content"),
+        Some(item) if item.text != prompt => {
+            return Err(turns::reused("clientRequestId was already used for different content"));
+        }
         Some(_) => {}
         None => {
             value.input.queued.push(Queued {
@@ -224,11 +226,15 @@ fn batch(tx: &Tx, first: &Queued, queued: &[Queued]) -> Result<Batch> {
 
 /// A client that lost the answer may send these again: in the queue, be it of the draft they came from, or as a turn.
 fn remember(tx: &mut Tx, thread: ThreadId, sent: &[Queued], made: &str) -> Result<()> {
+    // One that left with others, or with files, was not said as it is.
+    let said =
+        |item: &Queued| (sent.len() == 1 && item.attachments.is_empty()).then(|| turns::content(&item.text, &[]));
     for item in sent {
-        turns::remember(tx, Some(&item.id), made)?;
+        let said = said(item);
+        turns::remember_saying(tx, Some(&item.id), made, said.as_deref())?;
         let request = request_of(item, thread);
         if request != item.id {
-            turns::remember(tx, Some(&request), made)?;
+            turns::remember_saying(tx, Some(&request), made, said.as_deref())?;
         }
     }
     Ok(())

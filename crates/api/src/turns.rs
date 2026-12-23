@@ -277,6 +277,8 @@ pub struct SteerParams {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
     pub client_request_id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub expected_selection_version: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
