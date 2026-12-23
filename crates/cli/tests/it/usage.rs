@@ -112,13 +112,14 @@ async fn prices_come_from_where_the_machine_says_or_from_nowhere() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let place = "prices.test/list";
     internet.put(place, r#"{ "anthropic": { "models": {} }, "openai": { "models": {} } }"#);
+    folder.offers("maker", &["brand-new-1"]);
     let start = async |source: &str| {
         let env = [("BOITE_WEB", internet.address.clone()), ("BOITE_MODEL_PRICES_URL", source.into())];
         Core::start_with(&folder, env).await
     };
     for source in ["", "prices.test"] {
         let mut core = start(source).await;
-        let id = core.thread(&folder).await.id;
+        let id = core.thread_with(&folder, "maker").await.id;
         core.change(id, json!({ "model": "brand-new-1" })).await;
         core.turn(id, "one").await;
         assert_eq!(past(&core).await.pricing.origin, Origin::Bundled);
