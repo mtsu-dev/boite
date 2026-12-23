@@ -53,6 +53,7 @@ const CLOSED: &[(&str, Rule)] = &[
     ("group.invite", Rule::NetworkGroups),
     ("group.join", Rule::NetworkGroups),
     ("group.ticket", Rule::NetworkGroups),
+    ("plugins.inspect", Rule::PluginsInstall),
     ("push.subscribe", Rule::NetworkPush),
     ("push.test", Rule::NetworkPush),
     ("quotas.reset", Rule::QuotaReads),

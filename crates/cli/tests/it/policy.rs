@@ -11,6 +11,7 @@ use api::{
     gateway::SetEnabled,
     group::Create,
     installs::{Install, Update, Updates},
+    plugins::Inspect,
     policy::{self, Policy, Rule},
     providers, settings, turns,
     update::Everything,
@@ -104,7 +105,7 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
     // Nobody has to ask for it to count.
     let rules = json!({
         "updates": { "app": "check" }, "gateway": { "allowedBaseUrls": ["https://gw.example"] },
-        "network": { "groups": false, "lan": false }, "agentDesktop": false,
+        "network": { "groups": false, "lan": false }, "agentDesktop": false, "plugins": { "install": false },
     });
     fs::write(&file, rules.to_string()).unwrap();
     let is_on = |settings: &settings::Settings| {
@@ -118,10 +119,12 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
         refused::<SetEnabled>(&core, json!({ "enabled": true })).await,
         refused::<Create>(&core, json!({ "name": "Home" })).await,
         refused::<Run>(&core, json!({ "threadId": ThreadId::new(), "command": ["true"], "cwd": "/" })).await,
+        refused::<Inspect>(&core, json!({ "url": "https://example.test/plugin.git" })).await,
     ];
     let named = refusals.map(|(_, data)| data["policy"].as_str().unwrap().to_string());
     let gateway = "gateway.allowedBaseUrls";
-    assert_eq!(named, ["network.lan", "updates.app", gateway, gateway, "network.groups", "agentDesktop"]);
+    let keys = ["network.lan", "updates.app", gateway, gateway, "network.groups", "agentDesktop", "plugins.install"];
+    assert_eq!(named, keys);
 
     // A client that gives back what it was told changes nothing of what the person chose.
     core.call::<settings::Set>(set(json!({ "autoInstallUpdates": false, "focusGuard": false }))).await;
