@@ -51,7 +51,7 @@ pub enum Origin {
     User,
     #[default]
     Agent,
-    /// The mochi that looks after the project or the conversation.
+    /// A mochi that looks after the conversation.
     Resident,
     /// How a turn of a child ended.
     Result,
