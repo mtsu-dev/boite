@@ -237,6 +237,11 @@ this one takes over from.
   (`elsewhere.rs`): what they write leaves from a mailbox of that machine, and
   the answers wait there until they are handed on (`route.rs`, `carry.rs`,
   `mailboxes.rs`).
+- The Operator of a group lives on the machine that has its mochis
+  (`contacts/machines/`). One that is elsewhere goes there, or is put away once
+  that machine has its own. The agents of the other machines ask through it, and
+  the machine that is linked to a contact asks it for them: a request is a row on
+  each of these machines, with what the others have yet to hear of it.
 
 ## What goes to another machine
 
