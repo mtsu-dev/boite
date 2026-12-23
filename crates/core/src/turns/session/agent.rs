@@ -113,7 +113,8 @@ impl Agent {
     /// The servers of a process that the last core started. It may ask one before anybody follows it again.
     pub fn has_servers(app: &'static App, run: &Run) -> Result<()> {
         let own = run.protocol.launch(&run.session).env;
-        app.mcp.begin(run.thread, agent::env(app, run.thread, &token_of(app, run.child), own)?);
+        let token = app.write(|tx| door::open(tx, run.thread))?;
+        app.mcp.begin(run.thread, agent::env(app, run.thread, &token, own)?);
         Ok(())
     }
 
