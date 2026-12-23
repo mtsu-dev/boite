@@ -43,7 +43,7 @@ pub fn has_walls() -> bool {
 }
 
 /// Two owners whose projects belong together. There is a key in the one of the host.
-async fn neighbours(host: Person) -> (Desk, Desk, String, PathBuf) {
+pub async fn neighbours(host: Person) -> (Desk, Desk, String, PathBuf) {
     let project = repository(&host.folder);
     write(&project, ".env", format!("KEY={KEY}\n"));
     let mut guest = Person::new("Bob").await;
