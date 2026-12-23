@@ -76,8 +76,17 @@ fn asker(db: &Db, app: &App, kept: &Kept, work: &Work) -> Result<Actor> {
 
 /// Asks the other side for what a job is to it: to take it, to give it up, or how it stands.
 pub async fn ask(app: &'static App, id: &str) -> Result<Job> {
+    let starts = |work: &Work| work.is_new() && work.cancel.is_none();
+    // Asked for twice at once, it could be refused to one and then taken for the other, who is not there any more.
+    let turn = match starts(&app.read(|view| view.get::<Work>(id.to_owned()))?) {
+        true => Some(app.contacts.shared.asking.lock(id.to_owned()).await),
+        false => None,
+    };
     let (asking, work) = app.read(|view| {
         let work = view.get::<Work>(id.to_owned())?;
+        if turn.is_some() && work.was_refused() {
+            return Err(Error::Refused(work.job.error.unwrap_or_default()));
+        }
         let kept = get(view, &work.job.shared_project_id)?;
         let asking = match work.cancel {
             Some(_) => Asking::owner(kept),

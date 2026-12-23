@@ -130,6 +130,11 @@ impl Work {
         self.job.status == JobStatus::Queued && self.job.provider_id == "pending"
     }
 
+    /// Whether the other side did not take it.
+    fn was_refused(&self) -> bool {
+        self.job.status == JobStatus::Failed && self.job.provider_id == "pending"
+    }
+
     /// Whether a task that has the name of this one is this one.
     fn check_same(&self, task: &Task, repository: &str) -> Result<()> {
         if self.task == *task && self.repository == repository {

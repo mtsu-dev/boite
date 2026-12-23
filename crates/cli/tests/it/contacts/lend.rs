@@ -195,6 +195,25 @@ async fn a_machine_is_lent_to_one_that_did_not_change_yet() {
     is_lent(Person::new("Ada").await, shipped).await;
 }
 
+/// Work that was refused is not done later, once there is room for it.
+#[tokio::test]
+async fn work_that_was_refused_never_starts() {
+    let mut loan = Loan::new(Person::new("Ada").await, Person::new("Bob").await).await;
+    loan.lend(true).await;
+    // More than these at once is too much from one contact.
+    for round in 0..10 {
+        let held = loan.start(&format!("held-{round}"), "[question]", json!({})).await.unwrap();
+        let full = loan.start(&format!("full-{round}"), "[question]", json!({})).await.unwrap_err();
+        assert!(full.message.contains("compute.maxConcurrent"), "{full:?}");
+        let named = loan.scope(json!({ "jobId": held["id"], "requestId": format!("cancel-{round}") }));
+        loan.bob.core().ask::<AsItIs<CancelJob>>(named).await;
+    }
+    let scope = json!({ "threadId": loan.ada.thread, "sharedProjectId": loan.id });
+    let taken = loan.ada.core().ask::<AsItIs<Jobs>>(scope).await;
+    let names = taken.as_array().unwrap().iter().map(|job| job["requestId"].as_str().unwrap());
+    assert!(names.clone().count() == 10 && names.clone().all(|name| name.starts_with("held-")), "{taken}");
+}
+
 /// What became of a job, and that all of it ended, is heard by a machine that was off then.
 #[tokio::test]
 async fn a_machine_that_was_off_hears_what_became_of_it() {

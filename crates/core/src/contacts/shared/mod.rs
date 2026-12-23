@@ -58,6 +58,8 @@ const EVERYTHING: [Kind; 3] = [Kind::Threads, Kind::Compute, Kind::Access];
 pub struct Live {
     /// One at a time tells a contact.
     telling: Turnstile<String>,
+    /// One at a time asks for a job to be taken.
+    asking: Turnstile<String>,
     watch: watch::Watched,
     review: review::Live,
 }
