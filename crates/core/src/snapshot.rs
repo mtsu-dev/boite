@@ -220,13 +220,24 @@ impl Repository {
 
     /// Makes changes to files that are as the tree `expected` has them, all of them or none.
     pub async fn make(&self, expected: &str, changes: &[Change]) -> Result<Undo> {
+        self.make_since(expected, changes, "since then").await
+    }
+
+    async fn make_since(&self, expected: &str, changes: &[Change], when: &str) -> Result<Undo> {
+        // Git copies no folder where a file it knows became a pipe.
+        for Change { path, .. } in changes {
+            let there = fs::symlink_metadata(self.root.join(host::path_of(path))).await;
+            if there.is_ok_and(|it| !(it.is_file() || it.is_symlink() || it.is_dir())) {
+                return Err(conflict(&String::from_utf8_lossy(path), when));
+            }
+        }
         let now = self.snapshot().await?;
         let paths: HashSet<_> = changes.iter().map(|change| &*change.path).collect();
         let since = self.changes(expected, &now.tree).await?;
         // One that became too large to have a copy is in no tree.
         let mut since = since.iter().map(|other| &*other.path).chain(now.large.keys().map(|name| name.as_bytes()));
         if let Some(path) = since.find(|path| paths.contains(path)) {
-            return Err(conflict(&String::from_utf8_lossy(path), "since then"));
+            return Err(conflict(&String::from_utf8_lossy(path), when));
         }
         let written = self.write(changes).await;
         let then = self.snapshot().await?;
@@ -240,7 +251,7 @@ impl Repository {
 
     /// Takes a change back, if the files are still as it left them. That is a change too.
     pub async fn undo(&self, undo: &Undo) -> Result<Undo> {
-        self.make(&undo.from, &self.changes(&undo.from, &undo.to).await?).await
+        self.make_since(&undo.from, &self.changes(&undo.from, &undo.to).await?, "since the undo").await
     }
 
     async fn write(&self, changes: &[Change]) -> Result<()> {

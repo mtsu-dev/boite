@@ -14,7 +14,7 @@ use api::{
 use serde_json::json;
 
 /// What the sidebar shows, the last to move first.
-const LISTED: &str = "WHERE NOT archived ORDER BY updated DESC";
+const LISTED: &str = "WHERE NOT archived ORDER BY updated DESC, rowid DESC";
 /// The longest page, in bytes and in rows.
 const LONGEST: usize = 1 << 20;
 const ROWS: usize = 1024;

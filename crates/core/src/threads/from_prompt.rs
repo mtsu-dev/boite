@@ -31,7 +31,7 @@ pub async fn create(ctx: Ctx, mut asked: FromPromptParams) -> Result<FromPrompt>
         choose(view, &mut asked, &project, base)
     })?;
     let mut made = None;
-    add(ctx, new, |tx, thread_id| {
+    add(ctx, new, None, |tx, thread_id| {
         let first = StartParams {
             thread_id,
             prompt: asked.prompt,
