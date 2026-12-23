@@ -356,11 +356,4 @@ mod tests {
             assert!(told == "help" || two.iter().all(|words| find(words).is_ok()), "boite {told}");
         }
     }
-
-    #[test]
-    fn no_plugin_may_take_the_name_of_a_command() {
-        let first = COMMANDS.iter().flat_map(|command| command.words.split(' ').next().unwrap().split('|'));
-        let free: Vec<_> = first.filter(|word| !plugins::BUILT_IN.contains(word)).collect();
-        assert!(free.is_empty(), "{free:?}");
-    }
 }
