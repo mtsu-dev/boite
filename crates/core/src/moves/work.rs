@@ -282,7 +282,8 @@ pub async fn unpack(place: &Place, work: &Work, data: &[u8], scratch: &Path) -> 
 
 /// The folder the agent works in, if it is one inside the worktree.
 pub async fn inside(place: &Place, subdirectory: &str) -> Result<PathBuf> {
-    let (root, cwd) = (host::real(&place.path)?, place.path.join(subdirectory));
+    // Without the separator that an empty name leaves at its end.
+    let (root, cwd) = (host::real(&place.path)?, place.path.join(subdirectory).components().collect::<PathBuf>());
     match host::real(&cwd) {
         Ok(found) if found.starts_with(&root) && fs::metadata(&cwd).await?.is_dir() => Ok(cwd),
         _ => refuse!("workspace.subdirectory: there is no such folder in the worktree"),

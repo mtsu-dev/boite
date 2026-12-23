@@ -187,6 +187,7 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
     let (before, now) = (near.row(thread).await, far.row(there).await);
     let [old, new] = [&before, &now].map(|row| PathBuf::from(row["cwd"].as_str().unwrap()));
     assert_eq!(state(&old), state(&new));
+    assert_eq!(now["cwd"], new.components().collect::<PathBuf>().to_string_lossy().into_owned());
     assert_eq!((&now["title"], &now["branch"]), (&before["title"], &before["branch"]));
 
     far.core.subscribe(there).await;
@@ -195,7 +196,8 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
     assert!(said[1].0 == "assistant" && said[1].1.contains("I paint the shed"), "{said:?}");
     far.core.turn(there, "What now?").await;
     let (_, told) = far.said(there).await.pop().unwrap();
-    assert!(told.contains("This conversation moved from") && told.contains(&*new.to_string_lossy()), "{told}");
+    let there_now = now["cwd"].to_string();
+    assert!(told.contains("This conversation moved from") && told.contains(&there_now), "{there_now}: {told}");
     there
 }
 
