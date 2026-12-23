@@ -77,12 +77,23 @@ function checkSnapshotOptions(options: Options): void {
   if (problem) throw invalidParams(`threads.get.${problem.field}: expected ${problem.expected}`, problem);
 }
 
+const limitOf = (options: Options): number => Math.min(Math.max(1, Math.trunc(options.limit ?? MESSAGE_PAGE)), MESSAGE_PAGE_MAX);
+
+/** The proof of what the client holds after `after`, when nothing was written to the thread since. */
+export function heldResume(core: Core, threadId: string, after: string | undefined, options: Options): CachedResume | undefined {
+  const known = options.sync && options.sync !== true ? options.sync : undefined;
+  if (!known || after === undefined || core.journal.db.inTransaction || core.journal.hasOpenMessagesFor(threadId)) return undefined;
+  const cached = proofCaches.get(core.journal)?.get(`${threadId}\0${optionsKey(options)}`);
+  return cached && limitOf(options) >= cached.tailCount && sameProof(cached.proof, known) && cached.proof.from === after
+    && cached.dbStamp === core.journal.threadStamp(threadId) ? cached : undefined;
+}
+
 /** A full resume tail or a bounded page. Proofs include the unseen suffix of tool previews. */
 export function threadSnapshot(core: Core, thread: ThreadSummary, after: string | undefined, options: Options, state: AgentState): Thread {
   checkSnapshotOptions(options);
   const asked = options.limit ?? MESSAGE_PAGE;
   if (!Number.isFinite(asked)) throw refused('threads.get limit must be a finite number', { limit: options.limit });
-  const limit = Math.min(Math.max(1, Math.trunc(asked)), MESSAGE_PAGE_MAX);
+  const limit = limitOf(options);
   // The snapshot contains buffered text for this thread; later events contain only subsequent text.
   core.journal.flushDeltasFor(thread.id);
   core.bus.flush();
@@ -91,27 +102,25 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   const canCache = options.sync && !core.journal.db.inTransaction && !core.journal.hasOpenMessagesFor(thread.id);
   const stamp = canCache ? core.journal.threadStamp(thread.id) : null;
   const cacheKey = `${thread.id}\0${key}`;
-  if (known && after !== undefined && stamp !== null) {
-    const cached = proofCaches.get(core.journal)?.get(cacheKey);
-    if (cached && cached.dbStamp === stamp && limit >= cached.tailCount && sameProof(cached.proof, known) && cached.proof.from === after) {
-      return {
-        ...thread,
-        messagesFrom: after,
-        messagesSync: cached.proof,
-        messagesUnchanged: true as const,
-        messages: [],
-        memoryEvents: readMemoryEvents(core.journal, thread.id),
-        commands: state.commands.get(thread.id) ?? [],
-        background: state.background.get(thread.id) ?? [],
-        suggestion: state.suggestions.get(thread.id) ?? null,
-        backgroundHistory: state.backgroundHistory.list(thread.id),
-        activity: core.activity.get(thread.id),
-        messagesBefore: null,
-        messageOffset: cached.anchorOffset,
-        turns: [...cached.tailTurns],
-        ...contactHistoryHold(core, thread.id),
-      };
-    }
+  const cached = heldResume(core, thread.id, after, options);
+  if (cached !== undefined && after !== undefined) {
+    return {
+      ...thread,
+      messagesFrom: after,
+      messagesSync: cached.proof,
+      messagesUnchanged: true as const,
+      messages: [],
+      memoryEvents: readMemoryEvents(core.journal, thread.id),
+      commands: state.commands.get(thread.id) ?? [],
+      background: state.background.get(thread.id) ?? [],
+      suggestion: state.suggestions.get(thread.id) ?? null,
+      backgroundHistory: state.backgroundHistory.list(thread.id),
+      activity: core.activity.get(thread.id),
+      messagesBefore: null,
+      messageOffset: cached.anchorOffset,
+      turns: [...cached.tailTurns],
+      ...contactHistoryHold(core, thread.id),
+    };
   }
   const from = after === undefined ? null : core.journal.messageRowid(thread.id, after);
   // Budgets apply to what the client receives, so compacted parts never block

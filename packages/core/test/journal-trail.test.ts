@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Message, MessagePart } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { pruneEventsOnce } from '../src/journal/retention.ts';
+import { threadRow } from './fixtures/thread-row.ts';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'boite-trail-')); });
@@ -109,6 +110,18 @@ test('an asynchronous question nobody answered outlives the retention of its eve
     expect(journal.openAsyncQuestions().map(question => question.id)).toEqual(['older']);
     journal.deleteThreads(['thr_b']);
     expect(journal.openAsyncQuestions()).toEqual([]);
+  } finally { journal.close(); }
+});
+
+test('the tables behind the search index are never read for statistics', () => {
+  const journal = new Journal(join(dir, 'journal.db'));
+  try {
+    journal.putThread(threadRow('thr_a'));
+    journal.putMessage({ id: 'msg_a', threadId: 'thr_a', turnId: 'trn_a', role: 'user', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: 'a word to find' }] });
+    expect(journal.db.query('SELECT COUNT(*) AS n FROM messages_fts_data').get()).not.toEqual({ n: 0 });
+    const pending = journal.staleStatistics(true);
+    expect(pending).toContain('ANALYZE "main"."messages"');
+    expect(pending.filter(statement => statement.includes('_fts'))).toEqual([]);
   } finally { journal.close(); }
 });
 
