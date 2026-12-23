@@ -220,6 +220,8 @@ impl Core {
     /// Ends the core as a crash would, and leaves everything else.
     pub async fn crash(mut self) {
         self.process.as_mut().expect("it is a child of the test").kill().await.unwrap();
+        // Whoever started a core reads its output to the end, and what outlives it must not hold it open.
+        assert!(timeout(PATIENCE, self.said.next_line()).await.expect("its output ends with it").unwrap().is_none());
     }
 
     /// Ends the core, the host and the agents.

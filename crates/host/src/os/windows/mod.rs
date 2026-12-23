@@ -2,6 +2,7 @@
 
 mod awake;
 mod changes;
+mod compositor;
 pub mod desktop;
 mod files;
 mod firewall;
@@ -274,6 +275,11 @@ fn checked(done: i32) -> io::Result<()> {
 /// Starts the host so that nothing ends it with the core: no console, no pipe back, and out of the job the core may be
 /// in, where that job allows it.
 pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+    // The output of the core stays its own: whoever reads it to its end waits for the end of the core alone.
+    for own in [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
+        // SAFETY: one that is not there is refused, and what still inherits it gets a copy.
+        unsafe { SetHandleInformation(own, HANDLE_FLAG_INHERIT, 0) };
+    }
     let own = copy(program, &dir.join("host"));
     let start = |flags| {
         let log = fs::File::create(dir.join("host.log"))?;

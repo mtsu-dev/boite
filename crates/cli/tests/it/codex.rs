@@ -344,7 +344,8 @@ async fn a_title_is_asked_for_without_tools_and_leaves_nothing() {
 
 /// The hook of a person says `hook-word`, and the page of their project `page-word`.
 fn set_up(set: &Set) {
-    let hooks = set.folder.path().join("codex/hooks.json");
+    // Codex names it by its whole path, as the system writes it.
+    let hooks = set.folder.path().join("codex").join("hooks.json");
     let says = json!({ "type": "command", "command": "echo hook-word" });
     fs::write(&hooks, json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [says] }] } }).to_string()).unwrap();
     // Codex runs none that its person did not trust, by what it is.

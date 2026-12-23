@@ -1,7 +1,7 @@
 //! The windows of this session, and pictures of them by `PrintWindow`: each window draws itself, so one that lies under
-//! another is whole, and one that is not asked for is never in it.
+//! another is whole, and one that is not asked for is never in it. What draws none is asked of the system.
 
-use super::checked;
+use super::{checked, compositor};
 use crate::windows::{Picture, Trouble, Window};
 use std::{
     collections::HashMap,
@@ -33,6 +33,8 @@ use windows_sys::Win32::{
 
 /// How much of a title is read.
 const TITLE: usize = 512;
+/// The brightest part of a pixel that is still black.
+const BLACK: u8 = 8;
 
 /// Sizes are pixels of the screen for as long as this lives, and not those of a program that knows no other scale.
 struct Pixels(DPI_AWARENESS_CONTEXT);
@@ -136,7 +138,8 @@ impl View {
         view.look().map(|_| view)
     }
 
-    fn look(&self) -> Result<HWND, Trouble> {
+    /// The window, and whether it hangs.
+    fn look(&self) -> Result<(HWND, bool), Trouble> {
         let id = self.0 as usize as HWND;
         // SAFETY: these take any number.
         let (is_there, is_minimized, hangs) =
@@ -144,27 +147,41 @@ impl View {
         match (is_there, is_minimized, hangs) {
             (false, ..) => Err(Trouble::Gone),
             (_, true, _) => Err(Trouble::Minimized),
-            // It draws itself when it is asked to, and whoever asks waits for it.
-            (.., true) => Err(Trouble::Failed("it does not respond".into())),
-            _ => Ok(id),
+            _ => Ok((id, hangs)),
         }
     }
 
     /// What it shows now.
     pub fn picture(&mut self) -> Result<Picture, Trouble> {
-        let (_pixels, id) = (Pixels::new(), self.look()?);
-        let (Some(outer), Some(frame)) = (outer(id), frame(id)) else { return Err(Trouble::Gone) };
-        let whole = size(&outer);
-        let canvas = Canvas::new(whole).map_err(|error| Trouble::Failed(error.to_string()))?;
-        // SAFETY: the canvas is as large as the window was.
-        checked(unsafe { PrintWindow(id, canvas.context, PW_RENDERFULLCONTENT) })
-            .map_err(|error| Trouble::Failed(error.to_string()))?;
-        let inset = |from: i32, to: i32| u32::try_from(to - from).unwrap_or(0);
-        let (left, top) = (inset(outer.left, frame.left), inset(outer.top, frame.top));
-        let (width, height) = size(&frame);
-        let (width, height) = (width.min(whole.0.saturating_sub(left)), height.min(whole.1.saturating_sub(top)));
-        Ok(Picture { width, height, pixels: canvas.cut(left, top, width, height) })
+        let (_pixels, (id, hangs)) = (Pixels::new(), self.look()?);
+        // It draws itself when it is asked to, and whoever asks waits for it.
+        let drawn = if hangs { Err(Trouble::Failed("it does not respond".into())) } else { draw(id) };
+        match drawn {
+            Ok(picture) if picture.pixels.iter().any(|part| *part > BLACK) => Ok(picture),
+            none => compositor::picture(id).or(none),
+        }
     }
+}
+
+fn draw(id: HWND) -> Result<Picture, Trouble> {
+    let (Some(outer), Some(frame)) = (outer(id), frame(id)) else { return Err(Trouble::Gone) };
+    let whole = size(&outer);
+    let canvas = Canvas::new(whole).map_err(|error| Trouble::Failed(error.to_string()))?;
+    // SAFETY: the canvas is as large as the window was.
+    checked(unsafe { PrintWindow(id, canvas.context, PW_RENDERFULLCONTENT) })
+        .map_err(|error| Trouble::Failed(error.to_string()))?;
+    let inset = |from: i32, to: i32| u32::try_from(to - from).unwrap_or(0);
+    let (left, top) = (inset(outer.left, frame.left), inset(outer.top, frame.top));
+    let (width, height) = size(&frame);
+    let (width, height) = (width.min(whole.0.saturating_sub(left)), height.min(whole.1.saturating_sub(top)));
+    Ok(Picture { width, height, pixels: cut(canvas.all(), whole.0 as usize * 4, (left, top), (width, height)) })
+}
+
+/// A part of a picture whose lines are that many bytes apart, as three bytes a pixel, red first. It has four, blue first.
+pub fn cut(all: &[u8], line: usize, (left, top): (u32, u32), (width, height): (u32, u32)) -> Vec<u8> {
+    let rows = all.chunks_exact(line).skip(top as usize).take(height as usize);
+    let seen = rows.flat_map(|row| row.as_chunks::<4>().0.iter().skip(left as usize).take(width as usize));
+    seen.flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect()
 }
 
 /// Pixels in memory that a window can draw on.
@@ -202,16 +219,12 @@ impl Canvas {
         }
     }
 
-    fn cut(&self, left: u32, top: u32, width: u32, height: u32) -> Vec<u8> {
-        let (across, down) = (self.size.0 as usize, self.size.1 as usize);
+    fn all(&self) -> &[u8] {
         // SAFETY: that many bytes were made, and nothing draws on them once this is flushed.
-        let all = unsafe {
+        unsafe {
             GdiFlush();
-            slice::from_raw_parts(self.pixels, across * down * 4)
-        };
-        let rows = all.chunks_exact(across * 4).skip(top as usize).take(height as usize);
-        let seen = rows.flat_map(|row| row.as_chunks::<4>().0.iter().skip(left as usize).take(width as usize));
-        seen.flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect()
+            slice::from_raw_parts(self.pixels, self.size.0 as usize * self.size.1 as usize * 4)
+        }
     }
 }
 
@@ -228,15 +241,17 @@ impl Drop for Canvas {
 #[cfg(test)]
 mod tests {
     use super::{
-        super::{desktop::Desktop, wide},
+        super::{compositor, desktop::Desktop, wide},
         View, list,
     };
     use crate::windows::Trouble;
     use std::{process, ptr::null, ptr::null_mut, thread};
     use windows_sys::Win32::{
+        Graphics::Gdi::UpdateWindow,
         System::StationsAndDesktops::SetThreadDesktop,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, ShowWindow, WS_OVERLAPPEDWINDOW,
+            WS_POPUP,
         },
     };
 
@@ -277,5 +292,27 @@ mod tests {
             assert_eq!(view.picture().err(), Some(Trouble::Gone));
         });
         hidden.join().unwrap();
+    }
+
+    #[test]
+    fn the_system_has_the_picture_of_a_window_that_draws_none() {
+        /// It is all white.
+        const SS_WHITERECT: u32 = 6;
+        let class = wide("STATIC");
+        // SAFETY: the window is ours, beside all screens, and drawn before it is looked at.
+        let id = unsafe {
+            let (style, none) = (WS_POPUP | SS_WHITERECT, null_mut());
+            let id =
+                CreateWindowExW(0, class.as_ptr(), null(), style, -9000, -9000, 200, 100, none, none, none, null());
+            assert!(!id.is_null());
+            ShowWindow(id, SW_SHOWNOACTIVATE);
+            UpdateWindow(id);
+            id
+        };
+        let picture = compositor::picture(id).unwrap();
+        assert_eq!((picture.width, picture.height), (200, 100));
+        assert!(picture.pixels.iter().all(|part| *part == 255));
+        // SAFETY: the window is ours.
+        unsafe { DestroyWindow(id) };
     }
 }

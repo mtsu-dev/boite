@@ -100,7 +100,9 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     act(&core, thread, json!({ "kind": "open", "url": format!("{site}/live") })).await.unwrap();
     let mut panel = Panel::open(&core, thread).await;
     let first = panel.page.clone();
-    assert_eq!((first.title.as_str(), first.width, first.sizing), ("Live", 1280, browser::Sizing::Free));
+    // The frame of a window is 16 of its pixels on Windows.
+    let width = if cfg!(windows) { 1264 } else { 1280 };
+    assert_eq!((first.title.as_str(), first.width, first.sizing), ("Live", width, browser::Sizing::Free));
 
     panel.input(json!({ "kind": "tap", "x": 0.2, "y": 0.5 })).await;
     panel.picture().await;

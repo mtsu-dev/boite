@@ -30,11 +30,17 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 base64.workspace = true
 windows = { version = "0.62", default-features = false, features = [
+  "Graphics_Capture",
+  "Graphics_DirectX_Direct3D11",
   "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Media_Audio",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Variant",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
 ] }
 windows-core = "0.62"
 windows-sys = { version = "0.61", features = [
