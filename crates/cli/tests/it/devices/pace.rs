@@ -4,6 +4,7 @@ use crate::core::{Core, Folder};
 use api::PROTOCOL;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::time::Instant;
 use tokio::net::TcpStream;
 use yawc::{Frame, Options, WebSocket};
 
@@ -27,7 +28,7 @@ async fn a_distant_client_hears_a_text_in_fewer_frames() {
     let words = (0..300).map(|word| format!("w{word}")).collect::<Vec<_>>().join(" ");
     core.prompt(thread, &format!("/slow 5\n{words}")).await;
 
-    let (mut heard, mut frames) = (String::new(), 0);
+    let (began, mut heard, mut frames) = (Instant::now(), String::new(), 0);
     loop {
         let frame = far.next().await.expect("it stays connected");
         let Ok(said) = serde_json::from_slice::<Value>(frame.payload()) else { continue };
@@ -41,6 +42,8 @@ async fn a_distant_client_hears_a_text_in_fewer_frames() {
         }
     }
     assert!(words.ends_with(&heard) && heard.len() > words.len() / 2, "every word, once and in order: {heard}");
-    assert!(frames < 100, "{frames} frames for 300 words");
+    // A machine at work writes them more slowly.
+    let most = began.elapsed().as_millis() / 100 + 5;
+    assert!(frames <= most, "{frames} frames, not {most} at most");
     core.stop().await;
 }

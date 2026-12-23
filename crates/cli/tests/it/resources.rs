@@ -181,6 +181,8 @@ async fn what_an_agent_started_unwatched_is_known_after_it() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
+    // Whoever makes one looks at it until they leave it.
+    core.call::<api::threads::Unsubscribe>(ThreadParams { thread_id: thread.id }).await;
     core.turn(thread.id, &runs(&folder, "work", "", "@ping -n 4 127.0.0.1 >nul")).await;
     // The agent is gone for good: asking shows what was written down, not what still runs.
     core.stop().await;
