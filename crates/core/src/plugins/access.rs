@@ -118,7 +118,7 @@ pub fn check(plugin: Plugin, method: &str, params: Option<&RawValue>) -> Result<
         }
         _ => {
             if opening.is_some_and(|one| !one.name().ends_with(".read")) {
-                log!("{method} by the plugin {}", plugin.id);
+                log!(Info, "{method} by the plugin {}", plugin.id);
             }
             Ok(())
         }

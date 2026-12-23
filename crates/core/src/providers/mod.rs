@@ -24,6 +24,7 @@ use crate::{
     App,
     accounts::{self, linked},
     error::{Error, Result, log},
+    logs::story,
     mochis, policy,
     router::{Ctx, Routes},
     shared::{Shared, Turnstile},
@@ -33,6 +34,7 @@ use crate::{
 use api::{
     AccountId, Json, ThreadId,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
+    logs::Level,
     merge, providers,
     threads::Thread,
 };
@@ -44,7 +46,7 @@ use loaded::Loaded;
 use parking_lot::Mutex;
 pub use provider::Provider;
 use providers::Listing;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     mem,
@@ -215,6 +217,10 @@ async fn learn(app: &'static App, mut unsure: Vec<Unsure>) -> Result<()> {
             return Ok(());
         }
         let said = unsure.into_iter().map(find::ask).collect::<JoinSet<_>>().join_all().await;
+        let (said, failed): (Vec<_>, Vec<_>) = said.into_iter().partition(Result::is_ok);
+        for why in failed.into_iter().filter_map(Result::err) {
+            story::told(Level::Warn, "providers", "provider.version-failed", why, Value::Null);
+        }
         let again = move || {
             keep(app, said.into_iter().flatten().collect())?;
             read_again(app)

@@ -2,12 +2,13 @@
 
 use crate::{
     core::{Core, Folder, git, repository, words},
-    team::{spawn, spawn_with},
+    mochis::born_beside,
+    team::{alone, spawn, spawn_with},
 };
 use api::{
-    ThreadId,
+    ThreadId, letters,
     messages::{Role, Started},
-    permissions, team,
+    permissions, talk, team,
     turns::{Finished, Operation, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -112,4 +113,22 @@ async fn a_core_that_crashes_before_a_letter_writes_it_when_it_is_back() {
     assert_eq!(read.len(), 1, "{read:?}");
     assert!(read[0].contains("no commit and no change beyond"), "{}", read[0]);
     assert!(!git(&path, &["branch"]).contains("sub-"));
+}
+
+#[tokio::test]
+async fn a_letter_of_a_mochi_that_is_sent_again_is_the_same_one() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let other = core.thread(&folder).await;
+    let (_, mochi) = born_beside(&mut core, &other, "Pixel").await;
+    let asked = |request: &str, text: &str| {
+        let to = json!({ "coreId": letters::HERE, "threadId": other.id });
+        json!({ "threadId": mochi, "to": to, "text": text, "requestId": request })
+    };
+    let first = core.ask::<talk::Send>(asked("the same one", "Is it dry?")).await;
+    assert_eq!(first.origin, letters::Origin::Resident);
+    assert_eq!(core.ask::<talk::Send>(asked("the same one", "Is it dry?")).await.id, first.id);
+    assert_ne!(core.ask::<talk::Send>(asked("another one", "Is it dry?")).await.id, first.id);
+    let why = core.refused::<talk::Send>(asked("the same one", "Is it wet?")).await.message;
+    assert!(why.contains("already used for different content"), "{why}");
 }

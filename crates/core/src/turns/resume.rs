@@ -10,7 +10,7 @@ use super::{
     begin::{can_run, is_held},
     check,
     ends::{self, Again, End, can_resume},
-    last, left, limited, made, new_turn, opening, pump, remember, run, say, stop, switched, tell,
+    last, left, limited, made, new_turn, opening, pump, queue, remember, run, say, stop, switched, tell,
 };
 use crate::{
     accounts, background,
@@ -289,7 +289,7 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
         parts.extend(said);
     }
     say(tx, &turn, Role::System, &parts)?;
-    tx.put(&turn)?;
+    queue(tx, &turn)?;
     remember(tx, Some(&key), turn.id)?;
     mochis::taken_up(tx, cut.id, turn.id)?;
     tx.edit(thread.id, |thread: &mut Thread| {

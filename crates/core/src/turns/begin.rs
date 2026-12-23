@@ -27,6 +27,14 @@ use api::{
     turns::{Execution, Operation, Started, TurnStatus},
 };
 
+/// A new turn waits for its agent.
+pub fn queue(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    tx.put(turn)?;
+    let waits = turn.clone();
+    tx.then(move |_| story::queued(&waits));
+    Ok(())
+}
+
 /// Begins the next turn of a conversation, unless one still runs, its agent or Boite is being updated, or what was said
 /// in it before is still to come. When there is none, what a person queued makes one.
 pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {

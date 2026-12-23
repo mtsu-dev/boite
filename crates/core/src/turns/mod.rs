@@ -63,9 +63,7 @@ use crate::{
     attachments::{for_agent, refuse_named, settle},
     contacts,
     error::{Error, Result, refuse},
-    goals,
-    logs::story,
-    messages, moves, origin, providers, references,
+    goals, messages, moves, origin, providers, references,
     router::Routes,
     secrets::pastes,
     snooze,
@@ -86,7 +84,7 @@ use api::{
         Turn, TurnStatus,
     },
 };
-use begin::{opening, prepare, started};
+use begin::{opening, prepare, queue, started};
 use serde_json::{Value, json};
 
 impl Row for Turn {
@@ -219,9 +217,7 @@ fn put_prompt(
     origin::sign(tx, &mut parts, from);
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
-    tx.put(&turn)?;
-    let waits = turn.clone();
-    tx.then(move |_| story::queued(&waits));
+    queue(tx, &turn)?;
     Ok(turn)
 }
 

@@ -1,19 +1,26 @@
 //! What Boite says of itself: who reads it, and what they never read in it.
 
-use crate::core::{Core, Folder, script};
+use crate::{
+    core::{Core, Folder, script, soon},
+    providers::describe,
+};
 use api::{
+    Time,
     logs::{
-        ExportFile, IssueParams, Level, Line, Login, LogsParams, NoChoice, Origin, Query, Read as ReadLog, Report,
-        SummaryParams,
+        Export, ExportFile, ExportParams, Exported, IssueParams, Level, Line, Login, LogsParams, NoChoice, Origin,
+        Query, Read as ReadLog, Report, SummaryParams,
     },
     settings,
     threads::{Thread, Update},
+    trace::{Get, GetParams},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
+    fs,
     io::{Read, Write},
     net::TcpStream,
     process::Command,
+    time::Duration,
 };
 
 /// Looks like a key, and opens nothing.
@@ -107,6 +114,117 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     let exported = boite(&folder, &["logs", "export", "--out", "given.txt"]);
     assert!(exported.contains("\nwritten: given.txt") && folder.path().join("given.txt").exists(), "{exported}");
     assert!(boite(&folder, &["logs", "--since", "yesterday"]).starts_with("error: --since takes 30m, 2h or 1d"));
+    core.stop().await;
+}
+
+/// It can repeat what a person wrote.
+#[tokio::test]
+async fn what_an_agent_prints_stays_with_the_owner() {
+    let folder = Folder::new();
+    let dies =
+        "case \"$*\" in *stream-json*) echo 'a plan in the open'; echo 'a plan gone wrong' >&2; exit 17;; esac\nexit 1";
+    let program = script(&folder.path().join("played"), dies);
+    let file = json!([{ "kind": "file", "value": program }]);
+    describe(&folder, "played", file, json!({ "protocol": "claude-sdk" }));
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread_with(&folder, "played").await.id;
+    let turn = core.turn(thread, "hello").await;
+    let why = "the played agent exited with code 17";
+    assert_eq!(turn.error, Some(format!("{why}: a plan gone wrong")), "the person reads all of it");
+
+    let asked = Query { thread_id: Some(thread), ..Query::default() };
+    let ends = ["turn.failed", "turn.failed.stderr", "turn.attempt.finished"];
+    soon("the log says how it ended", async || {
+        let kept = core.call::<ReadLog>(asked.clone()).await;
+        ends.iter().all(|event| kept.iter().any(|kept| kept.line.event == *event))
+    })
+    .await;
+    let kept = core.call::<ReadLog>(asked.clone()).await;
+    let line = |event: &str| &kept.iter().find(|kept| kept.line.event == event).expect(event).line;
+    assert_eq!(line("turn.failed").message, format!("turn {} failed: {why}", turn.id));
+    assert!(line("turn.attempt.finished").message.ends_with(why));
+    let last = line("turn.failed.stderr");
+    assert_eq!((last.level, last.turn_id), (Level::Warn, Some(turn.id)));
+    assert_eq!(last.data.as_ref().unwrap()["stderrTail"], "a plan gone wrong");
+    assert!(line("provider.output").message.ends_with("a plan in the open"));
+
+    let veiled = core.call::<ReadLog>(Query { anonymize: Some(true), ..asked }).await;
+    let exported = core.call::<Export>(ExportParams::default()).await.text;
+    for text in [serde_json::to_string(&veiled).unwrap(), exported] {
+        assert!(text.contains(why) && text.contains("[agent output kept on this machine]"), "{text}");
+        assert!(!text.contains("a plan"), "{text}");
+    }
+    core.stop().await;
+}
+
+/// No turn says so.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_that_ends_between_two_turns_is_in_the_log() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/leave 60000 the build\nstarted").await;
+    let known = core.call::<Get>(GetParams { thread_id: thread, limit: None }).await;
+    let agent = known.iter().find(|it| it.exited_at.is_none()).expect("it stays for what it left").pid;
+    let killed = Command::new("kill").args(["-9", &agent.to_string()]).status().unwrap();
+    assert!(killed.success());
+    let asked = || Query { thread_id: Some(thread), search: Some("driver.process.crashed".into()), ..Query::default() };
+    soon("the log says so", async || core.call::<ReadLog>(asked()).await.len() == 1).await;
+    core.stop().await;
+}
+
+/// The desktop app writes beside this core, and the Boite of before did.
+#[tokio::test]
+async fn what_others_wrote_in_the_log_is_read_with_it() {
+    let folder = Folder::new();
+    let logs = folder.data().join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let home = folder.data().display().to_string();
+    let line = |name: &str, more: Value| {
+        let mut line = json!({ "id": name, "runId": "r", "at": Time::now(), "level": "error", "source": "main",
+            "event": name, "message": format!("{name} in {home} with token={KEY}") });
+        line.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        line.to_string() + "\n"
+    };
+    let of_the_app = json!({ "origin": "shell", "data": { "password": "hunter2hunter2", "code": 7 } });
+    // The last one is told late, with the moment it began.
+    let shell = line("window.hung", of_the_app) + &line("window.waited", json!({ "at": 1, "origin": "shell" }));
+    fs::write(logs.join("shell.0.ndjson"), shell).unwrap();
+    fs::write(logs.join("core.0.ndjson"), line("core.before", json!({}))).unwrap();
+    // Nothing can be written there, as on a disk that is full.
+    fs::create_dir(logs.join("core.ndjson")).unwrap();
+    let raw = format!("{}the core of {home} fell\nWarn echo/provider.output: a plan\n", "x".repeat(70_000) + "\n");
+    fs::write(folder.data().join("core-output.log"), raw).unwrap();
+
+    let core = Core::start(&folder).await;
+    let said =
+        json!({ "records": [{ "level": "warn", "at": 1, "source": "ui.page", "event": "early", "message": "m" }] });
+    core.ask::<Report>(said.clone()).await;
+    let events = async |core: &Core, asked: Query| {
+        let kept = core.call::<ReadLog>(asked).await;
+        kept.into_iter().map(|kept| (kept.line.event, kept.line.message, kept.line.data)).collect::<Vec<_>>()
+    };
+    let since = Some(Time::now() - Duration::from_secs(3600));
+    let shells = events(&core, Query { origin: Some(Origin::Shell), since, ..Query::default() }).await;
+    let [(hung, message, Some(data))] = &shells[..] else { panic!("{shells:?}") };
+    assert!(hung == "window.hung" && message.contains(&home) && !message.contains("BBBB"), "{message}");
+    assert_eq!(serde_json::to_value(data).unwrap(), json!({ "password": "[redacted]", "code": 7 }));
+    let before = events(&core, Query { search: Some("core.before".into()), ..Query::default() }).await;
+    assert_eq!(before.len(), 1);
+
+    let Exported { text, summary, .. } = core.call::<Export>(ExportParams::default()).await;
+    let files: Vec<_> = summary.log_files.iter().map(|file| &*file.name).filter(|name| name.contains(".0.")).collect();
+    assert_eq!(files, ["core.0.ndjson", "shell.0.ndjson"]);
+    assert!(text.contains("\n## core-output.log (its end)\nthe core of <data> fell\n\n## Timeline"), "{text}");
+    assert!(text.contains("window.hung in <data>") && !text.contains(&home) && !text.contains("a plan"), "{text}");
+
+    fs::remove_dir(logs.join("core.ndjson")).unwrap();
+    core.ask::<Report>(said).await;
+    core.stop().await;
+    let core = Core::start(&folder).await;
+    let early = Query { source: Some("ui.page".into()), ..Query::default() };
+    assert_eq!(events(&core, early).await.len(), 2, "what the disk had no room for is there once it has");
     core.stop().await;
 }
 

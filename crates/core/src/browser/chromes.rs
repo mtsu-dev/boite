@@ -9,10 +9,11 @@ use crate::{
     App,
     disk::write_private,
     error::{Error, Result, log, refuse},
+    logs::story,
     server::machine_name,
 };
 use ::browser::{Chrome, Tab, Told};
-use api::{ThreadId, browser::Step, settings::Engine};
+use api::{ThreadId, browser::Step, logs::Level, settings::Engine};
 use futures_util::future::join_all;
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -166,7 +167,11 @@ impl App {
         let started = Chrome::start(&program, folder, &self.downloads_folder()?, agent, told).await;
         let chrome = match started {
             Ok(chrome) => chrome,
-            Err(error) => refuse!("the agent browser could not start on {machine}: {error:#}"),
+            Err(error) => {
+                let message = format!("Agent browser for profile {profile} did not start: {error:#}");
+                story::told(Level::Warn, "browser", "browser.start-failed", message, Value::Null);
+                refuse!("the agent browser could not start on {machine}: {error:#}")
+            }
         };
         *self.browsers.brand.lock() = chrome.brand().map(|brand| (program, brand));
         Ok(chrome)
@@ -262,7 +267,8 @@ impl App {
                 Some(thread)
             }
             Told::Crashed(tab) => {
-                log!("a browser tab's process ended: its page loads again when it is next watched or driven");
+                let message = "A browser tab's process ended: its page loads again when it is next watched or driven";
+                story::told(Level::Warn, "browser", "browser.tab-crashed", message.into(), Value::Null);
                 self.browsers.owner(&tab)
             }
             Told::Begun(by, begun) => {

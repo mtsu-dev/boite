@@ -130,7 +130,7 @@ impl Piece {
 
     pub fn frame(&self, look: Look) -> Frame {
         let Changed { thread_id, message_id, part_index, part } = match self {
-            Self::More(_, delta) => return Frame::event(delta),
+            Self::More(_, delta) => return Frame::more(delta),
             Self::Part(part) => &**part,
         };
         let copy = match (look, part) {

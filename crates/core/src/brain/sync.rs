@@ -6,10 +6,12 @@ use crate::{
     App,
     error::{Result, log, refuse},
     git::{self, Git},
+    logs::story,
     store::Tx,
     timers::{self, Timer},
 };
-use api::git::GitStatus;
+use api::{git::GitStatus, logs::Level};
+use serde_json::Value;
 use std::{path::Path, time::Duration};
 
 /// Pulls, and pushes when somebody asked for both.
@@ -79,7 +81,8 @@ async fn reach<const N: usize>(git: &Git, args: [&str; N]) -> Result<()> {
 pub async fn pull(app: &'static App) {
     let Err(error) = run(app, false).await else { return };
     let why = error.problem().message;
-    log!("brain: it could not be pulled: {why}");
+    let message = format!("Brain automatic pull failed: {why}");
+    story::told(Level::Warn, "brain", "brain.sync-failed", message, Value::Null);
     let kept = app.write(|tx| {
         let known: Known = tx.document(KNOWN)?;
         tx.put_document(KNOWN, &Known { pull_error: Some(why), ..known })

@@ -30,6 +30,8 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 pub struct Told {
     pub records: Vec<Record>,
     pub summary: Summary,
+    /// What hid the rest.
+    pub veil: Veil,
 }
 
 impl Told {
@@ -49,7 +51,7 @@ impl Told {
         spawn_blocking(move || {
             let records: Vec<_> = found.into_iter().map(|record| veil.record(Arc::unwrap_or_clone(record))).collect();
             let summary = app.read(|view| summary(app, view, &records, since, &veil, family.as_ref()))?;
-            Ok(Self { records, summary })
+            Ok(Self { records, summary, veil })
         })
         .await?
     }
@@ -108,7 +110,7 @@ fn summary(
 /// What went wrong, once for each place it did.
 fn troubles(records: &[Record]) -> Vec<Trouble> {
     let mut troubles: HashMap<_, Trouble> = HashMap::new();
-    for Record { origin, line, provider_id, .. } in records.iter().filter(|record| record.line.level >= Level::Warn) {
+    for Record { origin, line, .. } in records.iter().filter(|record| record.line.level >= Level::Warn) {
         let trouble = troubles.entry((*origin, &line.source, &line.event, line.level)).or_insert_with(|| Trouble {
             origin: *origin,
             source: line.source.clone(),
@@ -119,7 +121,8 @@ fn troubles(records: &[Record]) -> Vec<Trouble> {
             last_at: line.at,
             message: words::start(&line.message, 500),
             thread_ids: vec![],
-            provider_id: provider_id.clone(),
+            // Whose account it is about.
+            provider_id: line.data.as_ref().and_then(|data| data.get("providerId")?.as_str()).map(String::from),
         });
         trouble.count += 1;
         trouble.first_at = line.at;

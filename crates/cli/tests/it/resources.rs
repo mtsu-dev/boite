@@ -174,6 +174,25 @@ async fn whoever_watches_an_agent_sees_what_it_starts() {
     core.stop().await;
 }
 
+/// Its system tells of each, and forgets them with the agent.
+#[cfg(windows)]
+#[tokio::test]
+async fn what_an_agent_started_unwatched_is_known_after_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    // Whoever makes one looks at it until they leave it.
+    core.call::<api::threads::Unsubscribe>(ThreadParams { thread_id: thread.id }).await;
+    core.turn(thread.id, &runs(&folder, "work", "", "@ping -n 4 127.0.0.1 >nul")).await;
+    // The agent is gone for good: asking shows what was written down, not what still runs.
+    core.stop().await;
+    let core = Core::start(&folder).await;
+    let known = core.call::<trace::Get>(trace::GetParams { thread_id: thread.id, limit: None }).await;
+    let is_it = |it: &resources::ProcessRecord| it.command_line.as_ref().is_some_and(|it| it.contains("work."));
+    assert!(known.iter().any(is_it), "{known:?}");
+    core.stop().await;
+}
+
 /// What is on the disks has its tests where the system is asked: here a folder may be in memory.
 #[cfg_attr(windows, ignore = "the system does not count them apart")]
 #[tokio::test]
@@ -284,5 +303,38 @@ async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
     }
     let lets_go = async { while vigil(&core).await.held {} };
     tokio::time::timeout(PATIENCE, lets_go).await.expect("it is given back once nothing works");
+    core.stop().await;
+}
+
+/// A machine can refuse once, for want of its session, and allow it an hour later.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_machine_that_refused_to_stay_awake_is_asked_again() {
+    let folder = Folder::new();
+    let allows = folder.path().join("allows");
+    for name in ["systemd-inhibit", "caffeinate"] {
+        let script = format!("test -e '{}' && exec cat", allows.display());
+        core::script(&folder.path().join("bin").join(name), &script);
+    }
+    let mut core = Core::start_with(&folder, [("BOITE_KEEP_AWAKE", "1".into())]).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "/run sleep 60").await;
+    let refused = trace::Vigil { held: false, available: false };
+    let refuses = async { while core.call::<trace::KeepAwake>(api::Empty {}).await != refused {} };
+    tokio::time::timeout(PATIENCE, refuses).await.expect("the machine refused");
+    std::fs::write(allows, "").unwrap();
+    let allowed = async {
+        for keep_awake in [false, true].into_iter().cycle() {
+            core.ask::<api::settings::Set>(serde_json::json!({ "keepAwake": keep_awake })).await;
+            // It is what the agents were last looked at with.
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if core.call::<trace::KeepAwake>(api::Empty {}).await == (trace::Vigil { held: true, available: true }) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(PATIENCE, allowed).await.expect("it is asked again once it is turned off and on");
+    core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await;
+    core.finished(turn.id).await;
     core.stop().await;
 }

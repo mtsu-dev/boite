@@ -128,6 +128,9 @@ pub struct Run {
     /// It has started what nobody wants any more, or goes on as nobody wants it to: it is told to stop.
     #[serde(skip)]
     pub unwanted: bool,
+    /// The end of what it said on its error stream since its last turn.
+    #[serde(skip)]
+    pub complaint: String,
     /// The last call that ended between two steps of its turn, for what was written before that and comes after.
     #[serde(default)]
     pub last_call: Option<(TurnId, String)>,
@@ -187,6 +190,7 @@ impl Run {
             background: vec![],
             jobs: vec![],
             unwanted: false,
+            complaint: String::new(),
             writing: None,
             requests: vec![],
             usage: None,

@@ -2,6 +2,7 @@
 
 use super::{GitHub, all_woken, failed, fire, link, news, pull, read_again, url, woken};
 use crate::{
+    commands::boite,
     core::{Core, Folder, commands, shown, soon},
     team::{only_echo, spawn},
 };
@@ -73,6 +74,26 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     assert!(core.row(one).await.pull_request_watches.is_empty());
     let links = core.ask::<pulls::Linked>(json!({ "threadId": one })).await;
     assert_eq!(links[0].state, PullState::Merged);
+    core.stop().await;
+}
+
+/// Whoever reads the inbox would take it for the end, and it has more to say.
+#[tokio::test]
+async fn what_is_done_but_still_watched_is_not_news() {
+    let folder = Folder::new();
+    let github = GitHub::new(&folder);
+    let mut core = github.core(&folder).await;
+    let (watches, rests) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    github.show(&pull(1, json!({})));
+    core.unsubscribe(watches).await;
+    core.unsubscribe(rests).await;
+    let lines = [format!("pr link {}", url(1)), "pr watch".into(), "thread done".into()];
+    core.turn(watches, &commands(lines)).await;
+    core.turn(rests, &commands(["thread done"])).await;
+    let row = core.row(watches).await;
+    assert!(row.unread && row.agent_done_at.is_some() && row.pull_request_watches.len() == 1, "{row:?}");
+    let told = boite(&folder, &["state", "inbox", "--json"]).unwrap();
+    assert!(told.contains(&rests.to_string()) && !told.contains(&watches.to_string()), "{told}");
     core.stop().await;
 }
 

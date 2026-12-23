@@ -2,8 +2,8 @@
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
 use super::{
-    active, after::is_after_error, asked, check, check_images, clock, has_running, is_ping, new_turn, pump, resume,
-    review, run::Run, running, say, shown_last, started, stop, warm,
+    active, after::is_after_error, asked, check, check_images, clock, has_running, is_ping, new_turn, pump, queue,
+    resume, review, run::Run, running, say, shown_last, started, stop, warm,
 };
 use crate::{
     error::Result,
@@ -43,7 +43,7 @@ pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, la
     }
     let turn = new_turn(&thread, tx.now, Some(operation));
     say(tx, &turn, Role::System, &[Part::Text(labelled(text, label))])?;
-    tx.put(&turn)?;
+    queue(tx, &turn)?;
     Ok(turn)
 }
 
@@ -52,7 +52,7 @@ pub fn begin_with(tx: &mut Tx, thread: &Thread, brief: Text) -> Result<()> {
     asked(tx, thread.id, &brief.text)?;
     let turn = new_turn(&tx.get(thread.id)?, tx.now, None);
     say(tx, &turn, Role::User, &[Part::Text(brief)])?;
-    tx.put(&turn)?;
+    queue(tx, &turn)?;
     pump(tx, thread.id)
 }
 
@@ -90,7 +90,7 @@ pub fn go_on_alone(
         text.activity = Some(own);
     }
     say(tx, &turn, Role::User, &parts)?;
-    tx.put(&turn)?;
+    queue(tx, &turn)?;
     pump(tx, thread.id)?;
     Ok(turn)
 }
@@ -143,7 +143,7 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         let mut turn = new_turn(&reader, tx.now, Some(letters::operation(&letters)));
         turn.execution.opens_request = is_new.then_some(true);
         let message = say(tx, &turn, Role::System, &[Part::Text(said)])?;
-        tx.put(&turn)?;
+        queue(tx, &turn)?;
         letters::give(tx, &reader, &letters, message)?;
         pump(tx, thread)?;
     }

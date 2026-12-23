@@ -160,9 +160,11 @@ async fn look(app: &'static App, guard: &mut Guard, followed: &mut Vec<ChildId>)
         Ok((view.rows::<Run>("", [])?, settings(view)?, view.one::<i64>(works, [])?.is_some()))
     })?;
     app.wake.wanted.send_replace(settings.keep_awake && works);
+    // What the system tells of an agent is gone with it, and somebody may only look at the conversation afterwards.
+    let is_told = host::FOLLOWS.0 == "events";
     let watched: Vec<_> = {
         let hub = app.hub.lock();
-        let is_watched = |run: &&Run| run.turn.is_some() && hub.is_watched(Audience::Watchers(run.thread));
+        let is_watched = |run: &&Run| run.turn.is_some() && (is_told || hub.is_watched(Audience::Watchers(run.thread)));
         runs.iter().filter(is_watched).map(|run| run.child).collect()
     };
     let before = replace(followed, watched.clone());

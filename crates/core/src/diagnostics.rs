@@ -7,7 +7,7 @@ mod summary;
 
 use crate::{
     App, Caller,
-    disk::write_whole,
+    disk::{write_private, write_whole},
     error::{Error, Result, log, refuse},
     hub::ClientId,
     logs::{self, story},
@@ -31,8 +31,11 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs, io,
+    env,
+    fs::{self, File},
+    io::{self, Read as _, Seek, SeekFrom},
     mem::replace,
+    path::Path,
     sync::Arc,
 };
 use summary::Told;
@@ -40,6 +43,8 @@ use tokio::task::spawn_blocking;
 
 /// How many lines an export has.
 const MOST: usize = 20_000;
+/// How much of a file that is no log goes with them.
+const END: u64 = 64 << 10;
 /// How many exports stay in the folder of the log.
 const KEPT: usize = 10;
 /// How many lines a client may send in a minute: what it says must not push out what the core says.
@@ -136,17 +141,22 @@ async fn lines(ctx: Ctx, asked: LogsParams) -> Result<Vec<Record>> {
 async fn export(ctx: Ctx, asked: ExportParams) -> Result<Exported> {
     let limit = between(asked.limit, MOST, MOST)?;
     let span = SummaryParams { thread_id: asked.thread_id, since: asked.since };
-    let Told { records, summary } = Told::of(ctx, span, asked.focus_thread_id, limit).await?;
+    let Told { records, summary, veil } = Told::of(ctx, span, asked.focus_thread_id, limit).await?;
     let app = ctx.app;
     let is_agent = ctx.caller.is_agent();
     let exported = spawn_blocking(move || {
-        let text = report_of(&summary, app.wake.vigil(), &records);
+        // They name any conversation.
+        let ends = if is_agent { vec![] } else { ends(app, &veil) };
+        let text = report_of(&summary, app.wake.vigil(), &ends, &records);
         let stamp = Time::now().precise().replace(['-', ':', '.', 'Z'], "").replace(' ', "-");
         let name = format!("boite-diagnostics-{stamp}.txt");
-        let path = logs::folder(app).join("exports").join(&name);
-        let saved = write_whole(&path, &text).and_then(|()| forget_old(app));
+        let mut path = logs::folder(app).join("exports").join(&name);
+        let mut saved = write_whole(&path, &text).and_then(|()| forget_old(app));
         if let Err(error) = &saved {
             log!("the report could not be saved: {error}");
+            // Whoever is far from this machine still gets it, and one with a full disk is one to read of.
+            path = env::temp_dir().join(&name);
+            saved = write_private(&path, text.as_bytes());
         }
         let path = saved.is_ok().then(|| path.to_string_lossy().into_owned()).filter(|_| !is_agent);
         Exported { name, path, bytes: text.len(), records: records.len(), text, summary }
@@ -162,8 +172,33 @@ fn forget_old(app: &App) -> io::Result<()> {
     files.iter().rev().skip(KEPT).try_for_each(fs::remove_file)
 }
 
+/// The ends of the files that the desktop app keeps: what this core said while it had no log, and what kept the app
+/// from starting.
+fn ends(app: &App, veil: &Veil) -> Vec<String> {
+    let mut lines = vec![];
+    for name in ["core-output.log", "shell-error.log"] {
+        let Ok(text) = end_of(&app.dir.join(name)) else { continue };
+        lines.push(format!("\n## {name} (its end)"));
+        // The words of an agent stay here, as in the log itself.
+        let is_told = |line: &&str| !line.contains(story::PRINTED);
+        lines.extend(text.lines().filter(is_told).map(|line| veil.text(&clean(line, 4096))));
+    }
+    lines
+}
+
+fn end_of(file: &Path) -> io::Result<String> {
+    let mut file = File::open(file)?;
+    let start = file.metadata()?.len().saturating_sub(END);
+    file.seek(SeekFrom::Start(start))?;
+    let mut text = vec![];
+    file.read_to_end(&mut text)?;
+    let text = String::from_utf8_lossy(&text);
+    // The first line of a piece may have lost its beginning.
+    Ok(if start > 0 { text.split_once('\n').unwrap_or_default().1.into() } else { text.into() })
+}
+
 /// The file a developer reads, under the titles that it always had.
-fn report_of(summary: &Summary, vigil: Vigil, records: &[Record]) -> String {
+fn report_of(summary: &Summary, vigil: Vigil, ends: &[String], records: &[Record]) -> String {
     let Environment { version, channel, platform, os_release, arch, cpus, memory_mb, free_memory_mb, .. } =
         &summary.environment;
     let Environment { pid, started_at, trace, providers, settings, .. } = &summary.environment;
@@ -189,6 +224,7 @@ fn report_of(summary: &Summary, vigil: Vigil, records: &[Record]) -> String {
     lines.extend(summary.threads.iter().map(|it| it.to_string()));
     lines.push("\n## Log files".into());
     lines.extend(summary.log_files.iter().map(|file| format!("{} {} bytes", file.name, file.bytes)));
+    lines.extend(ends.iter().cloned());
     lines.push(format!("\n## Timeline ({} records, oldest first)", records.len()));
     lines.extend(records.iter().rev().map(ToString::to_string));
     lines.join("\n") + "\n"

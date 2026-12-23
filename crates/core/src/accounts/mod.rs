@@ -17,6 +17,7 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     limits,
+    logs::story,
     providers::{self, Provider, models},
     router::{Ctx, Routes},
     store::{Row, Tx},
@@ -25,6 +26,7 @@ use crate::{
 use api::{
     AccountId, Time,
     accounts::{self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, RenameParams, Updated},
+    logs::Level,
     threads::Thread,
 };
 pub use outfit::{counts_anew, outfit, scratch};
@@ -271,10 +273,9 @@ pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<(
 /// Never who the account is.
 fn tell_status(account: &Account, status: AccountStatus) {
     let Account { id, provider_id, status: before, .. } = account;
-    match status {
-        AccountStatus::Ok => log!(Info, "Account {id} of {provider_id} went from {before} to {status}"),
-        _ => log!("Account {id} of {provider_id} went from {before} to {status}"),
-    }
+    let level = if status == AccountStatus::Ok { Level::Info } else { Level::Warn };
+    let message = format!("Account {id} of {provider_id} went from {before} to {status}");
+    story::told(level, "accounts", "account.status", message, json!({ "accountId": id, "providerId": provider_id }));
 }
 
 /// Somebody signed in to an account, who may be someone else than before.
@@ -293,7 +294,9 @@ pub fn signed_out(tx: &mut Tx, id: AccountId) -> Result<()> {
     set_status(tx, id, AccountStatus::Unauthenticated)?;
     let mut refused: BTreeSet<AccountId> = tx.document(REFUSED)?;
     if refused.insert(id) {
-        log!("The agent rejected the login of account {id}; it is marked signed out");
+        let message = format!("The agent rejected the login of account {id}; it is marked signed out");
+        let data = json!({ "accountId": id, "providerId": tx.find::<Account>(id)?.map(|account| account.provider_id) });
+        story::told(Level::Warn, "accounts", "account.auth-rejected", message, data);
         tx.put_document(REFUSED, &refused)?;
     }
     Ok(())

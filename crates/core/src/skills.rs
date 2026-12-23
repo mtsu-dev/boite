@@ -3,12 +3,15 @@
 
 use crate::{
     App, disk,
-    error::{Result, log},
+    error::Result,
     guide::Words,
+    logs::story,
     settings::{experiments, settings},
     store::Db,
     words::joined,
 };
+use api::logs::Level;
+use serde_json::Value;
 use std::{fs, io, path::Path};
 
 /// Who is told of them.
@@ -79,7 +82,8 @@ fn kept(data: &Path, name: &str, text: &str) -> Option<String> {
     match keep(&folder, &path, text) {
         Ok(()) => Some(path.display().to_string()),
         Err(error) => {
-            log!("the skill {name} could not be written: {error}");
+            let message = format!("The skill {name} could not be written: {error}");
+            story::told(Level::Warn, "skills", "skills.write-failed", message, Value::Null);
             None
         }
     }
