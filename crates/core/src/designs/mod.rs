@@ -13,7 +13,8 @@ pub use changes::look;
 
 use crate::{
     error::{Error, Result, refuse},
-    files, markup,
+    files::{self, Reader},
+    markup,
     router::{Ctx, Routes},
     token,
 };
@@ -68,6 +69,7 @@ pub fn routes(routes: &mut Routes) {
 struct Desk {
     ctx: Ctx,
     cwd: PathBuf,
+    reader: Reader,
 }
 
 async fn at_work<T: Send + 'static>(
@@ -76,16 +78,20 @@ async fn at_work<T: Send + 'static>(
     work: impl FnOnce(Desk) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let cwd = files::folder(ctx.app, thread).await?;
-    spawn_blocking(move || work(Desk { ctx, cwd })).await?
+    spawn_blocking(move || {
+        let reader = Reader::of(ctx, thread, &cwd)?;
+        work(Desk { ctx, cwd, reader })
+    })
+    .await?
 }
 
 impl Desk {
     fn folder(&self, slug: &str) -> Result<Folder> {
-        Folder::new(self.ctx, &self.cwd, slug)
+        Folder::new((self.ctx.app, &self.reader), &self.cwd, slug)
     }
 
     fn list(&self) -> Result<Vec<Summary>> {
-        let folders = folder::all(self.ctx, &self.cwd)?;
+        let folders = folder::all((self.ctx.app, &self.reader), &self.cwd)?;
         // One that is damaged, or not written yet, is not one.
         let mut list: Vec<_> = folders.iter().filter_map(|folder| folder.read().ok()).map(summary).collect();
         list.sort_by_key(|design| std::cmp::Reverse(design.updated_at));

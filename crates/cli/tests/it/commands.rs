@@ -7,7 +7,10 @@ use api::{
     turns::Finished,
 };
 use serde_json::Value;
-use std::process::Command;
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
 
 /// What the owner reads after a command, or why it was refused. These tests may themselves run in an agent of Boite,
 /// whose variables would lead to its core.
@@ -60,7 +63,7 @@ async fn an_agent_finds_the_command_of_its_own_core() {
 async fn the_owner_leads_a_conversation_from_a_terminal() {
     let folder = Folder::new();
     let boite = |words: &[&str]| boite(&folder, words);
-    assert!(boite(&["projects"]).unwrap_err().starts_with("error: no core has run here: "));
+    assert!(boite(&["projects"]).unwrap_err().starts_with("error: no core has run on "));
     let mut core = Core::start(&folder).await;
 
     let added = boite(&["projects", "add", "project", "--name", "Mine"]).unwrap();
@@ -91,4 +94,61 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
     assert_eq!(boite(&["settings", "listenOnLan"]).unwrap(), format!("listenOnLan {}", raw["listenOnLan"]));
     assert!(boite(&["ask", "Which?"]).unwrap_err().contains("--thread"));
     assert!(boite(&["ask", "Which?", "--loud"]).unwrap_err().contains("unknown option --loud"));
+}
+
+/// What `boite-core` answers a machine with no window, whatever it ends with: its output, and what it says beside it.
+fn at_the_server(folder: &Folder, words: &[&str], typed: &str) -> (Option<i32>, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
+    command.arg("core").args(words).args(["--data-dir", folder.data().to_str().unwrap()]);
+    let pipes = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = pipes.spawn().unwrap();
+    // One that refuses first reads nothing.
+    let _ = child.stdin.take().unwrap().write_all(typed.as_bytes());
+    let ran = child.wait_with_output().unwrap();
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    (ran.status.code(), text(ran.stdout), text(ran.stderr))
+}
+
+#[tokio::test]
+async fn a_machine_with_no_window_is_led_from_its_terminal() {
+    let (here, there) = (Folder::new(), Folder::new());
+    let file = here.data().join("core.json");
+    let none = format!(
+        "boite-core pair: no core has run on {}: {} does not exist. Start the core first.\n",
+        here.data().display(),
+        file.display()
+    );
+    assert_eq!(at_the_server(&here, &["pair"], ""), (Some(1), String::new(), none));
+    assert!(!here.data().exists(), "asking makes nothing");
+    let server = Core::start(&here).await;
+
+    // A link that lets in one other computer of the owner.
+    let (code, link, said) = at_the_server(&here, &["pair", "--owner"], "");
+    assert!(link.contains("/?grant=") && link.ends_with('\n') && code == Some(0), "{link}{said}");
+    assert!(said.starts_with("pairing link for the owner role, good for one use until 20"), "{said}");
+
+    let (_, listed, _) = at_the_server(&here, &["accounts", "--refresh"], "");
+    let echo = listed.lines().find(|line| line.starts_with("echo\t")).unwrap();
+    assert_eq!(echo.split('\t').count(), 3, "{listed}");
+    let (_, listed, _) = at_the_server(&here, &["accounts", "--json"], "");
+    assert!(serde_json::from_str::<Vec<Value>>(&listed).unwrap().iter().any(|account| account["providerId"] == "echo"));
+
+    // An invitation never stands where every program of the machine reads it.
+    let _other = Core::start(&there).await;
+    let alone = (Some(0), "this machine belongs to no group\n".to_string(), String::new());
+    assert_eq!(at_the_server(&here, &["group"], ""), alone);
+    let made = at_the_server(&here, &["group", "create", "Home"], "").1;
+    assert!(made.starts_with("group Home, 1 machine, 0 devices\n  * "), "{made}");
+    let invite = at_the_server(&here, &["group", "invite"], "").1;
+    let typed = at_the_server(&there, &["group", "join", invite.trim()], "");
+    let refused = "boite-core group: group join takes no argument: give the invitation on its standard input, so it \
+                   stays out of the process list\n";
+    assert_eq!(typed, (Some(1), String::new(), refused.into()));
+    let joined = at_the_server(&there, &["group", "join"], &invite).1;
+    assert!(joined.starts_with("group Home, 2 machines, 0 devices\n"), "{joined}");
+    assert_eq!(at_the_server(&there, &["group", "leave"], ""), alone);
+
+    let (_, _, said) = at_the_server(&here, &["tailscale", "of"], "");
+    assert_eq!(said, "boite-core tailscale: tailscale takes status, on or off, got of\n");
+    drop(server);
 }

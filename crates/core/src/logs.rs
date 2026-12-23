@@ -14,14 +14,15 @@
 //!
 //! The owner reads them as they are. Nobody else does without the [`Veil`](crate::veil::Veil).
 
+pub mod story;
+
 use crate::{App, token, veil};
 use api::{
-    Time, TurnId,
+    Time,
     logs::{Data, Level, Line, LogFile, Origin, Record},
     threads::Thread,
-    turns::{Turn, TurnStatus},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{HashSet, VecDeque},
     fmt,
@@ -110,34 +111,6 @@ pub fn write(level: Level, module: &str, line: u32, text: fmt::Arguments) {
     keep(
         Origin::Core,
         Line { level, at, source, event, message, thread_id, turn_id: None, duration_ms: None, data: None },
-    );
-}
-
-/// How a turn went, which is where most stories begin.
-pub fn turn(turn: &Turn) {
-    let (level, message) = match (turn.status, &turn.error) {
-        (TurnStatus::Error, Some(why)) => (Level::Error, format!("the turn failed: {why}")),
-        (TurnStatus::Error, None) => (Level::Error, "the turn failed".into()),
-        (TurnStatus::Stopped, _) => (Level::Info, "the turn was stopped".into()),
-        _ => (Level::Info, "the turn is done".into()),
-    };
-    let Turn { id, thread_id, started_at, finished_at, .. } = turn;
-    let took = started_at.zip(*finished_at).map(|(from, until)| (until - from).as_millis() as f64);
-    let data =
-        turn.usage.map(|usage| json!({ "inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens }));
-    keep(
-        Origin::Core,
-        Line {
-            level,
-            at: Time::now(),
-            source: "turns".into(),
-            event: "finished".into(),
-            message,
-            thread_id: Some(*thread_id),
-            turn_id: Some::<TurnId>(*id),
-            duration_ms: took,
-            data: data.and_then(|data| if let Value::Object(data) = data { Some(data) } else { None }),
-        },
     );
 }
 

@@ -4,9 +4,8 @@
 use crate::{
     App,
     error::{Result, refuse},
-    files::{self, Side},
+    files::{self, Reader, Side},
     messages,
-    router::Ctx,
 };
 use api::{
     ThreadId,
@@ -112,10 +111,10 @@ pub fn changes(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Change
     Ok(Changed { changes })
 }
 
-pub fn diff(ctx: Ctx, thread: ThreadId, cwd: &Path, path: &str) -> Result<AgentDiff> {
+pub fn diff(app: &'static App, reader: &Reader, thread: ThreadId, cwd: &Path, path: &str) -> Result<AgentDiff> {
     let found = files::inside(cwd, path)?;
-    files::allowed(ctx, &found.absolute)?;
-    match edits(ctx.app, thread, cwd)?.get(&found.relative) {
+    reader.may(&found.absolute)?;
+    match edits(app, thread, cwd)?.get(&found.relative) {
         Some(edits) => compared(cwd, &found.relative, edits),
         None => refuse!("No call of this conversation changed {path}."),
     }

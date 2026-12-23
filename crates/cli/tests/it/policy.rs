@@ -45,8 +45,10 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     decide(r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off" }, "telemetry": false }"#);
     let prompt = json!({ "threadId": thread.id, "prompt": "again" });
     let (message, data) = refused::<turns::Start>(&core, prompt.clone()).await;
-    assert!(message.starts_with("one is blocked by your organization's policy"), "{message}");
-    assert_eq!(data, json!({ "disabled": true, "policy": "providers.allow", "file": at("policy.json") }));
+    let told = at("policy.json");
+    assert_eq!(message, format!("one is blocked by your organization's policy, key providers.allow in {told}"));
+    let kept = json!({ "providerId": "one", "disabled": true, "policy": "providers.allow", "file": told });
+    assert_eq!(data, kept);
     let Policy { locked, values, problems, .. } = core.call::<policy::Get>(Empty {}).await;
     assert_eq!(locked, [Rule::UpdatesAgents, Rule::ProvidersAllow]);
     assert_eq!(json!(values), json!({ "providers": { "allow": ["two"] }, "updates": { "agents": "off" } }));
@@ -58,7 +60,10 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
 
     // No switch and no button goes around it.
     let one = json!({ "providerId": "one", "enabled": true });
-    assert_eq!(refused::<providers::SetEnabled>(&core, one).await.1["policy"], "providers.allow");
+    let (message, data) = refused::<providers::SetEnabled>(&core, one).await;
+    let blocked = format!("blocked by your organization's policy, key providers.allow in {told}");
+    assert_eq!(message, format!("This provider (one): {blocked}"));
+    assert_eq!(data, json!({ "policy": "providers.allow", "file": told }));
     assert_eq!(refused::<Install>(&core, json!({ "providerId": "three" })).await.1["policy"], "providers.allow");
     assert_eq!(refused::<Update>(&core, json!({ "providerId": "two" })).await.1["policy"], "updates.agents");
     let rows = core.call::<Updates>(Refresh { refresh: true }).await;

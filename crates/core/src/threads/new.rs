@@ -7,6 +7,7 @@ use crate::{
     incognito, projects,
     router::Ctx,
     store::Tx,
+    telemetry::Fact,
     worktrees::{self, Made, New},
 };
 use api::{
@@ -146,5 +147,9 @@ pub fn open_new(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
 pub(super) fn created(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
     let row = row(tx, thread)?;
     tx.emit(&Created(row.clone()));
+    let agent = thread.provider_id.clone();
+    tx.then(move |app| {
+        app.telemetry.count(&Fact::Thread(&agent));
+    });
     Ok(row)
 }

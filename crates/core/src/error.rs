@@ -26,8 +26,12 @@ pub enum Error {
     Ungrouped(Value),
     /// The parameters make no sense. Begins with the field, then says what it should have been: `limit: expected ...`.
     Invalid(String),
+    /// The same, for a client that acts on it.
+    Wrong(String, Value),
     /// Not now: something this needs is away.
     Unavailable(String),
+    /// The same, for a client that acts on it.
+    Away(String, Value),
     /// Our fault. The log has it whole, the caller is only told that it failed.
     Internal(anyhow::Error),
 }
@@ -66,7 +70,10 @@ impl Error {
             }
             Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
-            Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
+            Self::Unknown(method) => {
+                let message = format!("unknown method {method}");
+                return Problem { code: code::UNKNOWN_METHOD, message, data: Some(json!({ "method": method })) };
+            }
             Self::Unauthorized(message) => (code::UNAUTHORIZED, message.as_str()),
             Self::Removed(proof) => {
                 let message = "This device was removed. Pair it again.".into();
@@ -76,12 +83,14 @@ impl Error {
                 let message = "This machine belongs to no group.".into();
                 return Problem { code: code::UNAVAILABLE, message, data: Some(proof.clone()) };
             }
-            Self::Invalid(message) => (code::INVALID_PARAMS, message.as_str()),
-            Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),
+            Self::Invalid(message) | Self::Wrong(message, _) => (code::INVALID_PARAMS, message.as_str()),
+            Self::Unavailable(message) | Self::Away(message, _) => (code::UNAVAILABLE, message.as_str()),
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
         let data = match self {
-            Self::Because(_, data) | Self::Gone(_, data) => Some(data.clone()),
+            Self::Because(_, data) | Self::Gone(_, data) | Self::Wrong(_, data) | Self::Away(_, data) => {
+                Some(data.clone())
+            }
             Self::Refused(message) | Self::Invalid(message) => named(message),
             _ => None,
         };

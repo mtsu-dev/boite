@@ -37,7 +37,8 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, HeaderMap, ORIGIN, RETRY_AFTER},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER},
+    http::Uri,
     server::conn::http1,
     service::service_fn,
 };
@@ -189,7 +190,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
         app.host.stop().await;
     }
     // Every connection holds on to this until it said goodbye.
-    let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;
+    let _ = tokio::join!(timeout(Duration::from_secs(1), app.ending.closed()), app.telemetry.close());
     drop(here);
     log!(Info, "ended: {ending:?}");
     logs::close().await;
@@ -239,13 +240,21 @@ impl Server {
                     .flatten()
                     .unwrap_or_else(|| reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." })))
             }
-            (&Method::GET, "/health") => reply(
-                StatusCode::OK,
-                &json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null }),
-            ),
-            (&Method::POST, path @ ("/shutdown" | "/shutdown-for-update" | "/shutdown-if-idle")) => {
+            (_, "/health") => {
+                // Whoever asks from elsewhere is only told that it is there.
                 let near = self.origin(request.headers(), from).is_none();
-                self.end(path, request.headers(), near)
+                let info =
+                    json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null });
+                reply(StatusCode::OK, &if near { info } else { json!({ "ok": true }) })
+            }
+            (method, "/shutdown" | "/shutdown-for-update" | "/shutdown-if-idle") if method != Method::POST => {
+                let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "POST only" }));
+                answer.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
+                answer
+            }
+            (_, "/shutdown" | "/shutdown-for-update" | "/shutdown-if-idle") => {
+                let near = self.origin(request.headers(), from).is_none();
+                self.end(request.uri(), request.headers(), near)
             }
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
@@ -322,16 +331,23 @@ impl Server {
         }
     }
 
-    fn end(&self, path: &str, headers: &HeaderMap, near: bool) -> Response<Body> {
-        if !near || !bearer(headers).is_some_and(|token| self.is_owner(token)) {
-            return reply(
-                StatusCode::UNAUTHORIZED,
-                &json!({ "error": "Only the owner can end the core, and only from this machine." }),
-            );
+    fn end(&self, uri: &Uri, headers: &HeaderMap, near: bool) -> Response<Body> {
+        let refuse = |status, why: &str| reply(status, &json!({ "error": why }));
+        if !near {
+            return refuse(StatusCode::FORBIDDEN, "Only a program of this machine can end the core.");
+        }
+        if !bearer(headers).is_some_and(|token| self.is_owner(token)) {
+            return refuse(StatusCode::UNAUTHORIZED, "Only the owner can end the core.");
+        }
+        let path = uri.path();
+        // Whoever updates it ends the one that they looked at, and no other that took its place since.
+        let pid = format!("pid={}", self.info.pid);
+        if path != "/shutdown" && !uri.query().is_some_and(|query| query.split('&').any(|part| part == pid)) {
+            return refuse(StatusCode::PRECONDITION_FAILED, "pid must name this core process");
         }
         let busy = || self.app.read(|view| turns::schedule(view)).is_ok_and(|schedule| !schedule.running.is_empty());
         if path == "/shutdown-if-idle" && busy() {
-            return reply(StatusCode::CONFLICT, &json!({ "error": "An agent is running." }));
+            return refuse(StatusCode::CONFLICT, "An agent is running.");
         }
         self.app.ending.send_replace(Some(if path == "/shutdown" { Ending::All } else { Ending::Core }));
         reply(StatusCode::ACCEPTED, &json!({ "ok": true, "pid": self.info.pid }))

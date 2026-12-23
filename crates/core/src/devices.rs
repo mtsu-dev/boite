@@ -246,9 +246,6 @@ pub fn open(
 
 /// A grant becomes a device, once.
 pub fn admit(app: &'static App, given: &str, hello: &Hello) -> Result<Known> {
-    if hello.nonce.as_ref().is_some_and(|nonce| !(16..=256).contains(&nonce.len())) {
-        return Err(Error::Invalid("nonce must have 16 to 256 characters".into()));
-    }
     let token = token::new();
     let (name, public_key) = match &hello.device {
         Some(DeviceHello::Offer { public_key, name, sig }) => {
@@ -266,7 +263,7 @@ pub fn admit(app: &'static App, given: &str, hello: &Hello) -> Result<Known> {
     let who = public_key.or(hello.nonce.as_ref()).map(token::hash);
     let (paired, device) = app.write(|tx| {
         public_key.map_or(Ok(()), |public| group::refuse_removed(tx, app, public, hello.nonce.as_deref()))?;
-        let used = || Error::Unauthorized("The pairing link was already used, expired, or never issued.".into());
+        let used = || Error::Unauthorized("the pairing link was already used, expired, or never issued".into());
         let door = tx.app.door.lock();
         let grant = door.grants.get(&token::hash(given)).filter(|grant| grant.expires_at > tx.now);
         let grant = grant.ok_or_else(used)?;

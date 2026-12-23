@@ -8,12 +8,14 @@ pub mod there;
 use crate::{
     error::{Error, Result, refuse},
     gateway,
+    logs::story,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
     threads, transcripts, turns,
 };
 use api::{
+    policy::Rule,
     rules::SyncKey,
     settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated},
 };
@@ -116,7 +118,11 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
         let is_on = |value: &Value| *value == true || value["enabled"] == true;
         // What a client gives back of it is not what the person chose.
         if change.remove(name).is_some_and(|asked| is_on(&asked) != is_on(&value)) {
-            return Err(rules.refusal(rule));
+            return Err(match (&value, rule) {
+                (Value::Bool(is_on), _) => rules.refusal_about(rule, &format!("{name} stays {is_on}")),
+                (_, Rule::Gateway) => rules.refusal(rule),
+                (gateway, _) => rules.refusal_about(rule, gateway["baseUrl"].as_str().unwrap_or_default()),
+            });
         }
     }
     for name in change.into_iter().map(|(name, _)| name) {
@@ -146,6 +152,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
         gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
     }
     tx.emit(&Updated(settings.clone()));
+    if let (Value::Object(before), Value::Object(now)) = (json!(before), json!(settings)) {
+        tx.then(move |_| story::settings_changed(&before, &now));
+    }
     tx.then(|app| app.reach.asked.notify_one());
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;

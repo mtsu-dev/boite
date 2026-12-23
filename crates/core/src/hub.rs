@@ -84,7 +84,8 @@ impl State {
             let hears = match to {
                 To::Audience(audience, hearers) => {
                     // What everybody hears is not about the conversation of an agent.
-                    let open = audience == Audience::Everyone && !matches!(client.caller, Caller::Agent(_));
+                    let open = matches!(audience, Audience::Everyone | Audience::Members(_))
+                        && !matches!(client.caller, Caller::Agent(_));
                     client.caller.may(hearers) && (open || client.watched.contains(&audience))
                 }
                 To::Client(one) => one == *id,

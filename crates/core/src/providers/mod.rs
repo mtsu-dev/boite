@@ -24,7 +24,7 @@ use api::{
     AccountId, Json,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
     merge,
-    policy::Fault,
+    policy::{Block, Fault},
     providers,
 };
 pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
@@ -348,15 +348,22 @@ impl Provider {
     /// Refuses when the administrator of this machine does not want it here.
     fn allowed(&self) -> Result<()> {
         let rules = policy::read();
-        rules.agent(&self.id).map_or(Ok(()), |rule| Err(rules.refusal_of(&self.name, rule)))
+        rules.agent(&self.id).map_or(Ok(()), |rule| Err(rules.refusal_about(rule, &self.id)))
     }
 
     fn is_on(&self) -> Result<()> {
-        self.allowed()?;
-        if !self.enabled {
-            refuse!("{} is turned off on this machine. Turn it on in Settings > Providers to use it.", self.name)
+        let (name, rules) = (&self.name, policy::read());
+        let mut data = json!({ "providerId": self.id, "disabled": true });
+        if let Some(rule) = rules.agent(&self.id) {
+            let Block { policy, file } = rules.block(rule);
+            (data["policy"], data["file"]) = (json!(policy), json!(file));
+            return Err(Error::Away(format!("{name} is {}", rules.blocked(rule)), data));
         }
-        Ok(())
+        if self.enabled {
+            return Ok(());
+        }
+        let off = format!("{name} is turned off on this machine. Turn it on in Settings > Providers to use it");
+        Err(Error::Away(off, data))
     }
 
     pub fn installed(&self) -> Result<&Program> {

@@ -104,7 +104,7 @@ impl Core {
     }
 
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
-        let home = folder.path().join("home");
+        let home = folder.home();
         fs::create_dir_all(&home).unwrap();
         for name in PROFILES {
             command.env_remove(name);

@@ -5,7 +5,7 @@ use crate::{
     error::{Result, refuse},
     messages::{self, Place},
     mochis, panel,
-    store::Tx,
+    store::{Db, Tx},
     team, threads, turns,
 };
 use api::{
@@ -17,7 +17,7 @@ use api::{
     threads::Thread,
     turns::Turn,
 };
-use serde_json::to_value;
+use serde_json::{Value, to_value};
 
 /// What a question has, whoever asks it.
 #[derive(Default)]
@@ -145,14 +145,17 @@ pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
 }
 
 /// The person agreed with what a card of this conversation proposes: doing it, and telling the agent, is for the caller.
-pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId) -> Result<Option<SettingAsk>> {
+pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId, made: Value) -> Result<()> {
     let held = tx.get::<Held<Question>>(question)?;
-    if held.asked.thread_id != thread {
-        refuse!("This card is not one of that conversation.");
-    }
-    settle(tx, &held, Some(QuestionAnswer { option_ids: vec!["applied".into()], ..QuestionAnswer::default() }))?;
-    threads::count_asks(tx, thread)?;
-    Ok(held.asked.setting)
+    let answer = QuestionAnswer { option_ids: vec!["applied".into()], value: Some(made), ..QuestionAnswer::default() };
+    settle(tx, &held, Some(answer))?;
+    threads::count_asks(tx, thread)
+}
+
+/// What a card that waits in this conversation asks for.
+pub fn asked(db: &Db, thread: ThreadId, question: QuestionId) -> Result<Option<SettingAsk>> {
+    let held = db.find::<Held<Question>>(question)?.filter(|held| held.asked.thread_id == thread);
+    Ok(held.and_then(|held| held.asked.setting))
 }
 
 /// The core answers for the person, who did what the question is about. A conversation that takes no prompt now is not

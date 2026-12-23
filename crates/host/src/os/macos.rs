@@ -118,10 +118,17 @@ impl Orphans {
 
 pub mod machine {
     use crate::machine::{Disk, Memory, Times};
-    use std::path::PathBuf;
+    use std::{fs, path::PathBuf};
 
     pub fn label() -> Option<String> {
         Some("macOS".into())
+    }
+
+    pub fn release() -> Option<String> {
+        let text = fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").unwrap_or_default();
+        let after = text.split_once("<key>ProductVersion</key>").map(|(_, after)| after.trim_start());
+        let version = after.and_then(|after| after.strip_prefix("<string>")?.split_once('<'));
+        Some(version.map_or_else(|| "macOS".into(), |(version, _)| format!("macOS {version}")))
     }
 
     pub fn policy() -> PathBuf {

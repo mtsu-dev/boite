@@ -9,13 +9,14 @@ mod rules;
 mod says;
 
 use crate::{
-    App,
+    App, announcements,
     error::{Result, log},
     providers,
     router::{Ctx, Routes},
     settings,
 };
 use api::policy::{Changed, Get, Policy, Rule};
+use api::telemetry::Mode;
 use std::{mem, time::Duration};
 use tokio::{
     task::{block_in_place, spawn_blocking},
@@ -24,7 +25,7 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 26] = [
+const CLOSED: [(&str, Rule); 28] = [
     ("browser.command", Rule::AgentBrowser),
     ("browser.remoteFrame", Rule::AgentBrowser),
     ("browser.remoteInput", Rule::AgentBrowser),
@@ -49,6 +50,8 @@ const CLOSED: [(&str, Rule); 26] = [
     ("speech.warm", Rule::Dictation),
     ("subscriptionProxy.quotas", Rule::Gateway),
     ("tailscale.enable", Rule::NetworkTailscaleServe),
+    ("telemetry.export", Rule::Analytics),
+    ("telemetry.retryForget", Rule::Analytics),
     ("threads.linkPullRequest", Rule::PullRequests),
     ("threads.watchPullRequest", Rule::PullRequests),
 ];
@@ -82,12 +85,19 @@ fn look(app: &'static App) -> Result<Policy> {
     if now != before {
         now.complain();
         providers::reload(app)?;
+        app.telemetry.ruled();
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
+            announcements::ruled(tx)?;
             settings::ruled(tx, &before, &now)
         })?;
     }
     Ok(now.told())
+}
+
+/// The most that may be told of how Boite is used.
+pub fn analytics() -> Option<Mode> {
+    read().analytics()
 }
 
 pub fn forbids(rule: Rule) -> bool {

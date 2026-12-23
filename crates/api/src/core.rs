@@ -29,7 +29,9 @@ pub struct Hello {
     /// What another machine of the group [gave](crate::group::GetTicket) for this one.
     #[serde(default, skip_serializing_if = "none")]
     pub ticket: Option<String>,
+    #[serde(default)]
     pub protocol_version: u32,
+    #[serde(default)]
     pub client: Named,
 }
 

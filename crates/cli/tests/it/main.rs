@@ -74,6 +74,7 @@ mod stage;
 mod steps;
 mod talk;
 mod team;
+mod telemetry;
 mod terminals;
 mod threads;
 mod titles;

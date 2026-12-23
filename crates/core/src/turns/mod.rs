@@ -21,6 +21,7 @@ mod switched;
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
+pub use ends::End;
 pub use limited::{forget_limits, freed, moved};
 pub use now::{
     active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
@@ -36,7 +37,9 @@ pub use stop::{make_way, stop, stop_all, stop_one};
 use crate::{
     attachments::{for_agent, settle},
     error::{Result, refuse},
-    goals, messages, moves, origin,
+    goals,
+    logs::story,
+    messages, moves, origin,
     providers::models,
     router::Routes,
     secrets::pastes,
@@ -133,6 +136,8 @@ fn say_as(
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
+    let waits = turn.clone();
+    tx.then(move |_| story::queued(&waits));
     remember(tx, request.as_deref(), turn.id)?;
     pump(tx, thread.id)?;
     tx.get(turn.id)

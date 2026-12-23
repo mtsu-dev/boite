@@ -5,18 +5,16 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
+    browser, council, delegate, design, desktop, logs, mochi, owner, place, projects, pulls, report, resident, secrets,
     settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
 use client::Client;
 use futures_util::future::BoxFuture;
-use serde::Deserialize;
 use std::{
-    env, fs,
+    env,
     io::{self, Write},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::Path,
     process::ExitCode,
 };
@@ -169,6 +167,7 @@ const COMMANDS: &[Command] = commands! {
     "logs" "[list] [--min-level <l>] [--since <30m|2h|1d>] [--search <text>] [--origin core|shell|ui] [--limit <n>] [--mine] [--level <l>] [--turn <id>] [--anonymize]" ["--min-level" "--since" "--search" "--origin" "--limit" "--mine" "--level" "--turn" "--anonymize"] logs::list, "what Boite says of itself, the oldest first; --mine is for an agent, --level, --turn and --anonymize for the owner";
     "logs problems" "[--since <1d>]" ["--since"] logs::problems, "warnings and errors, one line for each kind, and the threads they are about";
     "logs export" "[--out <file>] [--since <1d>] [--focus <thread>]" ["--out" "--since" "--focus"] logs::export, "one file a developer can read, without what is personal";
+    "journal-check" "[<table> <rowid>] [--limit <n>]" ["--limit"] logs::check, "rows of the journal that do not fit together, a page at a time; nothing is repaired (owner only)";
     "issue draft" "--title <t> --description <text>|--description-file <file> [--no-logs]" ["--title" "--description" "--description-file" "--no-logs"] logs::draft, "an issue about Boite, not sent";
     "issue submit" "--title <t> --description <text>|--description-file <file> [--no-logs]" ["--title" "--description" "--description-file" "--no-logs"] logs::submit, "make it on GitHub (owner only)";
     "report" "<title> [--body <text>] [--priority P0..P3] [--tag <a,b>] [--fingerprint <key>] [--project <id>]" ["--body" "--priority" "--tag" "--fingerprint" "--project"] report::report, "write down what broke in this project; the same title or fingerprint again adds to it";
@@ -291,20 +290,8 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
         let (client, ..) = Client::connect(&url, &token, "cli").await?;
         return Ok((client, Some(thread.parse().map_err(|error| anyhow!("{}: {error}", names::THREAD))?)));
     }
-    #[derive(Deserialize)]
-    struct Record {
-        #[serde(default)]
-        host: String,
-        port: u16,
-        token: String,
-    }
-    let file = client::folder::data(args.text("--data-dir").map(Path::new), false)?.join("core.json");
-    let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
-    let Record { host, port, token } =
-        serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;
-    // One that listens on every address does so on this one.
-    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
-    let (client, ..) = Client::connect(&format!("http://{}", SocketAddr::new(host, port)), &token, "cli").await?;
+    let folder = client::folder::data(args.text("--data-dir").map(Path::new), false)?;
+    let client = owner::connect(&folder).await?;
     Ok((client, None))
 }
 

@@ -43,6 +43,7 @@ mod icons;
 pub mod import;
 mod incidents;
 mod incognito;
+mod journal;
 mod keybindings;
 mod keys;
 mod letters;
@@ -83,6 +84,7 @@ mod stub;
 mod talk;
 mod tasks;
 mod team;
+mod telemetry;
 mod terminals;
 mod threads;
 mod tickets;
@@ -105,7 +107,7 @@ mod workflows;
 mod worktrees;
 
 use accounts::logins::Logins;
-use api::{ThreadId, gateway::Pools, git::GitStatus};
+use api::{ThreadId, announcements::Section, gateway::Pools, git::GitStatus};
 use awake::Wake;
 use devices::Door;
 use error::{Error, Result};
@@ -187,6 +189,8 @@ pub struct App {
     waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
     naming: Mutex<HashSet<ThreadId>>,
+    /// The notes of versions that a model says in another language.
+    translating: Shared<String, Vec<Section>>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
@@ -209,6 +213,7 @@ pub struct App {
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
+    telemetry: telemetry::Telemetry,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
@@ -230,6 +235,7 @@ impl App {
         let before = import.filter(|import| import.identity).map(|import| import.folder);
         let keys = Keys::load(dir, before, is_known.is_some())?;
         let (host, survivors) = Host::hold(dir, program).await?;
+        let telemetry = telemetry::Telemetry::new(dir, &update::VERSION).map_err(Error::into_anyhow)?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
             program: program.into(),
@@ -268,6 +274,7 @@ impl App {
             brain: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),
             naming: Mutex::default(),
+            translating: Shared::default(),
             timers: Notify::new(),
             news: Notify::new(),
             stirred: Stirred::default(),
@@ -283,6 +290,7 @@ impl App {
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program, dir),
+            telemetry,
             incoming: Mutex::default(),
             packing: Mutex::default(),
         }));
@@ -321,6 +329,7 @@ impl App {
         moves::start(self)?;
         timers::start(self)?;
         mochis::triggers::files::follow(self);
+        telemetry::start(self);
         old.map_or(Ok(()), Old::start)
     }
 }
@@ -354,6 +363,7 @@ fn routes() -> Routes {
     group::routes(&mut routes);
     hooks::routes(&mut routes);
     incidents::routes(&mut routes);
+    journal::routes(&mut routes);
     keybindings::routes(&mut routes);
     limits::routes(&mut routes);
     mcp::routes(&mut routes);
@@ -378,6 +388,7 @@ fn routes() -> Routes {
     tasks::routes(&mut routes);
     talk::routes(&mut routes);
     team::routes(&mut routes);
+    telemetry::routes(&mut routes);
     terminals::routes(&mut routes);
     transcripts::routes(&mut routes);
     threads::routes(&mut routes);

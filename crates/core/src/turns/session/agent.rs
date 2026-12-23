@@ -4,6 +4,7 @@ use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
     App, agent, attachments, background, drafts,
     error::{Error, Result},
+    logs::story,
     memory, moves, processes,
     providers::updates,
     secrets::mask::Mask,
@@ -173,7 +174,11 @@ impl Agent {
                             // Another process will have it.
                             break;
                         }
-                        run.turn = active(tx, run.thread)?.first().map(|turn| turn.id);
+                        let turn = active(tx, run.thread)?.into_iter().next();
+                        if let Some(turn) = &turn {
+                            story::attempted(turn, &thread, serde_json::to_value(run.protocol)?);
+                        }
+                        run.turn = turn.map(|turn| turn.id);
                     }
                     Command::Interrupt if run.turn.is_none() => {
                         // All it still has is what it left running, which goes with it.

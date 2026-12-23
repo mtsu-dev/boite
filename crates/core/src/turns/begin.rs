@@ -10,11 +10,15 @@ use crate::{
     attachments::for_agent,
     background, checkpoints, drafts,
     error::{Result, log},
-    guide, messages, mochis, moves,
+    guide,
+    logs::story,
+    messages, mochis, moves,
     providers::updates,
     secrets::pastes,
     store::Tx,
-    tasks, workflows, worktrees,
+    tasks,
+    telemetry::Fact,
+    workflows, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -100,7 +104,7 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         turn.started_at = Some(now);
         turn.switched = switched;
     })?;
-    tx.edit(turn.thread_id, |thread: &mut Thread| {
+    let thread = tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;
         thread.running_since = Some(now);
         thread.agent_done_at = None;
@@ -117,6 +121,14 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     tasks::suggest(tx, turn.thread_id, None)?;
     mochis::began(tx, turn.thread_id)?;
     tx.emit(&Started(turn.clone()));
+    let begun = turn.clone();
+    tx.then(move |_| story::started(&begun));
+    let run = turn.execution.clone();
+    if thread.parent_thread_id.is_some() && !matches!(run.operation, Some(Operation::Compact | Operation::Keepalive)) {
+        tx.then(move |app| {
+            app.telemetry.count(&Fact::Child(&run));
+        });
+    }
     Ok(turn)
 }
 

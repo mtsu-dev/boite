@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     asks::{self, Draw},
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     router::Ctx,
     store::Tx,
     team, turns,
@@ -20,6 +20,7 @@ use api::{
     threads::{PermissionMode, Thread},
     turns::Operation,
 };
+use serde_json::json;
 
 pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<Requested> {
     let parent = ctx.app.read(|view| view.get::<Thread>(asked.thread_id))?;
@@ -52,9 +53,9 @@ pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<Requested> {
 
 fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Result<Requested> {
     let name = &bot.name;
-    let open = "SELECT 1 FROM questions WHERE thread = ?1 AND data ->> '$.setting.bot.name' = ?2";
+    let open = "SELECT 1 FROM questions WHERE thread = ?1 AND lower(data ->> '$.setting.bot.name') = lower(?2)";
     if tx.one::<i64>(open, (thread, name))?.is_some() {
-        refuse!("a card asking to create the mochi \"{name}\" is already open in this thread");
+        refuse!({ "field": "name" }, "a card asking to create the mochi \"{name}\" is already open in this thread");
     }
     let refuse = QuestionOption { id: "refuse".into(), label: "Decline".into(), description: None };
     let text = format!("Create the mochi \"{name}\", which runs with full access to this machine");
@@ -64,8 +65,12 @@ fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Resul
 }
 
 pub fn approve(tx: &mut Tx, asked: CardParams) -> Result<Created> {
-    let Some(SettingAsk::Bot { bot, .. }) = asks::agreed(tx, asked.thread_id, asked.question_id)? else {
-        refuse!("This card creates no mochi.");
+    let CardParams { thread_id, question_id, .. } = asked;
+    let is_open = !tx.get::<Thread>(thread_id)?.archived;
+    let asked = if is_open { asks::asked(tx, thread_id, question_id)? } else { None };
+    let Some(SettingAsk::Bot { bot, .. }) = asked else {
+        let gone = format!("agents.create.approve: {question_id} is no open mochi card of thread {thread_id}");
+        return Err(Error::Gone(gone, json!({ "field": "questionId" })));
     };
     let Bearings { name, domain, instructions, selection } = *bot;
     let draft = Draft {
@@ -82,10 +87,11 @@ pub fn approve(tx: &mut Tx, asked: CardParams) -> Result<Created> {
     };
     let Mochi { profile, session, .. } = profile::born(tx, draft)?;
     let (id, name, thread) = (profile.id, &profile.own.name, session.thread_id);
+    asks::agreed(tx, thread_id, question_id, json!({ "agentId": id, "threadId": thread }))?;
     let told = format!(
         "approved: the mochi \"{name}\" exists ({id}); its conversation is {thread}, and boite send {thread} <text> writes to it"
     );
-    turns::go_on(tx, asked.thread_id, Operation::Event, told, "Mochi created")?;
+    turns::go_on(tx, thread_id, Operation::Event, told, "Mochi created")?;
     Ok(Created { agent: profile, thread_id: Some(thread) })
 }
 

@@ -15,7 +15,7 @@ mod rows;
 mod servers;
 
 use crate::{
-    App,
+    App, announcements,
     error::{Error, Result, log, refuse},
     incidents, projects, speech,
     store::{Db, Tx},
@@ -99,6 +99,7 @@ impl Old {
         }
         old.servers()?;
         speech::take_over(app, folder)?;
+        app.write(|tx| announcements::take_over(tx, folder))?;
         Ok(old)
     }
 

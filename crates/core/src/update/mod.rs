@@ -222,6 +222,12 @@ async fn follow(Ctx { app, .. }: Ctx, FollowParams { channel, consent }: FollowP
 }
 
 async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<Started> {
+    let asked = [
+        (!params.agents.is_empty(), Rule::UpdatesAgents),
+        (params.server.is_some(), Rule::UpdatesServer),
+        (params.app.is_some(), Rule::UpdatesApp),
+    ];
+    asked.into_iter().filter(|(is_asked, _)| *is_asked).try_for_each(|(_, rule)| policy::check(rule))?;
     let (mut agents, mut failed) = (vec![], vec![]);
     for provider_id in params.agents {
         match updates::bring(app, &provider_id) {

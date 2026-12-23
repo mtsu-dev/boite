@@ -34,6 +34,11 @@ impl Folder {
         self.0.join("data")
     }
 
+    /// The home folder of whoever its core works for.
+    pub fn home(&self) -> PathBuf {
+        self.0.join("home")
+    }
+
     /// The `PATH` of its core: its own `bin`, then what this machine has but for the agents. A core asks those it finds
     /// for their models, and twenty tests at once would start each of them twenty times.
     pub fn programs(&self) -> String {

@@ -1,8 +1,10 @@
 //! Who may talk to a core, and for how long.
 
+mod door;
 mod push;
+mod reads;
 
-pub use push::{Browser, delivery};
+pub use push::{Browser, delivery, posted};
 
 use crate::core::{Core, Folder, record, shut_down};
 use api::{
@@ -287,8 +289,8 @@ async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
         (there.as_str(), 4001),
         ("https://box.example", 4001),
         ("https://other.example", 4001),
-        ("https://evil.example", 4003),
-        (&format!("http://evil.example:{port}"), 4003),
+        ("https://evil.example", 403),
+        (&format!("http://evil.example:{port}"), 403),
     ] {
         assert_eq!(knock(&address, &format!("Host: {address}\r\nOrigin: {origin}")), code, "{origin}");
     }

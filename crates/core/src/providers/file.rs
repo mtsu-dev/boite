@@ -20,7 +20,7 @@ const SYSTEMS: &str = "linux, macos, windows";
 /// What a file has to say its agent does or does not.
 const CAPABILITIES: [&str; 6] = ["approvals", "hooks", "checkpoint", "images", "planMode", "resume"];
 /// What a file may say that only a client, or a part of Boite still to come, reads.
-const PASSED: &str = "deprecated, experimental, modelSources, quirks, roots, shortName";
+const PASSED: &str = "deprecated, experimental, modelSources, quirks, shortName";
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +37,9 @@ pub struct File {
     #[serde(default)]
     pub env: Values,
     pub auth: Auth,
+    /// Folders that are all its own, logins and all.
+    #[serde(default)]
+    pub roots: Vec<String>,
     pub login: Option<Login>,
     #[serde(default)]
     pub isolation: Isolation,

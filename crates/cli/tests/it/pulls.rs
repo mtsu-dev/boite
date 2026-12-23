@@ -282,7 +282,7 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     for expected in [
         &format!("OPEN #1 Change 1 (work-1 -> main) {}\n", url(1)),
         &format!("watching #1 {}: head aaaaaaa; no checks\nBoite wakes this thread when it changes: end", url(1)),
-        "error: threads.pullRequestReview is not for you to call.",
+        "error: threads.pullRequestReview is not one of the agent's methods: the owner and paired devices call it",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
