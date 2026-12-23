@@ -1,7 +1,7 @@
 //! The one thread that talks to the core. The window asks through it, and it hands over what the core says as [`News`]
 //! already decoded, in the order it was said.
 
-use crate::{panel, store::News, terminal::Shells};
+use crate::{store::News, terminal::Shells};
 use anyhow::{Context, Result};
 use api::{Method, Problem, code};
 use client::{Client, Events, Told};
@@ -167,10 +167,8 @@ async fn talk(
                         if draws {
                             (news.wake)();
                         }
-                    } else if let Some(heard) = News::hear(&told) {
+                    } else if let Some(heard) = News::hear(told) {
                         news.tell(heard);
-                    } else if panel::follows(&told) {
-                        news.tell(News::Told(told));
                     }
                 }
             }

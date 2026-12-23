@@ -340,21 +340,9 @@ impl Panel {
     }
 }
 
-/// Whether a surface follows this event, which nothing else in the window does.
-pub fn follows(told: &Told) -> bool {
-    told.is::<api::workflows::Changed>()
-        || told.is::<api::todos::Updated>()
-        || told.is::<api::browser::Changed>()
-        || told.is::<api::windows::Changed>()
-        || told.is::<api::talk::Changed>()
-        || told.is::<api::council::Changed>()
-        || told.is::<api::trace::Started>()
-        || told.is::<api::trace::Exited>()
-}
-
 /// The surface that an agent wants a person to see with this event, and where.
 pub fn brings(told: &Told) -> Option<(ThreadId, Surface)> {
-    let changed = told.is::<api::windows::Changed>().then(|| told.read::<api::windows::Changed>().ok()).flatten()?;
+    let changed = told.read::<api::windows::Changed>().ok()?;
     changed.watch.map(|_| (changed.thread_id, Surface::Window))
 }
 

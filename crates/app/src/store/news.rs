@@ -1,35 +1,28 @@
 //! What the core says, in the words of the window.
 
-use super::{Conversation, Message, Request, Which, readable};
-use crate::{
-    app::Shown,
-    facts::Fact,
-    pictures::Picture,
-    sending::{Heard, elsewhere},
-};
+use super::{Conversation, Message, Request, Which};
+use crate::{app::Shown, facts::Fact, pictures::Picture, sending::Heard};
 use api::{
-    AccountId, Event, Json, MessageId, MochiId, Problem, ProjectId, ThreadId,
-    accounts::{self, Account, Login},
+    AccountId, Json, MessageId, MochiId, Problem, ProjectId, ThreadId,
+    accounts::{Account, Login},
     activity, asides,
-    branches::{Restored, Truncated},
     composer::Queued,
-    installs::{self, InstallState},
+    installs::InstallState,
     keybindings::Keybindings,
     mcp::SignIn,
     messages::{self, Attachment, Part},
     mochis::Snapshot,
-    permissions::{self, Permission},
+    permissions::Permission,
     projects::{self, Project},
-    providers::{self, Model, Provider},
-    pulls::{self, Badge, LinkedPullRequest},
-    questions::{self, Question},
-    settings::{self, Settings},
+    providers::{Model, Provider},
+    pulls::{Badge, LinkedPullRequest},
+    questions::Question,
+    settings::Settings,
     steps::{Stepped, Work},
     team,
     terminals::Terminal,
     threads::{self, Thread},
-    turns::{self, Turn},
-    update,
+    turns::Turn,
 };
 use client::Told;
 use serde::de::DeserializeOwned;
@@ -137,80 +130,7 @@ pub enum News {
     Done,
 }
 
-fn read<E: Event + DeserializeOwned>(told: &Told) -> Option<E> {
-    told.is::<E>().then(|| told.read().ok()).flatten()
-}
-
 impl News {
-    /// What an event says, or nothing when this window shows nothing of it.
-    pub fn hear(told: &Told) -> Option<Self> {
-        if let Some(delta) = read::<messages::Delta>(told) {
-            return Some(Self::Delta(delta));
-        }
-        if let Some(changed) = read::<messages::PartChanged>(told) {
-            let part = Box::new(changed.part.read().ok()?);
-            return Some(Self::Part(changed.thread_id, changed.message_id, changed.part_index, part));
-        }
-        read(told)
-            .map(|threads::Updated(row)| row)
-            .or_else(|| read(told).map(|threads::Created(row)| row))
-            .and_then(|row| Some(Self::Thread(Box::new(row.read().ok()?))))
-            .or_else(|| read(told).map(|gone: threads::Removed| Self::ThreadGone(gone.thread_id)))
-            .or_else(|| read(told).map(Self::Progress))
-            .or_else(|| read(told).map(Self::Commands))
-            .or_else(|| read(told).map(Self::Aside))
-            .or_else(|| read(told).map(Self::Activity))
-            .or_else(|| read(told).map(Self::Background))
-            .or_else(|| read(told).map(elsewhere))
-            .or_else(|| read(told).map(|settings::Updated(settings)| Self::settings(settings)))
-            .or_else(|| {
-                read(told).and_then(|probed: providers::Probed| Self::models(probed.provider_id, &probed.models))
-            })
-            .or_else(|| read(told).map(|messages::Started(message)| Self::Message(Box::new(message))))
-            .or_else(|| read(told).map(Self::MessageEnded))
-            .or_else(|| read(told).map(|turns::Started(turn)| Self::Turn(turn.into())))
-            .or_else(|| read(told).map(|turns::Finished(turn)| Self::Turn(turn.into())))
-            .or_else(|| read(told).map(|questions::Asked(asked)| Self::Asked(Request::Question(Box::new(asked)))))
-            .or_else(|| read(told).map(|done: questions::Answered| Self::Answered(Which::Question(done.question_id))))
-            .or_else(|| read(told).map(|permissions::Requested(asked)| Self::Asked(Request::Permission(asked))))
-            .or_else(|| {
-                read(told).map(|done: permissions::Resolved| Self::Answered(Which::Permission(done.request_id)))
-            })
-            .or_else(|| read(told).map(Self::Stepped))
-            .or_else(|| read(told).map(|Truncated(at)| Self::Turned(at.thread_id)))
-            .or_else(|| read(told).map(|Restored(at)| Self::Turned(at.thread_id)))
-            .or_else(|| read(told).map(|changed: team::Changed| Self::Stirred(changed.thread_id)))
-            .or_else(|| read(told).map(|links: pulls::LinksChanged| Self::Pulls(links.thread_id, links.pull_requests)))
-            .or_else(|| read(told).map(|_: api::mochis::Changed| Self::MochisChanged))
-            .or_else(|| read(told).map(|projects::Added(project)| Self::Project(project)))
-            .or_else(|| read(told).map(|projects::Updated(project)| Self::Project(project)))
-            .or_else(|| read(told).map(|gone: projects::Removed| Self::ProjectGone(gone.project_id)))
-            .or_else(|| read(told).map(|accounts::Updated(account)| Self::Account(account)))
-            .or_else(|| Self::of_pages(told))
-    }
-
-    /// What only the settings and the foot of the list show.
-    fn of_pages(told: &Told) -> Option<Self> {
-        let stale = [
-            installs::UpdatesChanged::NAME,
-            api::mcp::Changed::NAME,
-            api::brain::Config::NAME,
-            api::group::Updated::NAME,
-            api::group::Presence::NAME,
-        ];
-        if stale.iter().any(|name| told.name == *name) {
-            return Some(Self::Stale);
-        }
-        read(told)
-            .map(|accounts::QuotasUpdated(quotas)| Self::Learned(Fact::of::<accounts::Quotas>(Ok(quotas))))
-            .or_else(|| read(told).map(|update::Changed(status)| Self::Learned(Fact::of::<update::Get>(Ok(status)))))
-            .or_else(|| read(told).map(Self::Keys))
-            .or_else(|| read(told).map(Self::Login))
-            .or_else(|| read(told).map(|gone: accounts::Removed| Self::AccountGone(gone.account_id)))
-            .or_else(|| read(told).map(|on: installs::Progress| Self::Installing(on.provider_id, on.state)))
-            .or_else(|| read(told).map(|providers::Updated(all)| Self::Providers(readable(&all.loaded))))
-    }
-
     pub fn settings(settings: Settings) -> Self {
         Self::Settings(Box::new(settings))
     }

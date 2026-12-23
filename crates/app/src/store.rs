@@ -1,5 +1,6 @@
 //! What the window knows of the core: a copy that each piece of news changes, and nothing else does.
 
+mod events;
 mod news;
 mod open;
 
