@@ -839,7 +839,9 @@ places where the Boite before this one had them: nobody downloads one twice.
   under that name and spends nothing twice (`limits/reset.rs`).
 - An agent asks for another model with a card in its conversation
   (`agent/change.rs`). The owner can trust it with the next ones, until they choose
-  themselves, put the conversation away or start another core.
+  themselves, put the conversation away or start another core. A turn that was
+  stopped for a change goes on whatever becomes of the change, and a subagent that
+  is told to go on while its card waits does so once that is answered.
 
 ## What people add
 
