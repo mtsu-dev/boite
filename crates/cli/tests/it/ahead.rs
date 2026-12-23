@@ -9,6 +9,7 @@ use crate::{
 use api::{
     ThreadId,
     devices::{Focus, FocusParams},
+    threads::Archive,
 };
 use serde_json::{Value, json};
 
@@ -87,7 +88,7 @@ async fn an_agent_that_is_ready_follows_what_is_chosen() {
     assert_eq!(scene.folder.agent(), second, "it was told of the effort");
 
     // One that is put away needs none.
-    scene.core.change(thread, json!({ "archived": true })).await;
+    scene.core.ask::<Archive>(json!({ "threadId": thread })).await;
     soon("it left", async || at_work(&scene.folder, thread) == 0).await;
     scene.core.stop().await;
 }
