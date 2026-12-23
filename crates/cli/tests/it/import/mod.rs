@@ -98,6 +98,14 @@ impl Before {
         self.db.execute(&format!("UPDATE threads SET {change} WHERE id = ?1"), [thread.to_string()]).unwrap();
     }
 
+    /// A record of a mochi.
+    fn entity(&self, kind: &str, id: &str, value: Value) {
+        let mut data = json!({ "id": id, "revision": 3, "createdAt": 1, "updatedAt": 2 });
+        data.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
+        let sql = "INSERT INTO agent_entities VALUES (?1, ?2, 3, 1, 2, ?3)";
+        self.db.execute(sql, params![kind, id, data.to_string()]).unwrap();
+    }
+
     /// What is being written: `revision` says when.
     fn write(&self, section: &str, id: impl ToString, revision: i64, value: &Value) {
         let sql = "INSERT OR REPLACE INTO composer_records VALUES (?1, ?2, ?3, ?3, ?4)";
@@ -278,23 +286,17 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     before.say(own, 1, "assistant", &text("the printer is out of ink"));
     let route = json!({ "providerId": "echo", "accountId": "acc_00000000000000000001", "model": null, "effort": null,
         "permissionMode": "default" });
-    let entity = |kind: &str, id: &str, value: Value| {
-        let mut data = json!({ "id": id, "revision": 3, "createdAt": 1, "updatedAt": 2 });
-        data.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
-        let sql = "INSERT INTO agent_entities VALUES (?1, ?2, 3, 1, 2, ?3)";
-        before.db.execute(sql, params![kind, id, data.to_string()]).unwrap();
-    };
     let there = format!("{}/prj_00000000000000000002", "a".repeat(64));
     let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
         "status": "active", "selection": route, "projectIds": ["prj_00000000000000000001", there] });
-    entity("profile", &id, profile);
-    entity("session", &session, json!({ "agentId": id, "threadId": own }));
-    entity("profile", &unread_id, json!({ "name": "Later", "status": "of another version" }));
-    entity("session", &unread_session, json!({ "agentId": unread_id, "threadId": unread }));
+    before.entity("profile", &id, profile);
+    before.entity("session", &session, json!({ "agentId": id, "threadId": own }));
+    before.entity("profile", &unread_id, json!({ "name": "Later", "status": "of another version" }));
+    before.entity("session", &unread_session, json!({ "agentId": unread_id, "threadId": unread }));
     let ink = json!({ "agentId": id, "name": "Ink", "prompt": "Look at the ink.", "enabled": true, "nextAt": 5,
         "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null, "lastScheduledAt": null,
         "check": null });
-    entity("routine", &routine, ink);
+    before.entity("routine", &routine, ink);
     let runtime = json!({ "defaultRoute": route, "allowedRoutes": [], "dailyBudgetUsd": 2.5,
         "subagents": { "enabled": false, "paused": false, "profiles": [] } });
     before.keep(&format!("agents:runtime:{id}"), &runtime);
@@ -302,7 +304,7 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     let bot = json!({ "agentId": id, "name": "Bot", "enabled": true, "endpointPath": format!("/mcp/mochi/{remote}"),
         "notify": { "url": null, "hasHeader": true, "onReply": true }, "lastCall": null, "lastNotice": null,
         "hasToken": true });
-    entity("remote", remote, bot);
+    before.entity("remote", remote, bot);
     before.keep(&format!("agents:remote-log:{remote}"), &json!({ "seq": 7, "requests": [], "items": [] }));
     let opens = json!({ remote: { "token": "a".repeat(64), "notifyHeader": "X-Key: hidden-4242" } });
     std::fs::write(before.folder.join("mochi-remote-secrets.json"), opens.to_string()).unwrap();

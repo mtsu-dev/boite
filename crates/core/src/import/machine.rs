@@ -92,6 +92,7 @@ impl Old {
         let key = self.setting::<Option<String>>("subscription-proxy-key")?;
         let key = key.map_or(Value::Null, |text| json!({ "text": text, "revision": token::new() }));
         let devices = self.beside::<Paired>("a paired device", DEVICES, [self.mode != Mode::Trial])?;
+        let paused = self.setting::<Option<Limits>>("agents:limits")?.unwrap_or(Limits { paused: false });
         let whips = self.beside::<Crack>("a crack of the whip", WHIPS, [])?;
         let templates = self.beside::<Template>("a workflow that was kept", TEMPLATES, [])?;
         // That Boite reads what its agents wrote as they left it: until it is sure to stay away, all of it stays so.
@@ -106,9 +107,10 @@ impl Old {
                 under(tx, gateway::KEY, key)?;
                 whips::take_over(tx, &whips)?;
                 workflows::take_over_templates(tx, templates)?;
-                if self.lives_on() {
-                    // Their folders are the same: two nights at once would write the same memory.
-                    mochis::set_limits(tx, Limits { paused: true })?;
+                // Their folders are the same: two nights at once would write the same memory.
+                let limits = if self.lives_on() { Limits { paused: true } } else { paused };
+                if limits.paused {
+                    mochis::set_limits(tx, limits)?;
                 }
                 self.agents()?;
                 if !held.is_empty() {

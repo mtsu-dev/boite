@@ -34,7 +34,9 @@ pub struct PreviewParams {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct UnlinkedParams {
-    pub days: u32,
+    /// 0 or more.
+    #[serde(default)]
+    pub days: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

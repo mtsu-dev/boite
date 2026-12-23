@@ -5,11 +5,11 @@ use super::{
     next::{MINUTE, all_here},
 };
 use crate::{
-    core::{Core, Folder, soon},
+    core::{Core, Folder, soon, words as words_of},
     group::AsItIs,
 };
 use api::{
-    Empty, ThreadId, Time, projects, questions, settings,
+    Empty, ThreadId, Time, mochis, projects, questions, settings,
     threads::{self, ThreadParams},
     transcripts, trash,
     workflows::{self, RunStatus},
@@ -92,6 +92,63 @@ async fn a_question_that_nobody_answered_still_waits() {
     soon("the agent hears the answer", async || core.last_words(thread).await.contains("> Which one?")).await;
     assert!(core.last_words(thread).await.contains("Red"));
     assert_eq!(core.threads().await[0].open_questions, 0);
+    core.stop().await;
+}
+
+/// What wakes it is as it was: a time that came while no Boite ran, a file of a project, and a webhook with its secret.
+#[tokio::test]
+async fn a_mochi_goes_on_with_all_that_wakes_it() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let own = before.thread(1, 900);
+    let [id, session, routine, file, hook] =
+        [("profile", 1), ("session", 1), ("routine", 1), ("trigger", 1), ("trigger", 2)]
+            .map(|(kind, number)| format!("agt_{kind}_{number:020}"));
+    before.set(own, &format!("agent_session_id = '{session}'"));
+    let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": null, "effort": null,
+        "permissionMode": "default" });
+    let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
+        "status": "active", "selection": route });
+    before.entity("profile", &id, profile);
+    before.entity("session", &session, json!({ "agentId": id, "threadId": own }));
+    before.keep(&format!("agents:runtime:{id}"), &json!({ "defaultRoute": route, "allowedRoutes": [] }));
+    let ink = json!({ "agentId": id, "name": "Ink", "prompt": "Look at the ink.", "enabled": true,
+        "nextAt": Time::now().0 - 1, "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null,
+        "lastScheduledAt": null, "check": null });
+    before.entity("routine", &routine, ink);
+    let trigger = |own: &str, prompt: &str, source: Value| {
+        let value = json!({ "agentId": id, "name": prompt, "prompt": prompt, "enabled": true,
+            "cooldownSeconds": 1, "source": source, "hasSecret": source["kind"] == "webhook" });
+        before.entity("trigger", own, value);
+    };
+    let files = json!({ "kind": "file", "projectId": "prj_00000000000000000001", "patterns": ["*.txt"],
+        "debounceMs": 50 });
+    trigger(&file, "Read the page.", files);
+    trigger(&hook, "Somebody rang.", json!({ "kind": "webhook" }));
+    let opens = json!({ hook.as_str(): "a secret of a webhook" }).to_string();
+    fs::write(folder.data().join("mochi-trigger-secrets.json"), opens).unwrap();
+    let mailbox = json!({ "agentId": id, "provider": "google", "serverId": null, "connector": null, "hasClient": false,
+        "status": "waiting", "connectedAt": null });
+    before.entity("mailbox", &format!("agt_mailbox_{:020}", 1), mailbox);
+    let fact = json!({ "key": "turn:1", "text": "The printer was mended.", "at": 1, "notBefore": 1, "urgent": true });
+    before.keep(&format!("agents:pending:{id}"), &json!({ "facts": [fact], "events": [] }));
+    let project = folder.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    before.left();
+
+    let core = Core::start(&folder).await;
+    let told =
+        async |words: &str| core.messages(own).await.iter().any(|message| words_of(&message.parts).contains(words));
+    soon("the time that came is not lost", async || told("Look at the ink.").await).await;
+    soon("what waited is told", async || told("The printer was mended.").await).await;
+    let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;
+    assert!(shown.routines[0].enabled && shown.routines[0].next_at > Some(Time::now()), "{:?}", shown.routines);
+    assert!(shown.triggers.iter().all(|trigger| trigger.own.enabled), "{:?}", shown.triggers);
+    assert_eq!(shown.mailboxes.len(), 1);
+    fs::write(project.join("page.txt"), "one").unwrap();
+    soon("a file wakes it", async || told("Read the page.").await).await;
+    let opens = fs::read_to_string(folder.data().join("mcp.json")).unwrap();
+    assert!(opens.contains("a secret of a webhook"));
     core.stop().await;
 }
 

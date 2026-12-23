@@ -18,7 +18,7 @@ pub use gone::{gone, leave};
 
 use crate::{
     App, attachments,
-    error::Result,
+    error::{Result, refuse},
     outside::{self, Kept},
     router::{Ctx, Routes},
     settings::settings,
@@ -54,8 +54,12 @@ const SAMPLE: (usize, u64) = (6, 1 << 20);
 pub fn routes(routes: &mut Routes) {
     routes.call::<Preview, _>(preview);
     routes.call::<Read, _>(|ctx: Ctx, _: Empty| async move { Ok(ctx.app.packing.lock().clone()) });
-    routes
-        .call::<CompactUnlinked, _>(|ctx: Ctx, UnlinkedParams { days }| async move { Ok(start(ctx.app, Some(days))) });
+    routes.call::<CompactUnlinked, _>(|ctx: Ctx, UnlinkedParams { days }| async move {
+        let Some(days) = days.and_then(|days| days.try_into().ok()) else {
+            refuse!("days must be a whole number of days, 0 or more");
+        };
+        Ok(start(ctx.app, Some(days)))
+    });
     read::routes(routes);
 }
 

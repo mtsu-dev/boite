@@ -113,6 +113,10 @@ async fn old_ones_are_packed_and_erased_as_the_person_chose() {
     let done = choose(&mut core, json!({ "mode": "custom", "custom": custom })).await;
     assert_eq!((done.compacted, done.erased, gone.exists(), idle.exists()), (0, 1, false, true));
 
+    for wrong in [json!({}), json!({ "days": -1 })] {
+        let refusal = core.refused::<CompactUnlinked>(wrong).await;
+        assert_eq!(refusal.data.unwrap()["field"], "days", "{}", refusal.message);
+    }
     core.ask::<CompactUnlinked>(json!({ "days": 0 })).await;
     assert_eq!(over(&mut core).await.compacted, 1);
     assert!(packed.join("session-loose/loose/loose.jsonl.zst").exists() && !file("loose").exists());

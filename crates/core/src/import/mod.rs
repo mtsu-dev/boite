@@ -23,6 +23,7 @@ mod next;
 mod older;
 mod rows;
 mod servers;
+mod starting;
 
 pub use coming::{Coming, is_coming};
 pub use machine::push_keys;
@@ -38,10 +39,12 @@ use crate::{
 use api::{AccountId, ProjectId, ThreadId, Time, threads::Thread, turns::Turn};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
+use starting::Starting;
 use std::{
     cell::Cell,
     collections::HashMap,
     fmt::Display,
+    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     thread::Builder,
@@ -101,6 +104,8 @@ pub struct Old {
     unread: Cell<usize>,
     /// The projects that were taken off the list, and when.
     gone: HashMap<ProjectId, Time>,
+    /// Until this core serves.
+    starting: Option<Starting>,
 }
 
 impl Old {
@@ -121,11 +126,15 @@ impl Old {
             }
             Err(error) => refuse!("{} cannot be read: {}", path.display(), error.into_anyhow()),
         };
-        let (accounts, projects, left, logged, said, unread, gone) = Default::default();
-        let mut old =
-            Self { app, folder: folder.into(), mode, db, accounts, projects, left, logged, said, unread, gone };
+        let (accounts, projects, left, gone) = Default::default();
+        let (logged, said, unread, starting) = Default::default();
+        let folder = folder.into();
+        let mut old = Self { app, folder, mode, db, accounts, projects, left, logged, said, unread, gone, starting };
         if goes_on && app.read(|view| view.document::<Option<Whole>>(DONE))? == Some(old.whole()?) {
             return Ok(None);
+        }
+        if goes_on {
+            old.starting = Some(Starting::say(&old.folder, fs::metadata(&path)?.len())?);
         }
         (old.accounts, old.projects) = (old.accounts()?, old.projects()?);
         if goes_on {
@@ -137,7 +146,7 @@ impl Old {
             old.group()?;
         }
         old.servers()?;
-        speech::take_over(app, folder)?;
+        speech::take_over(app, &old.folder)?;
         if goes_on {
             old.outlines()?;
         }
@@ -225,7 +234,8 @@ impl Old {
     }
 
     /// Brings in the conversations, on a thread of its own.
-    pub fn start(self) -> Result<()> {
+    pub fn start(mut self) -> Result<()> {
+        self.starting = None;
         // What goes on once it is here is work for the threads of the core.
         let core = Handle::current();
         let bring = move || {

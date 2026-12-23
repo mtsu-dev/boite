@@ -126,8 +126,11 @@ async fn what_was_under_way_goes_on() {
     before.write("inputs", queued, 5, &input("after that"));
     before.write("drafts", "draft", 5, &input("a new one"));
     let old = before.left();
+    let starting = folder.data().join("core.starting.json");
+    fs::write(&starting, "{}").unwrap();
 
     let mut core = Core::start(&folder).await;
+    assert!(!starting.exists(), "the desktop app waits for nothing any more");
     let done = |count: usize| {
         move |turns: &[Turn]| turns.len() == count && turns.iter().all(|turn| turn.finished_at.is_some())
     };
@@ -199,6 +202,7 @@ async fn the_machine_is_the_one_that_it_was() {
     let public = BASE64_URL.encode(public);
     before.keep("web-push.keys", &json!({ "publicKey": public, "privateKey": BASE64_URL.encode(private) }));
     before.keep("web-push.subscriptions", &json!({ session: Browser::new().subscription() }));
+    before.keep("agents:limits", &json!({ "paused": true, "backgroundConcurrency": 2 }));
     before.keep("settings", &json!({ "shortAnswers": false, "quotaOrder": [ACCOUNT] }));
     let input = json!({ "input": { "text": "half a thought", "attachments": [], "queued": [], "paused": false },
         "draft": { "projectId": "prj_00000000000000000001", "worktree": false } });
@@ -218,7 +222,7 @@ async fn the_machine_is_the_one_that_it_was() {
     assert_eq!(core.call::<accounts::List>(Empty {}).await[0].id.to_string(), ACCOUNT);
     let [project] = &core.call::<projects::List>(Empty {}).await[..] else { panic!("one project") };
     assert_eq!(project.auto_remove_worktrees, None, "nothing is held back");
-    assert!(!core.call::<mochis::Get>(mochis::GetParams::default()).await.limits.paused);
+    assert!(core.call::<mochis::Get>(mochis::GetParams::default()).await.limits.paused, "as its person left them");
     let key = composer::Key { section: composer::Section::Drafts, id: "draft".into() };
     assert_eq!(core.call::<composer::Get>(key).await.value.unwrap().input.text, "half a thought");
     core.stop().await;

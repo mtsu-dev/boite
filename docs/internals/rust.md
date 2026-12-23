@@ -297,9 +297,10 @@ In the order in which it happens:
    (`keeper.rs`): no agent of that Boite can speak to this one.
 2. Before the core serves (`machine.rs`, `lists.rs`, `next.rs`): accounts,
    projects, those that were taken off the list, settings, devices with their
-   tokens and notifications, the keys, the group, mochis with their routines,
-   MCP servers, and a row for every conversation, with its turns. What an
+   tokens and notifications, the keys, the group, mochis with all that wakes
+   them, MCP servers, and a row for every conversation, with its turns. What an
    incognito conversation left on the disk goes now if that Boite had no time to.
+   Meanwhile `core.starting.json` tells the desktop app to go on waiting.
 3. Then, on a thread of its own, what was said in each: first those with
    something under way, then the last ones to move. A request that names a
    conversation which is still to come has it brought in at once, and waits
@@ -357,9 +358,9 @@ who wants to try both side by side. It is the same code with everything held
 back, since the old Boite may be at work (`Mode::Trial`):
 
 - Nothing starts by itself. A turn, a workflow or a round of a council that ran
-  there is stopped here, a goal or a loop is paused, the routines of a mochi
-  are off, and so are the MCP servers and the ways of outside agents to a
-  mochi. Queued prompts wait, and a letter on its way has expired.
+  there is stopped here, a goal or a loop is paused, the routines and triggers
+  of a mochi are off, and so are the MCP servers and the ways of outside agents
+  to a mochi. Queued prompts wait, and a letter on its way has expired.
 - What both have on the disk is left to the old one: the mochis are paused,
   since two nights would write the same memory, and the projects keep the
   worktrees of archived conversations.
@@ -377,8 +378,8 @@ what starts by itself. One group cannot have a machine twice: from then on the
 old Boite stays closed. A core that a device or a group already knows by a key
 of its own refuses.
 
-A debug build refuses the usual data folder, which is where the Boite of
-whoever builds it lives: name another with `--data-dir` or `BOITE_DATA_DIR`.
+A debug build has a folder of its own, `boite3`, since the usual one is where
+the Boite of whoever builds it lives (`client/src/folder.rs`).
 
 ## A turn
 
