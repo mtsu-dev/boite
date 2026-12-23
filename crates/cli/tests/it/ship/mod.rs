@@ -68,6 +68,24 @@ async fn its_name_is_enough_to_be_the_core() {
     core.stop().await;
 }
 
+/// The window and the installer of Windows judge by these two files whether a core runs, and which.
+#[tokio::test]
+async fn what_it_leaves_says_whether_it_runs() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (record, lock) = (record(&folder), folder.data().join("core.lock"));
+    #[cfg(target_os = "linux")]
+    {
+        let stat = fs::read_to_string(format!("/proc/{}/stat", record["pid"])).unwrap();
+        let born = stat.rsplit_once(')').unwrap().1.split_whitespace().nth(19).unwrap();
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        assert_eq!(record["startKey"], format!("{}:{born}", boot.trim()));
+    }
+    assert!(record["startedAt"].is_u64() && lock.exists());
+    core.stop().await;
+    assert!(!lock.exists(), "the installer takes one that stays for a core that crashed");
+}
+
 #[tokio::test]
 async fn it_says_why_it_does_not_start() {
     let folder = Folder::new();

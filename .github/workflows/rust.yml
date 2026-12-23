@@ -68,6 +68,11 @@ jobs:
       - name: What the tests heard, against the contract
         if: ${{ !cancelled() }}
         run: bun scripts/port/wire.ts "$RUNNER_TEMP/wire.tsv"
+      - name: A server of the TypeScript core becomes this one, and goes back
+        if: ${{ !cancelled() }}
+        run: |
+          bun run build:core:exe
+          bun scripts/port/update.ts
 
   windows:
     name: Rust core (Windows x64)

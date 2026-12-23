@@ -19,6 +19,7 @@ bun scripts/port/wire.ts           # all that those tests heard, against the Typ
 bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
 bun scripts/port/tests.ts          # the TypeScript core's own tests on this core
 bun scripts/port/compare.ts        # what an import brought in, against the journal it came from
+bun scripts/port/update.ts         # a server of the TypeScript core updates itself to this one, and goes back
 bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 ```
 
@@ -99,7 +100,8 @@ closing one ends the connections that came through it.
   time, then is refused (`server/strangers.rs`).
 
 A data folder has one core. It holds `core.lock` for as long as it runs, and the
-next one names it and leaves.
+next one names it and leaves. The file goes with the core: the installer on
+Windows asks nobody to stop when there is none.
 
 ## What goes out
 
@@ -648,8 +650,9 @@ places where the Boite before this one had them: nobody downloads one twice.
 
 - `resources::start` looks at the agents once a second while a turn runs and a
   client is there, and every five seconds while none is. It rests otherwise.
-- What an agent starts is followed only for whoever has the conversation open
-  (`processes.rs`). On Windows the job of the agent tells each start and end. On
+- An agent is written down as it starts and as it ends, with its code
+  (`processes.rs`). What it starts is followed only for whoever has the
+  conversation open. On Windows the job of the agent tells each start and end. On
   Linux it is what each look finds. macOS tells nothing without a debugger.
 - `memory.rs` ends the heaviest process an agent started once a limit is passed,
   never the agent. Only Windows also holds a conversation to its limit.

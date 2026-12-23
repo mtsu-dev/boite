@@ -17,6 +17,11 @@ pub const AWAKE: &[&[&str]] = &[&["caffeinate", "-i"]];
 /// The system does that well by itself.
 pub fn share_memory() {}
 
+/// The system says when a process started, which is enough to know it again.
+pub fn start_key() -> Option<String> {
+    None
+}
+
 pub const BROWSERS: &[&str] = &[
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",

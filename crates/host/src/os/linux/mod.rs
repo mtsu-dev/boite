@@ -94,6 +94,12 @@ fn process(pid: i32) -> Option<Process> {
     parse(Pid::from_raw(pid)?, &stat)
 }
 
+/// How this run of a program is told from a later one that was given its number: no step of the clock moves it.
+pub fn start_key() -> Option<String> {
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(format!("{}:{}", boot.trim(), process(process::id().cast_signed())?.born))
+}
+
 /// `42 (name) S 1 42 ...`, where the name may hold anything, spaces and parentheses included.
 fn parse(pid: Pid, stat: &str) -> Option<Process> {
     let fields: Vec<_> = stat.rsplit_once(") ")?.1.split(' ').collect();
