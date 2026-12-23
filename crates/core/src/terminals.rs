@@ -198,6 +198,10 @@ fn place(db: &Db, thread: ThreadId) -> Result<String> {
     Ok(thread.cwd)
 }
 
+pub fn is_open(app: &App, id: TerminalId) -> bool {
+    app.terminals.shells.lock().contains_key(&id)
+}
+
 pub fn state(view: &View, id: TerminalId) -> Result<TerminalState> {
     // The shell before the view was taken is the same one, or it is gone.
     let Saved { terminal, shell, .. } = view.get(id)?;
