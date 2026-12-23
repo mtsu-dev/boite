@@ -178,7 +178,8 @@ async fn an_operator_leads_only_what_it_started() {
 #[tokio::test]
 async fn what_comes_while_an_operator_works_wakes_it_once() {
     let (mut ada, bob) = both().await;
-    let busy = ada.begins(ada.operator, "/ask Which blue is it?").await;
+    let operator = ada.operator;
+    let busy = ada.begins(operator, "/ask Which blue is it?").await;
     let which = ada.desk.person.core.hear::<Asked>(|_| true).await.0;
     let mut seen = vec![];
     for text in ["Can you look?", "Can you paint it?"] {

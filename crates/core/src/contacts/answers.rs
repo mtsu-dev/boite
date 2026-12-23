@@ -3,10 +3,10 @@
 //! letter of its core then.
 
 use super::{
-    Known, face, get, mail,
+    Known, get, mail,
     notice::tell_asker,
     operations::{Answer as Answers, Ask as Asks, Cancel, Relation as Ends},
-    operator, relations, remote, repository,
+    operator, own_face, relations, remote, repository,
     requests::{self, Kept, MOST, all, edit, keep},
     sync::Heard,
     tier,
@@ -14,7 +14,6 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    group,
     store::{Db, Tx},
     words,
 };
@@ -187,7 +186,7 @@ fn near(db: &Db, app: &App, near: &Near) -> Result<Correspondent> {
         return mail::card(db, app, &thread);
     }
     Ok(Correspondent {
-        machine: face(db)?.unwrap_or_else(group::own_name),
+        machine: own_face(db)?,
         ..bare(app.keys.id.clone(), near.thread_id.clone(), near.title.clone())
     })
 }
@@ -231,13 +230,13 @@ pub async fn asked(app: &'static App, from: Known, ask: Ask) -> Result<Named> {
     check_name("ask.id", &id)?;
     app.write(|tx| {
         let known = get(tx, &from.core_id)?;
-        let card = mail::checked(&known, card)?;
+        let card = mail::checked(&known.core_id, &known.name, card)?;
         let mut requests = all(tx)?;
         let theirs = |one: &&Kept| one.shown.direction == Direction::In && one.shown.core_id == known.core_id;
         if requests.iter().filter(theirs).any(|one| one.remote_id.as_ref() == Some(&id)) {
             return Ok(Named { id });
         }
-        tier::check_heard(tx, card.agent.as_deref())?;
+        tier::check_heard(tx, &known, card.agent.as_deref())?;
         if requests.iter().filter(theirs).filter(|one| one.shown.status == Outcome::Pending).count() >= MOST {
             refuse!("at most {MOST} of your requests may wait here; wait for the owner to answer");
         }
@@ -245,7 +244,7 @@ pub async fn asked(app: &'static App, from: Known, ask: Ask) -> Result<Named> {
         // Only a mochi puts two conversations in touch.
         let has_mochi = operator::living(tx)?.is_some();
         if !has_mochi && matches!(want, Some(Want::Talk | Want::Thread)) {
-            let own = face(tx)?.unwrap_or_else(group::own_name);
+            let own = own_face(tx)?;
             refuse!("{own} has no Operator to put threads in touch; its owner opens Contacts in the app to create it");
         }
         let text = words::text("ask.text", &text, LONGEST, true)?;
@@ -297,8 +296,11 @@ pub async fn answered(app: &'static App, from: Known, answer: Answer) -> Result<
         let Some(before) = request else {
             return Err(Error::Invalid("answer.id: expected a request this core sent you".into()));
         };
-        let threads =
-            answer.threads.iter().map(|one| remote::theirs(&known, one.clone())).collect::<Result<Vec<_>>>()?;
+        let threads = answer
+            .threads
+            .iter()
+            .map(|one| remote::theirs(&known.core_id, &known.name, one.clone()))
+            .collect::<Result<Vec<_>>>()?;
         let is_accepted = answer.status == Outcome::Accepted;
         if before.shown.status == Outcome::Cancelled && is_accepted && !answer.reused_relation {
             let made = answer.relation.as_ref().map(|relation| &relation.id);
@@ -340,7 +342,7 @@ fn settled(tx: &mut Tx, known: &Known, before: &Kept, answer: Answer) -> Result<
     }
     let is_met = answer.relation.is_some();
     if let Some(Touch { id, thread }) = answer.relation {
-        let (thread, id) = (mail::checked(known, thread)?, Some(id));
+        let (thread, id) = (mail::checked(&known.core_id, &known.name, thread)?, Some(id));
         let near = Near { thread_id: shown.from.thread_id.clone(), title: shown.from.title.clone() };
         match relations::add(tx, known, id, near, thread, shown.id.clone()) {
             Ok(relation) => shown.relation = Some(relation),

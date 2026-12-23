@@ -65,6 +65,8 @@ impl Desk {
     /// A letter that this one wrote, once it is no longer on its way.
     pub async fn became(&mut self, letter: &Value) -> Value {
         let at = self.at();
+        // Its machine may have started again since, and tells only those who look.
+        self.person.core.subscribe(self.thread).await;
         loop {
             let talk = self.person.core.call::<AsItIs<talk::Get>>(at).await;
             let found = talk["messages"].as_array().unwrap().iter().find(|it| it["id"] == letter["id"]).unwrap();

@@ -96,6 +96,7 @@ pub fn check_operation(operation: &str) -> Result<()> {
         "thread.move" => "moves threads here",
         _ if operation.starts_with("delegation.") => "reads its models or runs subagents here",
         _ if operation.starts_with("setting.") => "reads or announces its settings",
+        _ if operation.starts_with("relay.") || operation == "contact.route" => "relays for a contact",
         _ if operation.starts_with("bot.") => "looks after projects here",
         _ => {
             let known = "operation: expected directory, deliver, receipt, search, read, group.sync or group.push";
@@ -112,7 +113,7 @@ fn trust(tx: &mut Tx, asked: Peer) -> Result<Peer> {
     if named != id || id == tx.app.keys.id {
         return Err(wrong("coreId", "expected the other machine public key fingerprint"));
     }
-    if contacts::knows(tx, &id)? {
+    if contacts::is_close(tx, &id)? {
         refuse!("peer.coreId: that core is a contact; contacts are linked in Contacts");
     }
     let name = words::text("peer.name", &asked.name, 100, true)?;

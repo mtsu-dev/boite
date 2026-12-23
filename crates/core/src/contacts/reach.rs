@@ -2,10 +2,11 @@
 //! [touch](super::relations) with one of its own, and for a week those that wrote to it. Whatever it asks for that is
 //! none of these gets the same answer as what does not exist.
 
-use super::{Known, call, change, get, list, operator, shown};
+use super::{Known, call, change, copies, get, list, operator, relations, relay, shown};
 use crate::{
-    error::{Error, Result, refuse},
-    letters,
+    error::{Error, Result},
+    group, letters,
+    router::Ctx,
     store::{Db, Tx},
 };
 use api::{
@@ -18,19 +19,37 @@ use api::{
 use std::{collections::BTreeMap, time::Duration};
 
 /// When each conversation wrote to each contact last, by both.
-const RECENT: &str = "contacts:recent";
+pub const RECENT: &str = "contacts:recent";
 /// How long it hears back.
-const HEARS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub const HEARS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-type Recent = BTreeMap<String, BTreeMap<String, Time>>;
+pub type Recent = BTreeMap<String, BTreeMap<String, Time>>;
 
 /// Opens a project of this machine, or says anew whether what was said in it is read.
-pub fn open(tx: &mut Tx, asked: GrantParams) -> Result<Contact> {
+pub async fn open(Ctx { app, .. }: Ctx, asked: GrantParams) -> Result<Contact> {
     let GrantParams { core_id, project_id, read_threads, machine } = asked;
-    refuse_far(tx, machine)?;
-    grant(tx, &core_id, &project_id, read_threads)?;
-    shown(tx.app, tx, &get(tx, &core_id)?)
+    let far = machine.filter(|machine| !machine.is_empty() && *machine != app.keys.id);
+    let Some(machine) = far else {
+        return app.write(|tx| {
+            grant(tx, &core_id, &project_id, read_threads)?;
+            shown(app, tx, &get(tx, &core_id)?)
+        });
+    };
+    let member = app.read(|view| {
+        super::check(view)?;
+        get(view, &core_id)?;
+        group::member(view, &machine).map_err(|_| Error::Invalid(NO_MACHINE.into()))
+    })?;
+    let name = relay::project(app, &member, &project_id).await?;
+    app.write(|tx| {
+        super::check(tx)?;
+        group::member(tx, &machine).map_err(|_| Error::Invalid(NO_MACHINE.into()))?;
+        let known = put(tx, &core_id, &project_id, read_threads, Some((machine, name)))?;
+        shown(app, tx, &known)
+    })
 }
+
+const NO_MACHINE: &str = "machine: expected the core id of a machine of this core's group";
 
 /// The same, and gives the project.
 pub fn grant(tx: &mut Tx, contact: &str, project: &str, read_threads: Option<bool>) -> Result<Project> {
@@ -39,23 +58,38 @@ pub fn grant(tx: &mut Tx, contact: &str, project: &str, read_threads: Option<boo
     let Some(found) = found.filter(|project| project.archived != Some(true)) else {
         return Err(Error::Invalid("projectId: expected an unarchived project of this core".into()));
     };
-    let now = tx.now;
-    change(tx, contact, |known| {
-        match known.grants.iter_mut().find(|grant| grant.project_id == project && grant.machine.is_none()) {
-            Some(grant) => grant.read_threads = read_threads.unwrap_or(grant.read_threads),
+    put(tx, contact, project, read_threads, None)?;
+    Ok(found)
+}
+
+/// Writes that a project is open, of this machine or of the one that is named with what it calls it.
+fn put(
+    tx: &mut Tx,
+    contact: &str,
+    project: &str,
+    read_threads: Option<bool>,
+    there: Option<(String, String)>,
+) -> Result<Known> {
+    let (now, (machine, name)) = (tx.now, there.unzip());
+    let known = change(tx, contact, |known| {
+        match known.grants.iter_mut().find(|grant| grant.project_id == project && grant.machine == machine) {
+            Some(grant) => {
+                grant.read_threads = read_threads.unwrap_or(grant.read_threads);
+                grant.name = name;
+            }
             None => known.grants.push(Grant {
                 project_id: project.into(),
                 read_threads: read_threads.unwrap_or(false),
                 granted_at: now,
-                machine: None,
-                name: None,
+                machine,
+                name,
             }),
         }
         known.sync_pending += 1;
         Ok(())
     })?;
     call(tx, contact)?;
-    Ok(found)
+    Ok(known)
 }
 
 /// Closes one. Its conversations hear from the contact no longer, until they write to it again.
@@ -68,24 +102,19 @@ pub fn close(tx: &mut Tx, asked: RevokeParams) -> Result<Contact> {
         Ok(())
     })?;
     if machine.is_none() {
-        let of = |tx: &Tx, thread: &str| -> Result<bool> {
-            let thread = thread.parse().ok().map(|id: ThreadId| tx.find::<Thread>(id)).transpose()?.flatten();
-            Ok(thread.and_then(|thread| thread.project_id).is_some_and(|project| project.to_string() == project_id))
-        };
-        forget(tx, &core_id, of)?;
+        leave(tx, &core_id, |project| project == project_id)?;
         shut(tx, &core_id, "Project closed to this contact")?;
     }
     call(tx, &core_id)?;
     shown(tx.app, tx, &get(tx, &core_id)?)
 }
 
-fn refuse_far(tx: &Tx, machine: Option<String>) -> Result<()> {
-    match machine {
-        Some(machine) if !machine.is_empty() && machine != tx.app.keys.id => {
-            refuse!("machine: a project of another machine is opened there, by its own Contacts page")
-        }
-        _ => Ok(()),
-    }
+/// The conversations of some projects hear from a contact no longer.
+pub fn leave(tx: &mut Tx, contact: &str, is_closed: impl Fn(&str) -> bool) -> Result<()> {
+    forget(tx, contact, |tx, thread| {
+        let thread = thread.parse().ok().map(|id: ThreadId| tx.find::<Thread>(id)).transpose()?.flatten();
+        Ok(thread.and_then(|thread| thread.project_id).is_some_and(|project| is_closed(&project.to_string())))
+    })
 }
 
 /// A project is gone, for every contact.
@@ -102,13 +131,21 @@ pub fn closed(tx: &mut Tx, project: ProjectId) -> Result<()> {
 /// What a contact is told that is open to it, by name.
 pub fn offers(db: &Db, own: &str, known: &Known) -> Result<Vec<Offer>> {
     let mut offers = vec![];
-    for grant in known.grants.iter().filter(|grant| grant.machine.is_none()) {
+    for grant in &known.grants {
+        let shared = |machine: &str| SharedProject {
+            owner_core_id: own.into(),
+            core_id: machine.into(),
+            project_id: grant.project_id.clone(),
+        };
+        if let Some(machine) = &grant.machine {
+            let name = grant.name.clone().unwrap_or_else(|| "project".into());
+            offers.push(Offer { project_id: grant.project_id.clone(), name, shared_project: Some(shared(machine)) });
+            continue;
+        }
         let project = grant.project_id.parse().ok().map(|id: ProjectId| db.find::<Project>(id)).transpose()?.flatten();
         let Some(project) = project.filter(|project| project.archived != Some(true)) else { continue };
-        let shared =
-            SharedProject { owner_core_id: own.into(), core_id: own.into(), project_id: grant.project_id.clone() };
         let name = crate::words::start(&project.name, 200);
-        offers.push(Offer { project_id: grant.project_id.clone(), name, shared_project: Some(shared) });
+        offers.push(Offer { project_id: grant.project_id.clone(), name, shared_project: Some(shared(own)) });
     }
     Ok(offers)
 }
@@ -142,7 +179,10 @@ pub fn may_reach(db: &Db, known: &Known, thread: &Thread, from: &End) -> Result<
     if thread.archived {
         return Ok(false);
     }
-    if is_open(known, thread) || operator::joins(db, &known.core_id, &thread.id.into(), from)? {
+    if is_open(known, thread)
+        || copies::joins(known, thread.id, from)
+        || operator::joins(db, &known.core_id, &thread.id.into(), from)?
+    {
         return Ok(true);
     }
     let recent: Recent = db.document(RECENT)?;
@@ -152,7 +192,7 @@ pub fn may_reach(db: &Db, known: &Known, thread: &Thread, from: &End) -> Result<
 
 /// A conversation writes to a contact, and hears back from it.
 pub fn wrote(tx: &mut Tx, thread: ThreadId, contact: &str) -> Result<()> {
-    let (now, known) = (tx.now, list(tx)?);
+    let (now, known) = (tx.now, copies::everybody(tx)?);
     let mut recent: Recent = tx.document(RECENT)?;
     recent.entry(thread.to_string()).or_default().insert(contact.into(), now);
     for contacts in recent.values_mut() {
@@ -176,7 +216,7 @@ pub fn forget(tx: &mut Tx, contact: &str, is_one: impl Fn(&Tx, &str) -> Result<b
 
 /// What it wrote that waits here for a conversation it no longer reaches goes back.
 pub fn shut(tx: &mut Tx, contact: &str, why: &str) -> Result<()> {
-    let known = super::find(tx, contact)?;
+    let known = copies::met(tx, contact)?;
     let waiting = "WHERE status = 'received' AND data ->> '$.from.coreId' = ?1 AND data ->> '$.to.coreId' = ?2";
     for letter in letters::all(tx, waiting, (contact, HERE))? {
         // What this core says of a request is no letter of theirs.

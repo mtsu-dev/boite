@@ -2,17 +2,16 @@
 //! those that its contacts opened, beside the ones it is in touch with.
 
 use super::{
-    Known,
+    Known, UNKNOWN,
     ask::ask,
-    face, get, is_on, list,
+    copies, is_on,
     mail::checked,
     operations::{Directory, Read, Search},
-    operator, reach, relations,
+    operator, own_face, reach, relations, relay,
 };
 use crate::{
     App,
     error::{Error, Result, refuse},
-    group,
     group::ask::Operation,
     store::{Db, View},
     talk::{self, abroad, directory, read},
@@ -57,13 +56,19 @@ fn veil(contact: Contact) -> Contact {
     }
 }
 
-/// Asks for what several machines of a contact have, and for how many of those are away.
+/// Asks for what several machines have, and for how many of those are away.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Asked {
     #[serde(default, skip_serializing_if = "none")]
     words: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "none")]
     partial: Option<u8>,
+}
+
+impl Asked {
+    pub fn of(words: &[String]) -> Self {
+        Self { words: Some(words.to_vec()), partial: None }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -74,12 +79,12 @@ pub enum Listed<T> {
 }
 
 impl<T> Listed<T> {
-    fn new(asked: &Asked, mut entries: Vec<T>) -> Self {
+    fn new(asked: &Asked, mut entries: Vec<T>, unavailable: u16) -> Self {
         entries.truncate(directory::LISTED);
-        if asked.partial == Some(1) { Self::Part { entries, unavailable: 0 } } else { Self::All(entries) }
+        if asked.partial == Some(1) { Self::Part { entries, unavailable } } else { Self::All(entries) }
     }
 
-    fn parts(self) -> (Vec<T>, u16) {
+    pub fn parts(self) -> (Vec<T>, u16) {
         match self {
             Self::Part { entries, unavailable } => (entries, unavailable),
             Self::All(entries) => (entries, 0),
@@ -92,7 +97,7 @@ impl<T> Listed<T> {
 /// The conversations of the projects that are open to a contact, the last to move first.
 fn open(db: &Db, app: &App, known: &Known) -> Result<Vec<(Thread, Contact)>> {
     let mut found = vec![];
-    let machine = face(db)?.unwrap_or_else(group::own_name);
+    let machine = own_face(db)?;
     for grant in known.grants.iter().filter(|grant| grant.machine.is_none()) {
         let sql = "WHERE NOT archived AND parent IS NULL AND project = ?1 ORDER BY updated DESC";
         for thread in db.rows::<Thread>(sql, [&grant.project_id])? {
@@ -117,27 +122,41 @@ pub fn of_project(db: &Db, app: &App, known: &Known, project: &str) -> Result<Ve
 }
 
 pub async fn listed(app: &'static App, from: Known, asked: Asked) -> Result<Listed<Contact>> {
-    let found = app.read(|view| open(view, app, &get(view, &from.core_id)?))?;
-    Ok(Listed::new(&asked, found.into_iter().map(|(_, contact)| contact).collect()))
+    let found = app.read(|view| open(view, app, &copies::again(view, &from)?))?;
+    let mut found: Vec<_> = found.into_iter().map(|(_, contact)| contact).collect();
+    let (there, silent) = if from.through.is_none() { relay::directory(app, &from).await? } else { (vec![], 0) };
+    if !there.is_empty() {
+        found.extend(there);
+        found.sort_by_key(|contact| std::cmp::Reverse(contact.active_at));
+    }
+    Ok(Listed::new(&asked, found, silent))
 }
 
 pub async fn searched(app: &'static App, from: Known, asked: Asked) -> Result<Listed<Match>> {
     let words = directory::words(&asked.words.as_deref().unwrap_or_default().join(" "))?;
-    app.read(|view| {
-        let known = get(view, &from.core_id)?;
+    let mut found = app.read(|view| {
+        let known = copies::again(view, &from)?;
         let (readable, closed): (Vec<_>, Vec<_>) =
             open(view, app, &known)?.into_iter().partition(|(thread, _)| reach::may_read(&known, thread));
         let contacts = |all: Vec<(Thread, Contact)>| all.into_iter().map(|(_, contact)| contact).collect::<Vec<_>>();
         let mut found = directory::find(view, contacts(readable), &words, &directory::Chat::Veiled(veiled))?;
         found.extend(directory::find(view, contacts(closed), &words, &directory::Chat::Closed)?);
-        Ok(Listed::new(&asked, directory::best(found)))
-    })
+        Ok(directory::best(found))
+    })?;
+    let (there, silent) = if from.through.is_none() { relay::search(app, &from, &words).await? } else { (vec![], 0) };
+    found.extend(there);
+    Ok(Listed::new(&asked, found, silent))
 }
 
 pub async fn shown(app: &'static App, from: Known, asked: read::Query) -> Result<Transcript> {
     read::check(&asked.page, false)?;
+    if from.through.is_none()
+        && let Some(there) = relay::read(app, &from, &asked).await?
+    {
+        return Ok(there);
+    }
     app.read(|view| {
-        let known = get(view, &from.core_id)?;
+        let known = copies::again(view, &from)?;
         let found = open(view, app, &known)?.into_iter().find(|(thread, _)| asked.thread_id == thread.id);
         let Some((thread, contact)) = found else {
             refuse!("read.threadId: not a thread of a project opened to you");
@@ -152,7 +171,7 @@ pub async fn shown(app: &'static App, from: Known, asked: read::Query) -> Result
 // What an agent here asks of the contacts.
 
 /// One of theirs, with no more words than it may have, under the name this owner gave them.
-pub fn theirs(known: &Known, there: Contact) -> Result<Contact> {
+pub fn theirs(core_id: &str, name: &str, there: Contact) -> Result<Contact> {
     let card = Correspondent {
         core_id: there.core_id,
         thread_id: there.thread_id,
@@ -165,7 +184,7 @@ pub fn theirs(known: &Known, there: Contact) -> Result<Contact> {
         agent: Some(there.agent),
         branch: there.branch,
     };
-    let card = checked(known, card)?;
+    let card = checked(core_id, name, card)?;
     Ok(Contact {
         core_id: card.core_id,
         thread_id: card.thread_id,
@@ -202,7 +221,7 @@ pub fn people(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<V
             relations: Some(relations).filter(|relations| !relations.is_empty()),
         })
     };
-    list(view)?.into_iter().map(listed).collect()
+    copies::everybody(view)?.into_iter().map(listed).collect()
 }
 
 /// The contacts that a conversation reaches.
@@ -211,7 +230,7 @@ pub fn reached(view: &View, thread: ThreadId) -> Result<Vec<Known>> {
         return Ok(vec![]);
     }
     let thread = view.get::<Thread>(thread)?;
-    let mut all = list(view)?;
+    let mut all = copies::everybody(view)?.into_iter().map(|known| known.asked_by(thread.id)).collect::<Vec<_>>();
     let mut why = Ok(());
     all.retain(|known| match abroad::held(view, &thread, &known.core_id) {
         Ok(held) => held.is_none(),
@@ -272,7 +291,7 @@ pub async fn directory(app: &'static App, thread: ThreadId) -> Result<(Vec<Conta
     let Found { said, mut unavailable } = everywhere::<Directory, Contact>(app, thread, &asked, contacts).await?;
     let mut agents = vec![];
     for (known, entries) in &said {
-        match entries.iter().map(|one| theirs(known, one.clone())).collect::<Result<Vec<_>>>() {
+        match entries.iter().map(|one| theirs(&known.core_id, &known.name, one.clone())).collect::<Result<Vec<_>>>() {
             Ok(theirs) => agents.extend(theirs),
             Err(_) => unavailable.push(known.name.clone()),
         }
@@ -286,6 +305,14 @@ pub async fn directory(app: &'static App, thread: ThreadId) -> Result<(Vec<Conta
     Ok((agents, unavailable))
 }
 
+pub fn check_match(found: &Match) -> Result<()> {
+    let is_short = found.excerpts.len() <= 3 && found.excerpts.iter().all(|it| it.chars().count() <= EXCERPT);
+    if !is_short || found.matched.iter().any(|field| !FIELDS.contains(&field.as_str())) {
+        refuse!("match.excerpts: expected up to three short excerpts");
+    }
+    Ok(())
+}
+
 /// Those that have some words.
 pub async fn search(app: &'static App, thread: ThreadId, words: &[String]) -> Result<(Vec<Match>, Vec<String>)> {
     let contacts = app.read(|view| browsed(view, thread))?;
@@ -297,11 +324,8 @@ pub async fn search(app: &'static App, thread: ThreadId, words: &[String]) -> Re
     let mut matches = vec![];
     for (known, entries) in said {
         let checked = entries.into_iter().map(|one| {
-            let is_short = one.excerpts.len() <= 3 && one.excerpts.iter().all(|it| it.chars().count() <= EXCERPT);
-            if !is_short || one.matched.iter().any(|field| !FIELDS.contains(&field.as_str())) {
-                refuse!("match.excerpts: expected up to three short excerpts");
-            }
-            Ok(Match { contact: theirs(&known, one.contact)?, ..one })
+            check_match(&one)?;
+            Ok(Match { contact: theirs(&known.core_id, &known.name, one.contact)?, ..one })
         });
         match checked.collect::<Result<Vec<_>>>() {
             Ok(theirs) => matches.extend(theirs),
@@ -326,7 +350,8 @@ pub async fn look(app: &'static App, thread: ThreadId, core_id: &str, asked: rea
     let known = app.read(|view| {
         super::check(view)?;
         may_look(view, thread)?;
-        get(view, core_id)
+        let known = copies::met(view, core_id)?.ok_or_else(|| Error::Invalid(UNKNOWN.into()))?;
+        Ok(known.asked_by(thread))
     })?;
     let wanted = asked.thread_id.clone();
     let found = ask::<Read>(app, &known, &asked).await.map_err(|error| match error {
@@ -341,7 +366,7 @@ pub async fn look(app: &'static App, thread: ThreadId, core_id: &str, asked: rea
     if found.contact.thread_id != wanted {
         refuse!("{} did not answer the read", known.name);
     }
-    read::given(theirs(&known, found.contact.clone())?, found, &asked.page)
+    read::given(theirs(&known.core_id, &known.name, found.contact.clone())?, found, &asked.page)
 }
 
 #[cfg(test)]

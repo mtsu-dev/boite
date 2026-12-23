@@ -230,6 +230,13 @@ this one takes over from.
   (`chat.rs`), and work that a mention asked for is a row for good (`work.rs`):
   one that was refused is not asked again, one that was started is not started
   twice.
+- One machine of a group is linked to a contact, and tells the others of it
+  (`mirror.rs`). Where something of theirs is open to it, they keep a copy
+  (`copies.rs`) and its machine carries what both sides say (`relay.rs`,
+  `through.rs`). Elsewhere they know what it is called and who has it
+  (`elsewhere.rs`): what they write leaves from a mailbox of that machine, and
+  the answers wait there until they are handed on (`route.rs`, `carry.rs`,
+  `mailboxes.rs`).
 
 ## What goes to another machine
 
