@@ -4,19 +4,20 @@
 use super::{App, Shown};
 use crate::{
     back,
+    export::{self, Export, To},
     facts::Fact,
     files::Given,
     mochis::{self, Here, Sheet},
     panel, portraits,
-    store::{Change, Conversation, News, Said},
+    store::{Change, Conversation, Message, News, Said},
 };
 use api::{
-    ThreadId,
+    MessageId, ThreadId,
     accounts::{Named, SignIn},
     composer::Queued,
     mcp::{self, SignInState},
     messages::Attachment,
-    projects::Project,
+    projects::{Project, SetCategory, SetCategoryParams},
     threads::Thread,
     turns::Turn,
 };
@@ -41,6 +42,9 @@ impl App {
                 self.store.apply(Change::Project(project));
             }
             News::Begun(project) => self.begun(project),
+            News::Sorted(project_id, category) => {
+                self.tell::<SetCategory>(SetCategoryParams { project_id, category_id: Some(category) });
+            }
             News::Joined(account) => {
                 self.tell::<SignIn>(Named { account_id: account.id });
                 self.store.apply(Change::Account(account));
@@ -69,21 +73,11 @@ impl App {
             }
 
             News::Opened(open) => drop(self.opened(open)),
-            News::Older(thread, older, before) => {
-                if self.shown == Shown::Thread(thread) {
-                    self.timeline.shifted(older.len());
-                }
-                self.store.said(thread, Said::Older(older, before));
-            }
+            News::Older(thread, older, before) => self.prepend(thread, older, before),
             News::Turn(turn) => self.turned(turn),
             News::Turned(thread) if self.shown == Shown::Thread(thread) => self.open(thread, None),
             News::TakenBack(open, prompt, files) => self.taken_back(open, &prompt, files),
-            News::Again(open, prompt, files) => {
-                back::again(&self.link, open.thread, prompt, files);
-                if self.opened(open) {
-                    self.timeline.go_to_end();
-                }
-            }
+            News::Again(open, prompt, files) => self.again(open, prompt, files),
             News::Stirred(thread) if self.shown == Shown::Thread(thread) => {
                 self.panel.again();
                 self.team(thread);
@@ -99,6 +93,12 @@ impl App {
                 let problem = self.composer.hear(ctx, &self.link, *heard);
                 self.store.problem = problem.or(self.store.problem.take());
             }
+            News::Unsent(records, last) => {
+                records.into_iter().for_each(|record| self.composer.drafts.hear(record));
+                last.into_iter().for_each(|last| self.unsent(Some(last)));
+            }
+            News::Exported(export, Some(before)) => export.read(&self.link, Some(before)),
+            News::Exported(export, None) => drop(self.exported(ctx, &export)),
             News::Aside(answer) => {
                 if let Some(aside) = &mut self.composer.aside {
                     aside.hear(answer);
@@ -173,6 +173,17 @@ impl App {
         }
     }
 
+    fn exported(&self, ctx: &Context, export: &Export) -> Option<()> {
+        let thread = self.store.thread(export.thread)?;
+        let project = thread.project_id.and_then(|id| self.store.project(id));
+        let text = export.text(self.words, thread, project.map(|project| &*project.name));
+        match export.to {
+            To::Clipboard => ctx.copy_text(text),
+            To::File => export::save(&self.link, &thread.title, text),
+        }
+        Some(())
+    }
+
     fn mochis_changed(&mut self) {
         self.mochis();
         self.ask_sheet();
@@ -216,6 +227,21 @@ impl App {
         self.composer.drafts.of(shown).restore(prompt);
         let files = files.into_iter().map(|file| Given::Sent(Box::new(file))).collect();
         self.composer.attach(&self.link, shown, files);
+    }
+
+    fn prepend(&mut self, thread: ThreadId, older: Vec<Message>, before: Option<MessageId>) {
+        if self.shown == Shown::Thread(thread) {
+            self.timeline.shifted(older.len());
+        }
+        self.store.said(thread, Said::Older(older, before));
+    }
+
+    /// The answer goes away, and its prompt is sent once more.
+    fn again(&mut self, open: Box<Conversation>, prompt: String, files: Vec<Attachment>) {
+        back::again(&self.link, open.thread, prompt, files);
+        if self.opened(open) {
+            self.timeline.go_to_end();
+        }
     }
 
     /// An event for the surface in front, or that brings one there.

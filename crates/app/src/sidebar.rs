@@ -1,5 +1,6 @@
 //! The list of conversations, in a card for each project.
 
+pub mod categories;
 mod pieces;
 
 use crate::{
@@ -75,7 +76,7 @@ impl Sidebar {
 
     /// The conversations from the top of the list to its foot, without those that are not shown.
     pub fn rows(&self, view: &View) -> Vec<ThreadId> {
-        let cards = self.listing.cards.iter().filter(|card| !self.is_folded(card));
+        let cards = self.listing.cards.iter().filter(|card| !self.is_folded(card) && !self.is_shut(card));
         let lines = cards.flat_map(|card| self.lines(card, view));
         lines.filter_map(|line| if let Line::Row(row) = line { Some(row.thread) } else { None }).collect()
     }
@@ -94,6 +95,7 @@ impl Sidebar {
         let has = |part| card.project.is_some_and(|project| self.parts.contains(&(project, part)));
         Open {
             folded: self.is_folded(card),
+            sorted: self.display().categories,
             // They are shown until a person hides them, or the other way round when they are to be grouped.
             working: has(Counted::Working) == self.kept.display.group_working,
             done: has(Counted::Done),
@@ -148,15 +150,15 @@ impl Sidebar {
     fn refresh(&mut self, ui: &Ui, store: &Store, area: Rect) {
         let minute = ui.input(|input| (input.time / 60.0) as u64);
         let held = ui.rect_contains_pointer(area);
-        let from = (store.version, self.kept.display, minute, held);
+        let from = (store.version, self.display(), minute, held);
         let same = |made: (u64, Display, u64, bool)| {
             made == from || (made.0, made.1, made.2) == (from.0, from.1, from.2) && held
         };
         if !self.made.is_some_and(same) {
             let still = held && self.made.is_some_and(|made| made.1 == from.1);
-            let mut listing = Listing::of(store, self.kept.display);
-            if self.kept.display.own_order {
-                listing.sort(&self.kept.order);
+            let mut listing = Listing::of(store, from.1);
+            if from.1.own_order {
+                listing.sort(&self.kept.order, store);
             }
             self.listing = if still { listing.held(&self.listing) } else { listing };
         }
@@ -166,12 +168,18 @@ impl Sidebar {
 
     /// Puts a project a place higher or lower: from then on the order is the person's.
     pub fn shift(&mut self, project: ProjectId, up: bool) {
-        let shown = self.listing.cards.iter().chain(&self.listing.idle).filter_map(|card| card.project);
-        let mut order: Vec<_> = shown.collect();
+        let shown = || self.listing.cards.iter().chain(&self.listing.idle);
+        let mut order: Vec<_> = shown().filter_map(|card| card.project).collect();
         let Some(from) = order.iter().position(|id| *id == project) else {
             return;
         };
         let to = if up { from.saturating_sub(1) } else { (from + 1).min(order.len() - 1) };
+        // Beside one of another category it would stay where it is.
+        let category =
+            |project| shown().find(|card| card.project == Some(project)).and_then(|card| card.category.as_ref());
+        if category(order[from]) != category(order[to]) {
+            return;
+        }
         order.swap(from, to);
         (self.kept.order, self.kept.display.own_order, self.made) = (order, true, None);
     }
@@ -196,8 +204,10 @@ impl Sidebar {
                 ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden);
             let seen = scroll.show(ui, |ui| {
                 mochis::show(ui, view, orders);
-                for card in &cards {
-                    self.card(ui, view, card, orders);
+                if self.display().categories {
+                    self.groups(ui, view, &cards, orders);
+                } else {
+                    cards.iter().for_each(|card| self.card(ui, view, card, orders));
                 }
                 if !idle.is_empty() {
                     self.rest(ui, view, &idle, orders);
@@ -356,7 +366,7 @@ impl Sidebar {
     }
 }
 
-fn toggle<T: Eq + Hash + Copy>(set: &mut HashSet<T>, id: T) {
+fn toggle<T: Eq + Hash>(set: &mut HashSet<T>, id: T) {
     if !set.remove(&id) {
         set.insert(id);
     }

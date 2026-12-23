@@ -19,10 +19,15 @@ const PREPARES: [&str; 6] = ["add", "status", "diff", "log", "fetch", "show"];
 const ROOTS: [&str; 12] =
     ["src", "lib", "app", "apps", "packages", "test", "tests", "docs", "scripts", "crates", "assets", "public"];
 
+/// Whether the call is a command run as root, on BoiteOS.
+pub fn is_root(asked: &Permission) -> bool {
+    asked.tool_name == "RootCommand"
+}
+
 pub fn title(words: &Words, asked: &Permission) -> String {
     let call = Tool { name: asked.tool_name.clone(), input: asked.input.clone(), ..Tool::default() };
     let subject = tool::subject(&call);
-    if asked.tool_name == "RootCommand" {
+    if is_root(asked) {
         return words.say(ROOT).into();
     }
     if let Some(line) = tool::command(&call) {

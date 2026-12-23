@@ -19,6 +19,7 @@ const SHOW_DONE: Text = Text("Done conversations", "Conversations terminées");
 impl Sidebar {
     /// The menu of what the list shows and how, under its button.
     pub fn options(&mut self, button: &Response, set: &Setter) {
+        let categories = self.display().categories;
         let (words, display) = (set.words, &mut self.kept.display);
         menu::under(button, |ui| {
             menu::head(ui, set, words.say(VIEW));
@@ -39,13 +40,20 @@ impl Sidebar {
             for (on, name, about) in [
                 (&mut display.group_working, words.say(GROUP_WORKING), WORKING),
                 (&mut display.done, words.say(SHOW_DONE), DONE),
-                (&mut display.group_idle, words.say(GROUP_IDLE), IDLE),
             ] {
-                if menu::choice(ui, set, *on, name, Some(words.say(about))) {
-                    *on = !*on;
-                }
+                option(ui, set, on, name, words.say(about));
+            }
+            // The categories stand where these would.
+            if !categories {
+                option(ui, set, &mut display.group_idle, words.say(GROUP_IDLE), words.say(IDLE));
             }
         });
+    }
+}
+
+fn option(ui: &mut Ui, set: &Setter, on: &mut bool, name: &str, about: &str) {
+    if menu::choice(ui, set, *on, name, Some(about)) {
+        *on = !*on;
     }
 }
 

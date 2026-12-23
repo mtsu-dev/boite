@@ -5,8 +5,8 @@ use crate::{facts::Fact, sending::Heard};
 use api::{
     Event, Json, ThreadId, accounts, activity, asides, brain,
     branches::{Restored, Truncated},
-    browser, composer, council, group, installs, keybindings, mcp, messages, mochis, permissions, projects, providers,
-    pulls, questions, settings, steps, talk, team,
+    browser, composer, council, group, hooks, installs, keybindings, mcp, messages, mochis, permissions, projects,
+    providers, pulls, questions, settings, steps, talk, team,
     threads::{self, Thread},
     todos, trace, turns, update, windows, workflows,
 };
@@ -61,6 +61,7 @@ fn events() -> Events {
     events.window(|projects::Added(project)| News::Project(project));
     events.window(|projects::Updated(project)| News::Project(project));
     events.store(|gone: projects::Removed| Change::ProjectGone(gone.project_id));
+    events.store(|changed: projects::CategoriesChanged| Change::Categories(changed.categories));
     events.window(|_: mochis::Changed| News::MochisChanged);
     events.store(|accounts::Updated(account)| Change::Account(account));
     events.store(|gone: accounts::Removed| Change::AccountGone(gone.account_id));
@@ -77,6 +78,7 @@ fn events() -> Events {
     events.page::<installs::UpdatesChanged>();
     events.page::<mcp::Changed>();
     events.page::<brain::Config>();
+    events.page::<hooks::Changed>();
     events.page::<group::Updated>();
     events.page::<group::Presence>();
 

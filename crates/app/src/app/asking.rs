@@ -10,7 +10,9 @@ use crate::{
     work::Source,
 };
 use api::{
-    Empty, MessageId, Method, ProjectId, ThreadId, accounts, installs, keybindings,
+    Empty, MessageId, Method, ProjectId, ThreadId, accounts,
+    composer::{Key, ListPage, PageParams},
+    installs, keybindings,
     mcp::{Listed, ServerParams, Standing},
     messages::{self, Part},
     mochis, permissions, projects, providers, pulls, questions, settings,
@@ -24,6 +26,7 @@ impl App {
     /// Asks for everything the window shows: the core is new, or was away.
     pub(super) fn greet(&self) {
         self.link.ask::<projects::List>(Empty {}, News::Projects);
+        self.link.keep::<projects::Categories>(Empty {}, Change::Categories);
         self.link.keep::<accounts::List>(Empty {}, Change::Accounts);
         self.link.keep::<providers::List>(Empty {}, |listing| Change::Providers(readable(&listing.loaded)));
         self.link.keep::<settings::Get>(Empty {}, |settings| Change::Settings(Box::new(settings)));
@@ -37,12 +40,21 @@ impl App {
         ] {
             errand.run(&self.link);
         }
+        self.unsent(None);
         self.ask_page();
         self.mochis();
         self.list();
         if let Shown::Thread(thread) = self.shown {
             self.open(thread, None);
         }
+    }
+
+    /// What is written and not sent in every conversation, a page at a time: the list marks them.
+    pub(super) fn unsent(&self, after: Option<Key>) {
+        self.link.try_ask::<ListPage>(PageParams { after }, |answer| match answer {
+            Ok(page) => News::read(Ok(page.records), |records| News::Unsent(records, page.next)),
+            Err(problem) => News::Refused(problem.message),
+        });
     }
 
     /// What the page in view shows, as it is now.

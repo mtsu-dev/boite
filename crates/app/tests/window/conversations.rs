@@ -1,7 +1,7 @@
 //! What a person does with their conversations: they begin one, talk in it, answer what it asks, find it and put it away.
 
-use super::Core;
-use egui::{Key, Modifiers, accesskit::Role};
+use super::{App, Core, Harness};
+use egui::{Key, Modifiers, OutputCommand, accesskit::Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 
@@ -156,4 +156,66 @@ fn a_person_adds_a_first_folder_and_begins_there() {
     });
     window.harness.key_press(Key::Enter);
     window.until("the answer", |window| window.query_all_by_label_contains("What is in there?").count() > 2);
+}
+
+#[test]
+fn a_person_answers_a_command_with_a_key() {
+    let Some(core) = Core::start("keys") else { return };
+    core.conversation("Clean the cache", "/allow rm -rf target/tmp\n/allow rm -rf target");
+    let mut window = core.window();
+    window.click("Clean the cache");
+    let asks = |command: &str| {
+        let command = command.to_string();
+        move |window: &Harness<App>| window.query_all_by_label(&command).next().is_some()
+    };
+    window.until("the first command", asks("rm -rf target/tmp"));
+    window.see("Allow once");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.until("the second one", asks("rm -rf target"));
+    // What is written is an answer of its own, and the key sends it.
+    window.see("Allow once");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.gone("Allow once");
+    window.see("denied");
+    window.see("allowed");
+}
+
+#[test]
+fn a_person_copies_a_conversation_in_markdown() {
+    let Some(core) = Core::start("export") else { return };
+    core.conversation("Rewrite the parser", "The first words");
+    let mut window = core.window();
+    window.click("Rewrite the parser");
+    window.see("The first words");
+    window.click("Conversation actions");
+    window.click("Export");
+    window.click("Copy Markdown");
+    window.until("the text in the clipboard", |window| {
+        let copied = window.output().platform_output.commands.iter().find_map(|command| match command {
+            OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        });
+        copied.is_some_and(|text| text.starts_with("# Rewrite the parser\n") && text.contains("\nThe first words\n"))
+    });
+}
+
+#[test]
+fn a_draft_is_marked_before_its_conversation_is_opened() {
+    let Some(core) = Core::start("unsent") else { return };
+    core.conversation("With a draft", "The first words");
+    core.conversation("The one in view", "Something else");
+    let mut window = core.window();
+    window.click("With a draft");
+    window.see("The first words");
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("Not sent yet");
+    window.wait();
+    window.click("The one in view");
+    window.see("Something else");
+    window.wait();
+    drop(window);
+    let mut window = core.window();
+    window.until("the mark of the draft", |window| {
+        let row = window.query_by_role_and_label(Role::Button, "With a draft");
+        row.is_some_and(|row| row.accesskit_node().description().is_some_and(|said| said.contains("Unsent draft")))
+    });
 }

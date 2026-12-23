@@ -88,11 +88,16 @@ impl Words {
         )
     }
 
+    /// The time on a clock.
+    pub fn clock(&self, at: api::Time) -> String {
+        let at = local(at);
+        self.either(at.format("%-I:%M %p").to_string(), at.format("%H:%M").to_string())
+    }
+
     /// The time of a message, with its day when it is not of today.
     pub fn moment(&self, at: api::Time) -> String {
-        let at = local(at);
+        let (at, time) = (local(at), self.clock(at));
         let day = at.weekday().num_days_from_monday() as usize;
-        let time = self.either(at.format("%-I:%M %p").to_string(), at.format("%H:%M").to_string());
         match (at.date_naive() == Local::now().date_naive(), self.french) {
             (true, _) => time,
             (false, false) => format!("{} {time}", DAYS[day]),

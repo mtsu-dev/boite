@@ -18,7 +18,7 @@ use api::{
     threads::Thread,
     windows::{Answer, Ask, CaptureKind, Consent, ConsentParams},
 };
-use egui::{Align2, Color32, CornerRadius, Rect, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Key, Modifiers, Rect, Vec2, pos2, vec2};
 
 const ALLOW_WHAT: Text = Text("Allow or deny: {}", "Autoriser ou refuser : {}");
 const ANSWER_WHAT: Text = Text("Answer: {}", "Répondre : {}");
@@ -41,15 +41,49 @@ pub fn about(words: &Words, asked: &Request) -> String {
 /// The call an agent waits to make, and the answers to it.
 pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
     let title = decision::title(set.words, asked);
-    let answer = |decision, always| {
-        Order::tell::<permissions::Answer>(permissions::AnswerParams { request_id: asked.id, decision, always })
-    };
-    let answers = [
-        (set.words.say(ALLOW_ONCE), Look::Primary, answer(Decision::Allow, false)),
-        (set.words.say(ALWAYS_ALLOW), Look::Outline, answer(Decision::Allow, true)),
-        (set.words.say(DENY), Look::Outline, answer(Decision::Deny, false)),
-    ];
+    let answers = Verdict::all(asked).map(|(name, look, order)| (set.words.say(name), look, order));
     card(set, (icon::TERMINAL, &title, &call(asked)), answers, width)
+}
+
+/// What a person can answer to a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Once,
+    /// The same call is made without asking for the rest of the conversation.
+    Always,
+    Deny,
+}
+
+impl Verdict {
+    /// What a key says while nothing is written. A command run as root is allowed on its card only, which shows all of
+    /// it.
+    pub fn typed(asked: &Permission, key: Key, held: Modifiers) -> Option<Self> {
+        let verdict = match (key, held) {
+            (Key::Enter, Modifiers::NONE) => Self::Once,
+            (Key::Enter, Modifiers::SHIFT) => Self::Always,
+            (Key::Escape, Modifiers::NONE) => Self::Deny,
+            _ => return None,
+        };
+        (verdict == Self::Deny || !decision::is_root(asked)).then_some(verdict)
+    }
+
+    /// What there is to press. The core refuses to allow for good what runs as root.
+    pub fn all(asked: &Permission) -> impl Iterator<Item = (Text, Look, Order)> {
+        let all = [
+            (Self::Once, ALLOW_ONCE, Look::Primary),
+            (Self::Always, ALWAYS_ALLOW, Look::Outline),
+            (Self::Deny, DENY, Look::Outline),
+        ];
+        let suits = |verdict| verdict != Self::Always || !decision::is_root(asked);
+        let all = all.into_iter().filter(move |(verdict, ..)| suits(*verdict));
+        all.map(|(verdict, name, look)| (name, look, verdict.on(asked)))
+    }
+
+    pub fn on(self, asked: &Permission) -> Order {
+        let decision = if self == Self::Deny { Decision::Deny } else { Decision::Allow };
+        let always = self == Self::Always;
+        Order::tell::<permissions::Answer>(permissions::AnswerParams { request_id: asked.id, decision, always })
+    }
 }
 
 /// A program that an agent waits to look at, and the answers to it.
@@ -183,4 +217,33 @@ pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[S
     let line = Rect::from_min_size(pos2(14.0, top + 60.0), vec2(width - 28.0, 1.0));
     sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
     sheet
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{RequestId, Time, TurnId};
+
+    #[test]
+    fn a_key_answers_the_call_that_waits() {
+        let asked = |tool: &str| Permission {
+            id: RequestId::new(),
+            thread_id: ThreadId::new(),
+            turn_id: TurnId::new(),
+            tool_name: tool.into(),
+            input: serde_json::Value::Null,
+            description: None,
+            created_at: Time(0),
+        };
+        let bash = asked("Bash");
+        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::NONE), Some(Verdict::Once));
+        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::SHIFT), Some(Verdict::Always));
+        assert_eq!(Verdict::typed(&bash, Key::Escape, Modifiers::NONE), Some(Verdict::Deny));
+        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::ALT), None);
+        // Its card alone shows the whole of it.
+        let root = asked("RootCommand");
+        assert_eq!(Verdict::typed(&root, Key::Enter, Modifiers::NONE), None);
+        assert_eq!(Verdict::typed(&root, Key::Escape, Modifiers::NONE), Some(Verdict::Deny));
+        assert_eq!((Verdict::all(&bash).count(), Verdict::all(&root).count()), (3, 2));
+    }
 }

@@ -7,7 +7,7 @@ use crate::{
     cut,
     search::Sought,
     sheet::{Look, press},
-    texts::Text,
+    texts::{PROJECT, Text},
     theme::{COLUMN, Face, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use api::projects::Project;
@@ -17,7 +17,6 @@ const START_IN: Text = Text("Start a conversation in", "Lancer une conversation 
 const ON_MACHINE: Text = Text("on", "sur");
 const IN_FOLDER: Text = Text("in", "dans");
 const A_FOLDER: Text = Text("a folder to choose", "un dossier à choisir");
-const PROJECT: Text = Text("Project", "Projet");
 const CHANGE_PROJECT: Text = Text("Change project", "Changer de projet");
 const TITLE: f32 = 24.0;
 /// The project in the sentence: how tall it is, where its name begins, and what comes after it.

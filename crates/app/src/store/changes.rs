@@ -54,6 +54,7 @@ impl Store {
 
             Change::Lost => self.connected = false,
             Change::Projects(projects) => (self.projects, self.listed) = (projects, true),
+            Change::Categories(categories) => self.categories = categories,
             Change::Project(project) => put(&mut self.projects, project, |project| project.id),
             Change::ProjectGone(id) => self.projects.retain(|project| project.id != id),
             Change::Accounts(accounts) => self.accounts = accounts,

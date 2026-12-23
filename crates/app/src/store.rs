@@ -16,8 +16,8 @@ use api::{
     accounts::{Account, AccountStatus, Login},
     composer::Choice,
     mcp::SignIn,
-    messages::{self},
-    projects::Project,
+    messages,
+    projects::{Category, Project},
     providers::Provider,
     pulls::Badge,
     settings::ModelFavorite,
@@ -36,6 +36,7 @@ pub struct Store {
     /// The projects were heard: that there is none means it.
     pub listed: bool,
     pub projects: Vec<Project>,
+    pub categories: Vec<Category>,
     pub accounts: Vec<Account>,
     pub providers: Vec<Provider>,
     /// The agents whose models were asked for: those of the list are only what they are known for.

@@ -9,6 +9,7 @@ use crate::{
     phrases::Counted,
     portraits,
     sheet::{Look, Setter, press, spinner},
+    sidebar::categories,
     texts::{ACTIONS_OF, COPY_PATH, NEW_CONVERSATION, REMOVE_IT, RENAME, Text, WORKING_WORD},
     theme::{FRAME_GAP, Face, RADIUS_MD, SIDEBAR, TEXT_META, TEXT_TITLE, Theme, icon},
 };
@@ -25,6 +26,8 @@ const FOLDER_GONE: Text = Text("Folder not found", "Dossier introuvable");
 #[derive(Clone, Copy)]
 pub struct Open {
     pub folded: bool,
+    /// It stands in a category, or can.
+    pub sorted: bool,
     pub working: bool,
     pub done: bool,
     pub archived: bool,
@@ -86,11 +89,11 @@ pub fn head(
     let gone = project.missing == Some(true);
     let pressed = press(ui, id, rect, &project.name, Look::Drawn, theme);
     let pressed = if gone { pressed.on_hover_text(set.words.say(FOLDER_GONE)) } else { pressed };
-    menu::beside(ui, &pressed, |ui| actions(ui, view, project, orders));
+    menu::beside(ui, &pressed, |ui| actions(ui, view, (project, open), orders));
     if is_pointed(ui, id, rect) {
         let more = set.words.fill(ACTIONS_OF, &project.name);
         let more = menu::small(ui, set, id.with("more"), pos2(rect.right() - 20.0, middle), icon::MORE, &more);
-        menu::under(&more, |ui| actions(ui, view, project, orders));
+        menu::under(&more, |ui| actions(ui, view, (project, open), orders));
     }
 
     let ink = if gone { theme.suggestion } else { theme.foreground };
@@ -216,13 +219,16 @@ fn is_pointed(ui: &Ui, id: Id, rect: Rect) -> bool {
         || Popup::is_id_open(ui.ctx(), id.with("more").with("popup"))
 }
 
-fn actions(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Order>) {
+fn actions(ui: &mut Ui, view: &View, (project, open): (&Project, Open), orders: &mut Vec<Order>) {
     let (set, words) = (view.set, view.set.words);
     if menu::item(ui, set, icon::PLUS, words.say(NEW_CONVERSATION)) {
         orders.push(Order::Show(Shown::Draft(project.id)));
     }
     if menu::item(ui, set, icon::COPY, words.say(COPY_PATH)) {
         orders.push(Order::Copy(project.path.clone()));
+    }
+    if open.sorted {
+        categories::choose(ui, view, project, orders);
     }
     // Where conversations without a project go has a name and a place of its own.
     if project.kind.is_some() {

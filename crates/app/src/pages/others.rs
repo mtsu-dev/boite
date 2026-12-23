@@ -1,6 +1,6 @@
 //! What the pages show besides settings: what is spent, what runs, the servers, the machines and the log.
 
-use super::{Page, accounts, quotas};
+use super::{Page, accounts, hooks, quotas};
 use crate::{
     app::Order,
     chords,
@@ -31,10 +31,6 @@ const SPENT: Text = Text("Last 30 days", "30 derniers jours");
 const NO_TURN: Text = Text("No turn finished in the last 30 days.", "Aucun tour terminé sur les 30 derniers jours.");
 const TURNS: Text = Text("{} turns", "{} tours");
 const TOKENS: Text = Text("{}k tokens", "{} k jetons");
-const AT_RATES: Text = Text(
-    "The amounts are what these tokens would cost at each model's public API rates. Not an invoice.",
-    "Les montants sont ce que ces jetons coûteraient au tarif API public de chaque modèle. Pas une facture.",
-);
 const FOLDER: Text = Text("Brain folder", "Dossier du cerveau");
 const FOLDER_HINT: Text = Text("Folder path", "Chemin du dossier");
 const SHARE: Text = Text("Share instructions automatically", "Partager les instructions automatiquement");
@@ -78,6 +74,7 @@ pub fn above(form: &mut Form, page: Page) {
 /// And what stands under them.
 pub fn below(form: &mut Form, page: Page) {
     match page {
+        Page::Brain => hooks::show(form),
         Page::Resources => learned::<resources::List>(form, LIVE, |form, all| running(form, all)),
         Page::Advanced => learned::<resources::Machine>(form, SYSTEM, |form, machine| {
             let os = machine.os_label.as_ref().unwrap_or(&machine.os);
@@ -89,7 +86,7 @@ pub fn below(form: &mut Form, page: Page) {
 }
 
 /// A card made from an answer of the core: a wait until it is there, or why there is none.
-fn learned<M: Method>(form: &mut Form, title: Text, inside: impl FnOnce(&mut Form, &M::Answer)) {
+pub fn learned<M: Method>(form: &mut Form, title: Text, inside: impl FnOnce(&mut Form, &M::Answer)) {
     let answer = form.view.store.facts.of::<M>();
     form.card(form.view.set.words.say(title), |form| match answer {
         None => form.wait(),
@@ -150,7 +147,6 @@ fn spent(form: &mut Form, past: &usage::Past) {
         let said = [words.fill(TURNS, turns), words.fill(TOKENS, tokens.div_ceil(1000)), cost].join(" · ");
         form.fact(form.view.store.agent(agent), &said);
     }
-    form.note(words.say(AT_RATES), form.view.set.theme.subtle);
 }
 
 fn brain(form: &mut Form, status: &brain::Status) {
@@ -162,7 +158,8 @@ fn brain(form: &mut Form, status: &brain::Status) {
         form.orders.push(Order::change::<brain::Configure>(Config { path, ..now.clone() }));
     }
     form.part("share", now.path.is_some(), |form| {
-        if form.switch(words.say(SHARE), words.say(SHARE_ABOUT), now.enabled) {
+        form.about(words.say(SHARE_ABOUT));
+        if form.switch(words.say(SHARE), "", now.enabled) {
             form.orders.push(Order::change::<brain::Configure>(Config { enabled: !now.enabled, ..now.clone() }));
         }
     });

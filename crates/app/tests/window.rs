@@ -26,6 +26,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "window/categories.rs"]
+mod categories;
 #[path = "window/commands.rs"]
 mod commands;
 #[path = "window/composer.rs"]

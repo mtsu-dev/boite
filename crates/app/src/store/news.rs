@@ -3,20 +3,20 @@
 //! (`Conversation::hear`).
 
 use super::{Conversation, Message, Request, Which};
-use crate::{app::Shown, facts::Fact, panel, pictures::Picture, sending};
+use crate::{app::Shown, export::Export, facts::Fact, panel, pictures::Picture, sending};
 use api::{
     AccountId, Json, MessageId, MochiId, Problem, ProjectId, ThreadId,
     accounts::{Account, Login},
     activity::ActivityChanged,
     asides::AsideAnswered,
-    composer::Queued,
+    composer::{Key, Queued, Record},
     installs::InstallState,
     keybindings::Keybindings,
     mcp::SignIn,
     messages::{self, Attachment, Part},
     mochis::Snapshot,
     permissions::Permission,
-    projects::{Browsed, Project},
+    projects::{Browsed, Category, Project},
     providers::{Model, Provider},
     pulls::{Badge, LinkedPullRequest},
     questions::Question,
@@ -43,6 +43,8 @@ pub enum News {
     Project(Project),
     /// The one a person just added.
     Begun(Project),
+    /// The category that was made for a project.
+    Sorted(ProjectId, String),
     /// An account a person just added, which has to sign in.
     Joined(Account),
     /// An answer that a page shows, and that it has to ask for it again.
@@ -75,6 +77,10 @@ pub enum News {
     Stirred(ThreadId),
     Team(ThreadId, Box<Team>),
     ThreadGone(ThreadId),
+    /// A conversation that is read to be exported, and the message before which it goes on, until there is none.
+    Exported(Box<Export>, Option<MessageId>),
+    /// What is written and not sent in some conversations, and the last of them when there are others.
+    Unsent(Vec<Record>, Option<Key>),
     /// About what is written and not sent.
     Box(Box<sending::Heard>),
     /// The answer to a question beside the turn.
@@ -101,6 +107,7 @@ pub enum Change {
     /// The core went away.
     Lost,
     Projects(Vec<Project>),
+    Categories(Vec<Category>),
     Project(Project),
     ProjectGone(ProjectId),
     Accounts(Vec<Account>),

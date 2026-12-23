@@ -13,7 +13,16 @@ pub struct Card {
     pub page: Page,
     /// None when the page has only this one.
     pub title: Option<Text>,
+    pub tips: Tips,
     pub lines: &'static [Line],
+}
+
+/// Where the explanations of the lines of a card are.
+pub enum Tips {
+    /// Behind an `i` beside the name of each.
+    Each,
+    /// All behind the one of the title, after what that one says itself.
+    Title(Option<Text>),
 }
 
 pub struct Line {
@@ -22,6 +31,8 @@ pub struct Line {
     pub control: Control,
     pub name: Text,
     pub about: Option<Text>,
+    /// What it is for is written under its name, and not behind an `i`.
+    is_written: bool,
     /// The key of another that must be on, or chosen, for this one to do anything.
     needs: Option<&'static str>,
 }
@@ -43,12 +54,16 @@ pub enum Control {
 }
 
 pub const fn line(key: &'static str, control: Control, name: Text, about: Option<Text>) -> Line {
-    Line { key, control, name, about, needs: None }
+    Line { key, control, name, about, is_written: false, needs: None }
 }
 
 impl Line {
     pub const fn needs(self, key: &'static str) -> Self {
         Self { needs: Some(key), ..self }
+    }
+
+    pub const fn written(self) -> Self {
+        Self { is_written: true, ..self }
     }
 }
 
@@ -64,11 +79,19 @@ pub fn value<'a>(view: &View<'a>, key: &str) -> &'a Value {
 impl Card {
     /// Draws its lines, and brings into view the one a person came for.
     pub fn show(&self, form: &mut Form, goal: &mut Option<&'static str>) {
-        let title = self.title.map_or("", |title| form.view.set.words.say(title));
+        let words = form.view.set.words;
+        let title = self.title.map_or("", |title| words.say(title));
+        if let Tips::Title(about) = self.tips {
+            form.explain(about.map(|about| ("", words.say(about))));
+            let lines = self.lines.iter().filter(|line| !line.is_written);
+            form.explain(lines.filter_map(|line| Some((words.say(line.name), words.say(line.about?)))));
+        }
         form.card(title, |form| {
             for line in self.lines {
                 let top = form.ui.cursor();
-                form.part(line.name.0, line.is_of_use(&form.view), |form| line.show(form));
+                form.part(line.name.0, line.is_of_use(&form.view), |form| {
+                    line.show(form, matches!(self.tips, Tips::Each))
+                });
                 if goal.take_if(|goal| *goal == line.key).is_some() {
                     form.ui.scroll_to_rect(top.with_max_y(form.ui.cursor().top()), Some(egui::Align::Center));
                 }
@@ -87,9 +110,14 @@ impl Line {
         [Some(self.name), self.about].into_iter().flatten().any(|text| words.say(text).to_lowercase().contains(sought))
     }
 
-    fn show(&self, form: &mut Form) {
+    /// `explains` when it has the `i` that says what it is for.
+    fn show(&self, form: &mut Form, explains: bool) {
         let (words, at) = (form.view.set.words, value(&form.view, self.key));
-        let (name, about) = (words.say(self.name), self.about.map_or("", |about| words.say(about)));
+        let (name, about) = (words.say(self.name), self.about.map(|about| words.say(about)));
+        if explains && !self.is_written {
+            form.explain(about.map(|about| ("", about)));
+        }
+        let about = about.filter(|_| self.is_written).unwrap_or_default();
         let text = at.as_str().unwrap_or_default();
         let to = match self.control {
             Control::Switch => {

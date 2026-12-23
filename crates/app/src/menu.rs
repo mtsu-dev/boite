@@ -2,6 +2,7 @@
 
 use crate::{
     app::{Order, Shown, View},
+    export,
     naming::Named,
     panel::{Surface, Wish},
     search::{HERE, Sought},
@@ -182,6 +183,7 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
         orders.push(Order::Show(Shown::Thread(thread_id)));
         orders.push(Order::Panel(Wish::Show(Surface::Agents)));
     }
+    export::choose(ui, set, thread_id, orders);
     rule(ui, set);
     place(ui, set, thread, view.store.pull(thread_id), orders);
     move_to(ui, view, thread, orders);

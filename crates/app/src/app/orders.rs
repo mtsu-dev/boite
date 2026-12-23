@@ -7,6 +7,7 @@ use crate::{
     back, choices,
     composer::Composer,
     edits,
+    export::{self, Export},
     facts::Facts,
     files::Given,
     kept::Kept,
@@ -120,6 +121,8 @@ pub enum Order {
     /// Shows a picture large, by its name.
     Look(Picture, String),
     Copy(String),
+    /// Reads all of a conversation, then copies or keeps it as a text.
+    Export(ThreadId, export::To),
     Visit(String),
 }
 
@@ -218,6 +221,7 @@ impl App {
                 self.looked = Some((picture.at(side, ctx.pixels_per_point()), name));
             }
             Order::Copy(text) => ctx.copy_text(text),
+            Order::Export(thread, to) => Export::of(thread, to).read(&self.link, None),
             Order::Visit(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
         }
         Some(())

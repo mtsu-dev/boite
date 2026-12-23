@@ -2,19 +2,19 @@
 
 use crate::{
     app::{Order, Shown, View},
-    asks, decision,
+    asks::{self, Verdict},
+    decision,
     form::{self, Form, TEXT_HEAD},
     menu,
     naming::Named,
     order::{Row, State},
     sheet::{Look, Sheet, press},
     store::Request,
-    texts::{ALLOW_ONCE, ALWAYS_ALLOW, ANSWER, DENY, DONE, FAILED, NEW_CONVERSATION, PERMISSION, SKIP, STOPPED, Text},
+    texts::{ANSWER, DONE, FAILED, NEW_CONVERSATION, PERMISSION, QUESTION, SKIP, STOPPED, Text},
     theme::{COLUMN, Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
-    messages::Decision,
-    permissions::{Answer, AnswerParams},
+    permissions::Permission,
     questions::{Skip, SkipParams},
     threads::{self, MarkReadParams, Thread},
 };
@@ -29,7 +29,6 @@ const READ: Text = Text("Move to Done ({})", "Classer dans Terminés ({})");
 const ALL: Text = Text("All", "Toutes");
 const LOOK: Text = Text("Wants to capture:", "Veut capturer\u{a0}:");
 const REVIEW: Text = Text("Review", "Examiner");
-const QUESTION: Text = Text("Question", "Question");
 /// From the edge of a card to its words, which stand under the word of its first line.
 const PAD: f32 = 12.0;
 const INSET: f32 = 31.0;
@@ -297,14 +296,8 @@ impl Entry<'_> {
         let mut button = |name, look, order| right = sheet.button(set, right, middle, name, look, order) - 8.0;
         let open = |thread| Order::Show(Shown::Thread(thread));
         match self.asks {
-            Some(Request::Permission(asked)) if asked.thread_id == self.thread.id && whole(asked).len() <= LONG => {
-                for (name, look, decision, always) in [
-                    (words.say(ALLOW_ONCE), Look::Primary, Decision::Allow, false),
-                    (words.say(ALWAYS_ALLOW), Look::Outline, Decision::Allow, true),
-                    (words.say(DENY), Look::Outline, Decision::Deny, false),
-                ] {
-                    button(name, look, Order::tell::<Answer>(AnswerParams { request_id: asked.id, decision, always }));
-                }
+            Some(Request::Permission(asked)) if asked.thread_id == self.thread.id && is_whole(asked) => {
+                Verdict::all(asked).for_each(|(name, look, order)| button(words.say(name), look, order));
             }
             Some(Request::Question(asked)) => {
                 button(words.say(ANSWER), Look::Primary, open(asked.thread_id));
@@ -324,8 +317,13 @@ impl Entry<'_> {
     }
 }
 
+/// Whether all of a call is seen here. What runs as root is allowed on its card only.
+fn is_whole(asked: &Permission) -> bool {
+    whole(asked).len() <= LONG && !decision::is_root(asked)
+}
+
 /// All of the command that is to be allowed, or the call in a line.
-fn whole(asked: &api::permissions::Permission) -> String {
+fn whole(asked: &Permission) -> String {
     let command = ["command", "cmd"].iter().find_map(|key| asked.input.get(key)?.as_str());
     command.map_or_else(|| asks::call(asked), |command| command.trim().into())
 }

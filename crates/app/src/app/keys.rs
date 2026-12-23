@@ -2,6 +2,7 @@
 
 use super::{App, Order, Shown};
 use crate::{
+    asks::Verdict,
     chip, composer,
     naming::Named,
     order::state,
@@ -9,6 +10,7 @@ use crate::{
     panel::{Surface, Wish},
     search::Sought,
     sheet::Setter,
+    store::Request,
     terminal::{self, Drawer},
     texts::{EFFORT, MODEL, PERMISSION},
     theme::Theme,
@@ -45,10 +47,11 @@ impl App {
             return;
         }
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
-        self.digit(ui, orders);
-        let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
         let covered = self.looked.is_some() || self.search.is_some() || self.folders.is_some();
         let covered = covered || self.sheet.is_some() || Popup::is_any_open(ui.ctx());
+        self.digit(ui, orders);
+        self.verdict(ui, covered || self.panel.over, orders);
+        let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
         if self.panel.over && !covered && pressed(Modifiers::NONE, Key::Escape) {
             orders.push(Order::Panel(Wish::Toggle));
         }
@@ -174,6 +177,27 @@ impl App {
         };
         ui.input_mut(|input| input.events.retain(|event| digit(event).is_none()));
         orders.push(Order::Pick(option.id.clone()));
+    }
+
+    /// The box lends its keys to the call that waits, as long as nothing is written. One that is held down says nothing:
+    /// it was pressed for something else.
+    fn verdict(&self, ui: &Ui, covered: bool, orders: &mut Vec<Order>) {
+        let asked = self.shown.thread().and_then(|thread| self.store.request(thread));
+        let Some(Request::Permission(asked)) = asked else {
+            return;
+        };
+        if covered || !self.store.connected || !self.composer.is_blank(self.shown) {
+            return;
+        }
+        let said = |event: &Event| match event {
+            Event::Key { key, pressed: true, repeat: false, modifiers, .. } => Verdict::typed(asked, *key, *modifiers),
+            _ => None,
+        };
+        let Some(verdict) = ui.input(|input| input.events.iter().find_map(said)) else {
+            return;
+        };
+        ui.input_mut(|input| input.events.retain(|event| said(event).is_none()));
+        orders.push(verdict.on(asked));
     }
 
     /// The conversation before this one or after it: in the list, among those that wait for the person, or that of

@@ -220,19 +220,18 @@ impl Words {
 
     /// Several things that were done, in one sentence.
     pub fn sentence(&self, clauses: &[String]) -> String {
-        let mut said = String::new();
-        for (at, clause) in clauses.iter().enumerate() {
-            match at {
-                0 => {
-                    said += clause;
-                    continue;
-                }
-                _ if at + 1 == clauses.len() => said += if self.french { " et " } else { " and " },
-                _ => said += ", ",
-            }
-            said += &clause.to_lowercase();
+        let after = |(at, clause): (usize, &String)| if at == 0 { clause.clone() } else { clause.to_lowercase() };
+        self.list(&clauses.iter().enumerate().map(after).collect::<Vec<_>>())
+    }
+
+    /// Several names, the last after an "and".
+    pub fn list(&self, names: &[impl AsRef<str>]) -> String {
+        let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
+        match &*names {
+            [] => String::new(),
+            [one] => one.to_string(),
+            [first @ .., last] => format!("{}{}{last}", first.join(", "), if self.french { " et " } else { " and " }),
         }
-        said
     }
 
     pub fn open_card(&self, name: &str, key: Option<&str>) -> String {
