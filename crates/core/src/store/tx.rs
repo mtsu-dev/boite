@@ -94,7 +94,7 @@ impl App {
         client: Option<ClientId>,
         change: &mut dyn FnMut(&mut Tx) -> Result<()>,
     ) -> Result<()> {
-        let db = self.store.writer.lock();
+        let db = self.store.writer(client.is_some())?;
         let mut tx = Tx {
             app: self,
             caller,
@@ -159,7 +159,7 @@ impl Tx<'_> {
     /// Any other statement. Says how many rows it touched.
     pub fn execute(&mut self, sql: &str, params: impl Params) -> Result<usize> {
         if !self.wrote {
-            self.db.0.execute_batch("BEGIN IMMEDIATE")?;
+            self.db.begin(self.client.is_some())?;
             self.wrote = true;
         }
         Ok(self.db.0.prepare_cached(sql)?.execute(params)?)

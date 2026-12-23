@@ -48,6 +48,7 @@ mod import;
 mod incidents;
 mod installs;
 mod internet;
+mod journal;
 mod letters;
 mod limits;
 mod links;

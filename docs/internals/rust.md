@@ -363,6 +363,9 @@ the document (`schema.sql`).
   ([the next Boite](#the-next-boite)). A step is one transaction,
   changes nothing but the journal, and leaves each document readable by the
   structs of the day. A journal newer than the program is refused.
+- Another program may hold the file: a backup, a database viewer. A request gives
+  up after a few seconds and says so (`UNAVAILABLE`). What the core writes by
+  itself waits, for as long as it takes: a turn loses nothing of what was said.
 - What is erased leaves room in the file, which the next records take. Past 16 MB
   of it the file gives the rest back to the disk, a piece at a time, on the
   thread that empties the log.
