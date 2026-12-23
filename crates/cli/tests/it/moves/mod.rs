@@ -242,8 +242,11 @@ async fn cut(from: bool, to: bool, at: At, is_near: bool) {
         At::Prepare => "worktree add",
         At::Publish => "symbolic-ref",
     });
-    leave(&near, &far, thread.id).await;
-    let holder = if matches!(at, At::Pack) { &near } else { &far };
+    // Whoever has it leave waits for as long as git does.
+    tokio::select! {
+        () = leave(&near, &far, thread.id) => {}
+        () = holder.held() => {}
+    }
     holder.held().await;
     if is_near {
         near = near.crash().await;
