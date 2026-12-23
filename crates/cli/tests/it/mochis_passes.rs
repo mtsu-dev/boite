@@ -12,7 +12,7 @@ use api::{
     mochis::{GetBrain, PassStatus, Save, Snapshot, Who},
     notebooks::{ListTidies, Note, TidyStatus, UndoTidy},
     routines::{Checkpoints, Noticed, Outcome, Routine, Run, Save as SaveRoutine},
-    threads::{Thread, ThreadParams},
+    threads::Thread,
     turns::{Finished, Operation},
 };
 use serde_json::{Value, json};
@@ -186,7 +186,7 @@ async fn a_brief_is_prepared_apart_and_said_by_the_mochi() {
     core.finished(turn).await;
     core.ask::<api::threads::MarkRead>(json!({ "threadId": thread })).await;
 
-    core.call::<api::threads::Unsubscribe>(ThreadParams { thread_id: thread }).await;
+    core.unsubscribe(thread).await;
     let brief = shown.routines.into_iter().find(|one| one.builtin.is_some()).unwrap();
     let change = json!({ "id": brief.id, "expectedRevision": brief.revision, "value": { "prompt": "/say Priority: today\n/say The ink, then the toner." } });
     core.ask::<SaveRoutine>(change).await;

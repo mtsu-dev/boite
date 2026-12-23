@@ -3,6 +3,8 @@
 //! The agents write it to files, which may weigh a hundred megabytes. The list reads the start of each, up to the first
 //! prompt, and its end, where the title is.
 
+mod shape;
+
 use crate::{
     App, accounts,
     attachments::{in_background, settle},
@@ -23,7 +25,7 @@ use api::{
     accounts::Account,
     imports::{Importable, List, Run, RunParams},
     projects::{Project, ProjectParams},
-    threads::{Thread, TitleSource},
+    threads::{GetShape, Thread, TitleSource},
 };
 use serde_json::Value;
 use std::{
@@ -42,6 +44,7 @@ const TAIL: u64 = 256 << 10;
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(list);
     routes.call::<Run, _>(run);
+    routes.call::<GetShape, _>(shape::of);
 }
 
 /// A folder, under the names an agent may have for it.

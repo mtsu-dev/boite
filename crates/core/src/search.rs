@@ -71,6 +71,9 @@ enum Reach {
 
 /// The messages that say these terms, the best first.
 pub fn matches(db: &Db, terms: &[Term], within: Within) -> Result<Vec<Match>> {
+    if terms.is_empty() {
+        return Ok(vec![]);
+    }
     let (mut seen, mut found) = (HashSet::new(), HashMap::<String, Match>::new());
     let mut asked = vec![];
     for reach in [Reach::Whole, Reach::Starts, Reach::Inside] {

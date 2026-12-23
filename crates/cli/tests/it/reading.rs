@@ -174,7 +174,7 @@ async fn a_client_hears_only_the_channels_it_takes() {
     // The start of the command, without what it prints from then on.
     let bare = next_call(&mut calls).await;
     assert_eq!((&bare["status"], &bare["output"]), (&json!("running"), &Value::Null));
-    core.hear::<messages::Delta>(|delta| delta.text.contains("crate-3")).await;
+    core.hear::<PartChanged>(|told| told.part.text().contains("crate-3")).await;
     // Somebody opens the card: what was printed until now comes at once.
     listen(&late.0, None).await;
     let shown = next_call(&mut late).await;
@@ -182,8 +182,13 @@ async fn a_client_hears_only_the_channels_it_takes() {
 
     core.done(turn.id).await;
     // How it ended is for all of them.
-    for client in [&mut words, &mut calls, &mut late] {
-        let ended = next_call(client).await;
+    for (client, prints) in [(&mut words, false), (&mut calls, false), (&mut late, true)] {
+        let mut ended = next_call(client).await;
+        // One that hears of calls is told once that this one prints, never what.
+        while ended["status"] == "running" {
+            assert!(prints || (ended["output"] == "" && ended["outputDeferred"] == true), "{ended}");
+            ended = next_call(client).await;
+        }
         assert_eq!(ended["status"], json!("done"), "{ended}");
     }
     let wrong = core.misread::<threads::Subscribe>(json!({ "threadId": id, "channels": ["sound"] })).await;
@@ -196,6 +201,7 @@ async fn whoever_comes_back_begins_at_the_first_answer_they_missed() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let id = core.thread(&folder).await.id;
+    core.unsubscribe(id).await;
     let row = async |core: &Core| core.read(id, json!({})).await;
     core.turn(id, "first").await;
     let missed = row(&core).await;
