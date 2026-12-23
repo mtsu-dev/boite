@@ -82,7 +82,8 @@ async fn an_agent_has_boite_as_a_server() {
     assert_eq!(projects["items"].as_array().unwrap().len(), 1, "{projects}");
     assert_eq!(boite.run("boite_delegate_wait", json!({ "timeoutMs": 0 })).await.0["state"], "settled");
     let (refused, is_error) = boite.run("boite_where", json!({ "threadId": "other" })).await;
-    assert_eq!((refused, is_error), (json!({ "error": "arguments.threadId is not known" }), true));
+    let why = "Invalid arguments for tool boite_where: threadId is not one of its arguments";
+    assert_eq!((refused, is_error), (json!({ "error": why }), true));
     let (_, is_error) = boite.run("boite_delegate_result", json!({ "agentId": "nobody", "turnId": "none" })).await;
     assert!(is_error);
 
