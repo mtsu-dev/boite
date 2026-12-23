@@ -137,7 +137,8 @@ controller detaches a worker with a private copy of itself and its signed
 `managed-update.ts` companion, so stopping the core and its supervisor leaves
 the update running. It downloads, verifies and unpacks the exact offered
 version before signalling readiness. The core can cancel before admission;
-a running agent updater holds admission, and active turns use the normal restart handoff.
+a running agent updater holds admission, and active turns go on in the host
+([closing and restart](architecture.md#closing-and-restart)).
 Only admission lets the worker stop the server and activate the prepared
 release, using the same rollback and health checks as the Termux command.
 An offer or channel that changed since the check is refused.
