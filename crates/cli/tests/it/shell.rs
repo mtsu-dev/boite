@@ -251,6 +251,14 @@ async fn an_agent_has_the_commands_as_tools() {
     assert!(stopped["result"]["isError"].is_null() && !child["thread"].is_null(), "{child} {stopped}");
     assert_eq!(tools.end(), (Some(0), String::new()));
 
+    // A script asks and stops speaking at once: it has its answer all the same.
+    let mut script = Tools::of(&agent);
+    script
+        .tell(&json!({ "jsonrpc": "2.0", "id": "last", "method": "tools/call", "params": { "name": "boite_where" } }));
+    script.hears = None;
+    assert_eq!(script.next("last")["result"]["structuredContent"]["result"]["threadId"], json!(thread));
+    assert_eq!(script.end(), (Some(0), String::new()));
+
     // The owner has the app, and is not taken for an agent.
     for token in [String::new(), core.token.clone()] {
         let mut owner = Agent { folder: &folder, has: agent.has.clone() };

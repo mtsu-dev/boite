@@ -20,7 +20,11 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     thread,
 };
-use tokio::{sync::mpsc, task::AbortHandle};
+use tokio::{
+    sync::mpsc,
+    task::JoinHandle,
+    time::{Duration, timeout},
+};
 
 /// The protocols it knows, the newest first.
 const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -29,6 +33,8 @@ const MESSAGE: u64 = 64 << 10;
 /// The largest result it gives, and how much of a larger one.
 const RESULT: usize = 256 << 10;
 const PREVIEW: usize = 4000;
+/// How long its answers may still take once nobody asks any more.
+const LAST: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,7 +66,7 @@ pub async fn run(boite: Boite) -> Result<Said> {
     let tools = serde_json::from_str(include_str!("mcp/tools.json"))?;
     let server: &_ = Box::leak(Box::new(Server { client: boite.client, thread: thread.to_string(), tools }));
     let mut lines = lines();
-    let mut asked = HashMap::<String, AbortHandle>::new();
+    let mut asked = HashMap::<String, JoinHandle<()>>::new();
     while let Some(line) = lines.recv().await {
         let message: Value = match serde_json::from_str(&line?) {
             Ok(message) => message,
@@ -76,15 +82,21 @@ pub async fn run(boite: Boite) -> Result<Said> {
         match message.get("id") {
             Some(id) if !method.is_empty() => {
                 let task = tokio::spawn(answer(server, id.clone(), method, message["params"].clone()));
-                asked.insert(id.to_string(), task.abort_handle());
+                asked.insert(id.to_string(), task);
             }
             // Only the wait ends: what was asked of the core goes on.
             None if method == "notifications/cancelled" => {
-                asked.remove(&message["params"]["requestId"].to_string()).inspect(AbortHandle::abort);
+                asked.remove(&message["params"]["requestId"].to_string()).inspect(JoinHandle::abort);
             }
             _ => {}
         }
     }
+    let answers = async {
+        for answer in asked.into_values() {
+            let _ = answer.await;
+        }
+    };
+    let _ = timeout(LAST, answers).await;
     Said::new([], &())
 }
 
