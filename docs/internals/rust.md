@@ -1,8 +1,9 @@
 # The Rust core
 
 Boite is moving from a Bun core and a Svelte interface to one native program.
-This page is the map of `crates/` and the rules its code follows. The
-TypeScript core still ships, and nothing here replaces it yet.
+This page is the map of `crates/` and the rules its code follows. One word of
+the root `package.json` says which of the two cores a build packs
+([which core is packed](releasing.md#which-core-is-packed)).
 
 The new core speaks the contract of `packages/contracts`, so the current
 interface and the phones connect to it unchanged. It keeps its own journal in
@@ -17,7 +18,6 @@ cargo clippy --workspace --all-targets
 bun scripts/port/wire.ts           # all that those tests heard, against the TypeScript contract
 bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
 bun scripts/port/compare.ts        # what an import brought in, against the journal it came from
-bun scripts/port/ship.ts           # a release for this machine, signed, in a folder: it sends nothing
 bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 ```
 
@@ -529,32 +529,41 @@ merges.
 
 ## The next Boite
 
-`boite install` makes a place: `releases/<version>`, and `current`, a link to the
-one in use. Only a Boite that runs from there, and that has a key compiled in,
-updates itself (`update/`). Its channel is its own: nothing the TypeScript core
-serves is read, and nothing is served yet.
+Where the program is says who brings the next one (`update/place.rs`):
+
+| Place | Who | What this core does |
+| --- | --- | --- |
+| A folder of its own that a systemd service starts, with `boite-core`, `boite` and `ui` | the core | all of it |
+| Beside the controller of Boite Server on a phone | the controller | asks it, and ends when it is ready (`phone.rs`) |
+| The desktop app | the window | tells the owner's other machines how far it is, and passes on what they want (`window.rs`) |
+| An image, or a folder that somebody else looks after | they | says so |
+
+The rest is about the first one. It reads the same releases as the desktop app,
+with the same key: a branch of the repository names the newest one of a channel,
+`latest.json` beside its files has the rest (`release.rs`), and only the
+signature of the archive makes any of it true (`sign.rs`).
 
 - `update/state.rs` says what follows what. The rest of the folder does it.
-- An offer is a signed file (`release.rs`): the channel, the target, the size and
-  digest of the archive, the journals it reads and the host it speaks to. It is
-  believed for its signature, never for its address.
 - An install asks the channel again when its offer is more than a minute old, for ten
   seconds at most, and brings the newest. The one that was offered stands when the
   channel says nothing better. Two releases in a row would stop Boite twice.
-- The core writes `update.json`, leaves its port and becomes `boite change`, which
-  turns the link, starts the new core and waits for its first line. The process id
-  stays, or systemd is told the new one.
-- The new core removes the note in `update::settle`. Before that line it gives the
-  host no order and moves nothing from the log into the journal's file. So a core
-  that ends or hangs before it is undone by turning the link back and, if the
-  journal changed, deleting its log. Nothing is copied, however large the journal, so
-  there is no backup to keep either.
+- The archive is unpacked in `.<folder>-next`, beside the folder in use, and both
+  trade places in one step. The old one stays there until the new one does.
+- The core writes `update.json` in the data folder, leaves its port and becomes
+  `boite-core change`, which has the new program try the journal and becomes it. The
+  process stays the same one all along, so systemd sees a service that never ended.
+- The new core removes the note in `update::settle`. Before that it gives the host no
+  order and moves nothing from the log into the journal's file. So a core that ends
+  or hangs before it is undone by trading the folders back and, if the journal
+  changed, deleting its log. Nothing is copied, however large the journal, so there
+  is no backup to keep either.
 - What comes before `settle` in `server::run` must keep to that.
 - An update waits for the programs of agents being installed or updated, and for
   nothing else. The update of an agent that has not begun goes on with the next
   core (`Known::waits`), before anything of that agent starts. The host goes on
   with the turns. A release that speaks to another host (`host::PROTOCOL`) also
   waits for turns and terminals to end, as that host is replaced with all it runs.
+- What failed is said until there is another release, and is not tried again by itself.
 
 ## What a person sets by hand
 
