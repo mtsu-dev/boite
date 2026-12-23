@@ -185,9 +185,9 @@ impl Old {
     /// The settings that a person chose, and those of them that stay off.
     fn chosen(&self) -> Result<(Map<String, Value>, Vec<&'static str>)> {
         let mut chosen = self.setting::<Map<String, Value>>("settings")?;
-        if self.had_contacts()? {
-            chosen.entry("contacts").or_insert(json!(true));
-        }
+        // From before that was a setting: agents did both.
+        chosen.entry("agentBotCreation").or_insert(json!("free"));
+        chosen.entry("coordinationReach").or_insert(json!("group"));
         let mut held = vec![];
         for name in HELD.into_iter().filter(|_| !self.goes_on()) {
             let value = chosen.remove(name).unwrap_or_default();
@@ -277,7 +277,7 @@ fn push_keys(folder: &Path) -> Result<Option<(String, String)>> {
 }
 
 /// Writes a document of the old Boite under what was chosen here already.
-fn under(tx: &mut Tx, name: &str, there: Value) -> Result<()> {
+pub(super) fn under(tx: &mut Tx, name: &str, there: Value) -> Result<()> {
     if there.is_null() {
         return Ok(());
     }
