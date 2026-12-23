@@ -368,7 +368,7 @@ async fn each_agent_is_told_of_the_skills_for_it() {
     let (root, mut core) = (make(&folder), alone(&folder).await);
     core.keep_agents().await;
     let (_, thread) = born(&mut core, &folder, "Pixel").await;
-    let path = folder.data().join("skills/boite-finding/SKILL.md");
+    let path = folder.data().join("skills").join("boite-finding").join("SKILL.md");
     let (said, skill) = (told(&folder, thread), fs::read_to_string(&path).unwrap());
     let line = format!(
         "boite-finding: When: on a routine or event wake you notice something the user did not ask about and would want to know. Not for: an answer to the user, or the news a routine exists to report.\nFile: {}\n",

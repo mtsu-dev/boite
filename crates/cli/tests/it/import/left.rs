@@ -6,7 +6,7 @@ use super::{
     logged,
     next::{all_here, to_come},
 };
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, soon};
 use api::{Empty, mochis, threads::AboutParams, trash, usage};
 use serde_json::json;
 
@@ -51,6 +51,7 @@ async fn no_conversation_stays_there_without_a_word() {
     let words = folder.journal().query_row(words, [old.to_string()], |row| row.get::<_, i64>(0)).unwrap();
     assert_eq!(words, 0, "nobody could find them");
     let used = core.call::<usage::Get>(AboutParams::default()).await.total.input_tokens;
+    soon("the import is over", async || logged(&folder).contains("1 things could not be read")).await;
     core.stop().await;
     let log = logged(&folder);
     for why in [
@@ -59,7 +60,6 @@ async fn no_conversation_stays_there_without_a_word() {
         "1 conversations stay there: that journal does not say what their project was",
         "1 conversations left the trash: the settings keep none that was deleted that long ago",
         &format!("{odd} stays there: "),
-        "1 things could not be read",
     ] {
         assert!(log.contains(why), "{why}: {log}");
     }
