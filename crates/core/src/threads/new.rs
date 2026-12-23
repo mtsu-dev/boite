@@ -46,8 +46,9 @@ pub async fn create(
 
 pub(super) fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Result<Json<Thread>> {
     let account = tx.get::<Account>(asked.account_id)?;
+    let provider = tx.app.providers.get(&asked.provider_id)?;
     if account.provider_id != asked.provider_id {
-        refuse!("The account {} is not one of {}.", account.label, tx.app.providers.get(&asked.provider_id)?.name);
+        refuse!("The account {} is not one of {}.", account.label, provider.name);
     }
     let title = asked.title.filter(|title| !title.trim().is_empty());
     let made_up = asked.worktree.is_some_and(|worktree| worktree.branch.is_none());
@@ -56,11 +57,11 @@ pub(super) fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Ma
         incognito: asked.incognito,
         // Whoever creates one names it after its first prompt, as this core does: that is nobody's choice of a title.
         title: title.unwrap_or_else(|| UNTITLED.into()),
-        model: asked.model,
+        model: asked.model.or_else(|| provider.default_model()),
         effort: asked.effort,
         speed: asked.speed,
         permission_mode: asked.permission_mode.unwrap_or_default(),
-        context_mode: context::resolve(&*tx.app.providers.get(&account.provider_id)?, asked.context)?,
+        context_mode: context::resolve(&provider, asked.context)?,
         branch: own.map(|made| made.branch.clone()),
         branch_naming_pending: made_up,
         worktree_start: own.map(|made| made.start.clone()),
