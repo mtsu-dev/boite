@@ -55,7 +55,7 @@ async fn an_announcement_is_read_once() {
     ]});
     let address = "raw.githubusercontent.com/mtsu-dev/boite/announcements/announcements.json";
     internet.put(address, file.to_string());
-    let mut core = Core::start_with(&folder, [("BOITE_WEB", internet.address.clone())]).await;
+    let mut core = internet.core(&folder).await;
 
     assert!(core.call::<announcements::List>(Empty {}).await.items.is_empty(), "nobody waits for the internet");
     let told = core.hear::<announcements::State>(|_| true).await;
@@ -67,7 +67,7 @@ async fn an_announcement_is_read_once() {
     core.call::<announcements::MarkRead>(read).await;
     core.stop().await;
 
-    let core = Core::start_with(&folder, [("BOITE_WEB", internet.address.clone())]).await;
+    let core = internet.core(&folder).await;
     let now = core.call::<announcements::List>(Empty {}).await;
     assert_eq!(seen(&now), [("new".into(), true), ("old".into(), false)]);
     assert_eq!(internet.asked(address).len(), 1, "once in six hours is enough");

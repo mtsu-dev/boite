@@ -12,8 +12,12 @@ pub fn bytes(key: Key, with: Modifiers, mode: TermMode) -> Option<String> {
         1 => format!("\x1b[{last}"),
         _ => format!("\x1b[1;{bits}{last}"),
     };
-    let first = |last: char| if bits == 1 { format!("\x1bO{last}") } else { format!("\x1b[1;{bits}{last}") };
-    let number = |code: u8| if bits == 1 { format!("\x1b[{code}~") } else { format!("\x1b[{code};{bits}~") };
+    let first = |last: char| {
+        if bits == 1 { format!("\x1bO{last}") } else { format!("\x1b[1;{bits}{last}") }
+    };
+    let number = |code: u8| {
+        if bits == 1 { format!("\x1b[{code}~") } else { format!("\x1b[{code};{bits}~") }
+    };
     Some(match key {
         Key::Enter => format!("{alt}\r"),
         Key::Tab if with.shift => "\x1b[Z".into(),

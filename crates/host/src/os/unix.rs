@@ -37,7 +37,7 @@ use std::{
     time::Duration,
 };
 use system::Family;
-pub use system::{Changes, FOLLOWS, Orphans, Table, graphics, machine, share_memory, start_key};
+pub use system::{Changes, FOLLOWS, Orphans, Table, Tree, graphics, identity, machine, share_memory, start_key};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
@@ -47,6 +47,15 @@ use tokio::{
 pub type Stream = UnixStream;
 
 pub const NO_BROWSER: &str = "true";
+
+/// A library, with those beside it that it needs: where it looks for them is written in it.
+///
+/// # Safety
+/// The library is one whose start may run in this process.
+pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: the caller's promise.
+    unsafe { libloading::Library::new(path) }
+}
 
 /// A folder nobody but this user can look into.
 pub fn private_folder(dir: &Path) -> io::Result<()> {

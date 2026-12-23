@@ -1,32 +1,32 @@
 //! What an agent did between two things it said: one line, which opens on each step, and a step on what came of it.
 
+mod line;
+mod step;
+
+pub use line::{Line, under};
+
 use crate::{
-    app::Order,
-    diff, edits,
+    edits,
     said::Scene,
-    sheet::{Look, Setter, Sheet, meta},
+    sheet::{Sheet, meta},
     store::Message,
-    theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
-    tool::{self, About},
+    texts::Text,
+    theme::{Face, TEXT_BODY, Theme, icon},
+    tool::{self},
     words::Words,
     work::Source,
 };
 use api::{
     Time, TurnId,
-    messages::{Decision, Part, Thinking, Tool, ToolStatus},
+    messages::{Decision, Part, Thinking, ToolStatus},
     steps::Deed,
 };
-use egui::{Align2, Color32, Galley, Pos2, Rect, TextFormat, pos2, vec2};
-use std::{
-    collections::{HashMap, HashSet},
-    slice,
-    sync::Arc,
-};
+use egui::{Color32, Rect, pos2};
+use step::{Step, steps};
 
+const THINKING: Text = Text("Thinking", "Réflexion");
 pub const LINE: f32 = 30.0;
 pub const MIDDLE: f32 = LINE / 2.0;
-/// Where the words of a line start, after its icon.
-const WORDS: f32 = 33.0;
 pub const GAP: f32 = 4.0;
 /// How far the steps stand in, and what a step opens on in its own line.
 const IN: f32 = 23.0;
@@ -80,142 +80,6 @@ fn shows(thought: &Thinking) -> bool {
     thought.title.is_some() || !thought.text.trim().is_empty() || thought.started_at.is_some_and(lasts)
 }
 
-struct Step<'a> {
-    from: Source,
-    part: &'a Part,
-    about: About,
-    verdict: Option<Decision>,
-    live: bool,
-}
-
-/// The steps of a run, in a turn that goes on or not. What was asked for a call is said on its line, and one that waits
-/// for the person is their card.
-fn steps<'a>(words: &Words, message: &'a Message, run: &[usize], goes: bool) -> Vec<Step<'a>> {
-    let parts = &message.parts;
-    let mut asked = HashMap::new();
-    for at in run {
-        let Part::Permission { tool_name, decision, .. } = &parts[*at] else { continue };
-        let fits = |call: &&usize| {
-            matches!(&parts[**call], Part::Tool(tool) if tool.name == *tool_name) && !asked.contains_key(*call)
-        };
-        let call = run.iter().filter(|call| *call < at).rfind(fits).or_else(|| run.iter().find(fits));
-        asked.insert(*call.unwrap_or(at), *decision);
-    }
-    let step = |index: &usize| {
-        let verdict = asked.get(index).copied();
-        let part = &parts[*index];
-        let live = match part {
-            Part::Tool(call) => call.status == ToolStatus::Running,
-            Part::Thinking(thought) => message.streams() && *index + 1 == parts.len() && thought.finished_at.is_none(),
-            _ => verdict.is_some(),
-        };
-        let shown = !matches!(part, Part::Permission { .. }) || verdict.is_some();
-        (shown && verdict != Some(None)).then(|| Step {
-            from: (message.head.id, *index),
-            part,
-            about: tool::about(words, parts, *index),
-            verdict: verdict.flatten(),
-            // What a stop cut may never have said that it ended.
-            live: live && goes && !matches!(part, Part::Permission { .. }),
-        })
-    };
-    run.iter().filter_map(step).collect()
-}
-
-impl Step<'_> {
-    const fn call(&self) -> Option<&Tool> {
-        if let Part::Tool(call) = self.part { Some(call) } else { None }
-    }
-
-    fn failed(&self) -> bool {
-        self.call().is_some_and(|call| matches!(call.status, ToolStatus::Error | ToolStatus::Denied))
-    }
-
-    /// What the person ran themselves is there to be read: it is open until they fold it.
-    fn is_open(&self, folds: &HashSet<Fold>) -> bool {
-        let own = self.call().is_some_and(|call| call.user_run.is_some());
-        folds.contains(&Fold::Step(self.from)) != own
-    }
-
-    const fn times(&self) -> (Option<Time>, Option<Time>) {
-        match self.part {
-            Part::Tool(call) => (call.started_at, call.finished_at),
-            Part::Thinking(thought) => (thought.started_at, thought.finished_at),
-            _ => (None, None),
-        }
-    }
-
-    fn mark(&self) -> char {
-        match self.call().map(tool::deed) {
-            None => icon::BRAIN,
-            Some(Deed::Command) => icon::TERMINAL,
-            Some(Deed::Read) => icon::FILE_TEXT,
-            Some(Deed::Edit) => icon::FILE_PEN,
-            Some(Deed::Search) => icon::SEARCH,
-            Some(Deed::Web) => icon::GLOBE,
-            Some(Deed::Agent) => icon::BOT,
-            Some(Deed::Other) => icon::WRENCH,
-        }
-    }
-
-    /// What it did, or does: `A lu creer.ts`. A command is itself.
-    fn says(&self, words: &Words) -> String {
-        let name = &self.about.name;
-        let Some(call) = self.call() else {
-            return if name.is_empty() { words.thinking } else { name.trim_end_matches('.') }.into();
-        };
-        let deed = tool::deed(call);
-        match (deed, tool::subject(call)) {
-            (Deed::Command, _) => name.clone(),
-            (Deed::Other, _) => tool::title(call),
-            (Deed::Read | Deed::Edit, Some(path)) => format!("{} {}", words.did(deed, !self.live), file(path)),
-            (_, Some(subject)) => format!("{} {subject}", words.did(deed, !self.live)),
-            (_, None) => words.deeds(deed, 1),
-        }
-    }
-
-    fn line(&self, scene: &Scene, (tally, alone): (bool, bool), width: f32) -> Sheet {
-        let Scene { set, folds, .. } = *scene;
-        let theme = set.theme;
-        let command = self.call().filter(|call| tool::deed(call) == Deed::Command);
-        // It is read in its card: alone it is only counted, except while it runs or when the person ran it.
-        let counted = alone && !self.live && command.is_some_and(|call| call.user_run.is_none());
-        let mono = command.is_some() && !counted;
-        let ink = if self.live { theme.accent } else { theme.muted };
-        let face =
-            if mono { Theme::text(Face::Mono, diff::CODE, ink) } else { Theme::text(Face::Text, TEXT_META, ink) };
-        let says = if counted { label(set.words, slice::from_ref(self)) } else { self.says(set.words) };
-        let mut line = Line::new(set);
-        match (self.about.changed, self.call()) {
-            ((0, 0), Some(call)) if tool::deed(call) != Deed::Command => {
-                let count = call.lines.filter(|lines| *lines > 0).map(|lines| set.words.lines(lines));
-                line.add(8.0, meta(set, count.unwrap_or_default(), theme.suggestion));
-            }
-            (changed, _) if tally => line.add(8.0, diff::tally(set, changed)),
-            _ => {}
-        }
-        line.verdict(self.verdict);
-        if let Some(call) = self.call().filter(|_| self.failed()) {
-            let why = match (call.status, call.exit_code) {
-                (ToolStatus::Denied, _) => set.words.denied.into(),
-                (_, Some(code)) if code != 0 => set.words.exit(code),
-                _ => set.words.failed.into(),
-            };
-            line.dot(theme.danger);
-            line.add(6.0, meta(set, why, theme.muted));
-        }
-        let (from, to) = self.times();
-        line.time(from, to, self.live, true);
-        let opens = tool::opens(self.part).then(|| (self.is_open(folds), Fold::Step(self.from)));
-        line.end(self.mark(), &says, face, width, opens)
-    }
-
-    /// What it opens on, once it is.
-    fn card(&self, scene: &Scene, width: f32) -> Option<Sheet> {
-        card(scene, self.from, width - CARD - 4.0).filter(|_| self.is_open(scene.folds))
-    }
-}
-
 pub fn card(scene: &Scene, from: Source, width: f32) -> Option<Sheet> {
     let part = scene.open.part(from.0, from.1)?;
     tool::card(scene.set, from, part, scene.folds.contains(&Fold::Output(from)), width)
@@ -223,88 +87,6 @@ pub fn card(scene: &Scene, from: Source, width: f32) -> Option<Sheet> {
 
 pub fn file(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
-}
-
-/// What follows the words of a line, from their end, and what of it shows only under the pointer.
-pub struct Line<'a> {
-    set: &'a Setter<'a>,
-    sheet: Sheet,
-    more: Sheet,
-    right: f32,
-    /// What an icon says, in words.
-    tells: String,
-}
-
-impl<'a> Line<'a> {
-    pub fn new(set: &'a Setter<'a>) -> Self {
-        Self { set, sheet: Sheet::default(), more: Sheet::default(), right: 0.0, tells: String::new() }
-    }
-
-    pub fn add(&mut self, gap: f32, galley: Arc<Galley>) {
-        if !galley.is_empty() {
-            let left = self.right + gap;
-            self.right = left + galley.size().x;
-            self.sheet.mark(Align2::LEFT_CENTER, pos2(left, MIDDLE), galley);
-        }
-    }
-
-    fn dot(&mut self, ink: Color32) {
-        let place = Rect::from_center_size(pos2(self.right + 11.0, MIDDLE), vec2(6.0, 6.0));
-        self.sheet.fill(place, 3, ink, Color32::TRANSPARENT);
-        self.right += 14.0;
-    }
-
-    fn verdict(&mut self, verdict: Option<Decision>) {
-        let (theme, words) = (self.set.theme, self.set.words);
-        let (mark, name, ink) = match verdict {
-            Some(Decision::Allow) => (icon::ALLOWED, words.granted, theme.success),
-            Some(Decision::Deny) => (icon::DENIED, words.denied, theme.danger),
-            None => return,
-        };
-        self.add(8.0, self.set.icon(mark, 13.0, ink));
-        self.add(4.0, meta(self.set, name, ink));
-    }
-
-    /// How long it took, or a clock and an arc while it goes on.
-    fn time(&mut self, from: Option<Time>, to: Option<Time>, live: bool, open: bool) {
-        let Some(from) = from else { return };
-        let (set, left) = (self.set, self.right + 8.0);
-        if live {
-            self.sheet.clock(set, Align2::LEFT_CENTER, pos2(left, MIDDLE), from, true);
-            // As wide as an hour in digits, for what follows to stay in place.
-            self.right = left + 90.0;
-        } else if let Some(to) = to.filter(|to| to.0 - from.0 >= SOON) {
-            let time = meta(set, set.words.lasted((to.0 - from.0) as f32 / 1000.0), set.theme.muted);
-            self.right = left + time.size().x;
-            let sheet = if open { &mut self.sheet } else { &mut self.more };
-            sheet.mark(Align2::LEFT_CENTER, pos2(left, MIDDLE), time);
-        }
-    }
-
-    /// The whole line: its words take what room the rest leaves. It is pressed when there is something to open.
-    pub fn end(mut self, mark: char, says: &str, face: TextFormat, width: f32, opens: Option<(bool, Fold)>) -> Sheet {
-        let (mut line, set) = (Sheet::default(), self.set);
-        let after = if opens.is_some() { 28.0 } else { 0.0 };
-        let words = set.line(says, face, width - WORDS - self.right - after);
-        let by = vec2(WORDS + words.size().x, 0.0);
-        if let Some((open, _)) = opens {
-            let chevron = if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT };
-            let at = pos2(self.right + 14.0, MIDDLE);
-            self.more.mark(Align2::CENTER_CENTER, at, set.icon(chevron, 12.0, set.theme.muted));
-        }
-        let place = Rect::from_min_size(Pos2::ZERO, vec2(by.x + self.right + after, LINE));
-        if let Some((_, fold)) = opens {
-            line.press(place, format!("{says}{}", self.tells), Look::Bare, Order::Fold(fold));
-        }
-        line.mark(Align2::CENTER_CENTER, pos2(15.5, MIDDLE), set.icon(mark, 15.0, set.theme.muted));
-        line.mark(Align2::LEFT_CENTER, pos2(WORDS, MIDDLE), words);
-        line.place(&self.sheet, by);
-        let mut more = Sheet::default();
-        more.place(&self.more, by);
-        line.aside(place, more);
-        line.size.y = LINE;
-        line
-    }
 }
 
 /// A run, and what the whole turn changed when its last change is here. Nothing when all of it waits for the person.
@@ -350,11 +132,6 @@ pub fn run(scene: &Scene, message: &Message, run: &[usize], width: f32) -> Sheet
     sheet
 }
 
-pub fn under(sheet: &mut Sheet, more: &Sheet, left: f32) {
-    let top = sheet.size.y + GAP;
-    sheet.place(more, vec2(left, top));
-}
-
 /// What a run says of all its steps.
 fn head(scene: &Scene, steps: &[Step], width: f32) -> Sheet {
     let Scene { set, folds, .. } = *scene;
@@ -395,7 +172,7 @@ fn label(words: &Words, steps: &[Step]) -> String {
     let thinks = steps.last().filter(|last| last.live);
     if thinks.is_some() || calls().next().is_none() {
         let said = steps.iter().rfind(|step| !step.about.name.is_empty());
-        return thinks.or(said).map_or_else(|| words.thinking.into(), |thought| thought.says(words));
+        return thinks.or(said).map_or_else(|| words.say(THINKING).into(), |thought| thought.says(words));
     }
     let mut said: Vec<&str> = Vec::new();
     for summary in calls().map(|(_, call)| call.summary.as_deref().unwrap_or_default().trim()) {
@@ -433,7 +210,7 @@ mod tests {
     use super::*;
     use api::{
         MessageId, ThreadId,
-        messages::{Head, MessageState, Role},
+        messages::{Head, MessageState, Role, Tool},
     };
     use serde_json::json;
 

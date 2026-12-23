@@ -5,7 +5,7 @@ use crate::{
     app::{Order, Shown, View},
     chip,
     store::{Conversation, Message},
-    texts::{NONE, Text},
+    texts::{EFFORT, MODEL, PERMISSION, Text},
     words::Words,
 };
 use api::{
@@ -16,7 +16,7 @@ use api::{
 /// One of them, as the list of what a `/` can become shows it.
 pub struct Own {
     pub name: &'static str,
-    pub takes: Text,
+    pub takes: Option<Text>,
     pub about: Text,
     pub does: Does,
 }
@@ -45,8 +45,8 @@ const LOOP: Text = Text(
     "Repeat a task a set number of times or on a schedule",
     "Répéter une tâche un nombre de fois ou selon un rythme",
 );
-const MODEL: Text = Text("Change the model", "Changer de modèle");
-const EFFORT: Text = Text("Change the reasoning level", "Changer le niveau de raisonnement");
+const CHANGE_MODEL: Text = Text("Change the model", "Changer de modèle");
+const CHANGE_EFFORT: Text = Text("Change the reasoning level", "Changer le niveau de raisonnement");
 const MODE: Text = Text("Change the permission mode", "Changer le mode de permissions");
 
 const NO_QUESTION: Text = Text("Type a question after /btw.", "Écrivez une question après /btw.");
@@ -67,20 +67,20 @@ pub fn own(view: &View, queued: bool) -> Vec<Own> {
     let mut add = |name, takes, about, does| list.push(Own { name, takes, about, does });
     if let Some(open) = here(view) {
         if asides(view) {
-            add("/btw", QUESTION, ASIDE, Does::Writes("/btw ".into()));
+            add("/btw", Some(QUESTION), ASIDE, Does::Writes("/btw ".into()));
         }
         if let Some(order) = undo(open, queued) {
-            add("/undo", NONE, UNDO, Does::Orders(order));
+            add("/undo", None, UNDO, Does::Orders(order));
         }
         if !open.turns.is_empty() {
-            add("!", COMMAND, RUN, Does::Writes("!".into()));
+            add("!", Some(COMMAND), RUN, Does::Writes("!".into()));
         }
     }
-    add("/goal", NONE, GOAL, Does::Writes("/goal ".into()));
-    add("/loop", NONE, LOOP, Does::Writes("/loop ".into()));
-    add("/model", NONE, MODEL, Does::Opens(words.model));
-    add("/effort", NONE, EFFORT, Does::Opens(words.effort));
-    add("/mode", NONE, MODE, Does::Opens(words.permission));
+    add("/goal", None, GOAL, Does::Writes("/goal ".into()));
+    add("/loop", None, LOOP, Does::Writes("/loop ".into()));
+    add("/model", None, CHANGE_MODEL, Does::Opens(words.say(MODEL)));
+    add("/effort", None, CHANGE_EFFORT, Does::Opens(words.say(EFFORT)));
+    add("/mode", None, MODE, Does::Opens(words.say(PERMISSION)));
     list
 }
 
@@ -90,7 +90,9 @@ fn here<'a>(view: &View<'a>) -> Option<&'a Conversation> {
 
 /// Whether the agent answers a question beside its turn.
 fn asides(view: &View) -> bool {
-    let Shown::Thread(thread) = view.shown else { return false };
+    let Shown::Thread(thread) = view.shown else {
+        return false;
+    };
     let agent = view.store.thread(thread).and_then(|thread| view.store.provider(&thread.provider_id));
     agent.is_some_and(|agent| matches!(&*agent.protocol, "claude-sdk" | "echo" | "pi" | "dsh"))
 }
@@ -107,7 +109,9 @@ pub fn read(view: &View, text: &str, queued: bool) -> Option<Result<Order, Text>
     let open = here(view);
     let offered = |name: &str| open.is_some_and(|open| open.commands.iter().any(|command| command.name == name));
     if let Some(command) = text.strip_prefix('!') {
-        let Some(open) = open.filter(|open| !open.turns.is_empty()) else { return Some(Err(NO_THREAD)) };
+        let Some(open) = open.filter(|open| !open.turns.is_empty()) else {
+            return Some(Err(NO_THREAD));
+        };
         let command = command.trim().to_string();
         let run = RunParams { thread_id: open.thread, command };
         return Some(if run.command.is_empty() { Err(NO_COMMAND) } else { Ok(Order::tell::<Run>(run)) });

@@ -8,6 +8,7 @@ mod group;
 pub mod machine;
 mod processes;
 mod screen;
+mod tree;
 pub mod view;
 
 pub use awake::Awake;
@@ -17,6 +18,7 @@ pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
+pub use tree::{Tree, identity};
 
 use super::{Driven, short_name};
 use crate::{command::locate, frame::Exit};
@@ -39,6 +41,7 @@ use windows_sys::Win32::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
     },
+    System::LibraryLoader::LOAD_WITH_ALTERED_SEARCH_PATH,
     System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS},
 };
 
@@ -49,6 +52,16 @@ pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"
 
 /// The system does that well by itself.
 pub fn share_memory() {}
+
+/// A library, with those beside it that it needs: without the flag Windows takes the ones of its own folder first, and
+/// it has an older ONNX Runtime there.
+///
+/// # Safety
+/// The library is one whose start may run in this process.
+pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: the caller's promise.
+    unsafe { libloading::os::windows::Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
+}
 
 /// The system says when a process started, which is enough to know it again.
 pub fn start_key() -> Option<String> {

@@ -19,6 +19,7 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use blake2::{Blake2b512, Digest};
+use boite_core::update::JOURNAL;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use std::{env::consts, fs, os::unix, path::PathBuf};
@@ -32,8 +33,6 @@ type Files<'a> = [(&'a str, &'a [u8])];
 
 const OLD: &str = "2.9.0";
 const NEW: &str = "3.1.0";
-/// The journal of this core, as releases count it.
-const JOURNAL: usize = 1001;
 
 /// Boite in the folder of a server that a service looks after, and what it may become.
 struct Installed {

@@ -213,6 +213,3 @@ pub struct Exited {
     pub id: TerminalId,
     pub exit_code: Option<i32>,
 }
-
-// For the callers that have not moved yet.
-pub type ListParams = ThreadParams;

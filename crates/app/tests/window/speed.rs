@@ -4,7 +4,6 @@
 use super::{Core, Window};
 use api::{
     ThreadId,
-    threads::{Thread, ThreadStatus},
     turns::{self, StartParams},
 };
 use egui::{Key, accesskit::Role};
@@ -24,13 +23,6 @@ impl Core {
         let params: StartParams = serde_json::from_value(params).unwrap();
         self.runtime.block_on(self.client.call::<turns::Start>(&params)).unwrap();
         self.rests(thread);
-    }
-
-    fn rests(&self, id: ThreadId) {
-        let runs = |thread: &Thread| thread.id == id && thread.status != ThreadStatus::Idle;
-        while self.threads().iter().any(runs) {
-            std::thread::sleep(Duration::from_millis(2));
-        }
     }
 }
 

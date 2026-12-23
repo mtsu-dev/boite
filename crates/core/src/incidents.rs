@@ -10,6 +10,7 @@ use crate::{
     Caller,
     devices::Paired,
     error::{Result, refuse},
+    mochis::{self, triggers},
     router::Routes,
     server,
     settings::settings,
@@ -84,12 +85,16 @@ fn project(db: &Db, caller: Caller, Scope { thread_id, project_id }: Scope) -> R
         None if caller.is_agent() => refuse!("incidents: an agent names its own thread"),
         None => None,
     };
+    // A mochi is in no project, and works in all of them.
+    let is_mochi = thread_id.map_or(Ok(None), |thread| mochis::of_thread(db, thread))?.is_some();
     match (of_thread, project_id) {
+        (None, Some(named)) if is_mochi && triggers::is_open(db, named)? => Ok(named),
         (Some(own), Some(named)) if own != named => {
             refuse!("incidents: thread {} reaches only its own project, not {named}", thread_id.expect("it has one"))
         }
         (None, Some(named)) if thread_id.is_none() => Ok(db.get::<Project>(named)?.id),
         (Some(own), _) => Ok(own),
+        (None, _) if is_mochi => refuse!("incidents: name the project they are in, with `--project <id>`"),
         (None, _) if thread_id.is_some() => refuse!("incidents belong to a project, and this conversation has none"),
         (None, _) => refuse!("incidents: threadId or projectId is required"),
     }
@@ -300,7 +305,7 @@ fn save(tx: &mut Tx, incident: &Incident, change: Action, matters: bool) -> Resu
     let critical = matters && incident.status != IncidentStatus::Resolved && incident.priority <= Priority::P1;
     tx.put(incident)?;
     tx.emit(&Changed { project_id: incident.project_id, incident: incident.clone(), change, critical });
-    Ok(())
+    triggers::of_incident(tx, incident, change, critical)
 }
 
 /// What makes two reports the same one.

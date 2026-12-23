@@ -361,6 +361,3 @@ pub struct Changed {
     pub thread_id: ThreadId,
     pub watch: Option<Watched>,
 }
-
-// For the callers that have not moved yet.
-pub type AllowlistParams = ProjectParams;
