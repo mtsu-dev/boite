@@ -13,7 +13,7 @@ use api::{
     turns::{Finished, Operation},
 };
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, time::Duration};
+use std::{cell::Cell, fs, path::PathBuf, time::Duration};
 
 /// Answers with the file named after the question, and keeps count of the questions it answered.
 const GH: &str = r#"
@@ -34,14 +34,14 @@ echo "$what" >> asked
 if [ -e lacks ]; then cat lacks >&2; exit 1; fi
 "#;
 
-/// GitHub, as `gh` shows it.
-pub struct GitHub(PathBuf);
+/// GitHub, as `gh` shows it, and how many of the questions were seen.
+pub struct GitHub(PathBuf, Cell<usize>);
 
 impl GitHub {
     pub fn new(folder: &Folder) -> Self {
         let bin = folder.path().join("bin");
         script(&bin.join("gh"), GH);
-        let github = Self(bin);
+        let github = Self(bin, Cell::new(0));
         github.answer("asked", "");
         github.list("page", &[]);
         github.list("branch", &[]);
@@ -75,10 +75,12 @@ impl GitHub {
         self.answer(&format!("{name}.json"), &found.to_string());
     }
 
+    /// What it was asked since the last time. The file only grows: a question may come as it is read.
     fn asked(&self) -> Vec<String> {
-        let asked = fs::read_to_string(self.0.join("asked")).unwrap();
-        self.answer("asked", "");
-        asked.lines().map(str::to_string).collect()
+        let all = fs::read_to_string(self.0.join("asked")).unwrap();
+        let asked: Vec<_> = all.lines().skip(self.1.get()).map(str::to_string).collect();
+        self.1.set(self.1.get() + asked.len());
+        asked
     }
 }
 
