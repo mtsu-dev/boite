@@ -2,7 +2,7 @@ import { withLoad } from './threads/records.ts';
 import { activityControls, threadActive } from '@boite/contracts';
 import type { ActivityIteration, ActivityTurn, AgentTask, Attachment, ComposerChoice, MessagePart, RpcParams, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { invalidParams, messageOf, refused } from './errors.ts';
+import { invalidParams, journalLocked, messageOf, refused } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
 import { activityResult, loopCommand } from './activity-prompt.ts';
 import { checkAttachmentArray, checkAttachments } from './threads/inputs.ts';
@@ -445,6 +445,8 @@ export class ActivityStore {
     } catch (error) {
       // A persistent agent that is paused or out of budget: the goal waits for it rather than ending.
       if (isAgentHeld(error)) { this.#core.agentRuntime.whenAdmitted(threadId, 'goal', () => this.#run(threadId)); return; }
+      // A held journal lock queued nothing: the goal or loop goes on once it is free.
+      if (journalLocked(error) && !threadActive(this.#core.journal.getThread(threadId)?.status ?? 'idle')) { this.#schedule(threadId, 1_000); return; }
       this.#stop(threadId, error instanceof Error ? error.message : String(error));
     }
   }

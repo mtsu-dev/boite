@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import type { CoordinationPeer, ProcessRecord } from '@boite/contracts';
+import { historyRows } from '../src/journal/usage-sums.ts';
 import { UnattendedWork } from '../src/journal/write-lock.ts';
-import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { echoThread, startTestCore, startTurn, waitFor, type TestCore } from './harness.ts';
 
 let harness: TestCore | undefined;
 let other: Database | undefined;
@@ -73,6 +74,45 @@ test('streamed text outlasts a lock longer than its three attempts', async () =>
   await waitFor(() => JSON.stringify(journal.getMessage('msg_done')?.parts).includes('before and after'));
 });
 
+test('text that waits for a lock stays before the text written as soon as it is gone, and is written once', async () => {
+  harness = await startTestCore();
+  const { journal } = harness.core;
+  const text = () => JSON.stringify(journal.getMessage('msg_open')?.parts);
+  journal.putMessage({ id: 'msg_open', threadId: 'thr_test', turnId: 'trn_test', role: 'assistant', parts: [{ type: 'text', text: 'before' }], state: 'complete', createdAt: 1 });
+  const release = lockJournal(harness);
+  const waits = spyOn(journal.unattended, 'once');
+  journal.appendDelta('thr_test', 'msg_open', 0, ' one');
+  await waitFor(() => waits.mock.calls.length > 0);
+  release();
+  // Its own caller writes this one, before the text that waits is tried again.
+  journal.appendDelta('thr_test', 'msg_open', 0, ' two');
+  journal.flushDeltas();
+  expect(text()).toContain('before one two');
+  await Bun.sleep(450);
+  expect(text()).toContain('"before one two"');
+});
+
+test('what only reads never asks for the write lock another connection keeps', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  await (await startTurn(client, threadId, 'hello')).finished;
+  await waitFor(() => !harness!.core.threads.isBusy(threadId));
+  lockJournal(harness);
+  // A read that asked for the write lock would fail at once.
+  harness.core.journal.db.exec('PRAGMA busy_timeout = 0');
+  const edges = [Date.now() - 86_400_000, Date.now() + 60_000];
+  await client.call('usage.history', { edges });
+  // The same rows read on the journal's own connection, whose transactions lock first by default.
+  expect(historyRows(harness.core.journal.db, edges).threads.length).toBeGreaterThan(0);
+  await client.call('usage.thread', { threadId, edges });
+  await client.call('usage.get', {});
+  expect((await client.call('threads.get', { threadId })).messages.length).toBeGreaterThan(0);
+  expect((await client.call('messages.list', { threadId, from: 0 })).messages.length).toBeGreaterThan(0);
+  expect((await client.call('threads.search', { query: 'hello' })).matches.length).toBeGreaterThan(0);
+  expect((await client.call('threads.list', {})).map(thread => thread.id)).toContain(threadId);
+});
+
 test('a subagent worktree that settles while the journal is locked rejects nothing and stays to settle', async () => {
   harness = await startTestCore();
   const { worktrees } = harness.core.delegation;
@@ -99,6 +139,29 @@ test('a process that starts and exits while the journal is locked keeps its whol
   await waitFor(() => journal.listProcesses('trace-lock', 10).some((row: ProcessRecord) => row.exitedAt !== null));
   expect(journal.listProcesses('trace-lock', 10).map((row: ProcessRecord) => [row.pid, row.exitCode])).toEqual([[child.pid!, 0]]);
 });
+
+test('a letter whose delivery meets a held lock wakes its thread once the lock is gone, without a warning per try', async () => {
+  const h = harness = await startTestCore();
+  const client = await h.connect();
+  const from = (await echoThread(h, client, 'Sender')).threadId;
+  const to = (await echoThread(h, client, 'Recipient')).threadId;
+  const brief = { mode: 'brief', resources: '', remote: false, paused: false } as const;
+  h.core.coordination.configure(from, brief);
+  h.core.coordination.configure(to, { ...brief, paused: true });
+  const letter = await h.core.coordination.send({ threadId: from, to: h.core.coordination.get(to).self, text: 'Coordinate now', requestId: 'one' });
+  const log = spyOn(h.core, 'log');
+  // The lock is met by the delivery itself: taken as the letter's thread may take mail again.
+  h.core.coordination.configure(to, brief);
+  const unlock = lockJournal(h);
+  await Bun.sleep(2_500);
+  expect(h.core.coordination.get(to).messages[0]?.status).toBe('received');
+  unlock();
+  await waitFor(() => h.core.threads.get(to).turns.length === 1, 1_500);
+  await waitFor(() => h.core.coordination.get(to).messages.find(message => message.id === letter.id)?.status === 'delivered', 15_000);
+  expect(h.core.coordination.config(to).paused).toBe(false);
+  expect(h.core.threads.get(to).turns).toHaveLength(1);
+  expect(log.mock.calls.filter(([level, message]) => level === 'warn' && message.includes('database is locked'))).toEqual([]);
+}, 20_000);
 
 test('work put off by a lock runs once, in order, off the event loop, and a long lock is reported once', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'boite-lock-'));
@@ -128,6 +191,13 @@ test('work put off by a lock runs once, in order, off the event loop, and a long
     await waitFor(() => db.query('SELECT n FROM t').all().length > 2);
     expect(db.query('SELECT n FROM t').all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
     expect(db.query('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+    // What comes once the lock is gone goes after what still waits.
+    other.exec('BEGIN IMMEDIATE');
+    work.run('fourth', write(4));
+    other.exec('ROLLBACK');
+    work.run('fifth', write(5));
+    await waitFor(() => db.query('SELECT n FROM t').all().length > 4);
+    expect(db.query('SELECT n FROM t WHERE n > 3 ORDER BY rowid').all()).toEqual([{ n: 4 }, { n: 5 }]);
     // Only a lock is waited for: anything else still reaches the caller, or stops the core.
     expect(() => work.run('broken', () => { throw new Error('not a lock'); })).toThrow('not a lock');
   } finally {

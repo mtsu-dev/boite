@@ -1,6 +1,6 @@
 import type { MessagePart, RpcEvents, ThreadId, ThreadSummary, ThreadWake, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { messageOf } from '../errors.ts';
+import { journalLocked, messageOf } from '../errors.ts';
 import { isAgentHeld } from '../agents/runtime.ts';
 import type { ThreadStore } from '../threads.ts';
 import { withLoad } from './records.ts';
@@ -217,6 +217,7 @@ export class ScheduledWakes {
       } else {
         // Nothing was queued either: the wake stays for the thread's next turn end or the next core.
         this.#log('warn', threadId, `The scheduled wake of turn ${wake.turnId} could not start: ${messageOf(error)}`, 'failed', wake);
+        if (journalLocked(error)) this.#arm(threadId, WAKE_TIMING.graceMs);
       }
     }
     this.#announce(threadId);

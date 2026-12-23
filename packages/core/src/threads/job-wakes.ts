@@ -1,6 +1,6 @@
 import { JOB_WAKE_ID_MAX, JOB_WAKE_PENDING_MAX, JOB_WAKE_SEEN, jobWakePrompt, jobWakeText, type JobWakeResult, type ThreadId, type ThreadSummary, type Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { invalidParams, messageOf, refused } from '../errors.ts';
+import { invalidParams, journalLocked, messageOf, refused } from '../errors.ts';
 import { isAgentHeld } from '../agents/runtime.ts';
 import type { ThreadStore } from '../threads.ts';
 
@@ -183,6 +183,7 @@ export class JobWakes {
       } else {
         // Nothing was queued either: the wake stays for the thread's next turn end or the next core.
         this.#log('warn', threadId, `A BoiteOS job wake could not start: ${messageOf(error)}`, 'failed', jobs.join(','));
+        if (journalLocked(error)) this.#soon(threadId, JOB_WAKE_TIMING.settleMs);
       }
       return null;
     }

@@ -1,15 +1,10 @@
 import type { Database } from 'bun:sqlite';
+import { journalLocked } from '../errors.ts';
 
 /** How long work put off by a held lock waits before it tries again. */
 const RETRY_MS = 200;
 /** A lock held this long is reported, once. A checkpoint holds it for milliseconds. */
 const REPORT_MS = 5_000;
-
-/** Another connection kept the write lock for as long as a write waits for it. */
-export function journalLocked(error: unknown): boolean {
-  const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
-  return typeof code === 'string' && code.startsWith('SQLITE_BUSY');
-}
 
 /**
  * `db.transaction` takes the write lock before its first read. SQLite skips

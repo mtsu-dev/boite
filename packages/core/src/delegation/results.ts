@@ -1,10 +1,9 @@
 import type { AgentLetter, BackgroundTask, DelegatedAgent, ThreadSummary, MessagePart, DelegationResultPage, DelegationWaitResult, RpcParams, ThreadId, Turn, Usage } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { Connection } from '../router.ts';
-import { invalidParams, messageOf, refused } from '../errors.ts';
+import { invalidParams, journalLocked, messageOf, refused } from '../errors.ts';
 import { spoken } from '../coordination-lookup.ts';
 import { usageGroups } from '../journal/usage-sums.ts';
-import { journalLocked } from '../journal/write-lock.ts';
 import { usageTotal } from '../usage.ts';
 import { awaitingChildResult, taskTurn } from './completion.ts';
 import { clearComposerResult, hasComposerResult, pendingComposerResults } from './composer-results.ts';

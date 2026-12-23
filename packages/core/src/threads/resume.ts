@@ -7,7 +7,7 @@ import { stageComposerResult } from '../delegation/composer-results.ts';
 import { LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
 import type { ParentLink } from '../delegation/remote-wire.ts';
-import { messageOf, refused } from '../errors.ts';
+import { journalLocked, messageOf, refused } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { withLoad } from './records.ts';
@@ -513,8 +513,14 @@ export class ResumePlanner {
       sent = turn.id;
       this.log('info', threadId, `Turn ${turn.id} resumes the thread after turn ${plan.turnId} stopped (${plan.reason})`, 'started', plan);
     } catch (error) {
-      failure = messageOf(error);
-      this.log('warn', threadId, `The ${what(plan)} of turn ${plan.turnId} could not start: ${failure}`, 'failed', plan);
+      if (journalLocked(error)) {
+        // A held journal lock refuses nothing: the plan stands, not dispatching, for the caller's next try, unless its turn is already in.
+        sent = (this.#core.journal.turnRequest(threadId, requestId(plan.turnId, limit))?.turn_id ?? null) as TurnId | null;
+        if (sent === null) { this.#cached = { ...this.#load(), [threadId]: entry }; throw error; }
+      } else {
+        failure = messageOf(error);
+        this.log('warn', threadId, `The ${what(plan)} of turn ${plan.turnId} could not start: ${failure}`, 'failed', plan);
+      }
     }
     const after = this.#load();
     const updated = settled(after[threadId] ?? entry, plan, sent);
@@ -522,8 +528,10 @@ export class ResumePlanner {
     // Refused before any turn or receipt: a later switch to a selection that can take the request may still resume it.
     if (failure && plan.reason === 'limit' && !plan.delegated && this.#core.journal.turnRequest(threadId, requestId(plan.turnId, true)) === null) delete updated.handled;
     after[threadId] = updated;
-    if (sent) this.#save(after);
-    else {
+    if (sent) {
+      // Its turn is in: a held journal lock leaves the row to the next save, and to the turn's receipt after a restart.
+      try { this.#save(after); } catch (error) { if (!journalLocked(error)) throw error; this.#cached = after; }
+    } else {
       try { this.#save(after, this.#owedResult(threadId, plan)); }
       catch (error) {
         // Refused with no receipt, and the refusal not saved: the plan stands, not dispatching, and is decided again.

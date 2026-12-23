@@ -3,7 +3,7 @@ import type { Core } from '../core.ts';
 import { assertDriverRunnable, getDriver, releaseThread } from '../drivers/index.ts';
 import type { TurnHandle, TurnResult } from '../drivers/types.ts';
 import { prepareAnswerImages } from '../answer-images.ts';
-import { messageOf, refused, RpcFailure } from '../errors.ts';
+import { journalLocked, messageOf, refused, RpcFailure } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { reportSettlementError, settleTurn } from './turn-settlement.ts';
 import type { ThreadStore } from '../threads.ts';
@@ -95,9 +95,28 @@ export class TurnRunner {
   private prepareWake(turnId: TurnId, threadId: ThreadId): boolean {
     try { return this.#core.coordination.prepareWake(threadId, turnId); } catch (error) {
       if (error instanceof RpcFailure) return false;
+      // The scheduler starts it again.
+      if (journalLocked(error)) throw error;
       this.threads.markQueuedStopped(turnId);
       throw error;
     }
+  }
+
+  /** A held journal lock puts a start off: the turn, still queued, begins once the lock is gone, unless a Stop comes first. */
+  async #beginLater(state: TurnAttemptState, begin: () => void): Promise<void> {
+    const { signal } = state.stop;
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    signal.addEventListener('abort', () => resolve(), { once: true });
+    this.#core.journal.unattended.run('turn start', () => {
+      if (signal.aborted) return;
+      try { begin(); resolve(); }
+      catch (error) {
+        if (journalLocked(error)) throw error;
+        reject(error);
+      }
+    });
+    await promise;
+    signal.throwIfAborted();
   }
 
   async runTurn(turnId: TurnId, threadId: ThreadId): Promise<void> {
@@ -150,7 +169,13 @@ export class TurnRunner {
     };
     try {
       if (quota) state.quota = this.#quotaLaunch(state, queued, quota, begin);
-      else begin();
+      else {
+        try { begin(); }
+        catch (error) {
+          if (!journalLocked(error)) throw error;
+          await this.#beginLater(state, begin);
+        }
+      }
       // A delegated agent with a worktree of its own: made from its parent's HEAD before the agent starts in it.
       const entering = this.#core.delegation.worktrees.enter(threadId, () => {
         if (state.stop.signal.aborted) throw refused('worktree preparation was stopped');
@@ -340,14 +365,8 @@ export class TurnRunner {
     this.#core.workforce.newSessions.applyWaiting(threadId, turnId);
     const { pendingWakes } = this.threads.deferred;
     if (next.archived) pendingWakes.delete(threadId);
-    // First, so the output the agent wrote by itself goes before any held answer. Taken as it starts: a prompt accepted
-    // while a held journal lock puts this off takes that output itself.
-    else if (pendingWakes.has(threadId)) setTimeout(() => this.#core.journal.unattended.run('background wake', () => {
-      const woke = pendingWakes.get(threadId);
-      if (woke === undefined) return;
-      pendingWakes.delete(threadId);
-      this.threads.deferred.wake(threadId, woke);
-    }), 0);
+    // First, so the output the agent wrote by itself goes before any held answer.
+    else if (pendingWakes.has(threadId)) setTimeout(() => this.threads.deferred.wakePending(threadId), 0);
     // Answers that came in while this turn could not take them go out now. A
     // stopped or failed turn keeps them for the next prompt the user sends.
     if (result.status === 'done' && !next.archived && this.threads.deferred.deferredAnswers.has(threadId)) {

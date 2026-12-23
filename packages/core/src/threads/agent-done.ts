@@ -1,7 +1,7 @@
 import type { AgentDone, Message, SchedulerState, ThreadId } from '@boite/contracts';
 import { recordKey } from '../composer-storage.ts';
 import type { Core } from '../core.ts';
-import { messageOf, refused } from '../errors.ts';
+import { journalLocked, messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
 import { assertIdleFamily } from './completion.ts';
@@ -47,7 +47,7 @@ export class AgentDoneRequests {
     assertIdleFamily(this.#core, threadId, 'explicit');
     this.#assertNoInput(threadId);
     this.#waiting.set(threadId, now);
-    setImmediate(() => this.#core.journal.unattended.run('agent Done', () => this.#settle(threadId)));
+    setImmediate(() => this.#settle(threadId));
     return { threadId, when: thread.unread && !now ? 'read' : 'done' };
   }
 
@@ -89,15 +89,18 @@ export class AgentDoneRequests {
     });
   }
 
+  /** The request waits until its outcome is written: a held journal lock runs this again. */
   #settle(threadId: ThreadId): void {
-    const now = this.#waiting.get(threadId);
-    if (now === undefined || !this.#waiting.delete(threadId) || this.#core.journal.isClosed()) return;
-    const thread = this.#core.journal.getThread(threadId);
-    if (!thread || thread.archived) return;
-    this.#apply(threadId, () => {
-      // The user has not read the answer yet: the thread waits for that read, listed in Activity.
-      if (thread.unread && !now) saveThread(this.#core, { ...thread, agentDoneAt: Date.now() }, 'thread.updated');
-      else this.#archive(threadId);
+    this.#core.journal.unattended.run('agent Done', () => {
+      const now = this.#waiting.get(threadId);
+      if (now === undefined || this.#core.journal.isClosed()) return;
+      const thread = this.#core.journal.getThread(threadId);
+      if (thread && !thread.archived) this.#apply(threadId, () => {
+        // The user has not read the answer yet: the thread waits for that read, listed in Activity.
+        if (thread.unread && !now) saveThread(this.#core, { ...thread, agentDoneAt: Date.now() }, 'thread.updated');
+        else this.#archive(threadId);
+      });
+      this.#waiting.delete(threadId);
     });
   }
 
@@ -108,6 +111,7 @@ export class AgentDoneRequests {
       assertIdleFamily(this.#core, threadId, 'explicit');
       step();
     } catch (error) {
+      if (journalLocked(error)) throw error;
       const reason = messageOf(error);
       kept();
       this.#core.log('info', `thread ${threadId}: the agent asked for Done, the thread stays open: ${reason}`, { source: 'threads', threadId });
@@ -140,12 +144,15 @@ export class AgentDoneRequests {
     }
   }
 
-  /** A line of the timeline from the core, on the thread's last turn. */
+  /** A line of the timeline from the core, on the thread's last turn. Apart from the write it tells of, which a held lock would else run again. */
   #line(threadId: ThreadId, text: string): void {
-    const turnId = this.#core.journal.lastTurn(threadId)?.id ?? newId('trn_');
-    const message: Message = { id: newId('msg_'), threadId, turnId, role: 'system', parts: [{ type: 'text', text }], state: 'complete', createdAt: Date.now() };
-    this.#core.journal.append({ type: 'thread.done.note', threadId, version: 1, payload: message }, () => this.#core.journal.putMessage(message));
-    this.#core.bus.emit('message.started', message);
-    this.#core.bus.emit('message.completed', { threadId, messageId: message.id, state: 'complete' });
+    this.#core.journal.unattended.run('agent Done line', () => {
+      if (this.#core.journal.isClosed()) return;
+      const turnId = this.#core.journal.lastTurn(threadId)?.id ?? newId('trn_');
+      const message: Message = { id: newId('msg_'), threadId, turnId, role: 'system', parts: [{ type: 'text', text }], state: 'complete', createdAt: Date.now() };
+      this.#core.journal.append({ type: 'thread.done.note', threadId, version: 1, payload: message }, () => this.#core.journal.putMessage(message));
+      this.#core.bus.emit('message.started', message);
+      this.#core.bus.emit('message.completed', { threadId, messageId: message.id, state: 'complete' });
+    });
   }
 }

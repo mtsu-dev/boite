@@ -47,8 +47,7 @@ import {
   type CoordinationPeer, type Os, type RpcParams, type ThreadSummary, type WorkFolderCount,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { messageOf, refused, RpcFailure } from '../errors.ts';
-import { journalLocked } from '../journal/write-lock.ts';
+import { journalLocked, messageOf, refused, RpcFailure } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { moveHistory, type MoveHistory } from '../threads/move-history.ts';
 import { PeerGone, PeerRefusal } from '../coordination-wire.ts';
@@ -172,8 +171,12 @@ export class BotMoves {
       // The owner wrote to the bot while it travelled: its turn ends here, and the same requestId finishes the move after.
       if (thread !== null) this.#idle(leaving, thread, requestId);
       this.#leave(leaving, thread, peer);
-      this.#core.journal.setSetting(`${MOVED_OUT}${requestId}`, result);
-      this.#core.journal.deleteSetting(`${MOVING_OUT}${requestId}`);
+      // Its records are gone from here, so no retry starts from them: what is left to write waits out a held journal lock.
+      this.#core.journal.unattended.run('agent move', () => {
+        this.#forget(leaving, thread);
+        this.#core.journal.setSetting(`${MOVED_OUT}${requestId}`, result);
+        this.#core.journal.deleteSetting(`${MOVING_OUT}${requestId}`);
+      });
       return result;
     } finally { this.#moving.delete(agent.id); }
   }
@@ -326,7 +329,7 @@ export class BotMoves {
       // A turn the owner started on the way: the move waits for that one too, with the same request.
       if (reason === 'turn-in-flight') return;
       // Nor does a held journal lock say anything against the move: the same request goes again.
-      if (journalLocked(error)) {
+      if (journalLocked(error) && this.#queued.has(agent.id)) {
         this.#retryAt.set(agent.id, Date.now() + this.retryMs);
         this.#core.agentRuntime?.nudge(this.retryMs);
         return;
@@ -592,7 +595,7 @@ export class BotMoves {
     return refused(`agents.move: ${peer.name} did not answer (${error instanceof Error ? error.message : String(error)}); the mochi stays here, and the same requestId tries again without moving it twice`, { field: 'machine', machine, reason: 'unreachable' });
   }
 
-  /** The target holds the bot: this machine keeps its thread, archived with a line, and nothing else of it. */
+  /** The target holds the bot: this machine keeps its thread, archived with a line, and nothing else of it (`#forget`). */
   #leave(agent: AgentProfile, thread: ThreadSummary | null, peer: CoordinationPeer): void {
     if (agent.builtin === 'contacts') {
       for (const contact of this.#core.contacts.list()) this.#core.contacts.messages.deferQueued(contact);
@@ -601,7 +604,6 @@ export class BotMoves {
       this.#core.agentRuntime.line(agent.id, `Moved to ${peer.name}`);
       if (!thread.archived) this.#core.threads.archive(thread.id, true);
     }
-    const path = this.#store.resident.brainPath(agent.id);
     this.#core.bus.afterCommit(() => {
       this.#store.records.transaction(() => {
         for (const routine of this.#store.records.list('routine').filter(r => r.agentId === agent.id)) this.#store.records.remove('routine', routine.id);
@@ -612,6 +614,10 @@ export class BotMoves {
         this.#store.records.remove('profile', agent.id);
       });
     });
+  }
+
+  /** What is left of a bot whose records are gone: its settings, its brain folder's name, what others show of it. Safe to run again. */
+  #forget(agent: AgentProfile, thread: ThreadSummary | null): void {
     this.#core.agentRuntime.forget(agent.id);
     this.#unqueue(agent.id);
     // Its settings: every key that ends with the bot's or its thread's id.
@@ -619,6 +625,7 @@ export class BotMoves {
     const keys = this.#core.journal.db.query("SELECT key FROM settings WHERE key LIKE 'agents:%' OR key LIKE 'group-bots:%' OR key LIKE 'resident-follow:%'").all() as { key: string }[];
     for (const { key } of keys) if (ends.some(end => key.endsWith(end)) && !key.startsWith(MOVED_OUT)) this.#core.journal.deleteSetting(key);
     // The brain stays on disk under another name: nothing the bot wrote is deleted.
+    const path = this.#store.resident.brainPath(agent.id);
     if (existsSync(path)) {
       try { renameSync(path, `${path}-moved-${new Date().toISOString().replace(/[:.]/g, '-')}`); }
       catch (error) { this.#core.log('warn', `agent ${agent.id}: its brain folder ${path} stays as it is after the move: ${String(error)}`); }

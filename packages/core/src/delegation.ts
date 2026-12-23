@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { CONVERSATION_PROFILE_ID, delegationAnswerable as answerable, delegationReply, nativeAgentsOfTool, processAgentCommand, type RpcEvents } from '@boite/contracts';
 import type { AgentLetter, DelegatedAgent, DelegationConfig, DelegationModels, DelegationResumed, DelegationView, PauseOrigin, PermissionRequest, Principal, QuestionRequest, RequestId, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { invalidParams, messageOf, refused, requiredText as text } from './errors.ts';
+import { invalidParams, journalLocked, messageOf, refused, requiredText as text } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
 import { anyModel, catalog, conversationRoute, discover, PROBE_TIMEOUT_MS, readNamed, resolveRoute, type ChildRoute, type RouteRequest } from './delegation/routes.ts';
 import { memberModels, memberNamed } from './threads/group-spawn.ts';
@@ -534,14 +534,14 @@ export class Delegation {
           if (this.#live()) for (const letter of letters) this.#update(letter, 'uncertain', this.#stopped.has(threadId) ? 'Stopped while awaiting provider acknowledgement; not retried' : messageOf(error));
         }
       } else {
-        const turn = this.#core.threads.startTurn(threadId, prompt, mailOrigin(Boolean(thread.parentThreadId || this.remote.parentOf(threadId)), letters));
-        // The scheduler may have started it synchronously before startTurn returns.
-        for (const letter of letters) this.#update(letter, 'uncertain', `${turn.status === 'queued' && this.#core.journal.getTurn(turn.id)?.status === 'queued' ? 'Queued for' : 'Awaiting'} provider turn ${turn.id}`);
+        // In the commit that queues their turn: a write that failed after it would send them again. `prepareTurn` then reads them as awaiting.
+        const persistAdmission = (turn: Turn) => { for (const letter of letters) this.#update(letter, 'uncertain', `Queued for provider turn ${turn.id}`); return () => {}; };
+        this.#core.threads.startTurn(threadId, prompt, mailOrigin(Boolean(thread.parentThreadId || this.remote.parentOf(threadId)), letters), { persistAdmission });
       }
     } catch (error) {
       // A persistent agent that is paused or out of budget: the results wait in its inbox.
       if (isAgentHeld(error)) { this.#core.agentRuntime.whenAdmitted(threadId, 'delegation', () => this.#kick(threadId)); return; }
-      for (const letter of letters) this.#update(letter, 'rejected', messageOf(error));
+      if (journalLocked(error)) this.#schedule(); else for (const letter of letters) this.#update(letter, 'rejected', messageOf(error)); // A held journal lock refuses no mail: the next sweep takes it.
     } finally { release(); }
   }
   /**

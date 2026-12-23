@@ -10,7 +10,7 @@ import type {
   WorkflowShape, WorkflowStepPlan, WorkflowStepStatus, WorkflowTemplate,
 } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { invalidParams, messageOf, refused } from './errors.ts';
+import { invalidParams, journalLocked, messageOf, refused } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
 import { checkContext } from './context-mode.ts';
 import { newId } from './ids.ts';
@@ -705,6 +705,7 @@ export class Workflows {
         return () => this.#published(accepted);
       } });
     } catch (error) {
+      if (journalLocked(error)) return this.#later(() => this.#deliver(run.id));
       // Said on the run, so the panel shows why the summary is held rather than waiting in silence.
       const reason = messageOf(error);
       // A persistent agent that is paused or out of budget gets the summary once it may run.
@@ -727,12 +728,15 @@ export class Workflows {
     const notice = failed.length ? failureNotice(run, failed) : checkpointNotice(run, held);
     const what = failed.length ? 'failure' : 'checkpoint';
     try {
-      this.#core.threads.startTurn(root.id, { prompt: notice.prompt, display: notice.display }, { kind: 'delegation' });
-      this.#mutate(run.id, current => {
-        if (failed.length) current.failuresNoticed = [...current.failuresNoticed ?? [], ...notice.keys];
-        else current.checkpointsNoticed = [...current.checkpointsNoticed ?? [], ...notice.keys];
-      });
+      this.#core.threads.startTurn(root.id, { prompt: notice.prompt, display: notice.display }, { kind: 'delegation' }, { persistAdmission: () => {
+        // As the summary's: a write that failed after the turn was queued would send the notice again.
+        if (failed.length) run.failuresNoticed = [...run.failuresNoticed ?? [], ...notice.keys];
+        else run.checkpointsNoticed = [...run.checkpointsNoticed ?? [], ...notice.keys];
+        this.#write(run);
+        return () => this.#published(run);
+      } });
     } catch (error) {
+      if (journalLocked(error)) return this.#later(() => this.#notice(run.id));
       if (isAgentHeld(error)) this.#core.agentRuntime.whenAdmitted(root.id, `workflow-${what}s:${run.id}`, () => this.#notice(run.id));
       this.#core.log('warn', `workflow ${run.id} ${what} not told to ${root.id}: ${messageOf(error)}`);
     }

@@ -5,7 +5,7 @@ import type { Journal } from '../journal.ts';
 import { isNativeAgentPart } from './native-agent-parts.ts';
 import { copyStreamMessageSearch, refreshStreamMessageSearch } from './message-search.ts';
 import { runWrite } from './statements.ts';
-import { journalLocked } from './write-lock.ts';
+import { journalLocked } from '../errors.ts';
 import { copyBlobs, hydratePart, storePart, storeParts } from './part-blobs.ts';
 
 function searchable(part: MessagePart | undefined): boolean {
