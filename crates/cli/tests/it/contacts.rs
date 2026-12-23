@@ -4,6 +4,7 @@
 mod chats;
 mod held;
 mod letters;
+mod machines;
 mod network;
 mod operator;
 mod settled;
