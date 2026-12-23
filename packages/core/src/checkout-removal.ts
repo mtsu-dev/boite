@@ -33,15 +33,16 @@ interface Occupant { thread: ThreadSummary; draft: boolean }
 async function occupancy(core: Core, path: string, retiring: ThreadId | readonly ThreadId[] = []): Promise<() => Occupant | null | 'moved'> {
   const retiringIds: readonly ThreadId[] = typeof retiring === 'string' ? [retiring] : retiring;
   const key = await realKey(path);
-  const folders = (): string[] => [...core.journal.threadFolders(), ...core.drafts.threads().map(thread => thread.cwd)];
+  const folders = (drafts: readonly ThreadSummary[]): string[] => [...core.journal.threadFolders(), ...drafts.map(thread => thread.cwd)];
   const keys = new Map<string, string>();
-  await Promise.all([...new Set(folders())].map(async cwd => { keys.set(cwd, await realKey(cwd)); }));
+  await Promise.all([...new Set(folders(core.drafts.threads()))].map(async cwd => { keys.set(cwd, await realKey(cwd)); }));
   return () => {
-    if (folders().some(cwd => !keys.has(cwd))) return 'moved';
+    const drafts = core.drafts.threads();
+    if (folders(drafts).some(cwd => !keys.has(cwd))) return 'moved';
     const here = new Set([...keys].filter(([, at]) => inside(key, at)).map(([cwd]) => cwd));
     const occupants: Occupant[] = [
       ...core.journal.listThreadsInFolders([...here]).map(thread => ({ thread, draft: false })),
-      ...core.drafts.threads().filter(thread => here.has(thread.cwd)).map(thread => ({ thread, draft: true })),
+      ...drafts.filter(thread => here.has(thread.cwd)).map(thread => ({ thread, draft: true })),
     ];
     return occupants.find(({ thread, draft }) => {
       // Only the cleanup's own idle rows may relinquish their checkout without archive.
