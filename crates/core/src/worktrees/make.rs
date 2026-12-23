@@ -83,9 +83,10 @@ async fn make(app: &'static App, project: &Project, New { branch, title, start }
 
 /// Where the worktree of a branch goes.
 pub async fn place(app: &'static App, project: &Project, branch: &str) -> Result<PathBuf> {
-    let mut path = storage(app, project).await?.join(slug(branch));
+    let name = slug(branch.strip_prefix("boite/").unwrap_or(branch));
+    let mut path = storage(app, project).await?.join(&name);
     if fs::try_exists(&path).await? {
-        path.set_file_name(format!("{}-{}", slug(branch), random()));
+        path.set_file_name(format!("{name}-{}", random()));
     }
     Ok(path)
 }

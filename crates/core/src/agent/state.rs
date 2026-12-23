@@ -46,7 +46,7 @@ fn version(view: &View) -> Result<Version> {
         channel: view.app.channel.clone(),
         track: (own.mode == Mode::Systemd).then_some(own.channel),
         platform: consts::OS.into(),
-        arch: consts::ARCH.into(),
+        arch: update::PROCESSOR.into(),
         build: "executable".into(),
         bun: None,
     })
