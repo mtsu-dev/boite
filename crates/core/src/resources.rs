@@ -120,8 +120,10 @@ async fn look(app: &'static App, guard: &mut Guard, followed: &mut Vec<ChildId>)
     let inside = before.into_iter().filter(|child| !watched.contains(child)).chain(watched.iter().copied()).collect();
     let measures = app.host.measure(inside).await;
     for measure in measures.iter().filter(|measure| !measure.inside.is_empty()) {
-        if let Some(run) = runs.iter().find(|run| run.child == measure.child) {
-            processes::follow(app, run.thread, measure)?;
+        let Some(run) = runs.iter().find(|run| run.child == measure.child) else { continue };
+        // On a full disk nothing is written down, and the memory is still looked after.
+        if let Err(error) = processes::follow(app, run.thread, measure) {
+            log!("{}: what its agent started is not written down: {error:?}", run.thread);
         }
     }
     guard.check(app, &settings, &runs, &measures).await?;
