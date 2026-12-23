@@ -284,6 +284,41 @@ fn what_a_bot_writes_anew_is_told_when_it_counts_findings() {
     assert_eq!((said[2].len(), said[3].len()), (0, 0), "{said:?}");
 }
 
+/// As `pr-watches:<conversation>` had it.
+#[test]
+fn what_an_agent_was_told_before_the_change_of_core_is_not_told_again() {
+    let build = || Run { url: "https://x/1".into(), ..run("ci / build", Failed, "2026-12-02T10:05:00Z") };
+    let status = || Run { workflow: None, url: String::new(), finished: String::new(), ..run("deploy", Failed, "") };
+    let base = |at: &str| BaseRun { sha: "b".into(), run: run("ci / test", Failed, at) };
+    let now = |at: &str, build: Run, remarks: Vec<Remark>| Reading {
+        base: Some(base(at)),
+        remarks: Some(remarks),
+        ..reading(vec![build, status()])
+    };
+    let known = json!({
+        "head": "aaaaaaaaaa", "failed": ["ci / build", "deploy"], "passed": [], "conflicting": false,
+        "failedRuns": {
+            "ci / build": json!(["FAILURE", "https://x/1", "1", "2026-12-02T10:05:00Z"]).to_string(),
+            "deploy": json!(["FAILURE", ""]).to_string(),
+        },
+        "baseFailure": json!(["b", "ci / test", "FAILURE"]).to_string(), "baseFailureAt": "2026-12-01T10:00:00Z",
+        "remarksThrough": "2026-12-02T10:00:00.000Z", "remarkIds": ["comment:1"],
+        "bodies": ["comment:1#0123456789abcdef"],
+    });
+    let memory = Memory::from(serde_json::from_value::<Known>(known).unwrap());
+    let old = || remark("IC_1", "Grace", "2");
+    let told = |reading: Reading| -> Vec<String> {
+        news(&memory, &reading).0.iter().flat_map(Change::lines).map(|line| line.trim().to_string()).collect()
+    };
+    assert_eq!(told(now("2026-12-01T10:00:00Z", build(), vec![old()])), NONE);
+
+    let again = Run { finished: "2026-12-02T11:05:00Z".into(), ..build() };
+    let new = told(now("2026-12-01T11:00:00Z", again, vec![old(), remark("IC_2", "Grace", "3")]));
+    assert_eq!(new.iter().filter(|line| line.contains("ci / build") || line.contains("ci / test")).count(), 2);
+    assert_eq!(new.iter().filter(|line| line.contains("Grace says")).count(), 1, "{new:?}");
+}
+
+
 #[test]
 fn an_agent_that_was_shown_nothing_hears_of_what_comes_later() {
     let at = Time::now();
