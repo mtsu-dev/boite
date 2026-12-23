@@ -2,7 +2,7 @@
 
 use super::agent::Agent;
 use crate::{
-    App, background,
+    App,
     errand::patience,
     error::Result,
     settings::settings,
@@ -18,14 +18,16 @@ use tokio::time::Instant;
 
 /// How often the clients see the output of a call that runs, which a person watches rather than reads.
 const GLANCE: Duration = Duration::from_millis(100);
-/// How long an agent has to end by itself, before it is killed.
-pub const PATIENCE: Duration = Duration::from_secs(10);
+/// How long an agent has to end by itself, before it is told to.
+pub const PATIENCE: Duration = Duration::from_secs(5);
+/// How long it has from then on, before it is killed.
+const DIES: Duration = Duration::from_secs(2);
 /// How long it has to stop its turn. A person waits for it.
 const STOPS: Duration = Duration::from_secs(4);
 /// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
 const ONLY_COPY: u32 = 60;
 /// How long it has to tell of what it left running, once that ended.
-const LINGERS: Duration = background::GRACE;
+const LINGERS: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy)]
 pub enum Due {
@@ -166,12 +168,12 @@ impl Agent {
                     }
                     self.close();
                     self.opening = None;
-                    self.child.kill(PATIENCE / 5);
+                    self.child.kill(DIES);
                 }
             }
             Due::Kill => {
                 self.kill_at = None;
-                self.child.kill(PATIENCE / 5);
+                self.child.kill(DIES);
             }
         }
         Ok(())
