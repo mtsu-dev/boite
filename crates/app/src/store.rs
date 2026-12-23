@@ -1,42 +1,34 @@
-//! What the window knows of the core: a copy that each piece of news changes, and nothing else does.
+//! What the window knows of the core: a copy that each [`Change`] it says makes, and nothing else does.
 
+mod changes;
+mod events;
 mod news;
 mod open;
+mod requests;
+mod threads;
 
-pub use news::News;
+pub use news::{Change, News, Said};
 pub use open::{Conversation, Doing, Message};
+pub use requests::{Request, Which};
+pub use threads::Threads;
 
-use crate::{
-    choices,
-    chords::Chords,
-    facts::{Fact, Facts},
-    mochis::{self, Mochi},
-    order::spoken,
-    terminal::Shells,
-};
+use crate::{chords::Chords, facts::Facts, mochis::Mochi, order::spoken, terminal::Shells};
 use api::{
-    Json, ProjectId, QuestionId, RequestId, ThreadId, Time,
+    Json, ProjectId, ThreadId,
     accounts::{Account, AccountStatus, Login},
     composer::Choice,
-    keybindings,
     mcp::SignIn,
-    messages::{self, Part},
-    permissions::Permission,
-    projects::Project,
+    messages,
+    projects::{Category, Project},
     providers::Provider,
     pulls::Badge,
-    questions::Question,
     settings::ModelFavorite,
-    steps::{Step, Work},
-    threads::{Thread, ThreadStatus},
-    windows::{Ask, PATIENCE},
+    steps::Step,
+    threads::Thread,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use std::{
-    cmp::Reverse,
-    collections::{HashMap, HashSet},
-};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub struct Store {
@@ -46,6 +38,7 @@ pub struct Store {
     /// The projects were heard: that there is none means it.
     pub listed: bool,
     pub projects: Vec<Project>,
+    pub categories: Vec<Category>,
     pub accounts: Vec<Account>,
     pub providers: Vec<Provider>,
     /// The agents whose models were asked for: those of the list are only what they are known for.
@@ -67,7 +60,7 @@ pub struct Store {
     /// The models marked with a star, in their order.
     pub favorites: Vec<ModelFavorite>,
     pub mochis: Vec<Mochi>,
-    pub threads: Vec<Thread>,
+    pub threads: Threads,
     /// What the person chose last for a conversation, and how many choices the core did not answer yet. What it says
     /// meanwhile is about an older one.
     pub choosing: HashMap<ThreadId, (usize, Choice)>,
@@ -85,55 +78,6 @@ pub struct Store {
     pub problem: Option<String>,
 }
 
-/// What an agent waits for a person to answer.
-#[derive(Clone, Debug)]
-pub enum Request {
-    Permission(Permission),
-    Question(Box<Question>),
-    /// To look at a window, in this conversation.
-    Window(ThreadId, Box<Ask>),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Which {
-    Permission(RequestId),
-    Question(QuestionId),
-    Window(RequestId),
-}
-
-impl Request {
-    pub fn which(&self) -> Which {
-        match self {
-            Self::Permission(asked) => Which::Permission(asked.id),
-            Self::Question(asked) => Which::Question(asked.id),
-            Self::Window(_, asked) => Which::Window(asked.request_id),
-        }
-    }
-
-    pub fn thread(&self) -> ThreadId {
-        match self {
-            Self::Permission(asked) => asked.thread_id,
-            Self::Question(asked) => asked.thread_id,
-            Self::Window(thread, _) => *thread,
-        }
-    }
-
-    pub fn question(&self) -> Option<&Question> {
-        match self {
-            Self::Permission(_) | Self::Window(..) => None,
-            Self::Question(asked) => Some(asked),
-        }
-    }
-
-    pub fn since(&self) -> Time {
-        match self {
-            Self::Permission(asked) => asked.created_at,
-            Self::Question(asked) => asked.created_at,
-            Self::Window(_, asked) => Time(asked.expires_at.0 - PATIENCE.as_millis() as i64),
-        }
-    }
-}
-
 /// The records of a list this build can read.
 pub fn readable<T: DeserializeOwned>(list: &[Json<T>]) -> Vec<T> {
     list.iter().filter_map(|item| item.read().ok()).collect()
@@ -145,191 +89,12 @@ pub fn page(messages: &[Json<messages::Message>]) -> Vec<Message> {
 }
 
 impl Store {
-    pub fn apply(&mut self, news: News) {
-        match news {
-            News::Connected(machine) => {
-                (self.connected, self.machine, self.problem) = (true, machine, None);
-                self.pulls.clear();
-                self.steps.clear();
-                self.asked.clear();
-            }
-            News::Lost => self.connected = false,
-            News::Keys(chosen) => {
-                self.chords = Chords::of(Some(&chosen));
-                self.facts.keep(Fact::of::<keybindings::Get>(Ok(chosen)));
-            }
-            News::Projects(projects) => (self.projects, self.listed) = (projects, true),
-            News::Project(project) | News::Begun(project) => put(&mut self.projects, project, |project| project.id),
-            News::ProjectGone(id) => self.projects.retain(|project| project.id != id),
-            News::Accounts(accounts) => self.accounts = accounts,
-            News::Account(account) => put(&mut self.accounts, account, |account| account.id),
-            News::Providers(providers) => self.providers = providers,
-            News::Models(agent, models) => {
-                if let Some(known) = self.providers.iter_mut().find(|known| known.id == agent) {
-                    known.models = models;
-                }
-            }
-            News::Settings(settings) => {
-                if let Ok(Value::Object(all)) = serde_json::to_value(&settings) {
-                    self.settings.extend(all);
-                }
-                self.favorites = settings.model_favorites.items.0;
-            }
-            News::Learned(fact) => return self.facts.keep(fact),
-            News::Joined(account) => put(&mut self.accounts, account, |account| account.id),
-            News::AccountGone(id) => self.accounts.retain(|account| account.id != id),
-            News::Login(login) => return put(&mut self.logins, login, |login| login.account_id),
-            News::Sign(sign, _) => return put(&mut self.signs, sign, |sign| sign.id.clone()),
-            News::Installing(agent, state) => {
-                let known = self.providers.iter_mut().find(|known| known.id == agent);
-                known.into_iter().for_each(|known| known.install = Some(state.clone()));
-                return;
-            }
-            News::Mochis(known) => {
-                self.mochis = mochis::of(&known);
-                self.facts.keep(Fact::of::<api::mochis::Get>(Ok(*known)));
-            }
-            News::Threads(threads) => self.threads = threads,
-            News::PutAway(threads) => {
-                let known: HashSet<_> = threads.iter().map(|thread| thread.id).collect();
-                self.threads.retain(|thread| !known.contains(&thread.id));
-                self.threads.extend(threads);
-            }
-            News::Thread(mut thread) | News::Created(mut thread, _) => {
-                if let Some((_, choice)) = self.choosing.get(&thread.id) {
-                    choices::put(&mut thread, choice.clone());
-                }
-                if !matches!(thread.status, ThreadStatus::Running | ThreadStatus::Queued | ThreadStatus::Waiting) {
-                    self.steps.remove(&thread.id).and_then(|_| self.pulls.remove(&thread.id));
-                }
-                // Answered elsewhere, while it was not on screen.
-                if thread.status != ThreadStatus::Waiting
-                    && self.open.as_ref().is_none_or(|open| open.thread != thread.id)
-                {
-                    self.requests.retain(|asked| !matches!(asked, Request::Window(of, _) if *of == thread.id));
-                }
-                put(&mut self.threads, *thread, |thread| thread.id);
-            }
-            News::ThreadGone(id) => {
-                self.threads.retain(|thread| thread.id != id);
-                self.open.take_if(|open| open.thread == id);
-            }
-            News::Progress(changed) => {
-                if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == changed.thread_id) {
-                    thread.progress = Some(changed.progress);
-                }
-            }
-            News::Opened(conversation) | News::TakenBack(conversation, ..) | News::Again(conversation, ..) => {
-                self.open = Some(*conversation);
-                self.looks();
-            }
-            News::Permissions(all) => {
-                self.requests.retain(|asked| !matches!(asked, Request::Permission(_)));
-                self.requests.extend(all.into_iter().map(Request::Permission));
-            }
-            News::Questions(all) => {
-                self.requests.retain(|asked| !matches!(asked, Request::Question(_)));
-                self.requests.extend(all.into_iter().map(|asked| Request::Question(Box::new(asked))));
-            }
-            News::Asked(asked) => put(&mut self.requests, asked, Request::which),
-            News::Answered(which) => self.requests.retain(|asked| asked.which() != which),
-            News::Pull(thread, badge) => drop(self.pulls.insert(thread, badge)),
-            News::Steps(turns) => {
-                for Work { thread_id, mut steps, .. } in turns {
-                    // Those that came as events since it was asked are newer.
-                    let known = self.steps.entry(thread_id).or_default();
-                    known.drain(..).for_each(|step| put(&mut steps, step, |step| (step.message_id, step.part_index)));
-                    *known = steps;
-                }
-                return;
-            }
-            News::Stepped(stepped) => {
-                if let Some(steps) = self.steps.get_mut(&stepped.thread_id) {
-                    put(steps, stepped.step, |step| (step.message_id, step.part_index));
-                }
-                self.open.iter_mut().for_each(|open| open.apply(News::Stepped(stepped)));
-                return;
-            }
-            News::Chosen(id, problem) => {
-                self.choosing.retain(|thread, (left, _)| {
-                    *left -= usize::from(*thread == id);
-                    *left > 0
-                });
-                self.problem = problem.or(self.problem.take());
-            }
-            News::NotSent(_, _, reason) | News::Refused(reason) => self.problem = Some(reason),
-            // What a panel or a picture shows is kept there.
-            News::Browsed(_)
-            | News::Found(_)
-            | News::Box(_)
-            | News::Aside(_)
-            | News::MochisChanged
-            | News::Stale
-            | News::Met(_)
-            | News::Made(_)
-            | News::Turned(_)
-            | News::Stirred(_)
-            | News::Panel(_)
-            | News::Told(_)
-            | News::Picture(..)
-            | News::Portrait(..)
-            | News::Shells(..)
-            | News::Done => return,
-            News::Older(..)
-            | News::Message(_)
-            | News::Delta(_)
-            | News::Part(..)
-            | News::MessageEnded(_)
-            | News::Commands(_)
-            | News::Activity(_)
-            | News::Background(_)
-            | News::Pulls(..)
-            | News::Team(..)
-            | News::Worked(..)
-            | News::Turn(_) => {
-                let reads = matches!(news, News::Message(_) | News::Part(..));
-                if let Some(open) = &mut self.open {
-                    open.apply(news);
-                }
-                let before = self.requests.len();
-                if reads {
-                    self.looks();
-                }
-                if self.requests.len() == before {
-                    return;
-                }
-            }
-        }
-        self.requests.sort_by_key(|asked| Reverse(asked.since()));
-        let requests = &self.requests;
-        self.open.iter_mut().for_each(|open| open.waits = requests.iter().any(|asked| asked.thread() == open.thread));
-        self.version += 1;
-    }
-
-    /// Reads in the conversation on screen which windows its agent waits to look at: only its messages say so.
-    fn looks(&mut self) {
-        let Some(open) = &self.open else { return };
-        self.requests.retain(|asked| !matches!(asked, Request::Window(thread, _) if *thread == open.thread));
-        let parts = open.messages.iter().flat_map(|message| &message.parts);
-        self.requests.extend(parts.filter_map(|part| match part {
-            Part::WindowConsent(ask) if ask.answer.is_none() => {
-                Some(Request::Window(open.thread, Box::new(ask.clone())))
-            }
-            _ => None,
-        }));
-    }
-
-    /// What waits in a conversation or for one of its subagents, the first that was asked.
-    pub fn request(&self, thread: ThreadId) -> Option<&Request> {
-        self.requests.iter().rfind(|asked| self.root(asked.thread()) == thread)
-    }
-
     pub fn project(&self, id: ProjectId) -> Option<&Project> {
         self.projects.iter().find(|project| project.id == id)
     }
 
     pub fn thread(&self, id: ThreadId) -> Option<&Thread> {
-        self.threads.iter().find(|thread| thread.id == id)
+        self.threads.get(id)
     }
 
     /// The conversation a subagent works for, or the conversation itself.
@@ -383,13 +148,5 @@ impl Store {
     pub fn last(&self) -> Option<&Thread> {
         let own = |thread: &&Thread| thread.parent_thread_id.is_none() && thread.agent_session_id.is_none();
         self.threads.iter().filter(own).max_by_key(|thread| spoken(thread))
-    }
-}
-
-/// Replaces the one with the same id, or adds it.
-fn put<T, I: PartialEq>(list: &mut Vec<T>, item: T, id: impl Fn(&T) -> I) {
-    match list.iter_mut().find(|known| id(known) == id(&item)) {
-        Some(known) => *known = item,
-        None => list.push(item),
     }
 }

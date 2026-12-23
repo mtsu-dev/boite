@@ -29,8 +29,9 @@ use std::{
 };
 
 /// What makes a journal, in order: the first step from nothing, each other from the version before it. Once a person
-/// lives on this core, none of them changes any more: a new shape is one more file at the end.
-const STEPS: &[&str] = &[include_str!("schema.sql"), include_str!("panel_apps.sql")];
+/// lives on this core, none of them changes any more: a new shape is one more file at the end, an `include_str!` each,
+/// as `scripts/ci/core-kind.ts` counts them.
+const STEPS: &[&str] = &[include_str!("schema.sql"), include_str!("wakers.sql"), include_str!("panel_apps.sql")];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
 
@@ -123,7 +124,11 @@ fn version(db: &Connection) -> rusqlite::Result<usize> {
 /// Undoes what a newer program that did not [stay](Store::keep) made of the journal at `path`, unless this one can read
 /// it. No core may run.
 pub fn take_back(path: &Path) -> Result<()> {
-    if version(&Db::open(path, "")?.0)? <= VERSION {
+    undo(path, STEPS)
+}
+
+fn undo(path: &Path, steps: &[&str]) -> Result<()> {
+    if version(&Db::open(path, "")?.0)? <= steps.len() {
         return Ok(());
     }
     for log in ["-wal", "-shm"] {
@@ -132,7 +137,7 @@ pub fn take_back(path: &Path) -> Result<()> {
             fs::remove_file(log)?;
         }
     }
-    Ok(migrate(&Db::open(path, "")?, STEPS)?)
+    Ok(migrate(&Db::open(path, "")?, steps)?)
 }
 
 /// A connection, for reading.
@@ -245,14 +250,13 @@ mod tests {
         assert_eq!(told(&open()), (2, vec!["one!".into()]));
         assert!(migrate(&open(), &[first]).unwrap_err().to_string().contains("version 2, this build reads up to 1"));
 
-        // `STEPS` is one step long today: this is the program from before the second.
+        // Here is the program from before the second step.
         say(&open(), "two");
-        const { assert!(VERSION == 1) };
-        take_back(&path).unwrap();
+        undo(&path, &[first]).unwrap();
         assert_eq!(told(&open()), (1, vec!["one".into()]));
         // What a newer program said in the same shape is not lost.
         say(&open(), "three");
-        take_back(&path).unwrap();
+        undo(&path, &[first]).unwrap();
         assert_eq!(told(&open()), (1, vec!["one".into(), "three".into()]));
         fs::remove_dir_all(folder).unwrap();
     }

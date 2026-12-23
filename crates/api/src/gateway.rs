@@ -127,9 +127,6 @@ pub struct PoolCredit {
     pub resets_at: Option<Time>,
 }
 
-// For the callers that have not moved yet.
-pub type QuotasParams = Refresh;
-
 /// Which Douane: the one of the settings, or the one a plugin runs here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

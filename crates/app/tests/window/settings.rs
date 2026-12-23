@@ -182,3 +182,19 @@ fn a_person_signs_in_to_an_agent() {
     let signed = accounts.iter().find(|account| account.provider_id == "signer").unwrap();
     assert_eq!(signed.status, accounts::AccountStatus::Ok);
 }
+
+#[test]
+fn a_page_explains_a_setting_and_has_its_updates_beside_its_machines() {
+    let Some(core) = Core::start("tips") else { return };
+    let mut window = core.window();
+    window.page("General");
+    let about = "About Short answers";
+    window.until(about, |window| window.query_by_role_and_label(Role::Button, about).is_some());
+    window.click(about);
+    window.click("Machines and updates");
+    window.see("Add a device");
+    window.until("the two halves", |window| window.query_by_role_and_label(Role::Tab, "Updates").is_some());
+    window.harness.get_by_role_and_label(Role::Tab, "Updates").click();
+    window.harness.step();
+    window.gone("Add a device");
+}

@@ -5,7 +5,7 @@ use crate::{
     app::{Order, Shown},
     sheet::{Look, Setter, Sheet, Sign, meta},
     store::Store,
-    texts::Text,
+    texts::{COUNCIL, RECEIVED, Text},
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::ThreadId;
@@ -56,11 +56,11 @@ fn card(set: &Setter, store: &Store, to: ThreadId, letter: &Letter, width: f32) 
     let own = writer.is_some_and(|thread| thread.parent_thread_id == Some(to));
     let project = writer.and_then(|thread| store.project(thread.project_id?)).map_or("", |project| &project.name);
     let council = writer.is_some_and(|thread| thread.council_id.is_some());
-    let what = if council { set.words.council() } else { set.words.say(SUBAGENT) };
+    let what = if council { set.words.say(COUNCIL) } else { set.words.say(SUBAGENT) };
     let tag = own.then(|| meta(set, what, theme.foreground));
     let lives = meta(set, project, theme.muted);
     let after = tag.as_ref().map_or(0.0, |tag| tag.size().x + 22.0) + lives.size().x + 8.0;
-    let from = set.line(set.words.received, Theme::text(Face::Title, TEXT_META, theme.accent_text), width);
+    let from = set.line(set.words.say(RECEIVED), Theme::text(Face::Title, TEXT_META, theme.accent_text), width);
     let room = width - 84.0;
     let name = Theme::text(Face::Title, TEXT_META, theme.foreground);
     let name = set.line(&letter.name, name, (room - from.size().x - after).max(60.0));
@@ -73,7 +73,7 @@ fn card(set: &Setter, store: &Store, to: ThreadId, letter: &Letter, width: f32) 
     let place = Rect::from_min_size(pos2(0.0, 0.0), size);
     let mut sheet = Sheet::default();
     sheet.fill(place, CornerRadius { se: 6, ..CornerRadius::same(RADIUS_LG) }, theme.said, theme.accent_edge);
-    let spoken = format!("{} {}", set.words.received, letter.name);
+    let spoken = format!("{} {}", set.words.say(RECEIVED), letter.name);
     sheet.press(place, spoken, Look::Bare, Order::Show(Shown::Thread(letter.from)));
     let sign = pos2(24.0, size.y / 2.0);
     match writer.map(|thread| &thread.provider_id) {

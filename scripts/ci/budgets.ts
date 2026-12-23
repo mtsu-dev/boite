@@ -1,6 +1,8 @@
 /**
  * Bundle sizes: the UI's entry chunk, the whole UI without its precompressed
- * copies, the core entry and all emitted core JavaScript. Sizes are
+ * copies, and the core that the packages hold (core-kind.ts): the entry and
+ * all emitted JavaScript of the TypeScript one, or the Rust program. A measure
+ * that a commit does not have is 0, and is compared with nothing. Sizes are
  * deterministic for a commit, unlike timings on a shared runner, so they can
  * fail a pull request. No file in the repository holds a limit
  * (docs/internals/ci.md#bundle-growth):
@@ -15,7 +17,7 @@
  *   adds: when main already sits above it, the debt is reported and main's own
  *   run (`ceiling`, bundle-size.yml) fails on it.
  *
- * Run: bun scripts/ci/budgets.ts measure <out.json> (after build:ui and build:core)
+ * Run: bun scripts/ci/budgets.ts measure <out.json> (after build:ui and build-core.ts)
  *      bun scripts/ci/budgets.ts check <head.json> [report.json] (in a pull request's CI;
  *        the report is what pr-comment.yml shows, docs/internals/ci.md#pull-request-comment)
  *      bun scripts/ci/budgets.ts ceiling <main.json> (on a push to main)
@@ -32,6 +34,8 @@ export interface Sizes {
   coreBundle: number;
   /** Includes worker entries and lazy chunks; excludes native binaries and maps. */
   coreJavaScript: number;
+  /** The Rust core, which holds all of its code. Absent from what older commits measured. */
+  coreProgram: number;
 }
 
 /** What `measure` writes and the `bundle-sizes` artifact holds. */
@@ -40,7 +44,7 @@ export interface Measurement {
   sizes: Sizes;
 }
 
-export const MEASURES = ['uiEntryChunk', 'uiDist', 'coreBundle', 'coreJavaScript'] as const satisfies readonly (keyof Sizes)[];
+export const MEASURES = ['uiEntryChunk', 'uiDist', 'coreBundle', 'coreJavaScript', 'coreProgram'] as const satisfies readonly (keyof Sizes)[];
 /** Headroom of the ceiling above the last published build. */
 export const HEADROOM = 0.02;
 /** Growth over the base above which the pull request body must explain it. */
@@ -48,6 +52,8 @@ export const EXPLAIN_ABOVE = 0.001;
 export const ARTIFACT = 'bundle-sizes';
 
 const ROOT = join(import.meta.dir, '..', '..');
+/** Builds the core of the packages, whichever it is. */
+const CORE_BUILD = 'apps/shell/scripts/build-core.ts';
 
 function files(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -65,23 +71,25 @@ export function entryChunk(indexHtml: string): string {
 
 export function measure(root = ROOT): Sizes {
   const ui = join(root, 'packages', 'ui', 'dist');
-  const core = join(root, 'packages', 'core', 'dist', 'main.js');
-  for (const [path, build] of [[join(ui, 'index.html'), 'bun run build:ui'], [core, 'bun run build:core']] as const) {
+  const rust = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { boite?: { core: string } }).boite?.core === 'rust';
+  const core = join(root, 'packages', 'core', 'dist', rust ? 'boite-core' : 'main.js');
+  for (const [path, build] of [[join(ui, 'index.html'), 'bun run build:ui'], [core, `bun ${CORE_BUILD}`]] as const) {
     if (!existsSync(path)) throw new Error(`${path}: missing, run ${build} first`);
   }
   const chunk = entryChunk(readFileSync(join(ui, 'index.html'), 'utf8'));
   return {
     uiEntryChunk: statSync(join(ui, chunk)).size,
     uiDist: files(ui).filter((file) => !/\.(?:br|gz)$/.test(file)).reduce((sum, file) => sum + statSync(file).size, 0),
-    coreBundle: statSync(core).size,
-    coreJavaScript: files(join(root, 'packages', 'core', 'dist'))
+    coreBundle: rust ? 0 : statSync(core).size,
+    coreProgram: rust ? statSync(core).size : 0,
+    coreJavaScript: rust ? 0 : files(join(root, 'packages', 'core', 'dist'))
       .filter((file) => /\.(?:js|mjs|cjs)$/.test(file))
       .reduce((sum, file) => sum + statSync(file).size, 0),
   };
 }
 
 export function ceiling(published: Sizes): Sizes {
-  return Object.fromEntries(MEASURES.map((key) => [key, Math.floor(published[key] * (1 + HEADROOM))])) as unknown as Sizes;
+  return Object.fromEntries(MEASURES.map((key) => [key, Math.floor((published[key] ?? 0) * (1 + HEADROOM))])) as unknown as Sizes;
 }
 
 /** Markdown without its `<!-- -->` comments, removed until none is left; an unclosed one runs to the end. */
@@ -134,13 +142,17 @@ const signed = (value: number) => `${value > 0 ? '+' : ''}${bytes(value)}`;
  * `max(base, ceiling)`: what main already carries above it is debt, reported
  * here and failed by main's own check, which passes no base.
  */
-export function judge(head: Sizes, base: Reference | undefined, limit: Reference | undefined, reason: string | undefined): Verdict {
+export function judge(head: Sizes, whole: Reference | undefined, ceilings: Reference | undefined, reason: string | undefined): Verdict {
   const rows = ['| Measure | Measured | Base | Growth | Ceiling |', '| --- | ---: | ---: | ---: | ---: |'];
   const errors: string[] = [];
   const debts: string[] = [];
   const unexplained: string[] = [];
   const shrink = 'Shrink the change; the ceiling rises only when a nightly or a release is published.';
   for (const key of MEASURES) {
+    if (!head[key]) continue;
+    // One that measured the other core has nothing to say of this one.
+    const base = whole?.sizes[key] ? whole : undefined;
+    const limit = ceilings?.sizes[key] ? ceilings : undefined;
     const growth = base ? head[key] - base.sizes[key] : undefined;
     const ratio = base && growth !== undefined ? growth / base.sizes[key] : undefined;
     rows.push(`| ${key} | ${bytes(head[key])} | ${base ? bytes(base.sizes[key]) : 'n/a'} | ${growth === undefined ? 'n/a' : `${signed(growth)} (${(ratio! * 100).toFixed(2)} %)`} | ${limit ? bytes(limit.sizes[key]) : 'n/a'} |`);
@@ -153,11 +165,11 @@ export function judge(head: Sizes, base: Reference | undefined, limit: Reference
     if (ratio !== undefined && ratio > EXPLAIN_ABOVE) unexplained.push(`${key} ${signed(growth!)} bytes (${(ratio * 100).toFixed(2)} %)`);
   }
   if (unexplained.length && !reason) {
-    errors.push(`${unexplained.join(', ')} over ${base!.source}, above ${EXPLAIN_ABOVE * 100} %: say what grows and why under a "## Bundle size" heading in the pull request body, then rerun this job.`);
+    errors.push(`${unexplained.join(', ')} over ${whole!.source}, above ${EXPLAIN_ABOVE * 100} %: say what grows and why under a "## Bundle size" heading in the pull request body, then rerun this job.`);
   }
   const notes = [
-    base ? `Base: ${base.source}.` : 'Base: no measurement, growth not checked.',
-    limit ? `Ceiling: ${limit.source} plus ${HEADROOM * 100} %.` : 'Ceiling: no published measurement, not checked.',
+    whole ? `Base: ${whole.source}.` : 'Base: no measurement, growth not checked.',
+    ceilings ? `Ceiling: ${ceilings.source} plus ${HEADROOM * 100} %.` : 'Ceiling: no published measurement, not checked.',
     ...(debts.length ? ['', 'Above the ceiling before this pull request:', ...debts.map((debt) => `- ${debt}`)] : []),
     // Shown in the job summary, which renders HTML: the body's text stays text.
     ...(reason ? ['', `Reason given in the body: ${reason.split('\n')[0]!.replace(/[<>&]/g, (c) => `&#${c.charCodeAt(0)};`)}`] : []),
@@ -237,7 +249,7 @@ function buildBase(sha: string): Sizes {
   run(['git', 'worktree', 'add', '--detach', dir, sha]);
   run(['bun', 'install', '--frozen-lockfile'], dir);
   run(['bun', 'run', 'build:ui'], dir);
-  run(['bun', 'run', 'build:core'], dir);
+  run(['bun', CORE_BUILD], dir);
   return measure(dir);
 }
 

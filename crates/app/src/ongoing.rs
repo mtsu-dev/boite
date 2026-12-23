@@ -8,7 +8,7 @@ use crate::{
     sheet::{Look, Setter, Sheet, Sign, meta},
     store::{Conversation, News},
     team::State,
-    texts::Text,
+    texts::{DONE, PAUSED, Text},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use api::{
@@ -154,8 +154,8 @@ fn course(
     let ways = tasks::controls(set.words, thread, kind, course.status);
     let (stands, ink) = match course.status {
         CourseStatus::Active => (set.words.iterations(course.iterations.max(1)), set.theme.accent_text),
-        CourseStatus::Paused => (set.words.paused().into(), set.theme.muted),
-        CourseStatus::Complete => (set.words.done.into(), set.theme.success),
+        CourseStatus::Paused => (set.words.say(PAUSED).into(), set.theme.muted),
+        CourseStatus::Complete => (set.words.say(DONE).into(), set.theme.success),
     };
     let stands = meta(set, stands, ink);
     let middle = sheet.size.y + LINE / 2.0;

@@ -105,6 +105,10 @@ ids! {
     RemoteId = "agt_remote_";
     PanelAppId = "app_";
     PanelSourceId = "src_";
+    /// Something outside that wakes it.
+    TriggerId = "agt_trigger_";
+    /// Mail that it reads.
+    MailboxId = "agt_mailbox_";
 }
 
 #[cfg(test)]

@@ -1,14 +1,15 @@
 //! Why something did not happen: a reason to show the person who asked, or a fault of ours to log.
 
 use api::{Problem, code};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fmt::Display;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug)]
 pub enum Error {
-    /// The caller can do something about it. The text is shown as it is.
+    /// The caller can do something about it. The text is shown as it is. One that begins with a parameter and what it
+    /// takes, `limit: expected 1 to 200` or `enabled must be a boolean`, reaches the client as [`Error::Invalid`].
     Refused(String),
     /// The same, for a client that acts on it: the JSON says which refusal it is.
     Because(String, Value),
@@ -17,7 +18,7 @@ pub enum Error {
     Gone(String, Value),
     /// This build knows no such method.
     Unknown(String),
-    /// Someone else may do it, this caller may not.
+    /// Whoever asks did not show who they are.
     Unauthorized(String),
     /// The same, for a caller that acts on it.
     Closed(String, Value),
@@ -25,7 +26,7 @@ pub enum Error {
     Removed(Value),
     /// This core is in no group, so it knows no device: said to one that has a key, with our signature.
     Ungrouped(Value),
-    /// The parameters make no sense. Names the field and what it should have been.
+    /// The parameters make no sense. Begins with the field, then says what it should have been: `limit: expected ...`.
     Invalid(String),
     /// Not now: something this needs is away.
     Unavailable(String),
@@ -40,9 +41,16 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
     }
 }
 
+/// Between a parameter and what it takes.
+const MUST: &str = " must be ";
+
 impl Error {
     pub fn missing(kind: &str, id: impl Display) -> Self {
-        Self::NotFound(format!("There is no {kind} {id}."))
+        let id = id.to_string();
+        match named_by(&id) {
+            Some((name, noun)) => Self::Gone(format!("unknown {noun} {id}"), json!({ name: id })),
+            None => Self::NotFound(format!("There is no {kind} {id}.")),
+        }
     }
 
     /// For the few places that end the process on an error.
@@ -55,6 +63,9 @@ impl Error {
 
     pub fn problem(&self) -> Problem {
         let (code, message) = match self {
+            Self::Refused(message) if field(message).is_some_and(|(_, expected)| expected.is_some()) => {
+                (code::INVALID_PARAMS, message.as_str())
+            }
             Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
@@ -73,14 +84,68 @@ impl Error {
         };
         let data = match self {
             Self::Because(_, data) | Self::Gone(_, data) | Self::Closed(_, data) => Some(data.clone()),
+            Self::Refused(message) | Self::Invalid(message) => named(message),
             _ => None,
         };
         Problem { code, message: message.into(), data }
     }
 }
 
-/// Leaves the function with [`Error::Refused`]: `refuse!("{name} is running.")`.
+/// The parameter that a refusal is about, for a form to show it there, and what it takes when the refusal says so: what
+/// comes before the first colon, or before what it must be, when that reads as the path of a value and not as a word of
+/// a sentence.
+fn field(message: &str) -> Option<(&str, Option<&str>)> {
+    let end = [": ", MUST].iter().filter_map(|mark| message.find(mark)).min()?;
+    let (path, rest) = message.split_at(end);
+    let plain = path.starts_with(|first: char| first.is_ascii_lowercase())
+        && path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '[' | ']' | '_'));
+    plain.then(|| (path, rest.strip_prefix(": expected ").or_else(|| rest.strip_prefix(MUST))))
+}
+
+/// The same, as a client reads it.
+fn named(message: &str) -> Option<Value> {
+    field(message).map(|(field, expected)| match expected {
+        Some(expected) => json!({ "field": field, "expected": expected }),
+        None => json!({ "field": field }),
+    })
+}
+
+/// What is wrong with a value that does not read, from the words of whoever reads JSON.
+pub fn misread(field: &str, reason: &str) -> String {
+    let reason = reason.rsplit_once(" at line ").map_or(reason, |(reason, _)| reason);
+    if let Some(name) = reason.strip_prefix("missing field `").and_then(|rest| rest.strip_suffix('`')) {
+        let place = if field.is_empty() { name.to_owned() } else { format!("{field}.{name}") };
+        return format!("{place}: expected a value");
+    }
+    match reason.split_once(", expected ") {
+        Some((_, what)) => format!("{field} must be {what}"),
+        None => format!("{field}: {reason}"),
+    }
+}
+
+/// The parameter that holds such an id, and what the id is of.
+fn named_by(id: &str) -> Option<(&'static str, &'static str)> {
+    Some(match id.split_once('_')?.0 {
+        "thr" => ("threadId", "thread"),
+        "prj" => ("projectId", "project"),
+        "acc" => ("accountId", "account"),
+        "msg" => ("messageId", "message"),
+        "trn" => ("turnId", "turn"),
+        "req" => ("requestId", "request"),
+        "qst" => ("questionId", "question"),
+        "ses" => ("sessionId", "session"),
+        "wfr" => ("runId", "run"),
+        "cnl" => ("channelId", "channel"),
+        _ => return None,
+    })
+}
+
+/// Leaves the function with [`Error::Refused`]: `refuse!("{name} is running.")`. With what a client acts on before it,
+/// with [`Error::Because`]: `refuse!({ "field": "threadId" }, "{name} is running.")`.
 macro_rules! refuse {
+    ({ $($data:tt)+ }, $($text:tt)+) => {
+        return Err($crate::error::Error::Because(format!($($text)+), serde_json::json!({ $($data)+ })))
+    };
     ($($text:tt)+) => {
         return Err($crate::error::Error::Refused(format!($($text)+)))
     };
@@ -100,3 +165,51 @@ macro_rules! log {
 }
 
 pub(crate) use log;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_names_its_field_and_a_sentence_names_none() {
+        let data = |error: Error| error.problem().data;
+        let cases = [
+            ("limit: expected 1 to 200", json!({ "field": "limit", "expected": "1 to 200" })),
+            ("answers[1].optionIds: only one", json!({ "field": "answers[1].optionIds" })),
+            ("enabled must be a boolean", json!({ "field": "enabled", "expected": "a boolean" })),
+            ("The name must be short: 40 letters.", Value::Null),
+            ("Not now: the machine sleeps.", Value::Null),
+            ("the machine sleeps: wait", Value::Null),
+            ("nothing", Value::Null),
+        ];
+        for (message, named) in cases {
+            for error in [Error::Invalid(message.into()), Error::Refused(message.into())] {
+                assert_eq!(data(error).unwrap_or_default(), named, "{message}");
+            }
+        }
+        let code = |message: &str| Error::Refused(message.into()).problem().code;
+        assert_eq!(
+            [code("limit: expected 1 to 200"), code("enabled must be a boolean"), code("limit: 9 is over it")],
+            [code::INVALID_PARAMS, code::INVALID_PARAMS, code::REFUSED]
+        );
+        assert_eq!(data(Error::missing("conversation", "thr_x")), Some(json!({ "threadId": "thr_x" })));
+        assert_eq!(data(Error::missing("file", "notes.md")), None);
+    }
+
+    #[test]
+    fn a_value_that_does_not_read_says_what_it_takes() {
+        let cases = [
+            (
+                "enabled",
+                "invalid type: string \"yes\", expected a boolean at line 1 column 9",
+                "enabled must be a boolean",
+            ),
+            ("", "missing field `threadId` at line 1 column 2", "threadId: expected a value"),
+            ("open", "missing field `previous`", "open.previous: expected a value"),
+            ("mode", "a proxy needs an address", "mode: a proxy needs an address"),
+        ];
+        for (field, reason, said) in cases {
+            assert_eq!(misread(field, reason), said);
+        }
+    }
+}

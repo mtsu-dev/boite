@@ -9,6 +9,7 @@ use crate::{
     order::State,
     sheet::{Act, Sign},
     store::Doing,
+    texts::{DONE, PAUSE, PAUSED, RESUME, TAKE_OUT, Text},
     theme::icon,
     words::Words,
 };
@@ -17,13 +18,29 @@ use api::{
     activity::{ActivityKind, Control, ControlActivity, ControlParams, Course, CourseStatus},
     messages::{Part, ToolParams, ToolPart},
     pulls::{PullRequestWatch, Unwatch, WatchParams},
-    resources::{KillTree, KillTreeParams},
+    resources::KillTree,
     threads::{BackgroundKind, BackgroundTask, TaskStatus, ThreadParams},
     todos::{self, Todo, TodoStatus},
 };
 use client::Told;
 use egui::{Rect, Ui, UiBuilder, vec2};
 use std::collections::HashMap;
+
+const CONFLICT: Text = Text("Conflicts with {}", "En conflit avec {}");
+const GOAL_AND_LOOP: Text = Text("Goal and loop", "Objectif et boucle");
+const BEHIND: Text = Text("In the background", "En arrière-plan");
+const STOP_PROCESSES: Text =
+    Text("Stop the processes of this conversation", "Arrêter les processus de cette conversation");
+const WATCHED: Text = Text("Watched pull requests", "PR surveillées");
+const STOP_WATCH: Text = Text("Stop watching", "Arrêter la surveillance");
+const AGENT_TASKS: Text = Text("Tasks of the agent", "Tâches de l'agent");
+const PROJECT_TASKS: Text = Text("Tasks of the project", "Tâches du projet");
+const NO_TASKS: Text = Text("No task in this project", "Aucune tâche sur ce projet");
+const ADD_TASK: Text = Text("Add a task", "Ajouter une tâche");
+const REMOVE_TASK: Text = Text("Delete this task", "Supprimer cette tâche");
+const CONFIRM_DONE: Text = Text("Confirm that it is done", "Confirmer que c'est fait");
+const TO_DO_AGAIN: Text = Text("Back to do", "Remettre à faire");
+const AWAITS_YOU: Text = Text("Waits for you", "Vous attend");
 
 /// How many of those that ended show.
 const ENDED: usize = 12;
@@ -61,7 +78,9 @@ impl Pane for Tasks {
     fn flip(&mut self, key: &str, asks: &Asks) {
         self.page.flip(key);
         let of = key.split_once(' ').and_then(|(message, tool)| Some((message.parse().ok()?, tool.to_string())));
-        let Some((message_id, tool_id)) = of.filter(|_| self.page.is_open(key)) else { return };
+        let Some((message_id, tool_id)) = of.filter(|_| self.page.is_open(key)) else {
+            return;
+        };
         let key = key.to_string();
         asks.ask::<Self, ToolPart>(ToolParams { thread_id: asks.thread, message_id, tool_id }, |pane, part, _| {
             if let Some(Part::Tool(call)) = part.ok().and_then(|answer| answer.part.read().ok()) {
@@ -72,20 +91,22 @@ impl Pane for Tasks {
     }
 
     fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
-        let (Some(open), Some(thread_id)) = (&view.store.open, self.thread) else { return };
+        let (Some(open), Some(thread_id)) = (&view.store.open, self.thread) else {
+            return;
+        };
         let (list, foot) = ui.max_rect().split_top_bottom_at_y(ui.max_rect().bottom() - 50.0);
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             self.page.show(ui, view, self.revision + open.doing.revision, orders, |rows| {
                 goals(rows, view, thread_id, &open.doing);
                 background(rows, view, thread_id, &self.outputs);
                 let watches = view.store.thread(thread_id).map_or(&[][..], |thread| &thread.pull_request_watches);
-                if !watches.is_empty() && rows.section(view.set.words.watched(), watches.len()) {
+                if !watches.is_empty() && rows.section(view.set.words.say(WATCHED), watches.len()) {
                     watches.iter().for_each(|watch| watched(rows, view, thread_id, watch));
                 }
                 planned(rows, view, &open.doing);
-                if rows.section(view.set.words.project_tasks(), 0) {
+                if rows.section(view.set.words.say(PROJECT_TASKS), 0) {
                     match &self.todos {
-                        Some(todos) if todos.is_empty() => rows.none(view.set.words.no_tasks()),
+                        Some(todos) if todos.is_empty() => rows.none(view.set.words.say(NO_TASKS)),
                         Some(todos) => todos.iter().for_each(|todo| project(rows, view, thread_id, todo)),
                         None => rows.missing(self.problem.as_ref()),
                     }
@@ -93,7 +114,7 @@ impl Pane for Tasks {
             });
         });
         let place = Rect::from_center_size(foot.center(), foot.size() - vec2(20.0, 16.0));
-        if page::field(ui, view.set, place, (icon::PLUS, view.set.words.add_task()), &mut self.written) {
+        if page::field(ui, view.set, place, (icon::PLUS, view.set.words.say(ADD_TASK)), &mut self.written) {
             let text = std::mem::take(&mut self.written);
             orders.push(Order::tell::<todos::Add>(todos::AddParams { thread_id, text }));
         }
@@ -106,7 +127,7 @@ fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
     if goal.is_none() && again.is_none() {
         return;
     }
-    if !rows.section(words.goal_and_loop(), 0) {
+    if !rows.section(words.say(GOAL_AND_LOOP), 0) {
         return;
     }
     let goal = goal.as_ref().map(|goal| (ActivityKind::Goal, &goal.objective, &goal.course, None));
@@ -115,8 +136,8 @@ fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
         let Course { status, iterations, error, .. } = course.clone();
         let state = match status {
             CourseStatus::Active => None,
-            CourseStatus::Paused => Some(words.paused()),
-            CourseStatus::Complete => Some(words.done),
+            CourseStatus::Paused => Some(words.say(PAUSED)),
+            CourseStatus::Complete => Some(words.say(DONE)),
         };
         let next = next.map(|at| words.goes_on(at));
         let count = (iterations > 0).then(|| words.iterations(iterations));
@@ -145,18 +166,18 @@ pub fn controls(
         (mark, name.to_string(), Act::Does(Order::tell::<ControlActivity>(params)))
     };
     let first = match status {
-        CourseStatus::Active => Some(control(icon::MOON, words.pause(), Control::Pause)),
-        CourseStatus::Paused => Some(control(icon::PLAY, words.go_on(), Control::Resume)),
+        CourseStatus::Active => Some(control(icon::MOON, words.say(PAUSE), Control::Pause)),
+        CourseStatus::Paused => Some(control(icon::PLAY, words.say(RESUME), Control::Resume)),
         CourseStatus::Complete => None,
     };
-    first.into_iter().chain([control(icon::TRASH, words.remove(), Control::Remove)]).collect()
+    first.into_iter().chain([control(icon::TRASH, words.say(TAKE_OUT), Control::Remove)]).collect()
 }
 
 fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashMap<String, String>) {
     let Some(open) = &view.store.open else { return };
     let (words, theme, doing) = (view.set.words, view.set.theme, &open.doing);
     let ended: Vec<_> = doing.ended.iter().filter(|one| one.finished_at.is_some()).rev().take(ENDED).collect();
-    if doing.running.is_empty() && ended.is_empty() || !rows.section(words.behind(), doing.running.len()) {
+    if doing.running.is_empty() && ended.is_empty() || !rows.section(words.say(BEHIND), doing.running.len()) {
         return;
     }
     let mut line = |task: &BackgroundTask, took: Option<f32>| {
@@ -194,8 +215,8 @@ fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashM
     if !doing.running.is_empty() {
         rows.row(Row {
             mark: Some(Mark::Icon(icon::SQUARE, theme.muted)),
-            title: words.stop_processes().into(),
-            order: Some(Order::tell::<KillTree>(KillTreeParams { thread_id })),
+            title: words.say(STOP_PROCESSES).into(),
+            order: Some(Order::tell::<KillTree>(ThreadParams { thread_id })),
             quiet: true,
             ..Row::default()
         });
@@ -206,7 +227,7 @@ fn watched(rows: &mut Rows, view: &View, thread_id: ThreadId, watch: &PullReques
     let (words, theme) = (view.set.words, view.set.theme);
     let checks = watch.seen.as_ref().map(|seen| seen.checks);
     let failing = checks.as_ref().is_some_and(|checks| checks.failed > 0);
-    let conflict = watch.seen.as_ref().filter(|seen| seen.conflicting).map(|seen| words.conflict(&seen.base));
+    let conflict = watch.seen.as_ref().filter(|seen| seen.conflicting).map(|seen| words.fill(CONFLICT, &seen.base));
     let checks = checks.map(|checks| words.checks_of(checks.total, checks.running, checks.failed));
     let mark = if failing { icon::PULL_FAILING } else { icon::PULL_OPEN };
     let stop = Order::tell::<Unwatch>(WatchParams { thread_id, url: Some(watch.url.clone()) });
@@ -215,7 +236,7 @@ fn watched(rows: &mut Rows, view: &View, thread_id: ThreadId, watch: &PullReques
         title: format!("{} #{}", watch.repository, watch.number),
         under: [conflict, checks].into_iter().flatten().collect::<Vec<_>>().join(", "),
         order: Some(Order::Visit(watch.url.clone())),
-        tools: vec![(icon::SQUARE, words.stop_watch().into(), Act::Does(stop))],
+        tools: vec![(icon::SQUARE, words.say(STOP_WATCH).into(), Act::Does(stop))],
         ..Row::default()
     });
 }
@@ -224,7 +245,7 @@ fn watched(rows: &mut Rows, view: &View, thread_id: ThreadId, watch: &PullReques
 fn planned(rows: &mut Rows, view: &View, doing: &Doing) {
     let (tasks, theme) = (&doing.activity.tasks, view.set.theme);
     let left = tasks.iter().filter(|task| task.status != TaskStatus::Completed).count();
-    if tasks.is_empty() || !rows.section(view.set.words.agent_tasks(), left) {
+    if tasks.is_empty() || !rows.section(view.set.words.say(AGENT_TASKS), left) {
         return;
     }
     for task in tasks {
@@ -244,18 +265,18 @@ fn project(rows: &mut Rows, view: &View, thread_id: ThreadId, todo: &Todo) {
         Order::tell::<todos::Update>(params)
     };
     let (mark, ink, name, next) = match todo.status {
-        TodoStatus::Open => (icon::CIRCLE, theme.muted, words.confirm_done(), TodoStatus::Done),
-        TodoStatus::Claimed => (icon::CIRCLE, theme.live, words.confirm_done(), TodoStatus::Done),
-        TodoStatus::Done => (icon::CIRCLE_CHECK, theme.success, words.to_do_again(), TodoStatus::Open),
+        TodoStatus::Open => (icon::CIRCLE, theme.muted, words.say(CONFIRM_DONE), TodoStatus::Done),
+        TodoStatus::Claimed => (icon::CIRCLE, theme.live, words.say(CONFIRM_DONE), TodoStatus::Done),
+        TodoStatus::Done => (icon::CIRCLE_CHECK, theme.success, words.say(TO_DO_AGAIN), TodoStatus::Open),
     };
     let remove = Order::tell::<todos::Remove>(todos::RemoveParams { thread_id, todo_id: todo.id.clone() });
     let claimed = todo.status == TodoStatus::Claimed;
     rows.row(Row {
         mark: Some(Mark::Tick(mark, ink, format!("{name}: {}", todo.text), put(next))),
         title: todo.text.clone(),
-        end: if claimed { words.awaits_you().into() } else { String::new() },
+        end: if claimed { words.say(AWAITS_YOU).into() } else { String::new() },
         ink: claimed.then_some(theme.live),
-        tools: vec![(icon::TRASH, words.remove_task().into(), Act::Does(remove))],
+        tools: vec![(icon::TRASH, words.say(REMOVE_TASK).into(), Act::Does(remove))],
         tip: todo.text.clone(),
         quiet: todo.status == TodoStatus::Done,
         ..Row::default()

@@ -108,6 +108,7 @@ pub enum News {
 /// A process to start.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Spec {
+    /// Without a name, the one that the host itself runs, which no installer has to replace.
     pub program: String,
     pub args: Vec<String>,
     /// Variables to set, or to remove with `None`, on top of the host's own.

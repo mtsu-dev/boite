@@ -3,7 +3,7 @@
 use crate::{
     form::{CONTROL, Field, Form, switch},
     sheet::icon_button,
-    texts::Text,
+    texts::{REMOVE_IT, Text},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use api::mcp::{Patch, Values};
@@ -14,7 +14,6 @@ const KEY: Text = Text("Key", "Clé");
 const VALUE: Text = Text("Value", "Valeur");
 const SECRET: Text = Text("Secret", "Secret");
 const SAVED: Text = Text("Leave blank to keep the saved value.", "Laissez vide pour conserver la valeur.");
-const TAKE_OUT: Text = Text("Remove {}", "Retirer {}");
 const TWICE: Text = Text("Use each key only once.", "Utilisez chaque clé une seule fois.");
 const RENAMED: Text = Text(
     "Enter a new value to rename a saved secret.",
@@ -69,7 +68,7 @@ impl Entry {
         if switch(form.ui, set, pos2(rect.right() - 66.0, middle), &name, self.secret) {
             self.secret = !self.secret;
         }
-        let name = words.fill(TAKE_OUT, if self.key.is_empty() { words.say(KEY) } else { &self.key });
+        let name = words.fill(REMOVE_IT, if self.key.is_empty() { words.say(KEY) } else { &self.key });
         icon_button(form.ui, set, pos2(rect.right() - 14.0, middle), icon::CLOSE, 14.0, &name, true)
     }
 }
@@ -88,7 +87,9 @@ fn keep(form: &Form, name: &str, written: Option<String>, text: &mut String) {
 
 /// What shows, and the secrets that change: one whose key is gone is taken away.
 pub fn values(entries: &[Entry], saved: &[String], is_exact: bool) -> Result<(Values, Patch), Text> {
-    let same = |key: &str| if is_exact { key.to_string() } else { key.to_lowercase() };
+    let same = |key: &str| {
+        if is_exact { key.to_string() } else { key.to_lowercase() }
+    };
     let (mut shown, mut secret, mut keys, mut kept) = (Values::new(), Patch::new(), BTreeSet::new(), BTreeSet::new());
     for entry in entries {
         let key = entry.key.trim();

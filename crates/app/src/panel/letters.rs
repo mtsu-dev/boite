@@ -7,15 +7,20 @@ use super::{
 };
 use crate::{
     app::{Order, Shown, View},
+    texts::{RECEIVED, Text},
     theme::icon,
 };
 use api::{
     ThreadId,
     letters::Letter,
-    talk::{Changed, Get, Of, Talk},
+    talk::{Changed, Get, Talk},
+    threads::ThreadParams,
 };
 use client::Told;
 use egui::Ui;
+
+const NO_LETTERS: Text = Text("No message with another agent yet", "Aucun message avec un autre agent pour le moment");
+const SENT_TO: Text = Text("Sent to", "Envoyé à");
 
 /// A conversation this one writes with, and what went between them: true for what was sent.
 struct Other<'a> {
@@ -33,7 +38,7 @@ pub struct Letters {
 
 impl Pane for Letters {
     fn ask(&mut self, asks: &Asks) {
-        asks.ask::<Self, Get>(Of { thread_id: asks.thread }, |pane, talk, _| {
+        asks.ask::<Self, Get>(ThreadParams { thread_id: asks.thread }, |pane, talk, _| {
             pane.talk = Some(talk);
             pane.revision += 1;
         });
@@ -57,7 +62,7 @@ impl Pane for Letters {
                 other => return rows.missing(other.as_ref().and_then(|talk| talk.as_ref().err())),
             };
             if talk.messages.is_empty() {
-                return rows.none(words.no_letters());
+                return rows.none(words.say(NO_LETTERS));
             }
             let mut others: Vec<Other> = Vec::new();
             for letter in talk.messages.iter().rev().map(|seen| &seen.letter) {
@@ -78,9 +83,9 @@ impl Pane for Letters {
                 }
                 for (letter, mine) in letters {
                     let (mark, way) = if mine {
-                        (icon::ARROW_UP, words.sent_to())
+                        (icon::ARROW_UP, words.say(SENT_TO))
                     } else {
-                        (icon::ARROW_DOWN, words.received_from())
+                        (icon::ARROW_DOWN, words.say(RECEIVED))
                     };
                     rows.row(Row {
                         mark: Some(Mark::Icon(mark, theme.muted)),

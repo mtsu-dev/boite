@@ -2,7 +2,7 @@
 
 use crate::{
     Audience::Everyone,
-    Empty, OWNER, Refresh, Time,
+    Done, Empty, OWNER, Refresh, Time,
     call::{events, methods},
     none,
 };
@@ -17,6 +17,10 @@ methods! {
     Follow = "core.updateChannel" (FollowParams) -> Status, OWNER;
     /// The agents, and Boite itself.
     Everything = "core.updateEverything" (EverythingParams) -> Started, OWNER;
+    /// What the desktop app of this machine updates itself with, as its own window tells it.
+    Report = "core.desktopUpdateReport" (ReportParams) -> Done, OWNER;
+    /// `None` when that window is not open.
+    GetApp = "core.desktopUpdateStatus" (Empty) -> Option<AppStatus>, OWNER;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -37,6 +41,9 @@ pub struct EverythingParams {
     pub agents: Vec<String>,
     /// The version of Boite that the owner was shown.
     pub server: Option<String>,
+    /// The version that the desktop app of this machine offers.
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,8 +58,12 @@ pub enum Channel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    /// This one does, whatever starts it: clients know that by the first name it had.
+    /// This one does, in its folder on a server.
     Systemd,
+    /// The Boite Server app of a phone, which this one asks.
+    Android,
+    /// Whoever pulls the image.
+    Docker,
     /// Whoever put it there.
     Manual,
 }
@@ -83,6 +94,10 @@ pub struct Status {
     pub version: Option<String>,
     pub channel: Channel,
     pub chooses_channel: bool,
+    /// When it left Nightly by itself, for good.
+    pub moved_to_release: Option<Moved>,
+    /// The same, while it still is the nightly that it left with.
+    pub pending_move: Option<PendingMove>,
     #[serde(default, skip_serializing_if = "none")]
     pub blocked: Option<Blocked>,
     pub published_at: Option<String>,
@@ -91,6 +106,32 @@ pub struct Status {
     pub received: u64,
     pub total: Option<u64>,
     pub error: Option<String>,
+}
+
+/// A Boite followed Nightly though its owner never said so.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moved {
+    pub at: String,
+    /// The nightly it was.
+    pub from: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PendingMove {
+    #[serde(flatten)]
+    pub moved: Moved,
+    pub install: MoveInstall,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MoveInstall {
+    /// The release that is offered installs by itself.
+    Auto,
+    /// An administrator leaves that to the owner.
+    Held,
+    /// No release that can follow is out.
+    Waits,
 }
 
 /// The journal that a release reads, and the one there is.
@@ -108,6 +149,9 @@ pub struct Started {
     pub failed: Vec<NotStarted>,
     pub server: Status,
     pub server_error: Option<String>,
+    pub app: Option<AppStatus>,
+    /// Why its window was not asked.
+    pub app_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,12 +161,56 @@ pub struct NotStarted {
     pub message: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppPhase {
+    Idle,
+    Checking,
+    Current,
+    Available,
+    Downloading,
+    Ready,
+    Waiting,
+    Installing,
+    Error,
+}
+
+/// What the desktop app says of its own next release.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStatus {
+    pub phase: AppPhase,
+    pub current_version: String,
+    pub version: Option<String>,
+    pub channel: Channel,
+    pub received: u64,
+    pub total: Option<u64>,
+    pub error: Option<String>,
+}
+
+/// An [`AppStatus`], which the core reads itself to say what is wrong with it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReportParams {
+    pub status: serde_json::Value,
+}
+
 events! {
     Changed = "core.updateChanged", |_| Everyone, OWNER;
+    AppChanged = "core.desktopUpdateChanged", |_| Everyone, OWNER;
+    /// Only the window of this machine hears it.
+    AppWanted = "ui.appUpdate", |_| Everyone, OWNER;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Changed(pub Status);
 
-// For the callers that have not moved yet.
-pub type StatusParams = Refresh;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppChanged {
+    pub status: Option<AppStatus>,
+}
+
+/// Another machine of the owner asks for that release.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppWanted {
+    pub version: String,
+}

@@ -154,7 +154,3 @@ pub struct Previewing {
     /// Whether anybody had the conversation open.
     pub shown: bool,
 }
-
-// For the callers that have not moved yet.
-pub type PublishParams = FileParams;
-pub type PageParams = FileParams;

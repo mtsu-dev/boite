@@ -4,7 +4,7 @@ use crate::{
     app::{Order, View},
     choices,
     sheet::{Look, Setter, Sheet},
-    texts::Text,
+    texts::{PAUSED, Text},
     theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme},
     words::Words,
 };
@@ -46,7 +46,9 @@ pub fn show(view: &View, asked: &Question, width: f32) -> Option<Sheet> {
     let (set, words) = (view.set, view.set.words);
     let (thread_id, question_id) = (asked.thread_id, asked.id);
     if let Some(SettingAsk::Bot { bot, model, .. }) = &asked.setting {
-        let or_none = |text: &str| if text.is_empty() { words.say(NOTHING).into() } else { text.to_string() };
+        let or_none = |text: &str| {
+            if text.is_empty() { words.say(NOTHING).into() } else { text.to_string() }
+        };
         let facts = [(Key::Name, &bot.name), (Key::Domain, &bot.domain), (Key::Model, model)];
         let agree = Order::tell::<Approve>(CardParams { thread_id, question_id, value: None });
         let card = Card {
@@ -152,7 +154,7 @@ fn said(view: &View, ask: &Ask, value: &Value) -> String {
         (Key::Status, Value::String(status)) => words
             .say(match status.as_str() {
                 "active" => Text("Active", "Actif"),
-                "paused" => super::head::PAUSED,
+                "paused" => PAUSED,
                 _ => super::head::ARCHIVED,
             })
             .into(),

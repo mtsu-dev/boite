@@ -145,7 +145,9 @@ impl Chord {
             }
         }
         let name = match name {
-            "up" | "down" | "left" | "right" => format!("Arrow{}{}", name[..1].to_uppercase(), &name[1..]),
+            "up" | "down" | "left" | "right" => {
+                format!("Arrow{}{}", name[..1].to_uppercase(), &name[1..])
+            }
             "pageup" => "PageUp".into(),
             "pagedown" => "PageDown".into(),
             "equal" => "Equals".into(),

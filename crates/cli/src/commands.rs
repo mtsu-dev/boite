@@ -16,7 +16,8 @@ use serde::Deserialize;
 use std::{
     env, fs,
     io::{self, Write},
-    path::PathBuf,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::Path,
     process::ExitCode,
 };
 
@@ -204,6 +205,10 @@ const COMMANDS: &[Command] = commands! {
     "mochi routines" "" [] mochi::routines, "your routines";
     "mochi schedule" "<json>" [] mochi::schedule, "make a routine, or change the fields given of the one whose id is given";
     "mochi unschedule" "<routine-id>" [] mochi::unschedule, "remove a routine";
+    "mochi triggers" "" [] mochi::triggers::list, "what wakes you from outside: files, pull requests, incidents, mail, webhooks";
+    "mochi trigger" "<json>" [] mochi::triggers::save, "make a trigger (name, prompt, source, enabled, cooldownSeconds), or change the fields given of the one whose id is given";
+    "mochi untrigger" "<trigger-id>" [] mochi::triggers::remove, "remove a trigger";
+    "mochi trigger-test" "<trigger-id>" [] mochi::triggers::test, "wake you once with a sample event";
     "mochi checkpoints" "[routine-id]" [] mochi::checkpoints, "what your routines run apart left at their last run, or one of them";
     "mochi tidy" "" [] mochi::tidy, "what the last nights did to your memory";
     "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
@@ -317,14 +322,18 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
     }
     #[derive(Deserialize)]
     struct Record {
+        #[serde(default)]
+        host: String,
         port: u16,
         token: String,
     }
-    let file = args.text("--data-dir").map_or_else(crate::data_dir, |dir| Ok(PathBuf::from(dir)))?.join("core.json");
+    let file = client::folder::data(args.text("--data-dir").map(Path::new), false)?.join("core.json");
     let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
-    let Record { port, token } =
+    let Record { host, port, token } =
         serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;
-    let (client, ..) = Client::connect(&format!("http://127.0.0.1:{port}"), &token, "cli").await?;
+    // One that listens on every address does so on this one.
+    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
+    let (client, ..) = Client::connect(&format!("http://{}", SocketAddr::new(host, port)), &token, "cli").await?;
     Ok((client, None))
 }
 

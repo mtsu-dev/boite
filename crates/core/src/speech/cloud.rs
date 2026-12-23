@@ -34,22 +34,27 @@ pub async fn hear(service: Service, key: &str, language: &str, sound: &[u8]) -> 
     let trouble = |text: String| Trouble { why: Error::Refused(text), is_key: false };
     let refused = |text: String| Trouble { why: Error::Refused(text), is_key: true };
     let name = match service {
-        Service::Groq => "Groq",
-        Service::Openrouter => "OpenRouter",
+        Service::Groq => "groq",
+        Service::Openrouter => "openrouter",
     };
     let request = request(service, key, language, sound)
-        .map_err(|_| refused(format!("The key of {name} has letters that no key has.")))?;
+        .map_err(|_| refused(format!("speech: the key of {name} has letters that no key has.")))?;
     let answer = web::whole(web::open(request), LIMIT, LARGEST).await;
-    let answer = answer.map_err(|_| trouble(format!("{name} could not be reached.")))?;
+    let answer = answer.map_err(|_| trouble(format!("speech: {name} could not be reached.")))?;
     match answer.status() {
         StatusCode::OK => serde_json::from_slice::<Said>(answer.body())
             .map(|said| said.text)
-            .map_err(|_| trouble(format!("{name} answered something that is no text."))),
+            .map_err(|_| trouble(format!("speech: {name} answered something that is no text."))),
         status @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
-            Err(refused(format!("{name} refused the key ({status}). Save a working one in the Voice settings.")))
+            let status = status.as_u16();
+            Err(refused(format!(
+                "speech: {name} refused the key (HTTP {status}); save a working one in the Voice settings."
+            )))
         }
-        StatusCode::TOO_MANY_REQUESTS => Err(trouble(format!("{name} takes no more for now. Try again later."))),
-        status => Err(trouble(format!("{name} answered {status}."))),
+        StatusCode::TOO_MANY_REQUESTS => {
+            Err(trouble(format!("speech: {name} takes no more for now (HTTP 429). Try again later.")))
+        }
+        status => Err(trouble(format!("speech: {name} answered HTTP {status}."))),
     }
 }
 

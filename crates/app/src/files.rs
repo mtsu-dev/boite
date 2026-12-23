@@ -3,6 +3,7 @@
 use crate::{
     app::{Order, View},
     cut, menu,
+    texts::TAKE_OUT,
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use anyhow::{Context as _, Result};
@@ -110,7 +111,9 @@ pub fn inside(folder: PathBuf) -> Vec<PathBuf> {
     while let Some(folder) = folders.pop()
         && files.len() < MOST
     {
-        let Ok(entries) = fs::read_dir(folder) else { continue };
+        let Ok(entries) = fs::read_dir(folder) else {
+            continue;
+        };
         for path in entries.flatten().map(|entry| entry.path()) {
             // What a system or a tool keeps there is not what the person means.
             if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')) {
@@ -218,7 +221,7 @@ pub fn show(ui: &Ui, view: &View, files: &[File], area: Rect, orders: &mut Vec<O
         ui.interact(place, Id::unique(("file", file.number)), Sense::hover()).on_hover_text(name);
         let corner = pos2(place.right() - 9.0, place.top() + 9.0);
         ui.painter().circle_filled(corner, 8.0, theme.surface_2);
-        let out = format!("{} {name}", set.words.take_out);
+        let out = format!("{} {name}", set.words.say(TAKE_OUT));
         if menu::small(ui, set, Id::unique(("out", file.number)), corner, icon::CLOSE, &out).clicked() {
             orders.push(Order::TakeOut(file.number));
         }

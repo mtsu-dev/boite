@@ -46,6 +46,8 @@ query($owner: String!, $name: String!, $number: Int!, $remarks: Boolean!) {
     count: comments { totalCount }
     comments(last: 100) @include(if: $remarks) { totalCount nodes { ...Said url } }
     reviews(last: 100) @include(if: $remarks) { totalCount nodes { ...Said url state } }
+    asked: reviewRequests(first: 100) { nodes { id } }
+    refused: reviews(last: 100, states: [CHANGES_REQUESTED]) { nodes { id } }
     reviewThreads(last: 50) @include(if: $remarks) { totalCount nodes {
       path line comments(last: 50) { totalCount nodes { ...Said url replyTo { id } } }
     } }
@@ -239,12 +241,16 @@ fn reading(node: &Value, viewer: String, at: Time, remarks: bool) -> Option<Read
     let older = base["refUpdateRule"]["requiredStatusCheckContexts"].as_array();
     let mut required: Vec<_> = required.chain(older.into_iter().flatten().map(text)).collect();
     required.sort();
+    let ids = |list: &str| nodes(&node[list]).map(|node| text(&node["id"])).collect();
     required.dedup();
     Some(Reading {
         head: text(&node["headRefOid"]),
         runs: runs(nodes(&rollup["first"]).chain(nodes(&rollup["last"]))),
         required,
         base: base_failure(&base["target"]),
+        base_head: text(&base["target"]["oid"]),
+        asked: ids("asked"),
+        refused: ids("refused"),
         conflicting: match node["mergeable"].as_str() {
             Some("CONFLICTING") => Some(true),
             Some("MERGEABLE") => Some(false),

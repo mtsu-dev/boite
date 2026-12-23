@@ -156,10 +156,14 @@ pub fn expand(db: &Db, thread: ThreadId, prompt: String) -> Result<String> {
 }
 
 async fn configure(ctx: Ctx, wanted: Config) -> Result<Status> {
-    if let Some(path) = &wanted.path
-        && !(Path::new(path).is_absolute() && Path::new(path).is_dir())
-    {
-        return Err(Error::Invalid(format!("brain.path {path}: expected the absolute path of a folder that exists")));
+    // The interface says the first two in its own language: by their beginning, and by the word `absolute`.
+    if let Some(path) = &wanted.path {
+        if !Path::new(path).is_absolute() {
+            return Err(Error::Invalid("brain.path must be an absolute folder path or null".into()));
+        }
+        if fs::read_dir(path).is_err() {
+            return Err(Error::Invalid(format!("brain.path {path}: expected an existing, readable folder")));
+        }
     }
     if wanted.enabled && wanted.path.is_none() {
         return Err(Error::Invalid("brain.path is required when enabled".into()));

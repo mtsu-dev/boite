@@ -8,7 +8,8 @@ use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
     client::conn::http1,
-    header::{CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
+    header::{CONTENT_LENGTH, CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
+    http::uri::Scheme,
 };
 use hyper_util::rt::TokioIo;
 use std::{
@@ -52,6 +53,20 @@ pub async fn here(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
     member(request, LIMIT, LARGEST).await
 }
 
+/// The same as [`send`] for what is only read, wherever its address leads.
+pub async fn read(address: &str) -> Result<Response<Bytes>> {
+    let answer = async { Ok(rest(address, 0, LIMIT).await?.1) };
+    whole(answer, LIMIT, LARGEST).await.with_context(|| format!("no answer from {address}"))
+}
+
+/// How many bytes there are at an address.
+pub async fn length(address: &str) -> Result<u64> {
+    let (server, answer) = rest(address, 0, LIMIT).await?;
+    ensure!(answer.status() == StatusCode::OK, "{server} answers {}", answer.status());
+    let length = answer.headers().get(CONTENT_LENGTH).and_then(|length| length.to_str().ok()?.parse().ok());
+    length.with_context(|| format!("{server} does not say how much it sends"))
+}
+
 /// All of an answer, if it is no larger and takes no longer.
 pub async fn whole(
     answer: impl Future<Output = Result<Response<Incoming>>>,
@@ -89,11 +104,12 @@ pub async fn download(
     if at == whole {
         return Ok(());
     }
-    let (server, answer) = lead(from, Some(at), silence).await?;
+    let (server, answer) = rest(from, at, silence).await?;
     let goes_on = |range: &HeaderValue| range.as_bytes().starts_with(format!("bytes {at}-").as_bytes());
     match answer.status() {
         StatusCode::PARTIAL_CONTENT if answer.headers().get(CONTENT_RANGE).is_some_and(goes_on) => {}
         // From the start again: the next bytes are the first ones.
+        StatusCode::OK if at == 0 => {}
         StatusCode::OK => {
             file.set_len(0).await?;
             at = 0;
@@ -125,32 +141,61 @@ pub async fn download(
 
 /// What there is at an address, wherever it leads, as soon as the server begins to answer.
 pub async fn follow(from: &str, silence: Duration) -> Result<Response<Incoming>> {
-    Ok(lead(from, None, silence).await?.1)
+    Ok(rest(from, 0, silence).await?.1)
 }
 
 /// The same, from byte `at` if it says so. Also tells which server answers.
-async fn lead(from: &str, at: Option<u64>, silence: Duration) -> Result<(String, Response<Incoming>)> {
+async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Response<Incoming>)> {
     let mut from: Uri = from.parse()?;
     for _ in 0..5 {
         let mut request = Request::get(&from);
-        if let Some(at) = at {
+        if at > 0 {
             request = request.header(RANGE, format!("bytes={at}-"));
         }
-        let answer = timeout(silence, open(request.body(vec![])?)).await.context("the server says nothing")??;
+        let request = request.body(vec![])?;
+        let answer = timeout(silence, open(request)).await.context("the server says nothing")??;
         match answer.headers().get(LOCATION) {
-            Some(next) if answer.status().is_redirection() => {
-                let next: Uri = next.to_str()?.parse()?;
-                let is_open = |address: &Uri| address.scheme_str() == Some("http");
-                ensure!(!is_open(&next) || is_open(&from), "it leads to {next}, where others can read along");
-                from = next;
-            }
+            Some(next) if answer.status().is_redirection() => from = onward(from, next.to_str()?.parse()?)?,
             _ => return Ok((from.host().unwrap_or_default().into(), answer)),
         }
     }
     bail!("the address leads from one to another without end")
 }
 
-/// What a server answers, as soon as it begins to. Whoever asks sets the time it may take.
+/// Where an address leads that a server gave for another one: it may leave out what stays the same. What came over a
+/// line that nobody else reads is not fetched over an open one.
+fn onward(from: Uri, next: Uri) -> Result<Uri> {
+    let (from, mut next) = (from.into_parts(), next.into_parts());
+    ensure!(from.scheme != Some(Scheme::HTTPS) || next.scheme != Some(Scheme::HTTP), "the link leads away from https");
+    if next.authority.is_none() {
+        (next.scheme, next.authority) = (from.scheme, from.authority);
+    }
+    Ok(Uri::from_parts(next)?)
+}
+
+/// How long the file at an address is, where its server says so, and its `first` bytes.
+pub async fn begin(from: &str, first: usize, silence: Duration) -> error::Result<(Option<u64>, Vec<u8>)> {
+    let (server, answer) = rest(from, 0, silence).await?;
+    let header = |name| answer.headers().get(name).and_then(|value: &HeaderValue| value.to_str().ok());
+    let whole = match answer.status() {
+        StatusCode::OK => header(CONTENT_LENGTH),
+        StatusCode::PARTIAL_CONTENT => header(CONTENT_RANGE).and_then(|range| range.rsplit('/').next()),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            refuse!("{server} answers HTTP {}: the link needs a sign-in, which Boite does not send.", answer.status())
+        }
+        status => refuse!("{server} answers HTTP {status}."),
+    };
+    let (whole, mut start) = (whole.and_then(|whole| whole.parse().ok()), vec![]);
+    let mut body = answer.into_body();
+    while start.len() < first
+        && let Some(frame) = timeout(silence, body.frame()).await.context("the server went silent")?
+    {
+        start.extend_from_slice(frame.context("the server hung up")?.data_ref().map_or(&[], |bytes| bytes));
+    }
+    Ok((whole, start))
+}
+
+/// The same, as soon as the server begins to answer. Whoever asks sets the time it may take.
 pub async fn open(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
     open_at(request, None).await
 }
@@ -278,7 +323,7 @@ async fn trust() -> Result<Arc<ClientConfig>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::net::TcpListener;
+    use tokio::{io::AsyncReadExt, net::TcpListener};
 
     #[test]
     fn a_private_address_is_told_from_a_public_one() {
@@ -305,6 +350,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_address_leads_on_but_never_out_of_https() {
+        let leads =
+            |from: &str, next: &str| onward(from.parse().unwrap(), next.parse().unwrap()).map(|to| to.to_string());
+        assert_eq!(leads("https://a.test/one?x=1", "/two?y=2").unwrap(), "https://a.test/two?y=2");
+        assert_eq!(leads("https://a.test/one", "https://b.test/two").unwrap(), "https://b.test/two");
+        assert!(leads("https://a.test/one", "http://b.test/two").is_err());
+    }
+
     #[tokio::test]
     async fn a_download_gives_up_on_a_silent_server_and_keeps_what_came() {
         let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -318,6 +372,19 @@ mod tests {
         let (_open, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_millis(200), |_| {}));
         assert_eq!(done.unwrap_err().into_anyhow().to_string(), "the server went silent");
         assert_eq!(std::fs::read(&to).unwrap(), b"half");
+        // The next try asks for the rest only. A server that sends all of it is heard from the start.
+        let talk = async {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut head = vec![];
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nfrom anew.").await.unwrap();
+            String::from_utf8(head).unwrap()
+        };
+        let (head, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_secs(9), |_| {}));
+        assert!(head.contains("bytes=4-") && done.is_ok(), "{head}");
+        assert_eq!(std::fs::read(&to).unwrap(), b"from anew.");
         std::fs::remove_file(to).unwrap();
     }
 }

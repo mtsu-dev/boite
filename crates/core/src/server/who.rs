@@ -112,7 +112,8 @@ impl Server {
 }
 
 pub fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
+    let (kind, token) = headers.get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
+    kind.eq_ignore_ascii_case("bearer").then_some(token)
 }
 
 fn text(headers: &HeaderMap, name: HeaderName) -> Option<&str> {

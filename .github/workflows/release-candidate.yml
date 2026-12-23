@@ -92,6 +92,11 @@ jobs:
       actions: read
       pull-requests: read
 
+  # The Rust core has its tests in a workflow of its own, which ci.yml does not run.
+  rust:
+    needs: version
+    uses: ./.github/workflows/rust.yml
+
   image:
     needs: version
     uses: ./.github/workflows/server.yml

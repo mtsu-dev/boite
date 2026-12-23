@@ -20,7 +20,8 @@ use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::PathBuf};
 
-const FILE: u32 = 0o100_644;
+pub const FILE: u32 = 0o100_644;
+pub const PROGRAM: u32 = 0o100_755;
 const LINK: u32 = 0o120_777;
 
 /// The test agent, for a release to hold. `more` makes one longer than another.
@@ -29,7 +30,7 @@ pub fn program(more: &str) -> Vec<u8> {
 }
 
 /// A zip of files, each with its mode.
-fn zip(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
+pub fn zip(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
     let (mut zip, mut list) = (vec![], vec![]);
     for (name, bytes, mode) in files {
         let mut packed = DeflateEncoder::new(vec![], Compression::default());
@@ -86,10 +87,6 @@ pub fn offer(folder: &Folder, id: &str, version: &str, archive: &[u8], bytes: us
     describe(folder, id, json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
 }
 
-pub async fn online(folder: &Folder, internet: &Internet) -> Core {
-    Core::start_with(folder, [("BOITE_WEB", internet.address.clone())]).await
-}
-
 async fn install(core: &Core, id: &str) -> InstallState {
     core.call::<Install>(ProviderParams { provider_id: id.into() }).await
 }
@@ -122,7 +119,7 @@ async fn an_agent_is_installed_and_works_without_a_terminal() {
     // Its address moved, and the line breaks in the middle.
     internet.move_to("dl.test/kept-1.2.0", "far.test/kept");
     internet.cut("far.test/kept", &archive, archive.len() / 2);
-    let mut core = online(&folder, &internet).await;
+    let mut core = internet.core(&folder).await;
     let before = listed(&core.call::<providers::List>(Empty {}).await, "kept");
     assert_eq!(before["available"], false);
     assert_eq!(before["install"], json!({ "state": "absent", "version": "1.2.0", "archiveBytes": archive.len() }));
@@ -158,7 +155,7 @@ async fn an_agent_is_installed_and_works_without_a_terminal() {
     let next = tgz(&[("tool", b"", b'5'), ("tool/run", &program("2"), b'0')]);
     offer(&folder, "kept", "1.10.0", &next, program("2").len(), json!({ "format": "tgz" }));
     internet.put("dl.test/kept-1.10.0", next);
-    let mut core = online(&folder, &internet).await;
+    let mut core = internet.core(&folder).await;
     let now = listed(&core.call::<providers::List>(Empty {}).await, "kept");
     assert_eq!((&now["install"]["version"], &now["install"]["available"]), (&json!("1.2.0"), &json!("1.10.0")));
     install(&core, "kept").await;
@@ -190,7 +187,7 @@ async fn nothing_but_the_announced_release_is_installed() {
         internet.put(&format!("dl.test/{id}-1.0.0"), archive.clone());
     }
     offer(&folder, "elsewhere", "1.0.0", &good, size, json!({ "arch": "pdp11" }));
-    let mut core = online(&folder, &internet).await;
+    let mut core = internet.core(&folder).await;
     for (id, .., expected) in &cases {
         install(&core, id).await;
         let InstallState::Failed { message, .. } = installed(&mut core, id).await else { panic!("{id} is installed") };
@@ -213,7 +210,7 @@ async fn a_download_is_cancelled_or_gone_on_with_after_a_crash() {
     // The program itself is what is downloaded.
     offer(&folder, "kept", "1.0.0", &run, run.len(), json!({ "format": "binary" }));
     internet.stick("dl.test/kept-1.0.0", &run, half);
-    let mut core = online(&folder, &internet).await;
+    let mut core = internet.core(&folder).await;
     let InstallState::Downloading { operation_id, .. } = install(&core, "kept").await else { panic!() };
     let again = core.client.call::<Install>(&ProviderParams { provider_id: "kept".into() }).await.unwrap_err();
     assert!(again.message.contains("already"), "{}", again.message);
@@ -227,7 +224,7 @@ async fn a_download_is_cancelled_or_gone_on_with_after_a_crash() {
     core.hear::<Progress>(some).await;
     core.crash().await;
     internet.put("dl.test/kept-1.0.0", run);
-    let mut core = online(&folder, &internet).await;
+    let mut core = internet.core(&folder).await;
     install(&core, "kept").await;
     let done = installed(&mut core, "kept").await;
     assert!(matches!(done, InstallState::Installed { .. }), "{done:?}");

@@ -29,7 +29,6 @@ use std::{
         unix::{
             ffi::OsStrExt,
             fs::{OpenOptionsExt, PermissionsExt},
-            net::UnixDatagram,
             process::{CommandExt, ExitStatusExt},
         },
     },
@@ -38,7 +37,7 @@ use std::{
     time::Duration,
 };
 use system::Family;
-pub use system::{Changes, FOLLOWS, Orphans, Table, graphics, machine, share_memory};
+pub use system::{Changes, FOLLOWS, Orphans, Table, Tree, graphics, identity, machine, share_memory, start_key};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
@@ -48,6 +47,15 @@ use tokio::{
 pub type Stream = UnixStream;
 
 pub const NO_BROWSER: &str = "true";
+
+/// A library, with those beside it that it needs: where it looks for them is written in it.
+///
+/// # Safety
+/// The library is one whose start may run in this process.
+pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: the caller's promise.
+    unsafe { libloading::Library::new(path) }
+}
 
 /// A folder nobody but this user can look into.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
@@ -87,27 +95,30 @@ pub fn link_file(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(from, to)
 }
 
-/// Makes `link` another folder. Whoever looks finds the one or the other.
-pub fn turn_link(link: &Path, to: &Path) -> io::Result<()> {
-    let next = link.with_extension("next");
-    if next.is_symlink() {
-        fs::remove_file(&next)?;
+/// Two folders beside one another change places. On Linux nobody ever finds one missing.
+pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        if renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE).is_ok() {
+            return Ok(());
+        }
     }
-    link_folder(to, &next)?;
-    fs::rename(next, link)
+    // Some disks know no exchange.
+    let aside = other.with_extension("aside");
+    fs::rename(one, &aside)?;
+    fs::rename(other, one).inspect_err(|_| drop(fs::rename(&aside, one)))?;
+    fs::rename(aside, other)
+}
+
+/// Whether this user may put things into a folder.
+pub fn can_write(folder: &Path) -> bool {
+    rustix::fs::access(folder, rustix::fs::Access::WRITE_OK).is_ok()
 }
 
 /// Goes on as another program, in this very process. Comes back only with why it cannot.
 pub fn turn_into(command: &mut std::process::Command) -> io::Error {
     command.exec()
-}
-
-/// Tells systemd, if that is who started this process, which one it has to look after instead.
-pub fn succeeded_by(pid: u32) -> io::Result<()> {
-    match env::var_os("NOTIFY_SOCKET") {
-        Some(socket) => UnixDatagram::unbound()?.send_to(format!("MAINPID={pid}").as_bytes(), socket).map(drop),
-        None => Ok(()),
-    }
 }
 
 /// Lets a file that Boite wrote be started.

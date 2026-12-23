@@ -9,7 +9,7 @@ use crate::{
     popover::{Popover, meter, tag},
     sheet::{Look, Setter, press},
     store::Store,
-    texts::{CONNECT, LEFT, Text},
+    texts::{CONNECT_PROVIDER, LEFT, Text},
     theme::{Face, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     times::local,
     words::Words,
@@ -163,9 +163,9 @@ fn popup(view: &View, button: &Response, shown: &[&Quota], used: Option<&str>, o
             let said = set.text(words.say(EMPTY), text, WIDE - 24.0);
             let room = ui.allocate_exact_size(vec2(WIDE - 16.0, said.size().y + 68.0), Sense::hover()).0;
             ui.painter().galley(room.min + vec2(4.0, 12.0), said, set.theme.muted);
-            let wide = crate::form::button_wide(set, words.say(CONNECT));
+            let wide = crate::form::button_wide(set, words.say(CONNECT_PROVIDER));
             let place = Rect::from_min_size(room.left_bottom() + vec2(4.0, -42.0), vec2(wide, 30.0));
-            if crate::form::button(ui, set, place, ("", words.say(CONNECT)), Look::Outline) {
+            if crate::form::button(ui, set, place, ("", words.say(CONNECT_PROVIDER)), Look::Outline) {
                 orders.push(Order::Setting(Page::Accounts, None));
                 ui.close();
             }

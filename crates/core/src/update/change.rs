@@ -1,39 +1,54 @@
 //! One Boite takes the place of another.
 //!
-//! The old core writes down which release follows, and ends. Its process becomes `boite change`, which turns the link,
-//! starts the new core and waits for it. The new one takes that note away once nothing can stop it any more: until
-//! then it gave the host no order and [the journal](crate::store::take_back) can be what it was. If that never comes,
-//! the link turns back, and the old one starts again with the reason in the note.
+//! The old core writes down which release follows, and ends. Its process becomes `boite-core change`, which puts the
+//! new folder where the old one was, has the new program show that it runs here and reads the journal, and becomes the
+//! new core: whoever looks after the process sees one that never ended.
+//!
+//! The new one takes the note away once nothing can stop it any more. Until then it gave the host no order and [the
+//! journal](crate::store::take_back) can be what it was. If it fails before that, or hangs, or comes back to find the
+//! note as it left it, the process becomes the old program again, which puts everything back and says why.
 
-use super::{Place, debug, release::Release};
-use crate::{disk::write_whole, store};
-use anyhow::{Context, Error, Result, bail};
+use super::{
+    VERSION, debug_time,
+    place::Folder,
+    release::{JOURNAL, Release},
+};
+use crate::{
+    disk::write_whole,
+    error::{Error, log},
+    store::{self, Store},
+};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::Command,
+    thread,
     time::Duration,
 };
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    process::Command,
-    time::timeout,
-};
 
-/// How long the new one has. A journal of many years takes a while to change.
+/// How long the new one has for each half of its start. A journal of many years takes a while to change.
 const PATIENCE: Duration = Duration::from_secs(60);
 const PATIENCE_TO_CHANGE: Duration = Duration::from_secs(20 * 60);
 
 #[derive(Serialize, Deserialize)]
 pub struct Note {
     pub release: Release,
-    /// Why it did not start.
+    folder: Folder,
+    /// It started once.
+    #[serde(default)]
+    is_tried: bool,
+    /// Why it did not stay.
     pub failed: Option<String>,
 }
 
 impl Note {
+    pub fn new(release: Release, folder: Folder) -> Self {
+        Self { release, folder, is_tried: false, failed: None }
+    }
+
     fn path(dir: &Path) -> PathBuf {
         dir.join("update.json")
     }
@@ -54,49 +69,102 @@ impl Note {
     pub fn take(dir: &Path) -> Result<()> {
         if Self::path(dir).exists() { Ok(fs::remove_file(Self::path(dir))?) } else { Ok(()) }
     }
-}
 
-/// A core cannot start. When another one waits for it, that one hears why.
-pub fn explain(dir: &Path, error: &Error) {
-    if let Ok(Some(note @ Note { failed: None, .. })) = Note::read(dir) {
-        let _ = Note { failed: Some(format!("{error:#}")), ..note }.write(dir);
+    /// Whether this program is the new one, and may still have to give the place back.
+    fn is_ours(&self) -> bool {
+        self.failed.is_none() && self.release.version == *VERSION
+    }
+
+    fn patience(&self) -> Duration {
+        let usual = if self.release.journal > JOURNAL { PATIENCE_TO_CHANGE } else { PATIENCE };
+        debug_time("BOITE_UPDATE_PATIENCE", usual)
+    }
+
+    /// Becomes the old program again. Comes back only with why it cannot.
+    fn go_back(self, dir: &Path, args: &[&str], why: String) -> anyhow::Error {
+        let old = self.folder.other().join("boite-core");
+        let written = Self { failed: Some(why), ..self }.write(dir);
+        written.err().unwrap_or_else(|| host::turn_into(Command::new(old).arg("change").args(args)).into())
     }
 }
 
-/// Goes on as the release of the note, or as `program` again. Comes back only when it is the first, or when neither
-/// can be. `args` are those of the core.
-pub async fn run(dir: &Path, program: &Path, args: &[&str]) -> Result<()> {
-    let place = Place::of(program).context("this Boite was not installed by `boite install`")?;
-    let note = Note::read(dir)?.context("no other Boite is to follow this one")?;
-    let mut core = std::process::Command::new(place.program());
-    core.arg("core").args(args);
-    let Err(error) = start(&place, &note.release, Command::from(core)).await else { return Ok(()) };
-    // It may have come far enough to be the one there is, and ended after that.
-    if let Some(Note { release, failed }) = Note::read(dir)? {
-        place.turn_to(&place.version)?;
-        store::take_back(&dir.join("boite.db")).map_err(crate::error::Error::into_anyhow)?;
-        Note { release, failed: Some(failed.unwrap_or(format!("{error:#}"))) }.write(dir)?;
+/// What a core does first: one that is new here goes on once, and not for longer than it may take.
+pub fn begin(dir: &Path, args: &[&str]) -> Result<()> {
+    let Some(note) = read(dir).filter(Note::is_ours) else { return Ok(()) };
+    if note.is_tried {
+        return Err(note.go_back(dir, args, "it ended before it was ready".into()));
     }
-    let mut core = std::process::Command::new(place.program());
-    Err(host::turn_into(core.arg("core").args(args)).into())
+    let patience = note.patience();
+    Note { is_tried: true, ..note }.write(dir)?;
+    let (dir, args) = (dir.to_path_buf(), args.iter().map(ToString::to_string).collect::<Vec<_>>());
+    thread::Builder::new().name("patience".into()).spawn(move || {
+        thread::sleep(patience);
+        if let Some(note) = read(&dir).filter(Note::is_ours) {
+            let args: Vec<_> = args.iter().map(String::as_str).collect();
+            log!("{:#}", note.go_back(&dir, &args, late(patience)));
+        }
+    })?;
+    Ok(())
 }
 
-/// Starts the new core, and waits until it says it is ready. One that does not is gone afterwards.
-async fn start(place: &Place, release: &Release, mut core: Command) -> Result<()> {
-    place.turn_to(&release.install.version)?;
-    let mut core = core.stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
-    let pid = core.id().unwrap_or_default();
-    let mut said = BufReader::new(core.stdout.take().context("it has an output")?).lines();
-    let usual = if release.journal.1 > store::VERSION { PATIENCE_TO_CHANGE } else { PATIENCE };
-    let patience = debug("BOITE_UPDATE_PATIENCE").and_then(|ms| ms.parse().ok()).map_or(usual, Duration::from_millis);
-    let ready = timeout(patience, said.next_line()).await;
-    if let Ok(Ok(Some(_))) = ready {
-        return Ok(host::succeeded_by(pid)?);
+/// The core could not start for this `error`. Comes back with it when nothing leads back.
+pub fn give_up(dir: &Path, args: &[&str], error: anyhow::Error) -> anyhow::Error {
+    match read(dir).filter(Note::is_ours) {
+        Some(note) => note.go_back(dir, args, format!("{error:#}")),
+        None => error,
     }
-    core.start_kill()?;
-    let ended = core.wait().await?;
-    match ready {
-        Ok(_) => bail!("it ended at once ({ended})"),
-        Err(_) => bail!("it did not answer within {} s", patience.as_secs_f32()),
+}
+
+fn read(dir: &Path) -> Option<Note> {
+    let note = Note::read(dir);
+    note.unwrap_or_else(|error| {
+        log!("the note of an update: {error:#}");
+        None
+    })
+}
+
+/// The new program shows that it runs on this machine and reads this journal, which it may change to do so.
+pub fn try_out(dir: &Path) -> Result<()> {
+    Store::open(&dir.join("boite.db")).map(drop).map_err(Error::into_anyhow)
+}
+
+fn late(patience: Duration) -> String {
+    format!("it did not answer within {} s", patience.as_secs_f32())
+}
+
+/// Goes on as the release of the note, or as the program it came from again. Comes back only when it can be neither.
+/// `args` are those of the core.
+pub async fn run(dir: &Path, args: &[&str]) -> Result<()> {
+    let mut note = Note::read(dir)?.context("no other Boite is to follow this one")?;
+    let program = note.folder.program();
+    let become_it = || anyhow!(host::turn_into(Command::new(&program).args(args)));
+    if note.failed.is_none() {
+        let error = match enter(&note, dir).await {
+            Ok(()) => become_it(),
+            Err(error) => error,
+        };
+        note.failed = Some(format!("{error:#}"));
+    }
+    if note.folder.is(&note.release.version) {
+        note.folder.trade()?;
+    }
+    store::take_back(&dir.join("boite.db")).map_err(Error::into_anyhow)?;
+    note.write(dir)?;
+    Err(become_it())
+}
+
+async fn enter(note: &Note, dir: &Path) -> Result<()> {
+    note.folder.trade()?;
+    let mut trial = tokio::process::Command::new(note.folder.program());
+    trial.arg("try").arg(dir);
+    let patience = note.patience();
+    let ended = host::capture(trial, &[], patience, 4096, || {}).await?;
+    match ended.status {
+        Some(status) if status.success() => Ok(()),
+        Some(status) => match String::from_utf8_lossy(&ended.stderr).trim() {
+            "" => bail!("it ended at once ({status})"),
+            said => bail!("it ended at once ({status}): {}", said.trim_end_matches('.')),
+        },
+        None => bail!("{}", late(patience)),
     }
 }

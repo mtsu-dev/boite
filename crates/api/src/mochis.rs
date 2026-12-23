@@ -16,11 +16,13 @@ use crate::{
     Audience::Everyone,
     DEVICE, MochiId, MochiSessionId, OWNER, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
+    mails::Mailbox,
     none,
     remote::Access,
     routines::Routine,
     rules::given,
     settings::Requested,
+    triggers::Trigger,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -46,6 +48,8 @@ pub struct Snapshot {
     pub status: Vec<Status>,
     pub watches: Vec<Watch>,
     pub remote_accesses: Vec<Access>,
+    pub triggers: Vec<Trigger>,
+    pub mailboxes: Vec<Mailbox>,
     pub account_grants: Vec<Grant>,
     pub limits: Limits,
     pub entrusted: Vec<Entrusted>,
