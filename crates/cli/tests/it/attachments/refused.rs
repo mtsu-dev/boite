@@ -6,7 +6,8 @@ use crate::{
     workspace::head,
 };
 use api::{
-    attachments::{Begin, BeginParams, Read, Upload, UploadParams},
+    ById,
+    attachments::{Begin, BeginParams, Cancel, Read, Upload, UploadParams},
     code,
     messages::Role,
     threads::{self, ThreadParams},
@@ -45,6 +46,15 @@ async fn a_file_that_did_not_come_says_whether_to_send_it_again() {
     let large = core.refused::<Begin>(json!({ "name": "a", "mimeType": "a/b", "bytes": (1_u64 << 53) - 1 })).await;
     assert!(large.message.contains("not enough free space"), "{large:?}");
     assert!(inside(&folder.data().join("incoming")).is_empty());
+
+    // Nor does one that would fit alone, beside another that is on its way.
+    let (free, _) = host::room(&folder.data()).unwrap();
+    let most = json!({ "name": "a", "mimeType": "a/b", "bytes": free / 5 * 3 });
+    let first = core.ask::<Begin>(most.clone()).await.id;
+    let second = core.refused::<Begin>(most.clone()).await;
+    assert!(second.message.contains("not enough free space"), "{second:?}");
+    core.call::<Cancel>(ById { id: first }).await;
+    core.ask::<Begin>(most).await;
     core.stop().await;
 }
 
