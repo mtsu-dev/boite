@@ -44,9 +44,6 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         if thread.pinned {
             refuse!("{} is pinned, and a plugin archives only unpinned conversations.", thread.title);
         }
-        if turns::is_written_in(tx, thread_id)? {
-            refuse!({ "threadId": thread_id, "field": "threadId" }, "threadId: unsent input is still open on a device");
-        }
         only_if_idle = true;
     }
     let (now, archived) = (tx.now, asked.archived.unwrap_or(true));
@@ -332,7 +329,6 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
 /// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
 /// settings count these in days, and 0 is never. What the turns of an archived one changed is let go of after a week.
 /// Once the person chose how old conversations are [kept](transcripts), a deleted one leaves that way.
-/// One that somebody still writes in stays for now, and that of a mochi as long as the mochi, which can come back.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
     // Which files of an agent another conversation goes on from is known once all of them are here.
@@ -342,10 +338,8 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     let kinds: [(u32, &str, Leave); 3] = [
         (
             settings.thread_done_retention_days.0,
-            "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL AND data ->> 'agentSessionId' IS NULL",
-            |tx, ids| {
-                ids.into_iter().try_for_each(|id| if turns::is_written_in(tx, id)? { Ok(()) } else { delete(tx, id) })
-            },
+            "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
+            |tx, ids| ids.into_iter().try_for_each(|id| delete(tx, id)),
         ),
         (forgets, "SELECT id, at FROM trash", |tx, ids| {
             transcripts::gone(tx, &ids)?;
@@ -364,7 +358,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         let old = tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))?;
         leave(tx, old)?;
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
-        next = next.into_iter().chain(oldest.map(|at| (at + DAY * days).max(tx.now + DAY / 24))).min();
+        next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
     }
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
 }

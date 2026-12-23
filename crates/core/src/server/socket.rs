@@ -188,7 +188,7 @@ async fn converse(
     };
     peer.left(began.elapsed(), left, code);
     server.app.hub.lock().leave(client);
-    turns::show(server.app, client, None, turns::Unsent::default());
+    turns::show(server.app, client, None, false);
     group::presence(server.app, caller);
     attachments::forget(server.app, client);
     drafts::forget(server.app, client);
