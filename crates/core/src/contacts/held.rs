@@ -30,13 +30,13 @@ const SHUT: &str = "shared file policy: this tool has no enforceable shared exec
 
 /// What a conversation read of contacts that the owner said nothing about since.
 #[derive(Default, Serialize, Deserialize)]
-struct Read {
+pub struct Read {
     /// It read some, so the tools of the owner are not for its agent.
     #[serde(default)]
-    any: bool,
+    pub any: bool,
     /// Those whose letters nobody let in. Nothing goes on with them there.
     #[serde(default)]
-    from: Vec<String>,
+    pub from: Vec<String>,
 }
 
 impl Document for Read {

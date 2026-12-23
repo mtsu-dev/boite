@@ -26,7 +26,7 @@ use std::{
 use tokio::time::Instant;
 
 const API: &str = "https://api.tailscale.com/api/v2";
-const FILE: &str = "contacts-tailscale-key";
+pub const KEY: &str = "contacts-tailscale-key";
 /// Where the page is that shares a machine with somebody, whoever makes it.
 const PAGES: &str = "https://login.tailscale.com/";
 
@@ -61,7 +61,7 @@ impl From<String> for Failed {
 
 /// Keeps another key, or forgets the one there is.
 pub async fn set(Ctx { app, .. }: Ctx, KeyParams { key }: KeyParams) -> Result<Tailscale> {
-    let path = app.dir.join(FILE);
+    let path = app.dir.join(KEY);
     if let Some(key) = key {
         app.read(|view| check(view))?;
         let key = key.trim();
@@ -90,11 +90,11 @@ fn is_plain(text: &str) -> bool {
 }
 
 fn key(app: &App) -> Option<String> {
-    fs::read_to_string(app.dir.join(FILE)).ok().map(|key| key.trim().to_owned()).filter(|key| !key.is_empty())
+    fs::read_to_string(app.dir.join(KEY)).ok().map(|key| key.trim().to_owned()).filter(|key| !key.is_empty())
 }
 
 pub fn has_key(app: &App) -> bool {
-    app.dir.join(FILE).exists()
+    app.dir.join(KEY).exists()
 }
 
 /// This machine in Tailscale, and who reaches it there. Read again after a minute at the soonest.

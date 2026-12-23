@@ -22,9 +22,9 @@ use std::{
     collections::{BTreeMap, HashSet},
 };
 
-const DOCUMENT: &str = "contacts:relations";
+pub const DOCUMENT: &str = "contacts:relations";
 /// Those that ended here and that the contact has yet to hear of, by contact.
-const ENDED: &str = "contacts:relations-ended";
+pub const ENDED: &str = "contacts:relations-ended";
 /// How many there are with one contact at most.
 const MOST: usize = 64;
 

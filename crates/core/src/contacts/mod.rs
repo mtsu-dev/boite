@@ -16,6 +16,7 @@ mod decide;
 mod edit;
 mod fingerprint;
 mod flags;
+mod former;
 mod funnel;
 mod held;
 mod hello;
@@ -40,6 +41,7 @@ mod tell;
 mod tier;
 
 pub use ask::hear;
+pub use former::{Former, Heard, take_over};
 pub use held::{hold, read, refuse_letter, refuse_tool, refuse_turn};
 pub use hello::greet;
 pub use invite::{due, is_awaited};
@@ -51,6 +53,7 @@ pub use reach::closed;
 pub use relations::left;
 pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
+pub use shares::KEY;
 
 use crate::{
     App,
@@ -100,7 +103,7 @@ const UNKNOWN: &str = "coreId: expected the core id of one of this core's contac
 /// A contact as this machine keeps it: with its keys, and how far behind it is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Known {
+pub struct Known {
     #[serde(flatten)]
     shown: Contact,
     public_key: String,

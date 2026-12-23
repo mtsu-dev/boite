@@ -22,7 +22,7 @@ use api::{
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, path::Path, time::Duration};
 
-const DOCUMENT: &str = "contacts:requests";
+pub const DOCUMENT: &str = "contacts:requests";
 /// How many wait at once, for each contact and each way.
 pub const MOST: usize = 32;
 /// How long one waits for a contact that is several machines.

@@ -6,7 +6,7 @@ use super::{
     marks::{is_due, mark},
 };
 use crate::{
-    asks, attachments, council, drafts,
+    asks, attachments, contacts, council, drafts,
     error::{Error, Result},
     goals, letters,
     mochis::{self, Former},
@@ -76,7 +76,7 @@ macro_rules! letters {
 const LETTERS: &str = letters!("delegation_messages WHERE root_id = ?1");
 const MAILS: &str = letters!(
     "coordination_letters WHERE thread_id = ?1
-       AND (direction = 'in' OR status = 'queued' AND data ->> '$.to.coreId' <> trim(?3, '\"')
+       AND (direction = 'in' OR data ->> '$.to.coreId' <> trim(?3, '\"')
          OR data ->> '$.to.threadId' IN (SELECT thread_id FROM thread_deletions))"
 );
 
@@ -125,6 +125,7 @@ pub struct Beside {
     councils: Vec<Council>,
     posts: Vec<Post>,
     apps: Vec<panel_apps::Former>,
+    heard: contacts::Heard,
 }
 
 impl Old {
@@ -166,6 +167,7 @@ impl Old {
             councils: self.beside(format!("a council of {id}"), COUNCILS, [id])?,
             posts: self.beside(format!("a word of a council of {id}"), POSTS, [id])?,
             apps: self.panel_apps(id)?,
+            heard: self.heard(id)?,
         })
     }
 
@@ -216,8 +218,9 @@ impl Old {
 
 impl Beside {
     /// In the change that brings in the row of the conversation.
-    pub fn take_over(self, tx: &mut Tx, id: ThreadId) -> Result<()> {
+    pub fn take_over(mut self, tx: &mut Tx, id: ThreadId) -> Result<()> {
         let Self { why, old, .. } = self;
+        self.heard.take_over(tx, id, &mut self.letters)?;
         self.mochi.map_or(Ok(()), |mochi| mochis::take_over(tx, mochi, false))?;
         moves::take_over(tx, id, self.moved, self.move_note, why)?;
         pulls::take_over(tx, id, self.links, self.watches)?;

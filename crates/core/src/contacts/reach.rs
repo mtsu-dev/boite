@@ -18,11 +18,11 @@ use api::{
 use std::{collections::BTreeMap, time::Duration};
 
 /// When each conversation wrote to each contact last, by both.
-const RECENT: &str = "contacts:recent";
+pub const RECENT: &str = "contacts:recent";
 /// How long it hears back.
 const HEARS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-type Recent = BTreeMap<String, BTreeMap<String, Time>>;
+pub type Recent = BTreeMap<String, BTreeMap<String, Time>>;
 
 /// Opens a project of this machine, or says anew whether what was said in it is read.
 pub fn open(tx: &mut Tx, asked: GrantParams) -> Result<Contact> {

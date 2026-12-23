@@ -16,7 +16,7 @@ use api::{
 use regex::Regex;
 use std::{cmp::Reverse, sync::LazyLock};
 
-const DOCUMENT: &str = "contacts:flags";
+pub const DOCUMENT: &str = "contacts:flags";
 /// How many are open at most. None of them is ever dropped: its letter would wait for ever.
 const OPEN: usize = 200;
 
