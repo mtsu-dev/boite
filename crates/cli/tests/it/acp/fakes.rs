@@ -163,8 +163,9 @@ async fn an_agent_that_cannot_compact_sums_up_and_begins_anew() {
 async fn an_agent_that_is_not_kept_starts_for_every_prompt() {
     let mut scene = Scene::open().await;
     scene.core.set(json!({ "warmProcessMinutes": 0 })).await;
-    for prompts in 1..5 {
-        assert_eq!(scene.core.answer(scene.thread, "hello").await, "Fine.");
+    for prompts in 1..7 {
+        // Nothing is asked in between, which would leave it the time to go.
+        assert_eq!(scene.core.turn(scene.thread, "hello").await.status, TurnStatus::Done);
         assert_eq!(scene.count("session/new"), prompts, "{:?}", scene.heard());
     }
     scene.core.stop().await;
