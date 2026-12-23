@@ -222,8 +222,7 @@ async fn a_turn_goes_on_when_the_core_crashes() {
     scene.stage.go_on();
 
     let mut core = scene.core().await;
-    core.subscribe(thread).await;
-    let turn = core.finished(turn.id).await;
+    let turn = core.finished_since(&turn).await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let said = core.messages(thread).await;
     assert_eq!(said.len(), 2, "the prompt and one answer");

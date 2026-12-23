@@ -17,8 +17,7 @@ async fn an_agent_outlives_its_core() {
     core.crash().await;
 
     let mut core = Core::start(&folder).await;
-    core.subscribe(thread.id).await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, words, "every word, once");
     core.stop().await;
 }

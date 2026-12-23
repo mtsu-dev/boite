@@ -32,9 +32,7 @@ async fn a_turn_outlives_its_core() {
     scene.core.crash().await;
 
     scene.core = start(&scene.folder, &scene.stage).await;
-    let me = threads::ThreadParams { thread_id: scene.thread.id };
-    scene.core.call::<threads::Subscribe>(me).await;
-    let turn = scene.core.finished(turn.id).await;
+    let turn = scene.core.finished_since(&turn).await;
     assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
     let messages = scene.core.messages(scene.thread.id).await;
     assert_eq!(messages.len(), 2);

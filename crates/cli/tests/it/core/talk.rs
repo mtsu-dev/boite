@@ -125,6 +125,16 @@ impl Core {
         self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
     }
 
+    /// The end of a turn that the core before this one began. It can be over before anybody asks this one.
+    pub async fn finished_since(&mut self, turn: &Turn) -> Turn {
+        self.subscribe(turn.thread_id).await;
+        let turns: Vec<Turn> = serde_json::from_value(self.open(turn.thread_id).await["turns"].take()).unwrap();
+        match turns.into_iter().find(|known| known.id == turn.id && known.finished_at.is_some()) {
+            Some(turn) => turn,
+            None => self.finished(turn.id).await,
+        }
+    }
+
     /// The end of a turn that went well.
     pub async fn done(&mut self, turn: TurnId) -> Turn {
         let turn = self.finished(turn).await;

@@ -146,7 +146,9 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
     let Some(set) = Set::open("claude", [hello("One"), hello("Two"), hello("Three")]).await else { return };
     set.gateway.give("/v1/models", 200, listed());
     let mut core = set.core().await;
-    assert!(core.account("claude").await.is_none(), "it waits for a sign-in");
+    // Where its login is in no file, only it knows whether there is one.
+    let before = core.account("claude").await;
+    assert!(before.is_none_or(|own| own.status == AccountStatus::Unknown), "it waits for a sign-in");
 
     let settings = set.lead(&core, "key-one").await;
     assert!(!json!(settings).to_string().contains("key-one"));

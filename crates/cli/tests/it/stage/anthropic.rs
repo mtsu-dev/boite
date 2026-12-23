@@ -68,12 +68,14 @@ pub fn aside(request: &Value) -> Value {
     message(request, &json!([{ "type": "text", "text": "aside" }]), Some("end_turn"))
 }
 
-/// The path around `/plans/` in a request, as JSON has it.
+/// The path around `/plans/` in a request, as JSON has it. There, Windows has two `\` for each `/`.
 fn plan(request: &str) -> String {
-    let (before, after) = request.split_once("/plans/").expect("a plan is asked for in plan mode");
+    let folder = ["/plans/", r"\\plans\\"].into_iter().find(|folder| request.contains(folder));
+    let folder = folder.expect("a plan is asked for in plan mode");
+    let (before, after) = request.split_once(folder).unwrap();
     let start = before.rfind([' ', '"', '`']).map_or(0, |at| at + 1);
     let (name, _) = after.split_once(".md").expect("a plan is a Markdown file");
-    format!("{}/plans/{name}.md", &before[start..])
+    format!("{}{folder}{name}.md", &before[start..])
 }
 
 fn id(prefix: &str) -> String {
