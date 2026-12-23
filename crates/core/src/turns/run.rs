@@ -253,6 +253,7 @@ impl Run {
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
             (Event::Effort(effort), turn) => live::took(self, tx, turn, |session| session.effort = effort),
+            (Event::Begins(effort), turn) => live::begins(self, tx, turn, effort),
             (Event::Speed(speed), turn) => live::took(self, tx, turn, |session| session.speed = speed),
             (Event::Warning(why), _) => {
                 log!("{thread_id}: {why}");

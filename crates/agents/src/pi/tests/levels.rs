@@ -54,7 +54,7 @@ fn before_a_prompt_only_the_last_choice_counts() {
     let (own, high) = (on("a/b", None), on("a/b", Some("high")));
     let mut talk = Talk::new(&high);
     talk.tell(prompt("go"));
-    assert_eq!(retuned(&mut talk, &high, &own).0, [Event::Effort(None)], "it did not even say its own yet");
+    assert_eq!(retuned(&mut talk, &high, &own).0, [Event::Begins(None)], "it did not even say its own yet");
     talk.does("get_commands", json!({}));
     talk.does("get_state", state("b", false));
     assert_eq!(talk.does("get_available_models", json!({ "models": [model("b")] })).1, ["prompt"]);

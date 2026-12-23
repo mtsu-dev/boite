@@ -312,7 +312,7 @@ impl Codec for Pi {
         match (self.state, effort.clone().or(self.own.clone())) {
             (State::Starting | State::Running, Some(level)) => self.tunes(level, effort.is_none(), out),
             (State::Compacting | State::Counting, _) => {}
-            _ => out.event(Event::Effort(effort)),
+            _ => out.event(Event::Begins(effort)),
         }
     }
 
