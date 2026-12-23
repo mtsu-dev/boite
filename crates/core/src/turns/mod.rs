@@ -26,7 +26,7 @@ mod switched;
 pub use after::{not_woken, was_accident};
 use after::{review_loss, work_lost};
 pub use ahead::{Ahead, changed, show};
-pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
+pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full};
@@ -55,7 +55,7 @@ use crate::{
     error::{Error, Result, refuse},
     goals,
     logs::story,
-    messages, moves, origin,
+    messages, mochis, moves, origin,
     providers::models,
     router::Routes,
     secrets::pastes,
@@ -220,6 +220,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if thread.council_id.is_some() {
         refuse!({ "threadId": thread.id }, "a council's salon runs no agent; post to it through council.post");
     }
+    mochis::check_route(db, thread)?;
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
@@ -272,6 +273,7 @@ pub fn execution(thread: &Thread) -> Execution {
         effective_model: None,
         operation: None,
         automatic: None,
+        defer_notification: None,
         opens_request: None,
         started_on: None,
     }

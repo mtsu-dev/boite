@@ -69,7 +69,11 @@ impl Need {
             Self::Question { text, options, blocking, .. } => {
                 let blocked = if *blocking { " (blocked)" } else { "" };
                 let options = options.iter().map(|label| json!(label).to_string()).collect::<Vec<_>>().join(" | ");
-                let options = if options.is_empty() { options } else { clip(&format!(" options: {options}"), 300) };
+                let options = if options.is_empty() {
+                    options
+                } else {
+                    format!(" {}", clip(&format!("options: {options}"), 300))
+                };
                 let text = json!(clip(text, 300));
                 format!("  asks{blocked}: {text}{options}; answer: boite send {child} \"<answer>\"")
             }

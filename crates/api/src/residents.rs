@@ -29,15 +29,18 @@ pub struct Viewed {
     pub name: Option<String>,
     pub projects: Vec<Ward>,
     /// What a mochi that comes with Boite began: it leads that alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub started: Option<Vec<ThreadId>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ward {
-    pub id: ProjectId,
+    /// With the id of its core and a `/` before it where that is another one.
+    pub id: String,
     pub name: String,
     pub path: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +85,9 @@ pub struct Row {
     /// Where it worked, when that is no longer there.
     #[serde(default, skip_serializing_if = "none")]
     pub folder_gone: Option<String>,
+    /// Where it is, when that is another machine.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

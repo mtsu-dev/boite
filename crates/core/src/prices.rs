@@ -62,12 +62,16 @@ struct State {
     unknown: HashSet<String>,
 }
 
-/// The prices as they are known now. The next ones may be on their way.
+/// The prices as they are known now.
+pub fn known(app: &App) -> Arc<Table> {
+    app.prices.0.lock().table.get_or_insert_with(|| Arc::new(Table::load(app))).clone()
+}
+
+/// The same, and the next ones may be on their way.
 pub fn now(app: &'static App) -> Arc<Table> {
-    let mut state = app.prices.0.lock();
-    let table = state.table.get_or_insert_with(|| Arc::new(Table::load(app))).clone();
+    let table = known(app);
     if table.at + DAY < Time::now() {
-        look(app, &mut state, table.clone());
+        look(app, &mut app.prices.0.lock(), table.clone());
     }
     table
 }

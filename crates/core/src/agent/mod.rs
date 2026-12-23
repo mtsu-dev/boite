@@ -70,6 +70,7 @@ fn place(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Place>
         project_path: project.map(|project| project.path),
         cwd: thread.cwd,
         branch: thread.branch,
+        worktree_start: thread.worktree_start,
         provider_id: thread.provider_id,
         model: thread.model.unwrap_or_else(|| "default".into()),
     })

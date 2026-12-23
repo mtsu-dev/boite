@@ -1,8 +1,8 @@
 //! `boite secret`: an agent asks for a key on a card and uses it by its reference, without ever seeing it.
 
 use crate::{
-    args::Args,
     boite::{Boite, Said},
+    usage,
 };
 use anyhow::{Error, Result, bail};
 use api::{
@@ -17,7 +17,9 @@ use jiff::{Timestamp, Zoned};
 use std::{env, ffi::OsString, path::absolute};
 
 pub async fn list(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
+    if !boite.args.words.is_empty() {
+        usage!("boite secret list takes no arguments");
+    }
     let answer = boite.call::<Held>(AboutParams { thread_id: Some(boite.thread()?) }).await?;
     if answer.held.is_empty() {
         return Said::new(["no keys held; ask for one with boite secret ask".into()], &answer);
@@ -51,22 +53,24 @@ fn note(lifetime: Lifetime) -> &'static str {
 }
 
 pub async fn revoke(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let (thread_id, r#ref) = (boite.thread()?, reference(&boite)?);
+    let (r#ref, thread_id) = (one(&boite, &boite.args.words)?, boite.thread()?);
     let answer = boite.call::<Revoke>(RevokeParams { thread_id, r#ref: r#ref.clone() }).await?;
     let line = if answer.revoked { format!("revoked {ref}") } else { format!("{ref} was already erased") };
     Said::new([line], &answer)
 }
 
 pub async fn ask(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let Some(reason) = boite.args.text("--why") else { bail!("this needs --why \"<reason>\"") };
+    let [name] = &boite.args.words[..] else { usage!("boite secret ask needs one NAME, e.g. OPENAI_API_KEY") };
+    let Some(reason) = boite.args.text("--why") else { usage!("boite secret ask needs --why \"<reason>\"") };
+    let minutes = boite.args.text("--timeout").map(str::parse).transpose();
+    let Ok(timeout_minutes) = minutes else { usage!("--timeout takes whole minutes") };
     let asked = AskParams {
         thread_id: boite.thread()?,
-        name: boite.word(0, "a name, such as OPENAI_API_KEY")?.into(),
+        name: name.clone(),
         reason: reason.into(),
         placeholder: boite.args.text("--placeholder").map(Into::into),
-        timeout_minutes: boite.args.value("--timeout")?,
+        timeout_minutes,
+        // The same one, given again, finds the same card or its answer.
         request_id: boite.args.value("--request-id")?,
         replace: false,
     };
@@ -87,16 +91,16 @@ pub async fn ask(boite: Boite) -> Result<Said> {
 }
 
 pub async fn write(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
+    let r#ref = one(&boite, &boite.args.words)?;
     let (Some(path), Some(key)) = (boite.args.text("--env-file"), boite.args.text("--key")) else {
-        bail!("this needs --env-file <path> and --key <VAR>")
+        usage!("boite secret write needs --env-file <path> and --key <VAR>")
     };
     let asked = WriteUse {
         path: absolute(path)?.to_string_lossy().into_owned(),
         key: key.into(),
         allow_unignored: boite.args.has("--allow-unignored"),
     };
-    let used = r#use(&boite, Door::Write(asked)).await?;
+    let used = r#use(&boite, r#ref, Door::Write(asked)).await?;
     let line = match &used {
         Used::Write { path, replaced: true } => format!("replaced in {path}"),
         Used::Write { path, .. } => format!("added in {path}"),
@@ -106,36 +110,41 @@ pub async fn write(boite: Boite) -> Result<Said> {
 }
 
 pub async fn run(boite: Boite) -> Result<Said> {
-    let Some(name) = boite.args.text("--as") else { bail!("this needs --as <VAR>") };
-    let asked = CommandUse { r#as: Some(name.into()), ..command(&boite.args)? };
-    ran(&r#use(&boite, Door::Run(asked)).await?)
+    let (r#ref, asked) = command(&boite)?;
+    let Some(name) = boite.args.own("--as") else { usage!("boite secret run needs --as <VAR>") };
+    ran(&r#use(&boite, r#ref, Door::Run(CommandUse { r#as: Some(name), ..asked })).await?)
 }
 
 pub async fn pipe(boite: Boite) -> Result<Said> {
-    let check_args = boite.args.text("--check").map(|check| vec![check.into()]);
-    let asked = CommandUse { check_args, ..command(&boite.args)? };
-    ran(&r#use(&boite, Door::Pipe(asked)).await?)
+    let (r#ref, asked) = command(&boite)?;
+    let check_args = boite.args.own("--check").map(|check| vec![check]);
+    ran(&r#use(&boite, r#ref, Door::Pipe(CommandUse { check_args, ..asked })).await?)
 }
 
-async fn r#use(boite: &Boite, door: Door) -> Result<Used> {
-    boite.call::<Use>(UseParams { thread_id: boite.thread()?, r#ref: reference(boite)?, r#use: door }).await
+async fn r#use(boite: &Boite, r#ref: SecretRef, door: Door) -> Result<Used> {
+    boite.call::<Use>(UseParams { thread_id: boite.thread()?, r#ref, r#use: door }).await
 }
 
-fn reference(boite: &Boite) -> Result<SecretRef> {
-    boite.word(0, "the reference of a key")?.parse().map_err(|error| Error::msg(format!("ref: {error}")))
+fn one(boite: &Boite, words: &[String]) -> Result<SecretRef> {
+    let [r#ref] = words else { usage!("boite {} needs one ref", boite.called) };
+    r#ref.parse().map_err(|error| Error::msg(format!("ref: {error}")))
 }
 
-/// What was typed after the reference, to run here and with what is set here.
-fn command(args: &Args) -> Result<CommandUse> {
-    let Some([command, args @ ..]) = args.words.get(1..) else { bail!("this needs a command after --") };
+/// The key, and what was typed after `--`, to run here and with what is set here.
+fn command(boite: &Boite) -> Result<(SecretRef, CommandUse)> {
+    let (words, called) = (&boite.args.words, &boite.called);
+    let Some(before) = boite.args.before_text else { usage!("boite {called} needs -- before the command") };
+    let r#ref = one(boite, &words[..before])?;
+    let [command, args @ ..] = &words[before..] else { usage!("boite {called} needs a command after --") };
     let text = |(name, value): (OsString, OsString)| Some((name.into_string().ok()?, value.into_string().ok()?));
-    Ok(CommandUse {
+    let asked = CommandUse {
         command: command.clone(),
         args: args.to_vec(),
         cwd: env::current_dir()?,
         env: Some(env::vars_os().filter_map(text).collect()),
         ..CommandUse::default()
-    })
+    };
+    Ok((r#ref, asked))
 }
 
 /// This command says what the other one said, and ends as it did.

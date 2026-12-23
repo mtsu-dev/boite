@@ -44,8 +44,9 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         None => false,
     };
     let goes_back = protocol.is_some_and(Protocol::goes_back);
-    // One that is put away can still be copied, not cut.
-    let (fork, rewind) = (away.or(silent), archived.or(busy).or(silent));
+    // One that is put away can still be copied, not cut. That of a mochi has no other beside it.
+    let own = thread.agent_session_id.map(|_| Reason::AgentSession);
+    let (fork, rewind) = (own.or(away).or(silent), archived.or(busy).or(silent));
     Ok(Capabilities {
         thread_id,
         provider_id: thread.provider_id,

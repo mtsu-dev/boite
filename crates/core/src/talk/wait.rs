@@ -1,6 +1,6 @@
 //! An agent waits, in a command, for what another writes to it.
 
-use super::{config, seen};
+use super::{config, seen, signed};
 use crate::{
     App,
     error::{Result, refuse},
@@ -66,7 +66,8 @@ pub async fn wait(ctx: Ctx, asked: WaitParams) -> Result<Arrived> {
         let is_any = !letters.is_empty();
         Ok((letters, is_any))
     });
-    Ok(Arrived { letters: read.await?.0 })
+    let sign = |seen: Seen| Seen { letter: signed(ctx.app, seen.letter), ..seen };
+    Ok(Arrived { letters: read.await?.0.into_iter().map(sign).collect() })
 }
 
 fn may_wait(db: &Db, thread: ThreadId) -> Result<()> {

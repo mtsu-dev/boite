@@ -5,6 +5,7 @@ mod about;
 mod answers;
 mod assets;
 mod lock;
+mod proxies;
 mod reach;
 mod relay;
 mod sealed;
@@ -42,7 +43,7 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, HeaderValue, ORIGIN, RETRY_AFTER},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER},
     server::conn::http1,
     service::service_fn,
 };
@@ -290,7 +291,7 @@ impl Server {
             (_, "/shutdown" | "/shutdown-for-update" | IF_IDLE) => self.end(&request, from),
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::POST, contacts::JOIN) | (&Method::GET, contacts::LINK) => self.contact(request, from, door).await,
-            (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
+            (_, path) if path.starts_with(mochis::remote::ROUTE) => self.outsider(request, from).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
@@ -312,10 +313,15 @@ impl Server {
         }
     }
 
+    /// Who speaks at a door that is open to anybody, through a proxy of the owner or not. None is this machine.
+    fn sender(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
+        proxies::behind(self.app, headers, from).or_else(|| self.origin(headers, from))
+    }
+
     /// A service outside says what happened. One that is wrong too often is heard no more, from however many addresses
     /// of its network it comes.
     async fn webhook(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let distant = self.origin(request.headers(), from);
+        let distant = self.sender(request.headers(), from);
         if distant.is_some_and(|distant| self.strangers.knock(distant).is_none()) {
             return too_many();
         }
@@ -351,6 +357,20 @@ impl Server {
             knock.refused().await;
         }
         refusal
+    }
+
+    /// An agent outside Boite speaks to a mochi.
+    async fn outsider(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let Some(from) = self.sender(request.headers(), from) else {
+            return mochis::remote::answer(self.app, request).await;
+        };
+        let Some(knock) = self.strangers.knock(from) else { return too_many() };
+        let answer = mochis::remote::answer(self.app, request).await;
+        let wrong = [StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED];
+        if wrong.contains(&answer.status()) {
+            knock.refused().await;
+        }
+        answer
     }
 
     /// The machine of somebody else speaks: a contact, or one that comes with an invitation.

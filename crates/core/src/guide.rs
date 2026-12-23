@@ -5,6 +5,7 @@ use crate::{
     error::{Error, Result},
     mochis, panel_apps, plugins,
     settings::settings,
+    skills::{self, Reader},
     store::{Db, Document, Tx},
     talk, team, token,
 };
@@ -77,7 +78,7 @@ project. Write to contacts only with what moves the work; no courtesy or acknowl
 ";
 
 /// What a mochi reads instead of all that.
-pub const OF_MOCHI: &str = include_str!("mochis/guide.md");
+pub use crate::mochis::GUIDE as OF_MOCHI;
 
 /// All that the agent of a conversation is told beside its task: the rules of the conversation, then the rest unless it
 /// starts without.
@@ -93,7 +94,7 @@ fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     let team = team::guide(db, thread)?.unwrap_or_default();
     if thread.agent_session_id.is_some() {
         let own = if contacts::is_operator(db, thread.id)? { [OPERATOR, LIMITS].concat() } else { String::new() };
-        return Ok([OF_MOCHI, &own, &team].concat());
+        return Ok([mochis::guide(app, db)?, own, team].concat());
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {
@@ -110,7 +111,9 @@ fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
         true => (CONTACTS, LIMITS),
         false => ("", ""),
     };
-    Ok([INSTRUCTIONS, own, talk, outside, limits, incidents, &plugins, &shared, &team].concat())
+    let reader = if team::council(db, thread.id)?.is_some() { Reader::Member } else { Reader::Thread };
+    let skills = skills::told(app, db, reader)? + "\n";
+    Ok([INSTRUCTIONS, own, talk, outside, limits, incidents, &skills, &plugins, &shared, &team].concat())
 }
 
 /// The instructions that a session was given with a prompt.

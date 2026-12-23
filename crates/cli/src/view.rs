@@ -2,7 +2,8 @@
 
 use crate::{
     boite::{Boite, Said},
-    show::{from_here, place},
+    show::{from_here, hint},
+    usage,
 };
 use anyhow::{Context, Result};
 use api::{
@@ -18,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const HELP: &str = include_str!("view/help.txt");
+pub const HELP: &str = include_str!("view/help.txt");
 /// A page that has a bit of everything.
 const EXAMPLE: &str = include_str!("view/example.html");
 
@@ -39,18 +40,10 @@ pub async fn view(boite: Boite) -> Result<Said> {
     } else {
         "checked: no, this machine has no browser to load it in; read the page once more before you answer".into()
     };
-    let place = format!(
-        "place: {} alone on a line of your answer, right after the paragraph it explains. Without that line it is \
-         drawn under your final text when this turn ends. Do not announce it or repeat what it shows.",
-        place(&view.title, view.source.as_deref().unwrap_or_default())
-    );
+    let hint = hint(&view.title, view.source.as_deref().unwrap_or(&boite.args.words[0]));
+    let place = format!("{hint} Do not announce it or repeat what it shows.");
     let advice = advice.iter().map(|advice| format!("advice: {advice}"));
     Said::new([format!("view: {}", view.title), checked, place].into_iter().chain(advice), &viewed)
-}
-
-pub async fn help(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
-    Said::new([HELP.trim_end().into()], &json!({ "help": HELP }))
 }
 
 pub async fn example(boite: Boite) -> Result<Said> {
@@ -59,18 +52,19 @@ pub async fn example(boite: Boite) -> Result<Said> {
 }
 
 pub async fn check(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let page = boite.word(0, "an HTML file")?;
-    let script = boite.args.text("--script").map(|path| fs::read_to_string(path).with_context(|| path.to_string()));
-    let asked = CheckParams {
-        thread_id: boite.thread()?,
-        path: from_here(page)?,
-        script: script.transpose()?,
-        scheme: match boite.args.text("--scheme") {
-            Some(scheme) => Some(serde_json::from_value(json!(scheme)).context("--scheme is dark or light")?),
-            None => None,
-        },
+    let [page] = &boite.args.words[..] else {
+        usage!("view check expects <file.html> [--script checks.js] [--scheme dark|light]");
     };
+    for option in ["--script", "--scheme"] {
+        if boite.args.all(option).count() > 1 {
+            usage!("{option} may only be given once");
+        }
+    }
+    let scheme = boite.args.text("--scheme").map(|scheme| serde_json::from_value(json!(scheme))).transpose();
+    let Ok(scheme) = scheme else { usage!("--scheme expects dark or light") };
+    let script = boite.args.text("--script").map(|path| fs::read_to_string(path).with_context(|| path.to_string()));
+    let (thread_id, path, script) = (boite.thread()?, from_here(page)?, script.transpose()?);
+    let asked = CheckParams { thread_id, path, script, scheme };
     let Checked { checked, mut errors, advice, captures } = boite.call::<Check>(asked).await?;
     let mut lines = vec![format!("checked: {}", if checked { "yes" } else { "no" })];
     let mut saved = vec![];
@@ -81,9 +75,11 @@ pub async fn check(boite: Boite) -> Result<Said> {
                 lines.push(format!("capture: {} ({width}x{height})", path.display()));
                 lines.extend(capture.value.as_ref().map(|value| format!("result: {width}px {value}")));
                 let mut capture = serde_json::to_value(capture)?;
-                capture["png"].take();
                 capture["path"] = json!(path);
-                saved.push(capture);
+                saved.extend(capture.as_object_mut().map(|capture| {
+                    capture.remove("png");
+                    json!(capture)
+                }));
             }
             Err(error) => errors.push(format!("could not save the {width}px capture: {error:#}")),
         }

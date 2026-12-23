@@ -4,7 +4,7 @@ use crate::{
     Audience, DEVICE, Empty, Time,
     call::{events, methods},
     none,
-    policy::Block,
+    policy::Rule,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -38,8 +38,7 @@ pub struct State {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Blocked {
-    #[serde(flatten)]
-    pub block: Block,
+    pub policy: Rule,
     pub message: String,
 }
 

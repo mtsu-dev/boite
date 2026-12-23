@@ -98,6 +98,8 @@ methods! {
     Configure = "agents.runtime.configure" (ConfigureParams) -> Profile, OWNER;
     /// The one that comes with Boite, made if there is none.
     Ensure = "agents.builtin.ensure" (EnsureParams) -> Profile, OWNER;
+    /// It begins again: what it knew and how it was set are gone.
+    Reset = "agents.builtin.reset" (ResetParams) -> Profile, OWNER;
     SetLimits = "agents.limits.set" (Limits) -> Limits, OWNER;
     SetGrants = "agents.accounts.set" (GrantsParams) -> Vec<Grant>, OWNER;
     /// Its agent begins a session that knows only what its files say.
@@ -136,6 +138,16 @@ pub struct GetParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EnsureParams {
     pub kind: Builtin,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub selection: Option<Selection>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetParams {
+    pub agent_id: MochiId,
     #[serde(default, skip_serializing_if = "none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "none")]

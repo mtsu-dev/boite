@@ -628,6 +628,22 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
   good once. The same card is refused while it is open and for a day after a Not
   yet. Its answer counts for `alone.rs` as any other Go does.
 - `resident.rs` is what a mochi does in the conversations it leads, and signs.
+- `given.rs` is what a person entrusts to a mochi: the conversation goes on by a
+  goal of its own, the mochi hears how it ended, and it leaves the desk as it came.
+- What may not begin in its conversation waits, and says so once (`held.rs`): it
+  is paused, its account was taken back, its agent is off. A wake is a fact and
+  waits as one; a report, a letter or a goal waits where it is. `held::release`
+  is part of `wakes::consider`, so nothing is woken twice.
+- `quiet.rs` reads the one line of a turn that found nothing. It hides neither a
+  failure nor a question, whatever the line says.
+- `merge/` makes several mochis into one: a new row, a new conversation and a new
+  folder, named in a document before anything is in it. What they had going on
+  changes hands and they are archived as they were, so that `undo.rs` only gives it
+  back. A new thing that belongs to a mochi goes in `gather.rs` and `undo.rs` both.
+- `domains.rs` is the cards of a merged one. Each is the first sections of a
+  notebook, read and written there: there is no copy.
+- `builtin.rs` keeps the mochis that come with Boite, whose text each start writes
+  again. `skills.rs` does the same for the how-tos that the agents open.
 
 ## What is not sent yet
 

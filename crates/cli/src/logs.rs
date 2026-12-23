@@ -6,7 +6,6 @@ use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
     Empty, Time,
-    journal::{Inspect, InspectParams},
     logs::{
         Drafted, Environment, Export, ExportParams, Issue, IssueParams, Level, Login, Logs, LogsParams, Query, Read,
         Record, Scope, Summarize, SummaryParams,
@@ -71,35 +70,6 @@ pub async fn problems(boite: Boite) -> Result<Said> {
     let troubled = summary.threads.iter().filter(|thread| thread.errors + thread.warnings > 0);
     lines.extend(troubled.map(|thread| format!("thread {thread}")));
     Said::new(lines, &summary)
-}
-
-/// The rows of the journal that do not fit together, for whoever repairs it.
-pub async fn check(boite: Boite) -> Result<Said> {
-    if boite.agent.is_some() {
-        bail!("boite journal-check is owner-only outside the agent environment");
-    }
-    let cursor = match &boite.args.words[..] {
-        [] => None,
-        [table, row] => Some(json!({ "table": table, "afterRowid": row.parse::<u32>().unwrap_or_default() })),
-        _ => bail!("journal-check expects no arguments or a cursor table and rowid"),
-    };
-    let limit = boite.args.value::<u32>("--limit")?;
-    if limit.is_some_and(|limit| limit > 200) {
-        bail!("journal-check takes --limit up to 200");
-    }
-    let asked = serde_json::from_value::<InspectParams>(json!({ "cursor": cursor, "limit": limit }));
-    let seen = boite.call::<Inspect>(asked.context("cursor: expected a known journal table and a rowid")?).await?;
-    let more = if seen.truncated { "yes" } else { "no" };
-    let mut lines = vec![format!("checked: {}; issues: {}; more: {more}", seen.checked, seen.issues.len())];
-    let word = |value: Value| value.as_str().unwrap_or_default().to_owned();
-    lines.extend(seen.issues.iter().map(|issue| {
-        let (table, code) = (word(json!(issue.table)), word(json!(issue.code)));
-        format!("{table} row {}: {code} ({}: {})", issue.row_id, issue.field, issue.expected)
-    }));
-    if let Some(next) = seen.cursor {
-        lines.push(format!("next: boite journal-check {} {}", word(json!(next.table)), next.after_rowid));
-    }
-    Said::new(lines, &seen)
 }
 
 /// How this computer stands, whatever went wrong.

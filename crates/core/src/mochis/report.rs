@@ -1,6 +1,6 @@
 //! What a routine that ran [apart](super::apart) answered, as the pass was asked to write it.
 
-use super::{facts::Waiting, wakes, words::start};
+use super::{facts::Waiting, quiet, words::start};
 use api::Time;
 use std::mem;
 
@@ -49,7 +49,7 @@ impl Answer {
         let (priorities, report): (Vec<_>, Vec<_>) = report.lines().partition(|line| priority(line).is_some());
         parts.priority = priorities.first().and_then(|line| priority(line)).unwrap_or("this week");
         let report = report.join("\n").trim().to_string();
-        let is_quiet = wakes::is_quiet_line(&report);
+        let is_quiet = quiet::is_line(&report);
         parts.summary = match (shaped, summary.is_empty() && is_quiet) {
             (true, false) => summary,
             (_, true) => report.clone(),

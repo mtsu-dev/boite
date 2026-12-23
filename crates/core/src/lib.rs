@@ -77,6 +77,7 @@ mod secrets;
 pub mod server;
 mod settings;
 mod shared;
+mod skills;
 mod snapshot;
 mod snooze;
 mod speech;
@@ -85,7 +86,7 @@ mod stirred;
 mod store;
 mod stub;
 mod talk;
-mod tasks;
+pub mod tasks;
 mod team;
 mod telemetry;
 mod terminals;
@@ -102,7 +103,7 @@ mod usage;
 mod veil;
 mod waits;
 mod wakes;
-mod web;
+pub mod web;
 mod whips;
 mod windows;
 mod words;
@@ -110,6 +111,7 @@ mod workflows;
 mod worktrees;
 
 pub use browser::{download_name, refusal as browser_refusal};
+pub use plugins::{NAMED as COMMAND_NAMED, is_name as is_command_name};
 
 use accounts::logins::Logins;
 use api::{AccountId, ThreadId, announcements::Section, git::GitStatus};
@@ -126,7 +128,7 @@ use prices::Prices;
 use providers::Providers;
 use router::{Caller, Routes};
 use server::Reach;
-use settings::experiments::Desktop;
+use settings::{apps::Apps, experiments::Desktop};
 use shared::{Shared, Turnstile};
 use std::{
     collections::{HashMap, HashSet},
@@ -184,6 +186,7 @@ pub struct App {
     limits: limits::Asking,
     pools: gateway::quotas::Asking,
     desktop: Mutex<Desktop>,
+    apps: Mutex<Apps>,
     sessions: Mutex<Sessions>,
     /// The conversations on a screen, whose agents are [ready](turns::show).
     ahead: Mutex<turns::Ahead>,
@@ -290,6 +293,7 @@ impl App {
             checks: accounts::identity::Checks::default(),
             missed: Mutex::default(),
             desktop: Mutex::default(),
+            apps: Mutex::default(),
             sessions: Mutex::default(),
             ahead: Mutex::default(),
             tickets: Mutex::default(),
@@ -370,6 +374,7 @@ impl App {
         group::start(self)?;
         contacts::start(self)?;
         moves::start(self)?;
+        mochis::start(self)?;
         timers::start(self)?;
         plugins::start(self);
         panel_apps::start(self);

@@ -64,7 +64,7 @@ fn met(machine: String, there: Correspondent, active_at: Time) -> Contact {
         project: there.project,
         agent: there.agent.unwrap_or_default(),
         branch: there.branch,
-        active_at,
+        active_at: Some(active_at),
         last_completed_at: None,
         project_archived: false,
         paused: false,

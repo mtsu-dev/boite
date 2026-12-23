@@ -1,11 +1,11 @@
 //! What an agent does with its own conversation, and what those of ordinary conversations say to each other.
 
 use crate::{
-    core::{Core, Folder, commands, holds, words},
+    core::{Core, Folder, commands, holds, soon, words},
     team::{alone, spawn},
 };
 use api::{
-    ThreadId, accounts, branches,
+    ThreadId, accounts, branches, composer,
     letters::{LetterStatus, Origin},
     messages::{Role, Started},
     projects,
@@ -82,6 +82,19 @@ async fn a_conversation_puts_itself_away_once_read() {
         &note,
         &["The agent asked to put this thread in Done; it stays open: threadId: a turn is still running in \""],
     );
+
+    // What its person writes meanwhile is answered first.
+    let followed = core.thread(&folder).await.id;
+    core.prompt(followed, &format!("{}/ask Shall I?", commands(["thread done"]))).await;
+    let Asked(question) = core.hear::<Asked>(|asked| asked.0.thread_id == followed).await;
+    let more = json!({ "threadId": followed, "prompt": "One more thing", "clientRequestId": "more" });
+    core.ask::<composer::Enqueue>(more).await;
+    let yes = json!({ "threadId": followed, "questionId": question.id, "optionIds": [], "text": "Yes" });
+    core.ask::<questions::Answer>(yes).await;
+    let line = "it stays open: the user wrote a message that waits to be sent";
+    let is_said = async || core.messages(followed).await.iter().any(|message| words(&message.parts).contains(line));
+    soon("it says why it stays", is_said).await;
+    assert_eq!(row(&core, followed).await["archived"], json!(false));
     core.stop().await;
 }
 
@@ -164,6 +177,11 @@ async fn an_agent_changes_its_model_and_that_of_its_subagent() {
     core.finished(turn).await;
     let told = core.messages(id).await.iter().map(|message| words(&message.parts)).collect::<String>();
     holds(&told, &["Waiting for the owner's approval in this conversation; then its running turn stops"]);
+    // Nobody answers or skips it in the name of another conversation.
+    let elsewhere = json!({ "threadId": child, "questionId": card.id, "optionIds": ["once"], "text": null });
+    let answered = core.refused::<questions::Answer>(elsewhere.clone()).await.message;
+    let skipped = core.refused::<questions::Skip>(elsewhere).await.message;
+    assert_eq!([answered, skipped], ["the question belongs to another thread"; 2].map(String::from));
     decide(&core, &card, "once").await;
     let turn = core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await.0;
     assert_eq!(turn.execution.model.as_deref(), Some("large"));
@@ -272,6 +290,8 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     let woken = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
     assert_eq!(woken.execution.operation, Some(Operation::Coordination));
     let question = letters(&core, other).await.remove(0).letter;
+    let wrote = (question.from.project.as_deref(), question.from.agent.as_deref(), question.to_project.as_deref());
+    assert_eq!(wrote, (Some("project"), Some("echo echo"), Some("project")));
     let heard = core.last_words(other).await;
     holds(
         &heard,
@@ -285,7 +305,7 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     };
     core.hear::<Finished>(is_last).await;
     let told = core.last_words(one).await;
-    holds(&told, &["status: ", &format!("in reply to {} (", question.id), "): blue as the sky\n"]);
+    holds(&told, &["status: ", &format!("<- from {other} "), "\n    blue as the sky\n"]);
     // The command had it, so no turn repeats it.
     let kept = letters(&core, one).await;
     assert_eq!(kept.iter().map(|seen| seen.letter.status).collect::<Vec<_>>(), [LetterStatus::Delivered; 2]);
@@ -304,12 +324,12 @@ async fn an_agent_asks_another_and_gets_one_answer() {
         &[
             // Its agent may have given it a title by then.
             &other.to_string(),
-            "I paint the shed\"  (project, idle (not working), echo",
+            "I paint the shed\"  (project, this machine, idle (not working), echo",
             "matched: ",
             "The Ivy-green of v0.3.2",
-            "user: I paint the shed",
-            &format!("{} from {one} ", question.id),
-            "(delivered): Which colour?",
+            " user:\n    I paint the shed\n",
+            &format!("-> to {other} "),
+            &format!("(id {})\n    Which colour?\n", question.id),
         ],
     );
     assert_eq!(told.matches("matched: ").count(), 2, "{told}");
@@ -322,11 +342,21 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     let mut core = alone(&folder).await;
     let far = stranger(&core, &folder).await;
     let [one, near] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
-    let write = |to: ThreadId| commands([&format!("send {to} hello"), &format!("threads read {to}")]);
+    // With `@` it is one of this machine, whatever is listed: the core says why it cannot be reached.
+    let write = |to: ThreadId| commands([&format!("send @{to} hello"), &format!("threads read @{to}")]);
+    let told = said(&mut core, one, &commands([&format!("send {far} hello")])).await;
+    holds(&told, &["no reachable thread has this address"]);
     let told = said(&mut core, one, &write(far)).await;
     holds(&told, &["error: the setting coordinationReach is \"project\" on this machine"]);
     core.ask::<settings::Set>(json!({ "coordinationReach": "machine" })).await;
-    holds(&said(&mut core, one, &write(far)).await, &["message: ", "status: "]);
+    holds(&said(&mut core, one, &write(far)).await, &["id: ", "status: "]);
+    core.hear::<Finished>(|event| event.0.thread_id == far).await;
+
+    // The address that the list gives, with the name of the machine in it, is one that a letter can have.
+    let own = core.ask::<talk::Get>(json!({ "threadId": one })).await.own.core_id;
+    let lines = ["threads --json", &format!("threads send {own}/{far} Is it dry? --json")];
+    let told = said(&mut core, one, &commands(lines)).await;
+    assert_eq!(told.matches(&format!("\"coreId\":\"{own}\"")).count(), 5, "three are listed, and two ends:\n{told}");
     core.hear::<Finished>(|event| event.0.thread_id == far).await;
     let abroad = commands([&format!("send {}/{far} hello", "f".repeat(64))]);
     let told = said(&mut core, one, &abroad).await;

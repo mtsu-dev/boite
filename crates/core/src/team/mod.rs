@@ -25,7 +25,7 @@ pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use chosen::{Chosen, choose_for};
 pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
 pub use guide::guide;
-pub use models::known;
+pub use models::{known, levels};
 pub use over::{back, keep, look, sweep};
 pub use pause::{left, let_read, stopped, unpause, wrote_since};
 pub use spawn::{For, OFF, Ready, Wanted, born, prepare};
@@ -93,6 +93,9 @@ pub struct Given {
     /// Whether it is a pass of a mochi, whose core waits for it.
     #[serde(default)]
     pass: bool,
+    /// Whether that pass only answers.
+    #[serde(default)]
+    sealed: bool,
     /// Whether it has a worktree of its own: one that shares the folder of its parent has the branch of that one.
     #[serde(default)]
     apart: bool,
@@ -136,6 +139,16 @@ pub fn council(db: &Db, child: ThreadId) -> Result<Option<CouncilId>> {
 pub fn is_unattended(db: &Db, child: ThreadId) -> Result<bool> {
     let given = Given::of(db, child)?;
     Ok(given.pass || given.council.is_some())
+}
+
+/// Whether a conversation is that of a pass, or was.
+pub fn is_pass(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(Given::of(db, child)?.pass)
+}
+
+/// Whether its token opens nothing, though a person brought it back since: that of a pass that only answers.
+pub fn is_sealed(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(Given::of(db, child)?.sealed)
 }
 
 /// Whether a conversation may have children at all.
@@ -259,6 +272,7 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
     if asked.profiles.len() > PROFILES {
         refuse!("config: expected enabled, paused and up to {PROFILES} profiles");
     }
+    let before = Config::of(tx, root)?;
     for profile in &asked.profiles {
         let id = &profile.id;
         let known = |letter: char| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-';
@@ -268,12 +282,14 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
         if id == OWNER_DEFAULT {
             refuse!("profile.id: {OWNER_DEFAULT} is reserved for historical subagents; expected another id");
         }
-        check(tx, profile)?;
+        // One that is there already stays, whatever became of its model.
+        if !before.profiles.contains(profile) {
+            check(tx, profile)?;
+        }
     }
     if asked.profiles.iter().map(|profile| &profile.id).collect::<HashSet<_>>().len() != asked.profiles.len() {
         refuse!("profile.id: expected unique ids");
     }
-    let before = Config::of(tx, root)?;
     (asked.paused_by, asked.paused_at) = match (asked.paused, before.paused) {
         (false, _) => (None, None),
         (true, true) => (before.paused_by, before.paused_at),

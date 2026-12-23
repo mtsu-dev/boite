@@ -62,12 +62,17 @@ pub fn are_done(tasks: &[Task]) -> bool {
 }
 
 fn change(tx: &mut Tx, ChangeParams { thread_id, change }: ChangeParams) -> Result<Activity> {
-    let mut tasks = activity(tx, thread_id)?.tasks;
+    let tasks = changed(activity(tx, thread_id)?.tasks, change)?;
+    set(tx, thread_id, tasks)
+}
+
+pub fn changed(mut tasks: Vec<Task>, change: Change) -> Result<Vec<Task>> {
     // `3` is what an agent says for `t3`.
     let number = |id: &str| id.trim_start_matches('t').to_string();
     let find = |tasks: &[Task], id: &str| match tasks.iter().position(|task| number(&task.id) == number(id)) {
         Some(index) => Ok(index),
-        None => refuse!("There is no task {id}."),
+        None if id.bytes().all(|byte| byte.is_ascii_digit()) => refuse!("no task t{id}"),
+        None => refuse!("no task {id}"),
     };
     match change {
         Change::Add { text } if text.trim().is_empty() => refuse!("A task needs a text."),
@@ -88,7 +93,7 @@ fn change(tx: &mut Tx, ChangeParams { thread_id, change }: ChangeParams) -> Resu
         Change::Remove { id } => drop(tasks.remove(find(&tasks, &id)?)),
         Change::Clear => tasks.clear(),
     }
-    set(tx, thread_id, tasks)
+    Ok(tasks)
 }
 
 pub fn suggestion(db: &Db, thread: ThreadId) -> Result<Option<Suggestion>> {

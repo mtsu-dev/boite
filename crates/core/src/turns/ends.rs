@@ -17,7 +17,7 @@ use crate::{
     accounts::{set_status, signed_out},
     agent,
     artifacts::answers,
-    asks, background, browser, checkpoints,
+    asks, background, browser, checkpoints, drafts,
     error::Result,
     gateway, goals, letters,
     logs::story,
@@ -218,13 +218,14 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     }
     moves::rested(tx, thread)?;
     goals::ended(tx, &turn)?;
+    let is_followed = drafts::waits(tx, thread)?;
     pump(tx, thread)?;
     // The one place where whoever waits for the end of a turn hears of it.
     team::ended(tx, &turn)?;
     agent::answer(tx, &turn)?;
     read_letters(tx, thread)?;
     pulls::rested(tx, thread)?;
-    agent::ended(tx, thread)?;
+    agent::ended(tx, thread, is_followed)?;
     mochis::rested(tx, &turn)
 }
 

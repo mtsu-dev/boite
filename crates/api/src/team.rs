@@ -222,6 +222,7 @@ pub struct ModelChoice {
     pub speeds: Vec<Choice>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<Alias>,
+    /// What it reads beside text and pictures: `audio`, `video`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<String>,
     /// The one of the conversation that asks.
@@ -256,6 +257,9 @@ pub struct MemberParams {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct StoppedTeam {
     pub stopped: u32,
+    /// How many stops another machine was not told of yet.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pending: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

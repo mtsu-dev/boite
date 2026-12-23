@@ -5,7 +5,7 @@ use crate::{
     args::Args,
     boite::{Boite, Said, word},
 };
-use anyhow::{Result, bail};
+use anyhow::Result;
 use api::contacts::{
     AskOwner, AskOwnerParams, Connect, ConnectParams, CutOffAccess, CutOffParams, Direction, Flag, Forward,
     ForwardParams, Judge, JudgeParams, Neighbour, NewWork, OfferProject, Outcome, ReadChat, ReadChatParams, Relation,
@@ -14,28 +14,7 @@ use api::contacts::{
 };
 use api::threads::ThreadParams;
 
-pub const HELP: &str = include_str!("operator/help.txt");
-
-pub async fn contacts(boite: Boite) -> Result<Said> {
-    match boite.args.words.first().map(String::as_str) {
-        None | Some("view" | "list") => see(boite).await,
-        Some("chat") => chat(boite).await,
-        Some("reply") => reply(boite).await,
-        Some("work") => work(boite).await,
-        Some("forward") => forward(boite).await,
-        Some("connect") => connect(boite).await,
-        Some("start") => start(boite).await,
-        Some("share") => share(boite).await,
-        Some("ask-owner") => ask_owner(boite).await,
-        Some("refuse") => refuse(boite).await,
-        Some("cut") => cut(boite).await,
-        Some("deliver") => judge(boite, true).await,
-        Some("block") => judge(boite, false).await,
-        Some(other) => bail!("contacts: unknown command {other}; boite contacts help lists them"),
-    }
-}
-
-async fn see(boite: Boite) -> Result<Said> {
+pub async fn see(boite: Boite) -> Result<Said> {
     let view = boite.call::<See>(ThreadParams { thread_id: boite.thread()? }).await?;
     Said::new(lines(&view), &view)
 }
@@ -111,9 +90,9 @@ fn contact(one: &Neighbour) -> String {
     )
 }
 
-async fn chat(boite: Boite) -> Result<Said> {
-    let core_id = boite.word(1, "a contact core id")?.to_string();
-    let before = boite.args.words.get(2).map(|before| before.parse()).transpose()?;
+pub async fn chat(boite: Boite) -> Result<Said> {
+    let core_id = boite.word(0, "a contact core id")?.to_string();
+    let before = boite.args.words.get(1).map(|before| before.parse()).transpose()?;
     let page =
         boite.call::<ReadChat>(ReadChatParams { thread_id: boite.thread()?, core_id: core_id.clone(), before }).await?;
     let said = page.messages.iter().map(|one| {
@@ -133,20 +112,20 @@ async fn chat(boite: Boite) -> Result<Said> {
 
 /// The message that asked for it, by its number.
 fn mention(boite: &Boite) -> Result<i64> {
-    Ok(boite.word(2, "an incoming mention number")?.parse()?)
+    Ok(boite.word(1, "an incoming mention number")?.parse()?)
 }
 
-async fn reply(boite: Boite) -> Result<Said> {
-    let core_id = boite.word(1, "a contact core id")?.to_string();
-    let (mention, text) = (mention(&boite)?, boite.rest(3, "a reply")?);
+pub async fn reply(boite: Boite) -> Result<Said> {
+    let core_id = boite.word(0, "a contact core id")?.to_string();
+    let (mention, text) = (mention(&boite)?, boite.rest(2, "a reply")?);
     let message = boite.call::<Reply>(ReplyParams { thread_id: boite.thread()?, core_id, mention, text }).await?;
     Said::new([format!("Chat reply {}: {}", message.seq, word(&message.status))], &message)
 }
 
-async fn work(boite: Boite) -> Result<Said> {
-    let core_id = boite.word(1, "a contact core id")?.to_string();
-    let (mention, project) = (mention(&boite)?, boite.word(3, "an open project")?.to_string());
-    let brief = boite.rest(4, "a brief")?;
+pub async fn work(boite: Boite) -> Result<Said> {
+    let core_id = boite.word(0, "a contact core id")?.to_string();
+    let (mention, project) = (mention(&boite)?, boite.word(2, "an open project")?.to_string());
+    let brief = boite.rest(3, "a brief")?;
     let worked =
         boite.call::<Work>(WorkParams { thread_id: boite.thread()?, core_id, mention, project, brief }).await?;
     let line = match worked {
@@ -157,7 +136,7 @@ async fn work(boite: Boite) -> Result<Said> {
 }
 
 fn id(boite: &Boite) -> Result<String> {
-    boite.word(1, "a request id").map(str::to_string)
+    boite.word(0, "a request id").map(str::to_string)
 }
 
 /// `<contact>` or `<contact>/<one of its>`.
@@ -173,10 +152,10 @@ fn note(args: &Args, from: usize) -> Option<String> {
     args.words.get(from..).map(|words| words.join(" ")).filter(|note| !note.trim().is_empty())
 }
 
-async fn forward(boite: Boite) -> Result<Said> {
+pub async fn forward(boite: Boite) -> Result<Said> {
     let id = id(&boite)?;
-    let (contact, target) = split(boite.word(2, "a contact, or <contact>/<thread-id>")?);
-    let text = note(&boite.args, 3);
+    let (contact, target) = split(boite.word(1, "a contact, or <contact>/<thread-id>")?);
+    let text = note(&boite.args, 2);
     let asked = ForwardParams { thread_id: boite.thread()?, id, contact, text, target, want: None };
     let sent = boite.call::<Forward>(asked).await?;
     let line = format!(
@@ -186,8 +165,8 @@ async fn forward(boite: Boite) -> Result<Said> {
     Said::new([line], &sent)
 }
 
-async fn connect(boite: Boite) -> Result<Said> {
-    let target = boite.word(2, "a thread id here")?.parse().map_err(anyhow::Error::msg)?;
+pub async fn connect(boite: Boite) -> Result<Said> {
+    let target = boite.word(1, "a thread id here")?.parse().map_err(anyhow::Error::msg)?;
     let made = boite.call::<Connect>(ConnectParams { thread_id: boite.thread()?, id: id(&boite)?, target }).await?;
     let relation = made.relation.as_ref().map_or("", |relation| &relation.id);
     let line = format!("{}: relation {relation} made; both threads were told how to write to each other", made.id);
@@ -206,16 +185,16 @@ fn new_work(boite: &Boite, at: usize) -> Result<NewWork> {
     })
 }
 
-async fn start(boite: Boite) -> Result<Said> {
-    let (id, work) = (id(&boite)?, new_work(&boite, 2)?);
+pub async fn start(boite: Boite) -> Result<Said> {
+    let (id, work) = (id(&boite)?, new_work(&boite, 1)?);
     let line = format!("{id}: thread ");
     let started = boite.call::<StartWork>(StartWorkParams { thread_id: boite.thread()?, id, work }).await?;
     Said::new([line + &format!("{} started, in relation with the asking thread", started.thread_id)], &started)
 }
 
-async fn share(boite: Boite) -> Result<Said> {
-    let (id, project) = (id(&boite)?, boite.word(2, "a project")?.to_string());
-    let reason = boite.rest(3, "the reason the owner reads")?;
+pub async fn share(boite: Boite) -> Result<Said> {
+    let (id, project) = (id(&boite)?, boite.word(1, "a project")?.to_string());
+    let reason = boite.rest(2, "the reason the owner reads")?;
     let card = boite.call::<OfferProject>(ShareParams { thread_id: boite.thread()?, id, project, reason }).await?;
     let line = format!(
         "card {} asks the owner; only the owner's Yes opens the project. The answer comes back to this thread.",
@@ -224,17 +203,17 @@ async fn share(boite: Boite) -> Result<Said> {
     Said::new([line], &card)
 }
 
-async fn ask_owner(boite: Boite) -> Result<Said> {
+pub async fn ask_owner(boite: Boite) -> Result<Said> {
     let (thread_id, id) = (boite.thread()?, id(&boite)?);
     let bare = AskOwnerParams { thread_id, id, text: None, connect: None, start: None };
-    let asked = match boite.args.words.get(2).map(String::as_str) {
+    let asked = match boite.args.words.get(1).map(String::as_str) {
         Some("connect") => {
-            let thread = boite.word(3, "a thread id here")?.parse().map_err(anyhow::Error::msg)?;
-            AskOwnerParams { connect: Some(thread), text: note(&boite.args, 4), ..bare }
+            let thread = boite.word(2, "a thread id here")?.parse().map_err(anyhow::Error::msg)?;
+            AskOwnerParams { connect: Some(thread), text: note(&boite.args, 3), ..bare }
         }
-        Some("start") => AskOwnerParams { start: Some(new_work(&boite, 3)?), ..bare },
+        Some("start") => AskOwnerParams { start: Some(new_work(&boite, 2)?), ..bare },
         _ => {
-            let text = boite.rest(2, "connect <thread-id>, start <project> <brief>, or a question")?;
+            let text = boite.rest(1, "connect <thread-id>, start <project> <brief>, or a question")?;
             AskOwnerParams { text: Some(text), ..bare }
         }
     };
@@ -248,23 +227,31 @@ async fn ask_owner(boite: Boite) -> Result<Said> {
     Said::new([format!("card {} {does}", card.question_id)], &card)
 }
 
-async fn refuse(boite: Boite) -> Result<Said> {
-    let (id, reason) = (id(&boite)?, boite.rest(2, "the reason the asking agent reads")?);
+pub async fn refuse(boite: Boite) -> Result<Said> {
+    let (id, reason) = (id(&boite)?, boite.rest(1, "the reason the asking agent reads")?);
     let refused = boite.call::<TurnDown>(TurnDownParams { thread_id: boite.thread()?, id, reason }).await?;
     Said::new([format!("{}: refused", refused.id)], &refused)
 }
 
-async fn cut(boite: Boite) -> Result<Said> {
-    let (contact, relation) = split(boite.word(1, "a contact, or <contact>/<relation-id>")?);
-    let (reason, project) = (boite.rest(2, "a reason")?, boite.args.text("--project").map(str::to_string));
+pub async fn cut(boite: Boite) -> Result<Said> {
+    let (contact, relation) = split(boite.word(0, "a contact, or <contact>/<relation-id>")?);
+    let (reason, project) = (boite.rest(1, "a reason")?, boite.args.text("--project").map(str::to_string));
     let asked = CutOffParams { thread_id: boite.thread()?, contact, relation, project, reason };
     let done = boite.call::<CutOffAccess>(asked).await?;
     Said::new([format!("cut: {} relation(s) ended, {} project(s) closed", done.relations, done.projects)], &done)
 }
 
+pub async fn deliver(boite: Boite) -> Result<Said> {
+    judge(boite, true).await
+}
+
+pub async fn block(boite: Boite) -> Result<Said> {
+    judge(boite, false).await
+}
+
 async fn judge(boite: Boite, deliver: bool) -> Result<Said> {
-    let id = boite.word(1, "a flag id")?.to_string();
-    let reason = if deliver { note(&boite.args, 2) } else { Some(boite.rest(2, "a reason")?) };
+    let id = boite.word(0, "a flag id")?.to_string();
+    let reason = if deliver { note(&boite.args, 1) } else { Some(boite.rest(1, "a reason")?) };
     let flag = boite.call::<Judge>(JudgeParams { thread_id: boite.thread()?, id, deliver, reason }).await?;
     Said::new([format!("{}: {}", flag.id, word(&flag.status))], &flag)
 }

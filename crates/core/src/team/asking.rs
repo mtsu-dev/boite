@@ -3,7 +3,7 @@
 use super::{Parent, changed, ends::LONGEST, far, over, post};
 use crate::{
     asks,
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     letters,
     store::{Db, Document, Tx},
     talk,
@@ -181,7 +181,9 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
         .find::<Thread>(to_thread_id)?
         .filter(|to| from.parent_thread_id == Some(to.id) || to.parent_thread_id == Some(from.id))
     else {
-        refuse!("toThreadId must be this agent's parent or a direct child");
+        // `boite` then takes the ordinary way.
+        let message = "toThreadId must be this agent's parent or a direct child".into();
+        return Err(Error::Plain(message, Some(json!({ "field": "toThreadId" }))));
     };
     for one in [&from, &to] {
         if one.council_id.is_some() || super::council(tx, one.id)?.is_some() {
