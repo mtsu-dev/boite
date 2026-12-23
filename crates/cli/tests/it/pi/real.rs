@@ -14,15 +14,15 @@ use serde_json::{Value, json};
 use std::fs;
 
 /// The real pi in folders of its own, and the model it asks.
-struct Set {
-    folder: Folder,
-    stage: Stage,
-    path: (&'static str, String),
+pub struct Set {
+    pub folder: Folder,
+    pub stage: Stage,
+    pub path: (&'static str, String),
 }
 
 impl Set {
     /// Nothing where pi is not installed: its tests have nothing to say there.
-    async fn open(script: impl IntoIterator<Item = Line>) -> Option<Self> {
+    pub async fn open(script: impl IntoIterator<Item = Line>) -> Option<Self> {
         let real = installed("pi")?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
         let path = install(&folder, &format!("export PI_OFFLINE=1\nexec '{}' \"$@\"", real.display()));

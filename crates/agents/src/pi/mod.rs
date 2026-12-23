@@ -9,6 +9,7 @@ mod events;
 pub mod file;
 mod launch;
 pub mod models;
+pub(crate) mod protected;
 mod turns;
 
 use crate::{
@@ -60,6 +61,9 @@ pub struct Pi {
     listed: HashSet<String>,
     /// The agents that work beside the conversation, and what each is for.
     beside: BTreeMap<String, String>,
+    /// What [holds it in](protected) said that it is there.
+    #[serde(default)]
+    is_held: bool,
 }
 
 /// What an order was for.
@@ -195,6 +199,10 @@ impl Pi {
 
     /// pi runs. A conversation on a model of its own waits until it is known to be the right one.
     fn opened(&mut self, told: &Value, out: &mut Out) {
+        if self.session.protected.is_some() && !self.is_held {
+            let why = "execution.extension: native protection extension did not initialize; no unprotected fallback";
+            return self.shut(why.into(), out);
+        }
         self.sees(told);
         let is_kept = self.session.kept.is_some() && !self.session.bare;
         let given = self.session.resume.as_ref().or(self.session.name.as_ref());

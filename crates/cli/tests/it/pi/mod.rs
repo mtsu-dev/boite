@@ -3,6 +3,8 @@
 
 mod real;
 
+pub use real::Set;
+
 use crate::{
     core::{Core, Folder},
     providers::describe,

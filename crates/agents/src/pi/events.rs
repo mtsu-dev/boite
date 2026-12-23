@@ -1,6 +1,6 @@
 //! What pi tells by itself, and what that makes of the turn.
 
-use super::{Asked, Pi, State, asks::is_past};
+use super::{Asked, Pi, State, asks::is_past, protected::READY};
 use crate::{
     Background, Cached, Event, Out, cache,
     read::{list, string, text, words},
@@ -242,6 +242,7 @@ impl Pi {
         let says = words(&told["statusText"]);
         match words(&told["statusKey"]) {
             LAUNCHED if self.state == State::Opening => return self.launched = Some(says.into()),
+            READY => return self.is_held = true,
             LEVEL => {}
             _ => return,
         }

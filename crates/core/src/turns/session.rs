@@ -187,15 +187,19 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
 }
 
 /// What an agent is started with, for the prompt at `first` or ahead of one. pi goes on only from where a conversation
-/// ends, so one that goes back is copied up to there, or else told what was said.
+/// ends, so one that goes back is copied up to there, or else told what was said. One that is held in is told as well
+/// once its folder is another one: pi would begin an empty conversation there without a word.
 fn beginning(app: &'static App, tx: &mut Tx, thread: ThreadId, first: Option<i64>) -> Result<(Protocol, Session, Env)> {
     let (protocol, mut session, env) = wanted(app, tx, thread)?;
-    let is_back = protocol == Protocol::Pi && session.resume_at.is_some();
+    let is_pi = protocol == Protocol::Pi;
+    let is_back = is_pi && session.resume_at.is_some();
+    let is_away = is_pi && session.protected.is_some() && session.resume.is_some() && !pi::is_there(&session);
     // One that its conversation left stays as it is.
-    if !is_back || tx.get::<Thread>(thread)?.session_resume_at != session.resume_at {
+    let its = tx.get::<Thread>(thread)?;
+    if !(is_back || is_away) || (&its.session_id, &its.session_resume_at) != (&session.resume, &session.resume_at) {
         return Ok((protocol, session, env));
     }
-    let Some(copy) = pi::branch(&session)? else {
+    let Some(copy) = pi::branch(&session)?.filter(|_| !is_away) else {
         match first {
             Some(first) => retell(tx, thread, first)?,
             None => lose_session(tx, thread)?,
