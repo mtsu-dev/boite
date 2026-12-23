@@ -4,6 +4,7 @@
 mod about;
 mod answers;
 mod assets;
+mod lock;
 mod reach;
 mod relay;
 mod socket;
@@ -25,7 +26,7 @@ use crate::{
     tickets, token, turns, update,
 };
 use answers::{too_many, too_old};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use api::{
     DONE, Done, Time,
     core::{CoreInfo, Endpoint, Restart, Shutdown},
@@ -39,25 +40,20 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
+use lock::Lock;
 use reach::Listening;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use std::{
     convert::Infallible,
-    env,
-    fs::{self, File},
+    env, fs,
     io::{self, Write},
     net::IpAddr,
     path::{Path, PathBuf},
-    process,
     time::Duration,
 };
 use strangers::Strangers;
-use tokio::{
-    net::TcpStream,
-    sync::watch,
-    time::{sleep, timeout},
-};
+use tokio::{net::TcpStream, sync::watch, time::timeout};
 
 pub use about::{hostname, machine_name};
 pub use answers::{Body, reply, whole};
@@ -116,6 +112,9 @@ struct Record {
     pid: u32,
     #[serde(default)]
     started_at: Time,
+    /// The window knows this core again by it, where the system has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_key: Option<String>,
     #[serde(default)]
     version: String,
 }
@@ -140,7 +139,7 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let record = dir.join("core.json");
     let last = fs::read(&record).ok().and_then(|text| serde_json::from_slice::<Record>(&text).ok());
     // Until this ends.
-    let _lock = hold(dir, last.as_ref().map(|last| last.pid)).await?;
+    let _lock = Lock::take(dir, last.as_ref().map(|last| last.pid)).await?;
     let listener = reach::listen(&start, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
@@ -159,6 +158,7 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
         token: token.clone(),
         pid: info.pid,
         started_at: info.started_at,
+        start_key: host::start_key(),
         version: info.version.clone(),
     };
     write_private(&record, &serde_json::to_vec(&written)?)?;
@@ -173,28 +173,6 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let ending = server.ended().await;
     close(app, ending, here).await;
     Ok(ending)
-}
-
-/// Makes this the only core of its folder.
-async fn hold(dir: &Path, last: Option<u32>) -> Result<File> {
-    let mut lock = File::options().write(true).create(true).truncate(false).open(dir.join("core.lock"))?;
-    // A program that the last core was starting when it died holds it a moment longer.
-    let free = async {
-        while lock.try_lock().is_err() {
-            sleep(Duration::from_millis(20)).await;
-        }
-    };
-    if timeout(Duration::from_secs(1), free).await.is_err() {
-        bail!(
-            "another core is already running on {}{}. Close it, or give this one another folder with BOITE_DATA_DIR.",
-            dir.display(),
-            last.map_or_else(String::new, |pid| format!(" (pid {pid})")),
-        );
-    }
-    // For a core that has no other way to know who holds it, as those before this one.
-    lock.set_len(0)?;
-    write!(lock, "{}", json!({ "pid": process::id(), "osLock": true }))?;
-    Ok(lock)
 }
 
 async fn close(app: &'static App, ending: Ending, here: Listening) {

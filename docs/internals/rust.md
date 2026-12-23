@@ -99,7 +99,8 @@ closing one ends the connections that came through it.
   time, then is refused (`server/strangers.rs`).
 
 A data folder has one core. It holds `core.lock` for as long as it runs, and the
-next one names it and leaves.
+next one names it and leaves. The file goes with the core: the installer on
+Windows asks nobody to stop when there is none.
 
 ## What goes out
 

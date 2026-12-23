@@ -50,6 +50,11 @@ pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"
 /// The system does that well by itself.
 pub fn share_memory() {}
 
+/// The system says when a process started, which is enough to know it again.
+pub fn start_key() -> Option<String> {
+    None
+}
+
 /// A folder nobody but this user can look into, as every folder of a profile is.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
