@@ -19,6 +19,7 @@ mod background;
 mod brain;
 mod browser;
 mod checkpoints;
+mod contacts;
 mod context;
 mod council;
 mod designs;
@@ -144,6 +145,7 @@ pub struct App {
     channel: String,
     store: Store,
     keys: Keys,
+    contacts: contacts::Live,
     group: group::Live,
     keybindings: keybindings::Told,
     hub: Hub,
@@ -234,6 +236,7 @@ impl App {
             channel,
             store,
             keys,
+            contacts: contacts::Live::default(),
             group: group::Live::default(),
             keybindings: keybindings::Told::default(),
             hub: Hub::default(),
@@ -313,6 +316,7 @@ impl App {
         push::start(self);
         team::recover(self)?;
         group::start(self)?;
+        contacts::start(self)?;
         moves::start(self)?;
         timers::start(self)?;
         old.map_or(Ok(()), Old::start)
@@ -332,6 +336,7 @@ fn routes() -> Routes {
     awake::routes(&mut routes);
     brain::routes(&mut routes);
     browser::routes(&mut routes);
+    contacts::routes(&mut routes);
     council::routes(&mut routes);
     designs::routes(&mut routes);
     desktop::routes(&mut routes);

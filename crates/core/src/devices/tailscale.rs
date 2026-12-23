@@ -192,6 +192,19 @@ impl Said {
     }
 }
 
+/// The name of this machine in the tailnet that it is connected to.
+pub async fn name(app: &App) -> Option<String> {
+    // A test of the core is no machine of the tailnet it runs in.
+    let is_out = env::var_os("BOITE_TAILNET").is_some_and(|open| open == "0");
+    if is_out && env::var_os("BOITE_TAILSCALE_CLI").is_none() || program().is_none() {
+        return None;
+    }
+    let said = run(app, &["status", "--json"], LOOK).await;
+    let daemon = serde_json::from_str::<Daemon>(&said.stdout).ok().filter(|it| it.backend_state == "Running")?;
+    let name = daemon.own.name.trim_end_matches('.').to_lowercase();
+    Some(name).filter(|name| !name.is_empty())
+}
+
 /// `BOITE_TAILSCALE_CLI` names another one.
 fn program() -> Option<PathBuf> {
     let given = env::var_os("BOITE_TAILSCALE_CLI").filter(|given| !given.is_empty()).map(PathBuf::from);

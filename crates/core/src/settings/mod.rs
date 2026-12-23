@@ -6,6 +6,7 @@ pub mod experiments;
 pub mod there;
 
 use crate::{
+    contacts,
     error::{Error, Result, refuse},
     gateway,
     policy::{self, Rules},
@@ -147,6 +148,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     }
     tx.emit(&Updated(settings.clone()));
     tx.then(|app| app.reach.asked.notify_one());
+    if settings.contacts != before.contacts {
+        tx.then(contacts::switched);
+    }
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;
     threads::tidy(tx)?;
