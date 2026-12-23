@@ -106,14 +106,20 @@ async function closeAnotherTab(tabId: string | undefined) {
   await evaluate("document.body.style.background = 'aliceblue'", tabId);
 }
 
-real('the first pull of a pinned page after a tab closes shows the whole viewport', async () => {
+real('the first picture pulled of a pinned page after a tab closes shows the whole viewport', async () => {
   const { owner, agent, threadId } = browserFixture;
   const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } });
   await owner.call('threads.subscribe', { threadId });
   await agent.call('browser.command', { threadId, tabId, action: { kind: 'resize', width: 780, height: 1400 } });
   const first = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390 }));
   await closeAnotherTab(tabId);
-  const frame = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390, after: first.id }));
+  // `unchanged` only says that no picture came within a second, which a slow Mac needs: a viewer asks again.
+  let next = await owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390, after: first.id });
+  for (const end = Date.now() + 20_000; 'unchanged' in next && Date.now() < end;) {
+    await Bun.sleep(130);
+    next = await owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390, after: first.id });
+  }
+  const frame = await picture(Promise.resolve(next));
   expect(frame.sizing).toBe('pinned');
   expect(jpegSize(frame.base64)).toEqual({ width: 390, height: 700 });
 }, 60_000);

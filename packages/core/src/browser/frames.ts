@@ -99,6 +99,9 @@ export class ViewerStream {
   #expected = 0;
   closed = false;
 
+  /** Whether Chrome sent a picture since the stream began: until then nobody knows what the page shows. */
+  get drew(): boolean { return this.#received > 0; }
+
   constructor(private cdp: StreamCdp, private targetId: string, private pageInfo: () => Promise<PageInfo | null>) {}
 
   /**

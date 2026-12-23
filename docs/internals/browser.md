@@ -1262,9 +1262,12 @@ Two versions meet without guessing. A core that pushes says so
 asks for frames as before, and a core still answers them: `browser.remoteFrame`
 gives one JPEG per request, from a screencast shared by the viewers that ask
 the same width and quality (`browser/frames.ts`), with `after` and `unchanged`
-on a still page. So a new app on an old core, and an old app or an installed
-phone app on a new core, both show the page the way they did before
-2026-11-11. A tab the desktop app hosts has one DevTools session, the agent's,
+on a still page. `unchanged` says that no picture came within a second, which a
+busy machine can need after the page drew: the viewer asks again. A screencast
+that has sent nothing yet never answers it: its first picture is waited for,
+and it is started again when none comes. So a new app on an old core, and an
+old app or an installed phone app on a new core, both show the page the way
+they did before 2026-11-11. A tab the desktop app hosts has one DevTools session, the agent's,
 and no second one to stream on: `browser.remoteStream` answers `pull` for it,
 and its viewers get one capture per request, shared within 150 ms. That
 webview is the desktop's own and keeps its GPU; the options above are those of

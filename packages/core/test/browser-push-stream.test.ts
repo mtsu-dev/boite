@@ -3,6 +3,7 @@ import type { StreamCdp } from '../src/browser/frames.ts';
 import {
   motionScale, PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_DRIVEN_MS, SCREENCAST_DRIVEN_PACE_MS, SCREENCAST_MOTION_MIN_WIDTH, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
 } from '../src/browser/push-stream.ts';
+import { RemoteDrive } from '../src/browser/remote-drive.ts';
 import { jpegSize } from '../src/browser/shrink.ts';
 import { thrown } from './settle.ts';
 
@@ -274,3 +275,32 @@ test('one picture is on the wire at a time and only the newest waits behind it',
   expect(acked).toEqual(['b', 'c', 'a', 'd', 'e']);
   expect(written).toEqual(['a', 'd']);
 });
+
+test('a viewer that holds a frame is not told the page is unchanged by a screencast that drew nothing yet', async () => {
+  const chromium = fakeCdp();
+  const tab = { id: 'tab', targetId: 'target', threadId: 'thread', url: 'http://page/', engine: { cdp: chromium.cdp, hosted: false }, viewport: null, sizing: 'free', frame: null, sleep: {} };
+  const drive = new RemoteDrive({
+    require: () => ({ archived: false }), tabOf: () => tab, use: (_tab: unknown, run: () => unknown) => run(),
+    evaluate: async () => ({ width: 800, height: 600, title: 'Page', href: tab.url, origin: 1, dpr: 1 }),
+  } as unknown as ConstructorParameters<typeof RemoteDrive>[0]);
+  const connection = { id: 'viewer', subscriptions: new Set(['thread']) } as unknown as Parameters<RemoteDrive['remoteFrame']>[1];
+  const starts = () => chromium.of('Page.startScreencast').length;
+  /** Asks for a frame, and lets Chromium draw at the start of a screencast it answers. */
+  const pull = async (answered: number, after?: string) => {
+    let done = false;
+    const answer = drive.remoteFrame({ threadId: 'thread', tabId: 'tab', ...(after === undefined ? {} : { after }) }, connection).finally(() => { done = true; });
+    while (starts() < answered && !done) await settle();
+    chromium.draw();
+    return answer;
+  };
+  const first = await pull(1);
+  // The renderer died with its screencast, and Chromium sends nothing for the next one until it is started again.
+  drive.restart(tab as unknown as Parameters<RemoteDrive['restart']>[0]);
+  await Bun.sleep(130);
+  try {
+    const next = await pull(3, first.id);
+    expect(next).not.toHaveProperty('unchanged');
+    expect(next).toMatchObject({ base64: JPEG, width: 800 });
+    expect(next.id).not.toBe(first.id);
+  } finally { drive.dropTab('tab'); }
+}, 20_000);
