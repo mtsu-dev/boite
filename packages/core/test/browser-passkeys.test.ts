@@ -17,7 +17,7 @@ const { real } = browserFixture;
 const SIGN_IN = `<!doctype html><title>Passkey</title>
 <button id="pop" onclick="window.open('/popup', 'signin', 'width=400,height=300')">Sign in in a window</button>
 <iframe id="frame" src="/frame"></iframe>
-<button id="fetching" onclick="fetch('/options').then(response => response.json()).then(() => new Promise(done => setTimeout(done, 40))).then(() => signIn())">Sign in after the server's options</button>
+<button id="fetching" onclick="fetch('/options').then(response => { window.answered = performance.now(); return response.json(); }).then(() => new Promise(done => setTimeout(done, 40))).then(() => { window.decoding = performance.now() - answered; signIn(); })">Sign in after the server's options</button>
 <button id="slow" onclick="fetch('/options').then(response => response.json()).then(() => { document.title = 'loaded' })">Load</button>`;
 /** A sign-in window that asks for a passkey from its first script, before the core could have adopted it as a tab. */
 const POPUP = `<!doctype html><title>Popup</title><script>
@@ -234,9 +234,20 @@ real('an action that leads to a passkey request ends with it waiting, a wait sto
   const tabId = (await command({ kind: 'open', url: at('localhost') })).tabId!;
   await evaluate(HELPERS, tabId);
   for (let run = 0; run < 3; run++) {
-    // The click's own wait covers the server's answer and what the page does with it, decoding included.
-    await command({ kind: 'click', selector: '#fetching' }, tabId);
-    const [request] = await requests();
+    // The click's own wait covers the server's answer and what the page does with it in the next 100 ms, decoding
+    // included. A busy machine can fire the page's 40 ms timer later than that: the page's clock must show it, and
+    // the click is made again.
+    let request: BrowserPasskeyRequest | undefined;
+    for (let click = 0; click < 5 && !request; click++) {
+      await command({ kind: 'click', selector: '#fetching' }, tabId);
+      [request] = await requests();
+      if (request) break;
+      let late: BrowserPasskeyRequest | undefined;
+      for (let i = 0; i < 100 && !late; i++) { await Bun.sleep(30); [late] = await requests(); }
+      expect(late?.kind).toBe('get');
+      expect(await evaluate('window.decoding', tabId)).toBeGreaterThan(90);
+      await command({ kind: 'passkey', decision: 'cancel', requestId: late!.id });
+    }
     expect(request?.kind).toBe('get');
     await command({ kind: 'passkey', decision: 'cancel', requestId: request!.id });
     expect(await evaluate('window.outcome', tabId)).toEqual({ error: 'NotAllowedError' });
