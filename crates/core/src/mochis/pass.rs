@@ -1,9 +1,9 @@
 //! A pass: work for a mochi in a conversation beside its own, that nobody watches.
 //!
-//! It is a child, like those of a [`team`](crate::team), with a purpose. It has nobody to ask, it may
-//! [read](refuse_call) and not act, its time is bounded, and what it says at its end comes back here, once. Then its
-//! conversation is put away. What it changed in the folder of its mochi is [put back](put_back): only the core writes
-//! there for it.
+//! It is a child, like those of a [`team`], with a purpose. It has nobody to ask. It may [read](refuse_call) and not
+//! act, or [call nothing](team::is_sealed) where it only answers. Its time is bounded, and what it says at its end comes
+//! back here, once. Then its conversation is put away. What it changed in the folder of its mochi is
+//! [put back](put_back): only the core writes there for it.
 
 use super::{
     Mochi, apart,
@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     context,
-    error::{Error, Result, refuse},
+    error::{Result, refuse},
     messages,
     providers::models,
     store::{Db, Row, Tx},
@@ -125,7 +125,7 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     let small = models::small(tx, &provider, protocol, parent.account_id)?;
     let to = Selection { model: small.clone(), ..mochi.profile.own.selection.clone() };
     let runs_on = match small {
-        Some(_) if super::profile::allows(tx, mochi, &mochi.config(), &to)? => (small, None),
+        Some(_) if super::allowed::allows(tx, mochi, &mochi.config(), &to)? => (small, None),
         _ => (parent.model, parent.effort),
     };
     let (provider_id, account_id) = (parent.provider_id, parent.account_id);
@@ -162,7 +162,7 @@ pub fn begin(
     prompt: String,
 ) -> Result<Turn> {
     let parent = tx.get::<Thread>(mochi.thread())?;
-    let child = team::born(tx, &parent, ready, title, label.clone(), team::For::Pass)?;
+    let child = team::born(tx, &parent, ready, title, label.clone(), team::For::Pass { sealed: !purpose.acts() })?;
     let turn = turns::add_alone(tx, child.id, Operation::Delegation, prompt, &label)?;
     let (at, limit) = (tx.now, purpose.limit());
     tx.put(&Pass { thread: child.id, mochi: mochi.profile.id, turn: turn.id, at, purpose, files })?;
@@ -202,7 +202,7 @@ pub fn reader(db: &Db, thread: ThreadId) -> Result<ThreadId> {
     }
 }
 
-/// What the agent of one may call: it looks and does not act.
+/// What the agent of a routine may call, once its conversation was brought back too: it looks and does not act.
 const READS: &[&str] = &[
     "agents.snapshot",
     "agents.brain.get",
@@ -232,12 +232,7 @@ const READS: &[&str] = &[
 ];
 
 pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
-    let Some(pass) = db.find::<Pass>(from)? else { return Ok(()) };
-    // It reads what anybody on earth may write to its mochi.
-    if matches!(pass.purpose, Purpose::Sort { .. }) {
-        return Err(Error::Unauthorized(format!("{method} is refused: who sorts a mail calls nothing and answers")));
-    }
-    if READS.contains(&method) {
+    if !team::is_pass(db, from)? || READS.contains(&method) {
         return Ok(());
     }
     let instead = match method {

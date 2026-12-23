@@ -48,6 +48,9 @@ pub struct Live {
     awaited: Mutex<HashSet<MailboxId>>,
 }
 
+/// How many one mochi has.
+pub const MOST: usize = 3;
+
 impl Row for Mailbox {
     const TABLE: &'static str = "mailboxes";
     const NAME: &'static str = "mailbox";
@@ -84,6 +87,11 @@ pub fn of(db: &Db, mochi: MochiId) -> Result<Vec<Mailbox>> {
 
 pub fn is_of(db: &Db, id: MailboxId, mochi: MochiId) -> Result<bool> {
     Ok(db.find::<Mailbox>(id)?.is_some_and(|mailbox| mailbox.agent_id == mochi))
+}
+
+/// Another mochi reads it now, from where the one before had come to.
+pub fn give(tx: &mut Tx, mailbox: Mailbox, agent_id: MochiId) -> Result<()> {
+    tx.put(&Mailbox { agent_id, revision: mailbox.revision + 1, updated_at: tx.now, ..mailbox })
 }
 
 pub fn start(app: &'static App) -> Result<()> {

@@ -131,6 +131,9 @@ pub struct Execution {
     /// `true` for a compaction nobody asked for.
     #[serde(default, skip_serializing_if = "none")]
     pub automatic: Option<bool>,
+    /// `true` for news that waits for the morning brief of a persistent agent.
+    #[serde(default, skip_serializing_if = "none")]
+    pub defer_notification: Option<bool>,
     /// `true` when another agent wrote to one at rest. It is a request of its own, whatever its operation says.
     #[serde(default, skip_serializing_if = "none")]
     pub opens_request: Option<bool>,

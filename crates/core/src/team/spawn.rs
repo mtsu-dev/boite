@@ -57,8 +57,10 @@ pub enum For {
     Elsewhere,
     Step(StepOf),
     Council(CouncilId),
-    /// The core, for a mochi.
-    Pass,
+    /// The core, for a mochi. One that is `sealed` only answers.
+    Pass {
+        sealed: bool,
+    },
 }
 
 /// What it will have, once somebody made sure that it can.
@@ -194,13 +196,14 @@ pub fn born(
         ..threads::blank(tx.now, &account, cwd)
     };
     threads::open_new(tx, &child)?;
-    let (step, council, pass) = match answers {
-        For::Parent | For::Elsewhere => (None, None, false),
-        For::Step(step) => (Some(step), None, false),
-        For::Council(council) => (None, Some(council), false),
-        For::Pass => (None, None, true),
+    let (step, council, pass, sealed) = match answers {
+        For::Parent | For::Elsewhere => (None, None, false, false),
+        For::Step(step) => (Some(step), None, false, false),
+        For::Council(council) => (None, Some(council), false, false),
+        For::Pass { sealed } => (None, None, true, sealed),
     };
-    let given = Given { task, profile_id: chosen.profile_id, step, council, pass, apart, left: None, kept: None };
+    let given =
+        Given { task, profile_id: chosen.profile_id, step, council, pass, sealed, apart, left: None, kept: None };
     given.put(tx, id)?;
     if is_here {
         changed(tx, parent.id);

@@ -162,6 +162,11 @@ pub fn withdraw(tx: &mut Tx, id: &str, why: &str) -> Result<()> {
     tx.execute(sql, (id, why)).map(drop)
 }
 
+/// Those that nobody read yet.
+pub fn waiting(db: &Db, reader: ThreadId) -> Result<Vec<Letter>> {
+    all(db, "WHERE reader = ?1 AND status = 'received'", [reader])
+}
+
 /// Puts `now` where a letter says `before`, unless its reader has it already.
 pub fn reword(tx: &mut Tx, id: &str, before: &str, now: &str) -> Result<()> {
     let sql = "UPDATE letters SET data = json_set(data, '$.text', replace(data ->> '$.text', ?2, ?3))
@@ -258,6 +263,11 @@ pub fn calls(tx: &Tx, reader: &Thread) -> Result<bool> {
 fn has_failed(db: &Db, reader: &Thread) -> Result<bool> {
     let is_child = reader.parent_thread_id.is_some() || team::far::guest(db, reader.id)?.is_some();
     Ok(reader.status == ThreadStatus::Error && !is_child)
+}
+
+/// Those that a turn began with, read or not.
+pub fn read_in(db: &Db, turn: &Turn) -> Result<Vec<Letter>> {
+    all(db, "WHERE message IN (SELECT seq FROM messages WHERE turn = ?1) ORDER BY seq", [turn.id])
 }
 
 /// The agent they are for has these letters.

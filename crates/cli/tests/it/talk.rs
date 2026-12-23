@@ -1,11 +1,11 @@
 //! What an agent does with its own conversation, and what those of ordinary conversations say to each other.
 
 use crate::{
-    core::{Core, Folder, commands, holds, words},
+    core::{Core, Folder, commands, holds, soon, words},
     team::{alone, spawn},
 };
 use api::{
-    ThreadId, accounts, branches,
+    ThreadId, accounts, branches, composer,
     letters::{LetterStatus, Origin},
     messages::{Role, Started},
     projects,
@@ -82,6 +82,19 @@ async fn a_conversation_puts_itself_away_once_read() {
         &note,
         &["The agent asked to put this thread in Done; it stays open: threadId: a turn is still running in \""],
     );
+
+    // What its person writes meanwhile is answered first.
+    let followed = core.thread(&folder).await.id;
+    core.prompt(followed, &format!("{}/ask Shall I?", commands(["thread done"]))).await;
+    let Asked(question) = core.hear::<Asked>(|asked| asked.0.thread_id == followed).await;
+    let more = json!({ "threadId": followed, "prompt": "One more thing", "clientRequestId": "more" });
+    core.ask::<composer::Enqueue>(more).await;
+    let yes = json!({ "threadId": followed, "questionId": question.id, "optionIds": [], "text": "Yes" });
+    core.ask::<questions::Answer>(yes).await;
+    let line = "it stays open: the user wrote a message that waits to be sent";
+    let is_said = async || core.messages(followed).await.iter().any(|message| words(&message.parts).contains(line));
+    soon("it says why it stays", is_said).await;
+    assert_eq!(row(&core, followed).await["archived"], json!(false));
     core.stop().await;
 }
 

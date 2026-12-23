@@ -1,11 +1,12 @@
 //! `boite` as the program that an agent or a script runs: its help, what it ends with, what it does with a request that
 //! was sent twice, and the tools it gives over MCP.
 
-use crate::core::{Core, Folder, soon, write};
+use crate::core::{Core, Folder, write};
 use api::{
     ThreadId,
     agent::env,
     questions::Asked,
+    threads::Archive,
     turns::{Stop, StopParams},
 };
 use serde_json::{Value, json};
@@ -161,9 +162,11 @@ async fn a_request_that_is_sent_again_is_done_once() {
     let another = agent.run(&["threads", "--thread", first["thread"]["id"].as_str().unwrap()]);
     assert!(another.code == Some(1) && another.errors.contains("this"), "{}", another.errors);
 
-    // What it may do ends with its work.
+    // What it leaves running still speaks for the conversation, until that is put away.
     core.call::<Stop>(StopParams { thread_id: thread, expected_turn_id: None }).await;
-    soon("the token no longer opens anything", async || agent.run(&["where"]).code == Some(1)).await;
+    assert_eq!(agent.json(&["where"])["threadId"], json!(thread));
+    core.ask::<Archive>(json!({ "threadId": thread, "archived": true, "stopRunning": true })).await;
+    assert_eq!(agent.run(&["where"]).code, Some(1));
     core.stop().await;
 }
 

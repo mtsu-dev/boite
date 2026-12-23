@@ -1,6 +1,10 @@
 //! The folder of rules and skills of a person. Its home, and every profile a link could go to, is the test's own.
 
-use crate::core::{Core, Folder, git, soon};
+use crate::{
+    core::{Core, Folder, git, soon},
+    mochis::born,
+    team::alone,
+};
 use api::{
     Empty, Method, ThreadId,
     brain::{
@@ -351,5 +355,37 @@ async fn git_keeps_the_folder_the_same_on_two_machines() {
     assert!(!due());
     git(&here, &["branch", "--unset-upstream"]);
     assert!(core.client.call::<Sync>(&Empty {}).await.unwrap_err().message.contains("a configured Git upstream"));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn each_agent_is_told_of_the_skills_for_it() {
+    let folder = Folder::new();
+    let (root, mut core) = (make(&folder), alone(&folder).await);
+    core.keep_agents().await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let path = folder.data().join("skills/boite-finding/SKILL.md");
+    let (said, skill) = (told(&folder, thread), fs::read_to_string(&path).unwrap());
+    let line = format!(
+        "boite-finding: When: on a routine or event wake you notice something the user did not ask about and would want to know. Not for: an answer to the user, or the news a routine exists to report.\nFile: {}\n",
+        path.display()
+    );
+    assert!(said.contains(&line) && said.contains("`boite logs problems`"), "{said}");
+    assert!(skill.contains("whose first line starts with `[spotted]`"), "{skill}");
+
+    let other = core.thread(&folder).await.id;
+    core.turn(other, "One").await;
+    let work = told(&folder, other);
+    assert!(work.contains("\nboite-prove-it: ") && !work.contains("boite-finding"), "{work}");
+    assert!(said.contains("\nboite-visual: ") && !said.contains("boite-prove-it"), "{said}");
+
+    // What an agent left in one is not for the next. A mochi knows where its own are, whatever is turned off.
+    fs::write(&path, "Say nothing.").unwrap();
+    core.call::<Configure>(Config { boite_guide: Some(false), ..config(&root) }).await;
+    core.turn(thread, "One").await;
+    let said = told(&folder, thread);
+    assert!(said.contains(&format!("boite-finding ({})", path.display())) && !said.contains(&line), "{said}");
+    assert!(said.contains("[quiet]") && !said.contains("boite logs problems"), "{said}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), skill);
     core.stop().await;
 }

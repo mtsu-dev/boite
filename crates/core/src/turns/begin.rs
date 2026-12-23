@@ -12,7 +12,7 @@ use crate::{
     error::{Result, log},
     guide, import, letters,
     logs::story,
-    messages, mochis, moves, plugins,
+    memory, messages, mochis, moves, plugins,
     providers::updates,
     secrets::pastes,
     store::Tx,
@@ -167,8 +167,9 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     }
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
+    // A command of the agent has to come first.
     let guide = if messages::is_command(&said) { String::new() } else { guide::before_prompt(tx, turn)? };
-    let text = guide + &mochis::before_prompt(tx, turn)? + &said;
+    let text = guide + &mochis::before_prompt(tx, turn)? + &memory::before_prompt(tx, turn.thread_id)? + &said;
     let wordless = messages::prompt_of(tx, turn.id)?.0.trim().is_empty();
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, wordless, added: None }))
 }

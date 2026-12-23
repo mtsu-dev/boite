@@ -124,7 +124,7 @@ fn make(tx: &mut Tx, bot: Bearings) -> Result<Created> {
         watch_minutes: None,
         rights: Some(first_rights()),
     };
-    let Mochi { profile, session, .. } = profile::born(tx, draft)?;
+    let Mochi { profile, session, .. } = profile::born(tx, draft, None)?;
     Ok(Created { agent: profile, thread_id: Some(session.thread_id) })
 }
 

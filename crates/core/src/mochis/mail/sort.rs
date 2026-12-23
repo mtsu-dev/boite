@@ -9,11 +9,10 @@ use super::{
 use crate::{
     error::{Result, log},
     mochis::{
-        Mochi,
+        Mochi, allowed,
         copies::Files,
         facts::{self, Fact},
         pass::{self, End, Pass, Purpose},
-        profile,
         triggers::of_field,
     },
     providers::models,
@@ -61,10 +60,9 @@ pub fn models(tx: &Tx, mochi: &Mochi) -> Result<Vec<SorterModel>> {
     for (provider_id, account_id, model, name) in asked {
         let sorter = Sorter { provider_id, account_id, model };
         let Ok(provider) = tx.app.providers.get(&sorter.provider_id) else { continue };
-        let to = selection(mochi, &sorter);
         if found.iter().any(|known| known.model == sorter)
             || provider.runnable().is_err()
-            || !profile::is_granted(tx, mochi.profile.id, &to)?
+            || !allowed::is_granted(tx, mochi.profile.id, account_id)?
         {
             continue;
         }

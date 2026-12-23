@@ -28,7 +28,7 @@ pub struct Viewed {
     pub agent_id: Option<MochiId>,
     pub name: Option<String>,
     pub projects: Vec<Ward>,
-    /// What the mochi of the contacts may steer: the conversations it started.
+    /// What a mochi that comes with Boite began: it leads that alone.
     #[serde(default, skip_serializing_if = "none")]
     pub started: Option<Vec<ThreadId>>,
 }

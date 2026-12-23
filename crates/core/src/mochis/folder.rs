@@ -24,11 +24,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const INSTRUCTIONS: &str = "AGENTS.md";
+pub const INSTRUCTIONS: &str = "AGENTS.md";
 pub const MEMORY: &str = "MEMORY.md";
 /// What left its memory or its open list.
 pub const ARCHIVE: &str = "memories-archive.md";
-const FIRST_INSTRUCTIONS: &str = "# Individual brain\n\nKeep reusable procedures in skills/. Durable facts go to MEMORY.md through boite mochi remember.\n";
+pub const FIRST_INSTRUCTIONS: &str = "# Individual brain\n\nKeep reusable procedures in skills/. Durable facts go to MEMORY.md through boite mochi remember.\n";
+/// How the archive begins.
+pub const OLDER: &str = "# Older notes\n\nWhat left this mochi's memory and open list, dated. Read it when it matters; nothing here is sent by itself.\n\n";
 /// What a session begins with of its memory: a longer one would be cut.
 pub const LONGEST_MEMORY: usize = 16_000;
 
@@ -65,8 +67,19 @@ pub fn create(folder: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The text of a file, if there is one.
+/// The text of a file, if there is one. A link in the folder of a mochi may lead to what another one knows.
 pub fn held(path: &Path) -> Result<Option<String>> {
+    let is_link = |path: &Path| fs::symlink_metadata(path).is_ok_and(|about| about.is_symlink());
+    if is_link(path) {
+        refuse!("{}: refused, it is a symbolic link; put the file itself in its place", path.display());
+    }
+    if let Some(folder) = path.parent().filter(|folder| is_link(folder)) {
+        let folder = folder.display();
+        refuse!(
+            "{}: refused, its folder {folder} is a symbolic link; put the folder itself in its place",
+            path.display()
+        );
+    }
     match fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         read => Ok(Some(read?)),
@@ -98,6 +111,7 @@ pub fn save(tx: &mut Tx, asked: SaveBrainParams) -> Result<Brain> {
 
 /// Replaces one of its files whole. Whoever shows it reads it again.
 pub fn write(tx: &mut Tx, mochi: &Mochi, name: &str, text: &str) -> Result<()> {
+    held(&mochi.brain.join(name))?;
     disk::write_whole(&mochi.brain.join(name), text)?;
     tx.mochis_changed();
     pass::wrote(tx, mochi, name, text)
@@ -128,9 +142,8 @@ pub fn put_away(tx: &mut Tx, mochi: &Mochi, lines: &[String]) -> Result<PathBuf>
 
 /// The archive with more lines at its end.
 pub fn with_older(before: &str, lines: &[String]) -> String {
-    const HEADER: &str = "# Older notes\n\nWhat left this mochi's memory and open list, dated. Read it when it matters; nothing here is sent by itself.\n\n";
     let gap = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
-    let before = if before.is_empty() { HEADER } else { before };
+    let before = if before.is_empty() { OLDER } else { before };
     format!("{before}{gap}{}\n", lines.join("\n"))
 }
 

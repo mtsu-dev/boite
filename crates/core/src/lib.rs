@@ -77,6 +77,7 @@ mod secrets;
 pub mod server;
 mod settings;
 mod shared;
+mod skills;
 mod snapshot;
 mod snooze;
 mod speech;
@@ -373,6 +374,7 @@ impl App {
         group::start(self)?;
         contacts::start(self)?;
         moves::start(self)?;
+        mochis::start(self)?;
         timers::start(self)?;
         plugins::start(self);
         panel_apps::start(self);

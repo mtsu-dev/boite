@@ -49,7 +49,9 @@ pub fn address(url: &str) -> Result<String> {
     match uri.filter(is_good) {
         Some(uri) => Ok(uri.to_string()),
         None => {
-            refuse!("notifyUrl: expected an HTTPS URL without a user name, password or fragment, up to 2048 characters")
+            refuse!(
+                "value.notifyUrl: expected an HTTPS URL without a user name, password or fragment, up to 2048 characters"
+            )
         }
     }
 }
@@ -67,18 +69,18 @@ pub fn header(line: &str) -> Result<(&str, &str)> {
         "connection",
     ];
     let Some((name, value)) = line.split_once(':') else {
-        refuse!("notifyHeader: expected one header line, such as Authorization: Bearer <token>");
+        refuse!("value.notifyHeader: expected one header line, such as Authorization: Bearer <token>");
     };
     let (name, value) = (name.trim(), value.trim());
     let is_plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-';
     if name.is_empty() || name.len() > 64 || !name.chars().all(is_plain) {
-        refuse!("notifyHeader: expected a header name of 1 to 64 letters, digits or hyphens");
+        refuse!("value.notifyHeader: expected a header name of 1 to 64 letters, digits or hyphens");
     }
     if OURS.contains(&&*name.to_lowercase()) {
-        refuse!("notifyHeader: {name} is set by Boite; expected another header, such as Authorization");
+        refuse!("value.notifyHeader: {name} is set by Boite; expected another header, such as Authorization");
     }
     if value.is_empty() || value.len() > 4096 || !value.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
-        refuse!("notifyHeader: expected a value of 1 to 4096 printable ASCII characters");
+        refuse!("value.notifyHeader: expected a value of 1 to 4096 printable ASCII characters");
     }
     Ok((name, value))
 }
@@ -189,7 +191,8 @@ async fn post(app: &'static App, access: &Access, notice: &Item) -> Result<(Outc
     }
 }
 
-/// Notes how a call or a notice went, once a minute as long as it goes the same way.
+/// Notes how a call or a notice went, once a minute as long as it goes the same way. What came slowly says nothing over
+/// what came after it.
 pub fn stamp(
     tx: &mut Tx,
     id: RemoteId,
@@ -198,7 +201,8 @@ pub fn stamp(
 ) -> Result<Option<Access>> {
     let Some(mut access) = tx.find::<Access>(id)? else { return Ok(None) };
     let is_news = |before: Outcome| (before.outcome, before.status) != (now.outcome, now.status);
-    if last(&mut access).is_none_or(|before| is_news(before) || before.at + MINUTE <= now.at) {
+    let is_due = |before: Outcome| before.at <= now.at && is_news(before) || before.at + MINUTE <= now.at;
+    if last(&mut access).is_none_or(is_due) {
         *last(&mut access) = Some(now);
         access.config_revision.get_or_insert(access.revision);
         access.revision += 1;

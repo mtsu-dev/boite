@@ -17,7 +17,7 @@ pub mod updates;
 use crate::{
     App, accounts,
     error::{Error, Result, log, refuse},
-    policy,
+    mochis, policy,
     router::{Ctx, Routes},
     shared::{Shared, Turnstile},
     store::{Db, Tx},
@@ -162,6 +162,11 @@ async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 
     })
     .await??;
     settle(app).await;
+    // Those that run on one that is back go on.
+    app.write(|tx| {
+        tx.mochis_changed();
+        mochis::consider_all(tx)
+    })?;
     app.read(|view| listing(view, app))
 }
 
@@ -422,6 +427,11 @@ impl Provider {
     pub fn allowed(&self) -> Result<()> {
         let rules = policy::read();
         rules.agent(&self.id).map_or(Ok(()), |rule| Err(rules.refusal_about(rule, &self.id)))
+    }
+
+    /// Whether the person, or who runs this machine, wants nothing of it now.
+    pub fn is_off(&self) -> bool {
+        self.is_on().is_err()
     }
 
     pub fn is_on(&self) -> Result<()> {

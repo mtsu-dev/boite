@@ -25,7 +25,7 @@ pub use templates::take_over as take_over_templates;
 
 use crate::{
     error::{Error, Result},
-    messages,
+    messages, mochis,
     router::Routes,
     store::{Db, Row, Tx},
     team, turns,
@@ -186,7 +186,7 @@ pub fn tells(db: &Db, root: ThreadId) -> Result<bool> {
 /// heard from here on.
 pub fn news(tx: &mut Tx, root: ThreadId) -> Result<Option<(String, String)>> {
     let Some((mut run, news)) = teller(tx, root)? else { return Ok(None) };
-    if tx.get::<Thread>(root)?.retry.is_some() {
+    if tx.get::<Thread>(root)?.retry.is_some() || mochis::holds(tx, root, mochis::Source::Team)? {
         return Ok(None);
     }
     let said = notices::tell(&mut run, news);
