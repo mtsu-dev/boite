@@ -108,8 +108,8 @@ pub fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
     if drafts::waits(db, thread.id)? {
         return Ok(Some(QUEUED.into()));
     }
-    // A client drops it with the conversation, and nobody watches this one go.
-    if drafts::is_unsent(db, thread.id)? {
+    // A client lets go of it with the conversation, and nobody watches this one leave.
+    if db.app.hub.lock().is_written_in(thread.id) {
         return Ok(Some("the user has unsent input open on a device".into()));
     }
     for id in threads::family(db, thread.id)? {

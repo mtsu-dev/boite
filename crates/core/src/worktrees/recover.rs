@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     App,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     files,
     git::Git,
     moves, projects,
@@ -165,16 +165,17 @@ async fn look_again(app: &'static App, thread: &Thread) -> Result<Json<Thread>> 
         Err(Error::Because(_, data)) if data["reason"] == "cwd-gone" => false,
         Err(error) => return Err(error),
     };
-    app.write(|tx| {
-        let recovery = tx.get::<Thread>(thread.id)?.recovery;
-        if let Some(turn_id) = failed.filter(|turn| there && recovery.is_some_and(|it| it.turn_id == *turn)) {
-            let thread_id = thread.id;
-            let again =
-                ResumeParams { thread_id, turn_id, model: None, effort: None, expected_selection_version: None };
-            turns::resume_failed(tx, again)?;
+    let recovery = app.read(|view| view.get::<Thread>(thread.id))?.recovery;
+    if let Some(turn_id) = failed.filter(|turn| there && recovery.is_some_and(|it| it.turn_id == *turn)) {
+        let thread_id = thread.id;
+        let again = ResumeParams { thread_id, turn_id, model: None, effort: None, expected_selection_version: None };
+        if let Err(error) = app.write(|tx| turns::resume_failed(tx, again)) {
+            // The folder is back all the same, and the person can still resume it.
+            let why = error.problem().message;
+            log!("{thread_id}: its folder is back, but the turn that failed for it did not go on: {why}");
         }
-        threads::edit(tx, thread.id, |_| {})
-    })
+    }
+    app.write(|tx| threads::edit(tx, thread.id, |_| {}))
 }
 
 async fn in_folder(ctx: Ctx, thread: &Thread, project: Option<ProjectId>) -> Result<Place> {
@@ -252,10 +253,7 @@ fn still(tx: &Tx, before: &Thread) -> Result<Thread> {
 fn settle(tx: &mut Tx, thread: &Thread, project: &Project, cwd: &str, own: Option<&Made>) -> Result<Json<Thread>> {
     let thread = still(tx, thread)?;
     moves::relocate(tx, &thread, project, cwd, own)?;
-    threads::edit(tx, thread.id, |thread| {
-        thread.branch_naming_pending = own.is_some();
-        forget_why(thread);
-    })
+    threads::edit(tx, thread.id, forget_why)
 }
 
 /// The turn that failed can still go on. The folder no longer explains why it did not.

@@ -33,6 +33,8 @@ const DRIVEN_FOR: Duration = Duration::from_secs(1);
 const RESTS: Duration = Duration::from_millis(200);
 /// Nor does it always draw a page at rest that has another size or is another document: it is drawn again by then.
 const TURNS: Duration = Duration::from_millis(300);
+/// Nor does every start draw it: whoever has no picture by then starts again, later each time.
+const STARTS: Duration = Duration::from_secs(1);
 const TALLEST: u32 = 4320;
 /// This many pictures within this time, while a person scrolls, are a movement. Its pictures are smaller and lighter, as
 /// they come one after the other and nobody reads them.
@@ -56,6 +58,18 @@ impl Picture {
     pub(crate) fn still(jpeg: Vec<u8>, width: u32, height: u32) -> Self {
         Self { jpeg, width, height, number: 0, at: Instant::now() }
     }
+
+    /// Whether it shows a page of that size. Chrome goes back to the size of its window when it shows another tab, and
+    /// says the size that a page has as the picture leaves, which can have another shape than what is in it.
+    fn is_of(&self, size: Option<(u32, u32)>) -> bool {
+        let (width, height) = (f64::from(self.width), f64::from(self.height));
+        let is_whole = size_of(&self.jpeg).is_none_or(|(wide, high)| {
+            let ratio = height / width;
+            // Each side of a smaller one is rounded.
+            (f64::from(high) - f64::from(wide) * ratio).abs() <= 1.0 + ratio
+        });
+        is_whole && size.is_none_or(|size| size == (self.width, self.height))
+    }
 }
 
 /// A session of its own on a tab, which stays awake for as long as somebody looks at it.
@@ -73,6 +87,11 @@ pub struct Screen {
     on_their_way: Arc<AtomicU32>,
     /// When to draw the page again, for the end of a movement that nobody saw.
     again: Option<Instant>,
+    /// How many starts drew nothing since the last picture, and when the last of them is given up.
+    empty: u32,
+    late: Option<Instant>,
+    /// The last picture was not of the page at its size.
+    is_off: bool,
     motion: Motion,
     changes: watch::Receiver<Page>,
     /// The document that is shown, and the size that was chosen for it.
@@ -128,13 +147,16 @@ impl Tab {
         let look = self.look().await?;
         let changes = self.changes();
         let shows = subject(&changes.borrow());
-        let screen = Screen {
+        let mut screen = Screen {
             look,
             width,
             quality,
             last: vec![],
             on_their_way: Arc::default(),
             again: None,
+            empty: 0,
+            late: None,
+            is_off: false,
             motion: Motion::default(),
             changes,
             shows,
@@ -151,7 +173,9 @@ impl Tab {
 
 impl Screen {
     /// Chrome draws the page at once when it starts, even one that does not move.
-    fn start(&self) {
+    fn start(&mut self) {
+        self.empty += 1;
+        self.late = Some(Instant::now() + STARTS * self.empty);
         let (width, quality) = match self.motion.is_on {
             true => (moving_width(self.width), self.quality.min(MOVING_QUALITY)),
             false => (self.width, self.quality),
@@ -181,10 +205,11 @@ impl Screen {
             device_height: f64,
         }
         loop {
+            let again = self.again.into_iter().chain(self.late).min();
             let event = tokio::select! {
                 event = self.look.events.recv() => event?,
-                () = sleep_until(self.again.unwrap_or_else(Instant::now)), if self.again.is_some() => {
-                    self.again = None;
+                () = sleep_until(again.unwrap_or_else(Instant::now)), if again.is_some() => {
+                    (self.again, self.is_off) = (None, false);
                     self.motion = Motion::default();
                     self.start();
                     continue;
@@ -198,6 +223,7 @@ impl Screen {
                 }
             };
             let Ok(Frame { data, metadata, session_id }) = event.read() else { continue };
+            (self.empty, self.late) = (0, None);
             let at = Instant::now();
             let jpeg = STANDARD.decode(data).unwrap_or_default();
             let (width, height) = (metadata.device_width as u32, metadata.device_height as u32);
@@ -209,7 +235,13 @@ impl Screen {
             if self.on_their_way.fetch_add(1, Relaxed) > 0 || self.motion.is_on {
                 self.again = Some(at + RESTS);
             }
-            if picture.jpeg != self.last {
+            let was_off = std::mem::replace(&mut self.is_off, !picture.is_of(self.look.tab.page().size));
+            if self.is_off {
+                if !was_off {
+                    self.look.tab.hold_size();
+                }
+                self.again.get_or_insert(at + TURNS);
+            } else if picture.jpeg != self.last {
                 self.last.clone_from(&picture.jpeg);
                 return Some(picture);
             }
@@ -246,6 +278,19 @@ impl Screen {
     }
 }
 
+/// The width and the height of a JPEG, as its head says.
+fn size_of(jpeg: &[u8]) -> Option<(u16, u16)> {
+    let two = |at: usize| Some(u16::from_be_bytes(jpeg.get(at..at + 2)?.try_into().ok()?));
+    let mut at = 2;
+    loop {
+        let marker = two(at).filter(|marker| *marker > 0xff00)?;
+        if (0xffc0..=0xffc2).contains(&marker) {
+            return Some((two(at + 7)?, two(at + 5)?));
+        }
+        at += 2 + usize::from(two(at + 2)?);
+    }
+}
+
 /// What has to be drawn once it is another.
 fn subject(page: &Page) -> (u64, Option<(u32, u32)>) {
     (page.document, page.size)
@@ -272,6 +317,58 @@ impl Drop for Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::Wire;
+    use tokio::{sync::mpsc::unbounded_channel, time::timeout};
+
+    /// Around a change of size, and once Chrome showed another tab.
+    #[tokio::test]
+    async fn a_picture_of_another_size_or_shape_is_not_shown_and_the_page_measures_again() {
+        let (orders, mut ordered) = unbounded_channel();
+        let (root, _events) = Wire::new(orders).session("");
+        let tab = Tab::attach(&root, "view", "tab", Some("frame".into()), None, unbounded_channel().0);
+        tab.page.send_modify(|page| page.size = Some((984, 1458)));
+        let mut screen = tab.watch(492, 70).await.unwrap();
+        let drawn = |(wide, high): (u16, u16), (width, height)| {
+            let ([w, x], [h, y]) = (wide.to_be_bytes(), high.to_be_bytes());
+            let data = STANDARD.encode([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, h, y, w, x, 3, 0]);
+            let metadata = json!({ "deviceWidth": width, "deviceHeight": height });
+            let params = json!({ "data": data, "metadata": metadata, "sessionId": 1 });
+            let event = json!({ "method": "Page.screencastFrame", "sessionId": "view", "params": params });
+            root.hear(&event.to_string());
+        };
+        while ordered.try_recv().is_ok() {}
+        // That of the window of Chrome, said to be of the page and then of the window.
+        drawn((492, 274), (984, 1458));
+        drawn((492, 274), (1280, 713));
+        assert!(timeout(Duration::from_millis(100), screen.next()).await.is_err());
+        let ordered: Vec<_> = std::iter::from_fn(|| ordered.try_recv().ok()).collect();
+        let sized: Vec<_> = ordered.iter().filter(|order| order.contains("setDeviceMetricsOverride")).collect();
+        assert!(sized.len() == 1 && sized[0].contains(r#""height":1458"#), "{ordered:?}");
+        drawn((492, 729), (984, 1458));
+        let picture = timeout(Duration::from_secs(5), screen.next()).await.unwrap().unwrap();
+        assert_eq!((picture.width, picture.height), (984, 1458));
+    }
+
+    /// Or whoever looks at it would keep the light picture of a page that moved.
+    #[tokio::test]
+    async fn a_start_that_draws_nothing_is_started_again() {
+        let (orders, mut ordered) = unbounded_channel();
+        let (root, _events) = Wire::new(orders).session("");
+        let tab = Tab::attach(&root, "view", "tab", Some("frame".into()), None, unbounded_channel().0);
+        let mut screen = tab.watch(492, 70).await.unwrap();
+        let drawn = json!({ "data": "", "metadata": { "deviceWidth": 1280, "deviceHeight": 800 }, "sessionId": 1 });
+        let twice = async {
+            for _ in 0..2 {
+                while !ordered.recv().await.unwrap().contains("startScreencast") {}
+            }
+            root.hear(&json!({ "method": "Page.screencastFrame", "sessionId": "view", "params": drawn }).to_string());
+        };
+        screen.last.push(0);
+        let (picture, ()) =
+            timeout(Duration::from_secs(5), async { tokio::join!(screen.next(), twice) }).await.unwrap();
+        assert_eq!(picture.unwrap().width, 1280);
+        assert!(screen.again.is_none() && screen.late.is_none(), "it rests");
+    }
 
     #[test]
     fn a_page_moves_while_it_is_scrolled_and_its_pictures_follow_each_other() {

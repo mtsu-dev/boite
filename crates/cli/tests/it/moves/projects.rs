@@ -1,7 +1,10 @@
 //! A conversation that goes on in another project of the same machine.
 
-use crate::core::{Core, Folder, git, repository};
+use crate::core::{Core, Folder, git, repository, soon};
 use api::{
+    ProjectId,
+    branches::Memory,
+    messages::Role,
     moves, projects,
     questions::Asked,
     threads::{self, Thread},
@@ -32,6 +35,7 @@ async fn a_conversation_goes_on_in_another_project() {
     let (_folder, mut core, thread, shop) = shop().await;
     let row =
         async |core: &Core| core.ask::<threads::Get>(json!({ "threadId": thread.id })).await.read().unwrap().thread;
+    soon("its branch has a name", async || !row(&core).await.branch_naming_pending).await;
     let asked = json!({ "threadId": thread.id, "projectId": shop.id });
     let busy = core.prompt(thread.id, "/ask Which color?").await.id;
     let question = core.hear::<Asked>(|_| true).await.0;
@@ -51,8 +55,47 @@ async fn a_conversation_goes_on_in_another_project() {
     assert!(core.last_words(thread.id).await.contains("This thread moved from project project"));
     assert!(now.cwd.starts_with(&shop.path) && now.cwd != shop.path && Path::new(&now.cwd).is_dir(), "{}", now.cwd);
     assert_eq!(git(Path::new(&now.cwd), &["branch", "--show-current"]), now.branch.unwrap());
+    assert!(now.branch_naming_pending, "the new one is yet to have its own");
     let why = core.refused::<moves::Move>(json!({ "threadId": thread.id, "projectId": shop.id })).await;
     assert!(why.message.contains("already"), "{}", why.message);
+}
+
+#[tokio::test]
+async fn a_person_says_whether_what_still_runs_ends_with_the_move() {
+    let (_folder, mut core, thread, shop) = shop().await;
+    core.turn(thread.id, "/leave 600000 the build\nstarted").await;
+    let to = |project: ProjectId, stops: Option<bool>| json!({ "threadId": thread.id, "projectId": project, "stopBackground": stops });
+    let why = core.refused::<moves::Move>(to(shop.id, None)).await.data.unwrap();
+    assert_eq!(why["field"], "stopBackground");
+    assert!(why["expected"].as_str().unwrap().contains(&thread.cwd), "{why}");
+    let row = core.ask::<moves::Move>(to(shop.id, Some(false))).await.read().unwrap();
+    assert_eq!((row.project_id, row.background_work.is_some()), (Some(shop.id), true));
+    let home = thread.project_id.unwrap();
+    let row = core.ask::<moves::Move>(to(home, Some(true))).await.read().unwrap();
+    assert_eq!(row.project_id, Some(home));
+    soon("the build is over", async || core.row(thread.id).await.background_work.is_none()).await;
+}
+
+/// Its agent would look for what it knew in the folder it left, and work in there.
+#[tokio::test]
+async fn a_prompt_that_is_written_again_says_the_move_again() {
+    let (_folder, mut core, thread, shop) = shop().await;
+    core.ask::<moves::Move>(json!({ "threadId": thread.id, "projectId": shop.id })).await;
+    core.turn(thread.id, "Which color?").await;
+    let before = "This thread moved from project project";
+    assert!(core.last_words(thread.id).await.contains(before));
+
+    let prompt = core.messages(thread.id).await.into_iter().rfind(|message| message.head.role == Role::User).unwrap();
+    let rewound = core.rewind(thread.id, prompt.head.id).await;
+    assert_eq!(rewound.session, Memory::Seeded, "its session is in the folder it left");
+    core.unrewind(thread.id, prompt.head.id).await.unwrap();
+    core.turn(thread.id, "Is it dry?").await;
+    assert!(!core.last_words(thread.id).await.contains(before), "it was said");
+
+    core.rewind(thread.id, prompt.head.id).await;
+    core.turn(thread.id, "Which one?").await;
+    let said = core.last_words(thread.id).await;
+    assert!(said.contains(before) && said.contains(&shop.path), "{said}");
 }
 
 #[tokio::test]

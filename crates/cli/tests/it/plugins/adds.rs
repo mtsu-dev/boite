@@ -8,6 +8,7 @@ use crate::{
 use api::{
     brain::Commands,
     code,
+    devices::Focus,
     plugins::{Accounts, ChangeAccount, Dev, GetSettings, List, Run, SetEnabled, SetGrants, SetSettings, Uninstall},
     threads, todos, turns,
 };
@@ -225,7 +226,7 @@ async fn what_a_plugin_does_bears_its_name() {
 
     let card = serde_json::from_value(json!({ "threadId": id, "text": "Water the plants" })).unwrap();
     assert_eq!(json!(plugin.call::<todos::Add>(&card).await.unwrap())["plugin"], by);
-    crate::talk::write(&core, model.id, "and what about").await;
+    core.ask::<Focus>(json!({ "threadId": null, "protectedThreadIds": [model.id] })).await;
     let asked = serde_json::from_value(json!({ "threadId": model.id })).unwrap();
     let why = plugin.call::<threads::Archive>(&asked).await.unwrap_err().message;
     assert_eq!(why, "threadId: unsent input is still open on a device; expected an idle conversation family");

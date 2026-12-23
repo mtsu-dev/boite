@@ -11,6 +11,7 @@ use super::{
     programs::Part,
     recommended, shown,
     source::{self, is_same},
+    unfit,
 };
 use crate::{
     App,
@@ -136,10 +137,8 @@ pub async fn add(Ctx { app, .. }: Ctx, AddParams { preview_id, grants }: AddPara
     policy::check(Rule::PluginsInstall)?;
     let shown = app.plugins.lock().previews.remove(&preview_id).filter(|shown| shown.until > Time::now());
     let Some(Shown { wanted, .. }) = shown else {
-        let text = "plugin preview is unknown or expired; inspect the URL again";
-        let data =
-            json!({ "field": "previewId", "expected": "a previewId plugins.inspect returned in the last 10 minutes" });
-        return Err(Error::Wrong(text.into(), data));
+        let expected = "a previewId plugins.inspect returned in the last 10 minutes";
+        return Err(unfit("previewId", expected, "plugin preview is unknown or expired; inspect the URL again".into()));
     };
     let source = wanted.source.as_ref().map_or("", |source| &source.url);
     fits(app, &wanted.manifest, source).map_err(refused)?;
@@ -159,14 +158,13 @@ pub async fn dev(Ctx { app, .. }: Ctx, DevParams { path }: DevParams) -> Result<
     policy::check(Rule::PluginsInstall)?;
     let folder = Path::new(&path);
     let expected = format!("an absolute path to a folder holding {FILE}");
-    let data = json!({ "field": "path", "expected": expected });
-    let expected = format!("plugin dev path must be {expected}");
+    let must = format!("plugin dev path must be {expected}");
     if !folder.is_absolute() || !folder.is_dir() {
-        return Err(Error::Wrong(format!("{expected}, got {}", json!(path)), data));
+        return Err(unfit("path", &expected, format!("{must}, got {}", json!(path))));
     }
     let file = folder.join(FILE);
     if !file.is_file() {
-        return Err(Error::Wrong(format!("{} is missing; {expected}", file.display()), data));
+        return Err(unfit("path", &expected, format!("{} is missing; {must}", file.display())));
     }
     let (file, manifest) = disk::in_folder(folder).map_err(refused)?;
     let id = &manifest.id;

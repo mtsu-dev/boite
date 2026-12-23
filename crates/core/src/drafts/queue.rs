@@ -40,15 +40,6 @@ pub fn waits(tx: &Tx, thread: ThreadId) -> Result<bool> {
     Ok(find(tx, key_of(thread))?.value.is_some_and(|value| !value.input.queued.is_empty()))
 }
 
-/// Whether a person wrote anything here that no turn has said yet: what waits, or what is still in the box.
-pub fn is_unsent(tx: &Tx, thread: ThreadId) -> Result<bool> {
-    let is_written = |Value { input, .. }: Value| {
-        let is_empty = input.text.is_empty() && input.attachments.is_empty() && input.queued.is_empty();
-        !is_empty || !references::kept(&input.more).is_empty()
-    };
-    Ok(find(tx, key_of(thread))?.value.is_some_and(is_written))
-}
-
 /// Drops what became a turn already, for a client that did not see it leave.
 pub fn drop_sent(db: &Db, key: &Key, input: &mut Input) -> Result<()> {
     let mut left = vec![];

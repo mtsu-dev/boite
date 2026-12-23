@@ -10,7 +10,7 @@ pub mod ready;
 mod terminal;
 
 pub use launch::{back, start};
-pub use queue::{is_due, is_unsent, join, next, pause, waits};
+pub use queue::{is_due, join, next, pause, waits};
 
 use crate::{
     App,

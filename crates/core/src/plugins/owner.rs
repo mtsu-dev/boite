@@ -7,7 +7,7 @@ use super::{
     hold::Act,
     pools, programs,
     programs::{Part, Status},
-    settings, shown, updates,
+    settings, shown, unfit, updates,
 };
 use crate::{
     App, Caller,
@@ -23,7 +23,6 @@ use api::{
     },
 };
 use futures_util::future::join_all;
-use serde_json::json;
 
 pub async fn list(Ctx { app, .. }: Ctx, _: Empty) -> Result<Vec<Plugin>> {
     shown::all(app)
@@ -159,8 +158,7 @@ pub async fn check_updates(Ctx { app, .. }: Ctx, CheckParams { id }: CheckParams
             let all = updates::sourced();
             let all = if all.is_empty() { "none".into() } else { all.join(", ") };
             let expected = format!("a recommended plugin that names an update source: {all}");
-            let text = format!("plugin {id} has no update source; expected {expected}");
-            return Err(Error::Wrong(text, json!({ "field": "id", "expected": expected })));
+            return Err(unfit("id", &expected, format!("plugin {id} has no update source; expected {expected}")));
         }
     }
     join_all(ids.iter().map(|id| updates::check(app, id))).await;

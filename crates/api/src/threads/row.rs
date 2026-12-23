@@ -300,6 +300,7 @@ pub struct Progress {
     pub turn_id: TurnId,
     pub phase: Phase,
     pub detail: Option<String>,
+    /// When something of it last showed.
     pub at: Time,
     pub since: Time,
     /// When its provider was last heard, though it may not have gone on since.
@@ -330,12 +331,29 @@ pub struct Asking {
 
 /// Several subagents in short.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Working {
     pub count: u32,
     /// When the first of them began.
     pub since: Option<Time>,
     /// How many wait for a person.
     pub asking: u32,
+    /// How many of `count` can do nothing before a person answers.
+    #[serde(default)]
+    pub blocked: u32,
+    /// How many of `count` have only the checks of a pull request to wait for.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub watching: u32,
+    /// How many of `count` have a known start, and the sum of those: `timed * now - start_sum` is how long they have
+    /// worked together.
+    #[serde(default)]
+    pub timed: u32,
+    #[serde(default)]
+    pub start_sum: i64,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// A turn the agent asked for, at a moment it chose.

@@ -4,7 +4,7 @@
 use super::{
     access, brings, choices, command,
     disk::{self, Installed},
-    hold, shown,
+    hold, shown, unfit,
 };
 use crate::{
     App, accounts,
@@ -19,7 +19,7 @@ use api::{
     accounts::{Account, Window},
     plugins::{AccountAction, AccountParams, AccountsParams, Pool, PoolAccount},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{pin::pin, sync::Arc, time::Duration};
 use tokio::{
     sync::Mutex,
@@ -169,18 +169,15 @@ pub async fn change(Ctx { app, .. }: Ctx, asked: AccountParams) -> Result<Vec<Po
     let plugin = shown::usable(app, &id)?;
     let pools = brings::pools(&plugin.manifest);
     if !pools.contains(&provider) {
-        let text = format!("plugin provider must be one of {}", pools.join(", "));
-        return Err(Error::Wrong(text, json!({ "field": "provider" })));
+        let expected = format!("one of {}", pools.join(", "));
+        return Err(unfit("provider", &expected, format!("plugin provider must be {expected}")));
     }
     let email = email.filter(|email| is_address(email));
     let args = match (action, &email) {
         (AccountAction::Add, _) => brings::pool_command("add", &provider, &[]),
         (AccountAction::Switch, Some(email)) => brings::pool_change("switch", &provider, email),
         (AccountAction::Remove, Some(email)) => brings::pool_change("remove", &provider, email),
-        (_, None) => {
-            let text = "plugin email must be an email address";
-            return Err(Error::Wrong(text.into(), json!({ "field": "email" })));
-        }
+        (_, None) => return Err(unfit("email", "an email address", "plugin email must be an email address".into())),
     };
     let known = known(app, &id);
     let Ok(mut known) = known.try_lock() else { refuse!("Wait for the current plugin operation to finish.") };

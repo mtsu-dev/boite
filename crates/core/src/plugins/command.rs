@@ -1,10 +1,10 @@
 //! `boite <name> ...` for a name that a plugin brings: its program runs in the folder of whoever called, with the token
 //! of the plugin, and what it said comes back.
 
-use super::{access, adds, brings, choices, disk::Installed, hold, manifest::is_name, shown};
+use super::{access, adds, brings, choices, disk::Installed, hold, manifest::is_name, shown, unfit};
 use crate::{
     App, Caller,
-    error::{Error, Result, refuse},
+    error::{Result, refuse},
     router::Ctx,
 };
 use api::plugins::{Ran, RunParams};
@@ -27,16 +27,15 @@ pub async fn run(Ctx { app, caller, .. }: Ctx, asked: RunParams) -> Result<Ran> 
     let RunParams { thread_id, name, args, cwd } = asked;
     let thread = if let Caller::Agent(own) = caller { Some(own) } else { thread_id };
     if !is_name(&name) {
-        return Err(unknown(NAMED.into(), "a command an installed plugin provides"));
+        return Err(unfit("name", "a command an installed plugin provides", NAMED.into()));
     }
     if args.len() > ARGS || args.iter().any(|arg| arg.len() > LONGEST || arg.contains('\0')) {
-        let most = format!("plugin command args must be at most {ARGS} strings of at most 32 KB, no NUL");
-        return Err(Error::Wrong(most, json!({ "field": "args" })));
+        let most = format!("at most {ARGS} strings of at most 32 KB, no NUL");
+        return Err(unfit("args", &most, format!("plugin command args must be {most}")));
     }
     if !Path::new(&cwd).is_absolute() || !Path::new(&cwd).is_dir() {
-        let expected = "plugin command cwd must be an absolute path to an existing directory";
-        let data = json!({ "field": "cwd", "expected": "an absolute directory" });
-        return Err(Error::Wrong(format!("{expected}, got {}", json!(cwd)), data));
+        let expected = "an absolute path to an existing directory";
+        return Err(unfit("cwd", expected, format!("plugin command cwd must be {expected}, got {}", json!(cwd))));
     }
     let id = whose(app, &name)?;
     let plugin = shown::usable(app, &id)?;
@@ -70,12 +69,8 @@ fn whose(app: &'static App, name: &str) -> Result<String> {
     };
     let text =
         format!("boite {name} is no boite command and no installed plugin provides it; plugin commands: {known}");
-    Err(unknown(text, &expected))
-}
-
-/// `boite` then says that the word means nothing.
-fn unknown(why: String, expected: &str) -> Error {
-    Error::Wrong(why, json!({ "field": "name", "expected": expected }))
+    // `boite` then says that the word means nothing.
+    Err(unfit("name", &expected, text))
 }
 
 /// Runs a program of a plugin to its end, unless the plugin is turned off meanwhile.

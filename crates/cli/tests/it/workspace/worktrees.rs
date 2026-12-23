@@ -8,6 +8,7 @@ use crate::{
 use api::{
     ThreadId,
     projects::Project,
+    providers, questions,
     resources::KillTree,
     threads::{self, Thread},
     turns,
@@ -221,7 +222,7 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
 
     taken(&core, &thread).await;
-    assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread.id, "/leave 600000 the build\nagain").await.status, TurnStatus::Done);
     assert!(Path::new(&thread.cwd).join("src/main.rs").exists());
 
     taken(&core, &thread).await;
@@ -240,6 +241,44 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     let here = json!({ "threadId": thread.id, "action": "folder", "projectId": project.id });
     let row = core.ask::<worktrees::RecoverFolder>(here).await.read().unwrap();
     assert_eq!((Path::new(&row.cwd), row.folder_gone), (&*path, None));
+    soon("the build is over", async || core.row(thread.id).await.background_work.is_none()).await;
     assert_eq!(core.turn(thread.id, "here now").await.status, TurnStatus::Done);
+    core.stop().await;
+}
+
+/// Windows lets nobody move a folder that an agent works in.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_turn_that_found_no_folder_goes_on_once_it_is_back() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let (cwd, aside) = (Path::new(&thread.cwd), folder.path().join("aside"));
+    let switch = async |core: &Core, enabled: bool| {
+        core.ask::<providers::SetEnabled>(json!({ "providerId": "echo", "enabled": enabled })).await;
+    };
+    let check = json!({ "threadId": thread.id, "action": "check" });
+    for can_run in [false, true] {
+        core.prompt(thread.id, "/ask Which color?").await;
+        let question = core.hear::<questions::Asked>(|_| true).await.0;
+        core.queue_up(thread.id, "/say The door is open").await;
+        fs::rename(cwd, &aside).unwrap();
+        core.reply(&question, "Red").await;
+        core.next_end(thread.id).await;
+        let failed = core.next_end(thread.id).await;
+        assert_eq!(failed.status, TurnStatus::Error);
+        let still = core.ask::<worktrees::RecoverFolder>(check.clone()).await.read().unwrap();
+        assert_eq!(still.folder_gone.unwrap().turn_id, Some(failed.id));
+
+        switch(&core, can_run).await;
+        fs::rename(&aside, cwd).unwrap();
+        let back = core.ask::<worktrees::RecoverFolder>(check.clone()).await.read().unwrap();
+        assert_eq!((back.folder_gone, back.recovery.is_some()), (None, !can_run), "a person can still resume it");
+        if can_run {
+            assert_eq!(core.next_end(thread.id).await.status, TurnStatus::Done);
+            assert_eq!(core.last_words(thread.id).await, "The door is open");
+        }
+        switch(&core, true).await;
+    }
     core.stop().await;
 }

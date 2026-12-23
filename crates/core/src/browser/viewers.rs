@@ -30,7 +30,7 @@ use tokio::{
 pub const WIDTH: u32 = 1280;
 /// Of one picture at a time, for a client that asks for each.
 const QUALITY_ASKED: u32 = 55;
-/// How long a client that has the last picture waits for another.
+/// How long a client that has the last picture waits for another, once the page was drawn.
 const SAME: Duration = Duration::from_secs(1);
 const FIRST: Duration = Duration::from_secs(5);
 /// How long what a person does in a page is taken once another took its place before them.
@@ -166,15 +166,19 @@ async fn frame(Ctx { app, client, .. }: Ctx, asked: FrameParams) -> Result<Frame
         return Ok(answer(&held, &picture, asked.after.as_deref(), start));
     }
     let mut screen = held.tab.watch(width, quality).await.map_err(failed)?;
-    let until = start + if asked.after.is_some() { SAME } else { FIRST };
+    let (mut until, mut is_same) = (start + FIRST, false);
     while let Ok(picture) = timeout_at(until.into(), screen.next()).await {
         let Some(picture) = picture else { refuse!("that browser tab is closed") };
         match answer(&held, &picture, asked.after.as_deref(), start) {
-            FrameAnswer::Same { .. } => screen.taken(&picture),
+            FrameAnswer::Same { .. } => {
+                (until, is_same) = (start + SAME, true);
+                screen.taken(&picture);
+            }
             new => return Ok(new),
         }
     }
-    let Some(id) = asked.after else { refuse!("the page is loading; ask for the next frame") };
+    // Until Chrome drew the page nobody knows what it shows.
+    let Some(id) = asked.after.filter(|_| is_same) else { refuse!("the page is loading; ask for the next frame") };
     let waited_ms = start.elapsed().as_millis() as u64;
     Ok(FrameAnswer::Same { unchanged: true, id, tab_id: held.name, at: Time::now(), waited_ms })
 }

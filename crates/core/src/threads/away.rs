@@ -7,7 +7,7 @@ use super::{family, new::created, row, shown};
 use crate::{
     agent::{self, door},
     artifacts::previews,
-    asks, attachments, browser, checkpoints, contacts, council, desktop, drafts,
+    aside, asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
     goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
@@ -143,7 +143,7 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
         "a turn is still running"
     } else if thread.background_work.is_some() {
         "background work is still running"
-    } else if far::summed(tx, id)?.0.is_some() {
+    } else if far::summed(tx, id)?.0.is_some_and(|sum| sum.count > sum.watching || sum.asking > 0) {
         "a subagent on another machine is still running"
     } else if thread.pending_move.is_some() || moves::is_locked(thread) {
         "a move is still in progress"
@@ -153,7 +153,7 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
         "a workflow is still running"
     } else if tx.app.asides.lock().contains_key(&id) {
         "a side question is still open"
-    } else if plugins::actor(tx).is_some() && drafts::is_unsent(tx, id)? {
+    } else if plugins::actor(tx).is_some() && tx.app.hub.lock().is_written_in(id) {
         "unsent input is still open on a device"
     } else if counts("SELECT 1 FROM permissions WHERE thread = ?1 UNION ALL SELECT 1 FROM questions WHERE thread = ?1")?
     {
@@ -176,6 +176,7 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
 
 /// Closes what a conversation has open beside its turns.
 fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    aside::put_away(tx, thread)?;
     door::close(tx, thread)?;
     secrets::conversation_over(tx, thread)?;
     terminals::close_all(tx, thread);
@@ -276,7 +277,6 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
 pub(super) fn removed(tx: &mut Tx, id: ThreadId, undoable: Option<bool>) -> Result<()> {
     tx.remove::<Thread>(id)?;
     afar::stir(tx, id)?;
-    tx.then(move |app| drop(app.asides.lock().remove(&id)));
     tx.emit(&Removed { thread_id: id, undoable });
     Ok(())
 }
@@ -328,8 +328,8 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
     row(tx, root)
 }
 
-/// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
-/// settings count these in days, and 0 is never. What the turns of an archived one changed is let go of after a week.
+/// Deletes what has been done for long, forgets what was deleted for long, and says when to look again: a minute later
+/// for what is held. The settings count in days, and 0 is never. An archived one keeps what its turns changed a week.
 /// Once the person chose how old conversations are [kept](transcripts), a deleted one leaves that way.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
@@ -340,8 +340,14 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     let kinds: [(u32, &str, Leave); 3] = [
         (
             settings.thread_done_retention_days.0,
-            "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
-            |tx, ids| ids.into_iter().try_for_each(|id| delete(tx, id)),
+            "SELECT id, done AS at FROM threads
+              WHERE done > 0 AND parent IS NULL AND data ->> 'agentSessionId' IS NULL",
+            |tx, ids| {
+                ids.into_iter().try_for_each(|id| {
+                    let is_held = agent::held(tx, &tx.get(id)?)?.is_some();
+                    if is_held { Ok(()) } else { delete(tx, id) }
+                })
+            },
         ),
         (forgets, "SELECT id, at FROM trash", |tx, ids| {
             transcripts::gone(tx, &ids)?;
@@ -360,7 +366,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         let old = tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))?;
         leave(tx, old)?;
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
-        next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
+        next = next.into_iter().chain(oldest.map(|at| (at + DAY * days).max(tx.now + Duration::from_secs(60)))).min();
     }
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
 }

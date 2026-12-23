@@ -72,6 +72,11 @@ const DOOR: &str = r#"<!doctype html><title>Door</title>
 
 pub const NOTES: &str = "#!/bin/sh\necho hello\n";
 
+/// Green under a pane that lets it through, red in its corner.
+const GLASS: &str = "<title>Glass</title><style>body{margin:0;background:#0f0}
+    b{position:fixed;left:0;top:0;width:60px;height:60px;background:#f00}
+    i{position:fixed;left:100px;top:100px;width:60px;height:60px;backdrop-filter:blur(2px)}</style><b></b><i></i>";
+
 /// Serves the pages of a test, and gives their address.
 pub fn serve() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -111,6 +116,7 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         }
         "/around" => ("200 OK", "text/html", AROUND.into()),
         "/inside" => ("200 OK", "text/html", INSIDE.into()),
+        "/glass" => ("200 OK", "text/html", GLASS.into()),
         "/long" => ("200 OK", "text/html", LONG.into()),
         "/door" => ("200 OK", "text/html", DOOR.into()),
         "/naps" => ("200 OK", "text/html", NAPS.into()),

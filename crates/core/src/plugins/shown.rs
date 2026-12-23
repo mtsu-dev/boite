@@ -3,14 +3,13 @@
 use super::{
     access, brings, choices,
     disk::{self, Installed, OnDisk},
-    pages, programs, recommended, settings, updates,
+    pages, programs, recommended, settings, unfit, updates,
 };
 use crate::{
     App,
     error::{Error, Result, log},
 };
 use api::plugins::{Manifest, Origin, Plugin, Status};
-use serde_json::json;
 
 /// Every plugin there is: the recommended ones as they are listed, then the others by id.
 pub fn ids(app: &'static App) -> Vec<String> {
@@ -29,8 +28,7 @@ pub fn known(app: &'static App, id: &str) -> Result<()> {
     }
     let recommended: Vec<_> = recommended::all().iter().map(|entry| &*entry.manifest.id).collect();
     let expected = format!("a plugin id from plugins.list: {} or one added from a URL", recommended.join(", "));
-    let text = format!("unknown plugin {id}; expected {expected}");
-    Err(Error::Wrong(text, json!({ "field": "id", "expected": expected })))
+    Err(unfit("id", &expected, format!("unknown plugin {id}; expected {expected}")))
 }
 
 pub fn all(app: &'static App) -> Result<Vec<Plugin>> {

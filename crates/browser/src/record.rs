@@ -205,15 +205,20 @@ async fn run(
         Box::pin(async move { room.call("over", &[]).await })
     };
     starts(&look.session);
+    let mut changes = look.tab.changes();
+    changes.mark_changed();
     let film = loop {
         tokio::select! {
-            event = look.events.recv() => {
-                let Some(event) = event else { break Film::Lost("the browser tab closed while it was recorded".into()) };
-                let Ok(Drawn { data, session_id }) = event.read() else { continue };
-                if is_secret(&look.tab.page().url) {
+            // At once: Chrome can send the last pictures of a page after the tab has left it.
+            Ok(()) = changes.changed() => {
+                if is_secret(&changes.borrow_and_update().url) {
                     room.leave();
                     break Film::Withheld;
                 }
+            }
+            event = look.events.recv() => {
+                let Some(event) = event else { break Film::Lost("the browser tab closed while it was recorded".into()) };
+                let Ok(Drawn { data, session_id }) = event.read() else { continue };
                 (newest, again) = (Some(data), None);
                 unread.push(session_id);
             }
@@ -285,6 +290,28 @@ impl Raw {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::Wire;
+    use tokio::{sync::mpsc::unbounded_channel, time::timeout};
+
+    /// The pictures of such a page can come once the tab has left it.
+    #[tokio::test]
+    async fn a_film_is_thrown_away_as_soon_as_its_tab_goes_where_no_picture_may_be_taken() {
+        let (root, _events) = Wire::new(unbounded_channel().0).session("");
+        let tab = Tab::attach(&root, "view", "tab", Some("frame".into()), None, unbounded_channel().0);
+        let room = Room { session: root.sibling("room").0, root: root.clone(), context: "room".into() };
+        let (told, mut film) = watch::channel(Film::Runs);
+        let is_secret = |url: &str| url == "https://secret/";
+        let look = tab.look().await.unwrap();
+        tokio::spawn(run(look, Arc::new(room), told, Codec::H264, 30, is_secret));
+        for url in ["https://plain/", "https://secret/"] {
+            tokio::task::yield_now().await;
+            assert!(matches!(*film.borrow(), Film::Runs));
+            tab.page.send_modify(|page| page.url = url.into());
+        }
+        let film = film.wait_for(|film| !matches!(film, Film::Runs));
+        let film = timeout(Duration::from_secs(5), film).await.expect("it ends without a picture").unwrap();
+        assert!(matches!(*film, Film::Withheld));
+    }
 
     #[test]
     fn a_video_is_even_and_no_larger_than_a_screen() {

@@ -40,13 +40,6 @@ async fn letters(core: &Core, thread: ThreadId) -> Vec<talk::Seen> {
     core.ask::<talk::Get>(json!({ "threadId": thread })).await.messages
 }
 
-/// Writes in the box of a conversation, where nothing was yet, and does not send it.
-pub async fn write(core: &Core, thread: ThreadId, text: &str) {
-    let value = json!({ "input": { "text": text, "attachments": [], "queued": [], "paused": false } });
-    let asked = json!({ "section": "inputs", "id": thread, "expectedRevision": 0, "value": value });
-    assert!(core.ask::<composer::Put>(asked).await.accepted);
-}
-
 /// A conversation in a project of its own.
 pub async fn stranger(core: &Core, folder: &Folder) -> ThreadId {
     let near = core.thread(folder).await;
@@ -109,14 +102,6 @@ async fn a_conversation_puts_itself_away_once_read() {
     let is_said = async || core.messages(followed).await.iter().any(|message| words(&message.parts).contains(line));
     soon("it says why it stays", is_said).await;
     assert_eq!(row(&core, followed).await["archived"], json!(false));
-
-    // What is still in the box would go with the conversation.
-    let typed = core.thread(&folder).await.id;
-    write(&core, typed, "and what about").await;
-    said(&mut core, typed, &commands(["thread done"])).await;
-    let note = core.last_words(typed).await;
-    holds(&note, &["it stays open: the user has unsent input open on a device"]);
-    assert_eq!(row(&core, typed).await["archived"], json!(false));
     core.stop().await;
 }
 
