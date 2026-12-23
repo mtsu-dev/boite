@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { open, readdir, readlink, rename, rm, rmdir, unlink, type FileHandle } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { WorktreeRecovery } from '@boite/contracts';
 import type { Core } from './core.ts';
@@ -69,7 +68,19 @@ function stillSame(path: string, before: BigIntStats): boolean {
 
 type GitComparison = (file: FileHandle, name: string) => Promise<boolean>;
 
-async function discardIdentical(path: string, blob: Blob, name: string, comparison: GitComparison | null): Promise<boolean> {
+async function hashesTo(file: FileHandle, size: bigint, blob: Blob): Promise<boolean> {
+  const hash = blobHash(blob, size);
+  const bytes = Buffer.allocUnsafe(64 * 1024);
+  // Explicit offsets leave the handle at the start for a later comparison.
+  for (let at = 0; ;) {
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, at);
+    if (bytesRead === 0) return hash.digest('hex') === blob.oid;
+    hash.update(bytes.subarray(0, bytesRead));
+    at += bytesRead;
+  }
+}
+
+async function discardIdentical(path: string, blob: Blob, name: string, comparison: GitComparison): Promise<boolean> {
   const parent = dirname(path);
   const entry = lstatSync(path, { bigint: true });
   if (entry.isSymbolicLink() && blob.mode === '120000') {
@@ -80,7 +91,7 @@ async function discardIdentical(path: string, blob: Blob, name: string, comparis
     unlinkSync(path);
     return true;
   }
-  if (comparison === null || !entry.isFile() || blob.mode === '120000') return false;
+  if (!entry.isFile() || blob.mode === '120000') return false;
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const guard = excludeRecoveryWriters(path, file.fd);
@@ -89,7 +100,9 @@ async function discardIdentical(path: string, blob: Blob, name: string, comparis
       const before = await file.stat({ bigint: true });
       if (!before.isFile() || !canUnlink(path, parent, before) || !guard.held()) return false;
       if (process.platform !== 'win32' && ((before.mode & 0o100n) !== 0n) !== (blob.mode === '100755')) return false;
-      if (!await comparison(file, name) || !canUnlink(path, parent, before) || !guard.held()) return false;
+      // Bytes the commit itself holds are safe whatever Git would write at this path. Only a converted file needs Git.
+      if (!await hashesTo(file, before.size, blob) && !await comparison(file, name)) return false;
+      if (!canUnlink(path, parent, before) || !guard.held()) return false;
       unlinkSync(path);
       return true;
     } finally { guard.release(); }
@@ -105,7 +118,7 @@ function isPhysicalPath(path: string): boolean {
   catch { return false; }
 }
 
-async function compactEntry(root: string, path: string, blob: Blob, name: string, comparison: GitComparison | null): Promise<void> {
+async function compactEntry(root: string, path: string, blob: Blob, name: string, comparison: GitComparison): Promise<void> {
   if (!isPhysicalPath(dirname(path))) return;
   const capture = mkdtempSync(join(root, CAPTURE_PREFIX));
   const captured = join(capture, name);
@@ -126,7 +139,7 @@ async function compactEntry(root: string, path: string, blob: Blob, name: string
   }
 }
 
-async function compact(root: string, dir: string, blobs: Map<string, Blob>, comparison: GitComparison | null): Promise<void> {
+async function compact(root: string, dir: string, blobs: Map<string, Blob>, comparison: GitComparison): Promise<void> {
   if (!isPhysicalPath(dir)) return;
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (entry.name.startsWith(CAPTURE_PREFIX)) continue;
@@ -135,9 +148,7 @@ async function compact(root: string, dir: string, blobs: Map<string, Blob>, comp
     else {
       const name = relative(root, path).split(sep).join('/');
       const blob = blobs.get(name);
-      if (blob !== undefined && (comparison !== null || blob.mode === '120000')) {
-        await compactEntry(root, path, blob, name, comparison).catch(() => undefined);
-      }
+      if (blob !== undefined) await compactEntry(root, path, blob, name, comparison).catch(() => undefined);
     }
   }
   if (isPhysicalPath(dir)) await rmdir(dir).catch(() => undefined);
@@ -208,9 +219,14 @@ async function compactRecovery(saved: string, git: CheckoutGit, commit: string |
   const root = join(realpathSync.native(dirname(saved)), 'saved');
   const blobs = await committedBlobs(git, commit);
   if (blobs.size === 0) return;
-  const temporary = mkdtempSync(join(tmpdir(), 'boite-recovery-git-'));
+  // Beside the saved files: a Git confined to its repository cannot write to the system's temporary folder.
+  const temporary = mkdtempSync(join(dirname(root), 'boite-recovery-git-'));
+  let prepared: Promise<GitComparison | null> | undefined;
+  const comparison: GitComparison = async (file, name) => {
+    const compare = await (prepared ??= gitComparison(git, commit, temporary).catch(() => null));
+    return compare !== null && await compare(file, name);
+  };
   try {
-    const comparison = await gitComparison(git, commit, temporary).catch(() => null);
     await compact(root, root, blobs, comparison);
   } finally {
     await rm(temporary, { recursive: true, force: true }).catch(() => undefined);

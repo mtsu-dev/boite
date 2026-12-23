@@ -377,6 +377,48 @@ describe('settled worktree cleanup', () => {
     expect(readdirSync(dirname(thread.cwd)).filter(name => name.startsWith('.boite-removing-'))).toEqual([basename(dirname(recovery!.recoveryPath))]);
   });
 
+  test.skipIf(process.platform === 'darwin')('leaves no copy of a clean checkout when Git can write only inside the repository', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitattributes'), '*.txt text eol=crlf\n');
+    writeFileSync(join(project.path, 'doc.txt'), 'one\ntwo\n');
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'attributes');
+    const temporary = join(project.path, '.boite', 'worktrees', '.boite-removing-confined');
+    const saved = join(temporary, 'saved');
+    mkdirSync(saved, { recursive: true });
+    for (const [name, text] of [['.gitattributes', '*.txt text eol=crlf\n'], ['README.md', 'hello\n'], ['doc.txt', 'one\r\ntwo\r\n']] as const) writeFileSync(join(saved, name), text);
+    const root = realpathSync.native(project.path);
+    await finishCheckoutRecovery(harness.core, { path: join(root, 'gone'), commit: git(project.path, 'rev-parse', 'HEAD'), recoveryPath: saved }, async (args, index) => {
+      // A sandboxed Git sees the repository and nothing of the system's temporary folder.
+      if (index !== undefined && !index.startsWith(root)) return { code: 128, stdout: '', stderr: `fatal: Unable to create '${index}.lock': Permission denied\n` };
+      return gitResult(project.path, args, index);
+    });
+    expect(existsSync(temporary)).toBe(false);
+    expect(await client.call('worktrees.recoveries', {})).toEqual([]);
+  });
+
+  test.skipIf(process.platform === 'darwin')('compares an unchanged checkout without a Git process per file', async () => {
+    const project = await repoProject();
+    const temporary = join(harness.dataDir, '.boite-removing-unchanged');
+    const saved = join(temporary, 'saved');
+    for (let i = 0; i < 12; i++) {
+      const name = join('src', `part-${i % 3}`, `file-${i}.ts`);
+      for (const root of [project.path, saved]) {
+        mkdirSync(dirname(join(root, name)), { recursive: true });
+        writeFileSync(join(root, name), `export const value = ${i};\n`);
+      }
+    }
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'sources');
+    const commands: string[][] = [];
+    await finishCheckoutRecovery(harness.core, { path: join(project.path, 'gone'), commit: git(project.path, 'rev-parse', 'HEAD'), recoveryPath: saved }, async (args, index) => {
+      commands.push(args);
+      return gitResult(project.path, args, index);
+    });
+    expect(existsSync(temporary)).toBe(false);
+    expect(commands).toEqual([expect.arrayContaining(['ls-tree'])]);
+  });
+
   test.skipIf(process.platform !== 'linux').each(['fixed', 'directory-dependent'])('keeps a late save that the %s Git filter maps to the original blob', async filter => {
     const project = await repoProject();
     writeFileSync(join(project.path, '.gitattributes'), '*.fixture filter=recovery\n');
