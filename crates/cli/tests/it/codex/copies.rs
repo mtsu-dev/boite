@@ -36,7 +36,8 @@ async fn a_prompt_said_anew_goes_to_the_session_as_it_was() {
     core.subscribe(copy.id).await;
     assert_eq!(core.answer(copy.id, "Buy a date").await, "Date noted.");
     let heard = set.stage.heard();
-    assert!(heard.contains("Apricot noted") && heard.contains(&copy.cwd), "{heard}");
+    let folder = json!(copy.cwd).to_string();
+    assert!(heard.contains("Apricot noted") && heard.contains(folder.trim_matches('"')), "{heard}");
     assert!(!heard.contains("herry") && !heard.contains("User: "), "{heard}");
     core.stop().await;
 }
