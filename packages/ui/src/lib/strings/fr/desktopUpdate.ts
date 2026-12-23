@@ -9,7 +9,7 @@ export const fr: Translation = {
     current: 'À jour',
     elsewhere: 'Installez cette mise à jour sur la machine elle-même : son installateur peut demander une confirmation.',
     confirmTitle: 'Mettre à jour Boite sur {machine} ?',
-    confirmBody: 'La version {version} s’installe quand les agents de cette machine ont fini. Boite redémarre sur {machine} et le travail en cours reprend.',
+    confirmBody: 'La version {version} s’installe sur {machine} et Boite y redémarre. Les agents poursuivent leur travail.',
     requested: 'Une autre machine installe Boite {version} ici. Boite redémarre dans un instant.'
   }
 };
