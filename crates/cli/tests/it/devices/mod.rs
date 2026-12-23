@@ -34,6 +34,7 @@ use serde_json::json;
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream, UdpSocket},
+    path::PathBuf,
 };
 use tokio::task::{JoinSet, spawn_blocking};
 
@@ -237,8 +238,9 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
     assert_eq!(welcome.principal, Principal::Owner);
     let own = laptop.call::<Pair>(&PairParams { role: Role::Owner }).await.unwrap();
     let files = std::fs::read_dir(folder.data()).unwrap().map(|file| file.unwrap().path());
-    // Not the locks of the journal, which hold nothing and which nobody else may read on Windows.
-    for file in files.filter(|path| path.is_file() && !path.to_string_lossy().ends_with("-shm")) {
+    // Not the locks, which hold nothing and which nobody else may read on Windows.
+    let is_a_lock = |path: &PathBuf| ["-shm", "core.lock"].iter().any(|end| path.to_string_lossy().ends_with(end));
+    for file in files.filter(|path| path.is_file() && !is_a_lock(path)) {
         let kept = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
         assert!(!kept.contains(&again.token) && !kept.contains(&link.grant), "{}", file.display());
     }
