@@ -11,7 +11,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx},
     team::far,
-    threads, token, words,
+    threads, token, turns, words,
 };
 use api::{
     Json, ThreadId, TurnId,
@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::fs;
+use tokio::{fs, runtime::Handle};
 
 use super::CHECKOUT;
 
@@ -250,18 +250,7 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
     }
     let project = app.read(|view| thread.project_id.map(|project| view.get::<Project>(project)).transpose())?;
     let back = if there { Some(None) } else { back(app, project.as_ref(), &thread).await? };
-    let Some(start) = back else {
-        let worktree = match &project {
-            Some(project) => Git::at(&project.path).is_repository().await.unwrap_or_default(),
-            None => false,
-        };
-        let (path, branch) = (thread.cwd.clone(), thread.branch.clone());
-        app.write(|tx| {
-            let gone = FolderGone { path, at: tx.now, turn_id: turn, branch, worktree };
-            threads::edit(tx, thread.id, |thread| thread.folder_gone = Some(gone))
-        })?;
-        refuse!("{}", files::gone(Path::new(&thread.cwd)));
-    };
+    let Some(start) = back else { return Err(lost(app, project.as_ref(), &thread, turn).await?) };
     app.write(|tx| {
         tx.edit(thread.id, |thread: &mut Thread| {
             if let Some(commit) = start {
@@ -271,6 +260,52 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
             thread.worktree_removed = None;
         })
     })
+}
+
+/// Refuses a prompt before there is a turn, when the folder it is for is gone for good. A worktree that may come back
+/// does so in the turn.
+pub fn check_folder(app: &'static App, thread: ThreadId) -> Result<()> {
+    let thread = app.read(|view| view.get::<Thread>(thread))?;
+    if thread.archived || Path::new(&thread.cwd).is_dir() {
+        return Ok(());
+    }
+    let project = app.read(|view| thread.project_id.map(|project| view.get::<Project>(project)).transpose())?;
+    Handle::current().block_on(async {
+        match may_come_back(app, project.as_ref(), &thread).await? {
+            true => Ok(()),
+            false => Err(lost(app, project.as_ref(), &thread, None).await?),
+        }
+    })
+}
+
+async fn may_come_back(app: &'static App, project: Option<&Project>, thread: &Thread) -> Result<bool> {
+    let (Some(project), Some(branch)) = (project, &thread.branch) else { return Ok(false) };
+    Ok(has_branch(&Git::at(&project.path), branch).await
+        || thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted)
+        || app.read(|view| base(view, project, thread))?.is_some())
+}
+
+async fn has_branch(git: &Git, branch: &str) -> bool {
+    matches!(commit(git, &format!("refs/heads/{branch}")).await, Ok(Some(_)))
+}
+
+/// Has a conversation wait until a person says where it goes on. The error says so to whoever wanted its folder now.
+async fn lost(app: &'static App, project: Option<&Project>, thread: &Thread, turn: Option<TurnId>) -> Result<Error> {
+    let worktree = match project {
+        Some(project) => Git::at(&project.path).is_repository().await.unwrap_or_default(),
+        None => false,
+    };
+    let (path, branch) = (thread.cwd.clone(), thread.branch.clone());
+    app.write(|tx| {
+        let now = tx.now;
+        threads::edit(tx, thread.id, |thread| {
+            let before = thread.folder_gone.take().filter(|gone| gone.path == path);
+            let at = before.as_ref().map_or(now, |gone| gone.at);
+            let turn_id = turn.or(before.and_then(|gone| gone.turn_id));
+            thread.folder_gone = Some(FolderGone { path, at, turn_id, branch, worktree });
+        })
+    })?;
+    Ok(files::gone(thread.id, Path::new(&thread.cwd)))
 }
 
 /// Where a new branch of a subagent starts, at its first turn or after one that left nothing: with what its parent has
@@ -287,7 +322,7 @@ fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<String>> {
 async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> Result<Option<Option<String>>> {
     let (Some(project), Some(branch)) = (project, &thread.branch) else { return Ok(None) };
     let git = Git::at(&project.path).within(CHECKOUT);
-    let exists = matches!(commit(&git, &format!("refs/heads/{branch}")).await, Ok(Some(_)));
+    let exists = has_branch(&git, branch).await;
     let mut args = vec!["worktree", "add", "--force"];
     let mut start = None;
     if exists {
@@ -332,8 +367,7 @@ pub async fn recover(ctx: Ctx, asked: RecoverParams) -> Result<Json<Thread>> {
             thread.worktree_start = own.map(|made| made.start.clone());
             (thread.folder_gone, thread.worktree_removed) = (None, None);
             // An agent finds its session by the folder it ran in.
-            (thread.session_id, thread.session_resume_at) = (None, None);
-            thread.session_generation += 1;
+            turns::forget_session(thread);
         })
     };
     if action == FolderAction::Worktree {

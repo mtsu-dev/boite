@@ -65,9 +65,7 @@ pub fn routes(routes: &mut Routes) {
             Decision::Allow => Reply::Allow { always: given.always },
             Decision::Deny => Reply::Deny,
         };
-        turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
-        decide(tx, &held, given.decision, false)?;
-        threads::count_asks(tx, held.asked.thread_id)?;
+        respond(tx, &held, given.decision, reply)?;
         Ok(DONE)
     });
     routes.write::<questions::Ask>(cards::ask);
@@ -203,6 +201,19 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
         settle(tx, held, None)?;
     }
     Ok(())
+}
+
+/// Nothing is to be asked in a conversation any more, so what its agent waits for is allowed.
+pub fn allow_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?
+        .iter()
+        .try_for_each(|held| respond(tx, held, Decision::Allow, Reply::Allow { always: false }))
+}
+
+fn respond(tx: &mut Tx, held: &Held<Permission>, given: Decision, reply: Reply) -> Result<()> {
+    turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
+    decide(tx, held, given, false)?;
+    threads::count_asks(tx, held.asked.thread_id)
 }
 
 fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) -> Result<()> {

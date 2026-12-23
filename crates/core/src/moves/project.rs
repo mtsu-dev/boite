@@ -235,10 +235,11 @@ fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: O
             (thread.folder_gone, thread.worktree_removed, thread.pending_move) = (None, None, None);
             // The agent that asked knows it. One that is back where it was has nothing to hear.
             thread.move_note = Some(notice).filter(|it| by == By::User && it.from.cwd != it.to.cwd);
-            if !keeps {
-                (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
+            if keeps {
+                thread.session_generation += 1;
+            } else {
+                turns::forget_session(thread);
             }
-            thread.session_generation += 1;
         })?;
         turns::review(tx, id);
     }

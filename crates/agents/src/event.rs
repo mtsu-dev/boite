@@ -7,7 +7,7 @@ use api::{
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, Phase},
+    threads::{self, BackgroundKind, BackgroundState, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,9 @@ pub enum Event {
     Emptied,
     /// It summed up the conversation because it was asked to: another one goes on with this in the place of what was said.
     Summed(String),
+    /// A request of the conversation wrote in the prompt cache of its provider, or only read it. A read keeps it for as
+    /// long again as what wrote it.
+    Cached(Option<Cached>),
     /// The model that answers, when it is not the one asked for.
     Model(String),
     Commands(Vec<threads::Command>),
@@ -112,6 +115,11 @@ pub enum Event {
     Tasks(Vec<threads::Task>),
     /// What it left running, whole each time. It outlives the turn, and keeps the process open.
     Background(Vec<Background>),
+    /// How one of them ended, which comes before or after it is gone from the list.
+    Over {
+        id: String,
+        how: BackgroundState,
+    },
     /// What the person might ask next.
     Suggestion(String),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
@@ -138,6 +146,16 @@ impl Event {
     pub fn phase(phase: Phase) -> Self {
         Self::Progress { phase, detail: None }
     }
+}
+
+/// How long a provider keeps what it has in its prompt cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cached {
+    pub seconds: u32,
+    /// It may keep it until then, and does not promise it.
+    pub most: Option<u32>,
+    /// The agent said it. Otherwise it is what the provider publishes.
+    pub reported: bool,
 }
 
 /// Something that runs beside the conversation.
@@ -201,6 +219,8 @@ pub enum Failure {
     /// Trying once more to open the conversation: it may be gone, or only out of reach. The second time in a row, it is
     /// gone.
     Unsure,
+    /// A smaller context: what every request carries fills it, and it would fail the same way again.
+    Full,
     /// Reading the message.
     Other,
 }

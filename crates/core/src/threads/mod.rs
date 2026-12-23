@@ -59,6 +59,7 @@ impl Row for Thread {
     fn written(&self, json: String, tx: &mut Tx) {
         tx.thread_changed(self.id, json);
         mochis::thread_changed(self, tx);
+        turns::changed(tx, self);
     }
 }
 
@@ -142,7 +143,8 @@ pub fn one(view: &View, id: ThreadId) -> Result<Json<Thread>> {
     Ok(Json::trusted(shown(&row, view.live.get(id))))
 }
 
-fn row(tx: &Tx, thread: &Thread) -> Result<Json<Thread>> {
+/// The same, of one that is being changed.
+pub fn row(tx: &Tx, thread: &Thread) -> Result<Json<Thread>> {
     Ok(Json::trusted(shown(&serde_json::to_string(thread)?, tx.app.hub.lock().live().get(thread.id))))
 }
 

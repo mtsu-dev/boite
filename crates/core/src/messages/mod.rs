@@ -6,14 +6,18 @@ mod history;
 mod light;
 mod moves;
 pub mod pages;
+mod stopped;
+mod told;
 
-pub use history::{excerpt, so_far};
+pub use history::{excerpt, fits, so_far};
 pub use moves::{copy_through, move_from, remove_all};
+pub use stopped::is_command;
+pub use told::{handover, prompt, request};
 
 use crate::{
-    attachments, brain,
+    attachments,
     error::{Error, Result},
-    goals, letters, origin,
+    letters,
     router::Routes,
     steps,
     store::{Db, Tx, View},
@@ -26,8 +30,7 @@ use api::{
         PartParams, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer,
         ToolParams, ToolPart,
     },
-    threads::Thread,
-    turns::{Handover, Turn},
+    turns::{Operation, Turn},
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
@@ -148,6 +151,16 @@ pub fn answered(db: &Db, turn: TurnId) -> Result<bool> {
     let sql = "SELECT 1 FROM messages JOIN parts ON message = messages.seq WHERE turn = ?1
         AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'error' LIMIT 1";
     Ok(db.one::<i64>(sql, [turn])?.is_some())
+}
+
+/// Whether the last thing its agent did in a turn was to compact, with no answer after it. A person can ask for just
+/// that too.
+pub fn ends_on_a_compaction(db: &Db, turn: &Turn) -> Result<bool> {
+    let sql = "SELECT head ->> 'type' FROM messages JOIN parts ON message = messages.seq
+        WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'thinking'
+        ORDER BY message DESC, idx DESC LIMIT 1";
+    let is_last = db.one::<String>(sql, [turn.id])?.is_some_and(|last| last == "compaction");
+    Ok(is_last && turn.execution.operation != Some(Operation::Compact) && !is_command(&prompt_of(db, turn.id)?.0))
 }
 
 /// What an agent answered in a turn: the last message that says something.
@@ -287,35 +300,6 @@ pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
         Kind::File => Part::File(File { mime_type, data, name, source: None, outline: outline() }),
     });
     std::iter::once(Part::from(text)).chain(attached).collect()
-}
-
-/// What an agent is told for a turn: the prompt, after what was said before when it knows nothing of it.
-pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
-    let message = opening(tx, turn)?;
-    let ((mut text, attachments), head) = (said(tx, message)?, head(tx, message)?);
-    if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
-        text = goals::told(own, &text);
-    }
-    let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
-    text = brain::expand(tx, head.thread_id, text)?;
-    // A command of the agent has to come first.
-    if !text.starts_with('/') {
-        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
-    }
-    if is_new {
-        text = history::tell(tx, head.thread_id, message, text)?;
-    }
-    Ok((text, attachments))
-}
-
-/// What a turn has an agent told that knows nothing of its conversation.
-pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
-    let message = opening(tx, turn)?;
-    let thread = head(tx, message)?.thread_id;
-    if tx.get::<Thread>(thread)?.session_id.is_some() {
-        return Ok(None);
-    }
-    Ok(so_far(tx, thread, message)?.map(|(_, handover)| handover))
 }
 
 /// The message a turn begins with.

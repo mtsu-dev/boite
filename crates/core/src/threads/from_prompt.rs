@@ -2,6 +2,7 @@
 
 use super::new::add;
 use crate::{
+    accounts,
     error::{Result, refuse},
     projects,
     store::{Db, Tx},
@@ -44,6 +45,7 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
         subscribe: false,
     };
     let thread = add(tx, new, projects::folder_of(&project)?, None)?;
+    accounts::check_login(tx, account.id)?;
     let turn = turns::start(
         tx,
         StartParams {

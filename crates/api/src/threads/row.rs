@@ -80,6 +80,8 @@ pub struct Thread {
     #[serde(default)]
     pub context: Option<Context>,
     #[serde(default)]
+    pub prompt_cache: Option<PromptCache>,
+    #[serde(default)]
     pub open_questions: u32,
     pub unread: bool,
     pub archived: bool,
@@ -202,6 +204,33 @@ pub struct Context {
     /// The agent summed up the conversation, and has not said yet what is left. `tokens` is 0 until it does.
     #[serde(default, skip_serializing_if = "none")]
     pub pending: Option<bool>,
+}
+
+/// How long the provider of an agent keeps what it was told. A prompt that comes in time is read from there, for a
+/// tenth of the price.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptCache {
+    /// When it was last used, which each use starts again.
+    pub at: Time,
+    pub ttl_seconds: u32,
+    /// The provider may keep it until then, and does not promise it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub max_seconds: Option<u32>,
+    pub source: CacheSource,
+    /// What the last turn read from it.
+    pub read_tokens: u64,
+    /// Another model or another account has none of it.
+    pub model: Option<String>,
+    pub account_id: AccountId,
+}
+
+/// Who says how long it is kept: the agent, or what its provider publishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CacheSource {
+    Reported,
+    Documented,
 }
 
 /// What the processes of a conversation use.

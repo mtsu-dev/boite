@@ -1,7 +1,7 @@
 //! How a prompt goes to the agent, and how its turn ends.
 
 use super::{Acp, Agent, Asked, State, antigravity::output::Output};
-use crate::{Attachment, Event, Failure, Look, Out, Outcome, Seen, Step as LastStep, rpc::Fault};
+use crate::{Attachment, Event, Failure, Look, Out, Outcome, Seen, Step as LastStep, cache, rpc::Fault};
 use api::threads::Phase;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -104,6 +104,10 @@ impl Acp {
 
     pub(super) fn prompted(&mut self, told: Value, out: &mut Out) {
         self.meter.spend(&told["usage"], out);
+        let model = self.session.model.as_deref().filter(|_| self.about["agentInfo"]["name"] == "OpenCode");
+        if let Some(cached) = model.and_then(cache::opencode) {
+            out.event(Event::Cached(Some(cached)));
+        }
         let ends = told["stopReason"] == "end_turn" || told["stopReason"].is_null();
         let from = match take(&mut self.ending) {
             Ending::Runs(from) if self.state != State::Stopping => from,

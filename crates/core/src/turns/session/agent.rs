@@ -1,20 +1,21 @@
-//! An agent process: what it is started with, what it is told, and what is made of its output.
+//! An agent process: what it is started with, what it is told, and how it ends.
 
-use super::{OPENING, due::PATIENCE, is_waiting, look::look, retell, wanted};
+mod reading;
+
+use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
-    App, agent, attachments, background, drafts,
-    error::{Error, Result, log},
+    App, agent, attachments, background,
+    error::Result,
     memory, moves, processes,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
-    store::Tx,
     token,
     turns::{
         active,
         alone::slip_letters,
         ends::{Again, End},
-        pause,
+        left, live, review_loss,
         run::Run,
     },
     words,
@@ -23,9 +24,8 @@ use agents::{Codec, Command, Out, TOKEN};
 use api::{
     ThreadId,
     threads::{BackgroundEnd, Thread},
-    turns::ToolCompleted,
 };
-use bytes::{Buf, Bytes, BytesMut};
+use bytes::{Buf, BytesMut};
 use host::{Child, ChildId, Exit, Host, Output, Spec, Status};
 use std::mem::{replace, take};
 use tokio::time::Instant;
@@ -57,12 +57,14 @@ pub struct Agent {
     pub close_at: Option<Instant>,
     pub kill_at: Option<Instant>,
     pub wake_at: Option<Instant>,
+    /// It was made ready for whoever has its conversation on a screen.
+    pub is_ahead: bool,
     /// Its input is closed: it takes no other prompt.
     pub closed: bool,
 }
 
 impl Agent {
-    /// Starts a process for the prompt that waits, unless none does.
+    /// Starts a process for the prompt that waits, or [ahead](ahead) of one that a person may write.
     pub fn start(app: &'static App, thread: ThreadId) -> Result<Option<Self>> {
         let mut out = Out::default();
         let started = app.write(|tx| {
@@ -74,9 +76,14 @@ impl Agent {
                   WHERE seq IN (SELECT seq FROM ready WHERE thread = ?1 AND seq < ?2 AND NOT {STEER})"
             );
             tx.execute(&gone, (thread, first.unwrap_or(i64::MAX)))?;
-            let Some(first) = first else { return Ok(None) };
+            if !app.ahead.lock().take(thread) && first.is_none() {
+                return Ok(None);
+            }
             let about = tx.get::<Thread>(thread)?;
-            if about.is_private() && about.session_id.is_some() {
+            if let Some(first) = first
+                && about.is_private()
+                && about.session_id.is_some()
+            {
                 retell(tx, thread, first)?;
             }
             let (protocol, session, env) = wanted(app, tx, thread)?;
@@ -93,7 +100,10 @@ impl Agent {
                 ..Spec::default()
             };
             let codec_now = codec.save();
-            let run = Run::new(&tx.get(thread)?, child, token::hash(&token), protocol, session, &env, codec_now);
+            let next = active(tx, thread)?.into_iter().next();
+            let its = left::session(tx, &about, next.as_ref())?;
+            let run =
+                Run::new(&about, its.generation, child, token::hash(&token), (protocol, session, &env), codec_now);
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
             Ok(Some((run, codec, spec)))
@@ -147,6 +157,7 @@ impl Agent {
             close_at: None,
             kill_at: None,
             wake_at: None,
+            is_ahead: false,
             closed: false,
         }
     }
@@ -158,8 +169,14 @@ impl Agent {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
             // Put away, without its folder, or gone back to before what this one knows.
-            let moved = thread.session_generation != run.generation;
+            let next = active(tx, run.thread)?.into_iter().next();
+            let its = left::session(tx, &thread, next.as_ref())?;
+            let moved = run.turn.is_none() && its.generation != run.generation;
             full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some() || moved;
+            if moved && run.account != Some(thread.account_id) {
+                // Nobody would hear how it went.
+                background::cancel(tx, run.thread, &mut run.background)?;
+            }
             let rests = run.turn.is_none() && run.background.is_empty();
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
@@ -177,7 +194,8 @@ impl Agent {
                             // Another process will have it.
                             break;
                         }
-                        run.turn = active(tx, run.thread)?.first().map(|turn| turn.id);
+                        let turn = active(tx, run.thread)?.into_iter().next();
+                        run.takes_up(tx, turn.as_ref())?;
                     }
                     Command::Interrupt if run.turn.is_none() => {
                         // All it still has is what it left running, which goes with it.
@@ -201,6 +219,19 @@ impl Agent {
                 && let Some(letters) = slip_letters(tx, &thread, turn)?
             {
                 codec.command(letters, &mut out);
+            }
+            if let Some(turn) = run.turn.filter(|_| !full && !run.interrupted)
+                && live::follow(tx, run, codec, turn, &mut out)?
+            {
+                codec.command(Command::Interrupt, &mut out);
+                run.interrupted = true;
+            }
+            // Somebody has the conversation on a screen, and chose something else for it.
+            if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {
+                full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                if full {
+                    app.ahead.lock().ask(run.thread);
+                }
             }
             Ok(out)
         })?;
@@ -247,108 +278,6 @@ impl Agent {
         Ok(())
     }
 
-    /// Reads every whole line the agent wrote.
-    pub fn digest(&mut self) -> Result<()> {
-        self.digested = Instant::now();
-        let newline = |byte: &u8| *byte == b'\n';
-        loop {
-            let fresh = &self.line[self.scanned..];
-            // As many lines as make a mouthful, or one that is longer by itself.
-            let near = fresh[..fresh.len().min(MOUTHFUL)].iter().rposition(newline);
-            let Some(end) = near.or_else(|| fresh.iter().position(newline)) else { break };
-            let lines = self.line.split_to(self.scanned + end + 1).freeze();
-            self.scanned = 0;
-            self.read(&lines)?;
-        }
-        self.scanned = self.line.len();
-        // The host holds only so much before the agent has to wait, and it would wait for ever.
-        if self.scanned > host::AHEAD / 2 {
-            return Err(Error::Refused("The agent wrote a line that never ends.".into()));
-        }
-        Ok(())
-    }
-
-    /// Has the codec read some lines, and does what they say.
-    fn read(&mut self, lines: &Bytes) -> Result<()> {
-        let (mut out, known) = (Out::default(), &self.app.secrets.known);
-        for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-            // Before anything reads it. What is cut between two lines is masked where the pieces come together.
-            let line = String::from_utf8_lossy(line);
-            let line = known.over(&line);
-            if !line.trim_start().starts_with(['{', '"']) {
-                // A person looks there for what the agent wanted them to read, such as the link of a sign-in.
-                let (who, said) = (format!("{:?}", self.run.protocol).to_lowercase(), words::start(&line, 2000));
-                log!("{}: {who} agent: {said}", self.run.thread);
-            }
-            self.codec.line(&line, &mut out);
-        }
-        self.run.read += lines.len() as u64;
-        self.commit(|_, _, _| Ok(out))
-    }
-
-    /// Makes what the codec answers true, and shows it the files it asks for meanwhile.
-    fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
-        self.record(ask)?;
-        while let Some(wanted) = self.codec.looks() {
-            let seen = look(self.run.session.home.as_deref(), &wanted);
-            self.record(|_, codec, _| {
-                let mut out = Out::default();
-                codec.seen(seen, &mut out);
-                Ok(out)
-            })?;
-        }
-        Ok(())
-    }
-
-    /// In the journal, for the clients, then for the agent.
-    fn record(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
-        let (app, acked) = (self.app, self.acked);
-        let Self { run, codec, .. } = self;
-        let (saved, stdin) = app.write(|tx| {
-            let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
-            events.into_iter().try_for_each(|event| run.apply(tx, event))?;
-            if let Some(boundary) = run.between.take()
-                && let Some(turn_id) = run.turn
-            {
-                tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
-                let goes_on = !run.interrupted;
-                // What it left running would go with its process.
-                if goes_on && !run.is_calling() && run.background.is_empty() && pause::begin(tx, turn_id)? {
-                    let mut out = Out::default();
-                    codec.command(Command::Interrupt, &mut out);
-                    run.interrupted = true;
-                    out.events.into_iter().try_for_each(|event| run.apply(tx, event))?;
-                    stdin += &out.stdin;
-                } else if goes_on && codec.steers() {
-                    drafts::join(tx, turn_id)?;
-                } else if goes_on && !run.is_calling() && drafts::is_due(tx, turn_id)? {
-                    let mut out = Out::default();
-                    codec.yields(&mut out);
-                    stdin += &out.stdin;
-                }
-            }
-            run.written += stdin.len() as u64;
-            run.unsure += &stdin;
-            // Text that only grows is not worth a write: the host still has it, and a core that restarts reads it again.
-            let far = run.read - acked > host::AHEAD as u64 / 4;
-            let save = tx.wrote || far || !stdin.is_empty();
-            if save {
-                run.codec = codec.save();
-                run.seen = tx.now;
-                tx.put(run)?;
-            }
-            Ok((save, stdin))
-        })?;
-        if !stdin.is_empty() {
-            self.child.write(stdin.replace(TOKEN, &token_of(app, self.run.child)));
-        }
-        if saved {
-            self.acked = self.run.read;
-            self.child.ack(self.acked);
-        }
-        self.settle()
-    }
-
     /// Lets the agent end by itself, which is how it saves its conversation.
     pub fn close(&mut self) {
         if !self.closed {
@@ -370,7 +299,7 @@ impl Agent {
         let complaint = self.complaint.trim();
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
-        let again = if vanished { Again::Alone } else { Again::IfAsked };
+        let again = if vanished { Again::AfterCrash } else { Again::AfterError };
         self.app.write(|tx| {
             background::lose(tx, self.run.thread, &mut self.run.background, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
@@ -387,7 +316,9 @@ impl Agent {
             if let Ok(pid) = self.process {
                 processes::end(tx, self.run.thread, pid, exit.code)?;
             }
-            Run::forget(tx, self.run.thread)
+            let is_idle = self.run.turn.is_none();
+            Run::forget(tx, self.run.thread)?;
+            if is_idle && !self.closed { review_loss(tx, self.run.thread) } else { Ok(()) }
         })?;
         self.child.forget();
         Ok(())

@@ -23,6 +23,7 @@ use api::{
     threads::Thread,
 };
 use rusqlite::{Connection, OpenFlags};
+use serde_json::json;
 use std::{
     collections::BTreeSet,
     fs,
@@ -251,6 +252,20 @@ fn look(tx: &mut Tx, id: AccountId, anew: bool) -> Result<Account> {
         set_status(tx, id, status)?;
     }
     tx.get(id)
+}
+
+/// Refuses work for an account that is signed out. Somebody may have signed in with the agent itself since the last look.
+pub fn check_login(tx: &mut Tx, id: AccountId) -> Result<()> {
+    if tx.get::<Account>(id)?.status != AccountStatus::Unauthenticated {
+        return Ok(());
+    }
+    let Account { label, provider_id, status, .. } = look(tx, id, false)?;
+    if status != AccountStatus::Unauthenticated {
+        return Ok(());
+    }
+    let name = tx.app.providers.get(&provider_id)?.name.clone();
+    let data = json!({ "accountId": id, "providerId": provider_id, "providerName": name });
+    Err(Error::Away(format!("the account {label} is not logged in"), data))
 }
 
 /// What is known now of the login of an account.

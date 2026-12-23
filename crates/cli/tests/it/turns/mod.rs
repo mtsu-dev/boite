@@ -1,15 +1,24 @@
 //! What becomes of a turn that does not end well, and of what a person says too late.
 
+mod after;
+mod compact;
+mod left;
+mod live;
+mod requests;
+mod resume;
+mod stopped;
+
 use crate::core::{Core, Folder, shown, words};
 use api::{
     ThreadId, TurnId,
     accounts::{self, AccountStatus},
+    code,
     messages::{PartChanged, Role},
     settings,
-    threads::{Compact, CompactParams, Thread, ThreadParams, ThreadStatus, Updated},
+    threads::{Thread, ThreadParams, ThreadStatus, Updated},
     turns::{
         CancelRetry, Held, HoldReason, Operation, Recover, RecoverParams, RecoveryKind, Resume, ResumeParams,
-        RetryKind, Started, Steer, SteerParams, Stop, StopParams, Turn, TurnStatus,
+        RetryKind, Start, Started, Steer, SteerParams, Stop, StopParams, Turn, TurnStatus,
     },
 };
 use serde_json::json;
@@ -84,11 +93,10 @@ async fn a_person_gives_up_a_wait() {
 
     let second = core.prompt(thread.id, "/busy No room.").await;
     planned(&mut core).await;
-    let next = core.prompt(thread.id, "next").await;
     let stop = StopParams { thread_id: thread.id, expected_turn_id: None };
     assert!(core.call::<Stop>(stop).await.stopped);
     assert_eq!(core.finished(second.id).await.status, TurnStatus::Stopped);
-    assert_eq!(core.finished(next.id).await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread.id, "next").await.status, TurnStatus::Done);
     let idle = core.row(thread.id).await;
     assert_eq!((idle.status, idle.retry), (ThreadStatus::Idle, None));
     core.stop().await;
@@ -107,6 +115,7 @@ async fn an_agent_that_lost_the_conversation_is_told_it_again() {
         prompt: "and more".into(),
         attachments: vec![],
         client_request_id: "more".into(),
+        expected_selection_version: None,
     };
     assert!(core.call::<Steer>(more).await.accepted);
     let turn = core.finished(turn.id).await;
@@ -181,8 +190,30 @@ async fn a_signed_out_account_says_so() {
         accounts.into_iter().find(|account| account.id == thread.account_id).unwrap().status
     };
     assert_eq!(status(&core).await, AccountStatus::Unauthenticated);
+    // What a client says in its own words.
+    let error = core.refused::<Start>(json!({ "threadId": thread.id, "prompt": "back" })).await;
+    assert!(error.code == code::UNAVAILABLE && error.message.ends_with(" is not logged in"), "{error:?}");
+    assert_eq!(error.data.unwrap()["providerName"], "Echo");
+    core.ask::<accounts::Check>(json!({ "accountId": thread.account_id, "refresh": true })).await;
     core.turn(thread.id, "back").await;
     assert_eq!(status(&core).await, AccountStatus::Ok);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_account_signed_out_during_a_wait_is_not_tried_again() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (thread, other) = (core.thread(&folder).await, core.thread(&folder).await);
+    let turn = core.prompt(thread.id, "/busy No room.").await;
+    planned(&mut core).await;
+    core.turn(other.id, "/signout").await;
+    core.stop().await;
+    wind(&folder);
+
+    let mut core = Core::reopen(&folder, thread.id).await;
+    let ended = over(&mut core, thread.id, turn.id).await;
+    assert!(ended.error.as_deref().is_some_and(|why| why.ends_with(" is not logged in")), "{ended:?}");
     core.stop().await;
 }
 
@@ -230,14 +261,14 @@ async fn an_old_prompt_asks_before_it_goes() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    core.prompt(thread.id, "/slow 60000\nfar away").await;
-    let kept = core.prompt(thread.id, "still wanted").await;
-    let dropped = core.prompt(thread.id, "no longer").await;
-    core.hear::<PartChanged>(|_| true).await;
+    let kept = core.turn(thread.id, "still wanted").await;
+    let dropped = core.turn(thread.id, "no longer").await;
     core.stop().await;
-    let long_ago = "UPDATE turns SET data = json_set(data, '$.queuedAt', json_extract(data, '$.queuedAt') - 7200000)";
+    // As if the agent had been held for an update when the core left, hours ago.
+    let long_ago = "UPDATE turns SET data = json_remove(json_set(data, '$.status', 'queued',
+        '$.queuedAt', json_extract(data, '$.queuedAt') - 7200000), '$.startedAt', '$.finishedAt')";
     folder.journal().execute(long_ago, []).unwrap();
-    folder.journal().execute("UPDATE runs SET data = json_set(data, '$.seen', 0)", []).unwrap();
+    folder.journal().execute("DELETE FROM runs", []).unwrap();
 
     let mut core = Core::reopen(&folder, thread.id).await;
     let waiting = core.call::<api::scheduler::Get>(Default::default()).await.queued;
@@ -266,6 +297,7 @@ async fn what_is_added_too_late_is_the_next_turn() {
         prompt: "and four".into(),
         attachments: vec![],
         client_request_id: "late".into(),
+        expected_selection_version: None,
     };
     assert!(core.call::<Steer>(steer).await.accepted);
     core.finished(turn.id).await;
@@ -275,28 +307,5 @@ async fn what_is_added_too_late_is_the_next_turn() {
     let messages = core.messages(thread.id).await;
     assert_eq!(messages.iter().filter(|message| message.head.role == Role::User).count(), 2);
     assert_eq!(messages.last().unwrap().head.turn_id, next.id);
-    core.stop().await;
-}
-
-#[tokio::test]
-async fn a_full_window_is_compacted() {
-    let folder = Folder::new();
-    let mut core = Core::start(&folder).await;
-    let thread = core.thread(&folder).await;
-    let rule = json!({ "autoCompact": { "tokens": 1000, "moments": [] } }).as_object().unwrap().clone();
-    core.call::<settings::Set>(rule).await;
-    let turn = core.turn(thread.id, "/context 1000\nlong").await;
-    let next = core.hear::<Started>(|Started(next)| next.id != turn.id).await.0;
-    let automatic = core.finished(next.id).await.execution;
-    assert_eq!((automatic.operation, automatic.automatic), (Some(Operation::Compact), Some(true)));
-    assert_eq!(core.row(thread.id).await.context.unwrap().tokens, 300);
-
-    let asked = CompactParams { thread_id: thread.id, expected_selection_version: None };
-    let turn = core.call::<Compact>(asked).await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
-    let messages = core.messages(thread.id).await;
-    let [.., asked, answer] = &messages[..] else { panic!("{messages:?}") };
-    assert_eq!(json!(asked.parts[0])["displayText"], "Compact context");
-    assert_eq!(json!(answer.parts[0])["type"], "compaction");
     core.stop().await;
 }

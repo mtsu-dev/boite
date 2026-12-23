@@ -18,6 +18,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx},
     timers::{self, Timer},
+    turns,
 };
 use api::{
     AccountId, Empty, Time,
@@ -171,19 +172,28 @@ fn on_disk(app: &'static App) -> Result<HashMap<Session, Vec<Seen>>> {
 fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
     let mut disk = on_disk(app)?;
     let bytes = disk.values().map(|files| weight(files)).sum();
-    let (open, gone) = app.read(|view| {
+    let (open, gone, left) = app.read(|view| {
         let gone =
             view.all("SELECT data, at FROM trash", [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Time>(1)?)))?;
         let gone = gone
             .into_iter()
             .map(|(data, at)| Ok((serde_json::from_str(&data)?, Some(at))))
             .collect::<Result<Vec<_>>>()?;
-        Ok((view.rows::<Thread>("true", [])?, gone))
+        let open = view.rows::<Thread>("true", [])?;
+        let mut left = vec![];
+        for thread in &open {
+            left.extend(turns::kept(view, thread.id)?);
+        }
+        Ok((open, gone, left))
     })?;
     let key = |thread: &Thread| Some((thread.account_id, thread.session_id.clone()?));
     // A copy of a conversation goes on from the files of the first until it has its own.
     let mut names = HashMap::<Session, u32>::new();
     for name in open.iter().chain(gone.iter().map(|(thread, _)| thread)).filter_map(key) {
+        *names.entry(name).or_default() += 1;
+    }
+    // What an account it left still knows is there for when it comes back.
+    for name in left {
         *names.entry(name).or_default() += 1;
     }
     let is_old = |(thread, deleted): &(Thread, Option<Time>)| match deleted {

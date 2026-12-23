@@ -47,6 +47,8 @@ enum Asked {
     Removal(Vec<Model>),
     Set(Set),
     Prompt,
+    /// The same while a prompt runs.
+    Meanwhile(Set),
     /// Words added to the prompt that runs. They come back if it does not take them.
     Steer(Prompt),
 }
@@ -166,6 +168,10 @@ impl Acp {
                 }
             }
             (Asked::Set(set), told) => self.set(set, told, out),
+            // Nothing waits for it, and what it refuses is asked again before the next prompt.
+            (Asked::Meanwhile(set), told) => {
+                self.controls.answered(set, told, &self.session, self.agent);
+            }
             (Asked::Prompt, Ok(told)) => self.prompted(told, out),
             (Asked::Prompt, Err(fault)) => self.unanswered(&fault, out),
             (Asked::Steer(_), Ok(told)) if told["outcome"] != "promptRequired" => {}
@@ -193,6 +199,16 @@ impl Acp {
             }
             self.finish(Outcome::Stopped, out);
         }
+    }
+
+    /// Changes a control while the agent answers. Says whether it can.
+    fn sets(&mut self, control: Control, wanted: &Session, out: &mut Out) -> bool {
+        let Some(set) = self.controls.meanwhile(control, wanted, self.agent) else { return false };
+        if let Some(set) = set {
+            let (method, params) = set.request();
+            self.ask(method, params, Asked::Meanwhile(set), out);
+        }
+        true
     }
 
     fn cancel(&mut self, state: State, out: &mut Out) {
@@ -265,6 +281,23 @@ impl Codec for Acp {
             self.session = Session { resume: self.session.resume.take(), ..to.clone() };
         }
         takes
+    }
+
+    /// The effort and the permissions go the way they go before a prompt.
+    fn adapt_now(&mut self, from: &Session, to: &Session, out: &mut Out) -> Session {
+        let mut now = from.clone();
+        if self.state != State::Answering || self.agent == Agent::Grok || from.strict {
+            return now;
+        }
+        let has_effort = to.effort.as_ref().is_some_and(|effort| !effort.is_empty());
+        if to.effort != from.effort && has_effort && self.sets(Control::Effort, to, out) {
+            now.effort.clone_from(&to.effort);
+        }
+        if to.permission_mode != from.permission_mode && self.sets(Control::Mode, to, out) {
+            now.permission_mode = to.permission_mode;
+        }
+        self.session = Session { resume: self.session.resume.take(), ..now.clone() };
+        now
     }
 
     fn steers(&self) -> bool {

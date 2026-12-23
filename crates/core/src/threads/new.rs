@@ -106,6 +106,7 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         status: ThreadStatus::Idle,
         running_since: None,
         context: None,
+        prompt_cache: None,
         open_questions: 0,
         unread: false,
         archived: false,

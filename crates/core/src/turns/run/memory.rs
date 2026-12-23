@@ -1,0 +1,33 @@
+//! How long the provider of an agent keeps its conversation ready.
+
+use super::Run;
+use crate::{error::Result, store::Tx};
+use api::threads::{CacheSource, PromptCache, Thread};
+
+impl Run {
+    /// How long the provider keeps the conversation from here, for whoever wonders whether to go on now or later.
+    pub(super) fn keep_cache(&mut self, tx: &mut Tx) -> Result<()> {
+        let Some((at, life)) = self.cached.take() else { return Ok(()) };
+        let thread = tx.get::<Thread>(self.thread)?;
+        if thread.session_generation != self.generation {
+            return Ok(());
+        }
+        let read_tokens = self.usage.as_ref().map_or(0, |usage| usage.cache_read_tokens);
+        let known = thread.prompt_cache.filter(|it| it.model == thread.model && it.account_id == thread.account_id);
+        let cache = match (life, known) {
+            (Some(life), _) => PromptCache {
+                at,
+                ttl_seconds: life.seconds,
+                max_seconds: life.most,
+                source: if life.reported { CacheSource::Reported } else { CacheSource::Documented },
+                read_tokens,
+                model: thread.model,
+                account_id: thread.account_id,
+            },
+            // What was only read is kept for as long again as when it was written.
+            (None, Some(known)) => PromptCache { at, read_tokens, ..known },
+            (None, None) => return Ok(()),
+        };
+        tx.edit(self.thread, |thread: &mut Thread| thread.prompt_cache = Some(cache)).map(drop)
+    }
+}

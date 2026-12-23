@@ -1,6 +1,6 @@
 //! The life of a conversation: gone back in, forked, put away, deleted and brought back.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, soon};
 use api::{
     Empty, MessageId, ThreadId,
     branches::{self, ForkParams, Memory, PointParams, RewindParams},
@@ -9,6 +9,7 @@ use api::{
     questions,
     threads::{
         self, ArchiveParams, Changes, ChangesKind, ChangesParams, Cursor, FromPromptParams, PinParams, ThreadParams,
+        ThreadStatus,
     },
     trash,
     turns::TurnStatus,
@@ -195,6 +196,7 @@ async fn a_prompt_alone_makes_a_conversation() {
     let again = core.call::<threads::CreateFromPrompt>(asked()).await;
     assert_eq!((again.turn.id, again.thread.read().unwrap().id), (made.turn.id, thread.id));
     core.subscribe(thread.id).await;
+    soon("the first turn is over", async || core.row(thread.id).await.status == ThreadStatus::Idle).await;
     core.say(thread.id, "more").await;
     let stats = core.call::<threads::Stats>(ThreadParams { thread_id: thread.id }).await;
     assert_eq!((stats.prompts, stats.compactions), (2, 0));

@@ -5,7 +5,7 @@ use api::{
     ThreadId,
     activity::{Activity, ActivityChanged, ControlActivity, SetActivity},
     asides::{AsideAnswered, AsideParams, AskAside, AskAsideParams, CancelAside, ForkAside},
-    branches,
+    branches, code,
     messages::Role,
     questions,
     search::Search,
@@ -152,6 +152,35 @@ async fn a_goal_waits_for_the_person_who_stopped_it() {
         (&archived["activity"]["goal"]["status"], &archived["activity"]["loop"]),
         (&json!("paused"), &Value::Null)
     );
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_goal_that_a_person_completes_says_nothing_more() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    for (what, field) in [
+        (json!({ "goal": { "objective": " " } }), "goal.objective"),
+        (json!({ "loop": { "prompt": "", "intervalMs": 1000 } }), "loop.prompt"),
+        (json!({ "loop": { "prompt": "tick", "intervalMs": 999 } }), "loop.intervalMs"),
+        (json!({ "loop": { "prompt": "tick", "intervalMs": 0 } }), "loop.intervalMs"),
+        (json!({ "loop": { "prompt": "tick", "intervalMs": 0, "maxIterations": 1001 } }), "loop.maxIterations"),
+    ] {
+        let mut asked = json!({ "threadId": id });
+        asked.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+        let refused = core.refused::<SetActivity>(asked).await;
+        assert_eq!((refused.code, &refused.data.unwrap()["field"]), (code::INVALID_PARAMS, &json!(field)));
+    }
+    assert_eq!(core.open(id).await["activityControls"], Value::Null);
+
+    core.sets(id, json!({ "goal": { "objective": "win\n/ask really?\n/fail Too late" } })).await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    core.sets(id, json!({ "loop": { "prompt": "tick", "intervalMs": 0, "maxIterations": 1 } })).await;
+    core.control(id, "goal", "complete").await;
+    core.reply(&asked, "yes").await;
+    let now = core.comes(|now| now["loop"]["status"] == "complete").await;
+    assert_eq!((&now["goal"]["status"], &now["goal"]["error"]), (&json!("complete"), &Value::Null));
     core.stop().await;
 }
 

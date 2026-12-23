@@ -2,7 +2,7 @@
 
 use crate::{
     AccountId,
-    Audience::{Everyone, Watchers},
+    Audience::Everyone,
     Cancelled, DEVICE, Stopped, ThreadId, Time, TurnId,
     branches::Checkpoint,
     call::{events, methods},
@@ -76,6 +76,8 @@ pub enum Given {
     /// A new session, which knew nothing.
     #[default]
     Fresh,
+    /// The one its account left, which knew all but this.
+    Resumed,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -123,6 +125,26 @@ pub struct Execution {
     /// `true` for a compaction nobody asked for.
     #[serde(default, skip_serializing_if = "none")]
     pub automatic: Option<bool>,
+    /// The effort and the speed it began with, once others reached it on the way.
+    #[serde(default, skip_serializing_if = "none")]
+    pub started_on: Option<StartedOn>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartedOn {
+    pub effort: Option<String>,
+    pub speed: Option<String>,
+}
+
+/// What a turn that runs is on changed before its agent was told, or what its agent was told of the conversation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Switched {
+    pub thread_id: ThreadId,
+    pub turn_id: TurnId,
+    pub switched: Option<Switch>,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
+    pub effort: Option<Option<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,6 +299,8 @@ pub struct SteerParams {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
     pub client_request_id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub expected_selection_version: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -323,9 +347,11 @@ pub struct ResumeParams {
 }
 
 events! {
-    Started = "turn.started", |event| Watchers(event.0.thread_id), DEVICE;
+    Started = "turn.started", |_| Everyone, DEVICE;
+    Switched = "turn.switched", |_| Everyone, DEVICE;
     Finished = "turn.finished", |_| Everyone, DEVICE;
-    ToolCompleted = "turn.toolCompleted", |event| Watchers(event.thread_id), DEVICE;
+    /// What waits for it can advance in a conversation that nobody looks at.
+    ToolCompleted = "turn.toolCompleted", |_| Everyone, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

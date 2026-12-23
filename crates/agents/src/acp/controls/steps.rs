@@ -1,6 +1,6 @@
 //! What to ask of an agent before its prompt, one request at a time, and what its answers mean.
 
-use super::{Agent, Control, Controls, Kind, antigravity::models::plan, models::OWN};
+use super::{Agent, Choice, Control, Controls, Kind, antigravity::models::plan, models::OWN};
 use crate::{Session, read::list, rpc::Fault};
 use api::threads::PermissionMode;
 use serde::{Deserialize, Serialize};
@@ -206,14 +206,8 @@ impl Controls {
         if agent == Agent::Grok {
             return Next::Nothing;
         }
-        let option = self.choice(Kind::Mode).filter(|_| self.modes.is_empty());
-        let offered: Vec<_> = match option {
-            Some(option) => option.values.iter().flatten().map(|row| &row.id).collect(),
-            None => self.modes.iter().collect(),
-        };
-        let current = option.map_or(self.mode.as_ref(), |option| option.current.as_ref());
-        let named = |name: &str| offered.iter().find(|mode| plain(mode) == plain(name));
-        let Some(mode) = modes(wanted.permission_mode).find_map(named) else {
+        let (option, current, named) = self.named_mode(wanted);
+        let Some(mode) = named else {
             let wire = json!(wanted.permission_mode);
             let mode = wire.as_str().unwrap_or_default();
             return match wanted.strict {
@@ -223,11 +217,41 @@ impl Controls {
                 false => Next::Nothing,
             };
         };
-        if current == Some(*mode) {
+        if current == Some(mode) {
             return Next::Nothing;
         }
         let set = Set::new(Control::Mode, mode, option.map(|option| &*option.id));
         Next::Ask(Set { matters: wanted.strict, confirms: wanted.strict && option.is_some(), ..set })
+    }
+
+    /// The option that sets the mode, if there is one, the mode it is in, and what the agent calls the one that is wanted.
+    fn named_mode(&self, wanted: &Session) -> (Option<&Choice>, Option<&String>, Option<&String>) {
+        let option = self.choice(Kind::Mode).filter(|_| self.modes.is_empty());
+        let offered: Vec<_> = match option {
+            Some(option) => option.values.iter().flatten().map(|row| &row.id).collect(),
+            None => self.modes.iter().collect(),
+        };
+        let current = option.map_or(self.mode.as_ref(), |option| option.current.as_ref());
+        let named = |name: &str| offered.iter().copied().find(|mode| plain(mode) == plain(name));
+        (option, current, modes(wanted.permission_mode).find_map(named))
+    }
+
+    /// The same while a prompt runs: what to ask for, or nothing when it is so already. `None` when it has to wait.
+    pub fn meanwhile(&mut self, control: Control, wanted: &Session, agent: Agent) -> Option<Option<Set>> {
+        if agent == Agent::Antigravity {
+            self.planned.clone_from(&wanted.effort);
+        }
+        match self.next(control, wanted, agent) {
+            Next::Ask(set) => Some(Some(set)),
+            Next::Refuse(_) => None,
+            Next::Nothing => {
+                let is_so = match control {
+                    Control::Mode => agent != Agent::Grok && self.named_mode(wanted).2.is_some(),
+                    Control::Model | Control::Effort => self.effort.as_ref() == Some(&wanted.effort),
+                };
+                is_so.then_some(None)
+            }
+        }
     }
 
     /// What it means that the agent answered so.

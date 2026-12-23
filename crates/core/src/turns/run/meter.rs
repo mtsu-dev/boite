@@ -1,7 +1,11 @@
 //! How full the window of an agent is, as its conversation shows it.
 
 use super::Run;
-use crate::{error::Result, store::Tx, turns::forget_session};
+use crate::{
+    error::Result,
+    store::Tx,
+    turns::{forget_session, left},
+};
 use api::{
     TurnId,
     messages::{Part, Trigger},
@@ -36,7 +40,7 @@ impl Run {
         let is_automatic = tx.get::<Turn>(turn)?.execution.automatic == Some(true);
         let trigger = if is_automatic { Trigger::Auto } else { Trigger::Manual };
         let pre_tokens = known.as_ref().map(|known| known.tokens).filter(|tokens| *tokens > 0);
-        self.part(tx, &Part::Compaction { trigger, pre_tokens, post_tokens: None, summary: Some(summary) })?;
+        self.part(tx, Part::Compaction { trigger, pre_tokens, post_tokens: None, summary: Some(summary) })?;
         let thread = tx.get::<Thread>(self.thread)?;
         if thread.session_generation != self.generation {
             return Ok(());
@@ -68,6 +72,9 @@ impl Run {
         let is_news = |context: &Context| context.pending.is_some() || context.tokens != self.context_shown;
         if let Some(context) = self.context.clone().filter(is_news) {
             self.context_shown = context.tokens;
+            if tx.get::<Thread>(self.thread)?.session_generation != self.generation {
+                return left::holds(tx, self.thread, self.generation, context);
+            }
             if self.shown(tx)?.is_none_or(|shown| shown.pending != context.pending || shown.tokens != context.tokens) {
                 tx.edit(self.thread, |thread: &mut Thread| thread.context = Some(context))?;
             }

@@ -2,7 +2,7 @@
 
 use super::{Asked, Codex};
 use crate::{
-    Event, Failure, Out, Outcome,
+    Event, Failure, Out, Outcome, cache,
     read::{list, string, text},
 };
 use api::{
@@ -39,6 +39,11 @@ impl Codex {
                 cache_write_tokens: written,
                 ..Usage::default()
             }));
+            // A turn can name another model than the one the conversation was opened with.
+            let model = self.served.as_ref().map(|served| self.session.asked_model().unwrap_or(served));
+            if let Some(cached) = model.and_then(cache::openai) {
+                out.event(Event::Cached(Some(cached)));
+            }
         }
         // The requests that write a summary do not show what the window will hold. The recount after them, which counts
         // no request, does.

@@ -54,13 +54,11 @@ async fn a_stopped_turn_makes_room_for_the_next() {
 
     let first = core.prompt(thread.id, "/ask forever?").await;
     core.hear::<questions::Asked>(|_| true).await;
-    let next = core.prompt(thread.id, "after").await;
-    assert_eq!(next.status, TurnStatus::Queued);
     let stopped =
         core.call::<turns::Stop>(turns::StopParams { thread_id: thread.id, expected_turn_id: Some(first.id) }).await;
     assert!(stopped.stopped);
     assert_eq!(core.finished(first.id).await.status, TurnStatus::Stopped);
-    assert_eq!(core.finished(next.id).await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread.id, "after").await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, "after");
     core.stop().await;
 }
@@ -94,12 +92,13 @@ async fn a_prompt_stopped_before_its_agent_is_ready_is_never_answered() {
     assert_eq!(core.turn(thread.id, "third").await.status, TurnStatus::Done);
     let said = core.messages(thread.id).await;
     let answers = said.iter().filter(|message| message.head.role == Role::Assistant);
-    assert_eq!(answers.map(|message| words(&message.parts)).collect::<Vec<_>>(), ["first", "third"]);
+    let answers: Vec<_> = answers.map(|message| words(&message.parts)).collect();
+    assert!(answers.len() == 2 && answers[1].ends_with("Current user request:\nthird"), "{answers:?}");
     core.stop().await;
 }
 
 #[tokio::test]
-async fn an_agent_that_cannot_be_started_is_an_error_and_not_a_loop() {
+async fn a_prompt_whose_account_is_gone_is_refused() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
@@ -109,9 +108,9 @@ async fn an_agent_that_cannot_be_started_is_an_error_and_not_a_loop() {
     let kept: String = account.query_row(its, [&id], |row| row.get(0)).unwrap();
     account.execute("DELETE FROM accounts", ()).unwrap();
 
-    let turn = core.turn(thread.id, "hello").await;
-    assert_eq!(turn.status, TurnStatus::Error);
-    assert!(turn.error.as_ref().unwrap().contains("account"), "{:?}", turn.error);
+    let asked = serde_json::json!({ "threadId": thread.id, "prompt": "hello" });
+    assert!(core.refused::<turns::Start>(asked).await.message.contains(&id));
+    assert!(core.messages(thread.id).await.is_empty(), "nothing was asked");
 
     account.execute("INSERT INTO accounts (id, data) VALUES (?1, ?2)", (id, kept)).unwrap();
     let turn = core.turn(thread.id, "again").await;
