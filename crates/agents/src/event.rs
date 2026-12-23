@@ -78,6 +78,19 @@ pub enum Event {
     },
     /// Anything else a message shows: an image, a compaction, a notice, an error.
     Part(Box<PartEvent>),
+    /// The model is asked again: what comes answers the request of that name.
+    Request(String),
+    /// Nothing of the answer to that request counts: it was cut and comes again, or another model takes it over.
+    TakeBack(String),
+    /// What comes next is a part of its own, though it is of the same kind.
+    Apart,
+    /// The thoughts that came last were words for the person.
+    Aloud,
+    /// What a few calls did together, in a few words.
+    Label {
+        tool_ids: Vec<String>,
+        text: String,
+    },
     /// A hook of the person ran, or was passed over.
     Hook(Ran),
     /// The agent waits for an answer: [`Command::Answer`](crate::Command::Answer) with the same `id`.
@@ -128,6 +141,9 @@ pub enum Event {
         id: String,
         state: BackgroundState,
     },
+    /// What it will start by itself, each in its own words, whole each time. Its process alone knows of them, so they
+    /// keep it open.
+    Jobs(Vec<String>),
     /// What the person might ask next.
     Suggestion(String),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
@@ -136,6 +152,8 @@ pub enum Event {
     Begin {
         text: String,
         label: Option<String>,
+        /// It had asked for this one, and may no longer be wanted.
+        is_wake: bool,
     },
     /// The turn is over. Nothing but a new prompt or [`Event::Begin`] starts another.
     Done(Outcome),
@@ -195,8 +213,19 @@ pub struct Ask {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum About {
-    Permission { tool: String, input: Value, description: Option<String> },
-    Question { text: String, options: Vec<QuestionOption>, allow_text: bool, multiple: bool },
+    /// `path` is the one file it reaches, where the agent lets a whole folder be allowed.
+    Permission {
+        tool: String,
+        input: Value,
+        description: Option<String>,
+        path: Option<String>,
+    },
+    Question {
+        text: String,
+        options: Vec<QuestionOption>,
+        allow_text: bool,
+        multiple: bool,
+    },
 }
 
 /// How a turn ended.

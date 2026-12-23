@@ -63,7 +63,10 @@ impl Agent {
     }
 
     /// Makes what the codec answers true, and shows it the files it asks for meanwhile.
-    pub(super) fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
+    pub(in super::super) fn commit(
+        &mut self,
+        ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>,
+    ) -> Result<()> {
         self.record(ask)?;
         while let Some(wanted) = self.codec.looks() {
             let seen = look(self.run.session.home.as_deref(), &wanted);
@@ -83,6 +86,11 @@ impl Agent {
         let (saved, stdin) = app.write(|tx| {
             let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
+            if take(&mut run.unwanted) {
+                let mut out = Out::default();
+                codec.command(Command::Interrupt, &mut out);
+                stdin += &out.stdin;
+            }
             let (thread_id, ended, between) = (run.thread, take(&mut run.ended), take(&mut run.between));
             if let Some(turn_id) = run.turn.filter(|_| !ended.is_empty()) {
                 ended.into_iter().for_each(|boundary| tx.emit(&ToolCompleted { thread_id, turn_id, boundary }));

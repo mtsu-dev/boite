@@ -14,7 +14,7 @@ use super::{
 use crate::{
     App,
     error::{Result, log, refuse},
-    mochis::triggers,
+    mochis::{self, triggers},
     router::Ctx,
     store::{Db, Document, Tx},
     threads,
@@ -291,6 +291,9 @@ pub fn tell(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let mut pulls = Pulls::of(tx, thread)?;
     let is_away = row.archived || row.snoozed_until.is_some() || row.retry.is_some();
     if is_away || pulls.told.values().all(|told| told.waiting.is_empty()) || threads::is_busy(tx, thread)? {
+        return Ok(());
+    }
+    if mochis::holds(tx, thread, mochis::Source::Pulls)? {
         return Ok(());
     }
     let mut updates = vec![];

@@ -78,7 +78,8 @@ imported on the first call, so nothing loads or fetches at startup.
 - The cache is `announcements.json` in the data directory: the items the last
   successful fetch kept, the read ids, `fetchedAt`, `attemptedAt` and the last
   error. A restart or an offline start answers it before any fetch. The cached
-  items are checked again when read.
+  items are checked again when read. The Rust core keeps the same facts in its
+  journal, as the document `announcements`, and takes over the file it finds.
 - A failed fetch (network, HTTP status, timeout, a refused file) keeps the
   cached list and sets `error`. A successful one replaces the list, clears
   `error` and forgets the read ids of items no longer in the file.

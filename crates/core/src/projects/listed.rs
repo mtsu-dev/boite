@@ -2,7 +2,7 @@
 
 use super::{
     LONGEST_NAME, edit, find_icon,
-    folders::{drafts_folder, folder, look, unfit},
+    folders::{drafts_folder, folder, look},
     named, not_drafts, one,
 };
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     router::Ctx,
     secrets,
     store::{Db, Document, Tx},
+    telemetry::Fact,
     threads,
 };
 use api::{
@@ -52,9 +53,8 @@ pub fn add(
     also: impl FnOnce(&mut Tx, &Project) -> Result<()>,
 ) -> Result<Project> {
     let folder = folder(&path)?;
-    if ctx.caller.is_guest() && files::holds_logins(ctx.app, &folder) {
-        let why = "holds logins of this machine: a paired device adds neither boite's data folder nor another of those";
-        return Err(unfit(&folder, "device-kept", format!("{} {why}", folder.display())));
+    if ctx.caller.is_guest() {
+        files::refuse_project(ctx.app, &folder)?;
     }
     let name = name.map(|name| named(&name, LONGEST_NAME)).transpose()?;
     register(ctx, &folder, name, None, also)
@@ -74,12 +74,12 @@ fn register(
             return Ok((edit(tx, known.id, |project| project.archived = None)?, false));
         }
         let (project, is_new) = match Gone::of(tx, path.clone())?.0 {
-            Some(away) => (bring_back(tx, away, repository)?, false),
+            Some(away) => (bring_back(tx, away, name, repository)?, false),
             None => {
                 let folder_name = folder.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into());
                 let new = Project { kind, repository, ..blank(tx.now, name.unwrap_or(folder_name), path) };
                 tx.put(&new)?;
-                tx.emit(&Added(new.clone()));
+                added(tx, &new);
                 (new, true)
             }
         };
@@ -93,11 +93,19 @@ fn register(
     Ok(project)
 }
 
-/// Puts a project back on the list, and opens the conversations that were open.
-fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Result<Project> {
-    let project = Project { archived: None, repository, missing: None, ..project };
-    tx.put(&project)?;
+fn added(tx: &mut Tx, project: &Project) {
     tx.emit(&Added(project.clone()));
+    let app = tx.app;
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Project));
+}
+
+/// Puts a project back on the list, under another name if it is given one, and opens the conversations that were open.
+fn bring_back(tx: &mut Tx, away: Away, name: Option<String>, repository: bool) -> Result<Project> {
+    let Away { project, open } = away;
+    let name = name.unwrap_or(project.name);
+    let project = Project { name, archived: None, repository, missing: None, ..project };
+    tx.put(&project)?;
+    added(tx, &project);
     Gone::forget(tx, project.path.clone())?;
     threads::unshelve(tx, project.id, &open)?;
     // With its conversations counted.

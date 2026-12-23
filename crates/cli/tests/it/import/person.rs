@@ -5,7 +5,12 @@ use crate::{
     core::{Core, Folder},
     devices::Phone,
 };
-use api::{AccountId, Empty, Time, accounts, core::Principal, devices, group, mcp, projects, settings, talk};
+use api::{
+    AccountId, Empty, Time, accounts,
+    announcements::{List, MarkRead, State, Translate},
+    core::Principal,
+    devices, group, mcp, projects, settings, talk,
+};
 use client::Client;
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -157,5 +162,48 @@ async fn the_mcp_servers_come_with_their_keys_and_wait() {
     let next = before.thread(2, 1);
     let core = before.taken_over(&folder, next).await;
     assert_eq!(core.call::<mcp::List>(Empty {}).await.servers.len(), 1, "one that was removed here stays away");
+    core.stop().await;
+}
+
+/// What the older Boite told of this version is read once, and a title model says it in the language of the person.
+#[tokio::test]
+async fn the_news_of_a_version_come_with_what_was_read_there() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let last = before.thread(1, 500);
+    let note = |version: &str| {
+        let en = json!([{ "heading": "Activity", "changes": ["News now appears below finished threads."] }]);
+        json!({ "version": version, "at": "2026-12-04", "text": { "en": en }, "read": false })
+    };
+    let ours = env!("CARGO_PKG_VERSION").to_string();
+    let item = json!({ "id": "news", "at": "2026-01-02", "text": { "en": { "title": "a", "body": "b" } } });
+    let news = json!({ "versions": [note(&ours), note("1.0.0"), { "version": "no version" }], "items": [item],
+        "read": ["news"], "fetchedAt": Time::now(), "attemptedAt": Time::now(), "error": null });
+    std::fs::write(before.folder.join("announcements.json"), news.to_string()).unwrap();
+
+    let core = before.taken_over(&folder, last).await;
+    let seen = |state: &State| {
+        let notes = state.versions.iter().flatten().map(|note| (note.note.version.clone(), note.current, note.read));
+        (notes.collect::<Vec<_>>(), state.items.iter().map(|item| item.read).collect::<Vec<_>>())
+    };
+    let known = |read: bool| (vec![(ours.clone(), true, read), ("1.0.0".into(), false, true)], vec![true]);
+    assert_eq!(seen(&core.call::<List>(Empty {}).await), known(false));
+    let mark = |undo: bool| json!({ "ids": [format!("version:{ours}"), "version:1.0.0"], "undo": undo });
+    assert_eq!(seen(&core.ask::<MarkRead>(mark(false)).await), known(true));
+    assert_eq!(seen(&core.ask::<MarkRead>(mark(true)).await), known(false), "only that one is news again");
+
+    let french = |version: &str| json!({ "version": version, "locale": "fr" });
+    let refused = core.refused::<Translate>(french(&ours)).await;
+    assert_eq!(refused.message, "No title model is available for translation", "the test agent is asked by name only");
+    core.set(json!({ "titleModel": { "providerId": "echo", "model": "echo" } })).await;
+    let said = core.ask::<Translate>(french(&ours)).await;
+    assert_eq!(json!(said), note(&ours)["text"]["en"], "it has one language");
+    let refused = core.refused::<Translate>(french("2.0.0")).await;
+    assert_eq!(
+        (&*refused.message, refused.data),
+        ("version must name an installed note", Some(json!({ "field": "version" })))
+    );
+    let german = core.refused::<Translate>(json!({ "version": ours, "locale": "de" })).await;
+    assert_eq!(german.message, "announcements.translate: locale must be fr");
     core.stop().await;
 }

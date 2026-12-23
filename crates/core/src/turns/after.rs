@@ -105,9 +105,13 @@ pub fn go_on_after(tx: &mut Tx, turn: &Turn, cause: Cause) -> Result<()> {
 /// Whether a conversation goes on by itself with its goal. An error of its agent is one that a person has to see: what
 /// was asked last is tried again, and the goal waits.
 pub fn was_accident(db: &Db, thread: &Thread) -> Result<bool> {
-    let Some(retry) = &thread.retry else { return Ok(false) };
-    let is_error = matches!(Trouble::of(db, thread.id)?.cause, Some(Cause::Error(_)));
-    Ok(retry.kind != RetryKind::AutoContinue || !is_error)
+    Ok(thread.retry.is_some() && !is_after_error(db, thread)?)
+}
+
+/// Whether what an error of its agent cut is about to go on.
+pub fn is_after_error(db: &Db, thread: &Thread) -> Result<bool> {
+    let is_planned = thread.retry.as_ref().is_some_and(|retry| retry.kind == RetryKind::AutoContinue);
+    Ok(is_planned && matches!(Trouble::of(db, thread.id)?.cause, Some(Cause::Error(_))))
 }
 
 /// What an agent had left running ended a while ago, and it has not gone on by itself.

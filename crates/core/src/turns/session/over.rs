@@ -1,8 +1,11 @@
 //! How the process of an agent ends, and what that says of its turn.
 
-use super::{agent::Agent, due::PATIENCE};
+use super::{
+    agent::Agent,
+    due::{BEGINS, PATIENCE},
+};
 use crate::{
-    App, background, checkpoints,
+    App, checkpoints,
     error::Result,
     processes,
     turns::{
@@ -11,6 +14,7 @@ use crate::{
         run::Run,
     },
 };
+use agents::Out;
 use api::{TurnId, threads::BackgroundEnd};
 use bytes::Buf;
 use tokio::time::Instant;
@@ -33,6 +37,11 @@ impl Agent {
             self.read(&line).await?;
         }
         note_files(self.app, self.run.turn).await;
+        if self.run.turn.is_some() {
+            let mut out = Out::default();
+            self.codec.dies(&mut out);
+            self.commit(|_, _, _| Ok(out))?;
+        }
         let exit = self.exit.unwrap_or_default();
         self.complaint += &self.mask.rest(&self.app.secrets.known);
         let complaint = self.complaint.trim();
@@ -40,10 +49,11 @@ impl Agent {
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
         let again = if vanished { Again::AfterCrash } else { Again::AfterError };
         self.app.write(|tx| {
-            background::lose(tx, self.run.thread, &mut self.run.background, BackgroundEnd::SessionEnded)?;
+            self.run.lose_work(tx, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
                 let how = exit.code.map(|code| format!("code {code}"));
                 let why = match how.or_else(|| exit.signal.map(|signal| format!("signal {signal}"))) {
+                    Some(_) if self.is_late => format!("The agent did not start within {} s.", BEGINS.as_secs()),
                     Some(how) if complaint.is_empty() => {
                         format!("The agent exited with {how} before its answer ended.")
                     }

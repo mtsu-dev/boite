@@ -4,7 +4,7 @@ use super::{StepOf, advance, change, notices};
 use crate::{
     App,
     error::{Result, log},
-    store::Db,
+    store::{Db, Document},
     team::{self, Wanted},
     turns,
 };
@@ -62,7 +62,7 @@ async fn begin(app: &'static App, id: RunId, key: &str) -> Result<()> {
         let step = StepOf { run: id, key: key.into() };
         let child = team::born(tx, &root, ready, notices::title(&run, n, i), task, team::For::Step(step))?;
         let one = &mut run.nodes[n].instances[i];
-        one.worktree = team::folder(&child, None);
+        one.worktree = team::folder(&child, &team::Given::of(tx, child.id)?);
         let (text, label) = notices::prompt(&run, n, i);
         let one = &mut run.nodes[n].instances[i];
         (one.thread_id, one.account_id) = (Some(child.id), Some(child.account_id));

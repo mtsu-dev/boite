@@ -10,7 +10,8 @@ use crate::{
     App,
     ask::Apart,
     error::{Error, Result, log, refuse},
-    gateway, logs,
+    gateway,
+    logs::story,
     router::Ctx,
     store::{Db, Document, Tx},
 };
@@ -233,7 +234,7 @@ async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Res
     loop {
         match agent.next().await? {
             Event::Offers(offers) => app.write(|tx| learned(tx, account.id, offers))?,
-            Event::Log(level, text) => logs::agent(level, None, text),
+            Event::Log(level, text) => story::told(level, "agents", "agent", text, Value::Null),
             Event::Models(models) => return Ok(models),
             Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
             _ => {}

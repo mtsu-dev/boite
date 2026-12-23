@@ -1,6 +1,6 @@
 //! A team as it is read: whole, one child, one result, or what there is to wait for.
 
-use super::{Given, Left, asking::need, child, children, ends::LONGEST, far, is_at_work, natives};
+use super::{Given, asking::need, child, children, ends::LONGEST, far, is_at_work, native};
 use crate::{
     asks, council,
     error::{Result, refuse},
@@ -15,7 +15,7 @@ use api::{
         Child, Config, FolderState, Need, OwnFolder, ResultPage, ResultParams, ResultRef, Settlement, Team, WaitParams,
         Waited,
     },
-    threads::Thread,
+    threads::{BackgroundWait, Thread},
     turns::{Turn, Usage},
 };
 use rusqlite::Params;
@@ -37,17 +37,21 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
         }
     }
     let settlement = if children.iter().any(is_at_work) { Settlement::WaitingForChildren } else { Settlement::Settled };
-    let latest = "WHERE seq IN (SELECT seq FROM letters WHERE (sender = ?1 OR reader = ?1) AND sender <> reader
-                                 ORDER BY seq DESC LIMIT ?2) ORDER BY seq";
-    let Used { turns: turns_used, usage, .. } =
-        used(view, "''", "WHERE parent = ?1", [root])?.into_iter().next().unwrap_or_default();
+    // A child reads its own letters, not those of the others.
+    let latest = "WHERE seq IN (SELECT seq FROM letters
+                                 WHERE (sender = ?1 AND reader <> ?1 OR reader = ?1 AND sender <> ?1)
+                                   AND (sender = ?2 OR reader = ?2)
+                                 ORDER BY seq DESC LIMIT ?3) ORDER BY seq";
+    // What the team did, and what its parent did only because of it.
+    let turns = "WHERE parent = ?1 OR threads.id = ?1 AND turns.data -> 'execution' ->> 'operation' = 'delegation'";
+    let Used { turns: turns_used, usage, .. } = used(view, "''", turns, [root])?.into_iter().next().unwrap_or_default();
     Ok(Team {
         root_thread_id: root,
         settlement,
         config: Config::of(view, root)?,
         agents: children.iter().map(|child| member(view, child)).collect::<Result<_>>()?,
-        native_agents: natives::of(view, thread)?,
-        messages: letters::all(view, latest, (root, LETTERS))?,
+        native_agents: native::all(view, thread)?,
+        messages: letters::all(view, latest, (root, thread, LETTERS))?,
         turns_used,
         usage,
     })
@@ -96,9 +100,12 @@ pub fn member(view: &View, thread: &Thread) -> Result<Child> {
         return away.shown();
     }
     let given = Given::of(view, thread.id)?;
+    let worktree = folder(thread, &given);
     let last_turn = turns::last(view, thread.id)?;
-    let over = last_turn.as_ref().filter(|_| !is_at_work(thread));
-    let result = over.map(|turn| result_of(view, turn)).transpose()?.flatten();
+    let ended = last_turn.as_ref().filter(|turn| turn.finished_at.is_some());
+    // The attempt that comes has the result.
+    let result = ended.filter(|_| thread.archived || thread.retry.is_none());
+    let result = result.map(|turn| result_of(view, turn)).transpose()?.flatten();
     let questions = asks::questions(view, Some(thread.id))?;
     let permissions = asks::permissions(view, Some(thread.id))?;
     let permissions = permissions.into_iter().map(|asked| {
@@ -111,28 +118,38 @@ pub fn member(view: &View, thread: &Thread) -> Result<Child> {
         thread: threads::one(view, thread.id)?,
         profile_id: given.profile_id,
         task: given.task,
-        result: result.zip(over).map(|(result, turn)| start(&result, turn, LONGEST)),
-        result_ref: over.map(|turn| ResultRef { agent_id: thread.id, turn_id: turn.id }),
-        settlement: settlement(last_turn.is_some(), over.is_some()),
+        result: result.zip(ended).map(|(result, turn)| start(&result, turn, LONGEST)),
+        result_ref: result_ref(thread, last_turn.as_ref()),
+        settlement: settlement(thread, last_turn.as_ref()),
         needs_input: needs.into_iter().map(|(_, need)| need).collect(),
-        worktree: folder(thread, given.left),
+        worktree,
         last_turn,
         machine: None,
     })
 }
 
-/// Whether there is more to wait for from a child, by whether it had a turn and whether that is over.
-pub fn settlement(began: bool, over: bool) -> Option<Settlement> {
-    match (began, over) {
-        (false, _) => Some(Settlement::Settled),
-        (_, true) => Some(Settlement::ResultAvailable),
-        _ => None,
+/// The turn that holds what became of the task of a child. What it says while something it left running goes on only
+/// tells how far it is.
+pub fn result_ref(child: &Thread, last: Option<&Turn>) -> Option<ResultRef> {
+    let last = last.filter(|turn| turn.finished_at.is_some() && !is_at_work(child));
+    last.map(|turn| ResultRef { agent_id: child.id, turn_id: turn.id })
+}
+
+/// Whether there is more to wait for from a child.
+pub fn settlement(child: &Thread, last: Option<&Turn>) -> Option<Settlement> {
+    match (last, &child.background_wait) {
+        (None, _) => Some(Settlement::Settled),
+        _ if result_ref(child, last).is_none() => None,
+        // Nothing wakes it any more, and it did not say what came of its work.
+        (_, Some(BackgroundWait::Interrupted { .. })) => Some(Settlement::Settled),
+        _ => Some(Settlement::ResultAvailable),
     }
 }
 
-/// The worktree of a child, if it has its own: one that shares the folder of its parent has the name of no branch.
-pub fn folder(child: &Thread, left: Option<Left>) -> Option<OwnFolder> {
-    let (thread, branch) = (child, child.branch.clone()?);
+/// The worktree of a child, if it has its own.
+pub fn folder(child: &Thread, given: &Given) -> Option<OwnFolder> {
+    let (thread, branch) = (child, child.branch.clone().filter(|_| given.apart)?);
+    let left = given.left.as_ref();
     let state = match &thread.worktree_start {
         _ if thread.worktree_removed.is_some() => FolderState::Removed,
         None => FolderState::Pending,
@@ -144,9 +161,9 @@ pub fn folder(child: &Thread, left: Option<Left>) -> Option<OwnFolder> {
         path: thread.cwd.clone(),
         base: thread.worktree_start.as_ref().map(|start| start.commit.clone()),
         state,
-        commits: left.as_ref().map(|left| left.commits),
-        dirty: left.as_ref().map(|left| left.dirty),
-        error: left.and_then(|left| left.error),
+        commits: left.map(|left| left.commits),
+        dirty: left.map(|left| left.dirty),
+        error: left.and_then(|left| left.error.clone()),
     })
 }
 
@@ -236,7 +253,9 @@ fn look(view: &View, asked: &WaitParams) -> Result<(Settlement, Vec<Child>)> {
         Settlement::NeedsInput
     } else if members.iter().any(is_at_work) || asked.agent_id.is_none() && council::has_round(view, asked.thread_id)? {
         Settlement::WaitingForChildren
-    } else if asked.agent_id.is_some() && agents.iter().any(|agent| agent.result_ref.is_some()) {
+    } else if asked.agent_id.is_some()
+        && agents.iter().any(|agent| agent.settlement == Some(Settlement::ResultAvailable))
+    {
         Settlement::ResultAvailable
     } else {
         Settlement::Settled

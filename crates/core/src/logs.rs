@@ -14,14 +14,16 @@
 //!
 //! The owner reads them as they are. Nobody else does without the [`Veil`](crate::veil::Veil).
 
+pub mod story;
+
 use crate::{App, token, veil};
 use api::{
-    ThreadId, Time, TurnId,
+    Time,
     logs::{Data, Level, Line, LogFile, Origin, Record},
     threads::Thread,
-    turns::{Turn, TurnStatus},
+    turns::Turn,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{HashSet, VecDeque},
     fmt,
@@ -113,41 +115,6 @@ pub fn write(level: Level, module: &str, line: u32, text: fmt::Arguments) {
     );
 }
 
-/// What an agent did another way than it was asked to.
-pub fn agent(level: Level, thread_id: Option<ThreadId>, message: String) {
-    let (at, source, event) = (Time::now(), "agents".into(), "agent".into());
-    let line = Line { level, at, source, event, message, thread_id, turn_id: None, duration_ms: None, data: None };
-    keep(Origin::Core, line);
-}
-
-/// How a turn went, which is where most stories begin.
-pub fn turn(turn: &Turn) {
-    let (level, message) = match (turn.status, &turn.error) {
-        (TurnStatus::Error, Some(why)) => (Level::Error, format!("the turn failed: {why}")),
-        (TurnStatus::Error, None) => (Level::Error, "the turn failed".into()),
-        (TurnStatus::Stopped, _) => (Level::Info, "the turn was stopped".into()),
-        _ => (Level::Info, "the turn is done".into()),
-    };
-    let Turn { id, thread_id, started_at, finished_at, .. } = turn;
-    let took = started_at.zip(*finished_at).map(|(from, until)| (until - from).as_millis() as f64);
-    let data =
-        turn.usage.map(|usage| json!({ "inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens }));
-    keep(
-        Origin::Core,
-        Line {
-            level,
-            at: Time::now(),
-            source: "turns".into(),
-            event: "finished".into(),
-            message,
-            thread_id: Some(*thread_id),
-            turn_id: Some::<TurnId>(*id),
-            duration_ms: took,
-            data: data.and_then(|data| if let Value::Object(data) = data { Some(data) } else { None }),
-        },
-    );
-}
-
 /// Takes a line and comes back at once.
 pub fn keep(origin: Origin, mut line: Line) {
     if CLOSED.load(Ordering::Relaxed) {
@@ -209,15 +176,20 @@ impl Log {
     fn keep(&mut self, origin: Origin, line: Line) {
         let thread = line.thread_id.and_then(|id| self.app.read(|view| view.find::<Thread>(id)).ok()?);
         self.count += 1;
-        let (provider_id, model, parent_thread_id) = thread
+        let (mut provider_id, mut model, parent_thread_id) = thread
             .map_or((None, None, None), |thread| (Some(thread.provider_id), thread.model, thread.parent_thread_id));
+        // The agent a turn began with stays its own, whatever the conversation is given later.
+        if let Some(turn) = line.turn_id.and_then(|id| self.app.read(|view| view.find::<Turn>(id)).ok()?) {
+            let run = turn.execution;
+            (provider_id, model) = (Some(run.provider_id), run.effective_model.or(run.model).or(model));
+        }
         let (id, run_id) = (format!("{}:{}", self.run, self.count), self.run.clone());
         let record = Record { id, run_id, origin, line, provider_id, model, parent_thread_id };
+        self.app.hub.lock().emit(&record.line);
         // Without its file, the log is what is at hand. To say so here would only make another line.
         if self.append(&record).is_err() {
             self.file = None;
         }
-        self.app.hub.lock().emit(&record.line);
         self.last.push_back(record.into());
         if self.last.len() > LAST {
             self.last.pop_front();

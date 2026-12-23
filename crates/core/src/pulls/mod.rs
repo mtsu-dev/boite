@@ -106,6 +106,10 @@ pub fn take_over(tx: &mut Tx, id: ThreadId, links: Vec<LinkedPullRequest>, watch
     Ok(())
 }
 
+pub fn links(db: &Db, thread: ThreadId) -> Result<Vec<LinkedPullRequest>> {
+    Ok(Pulls::of(db, thread)?.links)
+}
+
 /// The one a conversation is known by: the last that is open, or the last.
 pub fn shown(db: &Db, thread: ThreadId) -> Result<Option<LinkedPullRequest>> {
     let mut links = Pulls::of(db, thread)?.links;
@@ -246,6 +250,7 @@ async fn link(ctx: Ctx, thread: ThreadId, address: &Address) -> Result<LinkedPul
         pulls.links.push(found.clone());
         pulls.put(tx, thread)?;
         tx.emit(&LinksChanged { thread_id: thread, pull_requests: ordered(pulls.links) });
+        mochis::pull_moved(tx, thread)?;
         Ok(found)
     })
 }

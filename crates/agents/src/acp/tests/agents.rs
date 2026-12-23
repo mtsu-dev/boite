@@ -93,6 +93,7 @@ fn hermes_answers_nothing_for_a_conversation_it_lost() {
             tool: "Edit notes.md".into(),
             input: json!({ "path": "notes.md" }),
             description: Some("Edit notes.md".into()),
+            path: None,
         };
         assert_eq!(events, [Event::Ask(Box::new(Ask { id: "7".into(), about }))]);
         let (_, sent) = talk.command(Command::Answer { ask: "7".into(), reply });

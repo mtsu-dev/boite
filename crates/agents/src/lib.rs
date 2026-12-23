@@ -95,6 +95,11 @@ pub trait Codec: Send {
         false
     }
 
+    /// The agent is gone in the middle of a turn. Ends it when the agent had already said why.
+    fn dies(&mut self, out: &mut Out) {
+        let _ = out;
+    }
+
     /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.
     fn save(&self) -> Value;
 }

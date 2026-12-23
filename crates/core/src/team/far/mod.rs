@@ -28,7 +28,7 @@ use crate::{
 };
 use api::{
     Json, ThreadId, Time,
-    team::{Child, Machine, Need, ResultRef},
+    team::{Child, Machine, Need},
     threads::{Asking, Thread, ThreadStatus, Working},
     turns::TurnStatus,
 };
@@ -150,14 +150,14 @@ impl Away {
         let (Some(state), Some(Ok(thread))) = (self.state.clone(), self.thread()) else {
             return Err(Error::Unavailable(format!("{} did not say yet how this subagent stands.", self.name)));
         };
-        let over = state.last_turn.as_ref().filter(|_| !super::is_at_work(&thread));
-        let result_ref = over.map(|turn| ResultRef { agent_id: thread.id, turn_id: turn.id });
+        let last = state.last_turn.as_ref();
+        let (result_ref, settlement) = (super::result_ref(&thread, last), super::settlement(&thread, last));
         Ok(Child {
             thread: state.thread,
             profile_id: self.profile.clone(),
             task: self.task.clone(),
-            result: state.result.filter(|_| over.is_some()),
-            settlement: super::settlement(state.last_turn.is_some(), over.is_some()),
+            result: state.result.filter(|_| last.is_some_and(|turn| turn.finished_at.is_some())),
+            settlement,
             result_ref,
             needs_input: state.needs_input,
             worktree: state.worktree,

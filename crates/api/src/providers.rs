@@ -137,6 +137,9 @@ pub struct Model {
     /// The other names it answers to: those it had, and those that say its effort too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<Alias>,
+    /// What it hears or watches, beside what it reads: `audio`, `video`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<String>,
 }
 
 /// The model of a name, and the alias when it is one. An id comes before an alias.
@@ -171,6 +174,15 @@ pub struct Choice {
 }
 
 impl Choice {
+    /// What an agent reads: the id, after the label if that says something else.
+    pub fn shown(&self) -> String {
+        match (self.id.trim(), self.label.trim()) {
+            ("", label) => label.into(),
+            (id, label) if label.is_empty() || label.eq_ignore_ascii_case(id) => id.into(),
+            (id, label) => format!("{label} ({id})"),
+        }
+    }
+
     /// One that its agent gave no label.
     pub fn named(id: &str) -> Self {
         let label = match id {

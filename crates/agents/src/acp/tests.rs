@@ -5,7 +5,7 @@ mod antigravity;
 mod opening;
 
 use super::*;
-use crate::{About, Ask, Failure, Protocol, Reply};
+use crate::{About, Ask, Failure, Protocol, Reply, Server, TOKEN};
 use api::{
     messages::{Document, Part, Tool, ToolStatus, Trigger},
     questions::QuestionAnswer,

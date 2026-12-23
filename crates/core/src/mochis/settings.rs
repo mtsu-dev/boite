@@ -5,7 +5,7 @@
 //! mochi before its card is drawn, so that nobody is asked for what cannot be.
 
 use super::{
-    Mochi, all, alone, meant, profile, route_named, routines, schedule,
+    Mochi, all, allowed, alone, builtin, of_thread, pass, pictures, profile, route_named, routines, schedule,
     words::{start, text},
 };
 use crate::{
@@ -33,6 +33,36 @@ struct State {
     morning: Option<String>,
 }
 
+/// The mochi that an agent names, or its own: the one whose conversation this is, or that it works for.
+pub fn meant(db: &Db, thread: ThreadId, named: Option<&str>) -> Result<Mochi> {
+    let mut live = all(db)?;
+    live.retain(|mochi| mochi.profile.own.status != Standing::Archived);
+    let names = |none: &str| {
+        let names: Vec<_> = live.iter().map(Mochi::name).collect();
+        if names.is_empty() { none.to_string() } else { names.join(", ") }
+    };
+    let Some(wanted) = named.map(str::trim).filter(|name| !name.is_empty()) else {
+        let root = db.get::<Thread>(thread)?.parent_thread_id.unwrap_or(thread);
+        let Some(own) = of_thread(db, pass::reader(db, root)?)? else {
+            let names = names("there are no mochis yet");
+            refuse!("agent: this thread is no mochi's conversation; name one: {names}");
+        };
+        return Ok(own);
+    };
+    if let Some(mochi) = live.iter().find(|mochi| mochi.profile.id.to_string() == wanted) {
+        return Ok(mochi.clone());
+    }
+    let is_named = |mochi: &&Mochi| mochi.name().to_lowercase() == wanted.to_lowercase();
+    match live.iter().filter(is_named).collect::<Vec<_>>()[..] {
+        [mochi] => Ok(mochi.clone()),
+        [] => refuse!("agent: no mochi {wanted:?}; the mochis are {}", names("none yet")),
+        ref several => {
+            let ids: Vec<_> = several.iter().map(|mochi| mochi.profile.id.to_string()).collect();
+            refuse!("agent: {} mochis are named {wanted:?}; name it by id: {}", ids.len(), ids.join(", "))
+        }
+    }
+}
+
 pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
     let (state, thread) = ctx.app.read(|view| {
         let state = State::of(view, meant(view, asked.thread_id, asked.agent.as_deref())?)?;
@@ -40,16 +70,15 @@ pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
         Ok((state, thread))
     })?;
     let models = team::known(ctx.app, &thread, |known| !known.choices.is_empty()).await?;
+    let levels = ctx.app.read(|view| team::levels(view, &thread))?;
     let choice = |id: &str, label: &str| Choice { id: id.into(), label: label.into() };
     let choices = |key| match key {
         Key::Status => Some(["active", "paused", "archived"].map(|status| choice(status, status)).into()),
         Key::Model => Some(
             models.choices.iter().map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect(),
         ),
-        Key::Effort => {
-            let own = models.all().find(|model| model.current)?;
-            Some(own.efforts.iter().map(|level| choice(level, level)).collect())
-        }
+        Key::Effort => Some(levels.iter().map(|level| choice(&level.id, &level.label)).collect())
+            .filter(|all: &Vec<_>| !all.is_empty()),
         _ => None,
     };
     let settings = Key::ALL.map(|key| Setting { key, value: state.value(key), choices: choices(key) }).into();
@@ -93,7 +122,7 @@ impl State {
             Key::Name => Draft { name: self.free_name(tx, read_as(key, wanted)?)?, ..own },
             Key::Domain => Draft { domain: read_as(key, wanted)?, ..own },
             Key::Instructions => Draft { instructions: read_as(key, wanted)?, ..own },
-            Key::Avatar => Draft { avatar: read_as(key, wanted)?, ..own },
+            Key::Avatar => Draft { avatar: pictures::checked(tx.app, &read_as::<String>(key, wanted)?, &own)?, ..own },
             Key::Status => Draft { status: read_as(key, wanted)?, ..own },
             Key::Notify => Draft { notify: read_as(key, wanted)?, ..own },
             Key::Watch => Draft { watch_minutes: read_as(key, wanted)?, ..own },
@@ -107,6 +136,9 @@ impl State {
             Key::AutoMemory => return self.set(tx, Config { auto_memory: read_as(key, wanted)?, ..config }),
             Key::NightlyTidy => return self.set(tx, Config { nightly_tidy: read_as(key, wanted)?, ..config }),
             Key::Projects | Key::EventWakes => refuse!("{}", key.retired().unwrap_or_default()),
+            Key::AddProjects if self.mochi.profile.builtin.is_some() => {
+                refuse!("addProjects: a built-in mochi adds no projects")
+            }
             Key::AddProjects => return self.set(tx, Config { add_projects: read_as(key, wanted)?, ..config }),
             Key::DailyBudget => return self.set(tx, Config { daily_budget_usd: read_as(key, wanted)?, ..config }),
             Key::Subagents => {
@@ -114,6 +146,7 @@ impl State {
                 return self.set(tx, Config { subagents, ..config });
             }
         };
+        builtin::refuse_words(&self.mochi, &own)?;
         self.mochi.profile.own = profile::checked(tx, own, Some(&self.mochi))?;
         Ok(self)
     }
@@ -128,7 +161,7 @@ impl State {
     /// On another model. That its person applies the card is that they allow it.
     fn on(mut self, tx: &Tx, route: Selection) -> Result<Self> {
         let name = named(&route);
-        if !profile::is_granted(tx, self.mochi.profile.id, &route)? {
+        if !allowed::is_granted(tx, self.mochi.profile.id, route.account_id)? {
             refuse!("model: {name} runs on an account the owner has not granted {}", self.mochi.name());
         }
         let Some(mut config) = self.mochi.config.clone() else {
@@ -136,7 +169,7 @@ impl State {
             self.mochi.profile.own = profile::checked(tx, own, Some(&self.mochi))?;
             return Ok(self);
         };
-        if !profile::allows(tx, &self.mochi, &config, &route)? {
+        if !allowed::allows(tx, &self.mochi, &config, &route)? {
             let is_free = |id: &String| config.allowed_routes.iter().all(|known| known.id != *id);
             let ids = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name}-{n}")));
             let id = ids.into_iter().find(is_free).unwrap_or_default();
@@ -168,7 +201,21 @@ fn word(key: Key) -> String {
 }
 
 fn read_as<T: DeserializeOwned>(key: Key, wanted: Value) -> Result<T> {
-    serde_json::from_value(wanted).map_err(|error| Error::Invalid(format!("{}: {error}", word(key))))
+    let expected = match key {
+        Key::AutoMemory | Key::NightlyTidy | Key::AddProjects | Key::Subagents => "true or false",
+        Key::Status => "active, paused, archived",
+        Key::Notify => "when-needed, each-step, morning-only",
+        Key::Effort => "a reasoning level or null",
+        Key::Model => "a model id",
+        Key::Avatar => pictures::EXPECTED,
+        Key::DailyBudget => "dollars a day from 0.01 to 10000, or null for no cap",
+        Key::Watch => {
+            "minutes from 5 to 1440 between two runs of its watching routines, or null to let each keep its own"
+        }
+        Key::Name | Key::Domain | Key::Instructions | Key::Alone => "a text",
+        Key::MorningBrief | Key::Projects | Key::EventWakes => "another value",
+    };
+    serde_json::from_value(wanted).map_err(|_| Error::Invalid(format!("{}: expected {expected}", word(key))))
 }
 
 fn brief_time(wanted: &Value) -> Result<Option<String>> {
@@ -226,7 +273,7 @@ fn propose(tx: &mut Tx, asked: RequestParams, id: MochiId, route: Option<Selecti
     }
     let is_same = |ask: &Ask| ask.agent_id == id && ask.key == key;
     if asks::questions(tx, Some(thread_id))?.iter().filter_map(|open| open.agent_setting.as_ref()).any(is_same) {
-        refuse!("a card asking about {name}'s {word} is already open in this thread");
+        refuse!({ "field": "key" }, "a card asking about {name}'s {word} is already open in this thread");
     }
     let model_refs = (key == Key::Model).then_some(true);
     let setting = Ask { agent_id: id, agent_name: name, key, value, previous, model_refs };
@@ -238,9 +285,6 @@ fn propose(tx: &mut Tx, asked: RequestParams, id: MochiId, route: Option<Selecti
 
 /// What a card proposes, or what its person made of it. Its mochi changes, which closes the card.
 pub async fn apply(ctx: Ctx, asked: ApplyParams) -> Result<Profile> {
-    if asked.value.is_some() && ctx.caller.is_guest() {
-        refuse!("agents.settings.apply: paired devices apply a card as it was proposed; value must be absent");
-    }
     let (ask, mochi) = ctx.app.read(|view| {
         let ask = asked_on(view, &asked)?;
         let mochi = view.get::<Mochi>(ask.agent_id)?;
@@ -274,7 +318,10 @@ fn asked_on(db: &Db, asked: &ApplyParams) -> Result<Ask> {
     let card = open.into_iter().find(|question| question.id == asked.question_id);
     match card.and_then(|question| question.agent_setting) {
         Some(ask) => Ok(ask),
-        None => refuse!("{} is no open card about a mochi in {}", asked.question_id, asked.thread_id),
+        None => {
+            let why = format!("{} is no open agent setting card of thread {}", asked.question_id, asked.thread_id);
+            Err(Error::Gone(why, json!({ "field": "questionId" })))
+        }
     }
 }
 

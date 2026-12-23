@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{Attachment, Look, Step};
-use api::team::NativeStatus;
+use api::messages::NativeStatus;
 
 const PROGRAM: &str = "/agents/agy_acp_server.par";
 

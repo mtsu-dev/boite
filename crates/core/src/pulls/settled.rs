@@ -3,6 +3,7 @@
 use super::Pulls;
 use crate::{
     error::Result,
+    mochis,
     store::{Db, Document, Tx},
     team, threads,
     timers::{self, Timer},
@@ -80,6 +81,9 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let last = tx.rows::<Turn>("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [id])?.pop();
     let ended = last.filter(|turn| turn.status == TurnStatus::Done).and_then(|turn| turn.finished_at);
     if goes_on || ended.is_none_or(|at| at + RECENT < tx.now) || !is_wanted(tx, &thread)? {
+        return Ok(());
+    }
+    if mochis::holds(tx, id, mochis::Source::Pulls)? {
         return Ok(());
     }
     pulls.asked = pulls.urls();

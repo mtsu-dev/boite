@@ -2,7 +2,9 @@
 
 use super::{Slash, row, selection};
 use crate::{
-    App, context,
+    App,
+    asks::always,
+    context,
     error::{Error, Result},
     moves,
     providers::Provider,
@@ -52,6 +54,9 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     let has_moved = choices(&thread) != choices(&before);
     if has_moved {
         thread.selection_version += 1;
+    }
+    if thread.permission_mode != before.permission_mode {
+        always::forget(tx, thread.id)?;
     }
     tx.put(&thread)?;
     if has_moved {

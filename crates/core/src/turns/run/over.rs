@@ -12,7 +12,12 @@ use crate::{
     },
 };
 use agents::{Failure, Outcome};
-use api::{ThreadId, TurnId, branches::Checkpoint, threads::Thread, turns::Turn};
+use api::{
+    ThreadId, TurnId,
+    branches::Checkpoint,
+    threads::{BackgroundEnd, Thread},
+    turns::Turn,
+};
 use std::mem::take;
 
 impl Run {
@@ -20,6 +25,7 @@ impl Run {
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
         self.leave_calls(tx)?;
         self.writing = None;
+        self.requests.clear();
         self.show_context(tx)?;
         self.keep_cache(tx)?;
         let thread = tx.get::<Thread>(self.thread)?;
@@ -78,6 +84,11 @@ impl Run {
         };
         tx.edit(turn, |turn: &mut Turn| turn.execution.queued_input_interrupted = Some(true))?;
         Ok(End::GaveWay { why })
+    }
+
+    /// The process is over, and with it what it left running and what it would have started.
+    pub fn lose_work(&mut self, tx: &mut Tx, why: BackgroundEnd) -> Result<()> {
+        background::lose(tx, self.thread, &mut self.background, &take(&mut self.jobs), why)
     }
 
     /// The process is over.

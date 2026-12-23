@@ -82,7 +82,12 @@ impl Verdict {
     pub fn on(self, asked: &Permission) -> Order {
         let decision = if self == Self::Deny { Decision::Deny } else { Decision::Allow };
         let always = self == Self::Always;
-        Order::tell::<permissions::Answer>(permissions::AnswerParams { request_id: asked.id, decision, always })
+        Order::tell::<permissions::Answer>(permissions::AnswerParams {
+            request_id: asked.id,
+            decision,
+            always,
+            scope: None,
+        })
     }
 }
 
@@ -234,6 +239,7 @@ mod tests {
             input: serde_json::Value::Null,
             description: None,
             created_at: Time(0),
+            folder: None,
         };
         let bash = asked("Bash");
         assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::NONE), Some(Verdict::Once));

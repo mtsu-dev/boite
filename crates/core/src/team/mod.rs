@@ -8,23 +8,28 @@
 //! [`ended`] is where a turn that is over becomes news for its parent.
 
 mod asking;
+mod chosen;
 mod ends;
 pub mod far;
 mod guide;
 mod models;
-pub mod natives;
+pub mod native;
+mod over;
 mod parent;
 mod pause;
+pub mod programs;
 mod spawn;
 mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
+pub use chosen::{Chosen, choose_for};
 pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
-pub use guide::guide;
-pub use models::{Chosen, choose_for, known};
-pub use pause::{let_read, stopped, unpause, wrote_since};
+pub use guide::{guide, reminder};
+pub use models::{known, levels};
+pub use over::{back, keep, look, sweep};
+pub use pause::{left, let_read, stopped, unpause, wrote_since};
 pub use spawn::{For, OFF, Ready, Wanted, born, prepare};
-pub use view::{Used, answer, folder, settlement, used};
+pub use view::{Used, answer, folder, result_ref, settlement, used};
 
 use crate::{
     error::{Result, refuse},
@@ -88,8 +93,17 @@ pub struct Given {
     /// Whether it is a pass of a mochi, whose core waits for it.
     #[serde(default)]
     pass: bool,
+    /// Whether that pass only answers.
+    #[serde(default)]
+    sealed: bool,
+    /// Whether it has a worktree of its own: one that shares the folder of its parent has the branch of that one.
+    #[serde(default)]
+    apart: bool,
     /// What its worktree had that was new, when it last ended.
     left: Option<Left>,
+    /// When its owner brought it back, after it had been put away as done.
+    #[serde(default)]
+    kept: Option<Time>,
 }
 
 /// What a conversation lets its agent do as a parent.
@@ -125,6 +139,16 @@ pub fn council(db: &Db, child: ThreadId) -> Result<Option<CouncilId>> {
 pub fn is_unattended(db: &Db, child: ThreadId) -> Result<bool> {
     let given = Given::of(db, child)?;
     Ok(given.pass || given.council.is_some())
+}
+
+/// Whether a conversation is that of a pass, or was.
+pub fn is_pass(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(Given::of(db, child)?.pass)
+}
+
+/// Whether its token opens nothing, though a person brought it back since: that of a pass that only answers.
+pub fn is_sealed(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(Given::of(db, child)?.sealed)
 }
 
 /// Whether a conversation may have children at all.
@@ -168,9 +192,9 @@ fn children(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
     Ok([near(db, root)?, far::children(db, root)?].concat())
 }
 
-/// Those of them that work here.
+/// Those of them that work here, with those that were put away.
 fn near(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
-    let filter = "WHERE parent = ?1 AND NOT archived AND data ->> 'councilId' IS NULL AND NOT EXISTS
+    let filter = "WHERE parent = ?1 AND data ->> 'councilId' IS NULL AND NOT EXISTS
                     (SELECT 1 FROM documents WHERE id = 'child/' || threads.id
                        AND (documents.data ->> 'council' IS NOT NULL OR documents.data ->> 'pass'))
                   ORDER BY data ->> 'createdAt', rowid";
@@ -185,7 +209,11 @@ fn child(db: &Db, root: ThreadId, id: ThreadId) -> Result<Thread> {
             if let Some(child) = far::of(db, root, id)?.and_then(|away| away.thread()) {
                 return child;
             }
-            let what = if found.is_some() { "is not a direct child of this thread" } else { "matches no conversation" };
+            let what = if found.is_some() {
+                "is not a direct delegated child of this thread"
+            } else {
+                "matches no conversation"
+            };
             refuse!("agentId: {id} {what}; boite delegate list shows the ids of this thread's subagents")
         }
     }
@@ -226,6 +254,10 @@ fn post(tx: &mut Tx, letter: &Letter) -> Result<()> {
     let is_here = letter.to.core_id == HERE;
     let end = if is_here { &letter.to.thread_id } else { &letter.from.thread_id };
     match end.thread() {
+        Some(reader) if letter.quiet == Some(true) => {
+            changed(tx, reader);
+            Ok(())
+        }
         Some(reader) if is_here => crate::turns::read_letters(tx, reader),
         Some(writer) => far::stir(tx, writer),
         None => Ok(()),
@@ -240,6 +272,7 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
     if asked.profiles.len() > PROFILES {
         refuse!("config: expected enabled, paused and up to {PROFILES} profiles");
     }
+    let before = Config::of(tx, root)?;
     for profile in &asked.profiles {
         let id = &profile.id;
         let known = |letter: char| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-';
@@ -249,12 +282,14 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
         if id == OWNER_DEFAULT {
             refuse!("profile.id: {OWNER_DEFAULT} is reserved for historical subagents; expected another id");
         }
-        check(tx, profile)?;
+        // One that is there already stays, whatever became of its model.
+        if !before.profiles.contains(profile) {
+            check(tx, profile)?;
+        }
     }
     if asked.profiles.iter().map(|profile| &profile.id).collect::<HashSet<_>>().len() != asked.profiles.len() {
         refuse!("profile.id: expected unique ids");
     }
-    let before = Config::of(tx, root)?;
     (asked.paused_by, asked.paused_at) = match (asked.paused, before.paused) {
         (false, _) => (None, None),
         (true, true) => (before.paused_by, before.paused_at),

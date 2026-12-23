@@ -20,9 +20,9 @@ use crate::{
         some, written,
     },
     team::Machine,
-    threads::ThreadParams,
+    threads::AboutParams,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -87,7 +87,8 @@ settings! {
     compaction_summary: Option<String>;
     cache_keepalive: Option<CacheKeepalive>;
     /// What the person writes in place of the blocks of the guide that agents read. An empty text leaves one out.
-    boite_instructions: BTreeMap<String, String>;
+    #[serde(skip_serializing_if = "none")]
+    boite_instructions: Option<BTreeMap<String, String>>;
     model_favorites: ModelFavorites;
     /// The accounts, in the order their limits are shown.
     quota_order: Items<Name, 512>;
@@ -212,7 +213,7 @@ methods! {
     Follow = "settings.follow" (FollowParams) -> Settings, OWNER;
     Instruct = "settings.boiteInstruction" (InstructParams) -> Settings, OWNER;
     /// What an agent may read, and ask a person to change.
-    Read = "agent.settings" (ThreadParams) -> Reading, AGENT;
+    Read = "agent.settings" (AboutParams) -> Reading, AGENT;
     /// Puts a card in the conversation. How it went comes to the agent as a message.
     Request = "settings.request" (RequestParams) -> Requested, AGENT;
     /// An app says what it is set to, and hears what the desktop app is.
@@ -221,9 +222,26 @@ methods! {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reading {
-    /// The app of the person. This core does not know it.
-    pub app: Option<()>,
+    /// The app the person used last, once one said what it is set to.
+    pub app: Option<AppSeen>,
     pub settings: Vec<Readable>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppSeen {
+    pub language: Language,
+    /// The computer or the phone it runs on.
+    pub device: Option<String>,
+    pub client: Option<Client>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Client {
+    /// The desktop app.
+    Shell,
+    /// A page in a browser.
+    Pwa,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -233,6 +251,9 @@ pub struct Readable {
     /// Where it is in the settings.
     pub page: String,
     pub section: String,
+    /// What that app calls it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub label: Option<String>,
     /// A person only changes it there, where it says what it does.
     pub sensitive: bool,
 }
@@ -290,6 +311,9 @@ pub enum SettingAsk {
         page: String,
         section: String,
         sensitive: bool,
+        /// The app it was read on, for an experiment that each switches by itself.
+        #[serde(default, skip_serializing_if = "none")]
+        app: Option<String>,
         /// The other machine of the group whose setting it is.
         #[serde(default, skip_serializing_if = "none")]
         machine: Option<Machine>,
@@ -318,13 +342,19 @@ pub struct FollowParams {
 pub struct InstructParams {
     pub id: String,
     /// `null` gives the block its own text again.
+    #[serde(deserialize_with = "text_or_null")]
     pub text: Option<String>,
+}
+
+fn text_or_null<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(from)
+        .map_err(|_| D::Error::custom("something else, expected a string, or null to reset the block"))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Preferences {
     /// Its own id, the same across connections.
-    pub app: Name,
+    pub app: String,
     pub language: Language,
     /// Those it has on.
     pub experiments: Items<String, 32>,

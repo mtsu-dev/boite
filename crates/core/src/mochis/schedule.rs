@@ -127,6 +127,12 @@ pub fn minute(at: Time) -> String {
     here(at).strftime("%Y-%m-%d %H:%M").to_string()
 }
 
+/// A day that something was written under, as a moment that reads as that day everywhere.
+pub fn named(day: &str) -> Option<Time> {
+    let date = day.parse::<Date>().ok().filter(|_| day.len() == 10)?;
+    Some(Time(date.to_zoned(TimeZone::UTC).ok()?.timestamp().as_millisecond()))
+}
+
 /// When a day began here, if this is one.
 pub fn start_of(day: &str) -> Option<Time> {
     let date = day.parse::<Date>().ok().filter(|_| day.len() == 10)?;

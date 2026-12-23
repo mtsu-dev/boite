@@ -203,7 +203,7 @@ impl Acp {
             About::Question { text, options, allow_text: false, multiple: false }
         } else {
             let tool = string(&call["name"]).or(title.clone()).unwrap_or_else(|| name.clone());
-            About::Permission { tool, input: call["rawInput"].clone(), description: title }
+            About::Permission { tool, input: call["rawInput"].clone(), description: title, path: None }
         };
         let ask = id.to_string();
         self.asks.insert(ask.clone(), Asking { id, options: options.clone(), call: name, is_question: false });

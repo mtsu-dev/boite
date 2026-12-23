@@ -57,11 +57,30 @@ pub struct Session {
     pub compact_at: Option<u64>,
     /// It may sum them up beside its answer.
     pub compacts_beside: bool,
+    /// What the person wants a summary of the conversation to keep.
+    pub summary_focus: Option<String>,
     /// What it reads only when it starts, as it was then. One that is to work on anything else is another process.
     pub stamp: String,
+    /// The name of its conversation. It is only told when it begins one.
+    pub title: String,
+    /// The instruction files that it would read twice, being in a copy of the folder that they are in.
+    pub repeated: Vec<String>,
+    /// It guesses what the person may ask next.
+    pub suggests: bool,
+    /// It says in a few words what each of its batches of calls did.
+    pub sums_up: bool,
+    /// It can have Boite show a picture that is outside of its folder, and is told of one that nobody would see.
+    pub attaches: bool,
+    /// It was asked to say little while it works.
+    pub is_brief: bool,
 }
 
 impl Session {
+    /// The same without what only counts when a process starts: two that are equal then can use the same one.
+    pub fn running(self) -> Self {
+        Self { resume: None, resume_at: None, title: String::new(), repeated: vec![], ..self }
+    }
+
     /// The model to ask for. `default` is Boite's word for the one of the person's own configuration.
     pub fn asked_model(&self) -> Option<&str> {
         self.model.as_deref().filter(|model| *model != "default")

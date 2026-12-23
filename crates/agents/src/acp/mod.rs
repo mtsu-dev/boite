@@ -23,7 +23,7 @@ use crate::{
 use agent::Agent;
 use antigravity::output::Output;
 pub use antigravity::{failure::moment, models::split as leveled};
-use api::{logs::Level, providers::Model, threads};
+use api::{logs::Level, providers::Model};
 use calls::{Asking, Cards};
 use controls::{Control, Controls, Set};
 use meter::Meter;
@@ -302,21 +302,7 @@ impl Codec for Acp {
 
     /// What the agent takes as an argument needs another process. The rest is set before the next prompt.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
-        let fixed = |session: &Session| Session {
-            model: None,
-            effort: None,
-            speed: None,
-            permission_mode: threads::PermissionMode::Default,
-            instructions: String::new(),
-            known: Value::Null,
-            spent: None,
-            summary: None,
-            strict: false,
-            // An agent that it started may still be there, unseen, and would go with this process.
-            stamp: if self.launches.is_empty() { session.stamp.clone() } else { String::new() },
-            ..session.clone()
-        };
-        let takes = launch(from) == launch(to) && fixed(from) == fixed(to);
+        let takes = launch(from) == launch(to) && self.fixed(from) == self.fixed(to);
         if takes {
             self.session = Session { resume: self.session.resume.take(), known: Value::Null, ..to.clone() };
         }

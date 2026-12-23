@@ -6,9 +6,9 @@ use crate::{
 };
 use api::{
     ThreadId, code, composer,
-    messages::Part,
+    messages::{NativeStatus, NativeUpdate, Part},
     providers::{AddLocal, Reload, RemoveLocal},
-    team::{self, Native, NativeAgent, NativeSource, NativeStatus},
+    team::{self, Native, NativeSource},
     threads::Compact,
     turns::TurnStatus,
 };
@@ -190,13 +190,13 @@ async fn the_agents_that_an_agent_starts_are_in_its_team() {
     let turn = scene.core.prompt(thread, "delegates").await;
     scene.core.hear::<team::Changed>(|changed| changed.thread_id == thread).await;
     let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
-    let [NativeAgent { told, tool_id, .. }] = &team.native_agents[..] else { panic!("{:?}", team.native_agents) };
+    let [Native { told, tool_id, .. }] = &team.native_agents[..] else { panic!("{:?}", team.native_agents) };
     assert_eq!((&**tool_id, told.status, told.name.as_deref()), ("t", NativeStatus::Running, Some("reviewer")));
     assert_eq!((told.task.as_deref(), &told.result), (Some("Review the parser"), &None));
     scene.step().await;
     scene.core.done(turn.id).await;
     let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
-    let Native { status, result, .. } = &team.native_agents[0].told;
+    let NativeUpdate { status, result, .. } = &team.native_agents[0].told;
     assert_eq!((*status, result.as_deref()), (NativeStatus::Done, Some("Checked")));
     scene.core.stop().await;
 }
@@ -211,7 +211,7 @@ async fn an_agent_that_a_shell_runs_is_in_its_team() {
     let ask = async |core: &Core| core.ask::<team::Get>(json!({ "threadId": thread })).await.native_agents;
     soon("the program is among its agents", async || !ask(&scene.core).await.is_empty()).await;
     let agents = ask(&scene.core).await;
-    let [NativeAgent { told, source, effort, finished_at, .. }] = &agents[..] else { panic!("{agents:?}") };
+    let [Native { told, source, effort, finished_at, .. }] = &agents[..] else { panic!("{agents:?}") };
     assert_eq!((told.name.as_deref(), told.model.as_deref()), (Some("Claude Code"), Some("reviewer")));
     assert_eq!((told.status, *source, finished_at), (NativeStatus::Running, Some(NativeSource::Process), &None));
     assert_eq!(effort.as_deref(), Some("high"));

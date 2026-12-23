@@ -222,3 +222,21 @@ fn who_sits_in_a_council_only_reads_or_does_not_answer() {
     let why = "execution.acp.permissionMode: native agent refused plan: not today";
     assert_eq!((failed(&events).1, sent), (why, vec![]));
 }
+
+#[test]
+fn an_agent_is_given_the_servers_it_can_reach() {
+    let server = Server { name: "notes".into(), url: "http://127.0.0.1:9/mcp/notes".into(), edition: 1 };
+    for (resume, method) in [(None, "session/new"), (Some("s".to_string()), "session/load")] {
+        let session = Session { servers: vec![server.clone()], resume, ..session("agent", &[]) };
+        let given = |capabilities: Value| {
+            let mut talk = Talk::open(&session).0;
+            let sent = talk.answers(json!({ "agentCapabilities": capabilities })).1;
+            assert_eq!(sent[0]["method"], method);
+            sent[0]["params"]["mcpServers"].clone()
+        };
+        let headers = json!([{ "name": "Authorization", "value": format!("Bearer {TOKEN}") }]);
+        let entry = json!([{ "type": "http", "name": "notes", "url": server.url, "headers": headers }]);
+        assert_eq!(given(json!({ "loadSession": true, "mcpCapabilities": { "http": true } })), entry);
+        assert_eq!(given(json!({ "loadSession": true })), json!([]), "it would refuse them");
+    }
+}

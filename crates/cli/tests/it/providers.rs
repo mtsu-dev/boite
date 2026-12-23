@@ -125,7 +125,11 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     let start = json!({ "threadId": thread.id, "prompt": "again" });
     let refused = core.refused::<api::turns::Start>(start).await;
-    assert!(refused.message.contains("turned off"), "{}", refused.message);
+    // Its name first, and by whose will: the clients offer to turn it on again only when no policy did it.
+    let name = find(&listing, "echo").unwrap().name.clone();
+    assert!(refused.message.starts_with(&format!("{name} is turned off on this machine")), "{}", refused.message);
+    let why = refused.data.unwrap();
+    assert_eq!((&why["disabled"], why.get("policy")), (&json!(true), None), "{why}");
     let can = core.ask::<api::capabilities::Get>(json!({ "threadId": thread.id })).await;
     assert_eq!(can.images.reason, Some(api::capabilities::Reason::ProviderDisabled));
     core.call::<providers::SetEnabled>(switch(true)).await;

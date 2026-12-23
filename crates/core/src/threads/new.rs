@@ -8,6 +8,7 @@ use crate::{
     providers::Provider,
     router::Ctx,
     store::{Db, Tx, View},
+    telemetry::Fact,
     worktrees::{self, Made, New},
 };
 use api::{
@@ -247,5 +248,7 @@ pub fn open_new(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
 pub(super) fn created(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
     let row = row(tx, thread)?;
     tx.emit(&Created(row.clone()));
+    let (app, agent) = (tx.app, thread.provider_id.clone());
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Thread(&agent)));
     Ok(row)
 }

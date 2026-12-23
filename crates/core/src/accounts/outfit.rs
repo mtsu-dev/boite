@@ -41,7 +41,7 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
             session.spent = None;
         }
     } else {
-        session.spent = None;
+        (session.spent, session.compacts_beside) = (None, false);
     }
     let mut env = provider.env(account.isolation_dir.as_deref());
     // An agent that is led through another gateway than that of Boite says so itself.

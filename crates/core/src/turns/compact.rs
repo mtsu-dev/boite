@@ -43,7 +43,7 @@ Write a detailed summary of the conversation so far, complete enough that the ne
 
 Answer with the summary only.";
 /// What is left of the life of a cache when a conversation is compacted for it.
-const MARGIN: Duration = Duration::from_secs(60);
+pub const MARGIN: Duration = Duration::from_secs(60);
 /// Below this, there is nothing to gain at a moment that is only convenient.
 const WORTH_IT: u64 = 64_000;
 /// The same just before a cache lapses, unless the settings say otherwise.
@@ -108,7 +108,7 @@ pub fn consider(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 pub fn shown(app: &'static App, thread: ThreadId) {
     let is_left_full = app.read(|view| {
         let Some(thread) = view.find::<Thread>(thread)? else { return Ok(false) };
-        let limit = rule(view, &thread)?.and_then(|rule| rule.tokens);
+        let limit = rules(view, &thread)?.0.and_then(|rule| rule.tokens);
         let is_full = limit.is_some_and(|limit| tokens(&thread) >= Some(limit.0.into()));
         Ok(is_full && thread.status == ThreadStatus::Idle && when(view, &thread)?.is_some())
     });
@@ -139,18 +139,9 @@ fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
     Ok(wakes || thread.retry.is_some() || letters::waits(tx, thread.id)? || goals::goes_on(tx, thread.id)?)
 }
 
-/// How full an agent that sums up by itself may let its window become, and whether it may do so beside its answer.
-pub fn limits(db: &Db, thread: &Thread) -> Result<(Option<u64>, bool)> {
-    let (rule, beside) = rules(db, thread)?;
-    Ok((rule.and_then(|rule| rule.tokens).map(|limit| limit.0.into()), beside))
-}
-
-fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
-    Ok(rules(db, thread)?.0)
-}
-
-/// The rule for a conversation, whose kind may have one of its own, and whether it is summed up beside its work.
-fn rules(db: &Db, thread: &Thread) -> Result<(Option<AutoCompact>, bool)> {
+/// When a conversation is made shorter, what the person wants the summary to hold, and whether it may be made beside
+/// the work: its type may have rules of its own.
+pub fn rules(db: &Db, thread: &Thread) -> Result<(Option<AutoCompact>, Option<String>, bool)> {
     let settings = settings(db)?;
     let own = settings.compaction_by_type;
     let own = match (thread.parent_thread_id, thread.agent_session_id) {
@@ -158,8 +149,10 @@ fn rules(db: &Db, thread: &Thread) -> Result<(Option<AutoCompact>, bool)> {
         (None, Some(_)) => own.bot,
         (None, None) => own.agent,
     };
-    let common = (settings.auto_compact, settings.background_compaction);
-    Ok(own.map_or(common, |own| (own.auto_compact, own.background_compaction)))
+    let common = (settings.auto_compact, settings.compaction_summary, settings.background_compaction);
+    let (rule, focus, beside) =
+        own.map_or(common, |own| (own.auto_compact, own.compaction_summary, own.background_compaction));
+    Ok((rule, focus.filter(|focus| !focus.trim().is_empty()), beside))
 }
 
 fn tokens(thread: &Thread) -> Option<u64> {
@@ -168,7 +161,7 @@ fn tokens(thread: &Thread) -> Option<u64> {
 
 /// The moment to compact a conversation, if nothing happens in it until then.
 fn when(db: &Db, thread: &Thread) -> Result<Option<Time>> {
-    let Some(rule) = rule(db, thread)?.filter(|_| !thread.archived && thread.session_id.is_some()) else {
+    let Some(rule) = rules(db, thread)?.0.filter(|_| !thread.archived && thread.session_id.is_some()) else {
         return Ok(None);
     };
     // One that was stopped or failed is for its person to look at, and a compaction that did not free enough would be

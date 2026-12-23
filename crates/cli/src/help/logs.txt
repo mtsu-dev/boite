@@ -1,0 +1,24 @@
+boite logs: Boite's own diagnostics (the app, its shell and its clients)
+
+  logs [filters]                 recent records, oldest first, one per line
+    --limit <n>                  how many (default 100; owner up to 1000, agent 500)
+    --min-level debug|info|warn|error   this level and above (default info)
+    --level <level>              exactly this level (owner)
+    --since <30m|2h|1d|ISO time> only newer records
+    --origin core|shell|ui       one process
+    --search <text>              text in the message, source, event or data
+    --turn <turn-id>             one turn (owner)
+    --mine                       agent: only this thread and the threads it started,
+                                 without the records about no thread (the app itself)
+    --anonymize                  owner: placeholders for paths, names and addresses
+  logs problems [--since 24h]    warnings and errors grouped, and the threads they touched
+  logs export [--out <file>] [--since 24h] [--focus <thread-id>]
+                                 the anonymized file a developer reads; prints where it is
+  issue draft --title <title> --description <text>|--description-file <file> [--no-logs]
+                                 the GitHub issue for mtsu-dev/boite, printed, not sent
+  issue submit (same flags)      owner: create it with gh when signed in, else print the
+                                 prefilled link; an agent gets the link, the user submits it
+
+Each line: time (UTC), level, origin, source/event, [thread provider/model <parent turn=],
+(duration), message, {data}. Ids are real and grep-able across lines.
+A value that starts with -- goes after an equals sign: --search=--verbose.

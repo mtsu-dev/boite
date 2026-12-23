@@ -11,6 +11,7 @@ use windows_sys::Win32::{
     Foundation::FILETIME,
     Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives},
     System::{
+        Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
         SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
         Threading::GetSystemTimes,
         WindowsProgramming::DRIVE_FIXED,
@@ -21,6 +22,30 @@ use windows_sys::Win32::{
 pub fn label() -> Option<String> {
     // The first build of Windows 11.
     conpty().map(|build| if build >= 22000 { "Windows 11" } else { "Windows 10" }.into())
+}
+
+/// Its edition and its build. The registry goes on calling Windows 11 by the name of the one before.
+pub fn release() -> Option<String> {
+    let key = wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let mut name = [0_u16; 64];
+    let mut size = size_of_val(&name) as u32;
+    // SAFETY: both texts end with a zero, and the place is as large as `size` says.
+    let failed = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            wide("ProductName").as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            name.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    let name: Vec<_> = name.into_iter().take_while(|letter| *letter != 0).collect();
+    let name = Some(String::from_utf16_lossy(&name)).filter(|name| failed == 0 && name.starts_with("Windows "));
+    let (name, build) = (name.unwrap_or_else(|| "Windows".into()), conpty()?);
+    let name = if build >= 22000 { name.replacen("Windows 10", "Windows 11", 1) } else { name };
+    Some(format!("{name} {build}"))
 }
 
 /// Where an administrator writes what they decide for everyone.

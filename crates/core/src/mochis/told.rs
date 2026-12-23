@@ -4,7 +4,7 @@
 use super::{
     Mochi, desk,
     folder::{self, ARCHIVE},
-    household, notes, remote, routines, schedule, session,
+    given, household, notes, remote, routines, schedule, session,
     words::{capped, joined, list},
 };
 use crate::{
@@ -64,7 +64,7 @@ impl Document for Told {
 
 /// What comes before the prompt of a turn, if its conversation is the one of a mochi.
 pub fn before_prompt(tx: &mut Tx, turn: &Turn) -> Result<String> {
-    let Some(mochi) = super::of_thread(tx, turn.thread_id)? else { return Ok(String::new()) };
+    let Some(mochi) = super::of_thread(tx, turn.thread_id)? else { return as_another(tx, turn) };
     let before = Told::of(tx, turn.thread_id)?;
     let thread = tx.get::<Thread>(turn.thread_id)?;
     let session = Some(thread.session_generation);
@@ -86,6 +86,20 @@ pub fn before_prompt(tx: &mut Tx, turn: &Turn) -> Result<String> {
     Ok(text)
 }
 
+/// The agent of a conversation that was given to a mochi is told so once, and again when that is no longer the same.
+fn as_another(tx: &mut Tx, turn: &Turn) -> Result<String> {
+    let text = given::persona(tx, turn.thread_id)?;
+    let (before, thread) = (Told::of(tx, turn.thread_id)?, tx.get::<Thread>(turn.thread_id)?);
+    let session = Some(thread.session_generation);
+    let sections = BTreeMap::from([("Entrusted".to_string(), hash(&text))]);
+    let is_known = thread.session_id.is_some() && before.session == session && before.sections == sections;
+    if text.is_empty() || is_known {
+        return Ok(String::new());
+    }
+    Told { session, turn: Some(turn.id), sections, ..Told::default() }.put(tx, turn.thread_id)?;
+    Ok(text)
+}
+
 /// A turn is over: its session knows what it was told, or may not, when the turn did not come to its end.
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let told = Told::of(tx, turn.thread_id)?;
@@ -99,10 +113,11 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
 
 /// The session of a conversation was made shorter, and may have lost who it is.
 pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if super::of_thread(tx, thread)?.is_none() {
+    if super::of_thread(tx, thread)?.is_some() {
+        session::compacted(tx, thread)?;
+    } else if given::of(tx, Some(thread))?.is_empty() {
         return Ok(());
     }
-    session::compacted(tx, thread)?;
     let told = Told::of(tx, thread)?;
     Told { session: None, turn: None, ..told }.put(tx, thread)
 }
@@ -176,6 +191,7 @@ fn sections(db: &Db, mochi: &Mochi) -> Result<Vec<Section>> {
     let older = format!("Older notes you may read when they matter: {}", archive.display());
     let older = if archive.exists() { older } else { String::new() };
     let routines = routines::of(db, mochi.profile.id)?;
+    let projects = if mochi.profile.builtin.is_none() { include_str!("projects.md").trim() } else { "" };
     let section = |name, text| Section { name, text, mark: None };
     Ok(vec![
         section("Persona", persona.trim().into()),
@@ -187,7 +203,7 @@ fn sections(db: &Db, mochi: &Mochi) -> Result<Vec<Section>> {
         Section { mark: Some(routines_mark(&routines)?), ..section("Routines", routines_section(&routines)) },
         section("Writing to the user", writing(mochi)),
         section("Rights", rights(own.rights.as_ref())),
-        section("Projects", include_str!("projects.md").trim().into()),
+        section("Projects", projects.into()),
         section("Mochis", roster(db, mochi)?),
     ])
 }

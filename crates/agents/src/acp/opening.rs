@@ -5,8 +5,8 @@ use super::{
     controls::{After, Control, Next, Set},
     prompting::{failure, reason},
 };
-use crate::{Event, Failure, Out, Outcome, TOKEN, read::text, rpc::Fault};
-use api::logs::Level;
+use crate::{Event, Failure, Out, Outcome, Session, TOKEN, read::text, rpc::Fault};
+use api::{logs::Level, threads::PermissionMode};
 use serde_json::{Value, json};
 use std::mem::take;
 
@@ -229,6 +229,32 @@ impl Acp {
         }
         if !models.is_empty() {
             out.event(Event::Models(models));
+        }
+    }
+
+    /// What of a session needs another process when it changes.
+    pub(super) fn fixed(&self, session: &Session) -> Session {
+        Session {
+            model: None,
+            effort: None,
+            speed: None,
+            permission_mode: PermissionMode::Default,
+            instructions: String::new(),
+            known: Value::Null,
+            spent: None,
+            summary: None,
+            strict: false,
+            // Those are for agents that take them as they start, which hear of a limit by a variable here.
+            suggests: false,
+            sums_up: false,
+            attaches: false,
+            is_brief: false,
+            compact_at: None,
+            compacts_beside: false,
+            summary_focus: None,
+            // An agent that it started may still be there, unseen, and would go with this process.
+            stamp: if self.launches.is_empty() { session.stamp.clone() } else { String::new() },
+            ..session.clone()
         }
     }
 }

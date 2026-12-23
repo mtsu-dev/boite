@@ -9,10 +9,7 @@ pub mod payload;
 mod tests;
 
 use crate::{Attachment, Session, read::words};
-use api::{
-    messages::{Tool, ToolStatus},
-    team::{Native, NativeStatus},
-};
+use api::messages::{NativeStatus, NativeUpdate, Tool, ToolStatus};
 use serde_json::{Value, json};
 use std::mem::take;
 
@@ -82,11 +79,11 @@ fn is_own(told: &Value) -> bool {
 
 /// The agents that such a call started, as one: it ends once they are launched, with what they are there for. Nobody
 /// says what becomes of them.
-pub fn started(tool: &Tool) -> Native {
+pub fn started(tool: &Tool) -> NativeUpdate {
     let text = tool.output.as_deref().map(str::trim).filter(|text| !text.is_empty());
     let text = text.map(|text| text.chars().take(4000).collect());
     let failed = tool.status == ToolStatus::Error;
     let (task, result) = if failed { (None, text) } else { (text, None) };
     let status = if failed { NativeStatus::Error } else { NativeStatus::Running };
-    Native { id: tool.tool_id.clone(), name: None, task, model: None, status, result }
+    NativeUpdate { id: tool.tool_id.clone(), name: None, task, model: None, status, result }
 }

@@ -20,10 +20,10 @@ fn asks(tx: &Tx, message: i64, turn: TurnId, is_new: bool) -> Result<(String, Ve
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
-    text = brain::expand(tx, head.thread_id, text)?;
+    text = brain::expand(tx.app, tx, head.thread_id, text)?;
     text = plugins::expand(tx.app, tx, head.thread_id, text)?;
     if !is_command(&text) {
-        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
+        text = crate::moves::note(tx, message)? + &origin::note(tx, &tx.get(head.thread_id)?, message, is_new)? + &text;
     }
     Ok((text, attachments))
 }

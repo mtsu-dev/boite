@@ -70,8 +70,9 @@ async fn enter(app: &'static App, request: Request<Incoming>) -> Result<Response
         let (why, how) = ("This needs the token of the access.", HeaderValue::from_static("Bearer realm=\"boite\""));
         Ok(turned_back(StatusCode::UNAUTHORIZED, why, WWW_AUTHENTICATE, how))
     };
+    let at = Time::now();
     let called = |outcome, status| {
-        let now = Outcome { at: Time::now(), outcome, status };
+        let now = Outcome { at, outcome, status };
         app.write(|tx| stamp(tx, id, |access| &mut access.last_call, now)).map(drop)
     };
     if !is_in() {
@@ -116,12 +117,16 @@ fn is_too_often(app: &App, id: RemoteId) -> Option<Duration> {
 }
 
 fn hear(app: &'static App, access: RemoteId, message: &Value) -> Result<Response<Body>> {
+    let wrong = |why| Ok(refused(StatusCode::BAD_REQUEST, code::INVALID_REQUEST, why));
+    if message.get("id").is_some_and(|id| !(id.is_string() || id.is_number())) {
+        return wrong("Expected a string or a number as the id.");
+    }
+    if message.get("method").is_some_and(|method| !method.is_string()) {
+        return wrong("Expected a string as the method.");
+    }
     let (Some(id), Some(method)) = (message.get("id"), message["method"].as_str()) else {
         return Ok(Response::builder().status(StatusCode::ACCEPTED).body(whole(""))?);
     };
-    if !(id.is_string() || id.is_number()) {
-        return Ok(refused(StatusCode::BAD_REQUEST, code::INVALID_REQUEST, "Expected a string or a number as the id."));
-    }
     let params = &message["params"];
     let result = match method {
         "initialize" => Ok(json!({ "protocolVersion": version(params),

@@ -26,7 +26,9 @@ use super::{Driven, short_name};
 use crate::{command::locate, frame::Exit};
 use anyhow::{Context, Result};
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     future::Future as _,
     io,
     os::windows::{io::AsRawHandle, process::CommandExt},
@@ -82,6 +84,9 @@ pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"
 /// The system does that well by itself.
 pub fn share_memory() {}
 
+/// Programs here do not read one.
+pub fn name_locale() {}
+
 /// A library, with those beside it that it needs: without the flag Windows takes the ones of its own folder first, and
 /// it has an older ONNX Runtime there.
 ///
@@ -120,9 +125,16 @@ pub fn path_of(bytes: &[u8]) -> PathBuf {
 /// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     let mut command = std::process::Command::new("cmd");
-    // `mklink` takes what follows a `/` for an option.
-    let plain = |path: &Path| path.components().collect::<PathBuf>();
-    command.args(["/d", "/c", "mklink", "/J"]).arg(plain(to)).arg(plain(from)).creation_flags(CREATE_NO_WINDOW);
+    // `mklink` takes what follows a `/` for an option. Between quotes, or a name with an `&` would be a command of its
+    // own.
+    let quoted = |path: &Path| {
+        let mut text = OsString::from("\"");
+        text.push(path.components().collect::<PathBuf>());
+        text.push("\"");
+        text
+    };
+    command.args(["/d", "/c", "mklink", "/J"]).raw_arg(quoted(to)).raw_arg(quoted(from));
+    command.creation_flags(CREATE_NO_WINDOW);
     let made = command.stdin(Stdio::null()).output()?;
     if made.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&made.stderr))) }
 }

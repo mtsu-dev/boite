@@ -196,6 +196,7 @@ fn model(model: &Value) -> Model {
         speeds: choices("serviceTiers", "id"),
         images: model["inputModalities"].as_array().filter(|takes| !takes.contains(&"image".into())).map(|_| false),
         aliases: vec![],
+        media: vec![],
     }
 }
 
