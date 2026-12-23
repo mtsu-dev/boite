@@ -117,8 +117,9 @@ fn a_check_that_sums_up_the_others_is_not_told() {
 fn all_passed_when_all_that_is_required_did() {
     let must = |name, state, finished| Run { required: true, ..run(name, state, finished) };
     let waits = Reading { required: vec!["deploy".into()], ..reading(vec![must("ci / test", Passed, "2")]) };
+    let deploy = |state| Run { workflow: Some("cd".into()), ..must("cd / deploy", state, "3") };
     let begun = |state| Reading {
-        runs: vec![must("ci / test", Passed, "2"), must("cd / deploy", state, "3"), run("docs", Passed, "1")],
+        runs: vec![must("ci / test", Passed, "2"), deploy(state), run("docs", Passed, "1")],
         ..waits.clone()
     };
     let pushed = Reading { head: "bbbbbbbbbb".into(), ..begun(Passed) };
@@ -318,6 +319,14 @@ fn what_an_agent_was_told_before_the_change_of_core_is_not_told_again() {
     assert_eq!(new.iter().filter(|line| line.contains("Grace says")).count(), 1, "{new:?}");
 }
 
+#[test]
+fn a_check_that_a_workflow_calls_is_not_the_one_the_rules_name() {
+    let waits = |required: &str| {
+        let calls = vec![run("ci / caller / job", Passed, "2"), run("ci / lint", Passed, "2")];
+        Reading { required: vec![required.into()], ..reading(calls) }.waiting()
+    };
+    assert_eq!(["job", "caller / job", "lint", "ci / lint"].map(waits), [1, 0, 0, 1]);
+}
 
 #[test]
 fn an_agent_that_was_shown_nothing_hears_of_what_comes_later() {
