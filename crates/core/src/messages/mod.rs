@@ -13,7 +13,7 @@ pub use moves::{copy_through, move_from, remove_all};
 use crate::{
     attachments, brain,
     error::{Error, Result},
-    goals, letters, origin,
+    goals, letters, origin, references,
     router::Routes,
     steps,
     store::{Db, Tx, View},
@@ -31,6 +31,7 @@ use api::{
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(|view, asked| pages::asked(view, &view.live, &asked));
@@ -293,6 +294,11 @@ pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
 pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     let message = opening(tx, turn)?;
     let ((mut text, attachments), head) = (said(tx, message)?, head(tx, message)?);
+    if text.trim().is_empty()
+        && let Some(spoken) = attachments::spoken(tx, turn, &attachments)?
+    {
+        text = spoken;
+    }
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
@@ -347,16 +353,32 @@ pub fn texts(db: &Db, turn: TurnId) -> Result<Vec<String>> {
     texts.filter(|text| !text.as_ref().is_ok_and(|text| text.trim().is_empty())).collect()
 }
 
-/// What a person sent, read back from the message at a place.
+/// What a person sent, read back from the message at a place, as its agent is told of it.
 pub fn said(db: &Db, message: i64) -> Result<(String, Vec<Attachment>)> {
+    let (texts, attachments) = sent_in(db, message)?;
+    Ok((texts.into_iter().map(|part| part.text).collect(), attachments))
+}
+
+/// The same as the person wrote it: their own words, and what these point at.
+pub fn written(db: &Db, message: i64) -> Result<((String, Vec<Value>), Vec<Attachment>)> {
+    let (texts, attachments) = sent_in(db, message)?;
+    let mut written = (String::new(), vec![]);
+    for (text, references) in texts.into_iter().map(references::written) {
+        written.0 += &text;
+        written.1.extend(references);
+    }
+    Ok((written, attachments))
+}
+
+fn sent_in(db: &Db, message: i64) -> Result<(Vec<Text>, Vec<Attachment>)> {
     let count = db.one::<i64>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default();
-    let (mut said, mut attachments) = (String::new(), vec![]);
+    let (mut said, mut attachments) = (vec![], vec![]);
     for index in 0..count {
         let (kind, mime_type, data, name) = match read(db, "message = ?1 AND idx = ?2", (message, index))? {
             Part::Image(Image { mime_type, data, alt, .. }) => (Kind::Image, mime_type, data, alt),
             Part::File(File { mime_type, data, name, .. }) => (Kind::File, mime_type, data, name),
-            Part::Text(Text { text, .. }) => {
-                said += &text;
+            Part::Text(text) => {
+                said.push(text);
                 continue;
             }
             _ => continue,

@@ -34,10 +34,11 @@ pub use session::{Sessions, cut, review};
 pub use stop::{make_way, stop, stop_all, stop_one};
 
 use crate::{
-    attachments::{for_agent, settle},
+    attachments::{for_turn, refuse_named, settle},
     error::{Result, refuse},
     goals, messages, moves, origin,
     providers::models,
+    references,
     router::Routes,
     secrets::pastes,
     snooze,
@@ -59,6 +60,7 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
+use serde_json::Value;
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -76,8 +78,20 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start);
-    routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
+    routes.write_after::<Start>(
+        |app, asked| {
+            app.read(|view| refuse_named(view, asked.thread_id, &asked.attachments))?;
+            settle(app, &mut asked.attachments, &asked.attachment_ids)
+        },
+        start,
+    );
+    routes.write_after::<Steer>(
+        |app, asked| {
+            app.read(|view| refuse_named(view, asked.thread_id, &asked.attachments))?;
+            settle(app, &mut asked.attachments, &[])
+        },
+        steer,
+    );
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
@@ -113,8 +127,10 @@ fn say_as(
     choice: Option<&Choice>,
     from: Option<SentFrom>,
 ) -> Result<Turn> {
+    let references = references::read(&asked.preview_references, &asked.prompt)?;
     let request = asked.client_request_id.map(|request| request_in(asked.thread_id, &request));
     if let Some(turn) = made(tx, request.as_deref())? {
+        references::refuse_other(tx, turn, &asked.prompt, &references)?;
         return tx.get(turn);
     }
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
@@ -129,6 +145,7 @@ fn say_as(
     goals::prompted(tx, thread.id, &asked.prompt)?;
     pastes::send(tx, &thread, turn.id, typed)?;
     let mut parts = messages::sent(asked.prompt, asked.attachments);
+    references::attach(&mut parts, &references)?;
     origin::sign(&mut parts, from);
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
@@ -264,7 +281,7 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
         return Ok(Steered { accepted: false });
     }
     let from = origin::here(tx);
-    say_in(tx, &turn, asked.prompt, asked.attachments, from)?;
+    say_in(tx, &turn, asked.prompt, asked.attachments, &asked.preview_references, from)?;
     remember(tx, Some(&request), turn.id)?;
     Ok(Steered { accepted: true })
 }
@@ -275,13 +292,16 @@ pub fn say_in(
     turn: &Turn,
     prompt: String,
     attachments: Vec<Attachment>,
+    references: &[Value],
     from: Option<SentFrom>,
 ) -> Result<()> {
+    let references = references::read(references, &prompt)?;
     let thread = tx.get(turn.thread_id)?;
     check_images(tx, &thread, &attachments)?;
     pastes::send(tx, &thread, turn.id, &prompt)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
+    references::attach(&mut parts, &references)?;
     origin::sign(&mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
     add(tx, turn.thread_id, message)
@@ -290,7 +310,7 @@ pub fn say_in(
 /// Has the agent hear in its turn what a person says in this message.
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
-    let attachments = for_agent(tx.app, tx, attachments)?;
+    let attachments = for_turn(tx, messages::head(tx, message)?.turn_id, attachments)?;
     tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
 }
 

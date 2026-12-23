@@ -65,6 +65,7 @@ mod projects;
 mod providers;
 mod pulls;
 mod push;
+mod references;
 mod requests;
 mod resources;
 mod router;

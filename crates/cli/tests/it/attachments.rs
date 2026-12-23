@@ -1,5 +1,7 @@
 //! Files that go with a prompt: how they come, who has them, and when they leave.
 
+mod refused;
+
 use crate::core::{Core, Folder, PIXEL, soon};
 use api::{
     MessageId, ThreadId,
@@ -75,7 +77,7 @@ async fn append(client: &Client, id: &str, offset: usize, piece: &[u8]) -> Resul
 }
 
 fn begin(bytes: usize) -> BeginParams {
-    BeginParams { name: "../a film.bin".into(), mime_type: "video/mp4".into(), bytes: bytes as u64 }
+    BeginParams { name: "../a film.bin".into(), mime_type: "video/mp4".into(), bytes: bytes as u64, thread_id: None }
 }
 
 /// How much memory a process has, or had at most, in bytes.

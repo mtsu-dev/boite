@@ -263,6 +263,7 @@ impl Codex {
     }
 
     fn input(&self, prompt: Prompt) -> Vec<Value> {
+        let sounds = prompt.sounds();
         let (text, images) = prompt.split();
         let say = |text: String| json!({ "type": "text", "text": text, "text_elements": [] });
         // The menu writes `/name`, and Codex reads `$name`.
@@ -276,6 +277,7 @@ impl Codex {
                 .into_iter()
                 .map(|(mime_type, data)| json!({ "type": "image", "url": format!("data:{mime_type};base64,{data}") })),
         );
+        input.extend(sounds.into_iter().map(|path| json!({ "type": "localAudio", "path": path })));
         input
     }
 

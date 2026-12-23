@@ -51,6 +51,7 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
             prompt: asked.prompt,
             attachments: vec![],
             attachment_ids: vec![],
+            preview_references: vec![],
             expected_selection_version: None,
             client_request_id: Some(asked.client_request_id.clone()),
         },

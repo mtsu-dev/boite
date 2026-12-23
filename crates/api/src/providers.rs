@@ -134,6 +134,9 @@ pub struct Model {
     /// `false` for one that sees none, whatever its agent does.
     #[serde(default, skip_serializing_if = "none")]
     pub images: Option<bool>,
+    /// `audio` and `video`, for one that takes them as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<String>,
 }
 
 /// How hard a model can be asked to think.

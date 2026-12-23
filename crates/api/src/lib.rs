@@ -68,6 +68,7 @@ pub mod providers;
 pub mod pulls;
 pub mod push;
 pub mod questions;
+pub mod references;
 pub mod remote;
 pub mod residents;
 pub mod resources;

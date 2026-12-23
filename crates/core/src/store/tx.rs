@@ -160,6 +160,18 @@ impl Tx<'_> {
         self.frames.push((To::Audience(event.audience(), E::HEARERS), Frame::event(event)));
     }
 
+    /// The same, for clients that are chosen in another way than by the event.
+    pub fn emit_to<E: Event>(&mut self, to: To, event: &E) {
+        self.frames.push((to, Frame::event(event)));
+    }
+
+    /// What was told last goes ahead of all that this change tells.
+    pub fn put_first(&mut self) {
+        if !self.frames.is_empty() {
+            self.frames.rotate_right(1);
+        }
+    }
+
     /// Changes what is known only while the core runs, at the very moment the rest becomes true.
     pub fn live(&mut self, change: impl FnOnce(&mut Live) + Send + 'static) {
         self.live.push(Box::new(change));

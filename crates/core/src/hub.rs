@@ -53,6 +53,8 @@ struct Client {
     origin: Option<SentFrom>,
     /// Nobody between it and this core can read what it says.
     is_sealed: bool,
+    /// The newer events it understands, as its hello names them.
+    accepts: Vec<String>,
     /// Goes with it, which tells whoever works for it.
     here: watch::Sender<()>,
 }
@@ -62,6 +64,13 @@ pub enum To {
     /// Those an event is for, among those who may hear it.
     Audience(Audience, Callers),
     Client(ClientId),
+    /// Everybody who may hear of it, but one who knows already, and only those that do or do not
+    /// [accept](api::core::Hello::accepts) this event.
+    Others {
+        but: Option<ClientId>,
+        accepts: Option<(&'static str, bool)>,
+        hearers: Callers,
+    },
 }
 
 impl State {
@@ -80,14 +89,19 @@ impl State {
     }
 
     pub fn send(&mut self, to: To, frame: Frame) {
+        // What everybody hears is not about the conversation of an agent.
+        let is_open = |client: &Client| !matches!(client.caller, Caller::Agent(_));
         self.clients.retain(|id, client| {
             let hears = match to {
                 To::Audience(audience, hearers) => {
-                    // What everybody hears is not about the conversation of an agent.
-                    let open = audience == Audience::Everyone && !matches!(client.caller, Caller::Agent(_));
+                    let open = audience == Audience::Everyone && is_open(client);
                     client.caller.may(hearers) && (open || client.watched.contains(&audience))
                 }
                 To::Client(one) => one == *id,
+                To::Others { but, accepts, hearers } => {
+                    let fits = |(event, does)| client.accepts.iter().any(|name| name == event) == does;
+                    but != Some(*id) && is_open(client) && client.caller.may(hearers) && accepts.is_none_or(fits)
+                }
             };
             !hears || client.outbox.push(frame.clone())
         });
@@ -108,7 +122,8 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let here = watch::Sender::new(());
-        let client = Client { caller, key, desktop: None, outbox, watched, look: None, origin: None, is_sealed, here };
+        let (desktop, look, origin, accepts) = (None, None, None, vec![]);
+        let client = Client { caller, key, desktop, outbox, watched, look, origin, is_sealed, accepts, here };
         self.clients.insert(self.joined, client);
         (self.joined, outgoing)
     }
@@ -129,6 +144,12 @@ impl State {
 
     pub fn origin(&mut self, client: ClientId) -> Option<&mut Option<SentFrom>> {
         Some(&mut self.clients.get_mut(&client)?.origin)
+    }
+
+    pub fn accepts(&mut self, client: ClientId, events: Vec<String>) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.accepts = events;
+        }
     }
 
     pub fn is_sealed(&self, client: ClientId) -> bool {

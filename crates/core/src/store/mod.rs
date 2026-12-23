@@ -53,6 +53,7 @@ impl Store {
              PRAGMA journal_size_limit = 16777216; PRAGMA foreign_keys = ON; PRAGMA cache_size = -4000;",
         )?;
         migrate(&writer, STEPS)?;
+        writer.0.execute_batch(include_str!("private.sql"))?;
         Ok(Self { path: path.into(), writer: Mutex::new(writer), readers: Mutex::default(), wrote: OnceLock::new() })
     }
 

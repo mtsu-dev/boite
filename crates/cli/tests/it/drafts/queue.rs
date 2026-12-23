@@ -86,9 +86,18 @@ async fn what_cannot_leave_stays_and_says_why() {
     assert_eq!(core.queue(&input, &[]).await.revision, sent.record.revision + 1);
     core.next_finished().await;
 
+    // Or sent at once by a person who had not read it yet.
+    let mut value = written("", json!([item("e", "As it is")]));
+    value["input"]["queued"][0]["afterCompaction"] = json!(failed.id);
+    let asked = json!({ "section": "inputs", "id": thread, "expectedRevision": sent.record.revision + 1, "value": value,
+        "sendNow": true });
+    let sent = core.ask::<composer::Put>(asked).await;
+    assert_eq!(waiting(&sent.record), (vec![], None));
+    core.next_finished().await;
+
     // The plan is used up: it is waited for, and given up.
     let limit = item("c", "/limit 3600000");
-    let seen = sent.record.revision + 1;
+    let seen = sent.record.revision;
     put(&core.client, &input, seen, written("", json!([limit, item("d", "/loop look")]))).await;
     let held = core.queue(&input, &["/loop look"]).await;
     core.hear::<threads::Updated>(|threads::Updated(row)| json!(row)["retry"]["kind"] == "usage-limit").await;

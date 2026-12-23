@@ -210,6 +210,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
+    tx.execute("DELETE FROM private WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM workflows WHERE thread = ?1", [thread])?;
     tx.execute("DELETE FROM posts WHERE council IN (SELECT id FROM councils WHERE thread = ?1)", [thread])?;

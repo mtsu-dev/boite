@@ -1,7 +1,7 @@
 //! Files that go with a prompt: sent ahead of it, whole or in pieces, and read back from the message that holds them.
 
 use crate::{
-    AccountId, ById, DEVICE, Done, ProjectId,
+    AccountId, ById, DEVICE, Done, ProjectId, ThreadId,
     artifacts::CopyParams,
     call::methods,
     messages::{Attachment, PartParams},
@@ -32,6 +32,8 @@ methods! {
     Read = "messages.attachment" (ReadParams) -> Bytes, DEVICE;
     /// Whether the first prompt of a conversation may carry images.
     Images = "drafts.images" (ImagesParams) -> Supported, DEVICE;
+    /// The sounds and videos that a model hears and sees itself.
+    Media = "drafts.media" (MediaParams) -> Heard, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,6 +42,9 @@ pub struct BeginParams {
     pub name: String,
     pub mime_type: String,
     pub bytes: u64,
+    /// The conversation it is for. Some take nothing but what comes inside a message.
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -115,6 +120,23 @@ pub struct ImagesParams {
     pub provider_id: String,
     pub account_id: AccountId,
     pub model: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaParams {
+    pub provider_id: String,
+    pub account_id: AccountId,
+    pub model: Option<String>,
+}
+
+/// The endings of the files it takes, of each kind it takes at all.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Heard {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub video: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

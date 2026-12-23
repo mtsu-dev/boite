@@ -16,6 +16,7 @@ use agents::{Event, Protocol, Session};
 use api::{
     AccountId, Json, Time,
     accounts::Account,
+    attachments::Heard,
     installs::CatalogsDropped,
     providers::{Catalog, Model, ProbeParams, Probed},
 };
@@ -81,6 +82,16 @@ pub fn blind(db: &Db, provider: &Provider, account: AccountId, model: Option<&st
     let listed = kept(db, account)?.map_or(Ok(vec![]), |kept| kept.models.read())?;
     let blind = |found: &&Model| Some(&*found.id) == model && found.images == Some(false);
     Ok(provider.models.iter().chain(&listed).find(blind).map(|model| model.name.clone()))
+}
+
+/// What a model of an agent hears and sees itself. Nothing tells of the one an agent chooses alone.
+pub fn hears(db: &Db, provider: &Provider, account: AccountId, model: Option<&str>) -> Result<Heard> {
+    let sounds = provider.protocol.map_or(&[][..], Protocol::sounds);
+    let Some(model) = model.filter(|_| !sounds.is_empty()) else { return Ok(Heard::default()) };
+    let listed = kept(db, account)?.map_or(Ok(vec![]), |kept| kept.models.read())?;
+    let hears = |found: &Model| found.id == model && found.media.iter().any(|kind| kind == "audio");
+    let audio = if provider.models.iter().chain(&listed).any(hears) { sounds } else { &[] };
+    Ok(Heard { audio: audio.iter().map(|ending| ending.to_string()).collect(), video: vec![] })
 }
 
 /// Whether the file of a provider names its models. One that only has a `default` leaves the list to the agent.

@@ -85,6 +85,7 @@ impl Core {
             prompt: prompt.into(),
             attachments: vec![],
             attachment_ids: vec![],
+            preview_references: vec![],
             expected_selection_version: None,
             client_request_id: None,
         };

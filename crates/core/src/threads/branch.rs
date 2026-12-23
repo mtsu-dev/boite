@@ -101,7 +101,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     let RewindParams { point, keep } = asked;
     let PointParams { thread_id, message_id } = point;
     let (thread, seq) = editable(tx, point)?;
-    let (prompt, attachments) = messages::said(tx, seq)?;
+    let ((prompt, preview_references), attachments) = messages::written(tx, seq)?;
     let attachments = attachments::give_back(tx.app, tx, attachments)?;
     let checkpoint = checkpoint(tx, &thread, seq)?;
     let session = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
@@ -128,7 +128,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
         forget(tx, thread_id)?;
     }
     tx.emit(&Truncated(point));
-    Ok(Rewound { thread: whole(tx, thread_id)?, prompt, attachments, preview_references: vec![], session, files })
+    Ok(Rewound { thread: whole(tx, thread_id)?, prompt, attachments, preview_references, session, files })
 }
 
 pub async fn unrewind(ctx: Ctx, point: PointParams) -> Result<Unrewound> {

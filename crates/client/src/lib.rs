@@ -80,6 +80,7 @@ impl Client {
                 ticket: None,
                 protocol_version: PROTOCOL,
                 client: named,
+                accepts: vec![],
             },
         )
         .await

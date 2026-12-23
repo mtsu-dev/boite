@@ -3,20 +3,21 @@
 //! One leaves in the change that makes a turn of it, under its own id: a client that sent it as well, or a core that
 //! stopped in between, makes one turn of it. One that cannot leave stays, says why, and holds those behind it.
 
-use super::{find, key_of, save};
+use super::{attached, find, key_of, save};
 use crate::{
-    attachments::by_id,
+    attachments::place_all,
     error::{Error, Result, refuse},
-    goals, origin,
+    goals, origin, references,
     store::{Db, Tx},
     threads, turns,
 };
 use api::{
-    ThreadId, Time, TurnId,
+    ProjectId, ThreadId, Time, TurnId,
     accounts::{Account, AccountStatus},
     activity::{SetActivityParams, Typed},
-    composer::{Choice, EnqueueParams, Enqueued, Input, Key, Queued, Record, Request, Standing, Value},
+    composer::{Choice, EnqueueParams, Enqueued, Input, Key, Queued, Record, Request, Section, Standing, Value},
     messages::{Attachment, SentFrom},
+    projects::Project,
     threads::{ArchiveParams, Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, StartParams, Turn, TurnStatus},
 };
@@ -64,6 +65,7 @@ fn say(tx: &mut Tx, asked: EnqueueParams, sent: Option<String>) -> Result<Enqueu
                 prompt,
                 attachments: vec![],
                 attachment_ids: vec![],
+                preview_references: vec![],
                 expected_selection_version: None,
                 client_request_id: Some(request_id.clone()),
             };
@@ -114,8 +116,8 @@ fn request(id: String, choice: Option<Choice>, now: Time) -> Request {
 }
 
 /// Whether a person wrote something here that waits, be it for that person.
-pub fn waits(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(find(db, key_of(thread))?.value.is_some_and(|value| !value.input.queued.is_empty()))
+pub fn waits(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    Ok(find(tx, key_of(thread))?.value.is_some_and(|value| !value.input.queued.is_empty()))
 }
 
 /// Drops what became a turn already, for a client that did not see it leave.
@@ -131,9 +133,39 @@ pub fn drop_sent(db: &Db, key: &Key, input: &mut Input) -> Result<()> {
     Ok(())
 }
 
+/// Says on each prompt what it is for, if its client did not: the person may choose something else before it leaves.
+pub fn choose(tx: &Tx, key: &Key, value: &mut Value) -> Result<()> {
+    let of_thread = |id: ThreadId| tx.find::<Thread>(id).map(|thread| thread.map(chosen));
+    for item in &mut value.input.queued {
+        if item.choice.is_none() {
+            let written = choice(item).or(value.choice.as_ref().and_then(Option::as_ref)).cloned();
+            item.choice = match (written, key.section, key.id.parse()) {
+                (None, Section::Inputs, Ok(thread)) => of_thread(thread)?,
+                (written, ..) => written,
+            };
+        }
+    }
+    Ok(())
+}
+
+fn chosen(thread: Thread) -> Choice {
+    let Thread { provider_id, account_id, permission_mode, model, effort, speed, .. } = thread;
+    Choice { provider_id, account_id, permission_mode, model, effort, speed: Some(speed) }
+}
+
+/// Whether a prompt waits that did not before.
+pub fn is_longer(before: Option<&Value>, value: &Value) -> bool {
+    let known = |id: &str| before.is_some_and(|before| before.input.queued.iter().any(|item| item.id == id));
+    value.input.queued.iter().any(|item| !known(&item.id))
+}
+
 /// A person wants the first prompt to go as it is, if it still is the one they saw.
 pub fn insist(value: &mut Value, seen: Option<&str>) -> bool {
     let Some(first) = value.input.queued.first_mut() else { return false };
+    if seen.is_none_or(|seen| seen == first.id) {
+        // Whatever became of the compaction it was written behind.
+        first.after_compaction = None;
+    }
     if let Some(request) = first.request.as_mut().filter(|_| seen == Some(&first.id))
         && request.failed.as_deref() == Some(COMPACTION_FAILED)
     {
@@ -160,7 +192,7 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     // One that was deleted may be back.
     let Some(thread) = tx.find::<Thread>(id)? else { return pause(tx, id) };
     let mut record = find(tx, key_of(id))?;
-    if head(record.value.as_ref()).is_none() || thread.retry.is_some() {
+    if head(record.value.as_ref()).is_none() || thread.retry.is_some() || is_put_away(tx, thread.project_id)? {
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
@@ -173,6 +205,12 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     save(tx, &mut record)
 }
 
+/// Nothing begins in an archived project. What waits there goes once it is [back](super::back).
+pub fn is_put_away(tx: &Tx, project: Option<ProjectId>) -> Result<bool> {
+    let project = project.map(|project| tx.find::<Project>(project)).transpose()?.flatten();
+    Ok(project.is_some_and(|project| project.archived == Some(true)))
+}
+
 /// Says the first prompts as one, and how many they were.
 fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
     let Some(first) = queued.first() else { return Ok(0) };
@@ -181,9 +219,11 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
     {
         refuse!("{COMPACTION_FAILED}");
     }
-    let Batch { count, prompt, attachments, from } = batch(tx, first, queued)?;
+    let Batch { count, prompt, mut attachments, references, from } = batch(tx, first, queued)?;
+    place_all(tx, &mut attachments)?;
     let made = match Typed::read(&first.text) {
         Some(Err(lacking)) => refuse!("{lacking}"),
+        Some(Ok(_)) if !references.is_empty() => refuse!("Activity commands do not accept page references."),
         Some(Ok(typed)) => begin(tx, thread_id, typed, attachments)?.to_string(),
         None => {
             let said = StartParams {
@@ -191,6 +231,7 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
                 prompt,
                 attachments,
                 attachment_ids: vec![],
+                preview_references: references,
                 expected_selection_version: None,
                 client_request_id: None,
             };
@@ -206,20 +247,29 @@ struct Batch {
     count: usize,
     prompt: String,
     attachments: Vec<Attachment>,
+    references: Vec<serde_json::Value>,
     from: Option<SentFrom>,
 }
 
 fn batch(tx: &Tx, first: &Queued, queued: &[Queued]) -> Result<Batch> {
-    let (mut count, mut attachments) = (1, by_id(tx.app, tx, &first.attachments)?);
+    let (mut count, mut attachments) = (1, attached(tx, &first.attachments)?);
     while let Some(next) = queued.get(count).filter(|next| is_with(first, next)) {
         let files = queued[..count].iter().chain([next]).flat_map(|item| item.attachments.clone()).collect::<Vec<_>>();
         // As many as one turn carries the files of.
-        let Ok(more) = by_id(tx.app, tx, &files) else { break };
+        let Ok(more) = attached(tx, &files) else { break };
+        if !references::fit(queued[..=count].iter().map(|item| references::kept(&item.more).len()).sum()) {
+            break;
+        }
         (count, attachments) = (count + 1, more);
     }
-    let prompt = queued[..count].iter().map(|item| &*item.text).collect::<Vec<_>>().join("\n\n");
+    let (mut prompt, mut references) = (String::new(), vec![]);
+    for (at, item) in queued[..count].iter().enumerate() {
+        prompt += if at > 0 { "\n\n" } else { "" };
+        references::join(&mut references, references::kept(&item.more), prompt.encode_utf16().count());
+        prompt += &item.text;
+    }
     let from = first.more.get("sentFrom").cloned().map(serde_json::from_value).transpose()?.flatten();
-    Ok(Batch { count, prompt, attachments, from })
+    Ok(Batch { count, prompt, attachments, references, from })
 }
 
 /// A client that lost the answer may send these again: in the queue, be it of the draft they came from, or as a turn.
@@ -246,13 +296,15 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
     let mut record = find(tx, key_of(turn.thread_id))?;
     let Some(first) = head(record.value.as_ref()) else { return Ok(()) };
     let waits = first.request.is_some() || first.after_compaction.is_some() || Typed::read(&first.text).is_some();
-    let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
-    if waits || is_asked || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
+    let thread = tx.get::<Thread>(turn.thread_id)?;
+    let is_held = thread.status != ThreadStatus::Running || is_put_away(tx, thread.project_id)?;
+    if waits || is_held || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
-    let Batch { count, prompt, attachments, from } = batch(tx, &input.queued[0], &input.queued)?;
-    match turns::say_in(tx, &turn, prompt, attachments, from) {
+    let Batch { count, prompt, mut attachments, references, from } = batch(tx, &input.queued[0], &input.queued)?;
+    place_all(tx, &mut attachments)?;
+    match turns::say_in(tx, &turn, prompt, attachments, &references, from) {
         Err(Error::Internal(error)) => return Err(Error::Internal(error)),
         Err(_) => return Ok(()),
         Ok(()) => {}

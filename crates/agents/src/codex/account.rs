@@ -164,6 +164,7 @@ fn model(model: &Value) -> Model {
         effort: (!levels.is_empty()).then_some(Efforts { levels, default }),
         speeds: choices("serviceTiers", "id"),
         images: model["inputModalities"].as_array().filter(|takes| !takes.contains(&"image".into())).map(|_| false),
+        media: list(&model["inputModalities"]).filter(|kind| *kind == "audio").map(text).collect(),
     }
 }
 

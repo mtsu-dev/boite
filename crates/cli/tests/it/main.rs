@@ -62,6 +62,7 @@ mod projects;
 mod providers;
 #[cfg(unix)]
 mod pulls;
+mod references;
 mod resources;
 mod restarts;
 mod search;

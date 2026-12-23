@@ -31,6 +31,9 @@ methods! {
 
 events! {
     Updated = "composer.updated", |_| Everyone, DEVICE;
+    /// A long one changed, for a client that [asks](crate::core::Hello::accepts) for no more than that: it reads the
+    /// record when a person looks at it.
+    Revised = "composer.revision", |_| Everyone, DEVICE;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,10 +60,22 @@ pub struct Record {
     pub revision: u64,
     pub updated_at: Time,
     pub value: Option<Value>,
+    /// Only the connection that wrote it sees it, and it is gone with that. Never `false`.
+    #[serde(default, skip_serializing_if = "none")]
+    pub private_mode: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Updated(pub Record);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Revised {
+    #[serde(flatten)]
+    pub key: Key,
+    pub revision: u64,
+    pub updated_at: Time,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Value {
@@ -171,7 +186,7 @@ pub struct Choice {
     pub speed: Option<Option<String>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub project_id: Option<ProjectId>,

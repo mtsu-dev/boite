@@ -6,14 +6,17 @@ use crate::{
     error::{Error, Result, refuse},
     hub::ClientId,
     router::Ctx,
+    store::Db,
     token,
 };
 use api::{
-    ById, DONE, Done,
+    ById, DONE, Done, ThreadId,
     attachments::{AppendParams, Appended, BeginParams, MOST, PIECE, Sent},
     messages::{Attachment, Kind},
+    threads::Thread,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -21,6 +24,9 @@ use std::{
     io::{self, Write},
     path::PathBuf,
 };
+
+/// What is left free for everything else on the disk.
+const SPARE: u64 = 64 << 20;
 
 /// A file of which a part is there.
 pub struct Incoming {
@@ -50,13 +56,28 @@ pub fn draft(app: &App) -> Result<PathBuf> {
     Ok(folder(app).join(token::id::<24>("")))
 }
 
+/// Refuses what is too large for a message where nothing else is taken. The clients look for the word.
+pub fn refuse_large(db: &Db, thread: ThreadId) -> Result<()> {
+    if db.get::<Thread>(thread)?.is_private() {
+        let why = json!({ "inlineOnly": "incognito" });
+        return Err(Error::Because("incognito conversations require inline files".into(), why));
+    }
+    Ok(())
+}
+
 pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
-    let BeginParams { name, mime_type, bytes } = asked;
+    let BeginParams { name, mime_type, bytes, thread_id } = asked;
     if name.is_empty() || bytes == 0 {
         return Err(Error::Invalid("attachments.begin: expected a file name and a size above 0".into()));
     }
     let file = Attachment { kind: Kind::File, mime_type, data: String::new(), name: Some(name) };
     limits::check(std::slice::from_ref(&file))?;
+    if let Some(thread) = thread_id {
+        ctx.app.read(|view| refuse_large(view, thread))?;
+    }
+    if host::room(&ctx.app.dir).is_some_and(|room| room < bytes.saturating_add(SPARE)) {
+        refuse!("{}: not enough free space on this machine", limits::label(&file, 0));
+    }
     let draft = draft(ctx.app)?;
     let id = draft.file_name().unwrap_or_default().to_string_lossy().into_owned();
     File::create_new(&draft)?;

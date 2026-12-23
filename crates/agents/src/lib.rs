@@ -98,6 +98,14 @@ impl Protocol {
         }
     }
 
+    /// The endings of the sounds it hands to a model that hears. Any other is a file its agent opens.
+    pub fn sounds(self) -> &'static [&'static str] {
+        match self {
+            Self::Codex => &["wav", "mp3", "m4a", "webm", "ogg"],
+            Self::Acp | Self::Claude | Self::Echo | Self::Muse => &[],
+        }
+    }
+
     /// What reads the file it keeps of a conversation. Boite does not know those of the others.
     pub fn past(self) -> Option<Box<dyn past::Reader>> {
         match self {

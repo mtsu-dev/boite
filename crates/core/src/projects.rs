@@ -11,7 +11,7 @@ pub use folders::{folder, folder_of, kind};
 pub use listed::{add, at, drafts};
 
 use crate::{
-    App,
+    App, drafts,
     error::{Error, Result, refuse},
     find, icons,
     mochis::triggers,
@@ -71,7 +71,11 @@ pub fn routes(routes: &mut Routes) {
         if archived {
             not_drafts(tx, project_id)?;
         }
-        edit(tx, project_id, |project| project.archived = archived.then_some(true))
+        let row = edit(tx, project_id, |project| project.archived = archived.then_some(true))?;
+        if !archived {
+            drafts::back(tx, project_id)?;
+        }
+        Ok(row)
     });
     routes.write::<SetWorktreeDefault>(|tx, SwitchParams { project_id, enabled }| {
         let project = tx.get::<Project>(project_id)?;

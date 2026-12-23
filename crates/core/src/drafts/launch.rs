@@ -1,21 +1,21 @@
 //! A draft whose first prompt was sent becomes a conversation, with no client there.
 
 use super::{
-    find, key_of,
-    queue::{choice, head, hold, leave},
+    find, key_of, private,
+    queue::{choice, head, hold, is_put_away, leave},
     save,
 };
 use crate::{
     App,
     attachments::in_background,
     error::{Error, Result, log, refuse},
-    projects,
+    projects, references,
     router::Ctx,
     store::Tx,
-    threads,
+    threads, turns,
 };
 use api::{
-    ThreadId,
+    ProjectId, ThreadId,
     composer::{Input, Key, Record, Value},
     projects::Project,
     threads::{CreateParams, NewWorktree},
@@ -45,7 +45,7 @@ fn launch_now(app: &'static App, key: Key, sent: String) {
 }
 
 async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
-    let record = app.read(|view| find(view, key.clone()))?;
+    let record = app.write(|tx| find(tx, key.clone()))?;
     let (Some(first), Some(value)) = (head(record.value.as_ref()), &record.value) else { return Ok(()) };
     let Some(choice) = choice(first).or(value.choice.as_ref().and_then(Option::as_ref)).cloned() else {
         refuse!("Choose an agent for this prompt, then send it again.");
@@ -56,8 +56,8 @@ async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
         Some(project) => app.read(|view| view.get::<Project>(project))?,
         None => in_background(move || projects::drafts(ctx)).await?,
     };
-    if project.archived == Some(true) {
-        refuse!("{} is archived. Bring it back first.", project.name);
+    if app.write(|tx| is_put_away(tx, Some(project.id)))? {
+        return Ok(());
     }
     let asked = CreateParams {
         project_id: project.id,
@@ -71,7 +71,7 @@ async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
         speed: choice.speed.flatten(),
         permission_mode: Some(choice.permission_mode),
         subscribe: false,
-        incognito: false,
+        incognito: record.private_mode.is_some(),
         context: None,
     };
     threads::create(ctx, asked, |tx, thread| hand_over(tx, key.clone(), sent, thread)).await.map(drop)
@@ -87,14 +87,35 @@ fn hand_over(tx: &mut Tx, draft: Key, sent: &str, thread: ThreadId) -> Result<()
     let queued = std::mem::take(&mut value.input.queued);
     let input = Input { queued, ..Input::default() };
     let moved = Value { input, draft: None, choice: value.choice.clone(), more: Default::default() };
-    if value.input.text.is_empty() && value.input.attachments.is_empty() {
+    let points = !references::kept(&value.input.more).is_empty();
+    if value.input.text.is_empty() && value.input.attachments.is_empty() && !points {
         draft.value = None;
     }
-    let mut record = find(tx, key_of(thread))?;
+    let empty = find(tx, key_of(thread))?;
+    let mut record = private::give(tx, &draft.key, empty)?;
     record.value = Some(moved);
     save(tx, &mut record)?;
+    // A client is told of it before it hears of the conversation, which shows its prompts at once.
+    tx.put_first();
     save(tx, &mut draft)?;
     leave(tx, thread)
+}
+
+/// A project is archived no more: what waited in it goes.
+pub fn back(tx: &mut Tx, project: ProjectId) -> Result<()> {
+    let threads = "SELECT threads.id FROM threads JOIN drafts ON drafts.id = 'inputs/' || threads.id
+                   WHERE project = ?1 AND NOT archived";
+    for thread in tx.all(threads, [project], |row| row.get(0))? {
+        turns::pump(tx, thread)?;
+    }
+    let drafts = "SELECT data FROM drafts WHERE id < 'inputs/' AND data -> 'value' -> 'draft' ->> 'projectId' = ?1";
+    for draft in tx.all(drafts, [project], |row| row.get::<_, String>(0))? {
+        let draft = serde_json::from_str::<Record>(&draft)?;
+        if let Some(first) = head(draft.value.as_ref()) {
+            launch(tx, draft.key.clone(), first.id.clone());
+        }
+    }
+    Ok(())
 }
 
 /// Goes on with the drafts that were sent just before the last core stopped.

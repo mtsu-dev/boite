@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     App, agent,
-    attachments::for_agent,
+    attachments::for_turn,
     background, checkpoints, drafts,
     error::{Result, log},
     guide, messages, mochis, moves,
@@ -130,5 +130,5 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     // A command of the agent has to come first.
     let guide = if said.starts_with('/') { String::new() } else { guide::before_prompt(tx, turn)? };
     let text = guide + &mochis::before_prompt(tx, turn)? + &said;
-    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
+    Ok(Command::Prompt(Prompt { text, attachments: for_turn(tx, turn.id, attachments)?, added: None }))
 }
