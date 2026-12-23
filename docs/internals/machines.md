@@ -462,10 +462,10 @@ then create a draft in that project. An archived or removed selection falls
 back to All projects. Inside projects and in Recent, pinned threads come
 first, followed by threads needing attention and then recent user messages.
 
-All machines can be narrowed to one machine from the machine button at the
-foot of the thread list, or from the display menu over it, on a phone as on a
-desktop. The search icon over the list opens the command palette in both, also
-available with Ctrl+K, without a permanent search field.
+All machines can be narrowed to one machine from the display menu over the
+thread list, and on a desktop from the machine button at its foot too. The
+search icon over the list opens the command palette in both, also available
+with Ctrl+K, without a permanent search field.
 It matches thread titles, project names and machine names across connected
 hosts. The draft's project picker also includes every connected host.
 

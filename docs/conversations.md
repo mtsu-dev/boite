@@ -201,18 +201,16 @@ A conversation with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the conversation is listed, and Boite
 updates it when it checks again.
 
-The Conversations tab on a phone shows how many conversations are at work across your
-machines. When subagents are at work too, a second, lighter number beside it
-counts them. On a desktop, the sidebar's foot shows them after Contacts: a ring
-for the conversations at work, mochis at work included, then a bot for their
-subagents. They show only while something runs; point at them to read them in
-words, or click them to see the tokens your connected machines used today, a
-curve by local hour and the share of each provider. Usage opens the full page.
-When the sidebar is too narrow for them, the
-foot drops the limits' time left first, then the subagents' number; both stay
-in the cards you see on hover. At its narrowest, it hides the figures of the
-work at hand altogether. The foot shows one card at a time: the button you last
-pointed at, or the one the keyboard reached. Escape closes it.
+On a desktop, the sidebar's foot shows what is at work across your machines,
+after Contacts: a ring for the conversations at work, mochis at work included,
+then a bot for their subagents. They show only while something runs; point at
+them to read them in words, or click them to see the tokens your connected
+machines used today, a curve by local hour and the share of each provider. Usage
+opens the full page. When the sidebar is too narrow for them, the foot drops the
+limits' time left first, then the subagents' number; both stay in the cards you
+see on hover. At its narrowest, it hides the figures of the work at hand
+altogether. The foot shows one card at a time: the button you last pointed at,
+or the one the keyboard reached. Escape closes it.
 
 Activity lists four things: the questions and permissions that wait on you,
 failures you have not opened, the conversations their agent put in Done before you

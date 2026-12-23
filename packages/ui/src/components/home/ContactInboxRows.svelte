@@ -33,7 +33,7 @@
    * unread; the decision pair beside the head or under it all (DecisionActions.svelte):
    * Refuse outlined, Accept or Deliver solid. Identical asks are one request received more than once
    * (lib/contact-inbox.ts): one row titled as one ask ("Chris asks"), its copies folded into one quiet line under
-   * the text ("Sent 2 times: on Builder Sep 5, on studio 3h"), which opens on each copy's line (the contact's thread
+   * the text ("Sent 2 times: Builder · Sep 5, studio · 3h"), which opens on each copy's line (the contact's thread
    * it came from, where and when); Accept and Refuse settle every copy. Only what waits for the owner shows
    * (lib/contacts.svelte.ts `waitsForOwner`), as on the toast that counts it; on a request for a thread the
    * Contacts bot settles, Accept lets the bot put the threads in touch, shares no project and has no project menu.

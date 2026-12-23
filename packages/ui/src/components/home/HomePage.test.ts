@@ -32,6 +32,7 @@ afterEach(async () => {
   workspace.active = primary;
   document.body.innerHTML = '';
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 async function connect(): Promise<Store> {
