@@ -65,6 +65,8 @@ mod reading;
 mod refusals;
 mod resources;
 mod restarts;
+#[cfg(target_os = "linux")]
+mod root;
 mod search;
 mod secrets;
 mod settings;
