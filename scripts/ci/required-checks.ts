@@ -85,6 +85,7 @@ export function pullRequestWorkflows(files: string[], load: Load = loadWorkflow)
 export const ADVISORY = [
   'Bundle size', 'Native Android app', 'Thread transfer',
   'Rust core (Linux x64)', 'Rust core (Windows x64)', 'Rust core (macOS arm64)',
+  'Rust core (end-to-end)', 'Rust core (TypeScript tests)',
   'CodeQL Actions', 'CodeQL C/C++', 'CodeQL Java/Kotlin', 'CodeQL JavaScript/TypeScript', 'CodeQL Rust',
 ];
 
