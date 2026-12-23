@@ -31,6 +31,7 @@ import { DEFAULT_THREAD_DELETION_RETENTION_DAYS, TRANSCRIPT_READ_MAX_BYTES, TRAN
 import { ownIsolationDir } from '../accounts.ts';
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
+import { readFamilyAhead } from '../journal/thread-erase.ts';
 import { sessionReferenced, threadDatabases, type OpenCodeDatabase } from '../threads/native-sessions.ts';
 import { removeTranscripts } from '../threads/transcript-purge.ts';
 import { transcriptJob } from '../transcript-jobs.ts';
@@ -171,7 +172,7 @@ export class Transcripts {
   #threads(only?: string): Map<string, ThreadInfo> {
     const rows = this.#core.journal.db.query(`SELECT t.id, t.title, t.cwd, t.provider_id AS provider, t.model, t.created_at AS createdAt, t.updated_at AS updatedAt, t.status, t.incognito,
         d.root_id AS rootId, (SELECT r.deleted_at FROM thread_deletions r WHERE r.thread_id = d.root_id) AS deletedAt
-      FROM threads t LEFT JOIN thread_deletions d ON d.thread_id = t.id WHERE ?1 IS NULL OR t.id = ?1`).all(only ?? null) as (Omit<ThreadInfo, 'incognito'> & { incognito: number })[];
+      FROM threads t LEFT JOIN thread_deletions d ON d.thread_id = t.id${only === undefined ? '' : ' WHERE t.id = ?'}`).all(...(only === undefined ? [] : [only])) as (Omit<ThreadInfo, 'incognito'> & { incognito: number })[];
     return new Map(rows.map(row => [row.id, { ...row, incognito: row.incognito === 1, deletedAt: row.rootId === null ? null : row.deletedAt ?? row.updatedAt }]));
   }
 
@@ -553,6 +554,7 @@ export class Transcripts {
       if (!step.keepImages) added -= this.store.eraseImages(thread.id, now).bytes;
     }
     if (this.#halted() || !this.#current()) return -added;
+    await readFamilyAhead(this.#core.journal, step.rootId);
     // A session written while it was read is newer than its archive: the family stays for the next pass.
     for (const raw of step.threads.flatMap(member => member.sessions)) if (!(await this.#ready(raw))) return -added;
     // Asked again after the last wait, with nothing between it and the purge: a mode applied meanwhile keeps the family.
@@ -572,6 +574,8 @@ export class Transcripts {
 
   async #eraseDeleted(step: Extract<Step, { kind: 'erase-deleted' }>): Promise<number> {
     const now = Date.now();
+    await readFamilyAhead(this.#core.journal, step.rootId);
+    if (this.#halted()) return 0;
     const threads = this.#threads();
     const members = step.threadIds.flatMap(id => threads.get(id) ?? []);
     // A session being read or written is not erased under its reader: the family waits for the next pass.

@@ -320,19 +320,19 @@ export async function quietAgent(client: { call: Awaited<ReturnType<TestCore['co
  * says SCAN <table>): one runs on the event loop and blocks the core for seconds on a large
  * journal. Returns the SQL seen so far; the wrapper is undone with the core.
  */
-export function fullScans(h: TestCore, table: 'messages' | 'turns'): () => string[] {
+export function fullScans(h: TestCore, table: 'messages' | 'turns' | 'threads' | 'settings'): () => string[] {
   return recordPlans(h, table, plan => plan.some(step => new RegExp(`^SCAN ${table}\\b`).test(step.detail)));
 }
 
 /** The same for a query that reads every row it matches to sort them, before it gives the first: a `LIMIT` saves nothing there. */
-export function wholeSorts(h: TestCore, table: 'messages' | 'turns'): () => string[] {
+export function wholeSorts(h: TestCore, table: 'messages' | 'turns' | 'threads' | 'settings'): () => string[] {
   const read = new RegExp(`^(?:SCAN|SEARCH) ${table}\\b`);
   return recordPlans(h, table, plan => plan.some(sort => sort.detail.startsWith('USE TEMP B-TREE FOR ORDER BY') && plan.some(step => step.parent === sort.parent && read.test(step.detail))));
 }
 
 interface PlanStep { parent: number; detail: string }
 
-function recordPlans(h: TestCore, table: 'messages' | 'turns', found: (plan: PlanStep[]) => boolean): () => string[] {
+function recordPlans(h: TestCore, table: 'messages' | 'turns' | 'threads' | 'settings', found: (plan: PlanStep[]) => boolean): () => string[] {
   const db = h.core.journal.db;
   const query = db.query.bind(db), prepare = db.prepare.bind(db);
   const seen = new Set<string>();
