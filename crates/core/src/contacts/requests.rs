@@ -3,7 +3,9 @@
 //! here until the owner decided.
 
 use super::{
-    Known, call, changed, dashed, find, list, mail,
+    Known, call, changed, dashed, find, list,
+    machines::{self, Relay},
+    mail,
     notice::tell_asker,
     operator::{self, Operator},
     reach, relations, repository, tier,
@@ -53,15 +55,18 @@ pub struct Kept {
     /// This core gave it up by itself: what is said of it is no word of the contact.
     #[serde(default, skip_serializing_if = "is_false")]
     pub own_end: bool,
+    #[serde(flatten)]
+    pub relay: Relay,
 }
 
 impl Kept {
     pub fn new(shown: Request) -> Self {
-        Self { shown, pending_send: true, remote_id: None, pending_cancel: false, own_end: false }
+        let relay = Relay::default();
+        Self { shown, pending_send: true, remote_id: None, pending_cancel: false, own_end: false, relay }
     }
 
     fn waits(&self) -> bool {
-        self.shown.status == Outcome::Pending || self.pending_send || self.pending_cancel
+        self.shown.status == Outcome::Pending || self.pending_send || self.pending_cancel || self.relay.waits()
     }
 
     fn decided_at(&self) -> Time {
@@ -106,8 +111,9 @@ pub fn keep(tx: &mut Tx, requests: Vec<Kept>) -> Result<()> {
     tx.put_document(DOCUMENT, &after)?;
     let (mut moved, operator) = (BTreeSet::new(), operator::living(tx)?);
     for request in after.iter().filter(|request| !before.contains(request)) {
-        let asked = request.shown.from.thread_id.thread();
-        moved.extend(asked.filter(|_| request.shown.direction == Direction::Out));
+        let Request { from, direction, .. } = &request.shown;
+        let is_asked_here = *direction == Direction::Out && from.core_id == tx.app.keys.id;
+        moved.extend(from.thread_id.thread().filter(|_| is_asked_here));
         moved.extend(operator.filter(|operator| request.is_of(operator)).map(|operator| operator.thread));
     }
     moved.into_iter().for_each(|thread| talk::changed(tx, thread));
@@ -155,10 +161,8 @@ pub fn of_thread(db: &Db, thread: ThreadId) -> Result<Vec<Request>> {
     Ok(requests.into_iter().skip(more).map(|request| request.seen(operator)).collect())
 }
 
-// What an agent of this machine asks.
-
 /// Who may ask, as the contact reads it.
-fn asker(db: &Db, app: &App, thread: ThreadId) -> Result<Correspondent> {
+pub fn asker(db: &Db, app: &App, thread: ThreadId) -> Result<Correspondent> {
     super::check(db)?;
     let thread = db.get::<Thread>(thread)?;
     let config = talk::config(db, thread.id)?;
@@ -181,11 +185,14 @@ pub async fn ask(Ctx { app, .. }: Ctx, asked: AskParams) -> Result<Request> {
         Ok(view.get::<Thread>(asked.thread_id)?.cwd)
     })?;
     let git_remote = repository::remote(Path::new(&cwd));
+    if let Some(home) = app.read(|view| machines::through(view, app))? {
+        return machines::leave(app, &home, asked, git_remote).await;
+    }
     app.write(|tx| {
         let from = asker(tx, app, asked.thread_id)?;
         match follow_up(tx, &asked, &from)? {
             Some(said) => Ok(said),
-            None => file(tx, asked, from, git_remote),
+            None => file(tx, asked, from, git_remote, name()),
         }
     })
 }
@@ -257,10 +264,14 @@ fn follow_up(tx: &mut Tx, asked: &AskParams, from: &Correspondent) -> Result<Opt
     }))
 }
 
+fn name() -> String {
+    token::id::<24>("creq_")
+}
+
 /// One that nothing is known of yet but who asks. An agent here can ask without the name of a contact.
 pub fn new(tx: &Tx, direction: Direction, known: Option<&Known>, from: Correspondent, text: String) -> Request {
     Request {
-        id: token::id::<24>("creq_"),
+        id: name(),
         direction,
         core_id: known.map(|known| known.core_id.clone()).unwrap_or_default(),
         contact: known.map(|known| known.name.clone()).unwrap_or_default(),
@@ -284,7 +295,8 @@ pub fn new(tx: &Tx, direction: Direction, known: Option<&Known>, from: Correspon
     }
 }
 
-fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git_remote: Option<String>) -> Result<Request> {
+/// Keeps one under the name that it was given, here or on another machine of the group.
+pub fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git: Option<String>, id: String) -> Result<Request> {
     let mut text = words::text("text", &asked.text, LONGEST, true)?;
     let target = target(tx, &asked)?;
     let mut to = asked.contact.as_deref().filter(|name| !name.is_empty()).map(|name| contact(tx, name)).transpose()?;
@@ -303,13 +315,16 @@ fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git_remote: Option<S
     }
     let want = asked.want.unwrap_or(if target.is_some() { Want::Talk } else { Want::Thread });
     let target = target.map(|(_, target)| target);
-    let request = Request { want: Some(want), target, git_remote, ..new(tx, Direction::Out, to.as_ref(), from, text) };
+    let new = new(tx, Direction::Out, to.as_ref(), from, text);
+    let request = Request { id, want: Some(want), target, git_remote: git, ..new };
     let Some(known) = to else { return operator::left(tx, request) };
     refuse_full(tx, &known)?;
     let (request, mut requests) = (Kept::new(request), all(tx)?);
     requests.push(request.clone());
     keep(tx, requests)?;
-    reach::wrote(tx, asked.thread_id, &known.core_id)?;
+    if request.shown.from.core_id == tx.app.keys.id {
+        reach::wrote(tx, asked.thread_id, &known.core_id)?;
+    }
     say(tx, &known)?;
     request.view(tx)
 }

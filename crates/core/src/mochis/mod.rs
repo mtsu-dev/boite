@@ -58,7 +58,7 @@ mod wakes;
 
 pub use allowed::{check as check_route, check_pick, may_run};
 pub use alone::said_go;
-pub use builtin::operator;
+pub use builtin::{ensure, operator};
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
@@ -70,7 +70,7 @@ pub use household::{revoke, uses};
 pub use merge::absent;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
-pub use profile::set_limits;
+pub use profile::{archive, set_limits};
 pub use resident::closed;
 pub use routines::due;
 pub use settings::outcome;
@@ -173,8 +173,8 @@ fn route_named(id: &str, name: &str, route: &Selection) -> team::Profile {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Get>(view::snapshot);
-    routes.write::<Save>(profile::save);
-    routes.call::<Ensure, _>(builtin::ensure);
+    routes.call::<Save, _>(builtin::save);
+    routes.call::<Ensure, _>(ensure);
     routes.call::<Reset, _>(builtin::reset);
     routes.call::<Create, _>(cards::create);
     routes.write::<Approve>(cards::approve);

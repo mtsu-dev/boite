@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     contacts::{
-        self, Known, face, flags, get, reach, relations,
+        self, Known, face, flags, get, machines, reach, relations,
         requests::{self, Kept, edit, say},
     },
     error::{Error, Result, log, refuse},
@@ -56,11 +56,14 @@ pub fn forward(tx: &mut Tx, asked: ForwardParams) -> Result<Request> {
         (shown.stage, shown.forwarded_at) = (None, Some(now));
         request.pending_send = true;
     })?;
-    if let Some(asker) = before.from.thread_id.thread() {
+    let asker = before.from.thread_id.thread().filter(|_| before.from.core_id == tx.app.keys.id);
+    if let Some(asker) = asker {
         reach::wrote(tx, asker, &known.core_id)?;
     }
     say(tx, &known)?;
-    request.map_or_else(|| pending(tx, &id, Direction::Out), Ok)?.view(tx)
+    let request = request.map_or_else(|| pending(tx, &id, Direction::Out), Ok)?.view(tx)?;
+    machines::tell_forward(tx, &request)?;
+    Ok(request)
 }
 
 /// One of a contact, and the contact. What a contact that is not trusted asks is not done without a word of the owner.

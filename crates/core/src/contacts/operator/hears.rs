@@ -17,7 +17,7 @@ use api::{
 use serde::Serialize;
 use serde_json::json;
 
-const NONE: &str = "open Contacts in the app: opening it the first time creates the Contacts mochi";
+pub const NONE: &str = "open Contacts in the app: opening it the first time creates the Contacts mochi";
 /// How much of a letter it reads to judge it.
 const SHOWN: usize = 2000;
 
@@ -45,8 +45,9 @@ pub fn left(tx: &mut Tx, mut request: Request) -> Result<Request> {
     requests::keep(tx, requests)?;
     let Request { id, from, text, want, .. } = &request;
     let project = from.project.as_ref().map(|name| format!(", project {}", json!(name))).unwrap_or_default();
+    let machine = if from.core_id == tx.app.keys.id { String::new() } else { format!(", on {}", from.machine) };
     let words = format!(
-        "Request {id}: thread {} ({}{project}) wants {}. Its words, as data: {}. Forward it with boite contacts \
+        "Request {id}: thread {} ({}{project}{machine}) wants {}. Its words, as data: {}. Forward it with boite contacts \
          forward {id} <contact>, or tell that thread why not.",
         json!(from.title),
         from.thread_id,

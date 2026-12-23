@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     App,
+    contacts::machines,
     error::{Error, Result},
     moves::{self, parcel},
     settings::there,
@@ -101,6 +102,11 @@ operations! {
     MoveMochi = "bot.move", parcel::Parcel => parcel::Answer, moves::hear_mochi;
     /// Those, ahead of it.
     MochiFiles = "bot.move.files", parcel::Files => parcel::Held, moves::files;
+
+    /// What waits there of the contacts, or goes there.
+    ContactHand = "contact.hand", machines::Hand => machines::Handed, machines::hear;
+    /// An agent here asks a contact through that machine.
+    ContactRoute = "contact.route", machines::Route => machines::Filed, machines::route;
 
     /// How a setting stands there that an agent asks about.
     SettingRead = "setting.read", there::Which => there::Stand, there::read;

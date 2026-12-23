@@ -99,6 +99,8 @@ pub enum Timer {
     Asks,
     /// The mochi of the contacts may hear again of who asks for it in a chat.
     Chats,
+    /// A machine of the group did not hear in time of what an agent asked a contact through it.
+    Relays,
 }
 
 impl Timer {
@@ -147,6 +149,7 @@ impl Timer {
             Self::Invitations => contacts::due(tx),
             Self::Asks => contacts::late(tx),
             Self::Chats => contacts::catch_up(tx),
+            Self::Relays => contacts::machines::late(tx),
         }
     }
 }

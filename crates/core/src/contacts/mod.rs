@@ -24,6 +24,7 @@ mod invite;
 mod join;
 mod lan;
 mod link;
+pub mod machines;
 mod mail;
 mod messages;
 mod notice;
@@ -144,6 +145,7 @@ pub struct Live {
     public: public::Live,
     funnel: funnel::Live,
     held: lan::Held,
+    leaving: machines::Live,
 }
 
 #[derive(Default)]
@@ -199,6 +201,7 @@ pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| {
         due(tx)?;
         operator::resume(tx)?;
+        machines::settle(tx)?;
         tx.then(link::settle);
         tx.then(funnel::settle);
         Ok(())
@@ -210,6 +213,7 @@ pub fn switched(app: &'static App) {
     link::settle(app);
     link::call_all(app);
     funnel::settle(app);
+    machines::switched(app);
     app.reach.asked.notify_one();
     app.hub.lock().emit(&Updated {});
 }

@@ -1,7 +1,7 @@
 //! What the owner says of a [request](super::requests): that nobody waits for it any more, or what a contact gets.
 
 use super::{
-    find,
+    find, machines,
     operator::{self, Answer, DECLINED, connect, pending, settle},
     requests::{Kept, all, edit, say},
 };
@@ -22,6 +22,9 @@ pub fn cancel(tx: &mut Tx, IdParams { id }: IdParams) -> Result<Taken> {
     };
     if before.shown.status != Outcome::Pending {
         return Ok(Taken { cancelled: false });
+    }
+    if let Some(taken) = machines::cancel(tx, &before)? {
+        return Ok(taken);
     }
     // One that the Operator still has went to nobody.
     let (now, known) = (tx.now, find(tx, &before.shown.core_id)?);

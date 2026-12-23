@@ -3,7 +3,7 @@
 use super::{
     Known,
     answers::bare,
-    dashed, find, operator, relations,
+    dashed, find, machines, operator, relations,
     requests::{self, Kept},
 };
 use crate::{
@@ -28,6 +28,9 @@ const NAMED: usize = 20;
 /// The conversation that asked hears what became of it, in a letter of its own core.
 pub fn tell_asker(tx: &mut Tx, request: &Kept, threads: &[Contact]) -> Result<()> {
     let shown = &request.shown;
+    if shown.from.core_id != tx.app.keys.id {
+        return machines::tell_asker(tx, request, threads);
+    }
     let Some(asker) = shown.from.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten() else {
         return Ok(());
     };
@@ -41,6 +44,21 @@ pub fn tell_asker(tx: &mut Tx, request: &Kept, threads: &[Contact]) -> Result<()
     let said = body(shown, &name, threads, is_kept_out)?;
     let contact = Outside { core_id: shown.core_id.clone(), name };
     post(tx, (&shown.id, contact), request.own_end, title, &asker, said)
+}
+
+/// The conversation that asked hears that this never left the machines of its owner.
+pub fn not_sent(tx: &mut Tx, request: &Kept) -> Result<()> {
+    let shown = &request.shown;
+    if shown.from.core_id != tx.app.keys.id {
+        return machines::tell_asker(tx, request, &[]);
+    }
+    let Some(asker) = shown.from.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten() else {
+        return Ok(());
+    };
+    let why = shown.reason.as_deref().unwrap_or("no reason given");
+    let said = format!("Your request {} was not sent: {why}", shown.id);
+    let contact = Outside { core_id: shown.core_id.clone(), name: "Contacts".into() };
+    post(tx, (&shown.id, contact), true, "Your request to a contact".into(), &asker, said)
 }
 
 /// A conversation here reads of a request of a contact, in words of this core.

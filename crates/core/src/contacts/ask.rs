@@ -86,7 +86,7 @@ pub async fn ask<O: Operation>(app: &'static App, known: &Known, body: &O::Body)
 }
 
 /// Whether contacts are off at the other side, by its owner or their administrator. What waits for it goes on waiting.
-fn is_off_there(error: &str) -> bool {
+pub fn is_off_there(error: &str) -> bool {
     let ruled = |key: &str| error.contains(&format!(": blocked by your organization's policy, key network.{key} in "));
     error.starts_with(OFF_THERE) || error.starts_with(OFF) || ruled("contacts") || ruled("lan")
 }

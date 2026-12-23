@@ -213,6 +213,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     for other in links::machines(tx, app)? {
         timers::set(tx, &Timer::Visit(other.card.core_id), tx.now)?;
     }
+    contacts::machines::settle(tx)?;
     if roster.is_none() {
         tx.put_document(SEEN, &BTreeMap::<String, Time>::new())?;
     }

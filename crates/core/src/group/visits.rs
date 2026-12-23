@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     App,
+    contacts::machines,
     error::{Error, Result, log, refuse},
     moves,
     store::{Db, Tx},
@@ -115,6 +116,7 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
     let asked = mail::hand_over(app, member).await?;
     far::news::hand_over(app, member).await?;
     moved?;
+    machines::hand_over(app, member).await?;
     app.write(|tx| match again(tx, id, &asked)? {
         // The list changed meanwhile: the timer is set for that already.
         _ if !agrees(tx, app, id)? => Ok(()),
@@ -129,7 +131,8 @@ fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
         return Ok(Some(tx.now));
     }
     let news = far::news::again(tx, tx.now, id)?;
-    Ok(mail::again(tx, id, asked)?.into_iter().chain(news).min())
+    let contacts = machines::again(tx, tx.app, id)?;
+    Ok(mail::again(tx, id, asked)?.into_iter().chain(news).chain(contacts).min())
 }
 
 /// Adds what another machine knows. Gives the list as it is then, or none if it takes this machine out.

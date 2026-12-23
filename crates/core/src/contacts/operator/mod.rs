@@ -14,13 +14,14 @@ mod work;
 
 pub use cards::{DECLINED, accept, closed, is_card, resume, withdraw};
 pub use chat::{asked as mentioned, catch_up};
-pub use hears::{asked, flagged, left, trusted};
+pub use hears::{NONE, asked, flagged, left, trusted};
 pub use settle::{Answer, connect, pending, route, settle};
 pub use touch::in_touch;
 
-use super::{find, relations, requests, tell_all};
+use super::{find, machines, relations, requests, tell_all};
 use crate::{
     error::{Error, Result, refuse},
+    group,
     mochis::{self, Fact},
     router::Routes,
     store::{Db, Tx},
@@ -131,7 +132,8 @@ pub fn shown(db: &Db) -> Result<Option<Bot>> {
 
 /// A mochi changed. The contacts hear of this one when it comes, goes, or has another name.
 pub fn moved(tx: &mut Tx) -> Result<()> {
-    if super::list(tx)?.is_empty() {
+    let has_contacts = !super::list(tx)?.is_empty();
+    if !has_contacts && group::roster(tx)?.is_none() {
         return Ok(());
     }
     let now = shown(tx)?;
@@ -139,8 +141,12 @@ pub fn moved(tx: &mut Tx) -> Result<()> {
         return Ok(());
     }
     tx.put_document(TOLD, &now)?;
-    catch_up(tx)?;
+    machines::settle(tx)?;
     super::changed(tx);
+    if !has_contacts {
+        return Ok(());
+    }
+    catch_up(tx)?;
     tell_all(tx)
 }
 
