@@ -109,6 +109,7 @@ mod tests {
         };
         Council {
             id: CouncilId::new(),
+            legacy: false,
             request: "Is it good?".into(),
             parent_thread_id: ThreadId::new(),
             salon_thread_id: ThreadId::new(),

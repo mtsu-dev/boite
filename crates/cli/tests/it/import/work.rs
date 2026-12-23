@@ -64,6 +64,61 @@ async fn a_council_comes_in_with_what_was_said_and_its_round_is_over() {
     core.stop().await;
 }
 
+/// Before there were councils there were debates, whose pages a person can still open.
+#[tokio::test]
+async fn a_debate_of_long_ago_can_still_be_read() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let (parent, member) = (before.thread(1, 900), before.thread(2, 800));
+    before.set(member, &format!("parent_thread_id = '{parent}'"));
+    let hold = |id: &str, number, status: &str| {
+        let salon = before.thread(number, 700);
+        before.set(salon, &format!("debate_id = '{id}'"));
+        let seat = json!({ "id": "p1", "name": "One", "handle": "One", "providerId": "echo", "model": "default",
+            "effort": null, "angle": "The cost", "threadId": member, "readOnly": "native", "absent": [2],
+            "pending": status == "running" });
+        let whole = json!({ "id": id, "topic": "Is it good?", "parentThreadId": parent, "salonThreadId": salon,
+            "rounds": 3, "round": 2, "status": status, "participants": [seat], "summarizer": null, "summary": "It is.",
+            "timeoutMinutes": 30, "note": null, "delivered": status == "done", "roundDeadline": null, "warnings": [],
+            "createdAt": number, "updatedAt": 1, "finishedAt": null, "version": 7 });
+        let sql = "INSERT INTO debates VALUES (?1, ?2, ?3, ?4)";
+        before.db.execute(sql, params![id, parent.to_string(), whole.to_string(), number]).unwrap();
+        for (seq, author) in [(1, "p1"), (2, "summary")] {
+            let sql = "INSERT INTO debate_posts VALUES (?1, ?2, ?1 || ?2, 1, ?3, 'said', NULL, NULL, 1)";
+            before.db.execute(sql, params![id, seq, author]).unwrap();
+        }
+        salon
+    };
+    let (over, cut) = ("dbt_00000000000000000001", "dbt_00000000000000000002");
+    let salon = hold(over, 3, "done");
+    let last = hold(cut, 4, "running");
+    before.db.execute("INSERT INTO debate_children VALUES (?1, ?2)", params![member.to_string(), over]).unwrap();
+    before.say(parent, 1, "assistant", &json!([{ "type": "debate", "debateId": over, "topic": "Is it good?" }]));
+
+    let core = before.taken_over(&folder, last).await;
+    let get = |id: &str| core.call::<council::Get>(council::CouncilParams { council_id: id.into() });
+    let (over, cut) = (get(over).await, get(cut).await);
+    let shown = json!(over.council);
+    assert_eq!(
+        (&shown["request"], &shown["legacy"], &shown["status"]),
+        (&json!("Is it good?"), &json!(true), &json!("done"))
+    );
+    assert_eq!((over.council.members[0].name.as_str(), over.council.rounds_done), ("One", 2));
+    assert_eq!(over.posts.iter().map(|post| &*post.author).collect::<Vec<_>>(), ["p1", "summary"]);
+    let why = core.refused::<council::Table>(json!({ "councilId": over.council.id })).await.message;
+    assert!(why.contains("has no scores"), "{why}");
+    assert_eq!((cut.council.status, cut.posts.len()), (council::Status::Stopped, 3));
+
+    let threads = core.threads().await;
+    let page = threads.iter().find(|thread| thread.id == salon).expect("its page is on the list");
+    assert_eq!((page.council_id, page.parent_thread_id), (Some(over.council.id), Some(parent)));
+    let card = json!(core.messages(parent).await).to_string();
+    assert!(card.contains(&format!("\"debateId\":\"{}\"", over.council.id)), "{card}");
+    let team = core.call::<team::Get>(api::threads::ThreadParams { thread_id: parent }).await;
+    assert!(team.agents.is_empty(), "who took part is on its own page");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_child_on_another_machine_and_its_parent_still_know_each_other() {
     let folder = Folder::new();

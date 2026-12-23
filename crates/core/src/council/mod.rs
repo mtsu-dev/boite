@@ -44,6 +44,9 @@ use serde_json::{Value, json};
 
 /// What the name of a letter that ends a round starts with.
 pub const LETTER: &str = "council:";
+/// What a debate that was under way says of its end.
+const REPLACED: &str =
+    "Debates were replaced by the council, so this one stopped. boite delegate council starts a review.";
 /// How many a client sees.
 const SHOWN: u32 = 30;
 
@@ -57,6 +60,9 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.read::<Table>(|view, OwnParams { council_id, .. }| {
         let council = own(view, view.caller, &council_id)?;
+        if council.legacy {
+            refuse!({ "councilId": council.id }, "a debate from before the council has no scores, so no table");
+        }
         Ok(Scores { table: council.table(), council })
     });
     routes.write::<Write>(salon::write);
@@ -316,6 +322,7 @@ pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: Option<&
         post(tx, one.clone())?;
     }
     let is_open = council.status == Status::Running;
+    let why = why.or(council.legacy.then_some(REPLACED));
     match (why, council.round_deadline) {
         _ if !is_open => {}
         (Some(why), _) => {
