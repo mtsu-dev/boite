@@ -40,7 +40,8 @@ function onTailnet(far: Far, name: string | null): void {
  * address afterwards. A machine can only be shared from a true tailnet, which is one while the core looks at it.
  */
 export async function invite(far: Far, client: CoreClient, params: RpcMethods['contacts.invite']['params']): Promise<RpcMethods['contacts.invite']['result']> {
-  if (far.selfUrl === undefined || params.internet === true || params.lan === true) return client.call('contacts.invite', params);
+  const isPlain = params.internet !== true && params.lan !== true && [undefined, true, false].includes(params.share);
+  if (far.selfUrl === undefined || !isPlain) return client.call('contacts.invite', params);
   const url = await far.selfUrl();
   // The core tells its own address to those who come in, never that of a proxy that a test put before it. It keeps
   // what it finds here for a minute.
@@ -111,7 +112,11 @@ function answers(far: Far): Answers {
   const processes = (threadId: string): ProcessRecord[] => now('trace.get', { threadId }).filter((one) => one.exitedAt === null);
   /** The agent that a conversation has now, without the one of `FIXTURE`. */
   const agents = (id: string): number => rows("SELECT data FROM runs WHERE id = ? AND data ->> '$.session.program' != ''", id).length;
-  const contacts = () => now('contacts.get', {});
+  const contacts = () => {
+    const state = now('contacts.get', {});
+    // The name that `invite` gives a machine leads where the address of the test does.
+    return { ...state, contacts: state.contacts.map((one) => ({ ...one, ...(one.url == null ? {} : { url: one.url.replace('//localhost:', '//127.0.0.1:') }) })) };
+  };
   const contact = (id: string | null) => contacts().contacts.find((one) => one.coreId === id);
   const mochis = () => now('agents.snapshot', {});
   const records = (kind: string): { id: string }[] => {
@@ -147,11 +152,20 @@ function answers(far: Far): Answers {
     'contacts.invite': async (share, internet, lan) => invite(far, await (client ??= far.client()), { share, internet, lan }),
     'contacts.join': (link) => later('contacts.join', { link }),
     'contacts.linkOf': (id) => contact(id)?.link,
+    'contacts.linked': (id) => contact(id)?.link === 'connected',
     'contacts.list': () => contacts().contacts,
+    'contacts.liveInvites': () => contacts().invitations,
+    'contacts.messages.history': (params) => now('contacts.history', params),
+    'contacts.messages.preview': (id) => contact(id)?.latest,
+    'contacts.messages.cancel': (params) => now('contacts.cancelMessage', params),
+    'contacts.messages.read': (params) => now('contacts.read', params),
+    'contacts.messages.send': (params) => now('contacts.message', params),
     'contacts.relations.list': () => contacts().relations ?? [],
     'contacts.remove': (coreId) => later('contacts.remove', { coreId }),
     'contacts.requests.list': () => contacts().requests,
     'contacts.setSettings': (settings) => now('contacts.settings', { settings }),
+    // Both ends of a link ask over it.
+    'coordination.bridge.available': (id) => contact(id)?.link === 'connected',
     'coordination.card': () => {
       const { coreId, publicKey } = now('collaboration.identity', {});
       return { coreId, publicKey };
