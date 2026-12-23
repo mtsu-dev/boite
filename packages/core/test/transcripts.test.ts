@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -224,6 +224,49 @@ test('an archive that is gone is an error the caller gets, and reading the index
   store.close();
 });
 
+test('the index is written without waiting for the disk, and is one file again once closed', async () => {
+  const dir = join(scratch, 'transcripts');
+  const row = (store: TranscriptStore, id: string): void => store.putThread({ id, title: id, projectPath: null, provider: null, model: null, createdAt: null, updatedAt: null, deletedAt: 1 }, 2);
+  const store = new TranscriptStore(scratch);
+  row(store, 't1');
+  const before = readFileSync(join(dir, 'index.db'));
+  row(store, 't2');
+  store.leave('t2', [{ root: '/sessions', id: 's' }]);
+  // A commit that waits for the disk ends in the index itself: these are in its WAL.
+  expect(readFileSync(join(dir, 'index.db')).equals(before)).toBe(true);
+  await store.synced();
+  // What a core that was killed leaves behind: the next one reads it, writes to it, and closes it as one file.
+  const killed = join(scratch, 'killed');
+  mkdirSync(join(killed, 'transcripts'), { recursive: true });
+  for (const file of ['index.db', 'index.db-wal']) copyFileSync(join(dir, file), join(killed, 'transcripts', file));
+  store.close();
+  const next = new TranscriptStore(killed);
+  expect(next.deleted().map(thread => thread.id)).toEqual(['t1', 't2']);
+  row(next, 't3');
+  next.close();
+  // An audit that has it open as it closes keeps the WAL, and reads on; the close after that one folds it in.
+  const notes: string[] = [];
+  const audited = new TranscriptStore(killed, message => notes.push(message));
+  row(audited, 't4');
+  const audit = new Database(join(killed, 'transcripts', 'index.db'), { readonly: true });
+  const count = (): unknown => audit.query('SELECT COUNT(*) AS count FROM threads').get();
+  expect(count()).toEqual({ count: 4 });
+  audited.close();
+  expect([notes.length, count()]).toEqual([1, { count: 4 }]);
+  audit.close();
+  const last = new TranscriptStore(killed);
+  row(last, 't5');
+  last.close();
+  for (const [data, ids] of [[scratch, ['t1', 't2']], [killed, ['t1', 't2', 't3', 't4', 't5']]] as const) {
+    const reader = new TranscriptStore(data);
+    expect(reader.deleted().map(thread => thread.id)).toEqual([...ids]);
+    // Nothing was written: nothing to wait for either.
+    await reader.synced();
+    reader.close();
+    expect(readdirSync(join(data, 'transcripts'))).toEqual(['index.db']);
+  }
+});
+
 test('a measure writes nothing', async () => {
   const file = join(scratch, 's1.jsonl');
   writeFileSync(file, claudeSessionFixture('/work'));
@@ -431,6 +474,27 @@ test.each(['classic', 'delete'] as const)('%s has the Worker read what the purge
   expect(journal.getThread(threadId)).toBeNull();
   expect(existsSync(file)).toBe(false);
   expect(still).toEqual([true]);
+});
+
+test.each(['an open', 'a deleted'] as const)('%s conversation keeps its files and its place in the journal until its archive is on the disk', async state => {
+  await core();
+  const { threadId, file } = await importedThread();
+  const { journal, transcripts } = harness.core;
+  await client.call('settings.set', { transcriptStorage: { mode: 'storage' } });
+  await transcripts.run();
+  if (state === 'a deleted') await client.call('threads.remove', { threadId });
+  age(threadId, file, 40);
+  const held = (): boolean => journal.db.query('SELECT 1 FROM threads WHERE id = ?').get(threadId) !== null;
+  const synced = transcripts.store.synced.bind(transcripts.store);
+  transcripts.store.synced = () => Promise.reject(new Error('the disk does not answer'));
+  await transcripts.run();
+  expect(transcripts.progress().lastError).toBe('the disk does not answer');
+  expect(transcripts.store.sessions(threadId).map(session => session.id)).toContain(FIXTURE_SESSION_ID);
+  expect([existsSync(file), held()]).toEqual([true, true]);
+  transcripts.store.synced = synced;
+  await transcripts.run();
+  expect(transcripts.progress().lastError).toBeNull();
+  expect([existsSync(file), held()]).toEqual([false, state === 'an open']);
 });
 
 test('a restored conversation is not compacted, and a session another thread names keeps its files', async () => {

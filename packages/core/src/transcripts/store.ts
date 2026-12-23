@@ -13,8 +13,11 @@
 
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ArchivedFailure, ArchivedTranscript } from '@boite/contracts';
+import { messageOf } from '../errors.ts';
+import { WalCheckpoints } from '../journal/wal-checkpoints.ts';
 import { blobPath } from './archive.ts';
 import type { ArchiveResult } from './session.ts';
 import { sha256 } from './records.ts';
@@ -123,11 +126,14 @@ interface ThreadRow {
 
 export class TranscriptStore {
   readonly dir: string;
+  readonly #onError: (message: string) => void;
   #db: Database | null = null;
+  #checkpoints: WalCheckpoints | null = null;
   #reader: Database | null = null;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, onError: (message: string) => void = () => {}) {
     this.dir = join(dataDir, 'transcripts');
+    this.#onError = onError;
   }
 
   get blobsDir(): string { return join(this.dir, 'blobs'); }
@@ -136,12 +142,23 @@ export class TranscriptStore {
   /** Whether anything was ever archived: a read never creates the archive. */
   exists(): boolean { return this.#db !== null || existsSync(this.indexPath); }
 
-  /** The index to write to, made at the first write. A rollback journal, not a WAL: a reader leaves no file beside it. */
+  /**
+   * The index to write to, made at the first write. While it is open it has a WAL checkpointed from a Worker, as the
+   * journal does: with a rollback journal every commit waited for the disk, several times over, on the server's thread.
+   * `close` puts the rollback journal back, so that a reader leaves no file beside it.
+   */
   get db(): Database {
     if (this.#db !== null) return this.#db;
     mkdirSync(this.dir, { recursive: true });
     const db = new Database(this.indexPath, { create: true });
-    db.exec(SCHEMA);
+    try {
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL');
+      db.exec(SCHEMA);
+      this.#checkpoints = WalCheckpoints.start(db, this.indexPath, this.#onError);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
     this.#reader?.close();
     this.#reader = null;
     this.#db = db;
@@ -153,9 +170,24 @@ export class TranscriptStore {
     return this.#db ?? (this.#reader ??= new Database(this.indexPath, { readonly: true }));
   }
 
+  /**
+   * Resolves once every write so far is on the disk, waited for off this thread. A commit alone does not wait, so this
+   * comes before anything the archive replaces is removed. An erasure needs none: undone by a power cut, it is planned
+   * again at the next pass.
+   */
+  async synced(): Promise<void> {
+    if (this.#checkpoints === null) return;
+    const wal = await open(`${this.indexPath}-wal`, 'r+');
+    try { await wal.sync(); } finally { await wal.close(); }
+  }
+
   close(): void {
+    this.#checkpoints?.close();
+    try { this.#db?.exec('PRAGMA journal_mode = DELETE'); }
+    catch (error) { this.#onError(`still read as it closes, its WAL stays: ${messageOf(error)}`); }
     this.#db?.close();
     this.#reader?.close();
+    this.#checkpoints = null;
     this.#db = null;
     this.#reader = null;
   }

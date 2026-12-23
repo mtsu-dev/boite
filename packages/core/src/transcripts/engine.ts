@@ -106,7 +106,7 @@ export class Transcripts {
 
   constructor(core: Core) {
     this.#core = core;
-    this.store = new TranscriptStore(core.dataDir);
+    this.store = new TranscriptStore(core.dataDir, message => core.log('warn', `transcript index: ${message}`));
   }
 
   /** The delays in force, or null while no mode was ever picked. */
@@ -457,6 +457,7 @@ export class Transcripts {
     const added = this.#file(threadId, target, raw.source, session.rawBytes, session, thread)
       + session.blobs.reduce((sum, blob) => sum + blob.stored, 0);
     if (!remove) return -added;
+    await this.store.synced();
     return await this.#removeRaw(raw) - added;
   }
 
@@ -483,6 +484,8 @@ export class Transcripts {
   /** Removes the files of the sessions whose conversation just left the journal, and notes those that are gone. */
   async #removeLeft(sessions: readonly RawSession[]): Promise<number> {
     let freed = 0;
+    // The index alone says from here on whose they were, and what an erased conversation used.
+    await this.store.synced();
     for (const raw of sessions) {
       const named = sessionReferenced(this.#core.journal.db, raw.id);
       if (!named) freed += await this.#removeRaw(raw);
@@ -518,6 +521,7 @@ export class Transcripts {
         transcript: { source: raw.source, files: raw.files, toolResults: raw.toolResults, out: target.path, blobs: this.store.blobsDir, keepBlobs: true },
       });
       freed -= this.#file(thread.id, target, raw.source, session.rawBytes, session, this.#archived(thread)) + session.blobs.reduce((sum, blob) => sum + blob.stored, 0);
+      await this.store.synced();
       const after = this.#threads(step.threadId).get(step.threadId);
       // The archive stays either way; the files go only if the thread did not move meanwhile.
       if (after === undefined || after.rootId !== null || !QUIET.has(after.status) || after.updatedAt !== before) return freed;
@@ -555,6 +559,7 @@ export class Transcripts {
     }
     if (this.#halted() || !this.#current()) return -added;
     await readFamilyAhead(this.#core.journal, step.rootId);
+    await this.store.synced();
     // A session written while it was read is newer than its archive: the family stays for the next pass.
     for (const raw of step.threads.flatMap(member => member.sessions)) if (!(await this.#ready(raw))) return -added;
     // Asked again after the last wait, with nothing between it and the purge: a mode applied meanwhile keeps the family.

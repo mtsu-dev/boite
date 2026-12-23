@@ -4,10 +4,11 @@
  * (`artifact-retention-worker.ts`) since a session can be hundreds of
  * megabytes; it knows paths only, never the core.
  *
- * The archive is written beside its final name, read back whole and compared
- * by hash before it takes that name: a caller removes the provider's file only
- * after this resolves. Binary payloads go to the blob store once by the
- * SHA-256 of their bytes; a PNG or JPEG is stored as WebP when that is smaller.
+ * The archive is written beside its final name, put on the disk, read back
+ * whole and compared by hash before it takes that name: a caller removes the
+ * provider's file only after this resolves. Binary payloads go to the blob
+ * store once by the SHA-256 of their bytes; a PNG or JPEG is stored as WebP
+ * when that is smaller.
  */
 
 import { createWriteStream } from 'node:fs';
@@ -217,7 +218,7 @@ export class ArchiveWriter {
       return;
     }
     await mkdir(dirname(this.#temp), { recursive: true });
-    const file = createWriteStream(this.#temp);
+    const file = createWriteStream(this.#temp, { flush: true });
     file.once('error', error => this.#zstd.destroy(error));
     this.#zstd.pipe(file);
     this.#file = file;
@@ -247,7 +248,7 @@ export class ArchiveWriter {
       const held = await readFile(target).catch(() => null);
       if (held !== null && held.equals(shrunk.data)) continue;
       await mkdir(dirname(target), { recursive: true });
-      await writeFile(`${target}.partial`, shrunk.data);
+      await writeFile(`${target}.partial`, shrunk.data, { flush: true });
       await rename(`${target}.partial`, target);
     }
   }
