@@ -3,6 +3,7 @@
 
 use super::{
     Old,
+    agents::Agents,
     marks::{is_due, mark},
 };
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
     store::Tx,
     talk,
     team::{self, far::former},
-    turns, workflows,
+    turns, wakes, workflows,
 };
 use api::{
     ThreadId, Time, TurnId,
@@ -37,7 +38,8 @@ use std::fmt::Display;
 /// Why something is over, or waits: the old Boite may still be at it.
 const LEFT: &str = "This was under way in the Boite before this one, which may have gone on with it.";
 
-/// What a child was asked, for which step or council, and what its worktree had that was new.
+/// What a child was asked, for which step or council, what its worktree had that was new, and until when it stays though
+/// it is done, since a person brought it back.
 const GIVEN: &str = "
     SELECT json_object('task', task, 'profile_id', profile_id,
       'step', json((SELECT json_object('run', run_id, 'key', step_key) FROM workflow_steps
@@ -45,6 +47,8 @@ const GIVEN: &str = "
       'left', json((SELECT json_object('commits', coalesce(value ->> 'commits', 0),
           'dirty', json(iif(value ->> 'dirty', 'true', 'false')), 'error', value ->> 'error')
         FROM settings WHERE key = 'delegation-worktree:' || thread_id)),
+      'kept', (SELECT finished_at FROM settings JOIN turns ON turns.id = value ->> '$'
+        WHERE key = 'delegation-kept:' || delegated_agents.thread_id),
       'apart', json(iif(EXISTS (SELECT 1 FROM settings WHERE key = 'delegation-worktree:' || thread_id), 'true', 'false')))
     FROM delegated_agents WHERE thread_id = ?1
     UNION ALL SELECT json_object('task', '', 'profile_id', '', 'step', json_object('run', run_id, 'key', step_key))
@@ -54,6 +58,17 @@ const GIVEN: &str = "
 
 const AWAY: &str = "
     SELECT each.value FROM settings, json_each(settings.value) AS each WHERE settings.key = 'remote-delegates:' || ?1";
+
+/// The jobs that ended and that an agent had yet to hear of.
+const ENDED: &str = "
+    SELECT one.value FROM settings, json_each(settings.value -> ?1 -> 'pending') AS one WHERE settings.key = 'job-wakes'";
+
+/// The machine that a mochi goes to once nothing runs in its conversation.
+const LEAVES: &str = "
+    SELECT json_object('id', value ->> 'requestId', 'mochi', value ->> 'agentId', 'view', json_object(
+      'status', 'waiting', 'target', json_object('coreId', value ->> 'machine', 'machine', '', 'projectId', '', 'project', '')))
+    FROM settings JOIN agent_entities ON key = 'agents:move-queued:' || (data ->> 'agentId')
+    WHERE kind = 'session' AND id = ?1";
 
 /// The letters of a team, and those of a conversation to and from others. Nobody can say whether an uncertain one was
 /// read, so it is not read again. One that was still on its way arrives here, unless `?2` says why not, or goes on to
@@ -114,11 +129,14 @@ pub struct Beside {
     moved: Option<moves::Former>,
     move_note: Option<Notice>,
     links: Vec<LinkedPullRequest>,
+    settled: pulls::Asked,
+    ended: Vec<wakes::Ended>,
     asked: Vec<Question>,
     /// Who started it, if that was an agent.
     started: Option<start::Former>,
     requests: Vec<(String, TurnId)>,
     activity: Option<Activity>,
+    files: goals::Files,
     config: Option<Config>,
     given: Option<team::Given>,
     /// Its children on other machines, and its parent if that is on one.
@@ -130,6 +148,7 @@ pub struct Beside {
     posts: Vec<Post>,
     apps: Vec<panel_apps::Former>,
     heard: contacts::Heard,
+    agents: Agents,
 }
 
 impl Old {
@@ -148,6 +167,10 @@ impl Old {
             let sql = "SELECT one.value FROM settings, json_each(settings.value) AS one WHERE settings.key = ?1";
             watches = self.beside(format!("a watch of {id}"), sql, [format!("pr-watches:{id}")])?;
         }
+        let mut moved = self.kept("thread-machine-out", id)?;
+        if let Some(session) = thread.agent_session_id.filter(|_| self.goes_on()) {
+            moved = self.beside(format!("the move of the mochi of {id}"), LEAVES, [session])?.pop().or(moved);
+        }
         // A mochi is there before its conversation, if that is to come.
         let mochi = thread.agent_session_id.filter(|_| !self.goes_on());
         Ok(Beside {
@@ -156,13 +179,19 @@ impl Old {
             talk,
             watches,
             mochi: mochi.map(|session| self.mochi(session)).transpose()?.flatten(),
-            moved: self.kept("thread-machine-out", id)?,
+            moved,
             move_note: self.kept("move-note", id)?,
             links: self.kept("linked-pull-requests", id)?,
+            settled: self.kept("merged-pr-archive", id)?,
+            ended: match why {
+                Some(_) => vec![],
+                None => self.beside(format!("a job of {id} that ended"), ENDED, [id])?,
+            },
             asked: self.beside(format!("a question of {id}"), ASKED, [id])?,
             started: self.kept("spawn-origin", id)?,
             requests: self.beside(format!("a request of {id}"), REQUESTS, (id, Time::now() - turns::REPEATED))?,
             activity: self.kept("activity", id)?,
+            files: self.activity_files(id)?,
             config: self.kept("delegation", id)?,
             given: self.given(id)?,
             away: self.beside(format!("a subagent of {id} on another machine"), AWAY, [id])?,
@@ -173,7 +202,24 @@ impl Old {
             posts: self.beside(format!("a word of a council of {id}"), POSTS, [id])?,
             apps: self.panel_apps(id)?,
             heard: self.heard(id)?,
+            agents: self.what_agents_left(id)?,
         })
+    }
+
+    /// Those that wait for the first turn of a goal or a loop.
+    fn activity_files(&self, id: ThreadId) -> Result<goals::Files> {
+        let mut files = self.kept::<goals::Files>("activity-input", id)?;
+        for files in [&mut files.goal, &mut files.r#loop] {
+            for mut file in std::mem::take(files) {
+                match self.settle(&mut file) {
+                    Ok(()) => files.push(file),
+                    Err(error) => {
+                        self.stays(format!("a file for the goal or the loop of {id}"), error.into_anyhow())?
+                    }
+                }
+            }
+        }
+        Ok(files)
     }
 
     /// What a child was asked.
@@ -228,17 +274,19 @@ impl Beside {
         self.heard.take_over(tx, id, &mut self.letters)?;
         self.mochi.map_or(Ok(()), |mochi| mochis::take_over(tx, mochi, false))?;
         moves::take_over(tx, id, self.moved, self.move_note, why)?;
-        pulls::take_over(tx, id, self.links, self.watches)?;
+        pulls::take_over(tx, id, self.links, self.watches, self.settled)?;
         self.asked.into_iter().try_for_each(|asked| asks::take_over(tx, asked))?;
         self.started.map_or(Ok(()), |started| start::take_over(tx, id, started, why.is_none()))?;
         self.requests.iter().try_for_each(|(request, turn)| turns::remember_in(tx, id, request, *turn))?;
         self.talk.map_or(Ok(()), |(config, is_paused)| talk::take_over(tx, id, config, is_paused))?;
-        self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, why))?;
+        self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, &self.files, why))?;
         team::take_over(tx, id, self.config, self.given)?;
         former::take_over(tx, id, self.away, self.parent, why)?;
         self.letters.iter().try_for_each(|letter| letters::take_over(tx, letter))?;
+        wakes::take_over(tx, id, self.ended)?;
         self.runs.into_iter().try_for_each(|run| workflows::take_over(tx, run, why, old))?;
         self.councils.into_iter().try_for_each(|council| council::take_over(tx, council, &self.posts, why, old))?;
-        self.apps.iter().try_for_each(|app| panel_apps::take_over(tx, app))
+        self.apps.iter().try_for_each(|app| panel_apps::take_over(tx, app))?;
+        self.agents.take_over(tx, id)
     }
 }

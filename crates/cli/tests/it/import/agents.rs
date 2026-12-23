@@ -1,0 +1,141 @@
+//! What the agents of the Boite before this one had going when it ended, and what they knew.
+
+use super::{
+    Before, logged,
+    next::{all_here, turns, until},
+};
+use crate::core::{Core, Folder, holds};
+use api::{Empty, Time, accounts, turns::TurnStatus};
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::fs;
+
+const LOST: &str = "Background work did not finish before the agent process exited: \"the build\".";
+const SINCE: &str = "It then went on with another agent";
+const ALL: &str = "Continue this existing conversation";
+
+/// Its work ended with that Boite, and nobody told it. What it had yet to be told of is said with the next prompt, once.
+#[tokio::test]
+async fn an_agent_hears_of_the_work_it_left_running() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [left, lost, away] = [1, 2, 3].map(|number| before.thread(number, 900 - number));
+    before.db.execute_batch("CREATE TABLE background_observations (thread_id, payload)").unwrap();
+    for (number, thread) in (1..).zip([left, lost, away]) {
+        let turn = before.turn(thread, number, "done", "do it");
+        for (state, at) in [("running", 7), ("completed", 6)].into_iter().filter(|_| thread != lost) {
+            let is_over = state != "running";
+            let record = json!({ "id": state, "kind": "shell", "description": "the tests", "toolId": null,
+                "startedAt": 5, "threadId": thread, "providerId": "echo", "sessionGeneration": 0, "parentTurnId": turn,
+                "checkpointTurnId": turn, "state": state, "observedAt": at, "finishedAt": is_over.then_some(at),
+                "reason": is_over.then_some("provider-reported") });
+            let sql = "INSERT INTO background_observations VALUES (?1, ?2)";
+            before.db.execute(sql, params![thread.to_string(), record.to_string()]).unwrap();
+        }
+    }
+    before.set(away, "archived = 1");
+    let shown = json!({ "id": format!("msg_{:020}", 2), "line": LOST });
+    let batches = json!([shown, { "id": format!("msg_{:020}", 77), "line": "So did the tests." }, { "line": 5 }]);
+    before.keep(&format!("background-loss:{lost}"), &batches);
+    before.left();
+
+    let mut core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let is_over =
+        |turns: &[_]| turns.len() == 2 && turns.iter().all(|turn: &api::turns::Turn| turn.finished_at.is_some());
+    until(&core, left, "another agent looks at it", is_over).await;
+    let why = "Background work you started (the tests) ended without waking you: Boite or the PC restarted.";
+    assert_eq!(core.was_told(left, why).await, 1);
+    let ends = async |thread| {
+        let history = core.open(thread).await["backgroundHistory"].take();
+        history.as_array().unwrap().iter().map(|one| json!([one["state"], one["reason"]])).collect::<Vec<_>>()
+    };
+    let completed = json!(["completed", "provider-reported"]);
+    assert_eq!(ends(left).await, [completed.clone(), json!(["cancelled", "core-restarted"])]);
+    assert_eq!(ends(away).await, [completed, json!(["cancelled", "session-ended"])]);
+    assert_eq!(turns(&core, away).await.len(), 1);
+
+    let told = core.answer(lost, "and now").await;
+    let owed = format!("[Boite: {LOST} Check the work before rerunning it.]");
+    holds(&told, &[&owed, "[Boite: So did the tests. Check the work before rerunning it.]", "and now"]);
+    assert_eq!(core.answer(lost, "once more").await, "once more");
+    core.stop().await;
+    assert!(logged(&folder).contains(&format!("the lost background work of {lost} stays there: ")));
+}
+
+/// An account that a conversation comes back to knows it until it left. A session that was made shorter while its
+/// conversation went on knows it until then.
+#[tokio::test]
+async fn an_agent_is_told_what_it_missed_there() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let second = folder.path().join("second");
+    fs::create_dir(&second).unwrap();
+    let other = "acc_00000000000000000002";
+    let sql = "INSERT INTO accounts VALUES (?1, 'echo', 'Second', ?2, 'ok', NULL, 2)";
+    before.db.execute(sql, [other, &second.to_string_lossy()]).unwrap();
+    let [moved, after, inside, begun] = [1, 2, 3, 4].map(|number| {
+        let thread = before.thread(number, 900 - number);
+        before.set(thread, "session_id = 'now', session_generation = 1");
+        let said = [(0, "blue widgets"), (1, "red ones")];
+        (thread, said.map(|(at, words)| before.turn(thread, 2 * number + at, "done", words)))
+    });
+    let (thread, [first, _]) = moved;
+    let saved = json!({ "providerId": "echo", "sessionId": "first", "resumeAt": null, "cwd": "/", "generations": [0],
+        "after": { "turnId": first, "afterPart": null }, "context": { "tokens": 1200, "window": null, "at": 1 },
+        "model": null, "savedAt": Time::now() });
+    before.keep(&format!("account-sessions:{thread}"), &json!({ "saved": { other: saved, "nobody": 5 } }));
+    let part = json!({ "messageId": format!("msg_{:020}", 1), "part": 3 });
+    for ((thread, turns), at, part) in [(after, 0, Value::Null), (inside, 1, part.clone()), (begun, 0, part)] {
+        let mut tail = json!({ "generation": 1, "after": turns[at] });
+        if !part.is_null() {
+            tail["afterPart"] = part;
+        }
+        before.keep(&format!("compaction-tail:{thread}"), &tail);
+    }
+    before.left();
+
+    let mut core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let accounts = core.call::<accounts::List>(Empty {}).await;
+    let second = accounts.iter().find(|account| account.label == "Second").expect("it is another account").id;
+    let back = core.change(thread, json!({ "accountId": second, "requireSavedSession": true })).await;
+    assert_eq!((back.session_id.as_deref(), back.context.map(|context| context.tokens)), (Some("first"), Some(1200)));
+    for (thread, _) in [moved, after, inside] {
+        let told = core.answer(thread, "and now").await;
+        holds(&told, &[SINCE, "User: red ones", "and now"]);
+        assert!(!told.contains("blue widgets"), "it knows that: {told}");
+        assert_eq!(core.answer(thread, "once more").await, "once more");
+    }
+    let told = core.answer(begun.0, "and now").await;
+    holds(&told, &[ALL, "User: blue widgets", "User: red ones", "and now"]);
+    assert!(turns(&core, thread).await.iter().all(|turn| turn.status == TurnStatus::Done));
+    core.stop().await;
+    assert!(logged(&folder).contains(&format!("a session of {thread} with another account stays there: ")));
+}
+
+/// A person still reads which programs were ended for their memory, and the agent hears of the one that it had yet to.
+#[tokio::test]
+async fn what_was_ended_for_its_memory_stays_known() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 900);
+    before.turn(thread, 1, "done", "do it");
+    let anchor = json!({ "messageId": format!("msg_{:020}", 2), "partIndex": 1 });
+    let ended = json!({ "threadId": thread, "pid": 7, "exe": "make", "bytes": 5, "state": "critical", "at": 5,
+        "anchor": anchor, "kind": "killed", "reason": "machine", "limitBytes": 9 });
+    for payload in [&ended, &json!({ "at": 6 })] {
+        let sql = "INSERT INTO events (thread_id, ts, type, version, payload) VALUES (?1, 5, 'thread.memory', 1, ?2)";
+        before.db.execute(sql, params![thread.to_string(), payload.to_string()]).unwrap();
+    }
+    before.keep(&format!("memory-notices:{thread}"), &json!([{ "id": "mem_1", "text": "Boite stopped make." }]));
+    before.left();
+
+    let mut core = Core::start(&folder).await;
+    all_here(&folder).await;
+    assert_eq!(core.open(thread).await["memoryEvents"], json!([ended]));
+    holds(&core.answer(thread, "and now").await, &["Boite stopped make.", "and now"]);
+    assert_eq!(core.answer(thread, "once more").await, "once more");
+    core.stop().await;
+    assert!(logged(&folder).contains(&format!("a program of {thread} that was ended stays there: ")));
+}

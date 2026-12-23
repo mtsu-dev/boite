@@ -105,3 +105,36 @@ async fn contacts_come_with_all_that_is_between_them() {
     core.stop().await;
     assert!(logged(&folder).contains("one of contacts stays there: "));
 }
+
+/// What a contact asked for is done without the tools of the owner, as there.
+#[tokio::test]
+async fn who_works_for_a_contact_still_has_no_tools_of_the_owner() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [own, said, started, older, plain] = [1, 2, 3, 4, 5].map(|number| before.thread(number, 900 - number));
+    a_mochi(&before, own);
+    let builtin = "UPDATE agent_entities SET data = json_set(data, '$.builtin', 'contacts') WHERE kind = 'profile'";
+    before.db.execute(builtin, []).unwrap();
+    let gone = "thr_00000000000000000066";
+    for (thread, by, for_contact) in [(said, gone, true), (started, &*own.to_string(), false), (older, gone, false)] {
+        let mut origin = json!({ "origin": { "threadId": by, "title": "The Operator" }, "reported": true });
+        if for_contact {
+            origin["fromContact"] = json!(true);
+        }
+        before.keep(&format!("spawn-origin:{thread}"), &origin);
+    }
+    let ledger = json!([{ "threadId": older, "requestId": "contacts-ask" }, { "threadId": plain, "requestId": "x" }]);
+    before.keep(&format!("spawns:{gone}"), &ledger);
+    let origin = json!({ "origin": { "threadId": gone, "title": "Another" }, "reported": true });
+    before.keep(&format!("spawn-origin:{plain}"), &origin);
+    before.left();
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let held = async |thread| core.open(thread).await["contactToolsHeld"].clone();
+    for thread in [said, started, older] {
+        assert_eq!(held(thread).await, true, "{thread}");
+    }
+    assert_eq!(held(plain).await, false);
+    core.stop().await;
+}

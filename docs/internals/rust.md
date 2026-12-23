@@ -416,9 +416,19 @@ as it is here.
   person answered and the agent had not heard, which it is told as a prompt; what
   was read; who waits for its first answer. Of a mochi (`habits.rs`): its desk,
   the notes of its nights, what it merged and can undo, what its person said.
-  Of contacts (`contacts.rs`): settings, requests, messages, cards, and the
-  mentions that wait for the Operator. What cannot be read stays there alone, with
-  a line in the log that names it, and the last line says how many these were.
+  Of contacts (`contacts.rs`): settings, requests, messages, cards, the mentions
+  that wait for the Operator, and that who works for a contact has no tools of the
+  owner. What cannot be read stays there alone, with a line in the log that names
+  it, and the last line says how many these were. [What nobody
+  reads](taking-over.md) is a list with reasons.
+- An agent is told what it lost: the background work it had, as after any end of
+  a core, and what was said before when no session of it is left. The sessions
+  that a conversation has at other accounts go on too (`agents.rs`, `left.rs`). A
+  job of BoiteOS that ended meanwhile wakes it.
+- The other machines of the group hear what they had yet to hear (`group.rs`):
+  stops of subagents, and how those stand that work here. A mochi that waited to
+  go to one goes. A pass that a mochi had going is over, and the mochi gets back
+  what that one was told.
 - A key of the old Boite that is there and cannot be read stops the first start,
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.
@@ -464,7 +474,8 @@ erased here before that is gone for both.
 Terminals of the old core end, and so do its agents: their turns go on in new
 ones. A pull request that is watched tells a failed check once more. What does
 not come is the goal, workflows and councils of a deleted conversation, and
-incognito conversations, which never outlive their core.
+incognito conversations, which never outlive their core. The rest is
+[on its own page](taking-over.md).
 
 The old journal may be very large. The proposal, which nothing does yet: once
 it has all been here for 30 days, and nothing in the trash has its words there,

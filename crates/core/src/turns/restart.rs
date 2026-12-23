@@ -6,12 +6,13 @@
 use super::{
     check,
     ends::Again,
-    last, prepare, pump, put_prompt, read_letters, resume,
+    has_running, last, prepare, pump, put_prompt, read_letters, resume,
     run::Run,
     session::{agent::Agent, follow, lost, wake},
+    work_lost,
 };
 use crate::{
-    App,
+    App, background,
     error::{Result, log},
     goals, import, moves, pulls,
     store::Tx,
@@ -20,7 +21,7 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    threads::Thread,
+    threads::{BackgroundEnd, BackgroundRecord, Thread},
     turns::{HoldReason, QueueHold, Retry, Turn},
 };
 use host::Status;
@@ -44,6 +45,8 @@ pub struct Arrival {
     pub retry: Option<Retry>,
     /// What a person answered its agent, which never heard it.
     pub answers: Vec<String>,
+    /// What its agent had running at rest or in a turn.
+    pub work: Vec<BackgroundRecord>,
 }
 
 /// The core ends and its agents with it. The next one finds each conversation as it is now.
@@ -105,13 +108,19 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
 
 /// A conversation of the Boite before this one goes on with all that was under way in it, as [after](recover) any other
 /// absence. It is called once the whole of it is here, in the change that says so.
-pub fn came_in(tx: &mut Tx, thread: ThreadId, Arrival { is_recent, is_closed, retry, answers }: Arrival) -> Result<()> {
+pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
+    let Arrival { is_recent, is_closed, retry, answers, mut work } = arrival;
     if !is_recent || is_closed {
         hold_old_prompts(tx, Some(thread))?;
     }
     goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;
     workflows::came_in(tx, thread, is_recent && !is_closed)?;
+    let (left, was_at_rest) = (background::names(&work), !has_running(tx, thread)?);
+    background::lose(tx, thread, &mut work, vec![], BackgroundEnd::CoreRestarted)?;
     lost(tx, thread, UPDATED, if is_recent && !is_closed { Again::AfterCrash } else { Again::IfAsked })?;
+    if was_at_rest && is_recent && !is_closed && !left.is_empty() {
+        work_lost(tx, thread, left)?;
+    }
     if let Some(retry) = retry.filter(|_| !is_closed)
         && let Some(turn) = last(tx, thread)?.filter(|turn| turn.id == retry.turn_id)
     {

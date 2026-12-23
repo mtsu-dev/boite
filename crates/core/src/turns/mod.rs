@@ -33,7 +33,7 @@ pub use begin::{begin_waiting, let_go, pump, says_loss};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full};
 pub use ends::{Again, End};
-pub use left::{can_come_back, moves, session as session_of};
+pub use left::{Saved, can_come_back, moves, session as session_of, take_over as sessions_left};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{

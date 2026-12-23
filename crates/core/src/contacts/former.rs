@@ -110,6 +110,9 @@ pub struct Heard {
     /// The letters that were let in and that nobody read yet, each by a hash of its words.
     trusted: Option<Vec<String>>,
     tools_held: Option<bool>,
+    /// A contact asked for what it does, so it has no tools of the owner whatever it read.
+    #[serde(skip)]
+    pub works_for_one: bool,
 }
 
 impl Heard {
@@ -129,7 +132,8 @@ impl Heard {
             let is_read = |it: &&Letter| matches!(it.status, LetterStatus::Delivered | LetterStatus::Uncertain);
             letters.iter().filter(is_read).any(|it| it.contact.is_some() && it.created_at > at)
         };
-        let any = self.tools_held.unwrap_or_else(|| self.trusted_at.map_or(!self.peers.is_empty(), read_since));
+        let read_some = || self.trusted_at.map_or(!self.peers.is_empty(), read_since);
+        let any = self.works_for_one || self.tools_held.unwrap_or_else(read_some);
         let from = if self.legacy { self.holders.unwrap_or(self.peers) } else { vec![] };
         if any || !from.is_empty() { Read { any, from }.put(tx, thread) } else { Ok(()) }
     }

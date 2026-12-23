@@ -15,6 +15,7 @@ use super::{
     trash::{in_trash, is_deleted, is_known},
 };
 use crate::{
+    background,
     error::{Result, log},
     messages, mochis,
     store::{Db, Tx},
@@ -72,7 +73,10 @@ impl Old {
         self.desks()?;
         // It erases these when it ends, unless it had no time to.
         let private = "SELECT json_array(account_id, session_id) FROM threads
-            WHERE coalesce(incognito, 0) AND session_id IS NOT NULL";
+            WHERE coalesce(incognito, 0) AND session_id IS NOT NULL
+            UNION SELECT json_array(saved.key, saved.value ->> 'sessionId') FROM threads
+              JOIN settings ON settings.key = 'account-sessions:' || threads.id,
+              json_each(settings.value, '$.saved') AS saved WHERE coalesce(incognito, 0)";
         let private = self.beside("what an incognito conversation left", private, [])?;
         transcripts::leave(self.app, private.into_iter().collect());
         let queued = "SELECT json_quote(id) FROM composer_records WHERE section = 'inputs' AND value IS NOT NULL";
@@ -93,6 +97,10 @@ impl Old {
             return Ok(None);
         }
         let mut turns = if is_under_way && trash.is_none() { self.turns_left(&thread)? } else { vec![] };
+        if self.is_pass(id)? {
+            log!("import: {id}, a pass of a mochi, was under way: it is over, and the next one looks again");
+            (thread.archived, thread.archived_at) = (true, Some(Time::now()));
+        }
         turns.retain(|turn| matches!(turn.status, TurnStatus::Running | TurnStatus::Queued));
         if let Some(turn) = turns.first() {
             let is_running = turn.status == TurnStatus::Running;
@@ -112,9 +120,17 @@ impl Old {
         Ok(Some(Outline { thread, turns, mochi, trash: trash.map(|(_, root, at, _)| (*root, *at)) }))
     }
 
-    /// The turns of a conversation. Those that were cut when that Boite ended are under way again.
+    fn is_pass(&self, id: ThreadId) -> Result<bool> {
+        Ok(!self.rows::<bool>(rows::PASS, [id])?.is_empty())
+    }
+
+    /// The turns of a conversation. Those that were cut when that Boite ended are under way again, but for those of a
+    /// pass.
     fn turns_left(&self, thread: &Thread) -> Result<Vec<Turn>> {
         let mut turns = self.turns(thread)?;
+        if self.is_pass(thread.id)? {
+            return Ok(turns);
+        }
         for turn in &mut turns {
             if let Some(was) = self.left.cut.get(&turn.id) {
                 (turn.status, turn.finished_at, turn.error) = (*was, None, None);
@@ -155,6 +171,8 @@ impl Old {
         if gone > 0 {
             log!("import: {gone} conversations left the trash: the settings keep none that was deleted that long ago");
         }
+        // Whether a child is over is only known with its turns and its letters.
+        team::sweep(self.app)?;
         let whole = self.whole()?;
         self.app.write(|tx| tx.put_document(DONE, &whole))?;
         log!(Info, "import: the words of {} conversations in the trash stay in that journal", coming.asleep());
@@ -259,7 +277,11 @@ impl Old {
         let (now, was_asleep) = (tx.now, came(tx, id)? == Some(ASLEEP));
         let thread = tx.find::<Thread>(id)?.filter(|_| !was_asleep);
         tx.put_document(&mark(id), &thread.as_ref().map_or(now, |thread| thread.updated_at))?;
-        if thread.is_none_or(|thread| thread.archived) {
+        let is_archived = thread.as_ref().map(|thread| thread.archived);
+        if is_archived == Some(true) {
+            background::cancel(tx, id, &mut self.running(id)?)?;
+        }
+        if is_archived.unwrap_or(true) {
             return turns::lost(tx, id, turns::UPDATED, turns::Again::IfAsked);
         }
         titles::consider(tx, id)?;

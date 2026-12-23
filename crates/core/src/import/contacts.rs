@@ -33,6 +33,16 @@ const READ: &str = "
     WHERE thread_id = ?1 AND direction = 'in' AND status IN ('delivered', 'uncertain')
       AND data ->> '$.contact.coreId' IS NOT NULL";
 
+/// Whether a conversation works for a contact: the core said so, or their Operator started it, if it was not replaced since.
+const FOR_CONTACT: &str = "
+    SELECT 'true' FROM settings WHERE key = 'spawn-origin:' || ?1 AND (value ->> 'fromContact'
+      OR value -> 'origin' ->> 'threadId' IN (SELECT own.data ->> 'threadId' FROM agent_entities AS own
+        JOIN agent_entities AS profile ON profile.kind = 'profile' AND profile.id = own.data ->> 'agentId'
+        WHERE own.kind = 'session' AND profile.data ->> 'builtin' = 'contacts')
+      OR EXISTS (SELECT 1 FROM settings AS started, json_each(started.value) AS one
+        WHERE started.key = 'spawns:' || (settings.value -> 'origin' ->> 'threadId')
+          AND one.value ->> 'threadId' = ?1 AND one.value ->> 'requestId' LIKE 'contacts-%'))";
+
 impl Old {
     pub(super) fn contacts(&self) -> Result<()> {
         let former = contacts::Former {
@@ -80,12 +90,14 @@ impl Old {
         self.beside(format!("one of {name}"), EACH, [name])
     }
 
-    /// What a conversation read of contacts.
+    /// What a conversation heard of contacts: their letters, or what it is to do.
     pub(super) fn heard(&self, id: ThreadId) -> Result<contacts::Heard> {
         let name = format!("shared-file-letters:{id}");
-        match self.setting::<Option<contacts::Heard>>(&name)? {
-            Some(heard) => Ok(heard),
-            None => Ok(contacts::Heard::unseen(self.beside(name, READ, [id])?)),
-        }
+        let mut heard = match self.setting::<Option<contacts::Heard>>(&name)? {
+            Some(heard) => heard,
+            None => contacts::Heard::unseen(self.beside(name, READ, [id])?),
+        };
+        heard.works_for_one = !self.beside::<bool>(format!("whom {id} works for"), FOR_CONTACT, [id])?.is_empty();
+        Ok(heard)
     }
 }

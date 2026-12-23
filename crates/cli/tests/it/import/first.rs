@@ -99,7 +99,7 @@ async fn what_cannot_be_counted_holds_up_no_conversation() {
     let threads = long(&before, 3, 5);
     let usage = json!({ "inputTokens": 1, "outputTokens": 1, "cacheReadTokens": 0, "cacheWriteTokens": 0,
         "costUsdEquivalent": null });
-    let sql = "INSERT INTO removed_turn_usage VALUES (5, 'echo', NULL, ?1)";
+    let sql = "INSERT INTO removed_turn_usage VALUES (5, 'echo', NULL, ?1, 0)";
     before.db.execute(sql, [usage.to_string()]).unwrap();
     before.left();
     let core = Core::start(&folder).await;

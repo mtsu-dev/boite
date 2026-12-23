@@ -120,6 +120,6 @@ impl Old {
         });
         let Left { is_recent, is_closed, .. } = self.left;
         let answers = self.kept::<Unheard>("deferred-answers", id)?.held;
-        Ok(Arrival { is_recent, is_closed, retry, answers })
+        Ok(Arrival { is_recent, is_closed, retry, answers, work: self.running(id)? })
     }
 }

@@ -77,6 +77,29 @@ pub fn ended(db: &Db, thread: ThreadId) -> Result<Vec<BackgroundRecord>> {
     Ok(Ended::of(db, thread)?.0)
 }
 
+/// What ended in the Boite before this one, and what its agent has yet to be told of it. The message that shows it may be
+/// gone.
+pub fn take_over(
+    tx: &mut Tx,
+    thread: ThreadId,
+    ended: Vec<BackgroundRecord>,
+    losses: Vec<(MessageId, String)>,
+) -> Result<()> {
+    if !ended.is_empty() {
+        Ended(ended).put(tx, thread)?;
+    }
+    for (message, line) in losses {
+        let shown = tx.one::<i64>("SELECT seq FROM messages WHERE id = ?1 AND thread = ?2", (message, thread))?;
+        owe(tx, thread, untold(&line), shown.map(|at| (at, line)))?;
+    }
+    Ok(())
+}
+
+/// What the next prompt says of a loss that the conversation shows as `line`.
+fn untold(line: &str) -> String {
+    format!("[Boite: {line} Check the work before rerunning it.]")
+}
+
 /// The agent tells what it has running now. What it no longer tells of has ended, one way or another.
 pub fn follow(
     tx: &mut Tx,
@@ -212,7 +235,7 @@ pub fn lose(
     let text = format!("Background work did not finish before the agent process exited: {names}.");
     let last = "SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1";
     let shown = tx.one::<TurnId>(last, [thread])?.map(|turn| show(tx, thread, turn, &text)).transpose()?;
-    owe(tx, thread, format!("[Boite: {text} Check the work before rerunning it.]"), shown.map(|at| (at, text)))?;
+    owe(tx, thread, untold(&text), shown.map(|at| (at, text)))?;
     tell_waiting(tx, thread)?;
     let state = if why == BackgroundEnd::CoreRestarted { BackgroundState::Cancelled } else { BackgroundState::Ended };
     finish(tx, thread, std::mem::take(known), state, why, known)?;

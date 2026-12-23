@@ -32,7 +32,9 @@ pub const PROJECTS: &str = projects!("", " FROM projects WHERE removed_at IS NUL
 pub const GONE: &str = projects!(
     "json_array(",
     ", removed_at, json((SELECT json_group_array(threads.id) FROM threads WHERE project_id = projects.id
-        AND NOT threads.archived AND threads.id NOT IN (SELECT thread_id FROM thread_deletions))))
+        AND (NOT threads.archived OR threads.id IN (SELECT one.value FROM settings, json_each(settings.value) AS one
+          WHERE settings.key = 'removed-project-open:' || projects.id))
+        AND threads.id NOT IN (SELECT thread_id FROM thread_deletions))))
       FROM projects WHERE removed_at IS NOT NULL"
 );
 
@@ -95,6 +97,13 @@ pub const HELPERS: &str = "
 
 /// Who ever worked for a conversation.
 pub const CHILDREN: &str = "SELECT json_quote(id) FROM threads WHERE parent_thread_id = ?1";
+
+/// Whether a conversation is a pass that a mochi had going: over its notes, for a routine or to sort a mail. Its core
+/// waited for the answer, which nobody else can read.
+pub const PASS: &str = "
+    SELECT 'true' FROM threads WHERE id = ?1 AND NOT archived AND (EXISTS (SELECT 1 FROM settings
+        WHERE key IN ('agents:apart-run:' || ?1, 'agents:tidy-run:' || ?1, 'agents:keeper:' || ?1))
+      OR EXISTS (SELECT 1 FROM delegated_agents WHERE thread_id = ?1 AND profile_id = 'mail-sort'))";
 
 /// The salon of a council is a child here, of the conversation that started it.
 pub const THREAD: &str = "

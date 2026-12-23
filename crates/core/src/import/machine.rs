@@ -14,27 +14,24 @@ use crate::{
     devices::{self, Paired},
     error::{Error, Result, log},
     gateway,
-    group::{
-        self, links,
-        readers::{self, Granted},
-    },
     keys::Former,
-    limits, mochis, moves, providers, settings,
+    limits, mochis, providers, settings,
     store::{Db, Tx},
     token, transcripts,
+    usage::UNSURE,
     whips::{self, Crack},
-    workflows,
+    windows, workflows,
 };
 use api::{
-    AccountId, Time,
+    AccountId, ProjectId, Time,
     brain::{AutoPull, Config},
     mochis::Limits,
-    talk::Peer,
+    windows::AllowedApp,
     workflows::Template,
 };
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json, value::RawValue};
-use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+use std::{collections::BTreeMap, ffi::OsStr, fs, path::Path, time::Duration};
 
 /// The settings that stay off.
 const HELD: [&str; 11] = [
@@ -63,6 +60,10 @@ const DEVICES: &str = "
       WHERE settings.key = 'group:sessions')";
 
 const WHIPS: &str = "SELECT json_array(at, thread_id, title, project_id, provider_id, model) FROM whips ORDER BY at";
+/// The programs whose windows the agents of a project may see and use.
+const PROGRAMS: &str =
+    "SELECT json_array(project_id, json_object('path', path, 'process', process, 'addedAt', added_at))
+    FROM window_allowlist ORDER BY added_at";
 const TEMPLATES: &str = "SELECT data FROM workflow_templates ORDER BY rowid";
 /// How long a person can go back to that Boite without losing the end of what an agent remembers.
 const RETURN: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -73,12 +74,13 @@ fn spent(mode: Mode) -> String {
     format!(
         "WITH left_there AS (SELECT threads.id, provider_id, model
              FROM threads WHERE id IN (SELECT id FROM ({all}) WHERE why <> '{private}')),
-           spent AS (SELECT finished_at, usage, provider_id AS provider, model FROM removed_turn_usage
+           spent AS (SELECT finished_at, usage, provider_id AS provider, model, iif(unsure, '{UNSURE}', NULL) AS whose
+             FROM removed_turn_usage
              UNION ALL
              SELECT finished_at, usage, iif(execution IS NULL, provider_id, execution ->> 'providerId'),
-               iif(execution IS NULL, model, coalesce(execution ->> 'effectiveModel', execution ->> 'model'))
+               iif(execution IS NULL, model, coalesce(execution ->> 'effectiveModel', execution ->> 'model')), NULL
              FROM left_there JOIN turns ON thread_id = left_there.id WHERE finished_at IS NOT NULL)
-         SELECT json_object('finishedAt', finished_at, 'usage', {usage},
+         SELECT json_object('finishedAt', finished_at, 'usage', {usage}, 'threadId', whose,
            'execution', json_object('providerId', provider, 'model', model)) FROM spent"
     )
 }
@@ -108,6 +110,7 @@ impl Old {
         let paused = self.setting::<Option<Limits>>("agents:limits")?.unwrap_or(Limits { paused: false });
         let whips = self.beside::<Crack>("a crack of the whip", WHIPS, [])?;
         let templates = self.beside::<Template>("a workflow that was kept", TEMPLATES, [])?;
+        let programs = self.beside::<(ProjectId, AllowedApp)>("a program that a project allows", PROGRAMS, [])?;
         // That Boite reads what its agents wrote as they left it: until it is sure to stay away, all of it stays so.
         let packs = if self.goes_on() { RETURN } else { transcripts::DAY };
         self.app.write(|tx| {
@@ -121,6 +124,7 @@ impl Old {
                 under(tx, gateway::TOKEN, token)?;
                 whips::take_over(tx, &whips)?;
                 workflows::take_over_templates(tx, templates)?;
+                windows::take_over(tx, programs)?;
                 // Their folders are the same: two nights at once would write the same memory.
                 let limits = if self.lives_on() { Limits { paused: true } } else { paused };
                 if limits.paused {
@@ -140,27 +144,6 @@ impl Old {
         })?;
         let drafts = "SELECT json_quote(id) FROM composer_records WHERE section = 'drafts'";
         self.rows::<String>(drafts, [])?.iter().try_for_each(|id| self.draft("drafts", id))
-    }
-
-    /// The machines that are linked to this one by hand, and the group that it is in: both go on with this core in its
-    /// place.
-    pub(super) fn group(&self) -> Result<()> {
-        let links = self.setting::<Vec<Peer>>("coordination:peers")?;
-        self.app.write(|tx| if is_new(tx, "links")? { links::take_over(tx, links) } else { Ok(()) })?;
-        let Some(roster) = self.setting::<Option<group::Roster>>("group")? else { return Ok(()) };
-        let seen = self.setting("group:member-last-seen")?;
-        let readers = self.setting::<BTreeMap<String, Granted>>("coordination:group-reads")?;
-        let answers = "SELECT json_array(key, json(value)) FROM settings
-            WHERE key LIKE 'thread-machine-receipt:%' OR key LIKE 'agents:moved-in:%'";
-        let answers = self.beside::<(String, Value)>("an answer to a machine", answers, [])?;
-        self.app.write(|tx| {
-            if !is_new(tx, "group")? {
-                return Ok(());
-            }
-            group::take_over(tx, &roster, &seen)?;
-            readers::take_over(tx, readers)?;
-            answers.into_iter().try_for_each(|(name, answer)| moves::answered(tx, &name, answer))
-        })
     }
 
     /// Whose own login a person took out, which ones were refused, and at which share of a plan they want to hear of it.
@@ -202,20 +185,22 @@ impl Old {
 
     /// The agents that a person described, a file each.
     fn agents(&self) -> Result<()> {
-        if self.goes_on() {
-            return Ok(());
-        }
         let ours = self.app.dir.join("providers");
         for file in fs::read_dir(self.folder.join("providers")).into_iter().flatten() {
             let file = file?.path();
-            let Some(name) = file.file_name().filter(|_| file.extension().is_some_and(|it| it == "json")) else {
+            let Some(name) = file.file_name().and_then(OsStr::to_str) else { continue };
+            // One that a person removes is set aside before it is gone for good, and that Boite may have ended between.
+            let aside = name.strip_suffix(".removing");
+            let name = aside.unwrap_or(name);
+            let is_gone = aside.is_some() && self.kept::<bool>("provider-removed", name)?;
+            if !name.ends_with(".json") || is_gone || aside.is_none() && self.goes_on() {
                 continue;
-            };
+            }
             fs::create_dir_all(&ours)?;
             if !ours.join(name).exists()
                 && let Err(error) = fs::copy(&file, ours.join(name))
             {
-                log!("import: the agent {} stays there: {error}", name.display());
+                log!("import: the agent {name} stays there: {error}");
             }
         }
         Ok(())

@@ -11,11 +11,13 @@
 //!
 //! What cannot be read is told, and stays there.
 
+mod agents;
 mod archive;
 mod beside;
 mod coming;
 mod contacts;
 mod disk;
+mod group;
 mod habits;
 pub mod keeper;
 mod left;

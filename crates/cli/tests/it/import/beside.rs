@@ -9,14 +9,16 @@ use super::{
     people::contact,
 };
 use crate::{
-    core::{Core, Folder, soon},
+    core::{Core, Folder, PIXEL, soon, words},
     group::AsItIs,
 };
 use api::{
     Empty, ThreadId, Time, accounts,
     letters::LetterStatus,
+    messages::Part,
     talk, threads,
     turns::{HoldReason, TurnStatus},
+    wakes,
 };
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -200,4 +202,82 @@ async fn what_was_known_of_the_logins_is_known() {
     let told = json!({ ACCOUNT: { "set": { "weekly": [50, 10] }, "told": { "seven_day": [50, 99] } } });
     assert_eq!(kept("limits.alerts"), told);
     core.stop().await;
+}
+
+/// What a loop was given goes with its first turn, which had not begun.
+#[tokio::test]
+async fn the_files_of_a_loop_wait_for_its_first_turn() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 900);
+    before.turn(thread, 1, "done", "good morning");
+    let course = json!({ "status": "active", "iterations": 0, "error": null, "prompt": "water it",
+        "intervalMs": 60 * MINUTE, "maxIterations": 1, "nextRunAt": Time::now().0 - 1, "history": [] });
+    let activity = json!({ "goal": null, "loop": course, "tasks": [], "tasksDismissed": false });
+    before.keep(&format!("activity:{thread}"), &activity);
+    let file = |name: &str, data: &str| json!({ "kind": "image", "mimeType": "image/png", "data": data, "name": name });
+    let files = json!([file("plant.png", PIXEL), file("lost.png", "upload:nowhere:lost.png")]);
+    before.keep(&format!("activity-input:{thread}"), &json!({ "loop": files }));
+    before.left();
+
+    let core = Core::start(&folder).await;
+    until(&core, thread, "it ran once", |turns| turns.len() == 2 && turns[1].finished_at.is_some()).await;
+    let said = core.messages(thread).await;
+    let asked = said.iter().find(|said| words(&said.parts).contains("water it")).unwrap();
+    let images = asked.parts.iter().filter(|part| matches!(part.read(), Ok(Part::Image(_)))).count();
+    assert_eq!(images, 1, "{:?}", asked.parts);
+    core.stop().await;
+    assert!(logged(&folder).contains(&format!("a file for the goal or the loop of {thread} stays there: ")));
+}
+
+/// A job of BoiteOS that ended while the agent worked. It hears of it once, also when BoiteOS says it again.
+#[tokio::test]
+async fn an_agent_hears_of_the_jobs_that_ended() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [thread, away] = [1, 2].map(|number| before.thread(number, 900 - number));
+    before.set(away, "archived = 1");
+    let ended = json!([{ "job": "j7", "text": "build finished: exit 0", "at": 5 }, { "job": "j8" }]);
+    let ended = json!({ "pending": ended, "seen": ["j6", "j7", "j8"] });
+    before.keep("job-wakes", &json!({ (thread.to_string()): ended, (away.to_string()): ended }));
+    before.left();
+
+    let core = Core::start(&folder).await;
+    until(&core, thread, "it hears of it", |turns| turns.len() == 1 && turns[0].finished_at.is_some()).await;
+    assert_eq!(core.was_told(thread, "Job j7:\nbuild finished: exit 0").await, 1);
+    let again = json!({ "threadId": thread, "job": "j7", "text": "build finished: exit 0" });
+    assert_eq!(core.ask::<wakes::JobWake>(again).await, wakes::Outcome::Duplicate);
+    all_here(&folder).await;
+    assert!(turns(&core, away).await.is_empty(), "nothing is told to one that was put away");
+    core.stop().await;
+    assert!(logged(&folder).contains(&format!("a job of {thread} that ended stays there: ")));
+}
+
+/// Whether it is done, once its pull requests are over: not twice for the same one, and not where a person brought it
+/// back. One that nobody asked about yet still has it coming.
+#[tokio::test]
+async fn an_agent_is_not_asked_again_whether_it_is_done() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 900);
+    let link = |number: u64| {
+        let url = format!("https://github.com/o/r/pull/{number}");
+        json!({ "url": url, "repository": "o/r", "number": number, "title": "One", "state": "merged", "draft": false,
+            "head": "shed", "base": "main", "headRepository": "o/r", "checkedAt": 5 })
+    };
+    let links = [1, 2, 3].map(link);
+    before.keep(&format!("linked-pull-requests:{thread}"), &json!(links));
+    let asked = json!({ "generation": 2, "asked": [links[0]["url"]], "dismissed": [links[1]["url"]],
+        "restoredCheckout": { "projectId": null, "cwd": "/", "branch": "shed" } });
+    before.keep(&format!("merged-pr-archive:{thread}"), &asked);
+    before.left();
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    core.stop().await;
+    let kept = "SELECT data FROM documents WHERE id = 'pulls/' || ?1";
+    let kept = folder.journal().query_row(kept, [thread.to_string()], |row| row.get::<_, String>(0)).unwrap();
+    let kept: Value = serde_json::from_str(&kept).unwrap();
+    assert_eq!(kept["asked"], json!([links[0]["url"], links[1]["url"]]));
+    assert_eq!(kept["restored"], json!(["/", "shed"]));
 }

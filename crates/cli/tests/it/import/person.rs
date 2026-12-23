@@ -9,7 +9,7 @@ use api::{
     AccountId, Empty, Time, accounts,
     announcements::{List, MarkRead, State, Translate},
     core::Principal,
-    devices, group, mcp, projects, settings, talk,
+    devices, group, mcp, projects, settings, talk, whips, windows, workflows,
 };
 use client::Client;
 use rusqlite::params;
@@ -37,6 +37,11 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     before.keep("subscription-proxy-key", &json!(["not a key, but a secret word"]));
     std::fs::create_dir(before.folder.join("providers")).unwrap();
     std::fs::write(before.folder.join("providers/mine.json"), "{}").unwrap();
+    // It ended while a person removed two of them, and only one was gone by then.
+    for name in ["back", "gone"] {
+        std::fs::write(before.folder.join(format!("providers/{name}.json.removing")), "{}").unwrap();
+    }
+    before.keep("provider-removed:gone.json", &json!(true));
 
     // Somebody had a look at this core first: it has an account of its own.
     Core::start(&folder).await.stop().await;
@@ -56,7 +61,8 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     let kept = |name: &str| folder.journal().query_row(kept, [name], |row| row.get::<_, String>(0)).unwrap();
     assert_eq!(kept("limits.off"), json!([account.id]).to_string());
     assert_eq!(serde_json::from_str::<Value>(&kept("providers")).unwrap()["claude"], false);
-    assert!(folder.data().join("providers/mine.json").exists());
+    let is_here = ["mine", "back", "gone"].map(|name| folder.data().join(format!("providers/{name}.json")).exists());
+    assert_eq!(is_here, [true, true, false]);
     let brain = core.call::<api::brain::Get>(Empty {}).await;
     assert_eq!(json!(brain.config), json!({ "path": shared, "enabled": true }), "its links wait for a person");
     assert!(brain.links.is_empty());
@@ -136,7 +142,10 @@ async fn the_mcp_servers_come_with_their_keys_and_wait() {
     let site = json!({ "transport": "http", "url": "https://site.example/mcp", "oauth": {} });
     before.keep("mcp:servers", &json!([server("notes", notes), server("site", site), { "id": "of another time" }]));
     let given = json!({ "notes": { "env": { "KEY": "hidden-4242" }, "headers": {} } });
-    std::fs::write(before.folder.join("mcp-secrets.json"), given.to_string()).unwrap();
+    // It ended while it wrote the next ones, which count from then on.
+    std::fs::write(before.folder.join("mcp-secrets.json"), "{}").unwrap();
+    std::fs::write(before.folder.join("mcp-secrets.pending.json"), given.to_string()).unwrap();
+    before.keep("mcp:secrets-pending", &json!(true));
     let grant = json!({ "url": "https://site.example/mcp", "issuer": "https://site.example",
         "tokenEndpoint": "https://site.example/token", "resource": "https://site.example/mcp",
         "clients": { "https://site.example": { "clientId": "boite", "authMethod": "none", "source": "dcr" } },
@@ -162,6 +171,39 @@ async fn the_mcp_servers_come_with_their_keys_and_wait() {
     let core = before.taken_over(&folder, next).await;
     assert_eq!(core.call::<mcp::List>(Empty {}).await.servers.len(), 1, "one that was removed here stays away");
     core.stop().await;
+}
+
+/// The programs whose windows a project's agents may look at, the plans it keeps, and the cracks of the whip.
+#[tokio::test]
+async fn what_a_project_allows_and_keeps_comes_too() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 500);
+    let project = "prj_00000000000000000001";
+    let tables = "CREATE TABLE window_allowlist (project_id, path, process, added_at);
+        CREATE TABLE workflow_templates (id, project_id, name, created_at, updated_at, data);
+        CREATE TABLE whips (at, thread_id, title, project_id, provider_id, model);
+        INSERT INTO whips VALUES (5, NULL, NULL, NULL, NULL, NULL);";
+    before.db.execute_batch(tables).unwrap();
+    let sql = "INSERT INTO window_allowlist VALUES (?1, ?2, 'editor', ?3)";
+    for (at, path) in [(7, json!("/usr/bin/editor")), (8, json!(null))] {
+        before.db.execute(sql, params![project, path.as_str(), at]).unwrap();
+    }
+    let plan = json!({ "name": "Nightly", "steps": [{ "id": "one", "task": "look" }] });
+    let kept =
+        json!({ "id": "wft_1", "projectId": project, "name": "Nightly", "plan": plan, "createdAt": 5, "updatedAt": 6 });
+    let sql = "INSERT INTO workflow_templates VALUES ('wft_1', ?1, 'Nightly', 5, 6, ?2)";
+    before.db.execute(sql, params![project, kept.to_string()]).unwrap();
+    before.left();
+
+    let core = Core::start(&folder).await;
+    let allowed = core.ask::<windows::Allowlist>(json!({ "projectId": project })).await;
+    assert_eq!(json!(allowed.apps), json!([{ "path": "/usr/bin/editor", "process": "editor", "addedAt": 7 }]));
+    let plans = core.ask::<workflows::ListTemplates>(json!({ "threadId": thread })).await;
+    assert_eq!((plans.len(), &*plans[0].name, plans[0].updated_at), (1, "Nightly", Time(6)));
+    assert_eq!(core.ask::<whips::Stats>(json!({ "edges": [0, 10] })).await.total, 1);
+    core.stop().await;
+    assert!(logged(&folder).contains("a program that a project allows stays there: "));
 }
 
 /// What the older Boite told of this version is read once, and a title model says it in the language of the person.
