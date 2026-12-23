@@ -32,7 +32,9 @@ const MODELS: &str = "models.json";
 pub fn complete(app: &App, db: &Db, thread: &Thread, account: &Account, session: &mut Session) -> Result<()> {
     let folder = account.isolation_dir.as_ref().map_or_else(|| app.dir.clone(), PathBuf::from);
     let kept = folder.join(CONVERSATIONS).join(thread.id.to_string());
-    fs::create_dir_all(&kept)?;
+    if !session.private {
+        fs::create_dir_all(&kept)?;
+    }
     session.kept = Some(kept.to_string_lossy().into_owned());
     session.additions = app.dir.join(ADDITIONS).to_string_lossy().into_owned();
     session.name = session.resume.is_none().then(|| agents::uuid('4'));
