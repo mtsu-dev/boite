@@ -75,6 +75,16 @@ pub fn away(db: &Db, app: &App) -> Result<Vec<Away>> {
     Ok(away.collect())
 }
 
+/// The name of the machine that a device without a key was paired with, if it is another one. It has its page there:
+/// news from here would not say which machine they are of.
+pub fn notified_by(db: &Db, app: &App, paired: &Paired) -> Result<Option<String>> {
+    let Some(roster) = roster(db)? else { return Ok(None) };
+    let through = paired.through.as_ref().filter(|_| paired.device().is_none());
+    let home = through.and_then(|through| roster::home(through.member.strip_prefix("device:")?));
+    let home = home.filter(|at| *at != app.keys.id).and_then(|at| roster.member(at));
+    Ok(home.map(|home| home.card.name.clone()))
+}
+
 /// Sends news through the machine that has the subscription.
 pub async fn forward(app: &'static App, Away { home, device, .. }: Away, note: Notification, covered_by: Vec<Kind>) {
     let kind = note.kind.map(Kind::wide);

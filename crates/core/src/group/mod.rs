@@ -31,7 +31,7 @@ pub use ask::{ROUTE as ASK, first, hear};
 pub use begin::is_entering;
 pub use clients::{admit, end, refuse_removed, sign_in};
 pub use join::{ROUTE as JOIN, unknown, welcome};
-pub use notify::{away, forward, subscribed};
+pub use notify::{away, forward, notified_by, subscribed};
 pub use roster::{Member, Roster};
 pub use tickets::enter;
 pub use visits::{call, has_answered, is_away, soon, visit};
