@@ -268,7 +268,8 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     until(&mut guest, |group| group.as_ref().unwrap().settings_home.as_ref() == Some(&guest_id)).await;
     guest.call::<SetBotsHome>(home(&host_id)).await;
     until(&mut host, |group| group.as_ref().unwrap().bots_home.as_ref() == Some(&host_id)).await;
-    assert!(host.client.call::<SetBotsHome>(&home(&"nobody".into())).await.is_err());
+    let nobody = host.client.call::<SetBotsHome>(&home(&"nobody".into())).await.unwrap_err();
+    assert_eq!(nobody.code, code::INVALID_PARAMS);
     guest.call::<SetBotsHome>(HomeParams { core_id: None }).await;
     until(&mut host, |group| group.as_ref().unwrap().bots_home.is_none()).await;
 

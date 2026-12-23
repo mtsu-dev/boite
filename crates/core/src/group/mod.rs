@@ -426,8 +426,8 @@ fn remove(tx: &mut Tx, MachineParams { core_id }: MachineParams) -> Result<Group
 type Role = fn(&mut Roster) -> (&mut Option<MachineId>, &mut Option<u64>);
 
 fn entrust(tx: &mut Tx, to: Option<String>, role: Role) -> Result<Group> {
-    if let Some(id) = &to {
-        member(tx, id)?;
+    if to.as_ref().is_some_and(|id| member(tx, id).is_err()) {
+        refuse!("coreId: expected the id of a machine of this group, or null");
     }
     let to = to.map(MachineId);
     let roster = change(tx, |_, roster, _| {
