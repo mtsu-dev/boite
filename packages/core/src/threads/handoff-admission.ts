@@ -163,14 +163,15 @@ export class HandoffAdmission {
    * another, what that one's check confirms (`LimitResumes.roomOn`): undefined
    * while it reads, null without room. A check taken under another snapshot,
    * the parent's answer with it, is dropped and the room read, even on the
-   * selection the cut ran: its account may have signed in again.
+   * selection the cut ran: its account may have signed in again. A reset basis has
+   * no reading to lose and stands on its own route (`sameRoute`).
    */
   #room(cut: Turn, thread: ThreadSummary, wake: () => void): Room | null | undefined {
     const limits = this.#threads.limitResumes;
     const snapshot = limits.snapshot(thread);
     const check = this.#checks.get(cut.id);
     if (check?.snapshot === snapshot) return check.room;
-    if (check !== undefined) this.#stale.add(cut.id);
+    if (check !== undefined && check.room?.quotaBasis !== 'reset') this.#stale.add(cut.id);
     const execution = cut.execution!;
     const same = execution.providerId === thread.providerId && execution.accountId === thread.accountId && execution.model === thread.model;
     // On another route, or one an older core did not record and a gateway may have changed, the room is read.
