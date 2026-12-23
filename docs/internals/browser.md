@@ -1147,7 +1147,9 @@ screen is. A closing view leaves the page at its size.
 When Chromium activates a tab, the capture surface can revert to the window
 size while the page still reports the fitted or pinned dimensions. The core
 checks the screencast surface against the tab's viewport before delivering
-a picture. For stills it uses the JPEG dimensions before shrinking, divided
+a picture. Chromium announces the surface it has when the picture leaves, which
+on a busy machine is not always the one it was drawn on, so a picture of other
+proportions than its announced surface is a mismatch too. For stills it uses the JPEG dimensions before shrinking, divided
 by the rendering scale. Viewers drop mismatches and share a screen turn to
 reapply the current viewport. A pull asks for a fresh frame. A push requests
 a still and reconnects if no matching picture arrives within the first-frame

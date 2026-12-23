@@ -134,30 +134,35 @@ real('a fitted page keeps its picture and tap coordinates when another conversat
     return watch(harness.url + answer.path);
   };
   let viewer = await connectViewer(984);
+  // After a tab switch the page is sized again and drawn again: up to 4.3 s on an Intel Mac at twice the suite's load.
+  const shown = (predicate: () => boolean) => waitFor(() => {
+    if (viewer.closed !== undefined) throw new Error(`the stream closed with ${viewer.closed}`);
+    return predicate();
+  }, 20_000);
   try {
     const fit = async (width: number, height: number) => {
-      await waitFor(() => viewer.pages.length > 0);
+      await shown(() => viewer.pages.length > 0);
       await owner.call('browser.remoteInput', { threadId, frameId: viewer.pages.at(-1)!.id, input: { kind: 'viewport', width, height, fit: true, follow: true } });
-      await waitFor(() => viewer.pages.at(-1)?.width === width && viewer.pages.at(-1)?.height === height);
+      await shown(() => viewer.pages.at(-1)?.width === width && viewer.pages.at(-1)?.height === height);
     };
     await fit(984, 1458);
-    await waitFor(() => size(viewer.pictures.at(-1)!.jpeg).height === 1458);
+    await shown(() => size(viewer.pictures.at(-1)!.jpeg).height === 1458);
     await closeAnotherTab(tabId);
     // Ask for a fresh picture on the live socket without changing the page's size.
     viewer.size(492);
-    await waitFor(() => size(viewer.pictures.at(-1)!.jpeg).width === 492);
+    await shown(() => size(viewer.pictures.at(-1)!.jpeg).width === 492);
     expect(viewer.pages.at(-1)).toMatchObject({ width: 984, height: 1458, sizing: 'fit' });
     expect(size(viewer.pictures.at(-1)!.jpeg)).toEqual({ width: 492, height: 729 });
     expect(viewer.closed).toBeUndefined();
     viewer.socket.close();
     viewer = await connectViewer(984);
-    await waitFor(() => viewer.pictures.length > 0);
+    await shown(() => viewer.pictures.length > 0);
     expect(size(viewer.pictures[0]!.jpeg)).toEqual({ width: 984, height: 1458 });
     await evaluate('document.onclick = e => document.title = String(e.clientY)', tabId);
     await owner.call('browser.remoteInput', { threadId, frameId: viewer.pages.at(-1)!.id, input: { kind: 'tap', x: 0.5, y: 0.95, width: 984, height: 1458 } });
     expect(await evaluate('document.title', tabId)).toBe('1385');
     await fit(984, 540);
-    await waitFor(() => size(viewer.pictures.at(-1)!.jpeg).height === 540);
+    await shown(() => size(viewer.pictures.at(-1)!.jpeg).height === 540);
   } finally { viewer.socket.close(); }
 }, 60_000);
 

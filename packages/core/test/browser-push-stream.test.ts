@@ -25,8 +25,8 @@ function fakeCdp() {
   };
   return {
     cdp, sent,
-    /** Chromium draws a picture. */
-    draw() { const sessionId = ++frames; for (const listener of listeners) listener({ data: JPEG, sessionId }, 'viewer'); return sessionId; },
+    /** Chromium draws a picture, of `params.data` on the surface `params.metadata` announces when given. */
+    draw(params: Record<string, unknown> = {}) { const sessionId = ++frames; for (const listener of listeners) listener({ data: JPEG, ...params, sessionId }, 'viewer'); return sessionId; },
     of: (method: string) => sent.filter(one => one.method === method),
     get listening() { return listeners.size; },
   };
@@ -304,3 +304,40 @@ test('a viewer that holds a frame is not told the page is unchanged by a screenc
     expect(next.id).not.toBe(first.id);
   } finally { drive.dropTab('tab'); }
 }, 20_000);
+
+test('a picture of another shape than the surface Chromium announces is not shown: the page is sized again and a still follows', async () => {
+  const chromium = fakeCdp(), shown: string[] = [], sized: unknown[] = [];
+  const viewport = { width: 984, height: 1458 };
+  const tab = {
+    id: 'tab', targetId: 'target', threadId: 'thread', url: 'http://page/', engine: { cdp: chromium.cdp, hosted: false }, viewport, sizing: 'fit', frame: null, sleep: {},
+    page: { send: async (_method: string, params: unknown) => { sized.push(params); } },
+  };
+  const drive = new RemoteDrive({
+    require: () => ({ archived: false }), tabOf: () => tab, use: (_tab: unknown, run: () => unknown) => run(), screen: (_tab: unknown, run: () => unknown) => run(),
+    evaluate: async () => ({ ...viewport, title: 'Page', href: tab.url, origin: 1, dpr: 1 }),
+  } as unknown as ConstructorParameters<typeof RemoteDrive>[0]);
+  const connection = { id: 'viewer', subscriptions: new Set(['thread']) } as unknown as Parameters<RemoteDrive['remoteStream']>[1];
+  const answer = drive.remoteStream({ threadId: 'thread', tabId: 'tab', maxWidth: 492 }, connection);
+  if (!('path' in answer)) throw new Error('expected a stream');
+  const socket = drive.openStream(answer.path.split('/').at(-1)!, {
+    text() {}, buffered: () => 0, close() {}, drop() {},
+    binary(bytes) { const size = jpegSize(bytes); shown.push(size ? `${size.width}x${size.height}` : Buffer.from(bytes).toString()); queueMicrotask(() => socket?.message('{"type":"ack"}')); },
+  });
+  /** A picture drawn `width` by `height`, announced on the page's surface. */
+  const draw = (width: number, height: number) => chromium.draw({
+    data: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]).toString('base64'),
+    metadata: { deviceWidth: viewport.width, deviceHeight: viewport.height },
+  });
+  const until = async (done: () => boolean) => { for (const end = Date.now() + 3000; !done() && Date.now() < end;) await settle(); };
+  try {
+    await until(() => shown.length === 1);
+    draw(492, 729);
+    await until(() => shown.length === 2);
+    expect(shown).toEqual(['still', '492x729']);
+    // The browser window's 1280 by 713, drawn before the page got its size back.
+    draw(492, 274);
+    await until(() => shown.length === 3);
+    expect(shown).toEqual(['still', '492x729', 'still']);
+    expect(sized).toEqual([expect.objectContaining(viewport)]);
+  } finally { socket?.closed(); }
+});
