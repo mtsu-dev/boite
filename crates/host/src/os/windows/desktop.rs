@@ -14,6 +14,8 @@ use std::{
     path::Path,
     process::Command,
     ptr::{null, null_mut},
+    sync::mpsc::{Sender, channel},
+    thread,
 };
 use windows_sys::Win32::{
     Foundation::GENERIC_ALL,
@@ -21,14 +23,16 @@ use windows_sys::Win32::{
         Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
         StationsAndDesktops::{
             CloseDesktop, CreateDesktopW, GetProcessWindowStation, GetUserObjectInformationW, HDESK, OpenDesktopW,
-            UOI_NAME,
+            SetThreadDesktop, UOI_NAME,
         },
         Threading::{
             CreateProcessW, GetExitCodeProcess, INFINITE, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
             WaitForSingleObject,
         },
     },
-    UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN},
+    UI::WindowsAndMessaging::{
+        CreateWindowExW, DispatchMessageW, GetMessageW, GetSystemMetrics, MSG, SM_CXSCREEN, SM_CYSCREEN, WS_POPUP,
+    },
 };
 
 /// The only window station with screens. A service has another.
@@ -89,13 +93,47 @@ pub fn app(_name: &str) -> Option<String> {
 }
 
 pub fn hold(name: &str) -> Result<()> {
-    let _desktop = Desktop::create(name)?;
+    let (tell, told) = channel();
+    let name = name.to_string();
+    thread::spawn(move || inhabit(&name, &tell));
+    told.recv()??;
     // SAFETY: both only read.
     let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     println!("{width}x{height}");
     io::stdout().flush()?;
     io::copy(&mut io::stdin(), &mut io::sink())?;
     Ok(())
+}
+
+/// Makes a desktop with a window on it, says so, and answers for both until this process ends.
+fn inhabit(name: &str, tell: &Sender<io::Result<()>>) {
+    let _desktop = match peopled(name) {
+        Ok(desktop) => desktop,
+        Err(error) => return drop(tell.send(Err(error))),
+    };
+    let mut message = MSG::default();
+    let _ = tell.send(Ok(()));
+    // Whoever tells every window something waits for the answer of each.
+    // SAFETY: the message is ours, and written before it is read.
+    unsafe {
+        while GetMessageW(&raw mut message, null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&raw const message);
+        }
+    }
+}
+
+/// A desktop with a window that nobody sees, of this thread. Where there is no window at all, the system fails to list
+/// them, and `agent-desktop` then turns to the desktop of the person.
+fn peopled(name: &str) -> io::Result<Desktop> {
+    let desktop = Desktop::create(name)?;
+    let (class, none) = (wide("STATIC"), null_mut());
+    // SAFETY: this thread has no other window, the desktop outlives the one it gets, and the class ends with a zero.
+    unsafe {
+        checked(SetThreadDesktop(desktop.0))?;
+        let window = CreateWindowExW(0, class.as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, none, none, none, null());
+        checked(i32::from(!window.is_null()))?;
+    }
+    Ok(desktop)
 }
 
 pub fn run(name: &str, program: &str, args: &[&str]) -> Result<i32> {
@@ -178,8 +216,31 @@ fn start(mut line: Vec<u16>, desktop: &str) -> io::Result<OwnedHandle> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Desktop, run};
-    use std::{env, fs, process};
+    use super::{Desktop, inhabit, run};
+    use std::{env, fs, process, sync::mpsc::channel, thread};
+    use windows_sys::{
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            System::StationsAndDesktops::EnumDesktopWindows,
+        },
+        core::BOOL,
+    };
+
+    #[test]
+    fn a_hidden_desktop_is_never_without_a_window() {
+        unsafe extern "system" fn next(_window: HWND, _more: LPARAM) -> BOOL {
+            1
+        }
+        // SAFETY: the desktop is open, and nothing is handed on.
+        let lists = |desktop: &Desktop| unsafe { EnumDesktopWindows(desktop.0, Some(next), 0) } != 0;
+        let [empty, name] = ["empty", "held"].map(|kind| format!("boite-{kind}-{}", process::id()));
+        assert!(!lists(&Desktop::create(&empty).unwrap()), "it is why the other one has a window");
+        let (tell, told) = channel();
+        let held = name.clone();
+        thread::spawn(move || inhabit(&held, &tell));
+        told.recv().unwrap().unwrap();
+        assert!(lists(&Desktop::open(&name).unwrap()));
+    }
 
     #[test]
     fn a_program_runs_on_a_hidden_desktop_and_its_code_comes_back() {

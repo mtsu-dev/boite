@@ -1089,8 +1089,11 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
   before says it is ready (`core/src/desktop/x11.rs`). The bus starts one service,
   the accessibility bus, when a program asks for it. On Windows the desktop is a
   hidden one, which `boite desktop-hold` keeps and `boite desktop-run` starts each
-  program on, a script through `cmd.exe` with its words escaped. A Mac has one desktop only: `open` starts the apps there, behind what
-  the person does, and `desktop-run` stays beside each to end with it.
+  program on, a script through `cmd.exe` with its words escaped. `desktop-hold`
+  has a window of its own there that nobody sees: `agent-desktop` turns to the
+  desktop of the person when it finds none on its own. A Mac has one desktop only:
+  `open` starts the apps there, behind what the person does, and `desktop-run`
+  stays beside each to end with it.
 - Where the session is that of the person, `cli/src/desktop/shared.rs` lets only
   through what needs neither their keyboard nor their mouse, and on a Mac `aim.rs`
   only what goes to a program the conversation started.
@@ -1100,7 +1103,9 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
   between finds children that no document names, and ends them.
 - `agent-desktop` is a program of somebody else: one release, checked against the
   digest in `core/src/desktop/tool.rs`, in `<data>/tools`. It is brought again once
-  one of its files has another size.
+  one of its files has another size. The tests script it; `desktop_real.rs` takes
+  the real one, and runs only when somebody asks: `AGENT_DESKTOP=<archive> cargo
+  test -p boite-cli --test it -- --ignored desktop_real`.
 
 ## Dexter pointer
 
@@ -1134,7 +1139,8 @@ starts no desktop.
   begins to think, it is ended. On Windows it is `sky-host.mjs`, which loads the
   scripts of OpenAI in the Bun of Boite (`sky.rs`).
 - A program is allowed by a person, on a card that Boite asks by itself
-  (`asks/own.rs`). Without a turn nobody would see it, so it is refused.
+  (`asks/own.rs`), or once for good in this conversation. Without a turn nobody
+  would see it, so it is refused.
 - What it says is checked and cut in `answers.rs`. Its pictures are files in
   `<data>/computer-use/<thread>/`, which go with the conversation.
 - The tests bring a `codex` and a package of their own (`cli/tests/it/computer/`):
@@ -1158,13 +1164,15 @@ Android Studio and Xcode. A device paired with Boite is another thing:
   has that name is told `unchanged`. Two who look within the same moment share one.
 - The live stream (`film.rs`) is scrcpy, whose server is the file pinned in
   `scrcpy.rs`. One film serves all who watch a device: `film/reel.rs` keeps what
-  is needed to join it, from the last whole picture on. It ends 3 seconds after
-  the last question, with the last panel that shows it, or with its setting.
+  is needed to join it, from the last whole picture on. It ends a few seconds
+  after the last question, with the last panel that shows it, or with its setting.
 - An input goes through the film when there is one, and through `adb` otherwise.
   The answer says which, and a phone that did not confirm a copied text never
   counts as having it.
 - The tests bring an `adb` and an `emulator` of their own
   (`cli/tests/it/mobiles/`), shell scripts that keep their state in files.
+  Two more, in `real.rs`, take a real emulator and a real simulator, and run only
+  when somebody asks: `cargo test -p boite-cli --test it -- --ignored mobiles::real`.
 
 ## What works for somebody else
 

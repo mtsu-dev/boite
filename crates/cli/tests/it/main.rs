@@ -29,6 +29,7 @@ mod core;
 mod council;
 mod designs;
 mod desktop;
+mod desktop_real;
 mod desktop_shared;
 mod devices;
 mod drafts;
