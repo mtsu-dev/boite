@@ -8,6 +8,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Attachment, Message, MessagePart, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
 import type { CoreClient } from '../../packages/core/src/client.ts';
+import { answered, asked, written } from './tests-names.ts';
 
 /** A core as the bridge has it. */
 export interface Far {
@@ -76,7 +77,7 @@ function answers(far: Far): Answers {
   const rows = <T>(sql: string, ...given: string[]): T[] => {
     const journal = new Database(join(far.dataDir, 'boite.db'), { readonly: true });
     try {
-      return (journal.query(sql).all(...given) as { data: string }[]).map(({ data }) => JSON.parse(data) as T);
+      return (journal.query(sql).all(...asked(given)) as { data: string }[]).map(({ data }) => answered(JSON.parse(data) as T));
     } finally {
       journal.close();
     }
@@ -92,14 +93,16 @@ function answers(far: Far): Answers {
     }
   };
   /** A record over the one that is there: what the contract does not tell of it stays. */
-  const put = (table: 'projects' | 'threads' | 'turns', record: { id: string }): void => {
+  const put = (table: 'projects' | 'threads' | 'turns', given: { id: string }): void => {
+    const record = written(table, given);
     change((journal) => {
       const before = journal.query(`SELECT data FROM ${table} WHERE id = ?`).get(record.id) as { data: string } | null;
       const data = JSON.stringify({ ...(before === null ? {} : JSON.parse(before.data) as object), ...record });
       journal.query(`INSERT INTO ${table} (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = excluded.data`).run(record.id, data);
     });
   };
-  const putMessage = ({ parts, ...head }: Message): void => {
+  const putMessage = (message: Message): void => {
+    const { parts, ...head } = written('messages', message);
     change((journal) => {
       journal.query('DELETE FROM messages WHERE id = ?').run(head.id);
       const { lastInsertRowid } = journal.query('INSERT INTO messages (data) VALUES (?)').run(JSON.stringify(head));

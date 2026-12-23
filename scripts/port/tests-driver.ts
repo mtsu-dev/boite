@@ -3,7 +3,7 @@
  * program: the core then starts `tests-agent.ts` as its agent, which asks here what to say. What a driver does that
  * this agent has no words for is `inside`.
  */
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +28,8 @@ interface Talk {
   thread: string;
   say(output: unknown): void;
   waits: Waits;
+  /** What Boite adds to the instructions of this agent. */
+  told: string;
   /** The turn that the driver has now. */
   turn?: TurnHandle;
 }
@@ -40,6 +42,8 @@ const usual = drivers.getDriver('echo');
 let playing: Driver | undefined;
 /** The session each conversation was left in. */
 const sessions = new Map<string, string>();
+/** What each conversation was told last in place of instructions, which the TypeScript core writes before a prompt. */
+const lessons = new Map<string, string>();
 /** The TypeScript core asks a driver to compact as it asks anything else. */
 const COMPACT = '[compact]';
 /** The conversations whose turn the driver of the test has now. */
@@ -67,8 +71,11 @@ export function kept(): () => void {
   return () => { playing = now; };
 }
 
-/** Has a core that starts in this folder take the agent of the test for the test agent. Gives what makes it forget. */
-export function play(dataDir: string, program: string, find: (thread: string) => Known | undefined): () => void {
+/**
+ * Has a core that starts in this folder take the agent of the test for the test agent. Gives what makes it forget, and
+ * what does the same for the providers that the test wrote for its driver.
+ */
+export function play(dataDir: string, program: string, find: (thread: string) => Known | undefined): { forget(): void; settle(): void } {
   const folder = mkdtempSync(join(tmpdir(), 'agent-'));
   const [socket, launcher] = [join(folder, 'socket'), join(folder, 'agent')];
   const server = createServer((link) => { answer(link); }).listen(socket);
@@ -79,9 +86,19 @@ export function play(dataDir: string, program: string, find: (thread: string) =>
   mkdirSync(join(dataDir, 'providers'), { recursive: true });
   writeFileSync(join(dataDir, 'providers/echo.json'), JSON.stringify({ ...echo, profiles: { linux: place, macos: place } }));
   cores.add(find);
-  return () => {
-    cores.delete(find);
-    server.close();
+  return {
+    forget() {
+      cores.delete(find);
+      server.close();
+    },
+    settle() {
+      for (const name of readdirSync(join(dataDir, 'providers')).filter((name) => name.endsWith('.json'))) {
+        const file = join(dataDir, 'providers', name);
+        const text = readFileSync(file, 'utf8');
+        if (!text.includes('"protocol":"echo"') || text.includes(launcher)) continue;
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(text) as object, profiles: { linux: place, macos: place } }));
+      }
+    },
   };
 }
 
@@ -105,8 +122,8 @@ function answer(link: Socket): void {
       const said = JSON.parse(line) as unknown;
       if (talk !== undefined) hear(talk, said);
       else {
-        const { thread, isBare } = said as { thread: string; isBare: boolean };
-        talk = { thread, waits: [], say: (output) => { link.write(`${JSON.stringify(output)}\n`); } };
+        const { thread, isBare, told = '' } = said as { thread: string; isBare: boolean; told?: string };
+        talk = { thread, waits: [], told, say: (output) => { link.write(`${JSON.stringify(output)}\n`); } };
         link.write(playing === undefined || isBare ? 'real\n' : 'mine\n');
       }
     }
@@ -125,7 +142,9 @@ async function take(talk: Talk, prompt: string): Promise<void> {
   try {
     const known = [...cores].map((find) => find(thread)).find((found) => found !== undefined);
     if (known === undefined || playing === undefined) throw new Inside('a driver that is gone');
-    const turn = playing.startTurn(contextOf(known, prompt, talk));
+    const isNew = talk.told !== '' && prompt !== COMPACT && (lessons.get(thread) !== talk.told || !sessions.has(thread));
+    if (isNew) lessons.set(thread, talk.told);
+    const turn = playing.startTurn(contextOf(known, isNew ? `${talk.told}\n\n${prompt}` : prompt, talk));
     if (turn.steer !== undefined) say('hears');
     talk.turn = turn;
     atWork.add(thread);
