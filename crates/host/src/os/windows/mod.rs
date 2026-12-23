@@ -14,7 +14,7 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
-pub use files::{hold, identity, is_at, is_held, is_only_name, open_up, real};
+pub use files::{hold, identity, is_at, is_held, is_only_name, open_up, real, stamp};
 pub use firewall::Firewall;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
