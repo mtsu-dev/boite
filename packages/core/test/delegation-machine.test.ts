@@ -293,6 +293,28 @@ test('a remote child stays busy at a usage limit and delivers one result after t
   } finally { resume.release(); LIMIT_RESUME.marginMs = marginMs; }
 });
 
+// Before, any agent list announced during the parent's confirmation made the planner read the quota, and an agent with no quota reader never resumed.
+test('a remote child resumes on its reset when the agent list changes during the parent\'s confirmation', async () => {
+  const { held, prompts } = answering();
+  const { desk, pc, threadId, spawn } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  const resume = holdResumeRequest(pc);
+  LIMIT_RESUME.marginMs = 0;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
+    await waitFor(() => resume.requestedAt !== null && desk.core.delegation.remote.members(threadId)[0]?.thread.retry !== undefined);
+    pc.core.bus.emit('providers.updated', pc.core.providers.list());
+    resume.release();
+    const refusal = () => pc.core.threads.resumes.entry(agentId)?.recovery?.detail;
+    await waitFor(() => held.has(agentId) || refusal() !== undefined);
+    expect({ prompts: prompts.get(agentId)!.length, refusal: refusal() }).toEqual({ prompts: 2, refusal: undefined });
+    held.get(agentId)!();
+  } finally { resume.release(); LIMIT_RESUME.marginMs = marginMs; }
+});
+
 test('a remote child does not resume while its parent\'s Stop is in transit', async () => {
   const { held, prompts } = answering();
   const { desk, pc, owner, threadId, spawn } = await setup();
@@ -437,7 +459,7 @@ test.each(['delivered', 'removed', 'archived after removal', 'rejoined'] as cons
 
 // The planner's resume of a remote child asks its parent first: a restart's continuation of that resume does too, on
 // the seat it ran on as on another. Before, it went at once, past a Stop the parent still had on its way.
-test.each(['stopped', 'approved'] as const)('a restart continues a remote child\'s cut quota resume only once its parent confirms it (%s)', async outcome => {
+test.each(['stopped', 'approved', 'approved after a new agent list'] as const)('a restart continues a remote child\'s cut quota resume only once its parent confirms it (%s)', async outcome => {
   const { held, prompts } = answering();
   const { desk, pc, owner, threadId, spawnResumingChild, pcId } = await setup();
   const { marginMs } = LIMIT_RESUME;
@@ -457,7 +479,7 @@ test.each(['stopped', 'approved'] as const)('a restart continues a remote child\
     expect(pc.core.journal.getTurn(cut.id)?.status).toBe('stopped');
     const peer = desk.core.delegation.remote.peer.bind(desk.core.delegation.remote);
     const confirmations = spyOn(desk.core.delegation.remote, 'peer').mockImplementation(async (member, operation, payload) => {
-      if (outcome === 'stopped' && operation === 'delegation.resume') await confirmation.promise;
+      if (outcome !== 'approved' && operation === 'delegation.resume') await confirmation.promise;
       return peer(member, operation, payload);
     });
     const asked = () => confirmations.mock.calls.filter(([, operation]) => operation === 'delegation.resume').length;
@@ -470,6 +492,17 @@ test.each(['stopped', 'approved'] as const)('a restart continues a remote child\
       await waitFor(() => receipt() !== null && held.has(agentId), 5_000);
       // Asked at admission, then again by its launch guard once its file checkpoint waited.
       expect({ asked: asked(), prompts: prompts.get(agentId)!.length, turns: next.core.journal.listTurns(agentId).length }).toEqual({ asked: 2, prompts: 3, turns: 3 });
+      held.get(agentId)!();
+      return;
+    }
+    if (outcome === 'approved after a new agent list') {
+      // The agent has no quota reader: its reset stays the proof under the new list, and nothing reads a room it cannot give.
+      await waitFor(() => asked() === 1);
+      next.core.bus.emit('providers.updated', next.core.providers.list());
+      confirmation.resolve();
+      await waitFor(() => next.core.threads.resumes.entry(agentId)?.recovery !== undefined || receipt() !== null, 5_000);
+      expect({ receipt: receipt() !== null, refusal: next.core.threads.resumes.entry(agentId)?.recovery?.detail }).toEqual({ receipt: true, refusal: undefined });
+      await waitFor(() => prompts.get(agentId)!.length === 3);
       held.get(agentId)!();
       return;
     }
