@@ -198,7 +198,7 @@ async fn settle(
     place.tree = Some(work::unpack(&place, work, &data, &folder).await?);
     thread.cwd = work::inside(&place, &work.subdirectory).await?.to_string_lossy().into_owned();
     thread.branch = Some(place.branch.clone());
-    thread.worktree_start = Some(Start { commit: place.head.clone(), fallback: None });
+    thread.worktree_start = Some(Start { commit: place.head.clone(), fallback: None, diverged: None });
     Ok(place)
 }
 

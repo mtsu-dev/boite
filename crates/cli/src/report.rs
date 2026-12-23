@@ -1,10 +1,11 @@
 //! `boite report` and `boite incidents`: what went wrong in the project of a thread, for its agents and its owner.
 
 use crate::{
-    args::listed,
+    args::{Args, listed},
     boite::{Boite, Said, word},
+    usage,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use api::{
     ThreadId,
     incidents::{
@@ -13,16 +14,19 @@ use api::{
 };
 use serde::de::DeserializeOwned;
 
+const TITLE: &str =
+    "report needs a title: boite report \"<what broke>\" [--body <text>] [--priority P0..P3] [--tag <t>]";
+
 pub async fn report(boite: Boite) -> Result<Said> {
     let args = &boite.args;
-    let title = boite.rest(0, "a title: what broke")?;
+    let title = boite.text(0, TITLE)?.trim().to_string();
     let priority = args.text("--priority").map(str::to_uppercase);
     let asked = CreateParams {
         scope: scope(&boite)?,
         title,
         body: args.text("--body").map(Into::into),
-        priority: priority.map(|named| one_of("--priority", &named, "P0, P1, P2 or P3")).transpose()?,
-        tags: args.text("--tag").map(|tags| listed(tags).map(String::from).collect()),
+        priority: priority.map(|named| one_of("--priority", &named, "P0, P1, P2, P3")).transpose()?,
+        tags: tags(args),
         fingerprint: args.text("--fingerprint").map(Into::into),
     };
     let created = boite.call::<Create>(asked).await?;
@@ -32,16 +36,16 @@ pub async fn report(boite: Boite) -> Result<Said> {
 
 pub async fn list(boite: Boite) -> Result<Said> {
     if let Some(action) = boite.args.words.first().filter(|word| *word != "list") {
-        bail!("unknown action {action}: incidents takes list, show, take, release, resolve, reopen or note");
+        usage!("incidents: unknown action {action}; list, show, take, release, resolve, reopen or note");
     }
     boite.no_more_than(1)?;
-    let status = |name: &str| one_of("--status", &name.replace('-', "_"), "open, in_progress or resolved");
+    let status = |name: &str| one_of("--status", &name.replace('-', "_"), "a list of open, in_progress, resolved");
     let args = &boite.args;
     let asked = ListParams {
         scope: scope(&boite)?,
         status: args.text("--status").map(|all| listed(all).map(status).collect::<Result<_>>()).transpose()?,
         query: args.text("--query").map(Into::into),
-        tags: args.text("--tag").map(|tags| listed(tags).map(String::from).collect()),
+        tags: tags(args),
         ..ListParams::default()
     };
     let found = boite.call::<List>(asked).await?;
@@ -55,7 +59,7 @@ pub async fn show(boite: Boite) -> Result<Said> {
     let id = number(&boite)?;
     let asked = ListParams { scope: scope(&boite)?, ids: Some(vec![id]), ..ListParams::default() };
     let found = boite.call::<List>(asked).await?.incidents.pop();
-    let incident = found.with_context(|| format!("no incident !{id} in this project"))?;
+    let Some(incident) = found else { usage!("no incident !{id} in this project") };
     let mut lines = vec![row(&incident), format!("reported by {} on {}", incident.reporter.label, incident.machine)];
     if !incident.body.is_empty() {
         lines.extend([String::new(), incident.body.clone()]);
@@ -98,7 +102,7 @@ pub async fn reopen(boite: Boite) -> Result<Said> {
 }
 
 pub async fn note(boite: Boite) -> Result<Said> {
-    change(boite, |boite| Ok(UpdateParams { note: Some(why(boite, "the note")?), ..UpdateParams::default() })).await
+    change(boite, |boite| Ok(UpdateParams { note: Some(why(boite, "text")?), ..UpdateParams::default() })).await
 }
 
 async fn change(boite: Boite, what: impl Fn(&Boite) -> Result<UpdateParams>) -> Result<Said> {
@@ -126,16 +130,29 @@ fn scope(boite: &Boite) -> Result<Scope> {
 }
 
 fn number(boite: &Boite) -> Result<u32> {
-    boite.no_more_than(1)?;
-    let word = boite.word(0, "the number of an incident, such as 12")?;
-    let id = word.trim_start_matches('!').parse().ok().filter(|id| *id > 0);
-    id.with_context(|| format!("an incident has a number such as 12 or !12, not {word}"))
+    let word = boite.args.words.first().map_or("nothing", String::as_str);
+    match word.strip_prefix('!').unwrap_or(word).parse() {
+        Ok(id) if id > 0 => boite.no_more_than(1).map(|()| id),
+        _ => usage!("incidents needs an incident number such as 12 or !12, not {word}"),
+    }
 }
 
 fn why(boite: &Boite, what: &str) -> Result<String> {
-    boite.args.text("--why").map(Into::into).with_context(|| format!("this needs --why <{what}>"))
+    match boite.args.text("--why").or(boite.args.text("--note")) {
+        Some(why) => Ok(why.into()),
+        None => usage!("{} needs --why <{what}>", boite.called),
+    }
 }
 
 fn one_of<T: DeserializeOwned>(option: &str, named: &str, among: &str) -> Result<T> {
-    serde_json::from_value(named.into()).ok().with_context(|| format!("{option} is {among}, not {named}"))
+    match serde_json::from_value(named.into()) {
+        Ok(one) => Ok(one),
+        Err(_) => usage!("{option} is {among}, not {named}"),
+    }
+}
+
+/// Each `--tag` names one, or several with commas between.
+fn tags(args: &Args) -> Option<Vec<String>> {
+    let tags: Vec<_> = args.all("--tag").flat_map(listed).map(String::from).collect();
+    (!tags.is_empty()).then_some(tags)
 }

@@ -58,7 +58,7 @@ pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
         project: project.map(|project| project.name),
         agent: agent(thread),
         branch: thread.branch.clone(),
-        active_at: thread.updated_at,
+        active_at: Some(thread.updated_at),
         last_completed_at: last_completed(db, thread.id)?,
         paused: config.paused,
     })

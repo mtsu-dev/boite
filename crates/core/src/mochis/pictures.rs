@@ -1,6 +1,6 @@
 //! The pictures that mochis wear, each a file named after its bytes. A robot needs none.
 
-use super::{all, meant, profile};
+use super::{all, profile, settings::meant};
 use crate::{
     App, disk,
     error::{Error, Result, refuse},
@@ -9,7 +9,7 @@ use crate::{
     token::hash,
     words,
 };
-use api::mochis::{Picture, PictureData, Profile, PutPictureParams, SetAvatarParams};
+use api::mochis::{Draft, Picture, PictureData, Profile, PutPictureParams, SetAvatarParams};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::json;
 use std::{
@@ -18,8 +18,11 @@ use std::{
     path::PathBuf,
     time::{Duration, SystemTime},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 const LARGEST: usize = 512 * 1024;
+/// The longest name of what one wears.
+const LONGEST: usize = 40;
 /// How long one that nobody wears is kept: a person who tries several wears one of them soon.
 const UNWORN: Duration = Duration::from_secs(24 * 60 * 60);
 /// What each kind is called, the name of its file, and how its bytes begin.
@@ -64,22 +67,56 @@ pub fn has(app: &App, avatar: &str) -> bool {
     find(app, avatar).is_some()
 }
 
+/// What a mochi can wear.
+pub const EXPECTED: &str = "one or two characters (an emoji, letters), a robot code such as bot:d.1.2.3.4.1.1.0, an \
+                            imported picture (img:<16 hex digits>), or \"\" for the robot its id draws";
+
+/// What `own` would wear, if a mochi can.
+pub fn checked(app: &App, avatar: &str, own: &Draft) -> Result<String> {
+    let avatar = avatar.trim();
+    let is_picture = id_of(avatar).is_some();
+    if is_picture && avatar != own.avatar && !has(app, avatar) {
+        refuse!(
+            "avatar: {avatar} is no picture this machine holds; import the image first (boite settings mochi picture \
+             <file>)"
+        );
+    }
+    let is_short = avatar.encode_utf16().count() <= LONGEST && avatar.graphemes(true).nth(2).is_none();
+    if !is_short && !is_picture && !is_robot(avatar) {
+        refuse!("avatar: expected {EXPECTED}");
+    }
+    Ok(avatar.into())
+}
+
+/// A family, the four parts of its face, and the three it can have besides.
+fn is_robot(avatar: &str) -> bool {
+    let Some((family, parts)) = avatar.strip_prefix("bot:").and_then(|code| code.split_once('.')) else {
+        return false;
+    };
+    let parts: Vec<_> = parts.split('.').collect();
+    let is_part = |part: &&str| matches!(part.len(), 1 | 2) && part.bytes().all(|byte| byte.is_ascii_digit());
+    matches!(family, "a" | "b" | "c" | "d") && matches!(parts.len(), 4 | 7) && parts.iter().all(is_part)
+}
+
 /// An agent dresses its mochi, or another one that its person asked for.
 pub fn wear(tx: &mut Tx, asked: SetAvatarParams) -> Result<Profile> {
     let mochi = meant(tx, asked.thread_id, asked.agent.as_deref())?;
     let seen = mochi.profile.revision;
-    profile::change(tx, mochi, seen, [("avatar".to_string(), json!(asked.avatar))].into_iter().collect())
+    let avatar = checked(tx.app, &asked.avatar, &mochi.profile.own)?;
+    profile::change(tx, mochi, seen, [("avatar".to_string(), json!(avatar))].into_iter().collect())
 }
 
 fn folder(app: &App) -> PathBuf {
     app.dir.join("agent-pictures")
 }
 
+/// The name of the picture that a mochi wears, if it is one.
+fn id_of(avatar: &str) -> Option<&str> {
+    avatar.strip_prefix("img:").filter(|id| id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 fn find(app: &App, avatar: &str) -> Option<(&'static str, PathBuf)> {
-    let id = avatar.strip_prefix("img:")?;
-    if id.len() != 16 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
+    let id = id_of(avatar)?;
     let of = |(kind, extension, _): (&'static str, &str, _)| (kind, folder(app).join(format!("{id}.{extension}")));
     KINDS.into_iter().map(of).find(|(_, path)| path.is_file())
 }

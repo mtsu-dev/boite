@@ -151,9 +151,7 @@ pub fn resume(tx: &mut Tx, root: ThreadId) -> Result<Vec<RunId>> {
     Ok(resumed)
 }
 
-/// Runs whose end the conversation has not heard of.
-const UNTOLD: &str = "WHERE thread = ?1 AND state IN ('done', 'failed') AND NOT data ->> 'delivered'";
-
+/// Whether a conversation has a run that is not over.
 pub fn has_open(db: &Db, root: ThreadId) -> Result<bool> {
     let open = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused') LIMIT 1";
     Ok(db.one::<i64>(open, [root])?.is_some())
@@ -169,10 +167,6 @@ pub fn is_at_work(db: &Db, root: ThreadId) -> Result<bool> {
 pub fn is_paused(db: &Db, child: ThreadId) -> Result<bool> {
     let Some(step) = team::step(db, child)? else { return Ok(false) };
     Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.status == RunStatus::Paused))
-}
-
-pub fn has_news(db: &Db, root: ThreadId) -> Result<bool> {
-    Ok(db.one::<i64>(&format!("SELECT 1 FROM workflows {UNTOLD} LIMIT 1"), [root])?.is_some())
 }
 
 /// The first run that has something to say to a conversation that may hear it.

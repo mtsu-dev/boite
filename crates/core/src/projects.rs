@@ -140,8 +140,9 @@ pub fn names(db: &Db) -> Result<Vec<(ProjectId, String, bool)>> {
 fn shown(project: Project, (archived, done, last): PutAway) -> Project {
     let some = |count| Some(count).filter(|count| *count > 0);
     Project {
-        // The app shows the switch only for a core that says how it stands.
+        // The app shows each switch only for a core that says how it stands.
         auto_archive_merged_pr: Some(project.auto_archive_merged_pr.unwrap_or(true)),
+        auto_remove_worktrees: Some(project.auto_remove_worktrees.unwrap_or(true)),
         archived_threads: some(archived),
         done_threads: some(done),
         archived_activity_at: last,

@@ -126,6 +126,7 @@ async fn a_plan_is_kept_for_its_project_and_runs_by_its_name() {
     assert!(wrong.message.contains("steps"), "{}", wrong.message);
     let gone = json!({ "threadId": thread, "templateId": kept.id });
     assert!(core.ask::<workflows::RemoveTemplate>(gone).await.removed);
-    assert!(core.ask::<workflows::ListTemplates>(json!({ "threadId": thread })).await.is_empty());
+    let left = core.ask::<workflows::ListTemplates>(json!({ "threadId": thread })).await;
+    assert_eq!(left.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Again"]);
     core.stop().await;
 }

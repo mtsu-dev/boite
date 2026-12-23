@@ -92,7 +92,7 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
             let (thread, mochi) = caller(view, thread_id, "add projects")?;
             let Some(project) = projects::at(view, &folder)? else { return Ok(None) };
             refuse_closed(mochi.as_ref(), &project)?;
-            Ok(Some(AddedProject { project: known(view, &thread, project)?, added: false }))
+            Ok(Some(AddedProject { project: known(view, &thread, project)?, added: false, machine: None }))
         })?;
         if let Some(found) = found {
             return Ok(found);
@@ -105,7 +105,7 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
         })?;
         ctx.app.read(|view| {
             let thread = view.get::<Thread>(thread_id)?;
-            Ok(AddedProject { project: known(view, &thread, project)?, added: true })
+            Ok(AddedProject { project: known(view, &thread, project)?, added: true, machine: None })
         })
     })
     .await?

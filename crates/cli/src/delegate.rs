@@ -1,20 +1,20 @@
-//! `boite delegate` and `boite send`: the subagents of a conversation. Every answer is a few lines that a model reads
+//! `boite delegate`: the subagents of a conversation. Every answer is a few lines that a model reads
 //! back cheaply: one row for each child, then the one step that makes sense next.
 
-mod told;
+pub mod told;
 
 use crate::{
     args::{Args, listed},
     boite::{Boite, Said, word},
-    council, talk, workflow,
+    council, usage, workflow,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use api::{
     ThreadId, Time,
     council::{List as Councils, Status},
     team::{
-        CONVERSATION, Get, ListModels, MemberParams, ModelsParams, OWNER_DEFAULT, ReadResult, ResultParams, ResumeTeam,
-        Send, SendParams, Settlement, Spawn, StopTeam, Wait, WaitParams,
+        CONVERSATION, Get, ListModels, MemberParams, ModelsParams, OWNER_DEFAULT, PauseOrigin, ReadResult,
+        ResultParams, ResumeTeam, Send, SendParams, Settlement, Spawn, StopTeam, Wait, WaitParams,
     },
     threads::{AboutParams, ThreadParams},
     workflows::{self, RunStatus},
@@ -24,18 +24,27 @@ use std::fs;
 use told::{Row, choice, receipt, rows, state_of_team, summary};
 pub use told::{elapsed, one_line};
 
-pub const CONTEXT: [&str; 6] = ["--context", "--keep", "--drop", "--tools", "--rules", "--rules-file"];
+pub const NEEDS: &str = "delegate needs models, spawn, council, list, send, stop, resume, wait, result or profiles";
+pub const EXPECTS: &str = "delegate expects models, spawn, council, list, send, stop, resume, wait, result or profiles";
+const BRIEF: &str = "delegate spawn needs a brief: boite delegate spawn \"<brief>\" [--model <provider/model>] \
+    [--effort <level>] [--speed <tier>]";
+const CONTEXT: [&str; 6] = ["--context", "--keep", "--drop", "--tools", "--rules", "--rules-file"];
 
 pub async fn models(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
-    let machine = boite.args.text("--machine").map(str::to_string);
-    let there = machine.as_ref().map(|name| format!(" --machine {name}")).unwrap_or_default();
+    let machine = boite.args.own("--machine");
+    let route = "--model <provider/model>";
+    let more = "[--effort <level>] [--speed <tier>]";
+    let first = match &machine {
+        None => format!("models a child can run on: boite delegate spawn \"<brief>\" {route} {more}"),
+        Some(there) => format!(
+            "models a thread on {there} can run on: boite thread new <project> \"<brief>\" --machine {there} {route} \
+             {more}, or boite delegate spawn \"<brief>\" --machine {there} {route} for a subagent there"
+        ),
+    };
     let asked = ModelsParams { thread_id: boite.thread()?, machine, refresh: boite.args.has("--refresh") };
     let models = boite.call::<ListModels>(asked).await?;
-    let mut lines = vec![format!(
-        "models a child can run on: boite delegate spawn \"<brief>\"{there} --model <provider/model> \
-             [--effort <level>] [--speed <tier>]"
-    )];
+    let mut lines = vec![first];
     lines.extend(models.choices.iter().map(choice));
     lines.extend(models.unavailable.iter().map(|it| format!("unavailable: {} ({})", it.provider_id, it.reason)));
     if !models.any_model {
@@ -56,7 +65,7 @@ pub async fn profiles(boite: Boite) -> Result<Said> {
         if config.any_model == Some(false) { "no, only these profiles" } else { "yes, see boite delegate models" };
     let effort = |effort: &Option<String>| effort.clone().unwrap_or_else(|| "default".into());
     let mut lines = vec![
-        format!("subagents: {}", state_of_team(config, boite.agent.is_none())),
+        format!("subagents: {}", state_of_team(config, boite.is_owner())),
         format!("any model: {any}"),
         "without --model or --profile: this conversation's model".into(),
     ];
@@ -70,14 +79,18 @@ pub async fn profiles(boite: Boite) -> Result<Said> {
 }
 
 pub async fn list(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
+    if !boite.args.words.is_empty() {
+        usage!("delegate list takes only --details");
+    }
     let detailed = boite.args.has("--details");
     let thread_id = boite.thread()?;
     let team = boite.call::<Get>(ThreadParams { thread_id }).await?;
-    let runs = boite.call::<workflows::List>(ThreadParams { thread_id }).await?;
-    let councils = boite.call::<Councils>(AboutParams { thread_id: Some(thread_id) }).await?.councils;
+    // The team is what was asked for: a core that cannot tell the rest still answers.
+    let runs = boite.call::<workflows::List>(ThreadParams { thread_id }).await.unwrap_or_default();
+    let councils = boite.call::<Councils>(AboutParams { thread_id: Some(thread_id) }).await;
+    let councils = councils.map(|all| all.councils).unwrap_or_default();
     let children = rows(&team.agents)?;
-    let mut lines = vec![summary(&team, &children, &runs, boite.agent.is_none())];
+    let mut lines = vec![summary(&team, &children, &runs, boite.is_owner())];
     lines.extend(children.iter().flat_map(|child| child.lines(detailed)));
     lines.extend(runs.iter().map(|run| workflow::row(run, Time::now())));
     lines.extend(councils.iter().map(|it| council::row(it, Time::now())));
@@ -110,28 +123,17 @@ pub async fn list(boite: Boite) -> Result<Said> {
     Said::new(lines, &value)
 }
 
-/// The profile that the first word names, as in `boite delegate spawn reviewer "Read the diff"`.
-async fn profile(boite: &Boite) -> Result<Option<String>> {
-    let [first, _, ..] = &boite.args.words[..] else { return Ok(None) };
-    let is_name = first.len() <= 64 && first.chars().all(|sign| sign.is_ascii_alphanumeric() || "_-".contains(sign));
-    if !is_name || boite.args.has("--profile") || boite.args.has("--model") {
-        return Ok(None);
-    }
-    let team = boite.call::<Get>(ThreadParams { thread_id: boite.thread()? }).await?;
-    let is_known = first == CONVERSATION || team.config.profiles.iter().any(|profile| profile.id == *first);
-    Ok(is_known.then(|| first.clone()))
-}
-
 pub async fn spawn(boite: Boite) -> Result<Said> {
-    let named = profile(&boite).await?;
-    let task = boite.rest(
-        usize::from(named.is_some()),
-        "a brief: boite delegate spawn \"<brief>\" [--model <provider/model>] [--effort <level>] [--speed <tier>]",
-    )?;
-    let own = |name: &str| boite.args.text(name).map(str::to_string);
+    let own = |name: &str| boite.args.own(name);
+    let speed = own("--speed").map(|speed| speed.trim().to_string());
+    if speed.as_ref().is_some_and(|speed| speed.is_empty() || speed.chars().count() > 64) {
+        usage!("--speed needs a tier of 1 to 64 characters; boite delegate models lists them");
+    }
+    let named = older_form(&boite).await?;
+    let task = boite.text(named.iter().len(), BRIEF)?;
     let params = json!({
         "threadId": boite.thread()?, "task": task, "requestId": boite.request_id(), "title": own("--title"),
-        "profileId": own("--profile").or(named), "model": own("--model"), "effort": own("--effort"), "speed": own("--speed"),
+        "profileId": own("--profile").or(named), "model": own("--model"), "effort": own("--effort"), "speed": speed,
         "worktree": boite.args.has("--worktree"), "context": context(&boite.args)?,
         "machine": own("--machine"), "project": own("--project"),
     });
@@ -144,12 +146,10 @@ pub async fn spawn(boite: Boite) -> Result<Said> {
         route if route.contains('/') => "--model".into(),
         profile => format!("profile {profile}"),
     };
-    let mut lines = vec![
-        format!("agent: {}", thread.id),
-        format!("model: {} ({by})", row.route()),
-        format!("status: {}", word(&thread.status)),
-    ];
+    let mut lines = vec![format!("agent: {}", thread.id)];
     lines.extend(child.machine.iter().map(|machine| format!("machine: {}", machine.name)));
+    lines.push(format!("model: {} ({by})", row.route()));
+    lines.push(format!("status: {}", word(&thread.status)));
     if let Some(project) = thread.project_id {
         lines.extend([format!("project: {project}"), format!("cwd: {}", thread.cwd)]);
     }
@@ -164,13 +164,25 @@ pub async fn spawn(boite: Boite) -> Result<Said> {
     Said::new(lines, &child)
 }
 
+/// The profile of `delegate spawn <profile> <brief>`, which older guides taught: only when the first word is one.
+async fn older_form(boite: &Boite) -> Result<Option<String>> {
+    let [first, _, ..] = &boite.args.words[..] else { return Ok(None) };
+    let is_id = |byte: u8| byte.is_ascii_alphanumeric() || b"_-".contains(&byte);
+    if boite.args.has("--profile") || boite.args.has("--model") || first.len() > 64 || !first.bytes().all(is_id) {
+        return Ok(None);
+    }
+    let config = boite.call::<Get>(ThreadParams { thread_id: boite.thread()? }).await?.config;
+    let is_profile = first == CONVERSATION || config.profiles.iter().any(|profile| profile.id == *first);
+    Ok(is_profile.then(|| first.clone()))
+}
+
 /// What the options on the context of a new conversation ask for. The core checks it.
 pub fn context(args: &Args) -> Result<Option<Value>> {
     if !CONTEXT.iter().any(|option| args.has(option)) {
         return Ok(None);
     }
     let rules = match (args.text("--rules"), args.text("--rules-file")) {
-        (Some(_), Some(_)) => bail!("--rules and --rules-file exclude each other"),
+        (Some(_), Some(_)) => usage!("--rules and --rules-file exclude each other"),
         (rules, None) => rules.map(str::to_string),
         (None, Some(file)) => Some(fs::read_to_string(file).with_context(|| format!("{file} cannot be read"))?),
     };
@@ -192,19 +204,24 @@ fn member(boite: &Boite) -> Result<Option<ThreadId>> {
 
 pub async fn stop(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    if let Some(id) = boite.args.words.first().filter(|id| id.starts_with("cnl_")) {
+    if let Some(id) = boite.args.words.first().filter(|id| id.starts_with("cnl_") || id.starts_with("dbt_")) {
         return council::stop(&boite, id.clone()).await;
     }
     let (thread_id, agent_id) = (boite.thread()?, member(&boite)?);
     let answer = boite.call::<StopTeam>(MemberParams { thread_id, agent_id }).await?;
     let mut lines = vec![format!("stopped: {}", answer.stopped)];
+    let pending = answer.pending.filter(|pending| *pending > 0);
+    lines.extend(pending.map(|pending| format!("stops awaiting another machine: {pending}")));
+    let mut value = json!(answer);
     if agent_id.is_none() {
         let config = boite.call::<Get>(ThreadParams { thread_id }).await?.config;
         if config.paused {
-            lines.push(format!("subagents: {}", state_of_team(&config, boite.agent.is_none())));
+            lines.push(format!("subagents: {}", state_of_team(&config, boite.is_owner())));
         }
+        value["paused"] = config.paused.into();
+        value["pausedBy"] = json!(config.paused.then(|| config.paused_by.unwrap_or(PauseOrigin::Owner)));
     }
-    Said::new(lines, &answer)
+    Said::new(lines, &value)
 }
 
 pub async fn resume(boite: Boite) -> Result<Said> {
@@ -256,26 +273,15 @@ pub async fn result(boite: Boite) -> Result<Said> {
     Said::new([page.text.clone(), format!("next offset: {next}"), format!("total: {}", page.total)], &page)
 }
 
-/// To a child, to the parent, to a conversation within reach, or to whoever wrote the letter of that id.
+/// To a child or to the parent. `boite send` writes to anyone.
 pub async fn send(boite: Boite) -> Result<Said> {
-    let to = boite.word(0, "an address: a thread id, a subagent, your parent or a message id")?;
-    let (to, thread_id) = (to.trim_start_matches('@').to_string(), boite.thread()?);
-    let text = boite.rest(1, "message text after the address")?;
-    let to_thread_id = if to.starts_with("thr_") {
-        to.parse().map_err(anyhow::Error::msg)?
-    } else {
-        let letters = boite.call::<Get>(ThreadParams { thread_id }).await?.messages;
-        let found = letters.iter().find(|letter| letter.id == to && letter.to.thread_id == thread_id);
-        match found.and_then(|letter| letter.from.thread_id.thread()) {
-            Some(writer) => writer,
-            None => return talk::send(&boite, &to, text).await,
-        }
-    };
-    let params = SendParams { thread_id, to_thread_id, text: text.clone(), request_id: boite.request_id() };
-    let letter = match boite.call::<Send>(params).await {
-        // Not of its team: an ordinary conversation, which has other rules.
-        Err(error) if error.to_string().starts_with("toThreadId") => return talk::send(&boite, &to, text).await,
-        sent => sent?,
-    };
+    let to_thread_id = boite.word(0, "a parent or child thread id")?.parse().map_err(anyhow::Error::msg)?;
+    let text = boite.text(1, "delegate send needs message text")?;
+    let params = SendParams { thread_id: boite.thread()?, to_thread_id, text, request_id: boite.request_id() };
+    let letter = boite.call::<Send>(params).await?;
     Said::new(receipt(&letter), &letter)
+}
+
+pub async fn debate(_: Boite) -> Result<Said> {
+    usage!("boite delegate debate was replaced by boite delegate council: {}", council::USAGE);
 }

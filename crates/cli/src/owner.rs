@@ -1,6 +1,7 @@
 //! The commands of `boite-core` for a machine with no window: what the settings of the app do there, asked of the core
 //! that already runs on a data folder, as its owner.
 
+use crate::{boite::word, reach::at};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{
     Empty, Method,
@@ -13,11 +14,8 @@ use api::{
 };
 use client::Client;
 use futures_util::future::join_all;
-use serde::Deserialize;
 use std::{
-    fs,
-    io::{ErrorKind, Read, stdin},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    io::{Read, stdin},
     path::Path,
     process::ExitCode,
 };
@@ -42,37 +40,6 @@ pub fn run(name: &str, typed: &[&str]) -> Option<ExitCode> {
     }))
 }
 
-/// Whoever may read this file of a core is its owner.
-#[derive(Deserialize)]
-struct Record {
-    #[serde(default)]
-    host: String,
-    port: u16,
-    token: String,
-}
-
-/// Opens the core that runs on a data folder.
-pub async fn connect(folder: &Path) -> Result<Client> {
-    let file = folder.join("core.json");
-    let named = file.display();
-    let text = fs::read(&file).map_err(|error| match error.kind() {
-        ErrorKind::NotFound => {
-            anyhow!("no core has run on {}: {named} does not exist. Start the core first.", folder.display())
-        }
-        _ => anyhow!("{named} cannot be read: {error}"),
-    })?;
-    let record: serde_json::Value = serde_json::from_slice(&text).with_context(|| format!("{named} is not JSON"))?;
-    let record = serde_json::from_value(record).ok().filter(|record: &Record| !record.token.is_empty());
-    let Record { host, port, token } = record.with_context(|| format!("{named} has no port or no token"))?;
-    // One that listens on every address does so on this one.
-    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
-    let url = format!("http://{}", SocketAddr::new(host, port));
-    let (client, ..) = Client::connect(&url, &token, "cli")
-        .await
-        .with_context(|| format!("no core answers at {url}, the address {named} names"))?;
-    Ok(client)
-}
-
 /// The core that the options name.
 async fn opened(typed: &[&str]) -> Result<Client> {
     let value = |name: &str| typed.iter().position(|option| *option == name).map(|at| typed.get(at + 1).copied());
@@ -85,7 +52,10 @@ async fn opened(typed: &[&str]) -> Result<Client> {
         Some(Some("dev")) => true,
         Some(other) => bail!("--channel expects stable or dev, got {}", other.unwrap_or("(nothing)")),
     };
-    connect(&client::folder::data(folder.map(Path::new), is_dev)?).await
+    let folder = client::folder::data(folder.map(Path::new), is_dev)?;
+    let (url, token) = at(&folder, ". Start the core first.")?;
+    let is_silent = || format!("no core answers at {url}, the address {} names", folder.join("core.json").display());
+    Ok(Client::connect(&url, &token, "cli").await.with_context(is_silent)?.0)
 }
 
 async fn ask<M: Method>(client: &Client, params: M::Params) -> Result<M::Answer> {
@@ -133,7 +103,7 @@ async fn accounts(typed: &[&str]) -> Result<ExitCode> {
     }
     for Account { provider_id, status, label, identity, .. } in list.iter().filter(|_| !typed.contains(&"--json")) {
         let identity = identity.as_ref().map(|identity| format!(" ({identity})")).unwrap_or_default();
-        println!("{provider_id}\t{}\t{label}{identity}", crate::boite::word(&status));
+        println!("{provider_id}\t{}\t{label}{identity}", word(&status));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -234,7 +204,7 @@ fn standing(status: &Tailnet) -> String {
         TailnetState::Error => "The tailscale CLI did not answer as expected.".into(),
     };
     if let Some(detail) = &status.detail {
-        line += &format!(" ({})", crate::boite::word(detail));
+        line += &format!(" ({})", word(detail));
     }
     if let Some(page) = &status.action_url {
         line += &format!("\nOpen {page}");

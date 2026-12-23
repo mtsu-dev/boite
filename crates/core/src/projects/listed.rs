@@ -74,7 +74,7 @@ fn register(
             return Ok((edit(tx, known.id, |project| project.archived = None)?, false));
         }
         let (project, is_new) = match Gone::of(tx, path.clone())?.0 {
-            Some(away) => (bring_back(tx, away, repository)?, false),
+            Some(away) => (bring_back(tx, away, name, repository)?, false),
             None => {
                 let folder_name = folder.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into());
                 let new = Project { kind, repository, ..blank(tx.now, name.unwrap_or(folder_name), path) };
@@ -99,9 +99,11 @@ fn added(tx: &mut Tx, project: &Project) {
     tx.live(move |_| _ = app.telemetry.count(&Fact::Project));
 }
 
-/// Puts a project back on the list, and opens the conversations that were open.
-fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Result<Project> {
-    let project = Project { archived: None, repository, missing: None, ..project };
+/// Puts a project back on the list, under another name if it is given one, and opens the conversations that were open.
+fn bring_back(tx: &mut Tx, away: Away, name: Option<String>, repository: bool) -> Result<Project> {
+    let Away { project, open } = away;
+    let name = name.unwrap_or(project.name);
+    let project = Project { name, archived: None, repository, missing: None, ..project };
     tx.put(&project)?;
     added(tx, &project);
     Gone::forget(tx, project.path.clone())?;

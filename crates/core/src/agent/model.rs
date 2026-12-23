@@ -101,7 +101,16 @@ pub fn picked(thread: &Thread) -> Pick {
 
 pub fn said(thread: &Thread, account: &Account, pick: Pick, when: Applies) -> ModelSet {
     let provider_id = account.provider_id.clone();
-    ModelSet { thread_id: thread.id, provider_id, account_id: account.id, pick, when, running: None, asked: None }
+    ModelSet {
+        thread_id: thread.id,
+        provider_id,
+        account_id: account.id,
+        pick,
+        when,
+        running: None,
+        asked: None,
+        stopping: None,
+    }
 }
 
 /// What a conversation would run on, of what its account lists.
