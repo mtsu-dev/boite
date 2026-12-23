@@ -26,7 +26,7 @@ pub use keeper::Keeper;
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
-pub use shell::{sandbox_path, shell};
+pub use shell::{git, sandbox_path, shell};
 pub use tree::Tree;
 
 use super::{Driven, short_name};

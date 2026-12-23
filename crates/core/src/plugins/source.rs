@@ -255,7 +255,7 @@ impl Copy {
     }
 
     async fn git(&self, args: &[&str]) -> Result<Captured> {
-        let mut command = Command::new("git");
+        let mut command = Command::new(host::git());
         command.current_dir(&self.plugins);
         for (name, _) in env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
             command.env_remove(name);

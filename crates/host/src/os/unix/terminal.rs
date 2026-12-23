@@ -79,6 +79,11 @@ pub fn sandbox_path(_path: &OsStr) -> Option<String> {
     None
 }
 
+/// The program to start for Git.
+pub fn git() -> PathBuf {
+    "git".into()
+}
+
 /// ConPTY has a build number, which a terminal emulator needs to know. No other system has one.
 pub fn conpty() -> Option<u32> {
     None

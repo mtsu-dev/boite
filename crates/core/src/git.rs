@@ -80,7 +80,7 @@ impl Git {
 
     /// Runs it, whatever it says.
     pub async fn finish<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>, input: &[u8]) -> Result<Output> {
-        let mut command = Command::new("git");
+        let mut command = Command::new(host::git());
         command.current_dir(&self.cwd).args(["--no-optional-locks", "--literal-pathspecs"]);
         // Git reads this name on every system. Long paths are a matter of Windows only.
         for setting in ["core.hooksPath=/dev/null", "core.fsmonitor=", "core.longpaths=true"] {
