@@ -115,10 +115,10 @@ fn split(prompt: &str, text: Range<usize>, is_past: impl Fn(usize) -> bool, step
     }
 }
 
-/// A subagent has its task as one JSON string. Directives in it stand on lines of their own once it is read.
+/// What another agent is told comes as one JSON string, on a line of its own: it stands for the lines in it.
 fn unfold(prompt: &str) -> String {
     let read = |line: &str| {
-        let text = serde_json::from_str::<String>(line).ok().filter(|text| text.lines().any(is_directive))?;
+        let text = serde_json::from_str::<String>(line).ok()?;
         Some(if line.ends_with('\n') { text + "\n" } else { text })
     };
     prompt.split_inclusive('\n').map(|line| read(line).unwrap_or_else(|| line.into())).collect()
@@ -189,7 +189,11 @@ pub fn aside(prompt: &str) -> Vec<Step> {
     }
     let made = match inside("side-question") {
         Some(question) => Some(format!("Side answer: {question}")),
-        None => title(&spoken(&steps(inside("user").unwrap_or_default()), " ")),
+        // A command that a person wrote is no subject.
+        None => {
+            let lines = inside("user").unwrap_or_default().split_inclusive('\n');
+            title(&spoken(&steps(&lines.filter(|line| !line.starts_with('/')).collect::<String>()), " "))
+        }
     };
     made.map(|line| Step { acts: false, line }).into_iter().collect()
 }
@@ -232,7 +236,7 @@ mod tests {
         assert_eq!(told("[spawn:echo a;\necho b]"), [acts("/shell echo a;\necho b")]);
         assert_eq!(told("a question: \"question\""), [says("a "), acts("/choose"), says(": \"question\"")]);
         assert_eq!(told("questions[question]"), [says("questions"), acts("/choose")]);
-        assert_eq!(told("\"/ask me\\nnow\"\n\"two\""), [acts("/ask me"), says("now\n\"two\"")]);
+        assert_eq!(told("\"/ask me\\nnow\"\n\"two\""), [acts("/ask me"), says("now\ntwo")]);
         let past = "<recent-history>\n/ask me\n[tool]\n</recent-history>\n";
         assert_eq!(told(&format!("{past}[tool]")), [says(past), acts("/call")], "what was done is not done again");
     }

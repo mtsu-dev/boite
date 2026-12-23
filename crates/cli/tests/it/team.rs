@@ -244,8 +244,10 @@ async fn an_agent_leads_its_team_from_a_terminal() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let parent = core.thread(&folder).await.id;
+    // The letters of its child wait for the end of its turn.
+    let alone = |lines: &[&str]| format!("/alone\n{}", commands(lines));
     let lines = ["delegate spawn /ask now? --title Helper --context light", "delegate wait", "delegate list"];
-    let said = core.answer(parent, &commands(lines)).await;
+    let said = core.answer(parent, &alone(&lines)).await;
     let child = core.ask::<team::Get>(json!({ "threadId": parent })).await.agents[0].thread.read().unwrap().id;
     for expected in [
         &format!("agent: {child}\nmodel: echo/echo context=light (this conversation)\nstatus: "),
@@ -269,7 +271,7 @@ async fn an_agent_leads_its_team_from_a_terminal() {
         "delegate profiles",
         "delegate wait x",
     ];
-    let said = core.answer(parent, &commands(lines)).await;
+    let said = core.answer(parent, &alone(&lines)).await;
     for expected in [
         "\nIt goes on with that answer.\nstate: result_available\ntimed out: no\n",
         "subagents: on; 0 running, 0 waiting, 1 done, 0 failed, 0 stopped\n",
