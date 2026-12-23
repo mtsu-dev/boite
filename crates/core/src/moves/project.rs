@@ -279,6 +279,7 @@ fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: O
             thread.project_id = Some(target.id);
             thread.cwd = cwd.into();
             thread.branch = own.map(|made| made.branch.clone());
+            thread.branch_naming_pending = own.is_some();
             thread.worktree_start = own.map(|made| made.start.clone());
             (thread.folder_gone, thread.worktree_removed, thread.pending_move) = (None, None, None);
             // The agent that asked knows it. One that is back where it was has nothing to hear.

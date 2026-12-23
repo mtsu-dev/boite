@@ -35,6 +35,7 @@ async fn a_conversation_goes_on_in_another_project() {
     let (_folder, mut core, thread, shop) = shop().await;
     let row =
         async |core: &Core| core.ask::<threads::Get>(json!({ "threadId": thread.id })).await.read().unwrap().thread;
+    soon("its branch has a name", async || !row(&core).await.branch_naming_pending).await;
     let asked = json!({ "threadId": thread.id, "projectId": shop.id });
     let busy = core.prompt(thread.id, "/ask Which color?").await.id;
     let question = core.hear::<Asked>(|_| true).await.0;
@@ -54,6 +55,7 @@ async fn a_conversation_goes_on_in_another_project() {
     assert!(core.last_words(thread.id).await.contains("This thread moved from project project"));
     assert!(now.cwd.starts_with(&shop.path) && now.cwd != shop.path && Path::new(&now.cwd).is_dir(), "{}", now.cwd);
     assert_eq!(git(Path::new(&now.cwd), &["branch", "--show-current"]), now.branch.unwrap());
+    assert!(now.branch_naming_pending, "the new one is yet to have its own");
     let why = core.refused::<moves::Move>(json!({ "threadId": thread.id, "projectId": shop.id })).await;
     assert!(why.message.contains("already"), "{}", why.message);
 }

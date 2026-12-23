@@ -252,10 +252,7 @@ fn still(tx: &Tx, before: &Thread) -> Result<Thread> {
 fn settle(tx: &mut Tx, thread: &Thread, project: &Project, cwd: &str, own: Option<&Made>) -> Result<Json<Thread>> {
     let thread = still(tx, thread)?;
     moves::relocate(tx, &thread, project, cwd, own)?;
-    threads::edit(tx, thread.id, |thread| {
-        thread.branch_naming_pending = own.is_some();
-        forget_why(thread);
-    })
+    threads::edit(tx, thread.id, forget_why)
 }
 
 /// The turn that failed can still go on. The folder no longer explains why it did not.
