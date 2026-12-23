@@ -1,20 +1,18 @@
 /** Run the installed layout, from outside the checkout, without Bun on PATH. */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile, readlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
-import { startupSeconds, waitForCoreEndpoint } from './desktop-smoke-endpoint.ts';
-import { internalErrorId, rpcFailureEvidence, startupEvidence, terminalEvidence, type InternalAnswer } from './desktop-smoke-evidence.ts';
+import type { CoreEndpoint } from './desktop-smoke-endpoint.ts';
+import { internalErrorId, rpcFailureEvidence, terminalEvidence, type InternalAnswer } from './desktop-smoke-evidence.ts';
+import { InstalledApp } from './installed-app.ts';
 
 const executable = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || !existsSync(executable)) throw new Error('Expected an installed shell executable');
 const resident = process.argv.includes('--resident');
 if (resident && process.platform !== 'linux') throw new Error('The mounted AppImage smoke requires Linux');
-const directory = mkdtempSync(join(tmpdir(), 'boite-installed-'));
-const xdgDataHome = join(directory, "Données d'application");
-const data = process.platform === 'linux' ? join(xdgDataHome, 'boite2') : join(directory, 'data');
-const home = join(directory, 'home');
+const app = new InstalledApp();
+const { directory, home, data } = app;
 const projectDirectory = join(directory, "Projet d'équipe été");
 mkdirSync(projectDirectory);
 const filename = "résumé de l'équipe.txt";
@@ -24,47 +22,19 @@ if (process.platform !== 'win32') {
   writeFileSync(join(home, '.local', 'bin', 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 }
 let client: CoreClient | undefined;
-let corePid: number | undefined;
-let coreOrigin: string | undefined;
+let core: CoreEndpoint | undefined;
 /** The internal errors the core answered this test's own client, by request id and arrival. */
 const internalAnswers: InternalAnswer[] = [];
-/** Masked in that evidence, wherever a cause repeats it. */
-let coreToken: string | undefined;
-// Outside Windows, HOME is this scratch directory, so discovery reaches only
-// the stand-in CLI above; that discovery is what the smoke checks. Windows
-// still reads the runner's own profile, so its agents stay out.
-const hostAgents = process.platform === 'win32' ? '0' : undefined;
-const launch = () => Bun.spawn([executable], {
-  cwd: directory,
-  env: { ...process.env, PATH: process.platform === 'win32' ? process.env.SystemRoot + '\\System32' : '/usr/bin:/bin',
-    BOITE_CORE_COMMAND: undefined, BOITE_UI_DIR: undefined, BOITE_CLI_DIR: undefined,
-    BOITE_CORE_EXECUTABLE: undefined, HOME: home,
-    XDG_DATA_HOME: process.platform === 'linux' ? xdgDataHome : process.env.XDG_DATA_HOME,
-    BOITE_DATA_DIR: process.platform === 'linux' ? undefined : data,
-    APPIMAGE_EXTRACT_AND_RUN: undefined,
-    BOITE_SHELL_HIDDEN: '1', BOITE_CORE_RESIDENT: resident ? '1' : '0', BOITE_ECHO: '1', BOITE_HOST_AGENTS: hostAgents, BOITE_TELEMETRY_URL: '',
-    BOITE_TERMINAL_SHELL: process.platform === 'win32' ? process.env.ComSpec : '/bin/sh' },
-  stdout: 'pipe', stderr: 'pipe', windowsHide: true,
-  detached: process.platform !== 'win32',
-});
+const launch = () => app.launch(executable, { BOITE_CORE_RESIDENT: resident ? '1' : '0' });
 const child = launch();
-let reopened: typeof child | undefined;
-const stdout = new Response(child.stdout).text();
-const stderr = new Response(child.stderr).text();
 const failures: unknown[] = [];
 try {
-  const file = join(data, 'core.json');
-  const seconds = startupSeconds(process.env.BOITE_SMOKE_STARTUP_SECONDS);
+  const { seconds } = app;
   const launched = performance.now();
-  const endpoint = await waitForCoreEndpoint(file, { deadline: Date.now() + seconds * 1000, seconds, exitCode: () => child.exitCode })
-    .catch(async (error: unknown) => {
-      console.error(await startupEvidence(child.pid, join(data, 'logs')));
-      throw error;
-    });
+  const endpoint = core = await app.endpoint(child);
   console.log(`Installed core published its endpoint ${((performance.now() - launched) / 1000).toFixed(1)} s after launch (budget ${seconds} s)`);
-  corePid = endpoint.pid;
-  coreToken = endpoint.token;
-  const origin = coreOrigin = `http://127.0.0.1:${endpoint.port}`;
+  const { pid: corePid } = endpoint;
+  const origin = `http://127.0.0.1:${endpoint.port}`;
   const health = await (await fetch(`${origin}/health`, { signal: AbortSignal.timeout(5000) })).json() as { ok: boolean; pid: number };
   if (!health.ok || health.pid !== corePid) throw new Error('Core health did not match the launched instance');
   const page = await (await fetch(origin, { signal: AbortSignal.timeout(5000) })).text();
@@ -107,7 +77,7 @@ try {
     if ((await completed).status !== 'done' || performance.now() - started < 2500) {
       throw new Error('The installed desktop interrupted a small idle child before it finished');
     }
-    if ((await client.call('threads.get', { threadId: thread.id })).memoryEvents.some(event => event.kind === 'killed')) {
+    if ((await client.call('threads.get', { threadId: thread.id })).memoryEvents?.some(event => event.kind === 'killed')) {
       throw new Error('The installed desktop stopped a small child under its default memory limits');
     }
   }
@@ -177,7 +147,7 @@ try {
     if (!last?.parts.some(part => part.type === 'text' && part.text.includes(`thread: ${thread.id}`))) {
       throw new Error('Resident core could not run the packaged CLI after the shell exited');
     }
-    reopened = launch();
+    const reopened = launch();
     // Wait until the new shell has actually adopted the original endpoint.
     const deadline = Date.now() + seconds * 1000;
     let attached = false;
@@ -194,41 +164,12 @@ try {
   failures.push(error);
   // On an internal error the client sees no more; the core logged the method and its cause in files deleted below.
   if (internalAnswers.length > 0) {
-    console.error(await rpcFailureEvidence(data, internalAnswers, 3000, coreToken === undefined ? [] : [coreToken])
+    console.error(await rpcFailureEvidence(data, internalAnswers, 3000, core === undefined ? [] : [core.token])
       .catch((evidenceError: unknown) => `--- RPC failure evidence failed: ${evidenceError instanceof Error ? evidenceError.message : String(evidenceError)}`));
   }
 } finally {
   client?.close();
-  // The Rust core leaves agents and terminals to a process of its own, which outlives a core that is killed and on
-  // Windows runs from the folder deleted below. It ends with a core that is asked to.
-  if (coreOrigin !== undefined && corePid !== undefined) {
-    await fetch(`${coreOrigin}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${coreToken}` }, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
-    for (let attempt = 0; attempt < 50; attempt++) {
-      try { process.kill(corePid, 0); } catch { break; /* It has ended. */ }
-      await Bun.sleep(100);
-    }
-  }
-  if (reopened) { reopened.kill(); await reopened.exited; }
-  if (process.platform !== 'win32') {
-    // The group belongs to this spawn, including a core that failed before
-    // publishing core.json. Killing only the shell would leave it orphaned.
-    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Group already exited. */ }
-  }
-  child.kill();
-  await child.exited;
-  if (corePid) {
-    try { process.kill(corePid, 'SIGTERM'); } catch { /* Already stopped with its shell. */ }
-  }
-  console.log(await stdout);
-  console.error(await stderr);
-  // The core needs a moment to flush its journal and release its files.
-  for (let attempt = 0; attempt < 50; attempt++) {
-    try { rmSync(directory, { recursive: true, force: true }); break; }
-    catch (error) {
-      if (attempt === 49) { failures.push(error); break; }
-      await Bun.sleep(100);
-    }
-  }
+  failures.push(...await app.end(core));
 }
 if (failures.length === 1) throw failures[0];
 if (failures.length > 1) throw new AggregateError(failures, 'Installed desktop test and cleanup failed');
