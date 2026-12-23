@@ -140,6 +140,8 @@ pub struct Guard {
     critical: bool,
     /// How many looks in a row found nothing over a limit.
     calm: u8,
+    /// Until when no agent gives for the machine, for the browser just did.
+    rests: Option<Instant>,
     /// Until when an agent is left alone.
     left_alone: HashMap<ChildId, Instant>,
     ended: HashMap<ChildId, Ended>,
@@ -179,6 +181,12 @@ impl Guard {
         if state == MemoryState::Ok {
             return Ok(());
         }
+        // Before anything that an agent runs. What it gives shows a little later.
+        let is_short = free.is_some_and(|free| free < limits.memory_reserve_mb * MB);
+        if is_short && self.rests.is_none_or(|until| until <= now) && crate::browser::gives_memory(app).await {
+            self.rests = Some(now + REST);
+        }
+        let free = free.filter(|_| self.rests.is_none_or(|until| until <= now));
         let over = excess(&limits, &used, free, |child| self.left_alone.contains_key(&child));
         if over.is_empty() {
             return Ok(());

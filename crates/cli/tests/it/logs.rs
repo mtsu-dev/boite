@@ -1,10 +1,10 @@
 //! What Boite says of itself: who reads it, and what they never read in it.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, script};
 use api::{
     logs::{
-        ExportFile, ExportFileParams, IssueParams, Level, Line, Login, LogsParams, Origin, Query, Read as ReadLog,
-        Report, SummaryParams,
+        ExportFile, IssueParams, Level, Line, Login, LogsParams, NoChoice, Origin, Query, Read as ReadLog, Report,
+        SummaryParams,
     },
     settings,
     threads::{Thread, Update},
@@ -31,10 +31,7 @@ fn boite(folder: &Folder, words: &[&str]) -> String {
 
 /// A core whose `gh` is signed in nowhere, and a conversation whose turn failed.
 async fn failed(folder: &Folder) -> (Core, Thread) {
-    let gh = folder.path().join("bin").join(if cfg!(windows) { "gh.cmd" } else { "gh" });
-    std::fs::write(&gh, if cfg!(windows) { "@exit /b 1" } else { "#!/bin/sh\nexit 1\n" }).unwrap();
-    #[cfg(unix)]
-    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    script(&folder.path().join("bin/gh"), "exit 1");
     let mut core = Core::start(folder).await;
     let thread = core.thread(folder).await;
     // A person named it: no agent is asked for a title, which would be one more line.
@@ -81,7 +78,7 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     // The end of the turn and why, and how its only attempt ended beside what the page said.
     assert_eq!((mentioned.errors, mentioned.warnings), (2, 2));
 
-    let file = core.call::<ExportFile>(ExportFileParams {}).await;
+    let file = core.call::<ExportFile>(NoChoice {}).await;
     let host = core.url.trim_start_matches("http://");
     let mut stream = TcpStream::connect(host).unwrap();
     write!(stream, "GET {} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n", file.url).unwrap();

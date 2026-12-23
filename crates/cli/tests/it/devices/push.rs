@@ -125,7 +125,12 @@ async fn a_phone_is_notified_of_what_nobody_looks_at() {
 
     // Somebody has the conversation before their eyes. That is no reason to let an agent wait.
     let thread_id = core.thread(&folder).await.id;
-    let look = |attentive, idle_ms| FocusParams { thread_id: Some(thread_id), attentive, idle_ms };
+    let look = |attentive, idle_ms| FocusParams {
+        thread_id: Some(thread_id),
+        attentive,
+        idle_ms,
+        protected_thread_ids: vec![],
+    };
     core.call::<Focus>(look(true, None)).await;
     let browser = Browser::new();
     phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();

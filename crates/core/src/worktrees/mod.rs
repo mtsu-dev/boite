@@ -3,8 +3,10 @@
 //! Nothing here loses work. What is committed nowhere stops a removal, or is kept as a commit when a person insists.
 
 mod make;
+mod recover;
 
-pub use make::{Made, New, add, head, name_branch, place, ready, recover, storage};
+pub use make::{Made, New, add, head, name_branch, place, storage};
+pub use recover::{present, ready, recover};
 
 use crate::{
     App,
@@ -95,7 +97,9 @@ fn known(output: &[u8]) -> Vec<(String, String, Option<String>)> {
     for record in records(output) {
         let record = String::from_utf8_lossy(record);
         if let Some(path) = record.strip_prefix("worktree ") {
-            known.push((path.into(), String::new(), None));
+            // Git writes a path with slashes everywhere, and nobody else on Windows does.
+            let path: PathBuf = Path::new(path).components().collect();
+            known.push((path.to_string_lossy().into_owned(), String::new(), None));
         } else if let (Some(head), Some(last)) = (record.strip_prefix("HEAD "), known.last_mut()) {
             last.1 = head.into();
         } else if let (Some(branch), Some(last)) = (record.strip_prefix("branch refs/heads/"), known.last_mut()) {
@@ -150,13 +154,14 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
 /// Commits everything in a worktree where only [`recoveries`] shows it.
 async fn keep(app: &'static App, path: &str) -> Result<()> {
     let repository = Repository::open(Path::new(path)).await?;
-    let _alone = app.repositories.lock(repository.root.clone()).await;
+    let _alone = app.repositories.lock(repository.store.clone()).await;
     let snapshot = repository.snapshot().await?;
     if let Some(large) = snapshot.large.keys().next() {
         refuse!("{large} is too large to be kept. Move it elsewhere first.");
     }
     let mut args = vec!["-c", "user.name=Boite", "-c", "user.email=boite@localhost", "commit-tree", &snapshot.tree];
-    args.extend(snapshot.head.iter().flat_map(|head| ["-p", head]));
+    let head = Git::at(path).ask(["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
+    args.extend(head.iter().flat_map(|head| ["-p", head]));
     let commit = Git::at(path).line(args.into_iter().chain(["-m", path])).await?;
     let name = format!("{KEPT}{}-{}", Time::now().0, make::random());
     Git::at(path).run(["update-ref", &name, &commit]).await.map(drop)

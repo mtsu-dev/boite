@@ -1,8 +1,18 @@
 //! An errand: a program the core runs for itself, a sign-in or a question to an agent, and follows line by line.
 
-use crate::{App, error::Result};
+use crate::{
+    App,
+    error::{Result, refuse},
+};
+use api::AccountId;
 use host::{Child, ChildId, Host, Output, Spec};
-use std::{collections::VecDeque, time::Duration};
+use parking_lot::Mutex;
+use std::{
+    collections::{HashMap, VecDeque},
+    future::pending,
+    time::Duration,
+};
+use tokio::{select, sync::watch};
 
 /// The longest line, in bytes. What comes after it is another one: a program that never ends its line fills no memory.
 const LONGEST: usize = 16 << 20;
@@ -14,6 +24,44 @@ pub struct Errand {
     said: VecDeque<Said>,
     /// What it wrote that is not a whole line yet, on its output and on its error stream.
     open: [Vec<u8>; 2],
+    /// Turns true once the account it works with has to go.
+    leaves: Option<watch::Receiver<bool>>,
+}
+
+/// The accounts that errands work with. Each has whether it has to go.
+#[derive(Default)]
+pub struct Accounts(Mutex<HashMap<AccountId, watch::Sender<bool>>>);
+
+/// An account that nothing works with any more, for as long as this lives.
+pub struct Left<'a> {
+    accounts: &'a Accounts,
+    id: AccountId,
+}
+
+impl Accounts {
+    fn work_with(&self, id: AccountId) -> Result<watch::Receiver<bool>> {
+        let mut all = self.0.lock();
+        all.retain(|_, account| *account.borrow() || account.receiver_count() > 0);
+        let account = all.entry(id).or_insert_with(|| watch::Sender::new(false));
+        if *account.borrow() {
+            refuse!({ "accountId": id }, "this account is being removed");
+        }
+        Ok(account.subscribe())
+    }
+
+    /// Ends every errand of an account.
+    pub async fn clear(&self, id: AccountId) -> Left<'_> {
+        let account = self.0.lock().entry(id).or_insert_with(|| watch::Sender::new(false)).clone();
+        account.send_replace(true);
+        account.closed().await;
+        Left { accounts: self, id }
+    }
+}
+
+impl Drop for Left<'_> {
+    fn drop(&mut self) {
+        self.accounts.0.lock().remove(&self.id);
+    }
 }
 
 /// The last thing is always how it ended.
@@ -30,7 +78,15 @@ pub enum Said {
 impl Errand {
     pub fn start(app: &App, spec: Spec) -> Result<Self> {
         let child = app.host.spawn(Host::new_child()?, spec);
-        Ok(Self { child: Some(child), said: VecDeque::new(), open: [vec![], vec![]] })
+        Ok(Self { child: Some(child), said: VecDeque::new(), open: [vec![], vec![]], leaves: None })
+    }
+
+    /// The same with the login of an account. It ends by itself when that one has to go.
+    pub fn with(app: &App, account: AccountId, spec: Spec) -> Result<Self> {
+        let leaves = app.errands.work_with(account)?;
+        let mut errand = Self::start(app, spec)?;
+        errand.leaves = Some(leaves);
+        Ok(errand)
     }
 
     pub fn id(&self) -> ChildId {
@@ -48,7 +104,17 @@ impl Errand {
     pub async fn next(&mut self) -> Said {
         while self.said.is_empty() {
             let child = self.child.as_mut().expect("held until dropped");
-            match child.next().await {
+            let has_left = async {
+                match &mut self.leaves {
+                    Some(leaves) => drop(leaves.wait_for(|leaves| *leaves).await),
+                    None => pending().await,
+                }
+            };
+            let output = select! {
+                output = child.next() => output,
+                () = has_left => return Said::Ended { code: None },
+            };
+            match output {
                 Output::Started { .. } => {}
                 Output::Wrote { at, bytes, .. } => {
                     child.ack(at + bytes.len() as u64);

@@ -47,6 +47,7 @@ pub struct Ways {
 pub enum Reason {
     Unsupported,
     ProviderUnavailable,
+    ProviderDisabled,
     AccountUnavailable,
     Archived,
     Busy,

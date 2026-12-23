@@ -116,7 +116,7 @@ pub fn diff(app: &'static App, reader: &Reader, thread: ThreadId, cwd: &Path, pa
     reader.may(&found.absolute)?;
     match edits(app, thread, cwd)?.get(&found.relative) {
         Some(edits) => compared(cwd, &found.relative, edits),
-        None => refuse!("No call of this conversation changed {path}."),
+        None => refuse!({ "field": "path" }, "No call of this conversation changed {path}."),
     }
 }
 

@@ -86,8 +86,8 @@ methods! {
     /// All of them, or only the one that asks.
     Get = "agents.snapshot" (GetParams) -> Snapshot, DEVICE | AGENT;
     Save = "agents.profile.save" (SaveParams) -> Profile, OWNER;
-    /// An agent proposes a new one, on a card its person answers.
-    Create = "agents.create" (CreateParams) -> Requested, AGENT;
+    /// An agent makes a new one, or proposes it on a card its person answers: the settings say which.
+    Create = "agents.create" (CreateParams) -> CreateAnswer, AGENT;
     Approve = "agents.create.approve" (CardParams) -> Created, OWNER;
     /// The conversation of one, made again when it was lost.
     Open = "agents.open" (MochiParams) -> Opened, DEVICE;
@@ -163,6 +163,13 @@ pub struct CreateParams {
 pub struct Created {
     pub agent: Profile,
     pub thread_id: Option<ThreadId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CreateAnswer {
+    Made(Box<Created>),
+    Asked(Box<Requested>),
 }
 
 /// A card the person agrees with, and the value they chose instead when it is another.

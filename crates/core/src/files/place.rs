@@ -20,12 +20,17 @@ pub async fn folder(app: &'static App, thread: ThreadId) -> Result<PathBuf> {
     if tokio::fs::metadata(&cwd).await.is_ok_and(|found| found.is_dir()) {
         return Ok(cwd);
     }
-    let data = json!({ "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "expected": "an existing folder" });
-    Err(Error::Because(gone(&cwd), data))
+    Err(gone(thread, &cwd))
 }
 
-pub fn gone(cwd: &Path) -> String {
-    format!("The folder {} this conversation works in is gone: it was removed, moved or renamed.", cwd.display())
+pub fn gone(thread: ThreadId, cwd: &Path) -> Error {
+    let why = format!(
+        "the folder {} this thread works in does not exist any more: its worktree was removed or the folder moved",
+        cwd.display()
+    );
+    let expected = "an existing folder";
+    let data = json!({ "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "expected": expected });
+    Error::Because(why, data)
 }
 
 pub struct Found {
@@ -47,7 +52,7 @@ pub fn inside(cwd: &Path, path: &str) -> Result<Found> {
     let mut parts: Vec<PathBuf> = vec![];
     let asked = Path::new(path);
     // A program that runs in the folder may know it by where its links lead.
-    let real = cwd.canonicalize().unwrap_or_default();
+    let real = host::real(cwd).unwrap_or_default();
     let rest = asked.strip_prefix(cwd).or_else(|_| asked.strip_prefix(real)).unwrap_or(asked);
     for part in rest.components() {
         match part {
@@ -58,8 +63,8 @@ pub fn inside(cwd: &Path, path: &str) -> Result<Found> {
         }
     }
     let absolute = parts.iter().fold(cwd.to_path_buf(), |folder, part| folder.join(part));
-    let real = absolute.ancestors().skip(1).find_map(|folder| folder.canonicalize().ok());
-    if !parts.is_empty() && !real.is_some_and(|real| cwd.canonicalize().is_ok_and(|cwd| real.starts_with(cwd))) {
+    let real = absolute.ancestors().skip(1).find_map(|folder| host::real(folder).ok());
+    if !parts.is_empty() && !real.is_some_and(|real| host::real(cwd).is_ok_and(|cwd| real.starts_with(cwd))) {
         return Err(outside("the path", path));
     }
     let relative = parts.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/");
@@ -69,12 +74,12 @@ pub fn inside(cwd: &Path, path: &str) -> Result<Found> {
 /// The same for something that has to be there: a link is followed, and may not lead out.
 pub fn existing(cwd: &Path, path: &str) -> Result<(Found, Metadata)> {
     let found = inside(cwd, path)?;
-    let real = match found.absolute.canonicalize() {
+    let real = match host::real(&found.absolute) {
         Ok(real) => real,
         Err(error) if error.kind() == ErrorKind::PermissionDenied => refuse!("{path} cannot be read."),
         Err(_) => refuse!("There is no {path} in the folder of this conversation."),
     };
-    if !real.starts_with(cwd.canonicalize()?) {
+    if !real.starts_with(host::real(cwd)?) {
         return Err(outside("the path", path));
     }
     let metadata = fs::metadata(&real)?;
@@ -84,7 +89,7 @@ pub fn existing(cwd: &Path, path: &str) -> Result<(Found, Metadata)> {
 /// Where a path leads, whether something is there or not.
 pub fn real(path: &Path) -> PathBuf {
     for folder in path.ancestors() {
-        if let Ok(real) = folder.canonicalize() {
+        if let Ok(real) = host::real(folder) {
             return path.strip_prefix(folder).map_or(real.clone(), |rest| real.join(rest));
         }
     }

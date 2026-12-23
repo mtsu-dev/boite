@@ -10,7 +10,7 @@ use crate::{
     logs::story::{self, Peer},
     origin,
     router::Caller,
-    words,
+    turns, words,
 };
 use api::{
     Audience::Members,
@@ -125,8 +125,10 @@ async fn converse(
     let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
         let (client, outgoing) = hub.join(caller, key.clone(), is_sealed);
-        if program.name == "shell" {
-            hub.is_desktop(client, near);
+        match &*program.name {
+            "shell" => hub.is_desktop(client, near),
+            "plugin" if caller == Caller::Owner => hub.is_plugin(client),
+            _ => {}
         }
         if let Some(origin) = hub.origin(client) {
             *origin = origin::of(caller, &program, near);
@@ -183,6 +185,7 @@ async fn converse(
     };
     peer.left(began.elapsed(), left, code);
     server.app.hub.lock().leave(client);
+    turns::show(server.app, client, None, false);
     group::presence(server.app, caller);
     attachments::forget(server.app, client);
     server.app.news.notify_one();

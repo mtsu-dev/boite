@@ -1,9 +1,9 @@
 //! What an administrator lets a machine run.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, script},
     installs::{listed, offer, program},
-    providers::{describe, script},
+    providers::describe,
 };
 use api::{
     Empty, Method, Refresh, ThreadId,
@@ -13,6 +13,7 @@ use api::{
     installs::{Install, Update, Updates},
     policy::{self, Policy, Rule},
     providers, settings, turns,
+    update::Everything,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -32,7 +33,8 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     script(&folder.path().join("bin/tool"), &format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_boite")));
     describe(&folder, "one", json!([]), profiles.clone());
     describe(&folder, "two", json!([]), profiles);
-    offer(&folder, "three", "1.0.0", &program("three"), 1, json!({ "format": "binary" }));
+    let three = program("three");
+    offer(&folder, "three", "1.0.0", &three, three.len(), json!({ "format": "binary" }));
     let at = |inside: &str| folder.path().join(inside).to_string_lossy().into_owned();
     let env = [("HOME", at("home")), ("PATH", at("bin")), ("BOITE_POLICY_FILE", at("policy.json"))];
     let mut core = Core::start_with(&folder, env).await;
@@ -42,7 +44,9 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     core.turn(thread.id, "hello").await;
 
     // It counts as soon as it is written, and is told as soon as somebody looks.
-    decide(r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off" }, "telemetry": false }"#);
+    decide(
+        r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off", "app": "off" }, "telemetry": false }"#,
+    );
     let prompt = json!({ "threadId": thread.id, "prompt": "again" });
     let (message, data) = refused::<turns::Start>(&core, prompt.clone()).await;
     let told = at("policy.json");
@@ -50,8 +54,11 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     let kept = json!({ "providerId": "one", "disabled": true, "policy": "providers.allow", "file": told });
     assert_eq!(data, kept);
     let Policy { locked, values, problems, .. } = core.call::<policy::Get>(Empty {}).await;
-    assert_eq!(locked, [Rule::UpdatesAgents, Rule::ProvidersAllow]);
-    assert_eq!(json!(values), json!({ "providers": { "allow": ["two"] }, "updates": { "agents": "off" } }));
+    assert_eq!(locked, [Rule::UpdatesApp, Rule::UpdatesAgents, Rule::ProvidersAllow]);
+    assert_eq!(
+        json!(values),
+        json!({ "providers": { "allow": ["two"] }, "updates": { "agents": "off", "app": "off" } })
+    );
     assert_eq!(problems.iter().map(|problem| &*problem.field).collect::<Vec<_>>(), ["telemetry"]);
     let listing = core.hear::<providers::Updated>(|event| listed(&event.0, "one")["enabled"] == false).await.0;
     assert_eq!(listed(&listing, "one")["policy"]["policy"], "providers.allow");
@@ -66,6 +73,9 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     assert_eq!(data, json!({ "policy": "providers.allow", "file": told }));
     assert_eq!(refused::<Install>(&core, json!({ "providerId": "three" })).await.1["policy"], "providers.allow");
     assert_eq!(refused::<Update>(&core, json!({ "providerId": "two" })).await.1["policy"], "updates.agents");
+    let everything = async |what: Value| refused::<Everything>(&core, what).await.1["policy"].clone();
+    assert_eq!(everything(json!({ "agents": ["two"], "app": "9.9.9" })).await, "updates.agents");
+    assert_eq!(everything(json!({ "agents": [], "app": "9.9.9" })).await, "updates.app");
     let rows = core.call::<Updates>(Refresh { refresh: true }).await;
     assert_eq!(rows.iter().map(|row| (&*row.provider_id, row.checked_at)).collect::<Vec<_>>(), [("two", None)]);
 

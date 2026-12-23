@@ -156,8 +156,9 @@ async fn the_owner_ends_the_core_from_a_client() {
 #[tokio::test]
 async fn an_agent_is_told_where_a_prompt_comes_from() {
     let folder = Folder::new();
+    folder.offers("pair", &["one", "other"]);
     let mut core = Core::start(&folder).await;
-    let thread = core.thread(&folder).await.id;
+    let thread = core.thread_with(&folder, "pair").await.id;
     let (app, ..) = Client::connect(&core.url, &core.token, "pwa").await.unwrap();
     let ask = async |core: &mut Core, prompt: &str| {
         let asked = serde_json::from_value(json!({ "threadId": thread, "prompt": prompt })).unwrap();
@@ -183,7 +184,7 @@ async fn an_agent_is_told_where_a_prompt_comes_from() {
     core.prompt(thread, "Three").await;
     let turn = core.hear::<turns::Finished>(|_| true).await.0;
     let models = turn.switched.map(|switch| (switch.from.model, switch.to.model, switch.handover.is_some()));
-    assert_eq!(models, Some((Some("echo".into()), Some("other".into()), false)));
+    assert_eq!(models, Some((Some("one".into()), Some("other".into()), false)));
     core.stop().await;
 }
 

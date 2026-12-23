@@ -5,28 +5,20 @@
 //! - `drafts.prepare` and `drafts.release`: a conversation and its worktree of 2,000 files take 100 ms, so nothing is
 //!   made before it is asked for. No client asks without the feature `draftPreparation`.
 //! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
-//! - `threads.agentShape`: a tool for whoever repairs Boite.
 //!
 //! `hooks.changed` is never told: each agent runs its hooks by itself, and says nothing of a run.
 
 use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
 
-const ANSWERS: &[(&str, &str)] = &[
-    ("drafts.media", "{}"),
-    ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
-    ("plugins.list", "[]"),
-    ("plugins.ui", "[]"),
-    ("sharedProjects.list", "[]"),
-];
+const ANSWERS: &[(&str, &str)] =
+    &[("drafts.media", "{}"), ("devices.sessions", r#"{"sessions":[],"control":{}}"#), ("sharedProjects.list", "[]")];
 
 /// What a client expects of a conversation's row and this core does not keep yet.
-pub const THREAD: &str =
-    concat!(r#"{"promptCache":null"#, r#","requestSince":null"#, r#","waited":null"#, r#","pendingAnswers":[]"#, "}");
+pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;
 
 /// The same, of one that it opens.
-pub const SNAPSHOT: &str =
-    concat!(r#"{"memoryEvents":[]"#, r#","contactHold":null"#, r#","contactToolsHeld":false"#, "}");
+pub const SNAPSHOT: &str = r#"{"memoryEvents":[]}"#;
 
 pub fn answer(method: &str) -> Result<&'static RawValue> {
     let Some((_, answer)) = ANSWERS.iter().find(|(name, _)| *name == method) else {

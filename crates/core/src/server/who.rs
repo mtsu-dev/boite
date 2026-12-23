@@ -1,11 +1,16 @@
 //! Where a request comes from, and who makes it.
 
-use super::{Server, about::hostname, reach::is_tailnet, relay};
+use super::{
+    Server,
+    about::hostname,
+    relay,
+    sealed::{Way, is_sealed},
+};
 use crate::{
     Caller,
     devices::{self, Known},
     error::{Error, Result},
-    group,
+    group, plugins,
     settings::settings,
     token,
 };
@@ -51,11 +56,13 @@ impl Server {
     /// Whether nobody reads along on the way of a distant client.
     pub fn is_sealed(&self, headers: &HeaderMap, from: IpAddr) -> bool {
         let public = self.app.read(|view| settings(view)).ok().and_then(|settings| settings.public_url);
-        let public = public.as_ref().and_then(|own| own.0.strip_prefix("https://")).map(name_of);
-        let page = text(headers, ORIGIN).unwrap_or_default();
-        let is_https = page.starts_with("https://") && !page.ends_with("tauri.localhost");
-        let host = text(headers, HOST).map(|host| name_of(host).to_ascii_lowercase()).unwrap_or_default();
-        is_private(from.to_canonical(), &host, is_https, public, &self.app.reach.own())
+        let way = Way {
+            from,
+            host: text(headers, HOST),
+            page: text(headers, ORIGIN),
+            relayed: text(headers, HeaderName::from_static(relay::LINK)),
+        };
+        is_sealed(&way, public.as_ref().map(|public| public.0.as_str()), &self.app.reach.own.lock())
     }
 
     /// Whether a page that opens a connection is ours: a browser says which site it is on. Programs say nothing.
@@ -121,27 +128,8 @@ impl Server {
         }
         self.app.read(|view| {
             let agent = view.one("SELECT id FROM runs WHERE token = ?1", [key])?;
-            Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?))
+            Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?).or_else(|| plugins::holder(self.app, key)))
         })
-    }
-}
-
-/// Whether nobody but this machine reads what comes `from` an address, which asked for `host` from a page that may have
-/// been served over HTTPS. `public` is the name this machine has out there, if that is over HTTPS.
-///
-/// The core has no TLS of its own. A tailnet has, between any two of its machines. Otherwise a program of this very
-/// machine took the client in: it comes from the loopback, or from an address of ours, and what it was asked for says
-/// how. An address of ours other than that of the tailnet is reached in plain, whoever passes it on.
-fn is_private(from: IpAddr, host: &str, is_https: bool, public: Option<&str>, own: &[IpAddr]) -> bool {
-    let tailnet = own.iter().find(|address| address.is_ipv4() && is_tailnet(**address));
-    let is_named = tailnet.is_some_and(|address| address.to_string() == host) || public == Some(host);
-    let host = host.trim_matches(['[', ']']);
-    let is_plain = |address: &IpAddr| Some(address) != tailnet && address.to_string() == host;
-    match from {
-        from if from.is_loopback() => is_https || is_named,
-        from if tailnet.is_some() && is_tailnet(from) => true,
-        IpAddr::V6(from) if from.is_unicast_link_local() => false,
-        from => own.contains(&from) && (is_https || is_named && !own.iter().any(is_plain)),
     }
 }
 
@@ -157,36 +145,4 @@ fn text(headers: &HeaderMap, name: HeaderName) -> Option<&str> {
 /// A host without its port.
 fn name_of(host: &str) -> &str {
     host.rsplit_once(':').filter(|(_, port)| !port.contains(']')).map_or(host, |(name, _)| name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_way_is_private_when_it_is_over_https_or_a_tailnet() {
-        let own = ["192.168.1.9", "100.70.0.1", "fe80::1"].map(|own| own.parse().unwrap());
-        // From where, the host asked for, and whether the page was served over HTTPS.
-        for (from, host, is_https, is) in [
-            ("127.0.0.1", "box.tail.ts.net", true, true),
-            ("127.0.0.1", "box.tail.ts.net", false, false),
-            ("127.0.0.1", "boite.example", false, true),
-            ("127.0.0.1", "100.70.0.1", false, true),
-            ("127.0.0.1", "192.168.1.9", false, false),
-            ("100.101.2.3", "100.70.0.1", false, true),
-            ("fd7a:115c:a1e0::5", "100.70.0.1", false, true),
-            ("192.168.1.20", "192.168.1.9", false, false),
-            ("192.168.1.20", "boite.example", true, false),
-            ("192.168.1.9", "boite.example", false, true),
-            ("192.168.1.9", "192.168.1.9", false, false),
-            ("192.168.1.9", "192.168.1.9", true, true),
-            ("fe80::1", "boite.example", true, false),
-        ] {
-            let private = is_private(from.parse().unwrap(), host, is_https, Some("boite.example"), &own);
-            assert_eq!(private, is, "{from} {host} {is_https}");
-        }
-        // Outside of a tailnet these addresses are those of a provider.
-        let private = is_private("100.101.2.3".parse().unwrap(), "100.70.0.1", false, None, &own[..1]);
-        assert!(!private);
-    }
 }

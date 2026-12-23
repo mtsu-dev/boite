@@ -4,20 +4,50 @@ use crate::core::{Core, Folder};
 use api::presence::{Set, SetParams, Status};
 use client::Client;
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-async fn hear(app: &mut UnixStream) -> Option<(u32, Value)> {
+/// Where a chat app listens, by the name that a client is told.
+#[cfg(unix)]
+struct App(&'static str, tokio::net::UnixListener);
+#[cfg(windows)]
+struct App(&'static str, tokio::net::windows::named_pipe::NamedPipeServer);
+
+#[cfg(unix)]
+impl App {
+    fn new(run: &std::path::Path) -> Self {
+        // A Mac has no room for the longer one in the path of a socket, and none of the apps that are there.
+        let mac = cfg!(target_os = "macos");
+        let name = if mac { "discord-ipc-0" } else { "app/com.discordapp.Discord/discord-ipc-0" };
+        std::fs::create_dir_all(run.join(name).parent().unwrap()).unwrap();
+        Self(name, tokio::net::UnixListener::bind(run.join(name)).unwrap())
+    }
+
+    async fn accept(self) -> tokio::net::UnixStream {
+        self.1.accept().await.unwrap().0
+    }
+}
+
+#[cfg(windows)]
+impl App {
+    fn new(_run: &std::path::Path) -> Self {
+        let options = tokio::net::windows::named_pipe::ServerOptions::new();
+        Self("discord-ipc-0", options.create(r"\\.\pipe\discord-ipc-0").unwrap())
+    }
+
+    async fn accept(self) -> tokio::net::windows::named_pipe::NamedPipeServer {
+        self.1.connect().await.unwrap();
+        self.1
+    }
+}
+
+async fn hear(app: &mut (impl AsyncReadExt + Unpin)) -> Option<(u32, Value)> {
     let (what, length) = (app.read_u32_le().await.ok()?, app.read_u32_le().await.unwrap());
     let mut body = vec![0; length as usize];
     app.read_exact(&mut body).await.unwrap();
     Some((what, serde_json::from_slice(&body).unwrap()))
 }
 
-async fn say(app: &mut UnixStream, body: Value) {
+async fn say(app: &mut (impl AsyncWriteExt + Unpin), body: Value) {
     let body = body.to_string();
     app.write_u32_le(1).await.unwrap();
     app.write_u32_le(body.len() as u32).await.unwrap();
@@ -31,19 +61,16 @@ fn doing(details: &str) -> SetParams {
 #[tokio::test]
 async fn a_chat_app_shows_the_work_until_the_desktop_app_leaves() {
     let folder = Folder::new();
-    fs::create_dir_all(folder.path().join("run/app/com.discordapp.Discord")).unwrap();
-    // The folder of a test on macOS has a longer path than a socket may have.
-    let link = PathBuf::from(format!("/tmp/boite-chat-{}", std::process::id()));
-    std::os::unix::fs::symlink(folder.path().join("run"), &link).unwrap();
-    let listener = UnixListener::bind(link.join("app/com.discordapp.Discord/discord-ipc-0")).unwrap();
-    let run = link.to_string_lossy().into_owned();
-    let mut core = Core::start_with(&folder, [("XDG_RUNTIME_DIR", run)]).await;
+    let run = folder.path().join("run");
+    let listener = App::new(&run);
+    let name = listener.0;
+    let mut core = Core::start_with(&folder, [("XDG_RUNTIME_DIR", run.to_string_lossy().into_owned())]).await;
     let refused = core.client.call::<Set>(&doing("2 agents")).await.unwrap_err();
     assert!(refused.message.contains("desktop app"), "{}", refused.message);
 
     let (desktop, ..) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
     assert!(desktop.call::<Set>(&doing("2 agents")).await.unwrap().active);
-    let mut app = listener.accept().await.unwrap().0;
+    let mut app = listener.accept().await;
     assert_eq!(hear(&mut app).await.unwrap(), (0, json!({ "v": 1, "client_id": "1575628367301058630" })));
     say(&mut app, json!({ "cmd": "DISPATCH", "evt": "READY", "data": { "user": { "username": "ada" } } })).await;
     let shown = hear(&mut app).await.unwrap().1;
@@ -53,7 +80,7 @@ async fn a_chat_app_shows_the_work_until_the_desktop_app_leaves() {
     say(&mut app, json!({ "cmd": "SET_ACTIVITY", "evt": null })).await;
     let status = core.hear::<Status>(|status| !status.targets.is_empty()).await;
     let target = (&*status.targets[0].socket, status.targets[0].user.as_deref());
-    assert_eq!(target, ("app/com.discordapp.Discord/discord-ipc-0", Some("ada")));
+    assert_eq!(target, (name, Some("ada")));
 
     // It takes few changes, so it is told the last of many.
     for details in ["3 agents", "4 agents", "5 agents"] {
@@ -66,5 +93,4 @@ async fn a_chat_app_shows_the_work_until_the_desktop_app_leaves() {
     assert!(hear(&mut app).await.is_none());
     assert!(!core.hear::<Status>(|status| status.targets.is_empty()).await.active);
     core.stop().await;
-    fs::remove_file(link).unwrap();
 }

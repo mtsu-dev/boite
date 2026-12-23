@@ -15,7 +15,6 @@ use hyper::{
 };
 use std::{
     collections::HashMap,
-    fs,
     io::SeekFrom,
     ops::Range,
     path::{Path, PathBuf},
@@ -88,22 +87,22 @@ fn issue(tickets: &mut Tickets, file: Given) -> String {
     let id = token::id::<32>("");
     let now = Instant::now();
     tickets.retain(|_, ticket| ticket.until > now);
-    let real = fs::canonicalize(&file.path).ok();
+    let real = host::real(&file.path).ok();
     tickets.insert(id.clone(), Ticket { file, real, until: now + VALID });
     format!("{ROUTE}{id}")
 }
 
 /// What a ticket that is still good stands for.
-pub async fn given(app: &App, id: &str) -> Option<Given> {
+pub fn given(app: &App, id: &str) -> Option<Given> {
     let Ticket { file, real, .. } =
         app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).cloned()?;
     // A folder on its way may be a link to somewhere else by now.
-    (tokio::fs::canonicalize(&file.path).await.ok() == real).then_some(file)
+    (host::real(&file.path).ok() == real).then_some(file)
 }
 
 /// The file of a ticket, or the bytes of it a player asks for.
 pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
-    let Given { path, mime, name } = given(app, id).await?;
+    let Given { path, mime, name } = given(app, id)?;
     let saved = format!("attachment; filename*=UTF-8''{}", words::escaped(&name));
     let own = [(CONTENT_DISPOSITION, &*saved), (CACHE_CONTROL, "private, max-age=600"), (VARY, "Origin")];
     send(&path, &mime, headers, &own).await

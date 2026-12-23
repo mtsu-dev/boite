@@ -89,15 +89,12 @@ pub fn disks() -> Vec<Disk> {
     (0..26_u8).filter(|place| letters & 1 << place != 0).filter_map(|place| disk(char::from(b'A' + place))).collect()
 }
 
-/// How many bytes this user can still write where `path` is.
-pub fn room(path: &Path) -> Option<u64> {
-    let mut free = 0;
-    // SAFETY: the text ends with a zero, the number is ours, and the others may be left out.
-    unsafe {
-        checked(GetDiskFreeSpaceExW(wide(&path.to_string_lossy()).as_ptr(), &raw mut free, null_mut(), null_mut()))
-    }
-    .ok()?;
-    Some(free)
+/// How many bytes this user can still write where `path` is, and how many that disk has.
+pub fn room(path: &Path) -> Option<(u64, u64)> {
+    let (path, mut free, mut total) = (wide(&path.to_string_lossy()), 0, 0);
+    // SAFETY: the text ends with a zero, both numbers are ours, and the last may be left out.
+    unsafe { checked(GetDiskFreeSpaceExW(path.as_ptr(), &raw mut free, &raw mut total, null_mut())) }.ok()?;
+    Some((free, total))
 }
 
 fn disk(letter: char) -> Option<Disk> {

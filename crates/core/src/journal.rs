@@ -158,10 +158,10 @@ fn turn_of(db: &Db, id: TurnId) -> Result<Option<Turn>> {
 }
 
 fn check_letter(db: &Db, page: &mut Page, letter: &Letter) -> Result<()> {
-    let ends = [(&letter.from.core_id, letter.from.thread_id), (&letter.to.core_id, letter.to.thread_id)];
+    let ends = [(&letter.from.core_id, &letter.from.thread_id), (&letter.to.core_id, &letter.to.thread_id)];
     let mut ours = ends.iter().filter(|(core, _)| *core == HERE).peekable();
     if ours.peek().is_none() {
         page.add(Fault::InvalidLetterOwner, "data", "a receipt matching its direction and owning thread");
     }
-    ours.try_for_each(|(_, thread)| page.thread(db, thread))
+    ours.filter_map(|(_, thread)| thread.thread()).try_for_each(|thread| page.thread(db, thread))
 }

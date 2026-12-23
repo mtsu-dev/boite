@@ -1,12 +1,15 @@
-//! The script that reads a page (`page.js`), called in a frame: in a world of its own, which the page cannot see.
+//! The script that reads a page (`page.js`) and acts in it (`act.js`), called in a frame: in a world of its own, which the page cannot see.
 
-use crate::wire::{PATIENCE, Session};
+use crate::wire::Session;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::time::timeout;
 
-const KIT: &str = include_str!("page.js");
+const KIT: &str = concat!(include_str!("page.js"), include_str!("act.js"));
+/// A document between two pages holds a question: whoever asks learns soon that nothing is there yet.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(8);
 const WORLD: &str = "boite";
 
 /// A document the script reads by itself: the page, or a frame in it of another site.
@@ -15,10 +18,10 @@ pub struct Frame {
     /// The page's own, or another when the frame has its own process.
     pub session: Session,
     pub id: String,
-    /// Before the refs of its elements: none for the page, then `f1`, `f2`...
-    pub prefix: String,
-    /// What shows it, by the frame that has it and the ref it has there.
-    pub shown_in: Option<(String, String)>,
+    /// None for the page. The refs of the others begin at so many thousands: a ref says which document it is of.
+    pub number: u32,
+    /// What shows it, by the number of the frame that has it and the ref it has there.
+    pub shown_in: Option<(u32, String)>,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +98,13 @@ impl Frame {
                 answer => answer,
             }
         };
-        timeout(PATIENCE, asked).await.with_context(|| format!("the page does not answer ({function})"))?
+        timeout(ANSWERS_WITHIN, asked).await.with_context(|| {
+            let within = ANSWERS_WITHIN.as_secs();
+            format!(
+                "the page did not answer within {within} s; it may still be loading: wait --load domcontentloaded, then \
+                 try again"
+            )
+        })?
     }
 
     /// The same for as long as it takes, in the document that is there.

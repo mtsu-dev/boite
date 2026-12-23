@@ -20,7 +20,7 @@ methods! {
     Summarize = "diagnostics.summary" (SummaryParams) -> Summary, AGENT;
     /// One text a developer can solve a problem from.
     Export = "diagnostics.export" (ExportParams) -> Exported, AGENT;
-    ExportFile = "diagnostics.exportFile" (ExportFileParams) -> ExportedFile, OWNER;
+    ExportFile = "diagnostics.exportFile" (NoChoice) -> ExportedFile, OWNER;
     /// An issue about Boite, as a draft or for real.
     Issue = "diagnostics.issue" (IssueParams) -> Drafted, AGENT;
     /// What a client has to say of itself.
@@ -30,6 +30,11 @@ methods! {
 events! {
     Line = "core.log", |_| Everyone, OWNER;
 }
+
+/// Nothing, and nothing else either: a path would be one that the caller believes is used.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoChoice {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -357,11 +362,6 @@ pub struct Exported {
     pub text: String,
     pub summary: Summary,
 }
-
-/// Nobody chooses where the report goes, and whoever tries hears so.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExportFileParams {}
 
 /// The same, to be fetched.
 #[derive(Clone, Debug, Serialize, Deserialize)]

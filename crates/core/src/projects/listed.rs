@@ -3,13 +3,15 @@
 use super::{
     LONGEST_NAME, edit, find_icon,
     folders::{drafts_folder, folder, look},
-    named, not_drafts,
+    named, not_drafts, one,
 };
 use crate::{
+    contacts,
     error::{Result, log, refuse},
     files,
     mochis::triggers,
     router::Ctx,
+    secrets,
     store::{Db, Document, Tx},
     telemetry::Fact,
     threads,
@@ -17,7 +19,6 @@ use crate::{
 use api::{
     DONE, Done, ProjectId, ThreadId, Time,
     projects::{AddParams, Added, Looked, Project, ProjectKind, ProjectParams, Removed},
-    threads::{ArchiveParams as ArchiveThread, Thread},
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -104,12 +105,18 @@ fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Re
     tx.put(&project)?;
     added(tx, &project);
     Gone::forget(tx, project.path.clone())?;
-    for thread_id in open {
-        if tx.find::<Thread>(thread_id)?.is_some() {
-            threads::archive(tx, ArchiveThread { thread_id, archived: Some(false), only_if_idle: false })?;
-        }
+    threads::unshelve(tx, project.id, &open)?;
+    // With its conversations counted.
+    Ok(one(tx, project.id)?.unwrap_or(project))
+}
+
+/// Takes over a project that was off the list of the core before this one, with the conversations that were open in it.
+pub fn take_over(tx: &mut Tx, project: Project, open: Vec<ThreadId>) -> Result<()> {
+    let path = project.path.clone();
+    if at(tx, &path)?.is_some() || Gone::of(tx, path.clone())?.0.is_some() {
+        return Ok(());
     }
-    Ok(project)
+    Gone(Some(Away { project, open })).put(tx, path)
 }
 
 /// A project as it begins, before anybody chose more than where it is and its name.
@@ -146,14 +153,13 @@ pub fn drafts(ctx: Ctx) -> Result<Project> {
 /// Takes a project off the list, its conversations put away. Its folder is not touched, and adding it again brings
 /// all of it back.
 pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -> Result<Done> {
-    let project = not_drafts(tx, project_id)?;
-    let open = tx.all("SELECT id FROM threads WHERE project = ?1 AND NOT archived", [project_id], |row| row.get(0))?;
-    for &thread_id in &open {
-        threads::archive(tx, ArchiveThread { thread_id, archived: Some(true), only_if_idle: false })?;
-    }
+    let project = not_drafts(tx, project_id, "cannot be removed: a thread with no folder lands in it")?;
+    let open = threads::shelve(tx, project_id)?;
     let path = project.path.clone();
     Gone(Some(Away { open, project })).put(tx, path)?;
+    contacts::closed(tx, project_id)?;
     tx.remove::<Project>(project_id)?;
+    secrets::project_over(tx, project_id);
     tx.then(triggers::files::follow);
     tx.emit(&Removed { project_id });
     Ok(DONE)

@@ -7,12 +7,18 @@
 //! Only the files of an account that this core made are ever touched, and only those of one conversation. What is in
 //! the person's own folder may be of a conversation they have in a terminal too, or in another Boite.
 
+mod contents;
+mod gone;
 mod pack;
+mod read;
 mod work;
+
+pub use contents::{Session, take_over};
+pub use gone::{gone, leave};
 
 use crate::{
     App, attachments,
-    error::Result,
+    error::{Result, refuse},
     outside::{self, Kept},
     router::{Ctx, Routes},
     settings::settings,
@@ -41,15 +47,20 @@ use work::start;
 pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// A deletion may be taken back for this long, even when it is packed at once.
 const REGRET: Duration = Duration::from_secs(60);
-const ABOUT: &str = "about.json";
+pub const ABOUT: &str = "about.json";
 /// How many files a forecast packs a piece of, and how large a piece.
 const SAMPLE: (usize, u64) = (6, 1 << 20);
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Preview, _>(preview);
     routes.call::<Read, _>(|ctx: Ctx, _: Empty| async move { Ok(ctx.app.packing.lock().clone()) });
-    routes
-        .call::<CompactUnlinked, _>(|ctx: Ctx, UnlinkedParams { days }| async move { Ok(start(ctx.app, Some(days))) });
+    routes.call::<CompactUnlinked, _>(|ctx: Ctx, UnlinkedParams { days }| async move {
+        let Some(days) = days.and_then(|days| days.try_into().ok()) else {
+            refuse!("days must be a whole number of days, 0 or more");
+        };
+        Ok(start(ctx.app, Some(days)))
+    });
+    read::routes(routes);
 }
 
 /// What the person chose, if they did. Until then a deleted conversation is erased as it always was.
@@ -96,18 +107,21 @@ pub fn due(tx: &mut Tx) -> Result<()> {
 
 /// What a pack is about.
 #[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct About {
-    title: String,
-    cwd: String,
-    provider: String,
-    model: Option<String>,
-    created_at: Time,
-    updated_at: Time,
+#[serde(rename_all = "camelCase", default)]
+pub struct About {
+    pub title: String,
+    pub cwd: String,
+    pub provider: String,
+    pub model: Option<String>,
+    pub created_at: Time,
+    pub updated_at: Time,
     /// Absent while the conversation is still in the app.
-    deleted_at: Option<Time>,
-    packed_at: Time,
-    images_erased: bool,
+    pub deleted_at: Option<Time>,
+    pub packed_at: Time,
+    pub images_erased: bool,
+    /// The files of records in it, the oldest first, and how much went wrong in them.
+    pub sessions: Vec<Session>,
+    pub failures: usize,
 }
 
 struct Folder {
@@ -116,19 +130,33 @@ struct Folder {
     files: Vec<Seen>,
 }
 
-/// A conversation to pack, with the files its agent has of it.
+impl Folder {
+    fn at(path: PathBuf) -> Option<Self> {
+        let about = serde_json::from_slice(&fs::read(path.join(ABOUT)).ok()?).ok()?;
+        Some(Self { files: all(&path), about, path })
+    }
+}
+
+/// A conversation to pack, with the files its agents have of it and of no other, by session.
 struct Old {
     thread: Thread,
     deleted: Option<Time>,
-    files: Vec<Seen>,
+    sessions: Vec<(String, Vec<Seen>)>,
 }
 
-type Session = (AccountId, String);
+impl Old {
+    fn files(&self) -> impl Iterator<Item = &Seen> {
+        self.sessions.iter().flat_map(|(_, files)| files)
+    }
+}
+
+/// A session of an agent, under the account that has it.
+type Owned = (AccountId, String);
 
 struct Plan {
     old: Vec<Old>,
     /// What no conversation names.
-    unlinked: HashMap<Session, Vec<Seen>>,
+    unlinked: HashMap<Owned, Vec<Seen>>,
     bytes: u64,
 }
 
@@ -138,12 +166,7 @@ fn packed(app: &App) -> PathBuf {
 
 fn folders(app: &App) -> Vec<Folder> {
     let entries = fs::read_dir(packed(app)).into_iter().flatten().flatten();
-    let folders = entries.filter_map(|entry| {
-        let path = entry.path();
-        let about = serde_json::from_slice(&fs::read(path.join(ABOUT)).ok()?).ok()?;
-        Some(Folder { files: all(&path), about, path })
-    });
-    folders.collect()
+    entries.filter_map(|entry| Folder::at(entry.path())).collect()
 }
 
 fn is_due(since: Option<Time>, days: Option<Whole<0, 3650>>) -> bool {
@@ -151,15 +174,15 @@ fn is_due(since: Option<Time>, days: Option<Whole<0, 3650>>) -> bool {
 }
 
 /// The files of the accounts that this core made. One that a link leads out of its folder to is not.
-fn on_disk(app: &'static App) -> Result<HashMap<Session, Vec<Seen>>> {
-    let ours = app.dir.canonicalize()?;
-    let mut found = HashMap::<Session, Vec<Seen>>::new();
+fn on_disk(app: &'static App) -> Result<HashMap<Owned, Vec<Seen>>> {
+    let ours = host::real(&app.dir)?;
+    let mut found = HashMap::<Owned, Vec<Seen>>::new();
     for account in app.read(|view| view.rows::<Account>("true", []))? {
         let (Some(home), Ok(Some(protocol))) = (&account.isolation_dir, outside::protocol(app, &account)) else {
             continue;
         };
         for Kept { file, session } in outside::kept(protocol, Path::new(home), None) {
-            if file.canonicalize().is_ok_and(|file| file.starts_with(&ours)) {
+            if host::real(&file).is_ok_and(|file| file.starts_with(&ours)) {
                 let beside = all(&file.with_extension(""));
                 found.entry((account.id, session)).or_default().extend(Seen::of(&file).into_iter().chain(beside));
             }
@@ -170,35 +193,33 @@ fn on_disk(app: &'static App) -> Result<HashMap<Session, Vec<Seen>>> {
 
 fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
     let mut disk = on_disk(app)?;
-    let bytes = disk.values().map(|files| weight(files)).sum();
-    let (open, gone) = app.read(|view| {
+    let bytes = disk.values().map(weight).sum();
+    // Which files a conversation goes on from is known once all of them are here.
+    if !app.coming.is_empty() {
+        return Ok(Plan { old: vec![], unlinked: HashMap::new(), bytes });
+    }
+    let (open, gone, mut own, named) = app.read(|view| {
         let gone =
             view.all("SELECT data, at FROM trash", [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Time>(1)?)))?;
         let gone = gone
             .into_iter()
             .map(|(data, at)| Ok((serde_json::from_str(&data)?, Some(at))))
             .collect::<Result<Vec<_>>>()?;
-        Ok((view.rows::<Thread>("true", [])?, gone))
+        Ok((view.rows::<Thread>("true", [])?, gone, gone::owned(view)?, gone::named(view, "true", [])?))
     })?;
-    let key = |thread: &Thread| Some((thread.account_id, thread.session_id.clone()?));
-    // A copy of a conversation goes on from the files of the first until it has its own.
-    let mut names = HashMap::<Session, u32>::new();
-    for name in open.iter().chain(gone.iter().map(|(thread, _)| thread)).filter_map(key) {
-        *names.entry(name).or_default() += 1;
-    }
     let is_old = |(thread, deleted): &(Thread, Option<Time>)| match deleted {
         Some(_) => is_due(*deleted, policy.deleted_compact_days) || is_due(*deleted, policy.deleted_erase_days),
         None => is_due(Some(thread.updated_at), policy.idle_compact_days) && is_at_rest(app, thread),
     };
     let old =
         open.into_iter().map(|thread| (thread, None)).chain(gone).filter(is_old).filter_map(|(thread, deleted)| {
-            let own = key(&thread).filter(|key| names[key] == 1);
-            let files = own.and_then(|key| disk.remove(&key)).unwrap_or_default();
+            let own = own.remove(&thread.id).unwrap_or_default().into_iter();
+            let sessions: Vec<_> = own.filter_map(|key| Some((key.1.clone(), disk.remove(&key)?))).collect();
             // One that stays has nothing to pack but these.
-            (deleted.is_some() || !files.is_empty()).then_some(Old { thread, deleted, files })
+            (deleted.is_some() || !sessions.is_empty()).then_some(Old { thread, deleted, sessions })
         });
     let old = old.collect();
-    disk.retain(|key, _| !names.contains_key(key));
+    named.iter().for_each(|key| drop(disk.remove(key)));
     Ok(Plan { old, unlinked: disk, bytes })
 }
 
@@ -215,7 +236,7 @@ async fn preview(ctx: Ctx, PreviewParams { policy }: PreviewParams) -> Result<Fo
         let add = |step: &mut Step, bytes: u64| (step.threads, step.bytes) = (step.threads + 1, step.bytes + bytes);
         for old in &plan.old {
             let leaves = is_due(old.deleted, policy.deleted_erase_days);
-            add(if leaves { &mut erase } else { &mut compact }, weight(&old.files));
+            add(if leaves { &mut erase } else { &mut compact }, weight(old.files()));
         }
         for folder in &folders {
             if is_due(folder.about.deleted_at, policy.deleted_erase_days) {
@@ -225,7 +246,7 @@ async fn preview(ctx: Ctx, PreviewParams { policy }: PreviewParams) -> Result<Fo
                 shown.for_each(|file| (images.count, images.bytes) = (images.count + 1, images.bytes + file.bytes));
             }
         }
-        let kept_ratio = ratio(plan.old.iter().flat_map(|old| &old.files).chain(plan.unlinked.values().flatten()));
+        let kept_ratio = ratio(plan.old.iter().flat_map(Old::files).chain(plan.unlinked.values().flatten()));
         let packed = kept_ratio.map_or(0, |ratio| (compact.bytes as f64 * (1.0 - ratio)) as u64);
         let archive_bytes = folders.iter().map(|folder| weight(&folder.files)).sum();
         Ok(Forecast {
@@ -234,7 +255,7 @@ async fn preview(ctx: Ctx, PreviewParams { policy }: PreviewParams) -> Result<Fo
             freed_bytes: erase.bytes + images.bytes + packed,
             unlinked: Unlinked {
                 sessions: plan.unlinked.len() as u32,
-                bytes: plan.unlinked.values().map(|files| weight(files)).sum(),
+                bytes: plan.unlinked.values().map(weight).sum(),
             },
             policy,
             compact,

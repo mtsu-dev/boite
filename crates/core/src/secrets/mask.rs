@@ -20,8 +20,12 @@ const SHORTEST: usize = 8;
 /// name of who made them.
 const START: usize = 4;
 
+/// What stands for a value that is not said to be one of the agent's keys.
+pub const REDACTED: &str = "[redacted]";
+
 struct Mark {
-    name: String,
+    /// What stands in its place.
+    cover: String,
     start: [u8; START],
     len: usize,
     tag: Tag,
@@ -42,7 +46,17 @@ impl Default for Known {
 }
 
 impl Known {
+    /// A key that a person lent, under the name it has.
     pub fn learn(&self, name: &str, value: &str) {
+        self.mark(&format!("•••• ({name})"), value);
+    }
+
+    /// Something that a server of the owner needs, which has no name an agent would know.
+    pub fn redact(&self, value: &str) {
+        self.mark(REDACTED, value);
+    }
+
+    fn mark(&self, cover: &str, value: &str) {
         if value.len() < SHORTEST {
             return;
         }
@@ -51,7 +65,7 @@ impl Known {
             let tag = hmac::sign(&self.key, form.as_bytes());
             marks.retain(|mark| mark.tag.as_ref() != tag.as_ref());
             let start = *form.as_bytes().first_chunk().expect("it is not that short");
-            marks.push(Mark { name: name.into(), start, len: form.len(), tag });
+            marks.push(Mark { cover: cover.into(), start, len: form.len(), tag });
         }
         marks.sort_by_key(|mark| std::cmp::Reverse(mark.len));
     }
@@ -78,7 +92,7 @@ impl Known {
             };
             if let Some(mark) = near.find(is) {
                 covered += &text[from..at];
-                covered += &format!("•••• ({})", mark.name);
+                covered += &mark.cover;
                 at += mark.len;
                 from = at;
             } else {

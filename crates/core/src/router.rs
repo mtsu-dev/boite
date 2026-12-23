@@ -10,15 +10,21 @@
 //! The first two are quick by contract, for the other requests of the client wait behind them.
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, log, misread, refuse},
     hub::{ClientId, Frame, To},
     logs::story,
-    mochis, policy,
+    mochis, plugins, policy,
     store::{Tx, View},
     stub,
 };
-use api::{Method, Request, SessionId, ThreadId, devices::Role, policy::Rule, secrets};
+use api::{
+    Method, Request, SessionId, ThreadId,
+    devices::Role,
+    plugins::{GetSettings, permissions::Permissions},
+    policy::Rule,
+    secrets,
+};
 use futures_util::{FutureExt, future::BoxFuture};
 use serde::Serialize;
 use serde_json::{
@@ -43,6 +49,15 @@ pub enum Caller {
     Paired(SessionId, Role),
     /// The agent of a conversation.
     Agent(ThreadId),
+    /// A program of a plugin.
+    Plugin(Plugin),
+}
+
+/// A plugin, and what it may do for as long as its token is good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub id: &'static str,
+    pub granted: Permissions,
 }
 
 impl Caller {
@@ -51,6 +66,8 @@ impl Caller {
             Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
             Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
             Self::Agent(_) => callers & api::AGENT != 0,
+            // Its permissions name what it may call and hear.
+            Self::Plugin(_) => false,
         }
     }
 
@@ -65,6 +82,7 @@ impl Caller {
             Self::Owner | Self::Paired(_, Role::Owner) => "owner",
             Self::Paired(_, Role::Device) => "session",
             Self::Agent(_) => "agent",
+            Self::Plugin(_) => "plugin",
         }
     }
 
@@ -102,7 +120,20 @@ struct Reply {
     in_pieces: bool,
     /// What was asked, by whom and when, for the log.
     asked: (Arc<str>, Caller, Instant),
+    /// Whether a parameter it cannot take is a refusal like any other: see [`REFUSING`].
+    refuses: bool,
 }
+
+/// The calls whose clients take every "no" for the same one, a wrong parameter too. Each begins with one of these.
+const REFUSING: [&str; 7] = [
+    "artifacts.viewBlock",
+    "attachments.",
+    "browser.",
+    "collaboration.unarchive",
+    "projects.",
+    "secrets.",
+    "threads.snooze",
+];
 
 /// What a slow method works with.
 #[derive(Clone, Copy)]
@@ -196,7 +227,11 @@ impl Reply {
     fn frame(&self, result: &Result<impl Serialize>) -> Frame {
         let (method, caller, at) = &self.asked;
         story::answered(method, *caller, at.elapsed(), result.as_ref().err());
-        let frame = Frame::answer(&self.id, result);
+        let refusal = result.as_ref().err().filter(|_| self.refuses).and_then(Error::as_refusal);
+        let frame = match refusal {
+            Some(refusal) => Frame::answer(&self.id, &Err::<(), _>(refusal)),
+            None => Frame::answer(&self.id, result),
+        };
         if self.in_pieces { frame.in_pieces(&self.id) } else { frame }
     }
 }
@@ -223,7 +258,7 @@ fn unread<M: Method>(text: &str) -> Error {
         return Error::Gone(format!("unknown {noun} {got}"), json!({ name: got, "field": field }));
     }
     let about = if field.is_empty() && !reason.starts_with("missing field") { M::NAME } else { field };
-    Error::Invalid(misread(about, &reason))
+    Error::Invalid(misread(about, &reason)).of_call(M::NAME)
 }
 
 /// What a device does with a method and may do no more, when it asks for more: a revision tells what was in a file once,
@@ -265,7 +300,12 @@ impl App {
         {
             refuse!({ "method": method, "principal": "session" }, "{method}: paired devices {what}");
         }
-        if !caller.may(route.callers) {
+        if let Caller::Plugin(plugin) = caller {
+            // Whose settings it asks for is looked at with the answer.
+            if method != GetSettings::NAME {
+                plugins::check(plugin, method, params)?;
+            }
+        } else if !caller.may(route.callers) {
             if !caller.is_agent() {
                 refuse!({ "method": method, "principal": "session" }, "{method} is for the owner only");
             }
@@ -280,7 +320,10 @@ impl App {
             let named = asked.map_or_else(|| "undefined".into(), |asked| asked.to_string());
             refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {named}");
         }
-        self.read(|view| mochis::refuse_call(view, own, method))
+        self.read(|view| {
+            mochis::refuse_call(view, own, method)?;
+            contacts::refuse_tool(view, own, method)
+        })
     }
 
     /// Answers one request of a client.
@@ -293,13 +336,17 @@ impl App {
             RawValue::from_string(masked).unwrap_or_else(|_| to_raw_value(&()).expect("null"))
         });
         let asked = (Arc::from(&*request.method), caller, Instant::now());
-        let reply = Reply { id, in_pieces: request.progress, asked };
+        let refuses = REFUSING.iter().any(|calls| request.method.starts_with(calls));
+        let reply = Reply { id, in_pieces: request.progress, asked, refuses };
         let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {
             Some(route) => self.check(caller, route, (&request.method, request.params)).and_then(|()| {
-                tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
-                    .unwrap_or_else(|_| Err(panicked(&request.method)))
+                tokio::task::block_in_place(|| {
+                    self.coming.wait(call.params.map_or("", RawValue::get))?;
+                    catch_unwind(AssertUnwindSafe(|| (route.run)(&call)))
+                        .unwrap_or_else(|_| Err(panicked(&request.method)))
+                })
             }),
             None => stub::answer(&request.method)
                 .map(|answer| self.hub.lock().send(To::Client(client), call.reply.frame(&Ok(answer)))),

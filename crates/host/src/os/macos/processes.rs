@@ -1,0 +1,176 @@
+//! The processes of a Mac, as its library `libproc` shows them.
+
+use crate::os::{Process as Shown, unix::family::Process};
+use libc::{CTL_KERN, KERN_PROCARGS2, PROC_PIDTBSDINFO, RUSAGE_INFO_V4, SZOMB, proc_bsdinfo, rusage_info_v4};
+use rustix::process::{Pid, getpid, getsid};
+use std::{
+    ffi::OsString,
+    mem::zeroed,
+    os::unix::ffi::OsStringExt,
+    path::PathBuf,
+    ptr::{from_mut, null_mut},
+    sync::LazyLock,
+    time::Duration,
+};
+
+/// How the core hears of the processes of an agent, in the words of the contract and in ours.
+pub const FOLLOWS: (&str, &str, &str) =
+    ("poll", "port-failed", "every process of an agent, when the core looks: one between two looks is missed");
+
+/// The longest that the words and the variables of a program can be together.
+const WORDS: usize = 1 << 20;
+
+pub fn processes() -> Vec<Process> {
+    // SAFETY: without a place to write to, it only says how many there are.
+    let count = unsafe { libc::proc_listallpids(null_mut(), 0) };
+    // A few more may start meanwhile.
+    let mut pids = vec![0_i32; usize::try_from(count).unwrap_or(0) + 64];
+    // SAFETY: the system writes no more than the size it is given.
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size_of_val(&pids[..]) as i32) };
+    pids.truncate(usize::try_from(count).unwrap_or(0));
+    pids.into_iter().filter_map(|pid| of(Pid::from_raw(pid)?)).collect()
+}
+
+pub fn of(pid: Pid) -> Option<Process> {
+    let size = size_of::<proc_bsdinfo>() as i32;
+    // SAFETY: it is made of numbers, and the system writes no more than the size it is given.
+    let (about, wrote) = unsafe {
+        let mut about: proc_bsdinfo = zeroed();
+        let wrote = libc::proc_pidinfo(pid.as_raw_pid(), PROC_PIDTBSDINFO, 0, from_mut(&mut about).cast(), size);
+        (about, wrote)
+    };
+    (wrote == size).then(|| Process {
+        pid,
+        parent: about.pbi_ppid.cast_signed(),
+        group: about.pbi_pgid.cast_signed(),
+        busy: used(pid).as_ref().map(busy).unwrap_or_default(),
+        born: about.pbi_start_tvsec * 1_000_000 + about.pbi_start_tvusec,
+        dead: about.pbi_status == SZOMB,
+    })
+}
+
+/// How this run of a program is told from a later one that was given its number.
+pub fn start_key() -> Option<String> {
+    Some(of(getpid())?.born.to_string())
+}
+
+/// Whose child a process becomes once its parent ended: the first process of the system takes it.
+pub fn heir() -> i32 {
+    1
+}
+
+/// Whether it comes from this leader. The system tells nobody the variables of its own programs, and those are known
+/// by the session they were started in.
+pub fn carries(pid: Pid, leader: i32, mark: &str) -> bool {
+    getsid(Some(pid)).is_ok_and(|session| session.as_raw_pid() == leader)
+        || started_with(pid).is_some_and(|(_, variables)| variables.iter().any(|variable| variable == mark))
+}
+
+/// The system lets nobody say which program it should end first.
+pub fn prepare(_leader: Pid) {}
+
+/// What the system counts against a process, and shows as its memory.
+pub fn memory(pid: Pid) -> Option<u64> {
+    Some(used(pid)?.ri_phys_footprint)
+}
+
+/// A process as a person sees it, or `None` once it is gone.
+pub fn shown(process: Process) -> Option<Shown> {
+    let used = used(process.pid)?;
+    let line = started_with(process.pid).map(|(words, _)| words.join(" "));
+    Some(Shown {
+        pid: process.pid.as_raw_pid().cast_unsigned(),
+        parent: u32::try_from(process.parent).ok(),
+        program: program(process.pid)?.to_string_lossy().into(),
+        line: line.filter(|line| !line.is_empty()),
+        since: process.born / 1000,
+        busy: busy(&used).as_millis() as u64,
+        memory: used.ri_phys_footprint,
+        peak: Some(used.ri_lifetime_max_phys_footprint),
+        moved: Some(used.ri_diskio_bytesread + used.ri_diskio_byteswritten),
+        ended: None,
+    })
+}
+
+fn program(pid: Pid) -> Option<PathBuf> {
+    let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the system writes no more than the size it is given.
+    let wrote = unsafe { libc::proc_pidpath(pid.as_raw_pid(), path.as_mut_ptr().cast(), path.len() as u32) };
+    path.truncate(usize::try_from(wrote).ok().filter(|wrote| *wrote > 0)?);
+    Some(OsString::from_vec(path).into())
+}
+
+/// What it used so far. The system says it only of those of the same user.
+fn used(pid: Pid) -> Option<rusage_info_v4> {
+    // SAFETY: it is made of numbers, and what the system writes is as large as this version of it.
+    unsafe {
+        let mut used: rusage_info_v4 = zeroed();
+        (libc::proc_pid_rusage(pid.as_raw_pid(), RUSAGE_INFO_V4, from_mut(&mut used).cast()) == 0).then_some(used)
+    }
+}
+
+/// How long it kept a processor, with the children it buried.
+fn busy(used: &rusage_info_v4) -> Duration {
+    #[repr(C)]
+    struct Pace {
+        numer: u32,
+        denom: u32,
+    }
+    unsafe extern "C" {
+        fn mach_timebase_info(pace: *mut Pace) -> i32;
+    }
+    /// How many billionths of a second a tick of this processor lasts.
+    static PACE: LazyLock<Pace> = LazyLock::new(|| {
+        let mut pace = Pace { numer: 1, denom: 1 };
+        // SAFETY: the system writes these two numbers.
+        unsafe { mach_timebase_info(&raw mut pace) };
+        pace
+    });
+    let ticks = used.ri_user_time + used.ri_system_time + used.ri_child_user_time + used.ri_child_system_time;
+    Duration::from_nanos((u128::from(ticks) * u128::from(PACE.numer) / u128::from(PACE.denom.max(1))) as u64)
+}
+
+/// The words a process was started with, and its variables where the system tells them.
+fn started_with(pid: Pid) -> Option<(Vec<String>, Vec<String>)> {
+    let mut asked = [CTL_KERN, KERN_PROCARGS2, pid.as_raw_pid()];
+    let (mut text, mut length) = (vec![0_u8; WORDS], WORDS);
+    // SAFETY: the system writes no more than the size it is given, and says how much that was.
+    let failed =
+        unsafe { libc::sysctl(asked.as_mut_ptr(), 3, text.as_mut_ptr().cast(), &raw mut length, null_mut(), 0) };
+    text.truncate(length);
+    if failed == 0 { parse(&text) } else { None }
+}
+
+/// How many words there are, the path of the program, zeros, then the words and the variables, each with a zero at its
+/// end.
+fn parse(text: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
+    let (count, rest) = text.split_first_chunk()?;
+    let rest = &rest[rest.iter().position(|byte| *byte == 0)?..];
+    let rest = &rest[rest.iter().position(|byte| *byte != 0)?..];
+    let mut words: Vec<_> = rest.split(|byte| *byte == 0).map(|word| String::from_utf8_lossy(word).into()).collect();
+    let variables = words.split_off(usize::try_from(i32::from_ne_bytes(*count)).ok()?.min(words.len()));
+    Some((words, variables))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_come_before_variables() {
+        let mut text = 2_i32.to_ne_bytes().to_vec();
+        text.extend(b"/bin/sleep\0\0\0\0\0sleep\x0010\0A=b\0C=\0\0");
+        let (words, variables) = parse(&text).unwrap();
+        assert_eq!(words, ["sleep", "10"]);
+        assert_eq!(variables[..2], ["A=b", "C="]);
+    }
+
+    #[test]
+    fn this_one_is_among_all() {
+        let own = processes().into_iter().find(|process| process.pid == getpid()).expect("itself");
+        let seen = shown(own).expect("it runs");
+        assert!(!own.dead && own.busy > Duration::ZERO && seen.memory > 1 << 20, "{own:?} {seen:?}");
+        assert_eq!(PathBuf::from(&seen.program), crate::real(std::env::current_exe().unwrap()).unwrap());
+        assert!(seen.line.is_some_and(|line| line.starts_with(&std::env::args().next().unwrap())));
+    }
+}

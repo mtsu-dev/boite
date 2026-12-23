@@ -1,24 +1,23 @@
 //! What an account of its own has from the person's folder: their settings, instructions, skills, servers.
 //!
 //! Folders are links, so a skill added later is there as well. Files are copies, for an agent that writes one would
-//! write the person's: they are taken again when the person's changed. A mark says which ones came from here, and
-//! nothing else is ever replaced or removed.
+//! write the person's: they are taken again when they differ. A [mark](mark) says which ones came from here. What the
+//! account had of its own in the same place is kept beside it, under another name.
+
+mod mark;
 
 use crate::{
     disk::write_whole,
-    error::Result,
+    error::{Result, log},
     providers::{AuthKind, Provider},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use api::hooks::Missed;
+use mark::Mark;
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    env, fs,
+    env,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
 
-const MARK: &str = ".boite-shared.json";
 /// What the variables begin with that move a folder of all programs.
 const SHARED: &str = "XDG_";
 
@@ -38,17 +37,6 @@ const HOMES: [(&str, &str); 13] = [
     ("XDG_DATA_HOME", ".local/share"),
     ("XDG_STATE_HOME", ".local/state"),
 ];
-
-/// The length and the date of a file.
-type Stamp = (u64, u128);
-
-/// What came from the person's folder, by where it is now.
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
-struct Ours {
-    links: BTreeSet<PathBuf>,
-    copies: BTreeMap<PathBuf, Stamp>,
-    keys: BTreeMap<PathBuf, (Stamp, BTreeSet<String>)>,
-}
 
 /// The person's own folders that the variables of an agent stand for.
 pub fn homes(provider: &Provider) -> Vec<PathBuf> {
@@ -71,7 +59,7 @@ pub fn usual(variable: &str) -> Option<PathBuf> {
     }
     let home = env::home_dir()?;
     let known: Vec<_> =
-        HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| home.join(inside)).collect();
+        HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| under(&home, inside)).collect();
     known.iter().find(|folder| folder.exists()).or(known.last()).cloned()
 }
 
@@ -104,7 +92,7 @@ pub fn logins(provider: &Provider) -> Logins {
             return Some(vec![to]);
         }
         let (_, inside) = HOMES.iter().find(|(name, _)| name == variable)?;
-        let usual = person.join(inside);
+        let usual = under(&person, inside);
         let own = folders.iter().filter_map(|root| root.strip_prefix(&usual).ok()).filter(|own| *own != Path::new(""));
         Some(own.map(|own| to.join(own)).collect())
     });
@@ -117,7 +105,7 @@ pub fn logins(provider: &Provider) -> Logins {
     let mut files: Vec<_> = own.unwrap_or(&provider.auth.session).iter().map(|file| home_of_it.join(file)).collect();
     if let Some(base) = &provider.auth.sqlite {
         let base = home_of_it.join(&base.file);
-        let base = [base.canonicalize().ok(), Some(base)].into_iter().flatten();
+        let base = [host::real(&base).ok(), Some(base)].into_iter().flatten();
         files.extend(base.flat_map(|base| {
             ["", "-wal", "-shm", "-journal"].map(|end| {
                 let mut file = base.clone().into_os_string();
@@ -129,13 +117,70 @@ pub fn logins(provider: &Provider) -> Logins {
     Logins { home: home_of_it, folders, files }
 }
 
+/// A folder in another, as the system writes it: its path is looked for in files, and given to agents.
+fn under(folder: &Path, inside: &str) -> PathBuf {
+    inside.split('/').fold(folder.into(), |folder: PathBuf, name| folder.join(name))
+}
+
 /// What a variable is set to for the agent.
 fn set(provider: &Provider, folder: Option<&str>, variable: &str) -> Option<String> {
     provider.env(folder).into_iter().rev().find(|(name, _)| name == variable)?.1
 }
 
-/// Brings the folder of an account up to date with the person's.
-pub fn prepare(provider: &Provider, folder: &Path) -> Result<()> {
+/// Brings the folder of an account up to date with the person's, and tells what it could not have.
+pub fn prepare(provider: &Provider, folder: &Path) -> Vec<Missed> {
+    let missed = |path: &str, message: String| Missed { path: path.into(), message };
+    if let Err(error) = seed(provider, folder) {
+        return vec![missed("", error.problem().message)];
+    }
+    let (before, own) = (Mark::read(folder), |variable: &str| {
+        let place = provider.profile.isolation.get(variable)?;
+        Some(PathBuf::from(place.replace("{isolationDir}", &folder.to_string_lossy())))
+    });
+    let (mut mark, mut problems) = (before.clone(), vec![]);
+    for shared in &provider.shared {
+        let Some(to) = own(&shared.variable) else { continue };
+        let from = home(provider, &shared.variable);
+        for path in &shared.paths {
+            let taken = match &from {
+                Some(from) if *from == to => Ok(()),
+                Some(from) => {
+                    let moved = shared.retarget.get(path).into_iter().flatten();
+                    let moved: Vec<_> = moved.map(|name| (from.join(name), to.join(name))).collect();
+                    mark.take(folder, &from.join(path), &to.join(path), &moved)
+                }
+                None => Err(unknown(&shared.variable)),
+            };
+            problems.extend(taken.err().map(|why| missed(path, why)));
+        }
+    }
+    for shared in &provider.shared_keys {
+        let Some(to) = own(&shared.variable) else { continue };
+        let moved = env::var_os(&shared.variable).is_some_and(|set| !set.is_empty());
+        let beside = shared.home.as_ref().and_then(|path| Some(env::home_dir()?.join(path.strip_prefix("~/")?)));
+        let from = beside.filter(|_| !moved).or_else(|| Some(home(provider, &shared.variable)?.join(&shared.path)));
+        let to = to.join(&shared.path);
+        let taken = match from {
+            Some(from) if from == to => Ok(()),
+            Some(from) => mark.take_keys(folder, &from, &to, &shared.keys),
+            None => Err(unknown(&shared.variable)),
+        };
+        problems.extend(taken.err().map(|why| missed(&shared.path, why)));
+    }
+    if mark != before
+        && let Err(error) = mark.write(folder)
+    {
+        log!("{}: {error:?}", folder.display());
+    }
+    problems
+}
+
+fn unknown(variable: &str) -> String {
+    format!("Boite does not know where {variable} points when it is not set")
+}
+
+/// What an agent finds in a new folder, and changes as it wants from then on.
+fn seed(provider: &Provider, folder: &Path) -> Result<()> {
     host::private_folder(folder)?;
     for (path, text) in &provider.seed_files {
         let path = folder.join(path);
@@ -143,136 +188,5 @@ pub fn prepare(provider: &Provider, folder: &Path) -> Result<()> {
             write_whole(&path, text)?;
         }
     }
-    let mark = folder.join(MARK);
-    let before = Ours::read(&mark);
-    let mut ours = before.clone();
-    let own = |variable: &str| set(provider, Some(&folder.to_string_lossy()), variable).map(PathBuf::from);
-    for shared in &provider.shared {
-        let (Some(from), Some(to)) = (home(provider, &shared.variable), own(&shared.variable)) else { continue };
-        for path in &shared.paths {
-            let moved = shared.retarget.get(path).into_iter().flatten().map(|name| (from.join(name), to.join(name)));
-            ours.take(&from.join(path), to.join(path), &moved.collect::<Vec<_>>())?;
-        }
-    }
-    for shared in &provider.shared_keys {
-        let Some(to) = own(&shared.variable) else { continue };
-        let moved = env::var_os(&shared.variable).is_some();
-        let beside = shared.home.as_ref().and_then(|path| Some(env::home_dir()?.join(path.strip_prefix("~/")?)));
-        let from = beside.filter(|_| !moved).or_else(|| Some(home(provider, &shared.variable)?.join(&shared.path)));
-        if let Some(from) = from {
-            ours.take_keys(&from, to.join(&shared.path), &shared.keys)?;
-        }
-    }
-    if ours != before {
-        write_whole(&mark, serde_json::to_string(&ours)?)?;
-    }
     Ok(())
-}
-
-/// What the person has and an account does not get, because it has its own there.
-pub fn missed(provider: &Provider, folder: &Path) -> Vec<String> {
-    let ours = Ours::read(&folder.join(MARK));
-    let mut missed = vec![];
-    for shared in &provider.shared {
-        let to = set(provider, Some(&folder.to_string_lossy()), &shared.variable).map(PathBuf::from);
-        let (Some(from), Some(to)) = (home(provider, &shared.variable), to) else { continue };
-        missed.extend(
-            shared.paths.iter().filter(|path| from.join(path).exists() && ours.leaves(&to.join(path))).cloned(),
-        );
-    }
-    missed
-}
-
-impl Ours {
-    fn read(mark: &Path) -> Self {
-        fs::read(mark).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
-    }
-
-    /// Whether something is there that did not come from the person's folder.
-    fn leaves(&self, to: &Path) -> bool {
-        fs::symlink_metadata(to).is_ok()
-            && !self.copies.contains_key(to)
-            && !self.links.iter().any(|link| to.starts_with(link))
-    }
-
-    /// `moved` are the paths that a copy names and that are elsewhere for it.
-    fn take(&mut self, from: &Path, to: PathBuf, moved: &[(PathBuf, PathBuf)]) -> Result<()> {
-        let there = fs::symlink_metadata(&to).is_ok();
-        let known = self.links.contains(&to) || self.copies.contains_key(&to);
-        // The account has its own, or is inside a folder that is the person's already.
-        if there && !known || self.links.iter().any(|link| to != *link && to.starts_with(link)) {
-            return Ok(());
-        }
-        let about = fs::metadata(from).ok();
-        let stamp = about.as_ref().map(stamp);
-        let is_folder = about.is_some_and(|about| about.is_dir());
-        let same = if is_folder {
-            there && fs::canonicalize(&to).ok() == fs::canonicalize(from).ok()
-        } else {
-            there == stamp.is_some() && self.copies.get(&to) == stamp.as_ref()
-        };
-        if same {
-            return Ok(());
-        }
-        if there {
-            // A link to a folder is a file on one system, and an empty folder on another.
-            fs::remove_file(&to).or_else(|_| fs::remove_dir(&to))?;
-        }
-        self.links.remove(&to);
-        self.copies.remove(&to);
-        let Some(stamp) = stamp else { return Ok(()) };
-        if is_folder {
-            fs::create_dir_all(to.parent().unwrap_or(&to))?;
-            host::link_folder(from, &to)?;
-            self.links.insert(to);
-        } else {
-            let mut text = fs::read(from)?;
-            if !moved.is_empty() {
-                text = retarget(String::from_utf8_lossy(&text).into_owned(), moved).into();
-            }
-            write_whole(&to, text)?;
-            self.copies.insert(to, stamp);
-        }
-        Ok(())
-    }
-
-    /// Takes some keys of a JSON file whose others are the account's own.
-    fn take_keys(&mut self, from: &Path, to: PathBuf, keys: &[String]) -> Result<()> {
-        let stamp = fs::metadata(from).map_or((0, 0), |about| stamp(&about));
-        let (seen, ours) = self.keys.get(&to).cloned().unwrap_or_default();
-        if seen == stamp {
-            return Ok(());
-        }
-        let read = |path: &Path| -> Option<Map<String, Value>> { serde_json::from_slice(&fs::read(path).ok()?).ok() };
-        let source = read(from).unwrap_or_default();
-        // One that is there and makes no sense to us is not ours to write.
-        let Some(mut target) = (if to.exists() { read(&to) } else { Some(Map::new()) }) else { return Ok(()) };
-        let mut taken = BTreeSet::new();
-        for key in keys {
-            if let Some(value) = source.get(key) {
-                target.insert(key.clone(), value.clone());
-                taken.insert(key.clone());
-            } else if ours.contains(key) {
-                target.remove(key);
-            }
-        }
-        if !taken.is_empty() || !ours.is_empty() {
-            write_whole(&to, serde_json::to_string_pretty(&target)?)?;
-        }
-        self.keys.insert(to, (stamp, taken));
-        Ok(())
-    }
-}
-
-/// A text with some paths replaced, written plainly or as a quoted text writes them.
-fn retarget(text: String, moved: &[(PathBuf, PathBuf)]) -> String {
-    moved.iter().fold(text, |text, (from, to)| {
-        let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
-        text.replace(&*from.replace('\\', "\\\\"), &to.replace('\\', "\\\\")).replace(&*from, &to)
-    })
-}
-
-fn stamp(about: &fs::Metadata) -> Stamp {
-    let date = about.modified().ok().and_then(|date| date.duration_since(UNIX_EPOCH).ok());
-    (about.len(), date.unwrap_or_default().as_nanos())
 }

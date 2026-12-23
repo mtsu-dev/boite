@@ -70,11 +70,12 @@ async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
         effort: choice.effort,
         speed: choice.speed.flatten(),
         permission_mode: Some(choice.permission_mode),
+        client_request_id: None,
         subscribe: false,
         incognito: false,
         context: None,
     };
-    threads::create(ctx, asked, |tx, thread| hand_over(tx, key.clone(), sent, thread)).await.map(drop)
+    threads::create(ctx, asked, None, |tx, thread| hand_over(tx, key.clone(), sent, thread)).await.map(drop)
 }
 
 /// The prompts of a draft go to its conversation, and leave from there. The rest of it stays a draft.

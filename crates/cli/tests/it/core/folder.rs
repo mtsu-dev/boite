@@ -1,7 +1,7 @@
 //! The folder of a test, and the project in it.
 
 use super::PATIENCE;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -62,6 +62,22 @@ impl Folder {
         }
     }
 
+    /// Adds a test agent of another name. It offers these models, each at two levels and at the speed `fast`.
+    pub fn offers(&self, id: &str, models: &[&str]) {
+        let shipped = include_str!("../../../../../packages/core/src/providers/shipped/echo.json");
+        let mut file: Value = serde_json::from_str(shipped).unwrap();
+        let levels = file["models"][0]["effort"].clone();
+        let model = |id: &&str| {
+            let speeds = [json!({ "id": "fast", "label": "Fast" })];
+            json!({ "id": id, "name": id, "effort": levels, "speeds": speeds })
+        };
+        file["models"] = models.iter().map(model).collect();
+        file["profiles"][env::consts::OS]["executable"] =
+            json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+        (file["id"], file["name"]) = (json!(id), json!(id));
+        write(&self.data(), &format!("providers/{id}.json"), file.to_string());
+    }
+
     /// The journal, for what no client can do to it.
     pub fn journal(&self) -> rusqlite::Connection {
         let journal = rusqlite::Connection::open(self.data().join("boite.db")).unwrap();
@@ -119,7 +135,7 @@ pub fn write(folder: &Path, name: &str, text: impl AsRef<[u8]>) {
 
 /// The project of a test, with a first commit.
 pub fn repository(folder: &Folder) -> PathBuf {
-    let project = folder.path().canonicalize().unwrap().join("project");
+    let project = host::real(folder.path()).unwrap().join("project");
     write(&project, "src/main.rs", "one\ntwo\n");
     write(&project, "old name.txt", "a file that will have another name\n".repeat(5));
     git(&project, &["init", "-q"]);

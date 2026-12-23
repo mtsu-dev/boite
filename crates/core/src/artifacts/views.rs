@@ -150,7 +150,7 @@ pub async fn answer(app: &'static App, id: &str) -> Option<Response<Body>> {
     let page = match held {
         Some(page) => page,
         None => {
-            let file = tickets::given(app, id).await.filter(|file| file.mime == MIME)?;
+            let file = tickets::given(app, id).filter(|file| file.mime == MIME)?;
             tokio::fs::read(file.path).await.ok()?.into()
         }
     };

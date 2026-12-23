@@ -84,6 +84,7 @@ pub enum Principal {
     /// A paired device.
     Session,
     Agent,
+    Plugin,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

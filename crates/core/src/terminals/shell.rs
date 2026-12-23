@@ -1,7 +1,12 @@
 //! The shell of this machine: how it starts, how it marks its prompts, where it keeps its commands.
 
 use crate::{App, agent, error::Result};
-use api::terminals::{Shell, ShellKind};
+use agents::Env;
+use api::{
+    ThreadId,
+    agent::env::{THREAD, TOKEN, URL},
+    terminals::{Shell, ShellKind},
+};
 use host::{Size, Spec};
 use std::{
     env, fs,
@@ -18,22 +23,37 @@ const POWERSHELL: &str = include_str!("powershell.ps1");
 const READ: u64 = 512 << 10;
 const GIVEN: usize = 500;
 
+/// What a person set in this variable, if anything.
+fn set(name: &str) -> Option<PathBuf> {
+    env::var_os(name).filter(|set| !set.is_empty()).map(PathBuf::from)
+}
+
 /// The program, its arguments, and what it is.
 pub fn found() -> (PathBuf, Vec<String>, String, ShellKind) {
-    let (program, args) = host::shell();
+    let (program, args) = set("BOITE_TERMINAL_SHELL").map_or_else(host::shell, |chosen| (chosen, vec![]));
     let name = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
     let kind = match &*name {
         "pwsh" | "powershell" => ShellKind::Powershell,
         "cmd" => ShellKind::Cmd,
         _ => ShellKind::Posix,
     };
+    let args = if kind == ShellKind::Powershell { vec!["-NoLogo".into()] } else { args };
     (program, args, name, kind)
 }
 
+/// What a person's shell and commands are given: `boite`, which speaks of this conversation when they name none. They
+/// are no agent, even where one started this core.
+pub fn around(app: &App, thread: Option<ThreadId>) -> Result<Env> {
+    let mut env = agent::command(app, env::var_os("PATH").unwrap_or_default())?;
+    env.extend([(URL.into(), None), (TOKEN.into(), None), (THREAD.into(), thread.map(|thread| thread.to_string()))]);
+    Ok(env)
+}
+
 /// A shell a person types into. Where it starts is left to whoever asks.
-pub fn spec(app: &App, size: Size) -> Result<(Spec, Shell)> {
+pub fn spec(app: &App, size: Size, thread: Option<ThreadId>) -> Result<(Spec, Shell)> {
     let (program, mut args, name, kind) = found();
     let integrated = match (kind, &*name) {
+        _ if set("BOITE_TERMINAL_INTEGRATION").is_some_and(|set| set.as_os_str() == "0") => false,
         (ShellKind::Powershell, _) => {
             let script = script(&app.dir, "powershell.ps1", POWERSHELL)?.replace('\'', "''");
             let load = format!("Invoke-Expression (Get-Content -Raw -LiteralPath '{script}')");
@@ -48,7 +68,7 @@ pub fn spec(app: &App, size: Size) -> Result<(Spec, Shell)> {
         (ShellKind::Posix | ShellKind::Cmd, _) => false,
     };
     let looks = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
-    let mut env = agent::command(app, env::var_os("PATH").unwrap_or_default())?;
+    let mut env = around(app, thread)?;
     env.extend(looks.map(|(name, value)| (name.into(), Some(value.into()))));
     let spec =
         Spec { program: program.to_string_lossy().into_owned(), args, env, terminal: Some(size), ..Spec::default() };
@@ -57,7 +77,7 @@ pub fn spec(app: &App, size: Size) -> Result<(Spec, Shell)> {
 
 /// The same shell, which runs a command before anything is typed. What that draws stays above the first prompt.
 pub fn after(app: &App, size: Size, first: Vec<String>) -> Result<(Spec, Shell)> {
-    let (mut spec, shell) = spec(app, size)?;
+    let (mut spec, shell) = spec(app, size, None)?;
     match shell.kind {
         ShellKind::Posix => {
             let quoted = |word: &String| format!("'{}'", word.replace('\'', r"'\''"));
@@ -85,6 +105,17 @@ fn script(dir: &Path, name: &str, text: &str) -> Result<String> {
         fs::write(&part, text).and_then(|()| fs::rename(&part, &file)).map_err(anyhow::Error::from)?;
     }
     Ok(file.to_string_lossy().into_owned())
+}
+
+/// Where a shell that named no file keeps its commands, when it is one that Boite can read.
+pub fn usual_history(shell: &Shell) -> Option<PathBuf> {
+    let home = env::home_dir()?;
+    if shell.kind == ShellKind::Powershell {
+        let roams = set("APPDATA").map(|folder| folder.join("Microsoft/Windows/PowerShell"));
+        let stays = || set("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share")).join("powershell");
+        return Some(roams.unwrap_or_else(stays).join("PSReadLine/ConsoleHost_history.txt"));
+    }
+    (shell.name == "bash").then(|| set("HISTFILE").unwrap_or_else(|| home.join(".bash_history")))
 }
 
 /// The history file a shell named on its screen.
