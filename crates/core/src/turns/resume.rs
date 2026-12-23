@@ -300,7 +300,7 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
 }
 
 /// The turn whose request a resumed one goes on with.
-fn stated(db: &Db, resumed: &Turn) -> Result<TurnId> {
+pub fn stated(db: &Db, resumed: &Turn) -> Result<TurnId> {
     let sql = "SELECT id FROM turns WHERE thread = ?1 AND queued <= ?2
         AND data ->> '$.execution.operation' IS NOT 'resume' ORDER BY queued DESC, rowid DESC LIMIT 1";
     Ok(db.one(sql, (resumed.thread_id, resumed.queued_at))?.unwrap_or(resumed.id))

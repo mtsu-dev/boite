@@ -7,7 +7,7 @@ use crate::{
 use api::{
     ThreadId, council,
     letters::LetterStatus,
-    messages::Role,
+    messages::{PartChanged, Role},
     permissions::Requested,
     talk,
     team::{self, Settlement, Team},
@@ -189,6 +189,34 @@ async fn a_stop_where_no_child_works_pauses_nobody() {
     core.hear::<Finished>(|event| event.0.thread_id == child).await;
     core.ask::<threads::Archive>(json!({ "threadId": parent, "archived": false })).await;
     assert!(team_of(&core, parent).await.config.paused);
+}
+
+#[tokio::test]
+async fn whoever_stops_a_team_hears_no_more_of_it() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    spawn(&core, parent, "/say [sleep:60000]").await;
+    let on_news = core.hear::<turns::Started>(|event| event.0.thread_id == parent).await.0.id;
+    assert_eq!(core.ask::<team::StopTeam>(json!({ "threadId": parent })).await.stopped, 1);
+    let turn = core.finished(on_news).await;
+    assert_eq!((turn.execution.operation, turn.status), (Some(Operation::Delegation), TurnStatus::Stopped));
+    assert!(team_of(&core, parent).await.config.paused);
+
+    // Nor when a crash cut what it was at, and it goes on with that.
+    core.ask::<team::ResumeTeam>(json!({ "threadId": parent })).await;
+    spawn(&core, parent, "/say [sleep:60001]").await;
+    core.hear::<turns::Started>(|event| event.0.thread_id == parent).await;
+    core.hear::<PartChanged>(|event| event.thread_id == parent).await;
+    core.crash().await;
+    folder.goes_down();
+    let mut core = Core::reopen(&folder, parent).await;
+    let again = core.hear::<turns::Started>(|event| event.0.thread_id == parent).await.0.id;
+    core.ask::<team::StopTeam>(json!({ "threadId": parent })).await;
+    let turn = core.finished(again).await;
+    assert_eq!((turn.execution.operation, turn.status), (Some(Operation::Resume), TurnStatus::Stopped));
+    assert!(team_of(&core, parent).await.config.paused);
+    core.stop().await;
 }
 
 #[tokio::test]

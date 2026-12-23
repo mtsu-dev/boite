@@ -50,10 +50,10 @@ pub use requests::{
     REPEATED, content, forget_requests, made, made_saying, remember, remember_in, remember_saying, request_in, reused,
 };
 pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
-pub use resume::{due, forget_session, give_up, lose_session, resume as resume_failed, take_up};
+pub use resume::{due, forget_session, give_up, lose_session, resume as resume_failed, stated, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, expel, lost, review};
-pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_background, stop_one};
+pub use stop::{drop_queued, is_stopping, make_way, stay, stop, stop_all, stop_background, stop_one};
 pub use warm::{due as ping, is_ping};
 
 use crate::{
