@@ -108,6 +108,7 @@ mod workflows;
 mod worktrees;
 
 pub use browser::{download_name, refusal as browser_refusal};
+pub use plugins::{NAMED as COMMAND_NAMED, is_name as is_command_name};
 
 use accounts::logins::Logins;
 use api::{AccountId, ThreadId, git::GitStatus};

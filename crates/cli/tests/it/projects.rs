@@ -64,7 +64,7 @@ async fn an_agent_adds_a_project_and_groups_it() {
     boite(&folder, &["projects", "remove", "Library"]).unwrap();
     let said = boite(&folder, &["projects", "add", "project/lib", "--name", "Books"]).unwrap();
     assert!(said.starts_with(&format!("project: {}\nname: Books\n", project.id)), "{said}");
-    let known = core.call::<api::projects::List>(api::Empty {}).await;
+    let known = core.call::<List>(Empty {}).await;
     let library = known.iter().find(|known| known.id == project.id).unwrap();
     assert_eq!((library.name.as_str(), library.auto_remove_worktrees), ("Books", Some(true)));
     core.stop().await;

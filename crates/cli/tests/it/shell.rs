@@ -70,7 +70,8 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
     for (words, told) in [
         (&["where", "--no-such"][..], "unknown flag --no-such\nusage: boite where\n"),
         (&["delegate", "result", "--limit", "20000"], "needs an integer from 1 to 16000\nusage: boite delegate result"),
-        (&["council", "x"], "boite delegate council"),
+        (&["council", "x"], "unknown command council: it is boite delegate council <request>\n"),
+        (&["No_plugin", "x"], "must be lowercase words joined by hyphens\nusage: boite <command> [args] [--json]\n"),
         (&["thread", "show", "x", "--full"], "boite threads read <thread>"),
     ] {
         let ran = person.run(words);
@@ -140,7 +141,7 @@ fn a_folder_of_another_machine_goes_as_it_was_typed_in_git_bash() {
         (&[&*given], &*given),
     ] {
         let told = person.run(words).errors;
-        assert!(told.starts_with(&format!("unknown command {received}\n")), "{words:?}: {told}");
+        assert!(told.starts_with(&format!("unknown command {received}: ")), "{words:?}: {told}");
     }
 }
 

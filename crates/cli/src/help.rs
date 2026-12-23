@@ -1,7 +1,12 @@
 //! How the commands are written. `help/usage.txt` is all of it, for whoever reads, and what a command says of itself
 //! when it was typed wrong is its own line there.
 
-use crate::{args::wrong, browser, commands::is_ours, desktop, view, window};
+use crate::{
+    args::{Usage, wrong},
+    browser,
+    commands::is_ours,
+    desktop, view, window,
+};
 use anyhow::Result;
 
 pub const USAGE: &str = include_str!("help/usage.txt");
@@ -40,10 +45,13 @@ pub fn about(words: &[String]) -> Result<String> {
 }
 
 pub fn unknown(word: &str, why: &str) -> anyhow::Error {
-    if word == GUESSED.0 {
-        return crate::args::Usage { message: GUESSED.1.into(), is_whole: true }.into();
-    }
-    wrong(format!("unknown command {word}{}{why}", if why.is_empty() { "" } else { ": " }))
+    let plain = || wrong(format!("unknown command {word}{}{why}", if why.is_empty() { "" } else { ": " }));
+    guessed(word).unwrap_or_else(plain)
+}
+
+/// What to type instead of a word that agents take for a command.
+pub fn guessed(word: &str) -> Option<anyhow::Error> {
+    (word == GUESSED.0).then(|| Usage { message: GUESSED.1.into(), is_whole: true }.into())
 }
 
 /// The lines under a command that was typed wrong.

@@ -13,6 +13,7 @@ use crate::{
 };
 use anyhow::{Error, Result, anyhow};
 use api::plugins::BUILT_IN;
+use boite_core::{COMMAND_NAMED, is_command_name};
 use futures_util::future::BoxFuture;
 use serde_json::json;
 use std::{
@@ -330,9 +331,15 @@ fn answer(mut args: Args) -> Result<Said> {
         false => find(&args.words).map(|(command, length)| (command.run, length))?,
     };
     let called = args.take_words(length);
+    // No plugin has such a command, and nobody needs a core to know it.
+    let is_no_name = is_plugins(&called) && !is_command_name(&called);
+    if is_no_name {
+        return Err(help::unknown(&called, COMMAND_NAMED));
+    }
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
-        let Reach { client, principal, is_agent, thread } = reach(&args, &called).await?;
+        let Reach { client, principal, is_agent, thread } =
+            reach(&args, &called).await.map_err(|error| help::guessed(&called).unwrap_or(error))?;
         let agent = thread.filter(|_| is_agent);
         let open = client.clone();
         let said = run(Boite { args, client, called, principal, agent, thread }).await;

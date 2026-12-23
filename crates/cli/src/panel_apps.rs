@@ -61,7 +61,7 @@ fn html(file: &str) -> Result<String> {
 }
 
 fn state(boite: &Boite) -> Result<Option<Value>> {
-    boite.args.text("--state").map(serde_json::from_str).transpose().context("--state needs valid JSON")
+    boite.args.text("--state").map(serde_json::from_str).transpose().or_else(|_| usage!("--state needs valid JSON"))
 }
 
 pub async fn list(boite: Boite) -> Result<Said> {
@@ -80,11 +80,14 @@ pub async fn read(boite: Boite) -> Result<Said> {
 
 pub async fn create(boite: Boite) -> Result<Said> {
     boite.no_more_than(2)?;
+    let Some(mission) = boite.args.text("--mission") else {
+        usage!("create needs <name> <file.html|-> --mission <text>");
+    };
     let asked = CreateParams {
         thread_id: boite.thread()?,
         name: boite.word(0, "a name")?.into(),
         html: html(boite.word(1, "an HTML file, or - for what is piped in")?)?,
-        mission: boite.args.text("--mission").context("create needs --mission <text>")?.into(),
+        mission: mission.into(),
         state: state(&boite)?,
     };
     said(&boite.call::<Create>(asked).await?)
@@ -104,14 +107,16 @@ pub async fn update(boite: Boite) -> Result<Said> {
 
 pub async fn restore(boite: Boite) -> Result<Said> {
     let (at, version) = (at(&boite, 2)?, version(&boite, "--version")?);
-    let restore = boite.word(1, "an earlier version")?.parse().context("the earlier version is a positive integer")?;
+    let Ok(restore) = boite.word(1, "an earlier version")?.parse() else {
+        usage!("old-version needs a positive integer. Check boite app read <id>.");
+    };
     said(&boite.call::<Restore>(RestoreParams { at, version, restore }).await?)
 }
 
 pub async fn save(boite: Boite) -> Result<Said> {
     let (at, state_version) = (at(&boite, 1)?, version(&boite, "--state-version")?);
     let version = version(&boite, "--version")?;
-    let state = state(&boite)?.context("save needs --state <json>")?;
+    let Some(state) = state(&boite)? else { usage!("save needs --state <json>") };
     said(&boite.call::<Save>(SaveParams { at, version, state_version, state }).await?)
 }
 
