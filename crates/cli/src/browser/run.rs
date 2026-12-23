@@ -3,23 +3,54 @@
 //! with those of the agent.
 
 use super::{
-    Asked, Boite, Said, leaves_a_page, told,
-    words::{self, Words},
+    Asked, Boite, Said, leaves_a_page, parse,
+    told::{self, titled},
+    words::Words,
 };
 use anyhow::{Context, Result, bail};
 use api::browser::{Action, Look, Script, Shown};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fs, io, path::Path};
+use std::{collections::BTreeSet, fmt, fs, io, path::Path};
 
 const SCOPE: &str = include_str!("run.js");
 
-/// What a script asks: a step to perform, or a line to print.
+/// A script that stopped, and where.
+#[derive(Debug)]
+pub struct Stopped {
+    pub place: String,
+    pub why: String,
+}
+
+impl std::error::Error for Stopped {}
+
+impl fmt::Display for Stopped {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(to, "browser run stopped at {}", self.place)
+    }
+}
+
+/// What a script asks: a step to perform, a line to print, or to be told apart from other sites.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Ask {
-    Step { id: u32, label: String, words: Vec<String> },
-    Say { to: String, text: String },
+    Step {
+        id: u32,
+        label: String,
+        /// In the words of `boite browser`, or as its action.
+        #[serde(default)]
+        words: Vec<String>,
+        #[serde(default)]
+        action: Value,
+        #[serde(default)]
+        output: Option<String>,
+        #[serde(default)]
+        tab: Option<String>,
+    },
+    Say {
+        to: String,
+        text: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -29,81 +60,162 @@ struct Over {
     #[serde(rename = "where")]
     place: Option<String>,
     error: Option<String>,
+    /// The script is no script.
+    parse: Option<String>,
 }
 
-pub async fn run(boite: Boite) -> Result<Said> {
-    let mut words = Words::new("run", &boite.args.words[1..]);
-    let mut tab = words.tab()?;
-    let file = words.need("a script file, or - to read it from what is piped in")?;
-    // Its options may come on either side of the script.
-    tab = tab.or(words.tab()?);
-    let (source, name) = match file.as_str() {
-        "-" => (io::read_to_string(io::stdin())?, "script.js".into()),
-        file => {
-            let name = Path::new(file).file_name().context("this names no file")?.to_string_lossy();
-            (fs::read_to_string(file).with_context(|| format!("could not read {file}"))?, name.into_owned())
-        }
-    };
-    let start = format!("{SCOPE}\nstart({}, {}, {})", json!(source), json!(name), json!(words.left()));
-    let mut next = Script { start: Some(start), answers: vec![] };
-    let over = loop {
-        let told = boite.act(None, Action::Script(next)).await?.value.unwrap_or_default();
-        if told["over"] == true {
-            break serde_json::from_value::<Over>(told)?;
-        }
-        let mut answers = vec![];
-        for ask in serde_json::from_value::<Vec<Ask>>(told["asks"].clone())? {
-            match ask {
-                Ask::Say { to, text } if to == "err" => eprintln!("{text}"),
-                Ask::Say { text, .. } => println!("{text}"),
-                Ask::Step { id, label, words } => answers.push(match boite.perform(&label, &words, &mut tab).await {
-                    Ok(reply) => json!({ "id": id, "reply": reply }),
-                    Err(error) => json!({ "id": id, "error": format!("{error:#}") }),
-                }),
-            }
-        }
-        next = Script { start: None, answers };
-    };
-    boite.ended(over, tab).await
+/// What a script that ran to its end leaves.
+pub struct Ran {
+    pub lines: Vec<String>,
+    pub value: Value,
+    /// The hosts it went to.
+    pub sites: BTreeSet<String>,
+}
+
+/// A script file, or what is piped in, with the name its errors tell.
+pub fn source(file: &str) -> Result<(String, String)> {
+    if file == "-" {
+        return Ok((io::read_to_string(io::stdin())?, "stdin.js".into()));
+    }
+    let name = Path::new(file).file_name().context("this names no file")?.to_string_lossy();
+    Ok((fs::read_to_string(file).with_context(|| format!("could not read {file}"))?, name.into_owned()))
+}
+
+pub async fn run(boite: &Boite, typed: &[String]) -> Result<Said> {
+    let mut words = Words::new("run", typed);
+    let what = "a script file, or - to read it from stdin; boite browser help shows what a script can call";
+    let (file, tab) = words.script(what)?;
+    let (source, name) = source(&file)?;
+    let Ran { lines, value, .. } = boite.script(&source, &name, &words.rest, tab).await?;
+    Said::new(lines, &value)
+}
+
+/// The host of an address.
+pub fn host(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let place = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let end = place.rfind(':').filter(|at| place[*at..].bytes().skip(1).all(|byte| byte.is_ascii_digit()));
+    let host = place[..end.unwrap_or(place.len())].to_lowercase();
+    (["http", "https"].contains(&scheme) && !host.is_empty()).then_some(host)
 }
 
 impl Boite {
-    /// One step of a script, in the tab it works in.
-    async fn perform(&self, label: &str, typed: &[String], tab: &mut Option<String>) -> Result<Value> {
-        let asked = words::read(typed)?;
-        let asked = Asked { tab: asked.tab.or_else(|| tab.clone()), ..asked };
-        let (reply, lines) = self.step(&asked).await?;
-        // A new tab becomes the one of the script, and so does the one it names. One that a page opens does not.
-        if matches!(asked.action, Action::Open { .. } | Action::Activate) {
-            *tab = reply["tabId"].as_str().map(Into::into);
+    /// Runs a script to its end. Each of its steps is printed when it is done.
+    pub(super) async fn script(
+        &self, source: &str, name: &str, args: &[String], mut tab: Option<String>,
+    ) -> Result<Ran> {
+        let start = format!("{SCOPE}\nstart({}, {}, {})", json!(source), json!(name), json!(args));
+        let (mut next, mut sites) = (Script { start: Some(start), answers: vec![] }, BTreeSet::new());
+        let over = loop {
+            let told = self.act(None, Action::Script(next)).await?.value.unwrap_or_default();
+            if told["over"] == true {
+                break serde_json::from_value::<Over>(told)?;
+            }
+            let mut answers = vec![];
+            for ask in serde_json::from_value::<Vec<Ask>>(told["asks"].clone())? {
+                match ask {
+                    Ask::Say { to, text } if to == "site" => sites.extend(host(&text)),
+                    Ask::Say { to, text } if to == "err" => eprintln!("{text}"),
+                    Ask::Say { text, .. } => println!("{text}"),
+                    Ask::Step { id, label, words, action, output, tab: own } => {
+                        let done = match asked(&words, action, output, own.or_else(|| tab.clone())) {
+                            Ok(asked) => self.perform(&label, &asked, &mut tab, &mut sites).await,
+                            Err(error) => Err(error),
+                        };
+                        answers.push(match done {
+                            Ok(reply) => json!({ "id": id, "reply": reply }),
+                            Err(error) => json!({ "id": id, "error": format!("{error:#}") }),
+                        });
+                    }
+                }
+            }
+            next = Script { start: None, answers };
+        };
+        if let Some(why) = over.parse {
+            bail!("{name} does not parse: {why}");
         }
-        if leaves_a_page(&asked.action) && lines != ["✓ Done"] {
+        self.ended(over, tab, sites).await
+    }
+
+    /// One step of a script.
+    async fn perform(
+        &self, label: &str, asked: &Asked, tab: &mut Option<String>, sites: &mut BTreeSet<String>,
+    ) -> Result<Value> {
+        let (reply, mut lines) = self.step(asked).await?;
+        let action = &asked.action;
+        if leaves_a_page(action) {
+            lines.extend(self.passkeys_wait().await);
+        }
+        if let Action::Open { url, .. } | Action::Navigate { url } = action {
+            // Both: the first can lead to another.
+            sites.extend([url.as_str(), reply["url"].as_str().unwrap_or_default()].into_iter().filter_map(host));
+        }
+        let of = reply["tabId"].as_str().map(String::from);
+        // The tab that a script was aimed at stays its own, but for the one that it asks for or opens.
+        if matches!(action, Action::Activate) || (matches!(action, Action::Open { .. }) && tab.is_some()) {
+            *tab = of.or(tab.take());
+        }
+        let is_read = matches!(
+            action,
+            Action::Snapshot(_)
+                | Action::Get { .. }
+                | Action::Evaluate { .. }
+                | Action::Status
+                | Action::Profiles
+                | Action::Diagnostics { .. }
+                | Action::Downloads
+                | Action::Screenshot
+                | Action::Activate
+        );
+        if !is_read && lines != ["✓ Done"] {
             println!("> {label}\n{}", lines.join("\n"));
         }
         Ok(reply)
     }
 
-    async fn ended(&self, over: Over, tab: Option<String>) -> Result<Said> {
-        let Over { steps, result, place, error } = over;
-        if let Some(error) = error {
+    async fn ended(&self, over: Over, tab: Option<String>, sites: BTreeSet<String>) -> Result<Ran> {
+        let Over { steps, result, place, error, .. } = over;
+        if let Some(why) = error {
             let place = place.unwrap_or_default();
-            println!("✗ {place}: {error}");
+            println!("✗ {place}: {why}");
             let look = Look { interactive: true, view: Some(Shown::Full), ..Look::default() };
             // So that the next call starts from there.
             if let Ok(page) = self.act(tab, Action::Snapshot(look)).await {
-                let [title, url] = [&page.title, &page.url].map(|said| said.as_deref().unwrap_or_default());
-                println!("page now: {title}  {url}\n{}", told::text(&page.value.unwrap_or_default()["text"]));
+                let value = page.value.unwrap_or_default();
+                let title = value["title"].as_str().or(page.title.as_deref());
+                let url = value["url"].as_str().or(page.url.as_deref()).unwrap_or_default();
+                println!("page now: {}  {url}\n{}", titled(title), told::text(&value["text"]));
             }
-            bail!("browser run stopped at {place}");
+            return Err(Stopped { place, why }.into());
         }
-        let value = json!({ "steps": steps, "result": result });
-        if let Some(result) = &result {
-            return Said::new([told::text(result)], &value);
+        if let Some(result) = result {
+            let lines = vec![told::text(&result)];
+            return Ok(Ran { lines, value: json!({ "steps": steps, "result": result }), sites });
         }
-        let page = self.act(tab, Action::Activate).await.ok();
-        let page = page
-            .map(|page| format!("; the page is {}  {}", page.title.unwrap_or_default(), page.url.unwrap_or_default()));
-        let steps = format!("✓ {steps} {}{}", if steps == 1 { "step" } else { "steps" }, page.unwrap_or_default());
-        Said::new([steps], &value)
+        let page = self.tab_of(tab.as_deref()).await;
+        let page = page.map(|page| format!("; the page is {}  {}", titled(page["title"].as_str()), told::text(&page["url"])));
+        let line = format!("✓ {steps} {}{}", if steps == 1 { "step" } else { "steps" }, page.unwrap_or_default());
+        Ok(Ran { lines: vec![line], value: json!({ "steps": steps }), sites })
     }
+
+    /// This tab, or the current one, as the status tells it.
+    pub(super) async fn tab_of(&self, tab: Option<&str>) -> Option<Value> {
+        let status = self.act(None, Action::Status).await.ok()?.value?;
+        let is_it = |one: &&Value| tab.map_or(one["active"] == true, |tab| one["tabId"] == tab);
+        status["tabs"].as_array()?.iter().find(is_it).cloned()
+    }
+}
+
+fn asked(words: &[String], action: Value, output: Option<String>, tab: Option<String>) -> Result<Asked> {
+    let mut asked = if action.is_null() {
+        let asked = parse::read(words)?;
+        Asked { tab: asked.tab.or(tab), ..asked }
+    } else {
+        Asked { action: serde_json::from_value(action)?, tab, output, quiet: false }
+    };
+    // A script reads whole pages, and leaves what the agent last saw as it is.
+    if let Action::Snapshot(look) = &mut asked.action {
+        look.view = None;
+    }
+    Ok(asked)
 }
