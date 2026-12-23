@@ -1,14 +1,18 @@
 //! Claude Code, over the `stream-json` lines and the control requests its own SDK speaks.
 //!
-//! What it writes is read in [`stream`], the answer of its model in [`message`], what it says of itself in [`notices`],
-//! what it asks a person in [`asks`], why it failed in [`failure`].
+//! What it starts with is in [`launch`], and what it has to confirm then in [`limit`]. What it writes is read in
+//! [`stream`], the answer of its model in [`message`], what it says of itself in [`notices`], what it asks a person in
+//! [`asks`], why it failed in [`failure`].
 //!
 //! Every prompt carries a uuid, and the program says when it takes each one up. A steer that comes too late for the
 //! running answer gets one of its own, so a turn ends with the first result that leaves no prompt waiting.
 
 mod asks;
+mod choices;
 mod failure;
 mod hooks;
+mod launch;
+mod limit;
 mod message;
 mod models;
 mod notices;
@@ -16,154 +20,28 @@ mod past;
 mod pictures;
 mod stream;
 
-use crate::{Background, Codec, Command, Event, Launch, Out, Outcome, Prompt, Session, uuid};
+use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, uuid};
 use api::{
-    context::ContextMode,
     messages::Tool,
     threads::{PermissionMode, Phase},
     turns::Usage,
 };
+use choices::{fast, level, mode, name};
+pub use launch::launch;
+use limit::{Awaited, Limit};
 pub use models::start;
 pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, env, mem::take};
-
-/// Boite has its own way to do what these do, or no screen for it.
-const FORBIDDEN: &str = "Agent,Task,Workflow,ReportFindings,SendMessage,DesignSync,EnterWorktree,PushNotification";
-
-/// The efforts it has an option for.
-const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+use std::{collections::BTreeMap, mem::take, time::Duration};
 
 /// An effort that is a word in the prompt rather than an option.
 const ULTRATHINK: &str = "ultrathink";
-
-pub fn launch(session: &Session) -> Launch {
-    let mut args = session.args.clone();
-    let mut say = |flags: &[&str]| args.extend(flags.iter().map(ToString::to_string));
-    say(&["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
-    say(&["--include-partial-messages", "--thinking-display", "summarized", "--permission-prompt-tool", "stdio"]);
-    say(&["--include-hook-events"]);
-    if session.bare {
-        say(&["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]);
-        say(&["--max-turns", "1"]);
-    } else {
-        say(&["--setting-sources", "user,project,local", "--disallowedTools", FORBIDDEN]);
-    }
-    if session.bare || session.private {
-        say(&["--no-session-persistence"]);
-    }
-    // Without this flag, no later request can lift the permissions.
-    say(&["--allow-dangerously-skip-permissions", "--permission-mode", mode(session.permission_mode)]);
-    let mut settings = json!({ "autoMemoryEnabled": false, "fastMode": fast(session) });
-    if let Some(context) = &session.context {
-        if let Some(tools) = &context.tools {
-            say(&["--tools", &tools.join(",")]);
-        }
-        if !context.mcp {
-            say(&["--strict-mcp-config"]);
-        }
-    }
-    if !keeps(session, |context| context.hooks) {
-        settings["disableAllHooks"] = true.into();
-    }
-    // A mochi reads nothing that the person wrote for their own conversations. What an administrator did stays, which no
-    // pattern leaves out.
-    let left_out = if session.mochi { vec!["**".to_string()] } else { session.repeated.clone() };
-    if !left_out.is_empty() {
-        settings["claudeMdExcludes"] = left_out.into();
-    }
-    if session.mochi {
-        settings["outputStyle"] = "default".into();
-    }
-    if let Some(window) = window(session) {
-        settings["autoCompactEnabled"] = true.into();
-        settings["autoCompactWindow"] = window.into();
-    }
-    say(&["--settings", &settings.to_string()]);
-    if let Some(model) = &session.model {
-        say(&["--model", name(model)]);
-    }
-    if let Some(level) = level(session) {
-        say(&["--effort", level]);
-    }
-    if !session.servers.is_empty() {
-        // The program puts its own variable there, which nobody else can read among its arguments.
-        let headers = json!({ "Authorization": format!("Bearer ${{{}}}", api::agent::env::TOKEN) });
-        let servers = session
-            .servers
-            .iter()
-            .map(|server| (server.name.clone(), json!({ "type": "http", "url": server.url, "headers": headers })));
-        let servers = servers.collect::<Map<_, _>>();
-        say(&["--mcp-config", &json!({ "mcpServers": servers }).to_string()]);
-    }
-    if let Some(id) = &session.resume {
-        say(&["--resume", id]);
-        if let Some(at) = &session.resume_at {
-            say(&["--resume-session-at", at, "--fork-session"]);
-        }
-    }
-    // Boite may itself run inside a Claude Code session, and the program refuses to start in another.
-    let inherited = env::vars_os().filter_map(|(name, _)| name.into_string().ok());
-    let marks =
-        inherited.filter(|name| name.starts_with("CLAUDE_CODE_") || name == "CLAUDECODE" || name == "CLAUDE_PID");
-    let mut env = marks.map(|name| (name, None)).collect::<Vec<_>>();
-    env.push(("CLAUDE_CODE_ENTRYPOINT".into(), Some("sdk-ts".into())));
-    env.extend(session.home.clone().map(|home| ("CLAUDE_CONFIG_DIR".into(), Some(home))));
-    if let Some(ContextMode { label, guides, .. }) = &session.context {
-        // They tell the hooks of a person that they may stay quiet.
-        env.push(("BOITE_CONTEXT".into(), Some(label.clone())));
-        env.push(("BOITE_GUIDES".into(), (!guides).then(|| "0".into())));
-    }
-    if session.context.as_ref().is_some_and(|context| !context.instructions) {
-        env.push(("CLAUDE_CODE_DISABLE_CLAUDE_MDS".into(), Some("1".into())));
-    }
-    if session.sums_up {
-        env.push(("CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES".into(), Some("1".into())));
-    }
-    if session.is_brief {
-        // In a long turn it would ask the model for a word about where it is.
-        env.push(("CLAUDE_CODE_SILENT_TURN_REMINDER".into(), Some("0".into())));
-    }
-    Launch { program: session.program.clone(), args, env }
-}
-
-/// Whether the program starts with a part of what the person set up.
-fn keeps(session: &Session, part: fn(&ContextMode) -> bool) -> bool {
-    !session.mochi && session.context.as_ref().is_none_or(part)
-}
-
-/// The model as the program knows it, without the provider in front.
-fn name(model: &str) -> &str {
-    model.strip_prefix("claude/").filter(|name| name.starts_with("claude-") && !name.contains('/')).unwrap_or(model)
-}
-
-fn level(session: &Session) -> Option<&str> {
-    session.effort.as_deref().filter(|effort| LEVELS.contains(effort))
-}
-
-fn fast(session: &Session) -> bool {
-    session.speed.as_deref() == Some("fast")
-}
-
-/// The window it has to believe in to sum up at the limit of the person. It goes by no limit of its own words, and keeps
-/// this much of a window free for the summary, whichever the model (2.1.355).
-fn window(session: &Session) -> Option<u64> {
-    const FREE: u64 = 33_000;
-    session.compact_at.map(|limit| limit + FREE).filter(|window| (100_000..=1_000_000).contains(window))
-}
-
-fn mode(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Default => "default",
-        PermissionMode::AcceptEdits => "acceptEdits",
-        PermissionMode::BypassPermissions | PermissionMode::Yolo => "bypassPermissions",
-        PermissionMode::Plan => "plan",
-        PermissionMode::DontAsk => "dontAsk",
-    }
-}
+/// How long it has to say that it began. It waits a third of that for a server of tools that never answers.
+const BEGINS: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Claude {
     /// What the thread wants. The program leaves plan mode by itself, so it is told again before a prompt.
     mode: PermissionMode,
@@ -190,6 +68,13 @@ pub struct Claude {
     pictures_from: Option<String>,
     /// What it asked to be woken with, which the core knows too.
     wakes: Vec<String>,
+    limit: Option<Limit>,
+    /// What it answers before its next prompt, by the names of the requests.
+    awaited: BTreeMap<String, Awaited>,
+    /// It cannot be what it was asked to be.
+    is_unfit: bool,
+    /// How it ended while its first prompt waited for that.
+    last_word: Option<Value>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -236,13 +121,27 @@ impl Claude {
             asked["skills"] = json!([]);
         }
         request(out, &asked);
+        let mut awaited = BTreeMap::new();
+        let limit = match Limit::of(session) {
+            Some(Ok(limit)) => {
+                awaited.insert(request(out, &limit::question()), Awaited::Limit);
+                Some(limit)
+            }
+            Some(Err(why)) => {
+                out.event(Event::Warning(why));
+                None
+            }
+            None => None,
+        };
         Self {
+            limit,
+            awaited,
             mode: session.permission_mode,
             running_mode: mode(session.permission_mode).into(),
             ultrathink: session.effort.as_deref() == Some(ULTRATHINK),
             asked: session.asked_model().map(String::from),
             is_cut: session.resume_at.is_some(),
-            focus: session.summary_focus.clone(),
+            focus: session.focus().map(String::from),
             pictures_from: session.attaches.then(|| session.cwd.clone()),
             ..Self::default()
         }
@@ -321,42 +220,61 @@ impl Codec for Claude {
     }
 
     fn adapt(&mut self, from: &Session, to: &Session, out: &mut Out) -> bool {
-        // What it left running is worth more than a new limit, or than the fast mode at once.
+        // What it left running is worth more than a new limit, which is for the process after that.
         let is_free = self.background.is_empty();
+        let limit = |session: &Session| session.limit().filter(|_| is_free);
         let fixed = |session: &Session| Session {
-            compact_at: session.compact_at.filter(|_| is_free),
+            compaction: None,
             model: None,
             effort: None,
             speed: None,
-            summary_focus: None,
             permission_mode: PermissionMode::Default,
             ..session.clone()
         };
-        // The program takes the fast mode for sure only when it starts.
-        let speeds_up = is_free && fast(to) && !fast(from);
-        if fixed(from) != fixed(to) || speeds_up || (from.model != to.model && to.model.is_none()) {
+        let moves = from.model != to.model;
+        // This model may have the limit that the last one could not.
+        let may_have_it = is_free && self.limit.is_none() && matches!(Limit::of(to), Some(Ok(_)));
+        if fixed(from) != fixed(to) || limit(from) != limit(to) || moves && (to.model.is_none() || may_have_it) {
             return false;
         }
-        if let Some(model) = to.model.as_ref().filter(|_| from.model != to.model) {
-            request(out, &json!({ "subtype": "set_model", "model": name(model) }));
+        if from.limit() != to.limit() {
+            self.is_unfit = true;
+            out.event(Event::Warning(limit::WAITS.into()));
         }
-        if (level(from), fast(from)) != (level(to), fast(to)) {
+        if let Some(model) = to.model.as_ref().filter(|_| moves) {
+            request(out, &json!({ "subtype": "set_model", "model": name(model) }));
+            if let Some(limit) = self.limit.as_mut().filter(|_| is_free) {
+                limit.moves(to);
+                self.awaited.insert(request(out, &limit::question()), Awaited::Limit);
+            }
+        }
+        let speeds_up = fast(to) && (moves || !fast(from));
+        if speeds_up || (level(from), fast(from)) != (level(to), fast(to)) {
             // `null` gives the choice back to the program.
             let settings = json!({ "effortLevel": level(to), "fastMode": fast(to) });
-            request(out, &json!({ "subtype": "apply_flag_settings", "settings": settings }));
+            let id = request(out, &json!({ "subtype": "apply_flag_settings", "settings": settings }));
+            if speeds_up {
+                self.awaited.insert(id, Awaited::Fast);
+            }
         }
         self.ultrathink = to.effort.as_deref() == Some(ULTRATHINK);
         self.asked = to.asked_model().map(String::from);
-        self.focus.clone_from(&to.summary_focus);
+        self.focus = to.focus().map(String::from);
         if from.permission_mode != to.permission_mode {
-            self.mode = to.permission_mode;
-            self.settle_mode(out);
+            self.allow(to.permission_mode, out);
         }
         true
     }
 
+    fn is_fit(&self) -> Option<bool> {
+        if self.is_unfit { Some(false) } else { self.awaited.is_empty().then_some(true) }
+    }
+
     /// It says what the API refused before the line that ends the turn, and may die between the two.
     fn dies(&mut self, out: &mut Out) {
+        if let Some(line) = self.last_word.take() {
+            self.result(&line, out);
+        }
         if let Some(Turn { refused: Some(refused), limits, .. }) = &self.turn {
             let model = self.asked.as_deref().unwrap_or_default();
             let outcome = failure::outcome(Some(refused), &Value::Null, limits, model);
@@ -364,14 +282,31 @@ impl Codec for Claude {
         }
     }
 
-    /// Its next request to the model has the new level. The word that asks for `ultrathink` is in a prompt it read already,
-    /// and it takes the fast mode only as a turn begins.
-    fn adapt_now(&mut self, from: &Session, to: &Session, out: &mut Out) -> Session {
-        let effort = if to.effort.as_deref() == Some(ULTRATHINK) { &from.effort } else { &to.effort };
-        let speed = if fast(to) { &from.speed } else { &to.speed };
-        let now = Session { effort: effort.clone(), speed: speed.clone(), ..to.clone() };
-        self.adapt(from, &now, out);
-        now
+    /// One that sums up its conversation first has begun, however long that takes.
+    fn unanswered(&self) -> Option<(String, Duration)> {
+        let phase = self.turn.as_ref().and_then(|turn| turn.progress.as_ref());
+        let sums_up = matches!(phase, Some((Phase::Compacting, _)));
+        let is_silent = self.is_fit().is_none() || !self.hears();
+        (is_silent && !sums_up).then(|| ("Claude Code did not start".into(), BEGINS))
+    }
+
+    /// It reads its flags before each request. A word of the prompt cannot be taken back, and nothing but a new turn
+    /// makes it fast.
+    fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
+        if from.effort != to.effort && to.effort.as_deref() != Some(ULTRATHINK) {
+            request(out, &json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": level(to) } }));
+            out.event(Event::Effort(to.effort.clone()));
+        }
+        if from.speed != to.speed && !fast(to) {
+            request(out, &json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": false } }));
+            out.event(Event::Speed(to.speed.clone()));
+        }
+    }
+
+    fn allow(&mut self, mode: PermissionMode, out: &mut Out) -> bool {
+        self.mode = mode;
+        self.settle_mode(out);
+        true
     }
 
     fn save(&self) -> Value {
@@ -379,8 +314,11 @@ impl Codec for Claude {
     }
 }
 
-fn request(out: &mut Out, request: &Value) {
-    out.send(&json!({ "type": "control_request", "request_id": uuid('4'), "request": request }));
+/// Asks it something, and gives the name that its answer will have.
+fn request(out: &mut Out, request: &Value) -> String {
+    let id = uuid('4');
+    out.send(&json!({ "type": "control_request", "request_id": id, "request": request }));
+    id
 }
 
 #[cfg(test)]

@@ -4,18 +4,21 @@ use crate::{
     core::{Core, Folder, PIXEL, tools, words},
     mochis,
     mochis_passes::{apart, run},
+    providers::describe,
     stage::{Line, Say, Stage, installed},
     titles,
 };
 use api::{
     branches::Memory,
     messages::{self, Decision, Part, Role, ToolStatus},
-    permissions, questions, routines,
+    permissions, providers, questions, routines,
     threads::{self, PermissionMode, Thread},
     turns::{self, TurnStatus},
 };
-use serde_json::json;
-use std::{fs, path::PathBuf};
+use serde_json::{Value, json};
+use std::{env, fs, path::PathBuf};
+
+const SHIPPED: &str = include_str!("../../../../packages/core/src/providers/shipped/codex.json");
 
 /// Codex in folders of its own, and the model it asks.
 pub struct Set {
@@ -44,8 +47,7 @@ impl Set {
             "#,
             stage.url
         );
-        fs::create_dir_all(folder.path().join("codex")).unwrap();
-        fs::create_dir_all(folder.path().join("tmp")).unwrap();
+        ["codex", "tmp"].iter().for_each(|name| fs::create_dir_all(folder.path().join(name)).unwrap());
         fs::write(folder.path().join("codex/config.toml"), config).unwrap();
         // The core refuses an account without its login.
         fs::write(folder.path().join("codex/auth.json"), "{}").unwrap();
@@ -103,7 +105,9 @@ async fn a_turn_shows_what_codex_did() {
     assert_eq!((&*thought.text, &*first.text, &*last.text), ("Let me look.", "I look.", "It says out."));
     assert_eq!((&*call.name, call.status, call.exit_code), ("Bash", ToolStatus::Done, Some(0)));
     assert_eq!(call.output.as_deref().map(str::trim_end), Some("out"));
-    assert_eq!(core.open(thread.id).await["context"]["tokens"], 1250);
+    let context = &core.open(thread.id).await["context"];
+    assert_eq!(context["tokens"], 1250);
+    assert_eq!(context["breakdown"], json!({ "input": 1000, "cache": 200, "output": 50 }), "what a cold cache costs");
     let tools = set.stage.asked()[0]["tools"].to_string();
     assert!(tools.contains("exec_command") && !tools.contains("multi_agent"), "subagents are of Boite: {tools}");
 
@@ -136,8 +140,15 @@ async fn codex_edits_asks_and_changes_its_ways() {
         vec![Say::Text("As you like.")],
     ];
     let Some(set) = Set::open(script).await else { return };
+    let mut own: Value = serde_json::from_str(SHIPPED).unwrap();
+    let effort = json!({ "default": "high", "levels": [{ "id": "high", "label": "High" }] });
+    let more = json!({ "id": "other", "name": "Other", "effort": effort });
+    own["id"] = "own".into();
+    own["models"].as_array_mut().unwrap().push(more);
+    describe(&set.folder, "own", own["profiles"][env::consts::OS]["executable"].clone(), own);
     let mut core = set.core().await;
-    let thread = free_thread(&core, &set.folder).await;
+    let thread = core.thread_with(&set.folder, "own").await;
+    core.change(thread.id, json!({ "permissionMode": "bypassPermissions" })).await;
     let turn = core.prompt(thread.id, "write").await;
     core.done(turn.id).await;
     let [edit] = &tools(core.parts(thread.id).await)[..] else { panic!("one card") };
@@ -147,16 +158,17 @@ async fn codex_edits_asks_and_changes_its_ways() {
 
     let process = set.folder.agent();
     let to = PermissionMode::Default;
-    core.change(thread.id, json!({ "permissionMode": to, "model": OLDER, "effort": "high" })).await;
+    let probe = json!({ "providerId": "own", "accountId": thread.account_id });
+    let listed = core.ask::<providers::Probe>(probe).await.models.read().unwrap();
+    assert_eq!((&*listed[0].name, listed[0].default), ("Codex default", false));
+    core.change(thread.id, json!({ "permissionMode": to, "model": "other", "effort": "high" })).await;
     let turn = core.prompt(thread.id, "ask").await;
     core.decide(Decision::Allow).await;
     core.decide(Decision::Deny).await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
-    assert_eq!(asked.text, "Which one?");
-    let answer = questions::QuestionAnswer {
-        option_ids: vec![asked.options[1].id.clone()],
-        ..questions::QuestionAnswer::default()
-    };
+    assert_eq!(asked.text, "Pick: Which one?");
+    let option_ids = vec![asked.options[1].id.clone()];
+    let answer = questions::QuestionAnswer { option_ids, ..questions::QuestionAnswer::default() };
     core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, asked.id, answer)).await;
     core.done(turn.id).await;
     let calls = tools(core.parts(thread.id).await);
@@ -165,7 +177,7 @@ async fn codex_edits_asks_and_changes_its_ways() {
     assert_eq!(calls[1].0, ToolStatus::Denied);
     assert!(set.stage.heard().contains(r#"{\"answers\":[\"B\"]}"#), "{}", set.stage.heard());
     let asked = set.stage.asked().pop().unwrap();
-    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!(OLDER), &json!("high")));
+    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!("other"), &json!("high")));
     assert_eq!(set.folder.agent(), process, "the process that was there goes on");
     core.stop().await;
 }

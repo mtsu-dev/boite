@@ -136,8 +136,8 @@ impl Page<'_> {
                 ));
             };
             let shown = path.strip_prefix(self.cwd).unwrap_or(&path).to_string_lossy();
-            let found =
-                files::existing(self.cwd, &shown).map_err(|error| format!("{address}: {}", error.problem().message))?;
+            let found = files::existing(self.cwd, &*shown)
+                .map_err(|error| format!("{address}: {}", error.problem().message))?;
             // In base64, three bytes are four.
             if found.1.len() as usize / 3 * 4 > self.room {
                 return Err(format!("{address} makes the page more than 4 MB. Use smaller images."));
@@ -321,7 +321,7 @@ mod tests {
                 "line 1: ../secret.txt is not a file a view can embed (images, fonts, audio, video, .css, .js)",
             ),
             ("<img src=../../a.png>", "line 1: ../../a.png: "),
-            ("<img src=gone.png>", "line 1: gone.png: There is no "),
+            ("<img src=gone.png>", "line 1: gone.png: path does not exist: "),
         ] {
             let problems = built(source).problems;
             assert!(problems.len() == 1 && problems[0].starts_with(wanted), "{source}: {problems:?}");

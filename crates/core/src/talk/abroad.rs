@@ -55,7 +55,7 @@ pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'stati
 
 /// The same for what goes from here, which the owner of this machine allows or not.
 pub fn held(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static str>> {
-    match reach(db)? {
+    match reach(db, thread.id)? {
         Reach::Project => Ok(Some(out_of_reach!("project", "another machine", "group"))),
         Reach::Machine => Ok(Some(out_of_reach!("machine", "another machine", "group"))),
         Reach::Group => refusal(db, thread, machine),

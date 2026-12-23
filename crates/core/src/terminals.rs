@@ -68,6 +68,11 @@ impl Terminals {
     pub fn are_closed(&self) -> bool {
         self.shells.lock().is_empty()
     }
+
+    /// Whether a shell of a conversation runs.
+    pub fn has_any(&self, thread: ThreadId) -> bool {
+        self.shells.lock().keys().any(|id| id.thread() == Some(thread))
+    }
 }
 
 struct Running {

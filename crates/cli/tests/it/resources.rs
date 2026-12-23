@@ -1,7 +1,12 @@
 //! What agents cost, and that nothing of them stays.
 
 use crate::core::{self, Core, Folder, PATIENCE};
-use api::{resources, threads::LoadChanged, trace, turns::TurnStatus};
+use api::{
+    resources,
+    threads::{LoadChanged, ThreadParams},
+    trace,
+    turns::TurnStatus,
+};
 use host::{Child, Host, Output, Spec};
 use std::{path::Path, time::Duration};
 
@@ -98,7 +103,7 @@ async fn an_agent_at_work_shows_what_it_uses_and_can_be_ended() {
     assert_eq!(machine.gpus.is_some(), !cfg!(target_os = "macos"), "no card is not the same as nothing known");
     assert!(machine.cpu.cores > 0 && machine.memory.total_bytes > 0 && !machine.volumes.is_empty(), "{machine:?}");
 
-    let killed = core.call::<resources::KillTree>(api::threads::ThreadParams { thread_id: thread.id }).await.killed;
+    let killed = core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await.killed;
     assert!(killed >= 1);
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Error);
     assert!(core.call::<resources::List>(api::Empty {}).await.is_empty(), "nothing of it is left");
@@ -159,7 +164,7 @@ async fn whoever_watches_an_agent_sees_what_it_starts() {
     assert!(agent.exited_at.is_none() && agent.cpu_ms.is_some() && place(sleeps.pid) < place(shell.pid), "{known:?}");
     assert_eq!(core.call::<trace::Get>(trace::GetParams { limit: Some(1), ..asked }).await.len(), 1);
 
-    core.call::<resources::KillTree>(api::threads::ThreadParams { thread_id: thread.id }).await;
+    core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await;
     core.finished(turn.id).await;
     core.hear::<trace::Exited>(|it| it.0.pid == agent.pid).await;
     let known = core.call::<trace::Get>(asked).await;
@@ -272,7 +277,9 @@ async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
     let holds = async { while !vigil(&core).await.held {} };
     tokio::time::timeout(PATIENCE, holds).await.expect("it is held while one works");
     for (thread, turn) in [(thread, waiting), (other, working)] {
-        core.call::<resources::KillTree>(api::threads::ThreadParams { thread_id: thread.id }).await;
+        // A turn runs a moment before its agent does, and until then there is nothing to end.
+        let kill = async || core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await.killed;
+        tokio::time::timeout(PATIENCE, async { while kill().await == 0 {} }).await.expect("its agent starts");
         core.finished(turn.id).await;
     }
     let lets_go = async { while vigil(&core).await.held {} };

@@ -1,22 +1,27 @@
 //! The Boites of other people, linked to this one: what each may reach, and what their owners write to each other.
 
 use crate::{
+    AGENT,
     Audience::Everyone,
     DEVICE, Done, Empty, OWNER, Time,
     call::{events, methods},
     is_false,
     letters::Letter,
     none,
+    questions::AskAnswer,
     rules::MachineId,
+    threads::ThreadParams,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 mod messages;
+mod operator;
 mod requests;
 
 pub use messages::*;
+pub use operator::*;
 pub use requests::*;
 
 methods! {
@@ -55,6 +60,32 @@ methods! {
     TopicHistory = "contacts.topicHistory" (TopicParams) -> TopicPage, OWNER;
     /// The owner writes to an agent of a contact.
     SendHuman = "contacts.sendHuman" (SendHumanParams) -> Letter, OWNER | DEVICE;
+
+    // What follows is for the mochi of the contacts alone, in its own conversation.
+
+    /// All that waits for it, and who and what it may act on.
+    See = "contacts.bot.view" (ThreadParams) -> Switchboard, AGENT;
+    /// What the two owners said where their mochis read it.
+    ReadChat = "contacts.bot.chat" (ReadChatParams) -> Page, AGENT;
+    /// Answers a message that spoke to it.
+    Reply = "contacts.bot.reply" (ReplyParams) -> Message, AGENT;
+    /// Has a conversation work on what such a message asks.
+    Work = "contacts.bot.work" (WorkParams) -> Worked, AGENT;
+    /// Sends what an agent here asked to the contact it chose.
+    Forward = "contacts.bot.forward" (ForwardParams) -> Request, AGENT;
+    /// Puts who asked in touch with a conversation of this machine.
+    Connect = "contacts.bot.connect" (ConnectParams) -> Request, AGENT;
+    /// Starts one for who asked.
+    StartWork = "contacts.bot.start" (StartWorkParams) -> StartedWork, AGENT;
+    /// Asks the owner to open a project.
+    OfferProject = "contacts.bot.share" (ShareParams) -> AskAnswer, AGENT;
+    /// Shows the owner what it would do, which their yes does.
+    AskOwner = "contacts.bot.askOwner" (AskOwnerParams) -> AskAnswer, AGENT;
+    TurnDown = "contacts.bot.refuse" (TurnDownParams) -> Request, AGENT;
+    /// Takes back what a contact reaches here. The contact stays one.
+    CutOffAccess = "contacts.bot.cut" (CutOffParams) -> CutOff, AGENT;
+    /// Says what becomes of something that looked dangerous.
+    Judge = "contacts.bot.flag" (JudgeParams) -> Flag, AGENT;
 }
 
 events! {

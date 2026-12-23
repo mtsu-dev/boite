@@ -20,7 +20,12 @@ pub struct Folder(PathBuf);
 impl Folder {
     pub fn new() -> Self {
         static MADE: AtomicU32 = AtomicU32::new(0);
-        let folder = env::temp_dir().join(format!("boite-it-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
+        // Where it really is, for an agent in it says so.
+        let folder = host::real(env::temp_dir()).unwrap().join(format!(
+            "boite-it-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, Relaxed)
+        ));
         fs::create_dir_all(folder.join("project")).unwrap();
         fs::create_dir(folder.join("bin")).unwrap();
         Self(folder)
@@ -152,7 +157,7 @@ pub fn write(folder: &Path, name: &str, text: impl AsRef<[u8]>) {
 
 /// The project of a test, with a first commit.
 pub fn repository(folder: &Folder) -> PathBuf {
-    let project = host::real(folder.path()).unwrap().join("project");
+    let project = folder.path().join("project");
     write(&project, "src/main.rs", "one\ntwo\n");
     write(&project, "old name.txt", "a file that will have another name\n".repeat(5));
     git(&project, &["init", "-q"]);

@@ -9,7 +9,7 @@ and the first letter of its name otherwise.
 The core reads the folder after a project is added, once for any project it
 has never checked or where it found nothing (after the first `projects.list`
 of a run), and when the owner picks Refresh icon in the project menu. The
-detection is in `packages/core/src/project-icons.ts`.
+detection is in `crates/core/src/icons/`.
 
 1. Files named like a logo in a fixed list of folders, each listed once and
    never walked: the root, `public`, `static`, `assets`, `docs`, `images`,
@@ -41,8 +41,8 @@ the icon it had.
 
 ## How it reaches a client
 
-The result is stored in the journal's `project_icons` table, so a start or a
-`projects.list` reads no folder. A project carries `icon: { kind: 'image',
+The result is stored in the journal, so a start or a `projects.list` reads no
+folder for it. A project carries `icon: { kind: 'image',
 version }` or `icon: { kind: 'tech', id }`, a few dozen bytes. The image itself
 comes from `projects.icon`, which a paired phone may call: the UI asks for it
 once per project and version, and draws it as a `data:` URL in an `<img>`, where

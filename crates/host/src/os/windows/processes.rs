@@ -21,6 +21,9 @@ use windows_sys::{
     Win32::{
         Foundation::{FILETIME, INVALID_HANDLE_VALUE, STILL_ACTIVE},
         System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+            },
             IO::{CreateIoCompletionPort, GetQueuedCompletionStatus, PostQueuedCompletionStatus},
             JobObjects::{JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JobObjectAssociateCompletionPortInformation},
             ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
@@ -277,6 +280,27 @@ fn tenths(time: FILETIME) -> u64 {
 /// In milliseconds. Windows counts from 1601.
 fn since_1970(time: FILETIME) -> u64 {
     (tenths(time) / 10_000).saturating_sub(11_644_473_600_000)
+}
+
+/// Every program that runs on this machine: its number, that of its parent, and its file.
+pub fn programs() -> Vec<(u32, u32, String)> {
+    let mut all = vec![];
+    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    // SAFETY: the list is new and ours to close, and the entry says its own size.
+    unsafe {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if list == INVALID_HANDLE_VALUE {
+            return all;
+        }
+        let list = OwnedHandle::from_raw_handle(list);
+        let mut more = Process32FirstW(list.as_raw_handle(), &raw mut entry);
+        while more != 0 {
+            let name = entry.szExeFile.iter().copied().take_while(|letter| *letter != 0).collect::<Vec<_>>();
+            all.push((entry.th32ProcessID, entry.th32ParentProcessID, String::from_utf16_lossy(&name)));
+            more = Process32NextW(list.as_raw_handle(), &raw mut entry);
+        }
+    }
+    all
 }
 
 pub fn end_process(pid: u32) {

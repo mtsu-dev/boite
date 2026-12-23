@@ -79,7 +79,7 @@ fn body(description: &str, logs: Option<&Exported>, most: usize) -> String {
         for trouble in summary.problems.iter().take(15) {
             body += &format!("- {trouble}\n");
         }
-        let log = text.rsplit("\n## Log").next().unwrap_or_default();
+        let log = text.rsplit("\n## Timeline").next().unwrap_or_default();
         let mut room = most.saturating_sub(body.len() + 40);
         let fits = |line: &&str| {
             let fits = line.len() < room;

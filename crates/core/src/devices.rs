@@ -15,7 +15,7 @@ use crate::{
     router::Routes,
     settings::settings,
     store::{Db, Row, Tx, View},
-    token, turns, words,
+    tickets, token, turns, words,
 };
 use api::{
     DONE, Done, SessionId, Time, close,
@@ -161,6 +161,7 @@ fn revoke(tx: &mut Tx, RevokeParams { session_id }: RevokeParams) -> Result<Done
     let paired = tx.get::<Paired>(session_id)?;
     send_away(tx, &paired, if paired.has_key() { close::DEVICE_REVOKED } else { close::UNAUTHORIZED })?;
     group::end(tx, &paired)?;
+    tickets::forget_all(tx);
     Ok(DONE)
 }
 

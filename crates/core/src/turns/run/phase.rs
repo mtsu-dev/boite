@@ -8,11 +8,6 @@ use api::{
 };
 
 impl Run {
-    /// It sums up its conversation.
-    pub fn is_compacting(&self) -> bool {
-        matches!(self.phase, Some((Phase::Compacting, ..)))
-    }
-
     /// What its words and its tools say it is at, for few agents tell it themselves.
     pub(super) fn shows(&mut self, tx: &mut Tx, phase: Phase, detail: Option<String>) {
         if self.phase.as_ref().is_none_or(|(before, known, _)| (before, known) != (&phase, &detail)) {

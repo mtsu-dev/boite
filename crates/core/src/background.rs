@@ -195,20 +195,18 @@ pub fn cancel(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) 
     tell(tx, thread, known)
 }
 
-/// Its agent went away under it, with what it would have started later. The conversation says so, and so does its next
-/// prompt.
+/// Its agent went away under it, and under what else that one had. The conversation says so, and so does its next prompt.
 pub fn lose(
     tx: &mut Tx,
     thread: ThreadId,
     known: &mut Vec<BackgroundRecord>,
-    jobs: &[String],
+    more: Vec<String>,
     why: BackgroundEnd,
 ) -> Result<()> {
-    if known.is_empty() && jobs.is_empty() {
+    if known.is_empty() && more.is_empty() {
         return Ok(());
     }
-    let jobs = jobs.iter().map(|job| format!("scheduled job: {job}"));
-    let names = known.iter().map(|record| record.task.description.clone()).chain(jobs);
+    let names = known.iter().map(|record| record.task.description.clone()).chain(more);
     let names =
         names.map(|name| format!("\"{}\"", words::cut(&words::line(&name), LONGEST))).collect::<Vec<_>>().join(", ");
     let text = format!("Background work did not finish before the agent process exited: {names}.");

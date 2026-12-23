@@ -25,8 +25,12 @@ use tokio::runtime::Handle;
 pub(super) fn learn(app: &'static App, asked: &mut UpdateParams) -> Result<()> {
     let own = || app.read(|view| Ok(view.get::<Thread>(asked.thread_id)?.account_id));
     let account = asked.account_id.map_or_else(own, Ok)?;
-    let model = asked.model.as_ref().and_then(Option::as_deref);
-    Handle::current().block_on(selection::learn(app, account, model))
+    let pick = Pick {
+        model: asked.model.clone().flatten(),
+        effort: asked.effort.clone().flatten(),
+        speed: asked.speed.clone().flatten(),
+    };
+    Handle::current().block_on(selection::learn(app, account, &pick))
 }
 
 pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
@@ -112,8 +116,10 @@ fn go_to(tx: &mut Tx, thread: &mut Thread, account: &Account, provider: &Provide
         return Err(Error::Because(message.into(), data));
     }
     provider.runnable()?;
-    if let Some(context) = &thread.context_mode {
-        context::check(provider, context)?;
+    if account.provider_id != thread.provider_id {
+        let from = tx.app.providers.get(&thread.provider_id);
+        let from = from.map_or_else(|_| thread.provider_id.clone(), |known| known.name.clone());
+        thread.context_mode = context::on(provider, thread.context_mode.take(), &from)?;
     }
     let go_on = turns::moves(tx, thread, account)?;
     // The next agent says which ones it has.

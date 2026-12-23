@@ -72,8 +72,8 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
     let app = ctx.app;
     let cwd = files::folder(app, thread_id).await?;
     app.read(|view| super::in_use(view, thread_id))?;
-    let (found, metadata) = files::existing(&cwd, &path)?;
-    if !metadata.is_file() || !super::is_page(&found.relative) {
+    let (found, _) = files::a_file(&cwd, ("artifacts.preview path", &path))?;
+    if !super::is_page(&found.relative) {
         refuse!("artifacts.preview path must be an HTML file");
     }
     let folder = host::real(found.absolute.parent().expect("a file is in a folder"))?;
@@ -104,7 +104,8 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
 
 /// It works too once the file is gone.
 pub async fn close(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Result<Done> {
-    let path = files::inside(&files::folder(ctx.app, thread_id).await?, &path)?.relative;
+    let path =
+        files::inside(&files::folder(ctx.app, thread_id).await?, ("artifacts.previewClose path", &path))?.relative;
     ctx.app.previews.lock().retain(|open| open.thread != thread_id || open.path != path);
     Ok(DONE)
 }
@@ -192,7 +193,7 @@ fn beside(folder: &Path, asked: &str) -> Option<(PathBuf, &'static str)> {
     if host::real(folder).ok()? != folder {
         return None;
     }
-    let file = files::existing(folder, &asked).ok()?.0.absolute;
+    let file = files::existing(folder, &*asked).ok()?.0.absolute;
     // A link has a name of its own.
     let is_hidden = file.strip_prefix(folder).ok()?.iter().any(|piece| piece.to_string_lossy().starts_with('.'));
     (!is_hidden).then_some((file, mime))

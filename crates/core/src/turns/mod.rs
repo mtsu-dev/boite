@@ -47,7 +47,7 @@ pub use requests::{
 pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
 pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
-pub use session::{Sessions, cut, lost, review};
+pub use session::{Sessions, cut, expel, lost, review};
 pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
@@ -176,7 +176,8 @@ fn say_as(
     }
     check(tx, &thread, asked.expected_selection_version)?;
     check_images(tx, &thread, &asked.attachments)?;
-    let turn = new_turn(&thread, tx.now, None);
+    let mut turn = new_turn(&thread, tx.now, None);
+    turn.execution.frozen_selection = choice.map(|_| true);
     threads::forget_rewound(tx, thread.id)?;
     self::asked(tx, thread.id, &asked.prompt)?;
     goals::prompted(tx, thread.id, &asked.prompt)?;
@@ -189,8 +190,10 @@ fn say_as(
     let waits = turn.clone();
     tx.then(move |_| story::queued(&waits));
     remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
+    // As it was sent: an event says that it began.
+    let sent = tx.get(turn.id)?;
     pump(tx, thread.id)?;
-    tx.get(turn.id)
+    Ok(sent)
 }
 
 /// A person asks for something. A conversation is called by the first of it until it has a name.
@@ -234,7 +237,8 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
 fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
     if sent.iter().any(|attachment| attachment.kind == Kind::Image)
         && let provider = db.app.providers.get(&thread.provider_id)?
-        && let Some(blind) = models::blind(db, &provider, thread.account_id, thread.model.as_deref())?
+        && let account = db.get(thread.account_id)?
+        && let Some(blind) = models::blind(db, &provider, &account, (thread.model.as_deref(), &thread.cwd))?
     {
         refuse!("{blind} takes no images: send the prompt without them");
     }
@@ -272,12 +276,13 @@ pub fn execution(thread: &Thread) -> Execution {
         session_id: thread.session_id.clone(),
         session_generation: thread.session_generation,
         selection_version: thread.selection_version,
+        frozen_selection: None,
+        started_on: None,
         effective_model: None,
         operation: None,
         automatic: None,
         defer_notification: None,
         opens_request: None,
-        started_on: None,
     }
 }
 
@@ -346,9 +351,22 @@ pub fn say_in(
     attachments: Vec<Attachment>,
     from: Option<SentFrom>,
 ) -> Result<()> {
+    let typed = prompt.clone();
+    say_in_as(tx, turn, prompt, &typed, attachments, from)
+}
+
+/// The same for what a person only `typed` a part of.
+pub fn say_in_as(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    typed: &str,
+    attachments: Vec<Attachment>,
+    from: Option<SentFrom>,
+) -> Result<()> {
     let thread = tx.get(turn.thread_id)?;
     check_images(tx, &thread, &attachments)?;
-    pastes::send(tx, &thread, turn.id, &prompt)?;
+    pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
     origin::sign(tx, &mut parts, from);
@@ -360,7 +378,7 @@ pub fn say_in(
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
     let attachments = for_agent(tx.app, tx, attachments)?;
-    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
+    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message), ..Prompt::default() }))
 }
 
 /// Leaves something for the agent of a conversation. It is told as soon as this is true, however often the core stops.

@@ -206,13 +206,13 @@ async fn the_agent_is_asked_for_its_models_once() {
     let (one, other) =
         tokio::join!(core.call::<providers::Probe>(asked(id, false)), core.call::<providers::Probe>(asked(id, false)));
     assert_eq!((names(&one), one.probed_at), (names(&other), other.probed_at));
-    assert_eq!(names(&one), ["SMALL", "LARGE"]);
+    assert_eq!(names(&one), ["Default", "SMALL", "LARGE"], "what the person set themselves is first");
     core.stop().await;
 
     models("huge");
     let mut core = Core::start(&folder).await;
-    assert_eq!(names(&core.call::<providers::Probe>(asked(id, false)).await), ["SMALL", "LARGE"], "kept");
-    assert_eq!(names(&core.call::<providers::Probe>(asked(id, true)).await), ["HUGE"]);
+    assert_eq!(names(&core.call::<providers::Probe>(asked(id, false)).await), ["Default", "SMALL", "LARGE"], "kept");
+    assert_eq!(names(&core.call::<providers::Probe>(asked(id, true)).await), ["Default", "HUGE"]);
     core.hear::<Probed>(|event| event.account_id == id && event.sign_in.is_none()).await;
     let echo = core.account("echo").await.unwrap().id;
     let wrong = core.client.call::<providers::Probe>(&asked(echo, false)).await.unwrap_err();

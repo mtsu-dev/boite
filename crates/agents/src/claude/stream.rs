@@ -33,11 +33,17 @@ impl Claude {
             "stream_event" => self.piece(&line["event"], out),
             "assistant" => self.whole(line, out),
             "user" => self.results(line, out),
-            "result" => self.result(line, out),
+            "result" => {
+                if self.turn.is_none() && !self.awaited.is_empty() {
+                    self.last_word = Some(line.clone());
+                }
+                self.result(line, out);
+            }
             "control_request" => self.asked(line, out),
             "control_cancel_request" => self.withdrawn(words(&line["request_id"]), out),
             "control_response" => {
                 let response = &line["response"];
+                self.confirms(response);
                 commands(&response["response"]["commands"], out);
                 if let Some(rows) = response["response"]["models"].as_array() {
                     out.event(Event::Models(models::listed(rows)));
@@ -111,7 +117,7 @@ impl Claude {
                 let about = &line["compact_metadata"];
                 let trigger = if about["trigger"] == "manual" { Trigger::Manual } else { Trigger::Auto };
                 let (pre_tokens, post_tokens) = (about["pre_tokens"].as_u64(), about["post_tokens"].as_u64());
-                let part = Part::Compaction { trigger, pre_tokens, post_tokens, summary: None };
+                let part = Part::Compaction { trigger, pre_tokens, post_tokens, summary: None, background: None };
                 out.event(Event::part(part));
                 if let Some(tokens) = post_tokens {
                     self.fills(tokens, out);
@@ -161,7 +167,7 @@ impl Claude {
 
     pub(super) fn fills(&mut self, tokens: u64, out: &mut Out) {
         self.tokens = tokens;
-        out.event(Event::Context { tokens, window: self.window });
+        out.event(Event::Context { tokens, window: self.window, breakdown: None });
     }
 
     fn runs_beside(&mut self, tasks: &Value, out: &mut Out) {
@@ -200,7 +206,7 @@ impl Claude {
         }
     }
 
-    fn result(&mut self, line: &Value, out: &mut Out) {
+    pub(super) fn result(&mut self, line: &Value, out: &mut Out) {
         let window = self.window_in(&line["modelUsage"]);
         if window.is_some() && window != self.window {
             self.window = window;

@@ -162,6 +162,8 @@ pub struct Spec {
     pub args: Vec<String>,
     /// Variables to set, or to remove with `None`, on top of the host's own.
     pub env: Vec<(String, Option<String>)>,
+    /// It has none but those: what the host itself was started with can hold a key.
+    pub alone: bool,
     pub cwd: String,
     /// It has a terminal of this size rather than pipes. What it shows is its output, errors included.
     pub terminal: Option<Size>,

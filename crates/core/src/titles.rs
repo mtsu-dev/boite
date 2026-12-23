@@ -225,8 +225,9 @@ pub struct Writer {
     pub effort: Option<String>,
 }
 
-/// The one the settings choose, else a small model of the conversation's own account. Another account of the same agent
-/// may be somebody else's: it never reads the conversation. What is of no conversation goes to whoever is signed in.
+/// The one the settings choose, else a small model of the conversation's own account, else the one it runs on. Another
+/// account of the same agent may be somebody else's: it never reads the conversation. What is of no conversation goes
+/// to whoever is signed in.
 pub fn writer(app: &App, db: &Db, thread: Option<&Thread>) -> Result<Option<Writer>> {
     let chosen = settings(db)?.title_model.map(|chosen| (chosen.provider_id.0, Some(chosen.model.0)));
     let own = thread.map(|thread| (thread.provider_id.clone(), None));
@@ -238,8 +239,10 @@ pub fn writer(app: &App, db: &Db, thread: Option<&Thread>) -> Result<Option<Writ
             None => signed_in(db)?.into_iter().find(|account| account.provider_id == provider),
         };
         if let Some(account) = account
-            && let Some(writer) = writer_with(app, db, &account, model)?
+            && let Some(mut writer) = writer_with(app, db, &account, model)?
         {
+            // The own model of an agent that has no small one may be of a company the person has no account at.
+            writer.model = writer.model.or_else(|| thread.and_then(|thread| thread.model.clone()));
             return Ok(Some(writer));
         }
     }

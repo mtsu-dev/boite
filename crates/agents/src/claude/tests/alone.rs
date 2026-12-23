@@ -13,7 +13,8 @@ fn hook(talk: &mut Talk, event: &str, input: Value) -> (Vec<Event>, Value) {
 
 #[test]
 fn a_summary_keeps_what_the_person_wants() {
-    let session = Session { summary_focus: Some("Keep the names.".into()), ..Session::default() };
+    let rules = Compaction { summary: Some("Keep the names.".into()), ..Compaction::default() };
+    let session = Session { compaction: Some(rules), ..Session::default() };
     let mut talk = Talk::new(&session);
     let asked =
         |said: Value| json!({ "hook_event_name": "PreCompact", "trigger": "auto", "custom_instructions": said });
@@ -21,9 +22,24 @@ fn a_summary_keeps_what_the_person_wants() {
     assert_eq!(hook(&mut talk, "PreCompact", asked(Value::Null)).1, focus);
     assert_eq!(hook(&mut talk, "PreCompact", asked(json!(" "))).1, focus);
     assert_eq!(hook(&mut talk, "PreCompact", asked(json!("Only the dates."))).1, json!({}));
-    let other = Session { summary_focus: None, ..session.clone() };
+    let other = Session { compaction: None, ..session.clone() };
     talk.does(|codec, out| assert!(codec.adapt(&session, &other, out)));
     assert_eq!(hook(&mut talk, "PreCompact", asked(Value::Null)).1, json!({}));
+}
+
+#[test]
+fn it_has_ninety_seconds_to_begin_unless_it_sums_up_first() {
+    let mut talk = Talk::new(&Session::default());
+    talk.does(|codec, out| codec.command(Command::Prompt(Prompt::default()), out));
+    let late = Some(("Claude Code did not start".to_string(), Duration::from_secs(90)));
+    assert_eq!(talk.0.unanswered(), late);
+    let status = |status: &str| json!({ "type": "system", "subtype": "status", "status": status });
+    talk.reads([status("compacting")]);
+    assert_eq!(talk.0.unanswered(), None);
+    talk.reads([status("")]);
+    assert_eq!(talk.0.unanswered(), late);
+    talk.reads([json!({ "type": "system", "subtype": "init", "session_id": "s1", "model": "m" })]);
+    assert_eq!(talk.0.unanswered(), None);
 }
 
 #[test]
@@ -80,22 +96,5 @@ fn an_answer_with_a_picture_that_nobody_would_see_is_held_back_once() {
         let mut talk = Talk::new(&session);
         talk.prompt("one");
         assert!(!ends(&mut talk, json!({})));
-    }
-}
-
-#[test]
-fn the_fast_mode_and_a_limit_wait_for_what_runs_beside() {
-    let slow = Session::default();
-    let changes =
-        [Session { speed: Some("fast".into()), ..slow.clone() }, Session { compact_at: Some(200_000), ..slow.clone() }];
-    let mut talk = Talk::new(&slow);
-    for other in &changes {
-        talk.does(|codec, out| assert!(!codec.adapt(&slow, other, out)));
-        talk.does(|codec, out| assert!(codec.adapt(other, &slow, out) == (other.compact_at.is_none())));
-    }
-    talk.reads([json!({ "type": "system", "subtype": "background_tasks_changed",
-        "tasks": [{ "task_id": "b1", "task_type": "local_bash", "description": "the build" }] })]);
-    for other in &changes {
-        talk.does(|codec, out| assert!(codec.adapt(&slow, other, out)));
     }
 }

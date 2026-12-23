@@ -3,7 +3,7 @@
 use super::{
     news::{Change, Memory},
     remarks::{Remark, RemarkKind},
-    watch::Told,
+    told::Told,
 };
 use api::{
     Time,
@@ -61,11 +61,11 @@ impl Former {
         let remarks = pending.into_iter().flat_map(|pending| pending.remarks).map(|said| {
             let Said { id, author, body, url, path, state } = said;
             let (at, kind) = (String::new(), RemarkKind::Comment);
-            Remark { id, author, bot: false, body, url, at, path, line: None, state, kind }
+            Remark { id, author, bot: false, body, url, at, edited: None, path, line: None, state, kind }
         });
         let remarks = remarks.collect::<Vec<_>>();
         let waiting = if remarks.is_empty() { vec![] } else { vec![Change::said(&remarks)] };
-        let told = Told::new(Memory::from(memory), waiting);
+        let told = Told::before(Memory::from(memory), waiting);
         (PullRequestWatch { url: url.clone(), repository, number, since, seen, paused: None }, (url, told))
     }
 }

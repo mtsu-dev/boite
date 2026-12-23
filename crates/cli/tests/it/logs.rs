@@ -84,7 +84,10 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     write!(stream, "GET {} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n", file.url).unwrap();
     let mut fetched = String::new();
     stream.read_to_string(&mut fetched).unwrap();
-    assert!(fetched.ends_with('\n') && fetched.contains("## Problems") && fetched.contains(&thread.id.to_string()));
+    assert!(fetched.ends_with('\n') && fetched.contains(&thread.id.to_string()));
+    let titles: Vec<_> = fetched.lines().filter_map(|line| line.strip_prefix("## ")?.split(" (").next()).collect();
+    let usual = ["Environment", "Agents", "Settings", "Problems", "Threads", "Log files", "Timeline"];
+    assert_eq!(titles, usual, "{fetched}");
     assert!(!fetched.contains(&home) && !fetched.contains("BBBB"), "{fetched}");
 
     let id = thread.id.to_string();

@@ -1,16 +1,19 @@
 //! What only a Mac has.
 
 mod changes;
+pub mod computer;
 pub mod desktop;
 mod events;
+mod fence;
 pub mod machine;
 mod processes;
 pub mod view;
 
 pub use changes::{Changes, Tree};
+pub use fence::fence;
 pub use processes::*;
 
-use std::{future::pending, io};
+use std::{future::pending, io, path::PathBuf};
 
 /// What counts the bytes of the disks and of the network for an agent, in the words of the contract.
 pub const METERS: [&str; 2] = ["macos-rusage", "unavailable"];
@@ -28,11 +31,22 @@ pub fn launcher() -> Option<&'static str> {
     None
 }
 
+/// The folder of a person's documents, where the system says that it is elsewhere than in `~/Documents`: it never does.
+pub fn documents() -> Option<PathBuf> {
+    None
+}
+
 /// The system does that well by itself.
 pub fn share_memory() {}
 
 /// What a machine that names no language is taken for. This system has no `C.UTF-8` before its version 26.
 pub const LANGUAGE: &str = "en_US.UTF-8";
+
+/// Xcode plays iPhones here.
+pub const SIMULATORS: bool = true;
+
+/// Where Android Studio puts its tools, from the home folder.
+pub const ANDROID_SDK: &str = "Library/Android/sdk";
 
 pub const BROWSERS: &[&str] = &[
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

@@ -6,13 +6,19 @@
 pub mod address;
 mod former;
 mod github;
+mod heads;
+mod links;
 mod news;
 mod patches;
+mod reading;
 mod remarks;
 mod settled;
+mod silence;
+mod told;
 mod watch;
 
 pub use former::Former;
+pub use heads::{Head, merged, open_heads, repository_of};
 pub use settled::due as settled;
 pub use watch::{back, due};
 
@@ -20,7 +26,6 @@ use crate::{
     App,
     error::{Result, refuse},
     git::Git,
-    mochis,
     router::{Ctx, Routes},
     shared::Shared,
     store::{Db, Document, Tx},
@@ -28,22 +33,23 @@ use crate::{
 };
 use address::{Address, Repository};
 use api::{
-    ProjectId, ThreadId, Time,
+    ProjectId, ThreadId,
     projects::Project,
     pulls::{
-        Badge, Badged, Check, Comment, FilesParams, Link, LinkParams, Linked, LinkedPullRequest, LinksChanged,
-        LookParams, PullFiles, PullState, ReadFiles, ReadReview, Review, Unlink, Unwatch, Watch,
+        Badge, Badged, Check, Comment, FilesParams, Link, LinkParams, Linked, LinkedPullRequest, LookParams, PullFiles,
+        PullState, ReadFiles, ReadReview, Review, Unlink, Unwatch, Watch,
     },
     threads::Thread,
 };
-use futures_util::future::join_all;
 use github::{Answer, Page, Pull};
-use news::Reading;
+use links::{look, ordered};
+use reading::Reading;
 use remarks::{Remark, RemarkKind};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
+use told::Told;
 
-const LINKS: usize = 20;
 /// How long a reading stands: for a link, for a review, for a branch that nothing recent names, for a remote.
 const FRESH: Duration = Duration::from_secs(15);
 const REVIEWED: Duration = Duration::from_secs(10);
@@ -61,6 +67,8 @@ pub struct Kept {
     branches: Shared<(Repository, String), Answer<Vec<Pull>>>,
     remotes: Shared<ProjectId, Option<Repository>>,
     reviews: Shared<String, Answer<Reading>>,
+    files: Shared<(String, u32), Answer<Vec<Value>>>,
+    limit: silence::Limit,
 }
 
 /// What a conversation knows of its pull requests.
@@ -69,9 +77,11 @@ pub struct Kept {
 struct Pulls {
     links: Vec<LinkedPullRequest>,
     /// What the agent was told of those it watches, by address.
-    told: BTreeMap<String, watch::Told>,
+    told: BTreeMap<String, Told>,
     /// Those it was asked about once all were merged or closed.
     asked: Vec<String>,
+    /// The folder and the branch it had when a person brought it back: they want to go on with that.
+    restored: Option<(String, Option<String>)>,
 }
 
 impl Document for Pulls {
@@ -83,10 +93,10 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Badged, _>(badge);
     routes.call::<Linked, _>(|ctx, LookParams { thread_id, refresh }| look(ctx.app, thread_id, refresh));
     routes.call::<Link, _>(|ctx, LinkParams { thread_id, url }| async move {
-        link(ctx, thread_id, &Address::given(&url)?).await?;
+        links::link(ctx, thread_id, &Address::given(&url)?).await?;
         ctx.app.read(|view| Ok(ordered(Pulls::of(view, thread_id)?.links)))
     });
-    routes.write::<Unlink>(unlink);
+    routes.write::<Unlink>(links::unlink);
     routes.call::<ReadReview, _>(review);
     routes.call::<ReadFiles, _>(files);
     routes.call::<Watch, _>(watch::watch);
@@ -97,7 +107,7 @@ pub fn routes(routes: &mut Routes) {
 /// they need that agent, it was asked there.
 pub fn take_over(tx: &mut Tx, id: ThreadId, links: Vec<LinkedPullRequest>, watches: Vec<Former>) -> Result<()> {
     let (watches, told): (Vec<_>, _) = watches.into_iter().map(Former::split).unzip();
-    let mut pulls = Pulls { links, told, asked: vec![] };
+    let mut pulls = Pulls { links, told, ..Pulls::default() };
     pulls.asked = pulls.urls();
     pulls.put(tx, id)?;
     if !watches.is_empty() {
@@ -142,150 +152,31 @@ async fn badge(ctx: Ctx, LookParams { thread_id, refresh }: LookParams) -> Resul
     Ok(shown.map(|LinkedPullRequest { number, url, state, .. }| Badge { number, url, state }))
 }
 
-/// The links of a conversation, read again if they are old.
-async fn look(app: &'static App, thread: ThreadId, refresh: bool) -> Result<Vec<LinkedPullRequest>> {
-    let now = Time::now();
-    let links = app.read(|view| {
-        view.get::<Thread>(thread)?;
-        Ok(Pulls::of(view, thread)?.links)
-    })?;
-    // One that is merged stays so.
-    let moves = |link: &LinkedPullRequest| link.state != PullState::Merged || link.error.is_some();
-    let old = links.iter().filter(|link| refresh || moves(link) && now >= link.checked_at + FRESH);
-    let found = join_all(old.map(async |link| (&link.url, latest(app, &link.url, refresh).await))).await;
-    if found.is_empty() {
-        return Ok(ordered(links));
-    }
-    app.write(|tx| {
-        for (url, found) in found {
-            learn(tx, thread, url, now, found)?;
-        }
-        Ok(ordered(Pulls::of(tx, thread)?.links))
-    })
-}
-
-async fn latest(app: &'static App, url: &str, refresh: bool) -> Answer<LinkedPullRequest> {
-    let address = Address::of(url).expect("only an address is ever linked");
-    if !refresh {
-        let page = page(app, &address.repository).await?;
-        if let Some(pull) = page.pulls.into_iter().find(|pull| pull.link.number == address.number) {
-            return Ok(pull.link);
-        }
-    }
-    github::one(&address).await
-}
-
 async fn page(app: &'static App, repository: &Repository) -> Answer<Page> {
     let read = async { Ok(github::page(repository).await) };
     app.pulls.pages.keep(repository.clone(), FRESH, read).await.expect("a failure is an answer too")
 }
 
-/// Takes what a reading that began at `at` says of a link, unless a later one spoke first.
-fn learn(tx: &mut Tx, thread: ThreadId, url: &str, at: Time, found: Answer<LinkedPullRequest>) -> Result<()> {
-    let mut pulls = Pulls::of(tx, thread)?;
-    // One that somebody else asked for a moment ago is older than this question.
-    let at = found.as_ref().map_or(at, |found| found.checked_at);
-    let Some(link) = pulls.links.iter_mut().find(|link| link.url == url && link.checked_at <= at) else {
-        return Ok(());
-    };
-    let before = LinkedPullRequest { checked_at: at, ..link.clone() };
-    let known = before.clone();
-    *link = match found {
-        Err(silence) => LinkedPullRequest { error: Some(silence.message), ..known },
-        Ok(found) => LinkedPullRequest {
-            url: known.url,
-            repository: known.repository,
-            state: if known.state == PullState::Merged { known.state } else { found.state },
-            checked_at: at,
-            ..found
-        },
-    };
-    let changed = *link != before;
-    pulls.put(tx, thread)?;
-    if changed {
-        tx.emit(&LinksChanged { thread_id: thread, pull_requests: ordered(pulls.links) });
-        settled::consider(tx, thread)?;
-        mochis::pull_moved(tx, thread)?;
-    }
-    Ok(())
-}
-
 /// A conversation is at rest: whatever waited for that is said.
 pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    watch::tell(tx, thread)?;
+    told::tell(tx, thread)?;
     settled::consider(tx, thread)
 }
 
-/// A person stopped a conversation, or put it away. Whether it watched anything.
+/// A person stopped a conversation, or put it away: nobody goes on for what it watched. Whether it watched anything.
 pub fn stop(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    let children = "SELECT id FROM threads WHERE parent = ?1 AND watching > 0";
+    for child in tx.all(children, [thread], |row| row.get::<_, ThreadId>(0))? {
+        watch::leave(tx, child, |_| true)?;
+    }
     watch::leave(tx, thread, |_| true)
 }
 
-/// The conversation, if it can have a pull request.
-fn active(db: &Db, thread: ThreadId) -> Result<Thread> {
-    let thread = db.get::<Thread>(thread)?;
-    if thread.archived {
-        refuse!("a pull request needs an active conversation");
-    }
-    Ok(thread)
-}
-
-async fn link(ctx: Ctx, thread: ThreadId, address: &Address) -> Result<LinkedPullRequest> {
-    let known = |db: &Db| {
-        active(db, thread)?;
-        let pulls = Pulls::of(db, thread)?;
-        if pulls.links.len() >= LINKS && pulls.find(address).is_none() {
-            refuse!("a conversation can link at most {LINKS} pull requests");
-        }
-        Ok(pulls)
-    };
-    ctx.app.read(|view| known(view).map(drop))?;
-    let found = github::one(address).await?;
-    ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
-        let mut pulls = known(tx)?;
-        if let Some(link) = pulls.find(address) {
-            let (url, at) = (link.url.clone(), found.checked_at);
-            return learn(tx, thread, &url, at, Ok(found.clone())).map(|()| LinkedPullRequest { url, ..found });
-        }
-        pulls.links.push(found.clone());
-        pulls.put(tx, thread)?;
-        tx.emit(&LinksChanged { thread_id: thread, pull_requests: ordered(pulls.links) });
-        mochis::pull_moved(tx, thread)?;
-        Ok(found)
-    })
-}
-
-fn unlink(tx: &mut Tx, LinkParams { thread_id, url }: LinkParams) -> Result<Vec<LinkedPullRequest>> {
-    let address = Address::given(&url)?;
-    let mut pulls = Pulls::of(tx, thread_id)?;
-    if let Some(url) = pulls.find(&address).map(|link| link.url.clone()) {
-        watch::leave(tx, thread_id, |watched| watched == url)?;
-        pulls.told.remove(&url);
-        pulls.links.retain(|link| link.url != url);
-        pulls.put(tx, thread_id)?;
-        tx.emit(&LinksChanged { thread_id, pull_requests: ordered(pulls.links.clone()) });
-    }
-    Ok(ordered(pulls.links))
-}
-
-/// One that is made on the branch of another comes after it.
-fn ordered(mut links: Vec<LinkedPullRequest>) -> Vec<LinkedPullRequest> {
-    let mut done: Vec<LinkedPullRequest> = vec![];
-    while !links.is_empty() {
-        let waits = |link: &LinkedPullRequest| {
-            let is_under = |other: &&LinkedPullRequest| {
-                let host = |url: &str| url.split('/').nth(2).map(str::to_string);
-                other.head == link.base
-                    && other.head_repository.eq_ignore_ascii_case(&link.repository)
-                    && host(&other.url) == host(&link.url)
-                    && other.url != link.url
-            };
-            links.iter().filter(is_under).count() == 1 && !done.iter().any(|other| is_under(&other))
-        };
-        let next = links.iter().position(|link| !waits(link)).unwrap_or(0);
-        done.push(links.remove(next));
-    }
-    done
+/// A person brought a conversation back: they are not asked whether it is done with what it has.
+pub fn restored(tx: &mut Tx, thread: &Thread) -> Result<()> {
+    let mut pulls = Pulls::of(tx, thread.id)?;
+    pulls.restored = Some((thread.cwd.clone(), thread.branch.clone()));
+    pulls.put(tx, thread.id)
 }
 
 /// The pull request of the branch a conversation has for itself.
@@ -314,7 +205,7 @@ async fn of_branch(app: &'static App, thread: ThreadId, refresh: bool) -> Result
 }
 
 /// The open one, or the last.
-fn best(pulls: Vec<Pull>, branch: &str) -> Option<LinkedPullRequest> {
+fn best(pulls: impl IntoIterator<Item = Pull>, branch: &str) -> Option<LinkedPullRequest> {
     let own = pulls.into_iter().filter(|pull| !pull.foreign && pull.link.head == branch).map(|pull| pull.link);
     own.max_by_key(|link| (link.state == PullState::Open, link.number))
 }
@@ -341,12 +232,12 @@ fn linked(app: &'static App, thread: ThreadId, url: &str) -> Result<Address> {
 }
 
 async fn files(ctx: Ctx, FilesParams { thread_id, url, page, path }: FilesParams) -> Result<PullFiles> {
-    patches::read(&linked(ctx.app, thread_id, &url)?, page, path.as_deref()).await
+    patches::read(ctx.app, &linked(ctx.app, thread_id, &url)?, page, path.as_deref()).await
 }
 
 async fn review(ctx: Ctx, LinkParams { thread_id, url }: LinkParams) -> Result<Review> {
     let address = linked(ctx.app, thread_id, &url)?;
-    let read = async { Ok(github::read(&address, true).await) };
+    let read = async { Ok(github::review(&address).await) };
     let Reading { link, body, runs, remarks, more, .. } =
         ctx.app.pulls.reviews.keep(address.url(), REVIEWED, read).await??;
     let mut truncated = more || body.chars().count() > BODY;

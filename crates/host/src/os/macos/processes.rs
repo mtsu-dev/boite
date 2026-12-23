@@ -95,7 +95,7 @@ pub fn shown(process: Process) -> Option<Shown> {
     })
 }
 
-fn program(pid: Pid) -> Option<PathBuf> {
+pub(super) fn program(pid: Pid) -> Option<PathBuf> {
     let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the system writes no more than the size it is given.
     let wrote = unsafe { libc::proc_pidpath(pid.as_raw_pid(), path.as_mut_ptr().cast(), path.len() as u32) };
@@ -147,7 +147,7 @@ fn busy(used: &rusage_info_v4) -> Duration {
 }
 
 /// The words a process was started with, and its variables where the system tells them.
-fn started_with(pid: Pid) -> Option<(Vec<String>, Vec<String>)> {
+pub(super) fn started_with(pid: Pid) -> Option<(Vec<String>, Vec<String>)> {
     let mut asked = [CTL_KERN, KERN_PROCARGS2, pid.as_raw_pid()];
     let (mut text, mut length) = (vec![0_u8; WORDS], WORDS);
     // SAFETY: the system writes no more than the size it is given, and says how much that was.

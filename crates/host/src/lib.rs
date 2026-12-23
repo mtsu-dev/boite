@@ -16,6 +16,7 @@
 
 mod client;
 mod command;
+pub mod computer;
 pub mod desktop;
 mod frame;
 mod hand;
@@ -36,10 +37,11 @@ pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
-    Awake, Changes, Driven, FOLLOWS, Firewall, METERS, Tree, browsers, can_write, chat_apps, compared, conpty, dial,
-    drive, git, graphics, hold, identity, is_at, is_only_name, keepers, launcher, link_file, link_folder, make_program,
-    name_locale, path_of, private_file, private_folder, real, room, sandbox_path, share_memory, shell, start_key,
-    told_to_end, trade, turn_into,
+    Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, METERS, SIMULATORS, Tree, android_sdk, browsers,
+    can_write, chat_apps, compared, conpty, dial, documents, drive, fence, git, graphics, hold, identity, identity_of,
+    is_at, is_only_name, is_private_file, keepers, launcher, link_file, link_folder, make_program, name_locale,
+    new_file, open_file, path_of, private_file, private_folder, real, room, sandbox_path, share_memory, shell,
+    start_key, told_to_end, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

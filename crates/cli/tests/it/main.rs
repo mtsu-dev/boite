@@ -21,14 +21,18 @@ mod choices;
 mod claude;
 mod codex;
 mod commands;
+mod computer;
 mod contacts;
 mod conversations;
 mod core;
 mod council;
 mod designs;
 mod desktop;
+mod desktop_shared;
 mod devices;
 mod drafts;
+#[cfg(target_os = "linux")]
+mod dsh;
 mod echo;
 mod far;
 mod gateway;
@@ -51,6 +55,7 @@ mod mail;
 mod mcp;
 #[cfg(unix)]
 mod merges;
+mod mobiles;
 mod mochis;
 mod mochis_cards;
 mod mochis_held;
@@ -64,7 +69,10 @@ mod outside;
 mod panel_apps;
 #[cfg(unix)]
 mod permissions;
+#[cfg(unix)]
+mod pi;
 mod plugins;
+mod pointer;
 mod policy;
 mod presence;
 mod projects;

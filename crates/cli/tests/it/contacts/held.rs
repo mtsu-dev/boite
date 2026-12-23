@@ -8,6 +8,7 @@ use crate::{
 };
 use api::{
     contacts::{Decide, DecideMail, Update},
+    logs::{Query, Read as ReadLog},
     talk,
     threads::{self, TrustContactHistory},
     turns,
@@ -54,6 +55,11 @@ async fn what_a_contact_wrote_waits_for_the_owner() {
     let thread = ada.thread;
     let told = said(&mut ada.person.core, thread, &commands(["browser status"])).await;
     holds(&told, &["browser.command: this conversation is handling contact instructions"]);
+    let why = Query { search: Some("contacts.tool-refused".into()), ..Query::default() };
+    let logged = ada.core().call::<ReadLog>(why).await;
+    let [line] = &logged[..] else { panic!("one line: {logged:?}") };
+    assert_eq!(line.line.thread_id, Some(thread));
+    assert!(line.line.message.contains(sent["id"].as_str().unwrap()), "{}", line.line.message);
 
     // With one that has tools nothing goes on there, before she says that it is fine.
     let mode = json!({ "threadId": ada.thread, "permissionMode": "bypassPermissions" });

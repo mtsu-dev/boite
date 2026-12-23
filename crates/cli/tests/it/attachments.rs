@@ -1,10 +1,14 @@
 //! Files that go with a prompt: how they come, who has them, and when they leave.
 
-use crate::core::{Core, Folder, PIXEL, memory, soon};
+use crate::{
+    core::{Core, Folder, PIXEL, memory, soon},
+    providers::describe,
+};
 use api::{
     MessageId, ThreadId,
     attachments::{
-        Append, AppendParams, Appended, Begin, BeginParams, Images, ImagesParams, Read, Upload, UploadParams,
+        Append, AppendParams, Appended, Begin, BeginParams, Hears, HearsParams, Images, ImagesParams, Read, Upload,
+        UploadParams,
     },
     branches::{self, ForkParams, PointParams},
     messages::{Attachment, Image, Kind, Part, PartParams, Role},
@@ -218,5 +222,26 @@ async fn a_file_that_cannot_go_is_refused_in_words() {
         model: None,
     };
     assert!(core.call::<Images>(asked).await.supported);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_model_that_listens_says_to_which_sounds() {
+    let folder = Folder::new();
+    let more = json!({ "protocol": "codex-appserver" });
+    describe(&folder, "listens", json!([{ "kind": "path", "value": "sh" }]), more);
+    let core = Core::start(&folder).await;
+    let account_id = core.thread_with(&folder, "listens").await.account_id;
+    // As Codex lists them.
+    let models = json!([{ "id": "ear", "name": "Ear", "media": ["audio"] }, { "id": "deaf", "name": "Deaf" }]);
+    let kept = json!({ "catalog": { "models": models, "probedAt": 1 } }).to_string();
+    let put = "INSERT INTO documents (id, data) VALUES ('models/' || ?1, ?2)";
+    folder.journal().execute(put, [account_id.to_string(), kept]).unwrap();
+    let sounds = async |model: Option<&str>| {
+        let asked = HearsParams { provider_id: "listens".into(), account_id, model: model.map(Into::into) };
+        core.call::<Hears>(asked).await.audio
+    };
+    assert_eq!(sounds(Some("ear")).await, ["wav", "mp3", "m4a", "webm", "ogg"]);
+    assert!(sounds(Some("deaf")).await.is_empty() && sounds(None).await.is_empty());
     core.stop().await;
 }

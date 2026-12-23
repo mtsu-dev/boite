@@ -8,6 +8,7 @@ use crate::{
     messages,
     processes::Trace,
     store::{Db, Document},
+    turns::Run,
     words,
 };
 use api::{
@@ -22,6 +23,8 @@ use serde_json::Value;
 
 /// How much of a task and of an answer is kept, in characters.
 const MOST: usize = 4000;
+/// The code of a program that was ended from outside.
+const KILLED: i32 = 9;
 
 pub fn all(db: &Db, thread: ThreadId) -> Result<Vec<Native>> {
     let mut known: Vec<Native> = vec![];
@@ -45,7 +48,7 @@ pub fn all(db: &Db, thread: ThreadId) -> Result<Vec<Native>> {
             one.told.name.get_or_insert(task.description);
         }
     }
-    known.extend(processes(&Trace::of(db, thread)?.0));
+    known.extend(processes(&Trace::of(db, thread)?.0, db.find::<Run>(thread)?.is_some()));
     Ok(known)
 }
 
@@ -128,8 +131,9 @@ fn text(value: &Value) -> Option<String> {
     value.as_str().filter(|text| !text.trim().is_empty()).map(|text| words::start(text, MOST))
 }
 
-/// The agents among the processes of a conversation. Its own agent is none of them, nor what one of them starts.
-fn processes(records: &[ProcessRecord]) -> Vec<Native> {
+/// The agents among the processes of a conversation, whose list begins with the last that started. Its own agent is none
+/// of them, nor what one of them starts. `is_there`: its own still runs, and with it whoever sees the others end.
+fn processes(records: &[ProcessRecord], is_there: bool) -> Vec<Native> {
     let told = |record: &ProcessRecord| {
         let program = programs::read(record)?;
         let parent = records.iter().find(|parent| Some(parent.pid) == record.parent_pid)?;
@@ -139,9 +143,10 @@ fn processes(records: &[ProcessRecord]) -> Vec<Native> {
             return None;
         }
         let status = match (record.exited_at, record.exit_code) {
-            (None, _) => NativeStatus::Running,
+            (None, _) if is_there => NativeStatus::Running,
+            (None, _) | (Some(_), None) => NativeStatus::Unknown,
             (Some(_), Some(0)) => NativeStatus::Done,
-            (Some(_), None) => NativeStatus::Unknown,
+            (Some(_), Some(KILLED)) => NativeStatus::Stopped,
             (Some(_), Some(_)) => NativeStatus::Error,
         };
         let id = format!("process:{}:{}:{}", record.thread_id, record.pid, record.started_at.0);
@@ -155,5 +160,48 @@ fn processes(records: &[ProcessRecord]) -> Vec<Native> {
             finished_at: record.exited_at,
         })
     };
-    records.iter().filter_map(told).collect()
+    records.iter().rev().filter_map(told).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use NativeStatus::*;
+
+    fn record(pid: u32, parent: u32, line: &str) -> ProcessRecord {
+        ProcessRecord {
+            pid,
+            parent_pid: Some(parent),
+            thread_id: ThreadId::new(),
+            exe: line.split(' ').next().unwrap().into(),
+            command_line: Some(line.into()),
+            started_at: Time(pid.into()),
+            exited_at: None,
+            exit_code: None,
+            cpu_ms: None,
+            peak_memory_bytes: None,
+            io_bytes: None,
+        }
+    }
+
+    #[test]
+    fn a_program_ends_as_its_code_says_and_is_known_by_its_parent() {
+        let (line, shell) = ("claude --print", || record(1, 0, "bash review.sh"));
+        let status = |records: &[ProcessRecord], is_there| {
+            processes(records, is_there).iter().map(|one| one.told.status).collect::<Vec<_>>()
+        };
+        let ended = |code| ProcessRecord { exited_at: Some(Time(9)), exit_code: code, ..record(2, 1, line) };
+        for (code, expected) in [(Some(0), Done), (Some(1), Error), (Some(KILLED), Stopped), (None, Unknown)] {
+            assert_eq!(status(&[ended(code), shell()], true), [expected]);
+        }
+        assert_eq!(status(&[record(2, 1, line), shell()], true), [Running]);
+        assert_eq!(status(&[record(2, 1, line), shell()], false), [Unknown], "nobody saw it end");
+        // The first that started comes first.
+        assert_eq!(status(&[record(3, 1, line), ended(Some(0)), shell()], true), [Done, Running]);
+        // The agent of the conversation, what a launcher starts, and one whose parent was gone before it.
+        assert!(status(&[record(1, 0, line)], true).is_empty());
+        assert!(status(&[record(3, 2, line), record(2, 0, line)], true).is_empty());
+        let gone = ProcessRecord { exited_at: Some(Time(1)), ..shell() };
+        assert!(status(&[record(2, 1, line), gone], true).is_empty());
+    }
 }

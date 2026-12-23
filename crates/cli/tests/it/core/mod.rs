@@ -107,7 +107,11 @@ impl Core {
         let mut command = Command::new(&program);
         command.args(["--port", "0"]).env("BOITE_KEEPER", "0");
         let env = nowhere.map(|name| (name, "http://127.0.0.1:9".to_string()));
-        if program.exists() { Some(Self::run(command, folder, env.into_iter().chain(own)).await) } else { None }
+        // Its agents have the commands of this one. On Windows it looks for a script.
+        let commands = Path::new(env!("CARGO_BIN_EXE_boite")).parent().filter(|_| cfg!(unix));
+        let commands = commands.map(|folder| ("BOITE_CLI_DIR", folder.to_string_lossy().into_owned()));
+        let env = env.into_iter().chain(commands);
+        if program.exists() { Some(Self::run(command, folder, env.chain(own)).await) } else { None }
     }
 
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {

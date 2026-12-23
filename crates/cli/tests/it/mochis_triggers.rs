@@ -179,10 +179,9 @@ async fn what_happens_to_a_pull_request_is_news_once() {
     github.show(&pulls::pull(1, json!({})));
     for thread in [one, two] {
         core.ask::<api::pulls::Watch>(json!({ "threadId": thread, "url": pulls::url(1) })).await;
-        pulls::snooze(&core, thread).await;
     }
     github.show(&pulls::pull(1, json!({ "commits": pulls::failed("test"), "mergeable": "CONFLICTING" })));
-    pulls::come_back(&core, one).await;
+    pulls::news(&core, &folder, one).await;
     let event = |what: &str| json!({ "kind": "pr", "events": [what], "url": pulls::url(1) });
     let (prompt, heard) = told(&mut core, thread).await;
     assert_eq!(heard, event("ci_failed"));
@@ -190,12 +189,10 @@ async fn what_happens_to_a_pull_request_is_news_once() {
     let fired = the(&snapshot(&core).await, &trigger).last_outcome_at;
 
     // The other conversation reads of the same failure, and then of the end.
-    pulls::come_back(&core, two).await;
     woken(&mut core, two, Operation::PullRequest).await;
     assert_eq!(the(&snapshot(&core).await, &trigger).last_outcome_at, fired);
-    pulls::snooze(&core, one).await;
     github.show(&pulls::pull(1, json!({ "state": "MERGED", "mergedBy": { "login": "grace" } })));
-    pulls::come_back(&core, one).await;
+    pulls::news(&core, &folder, one).await;
     assert_eq!(told(&mut core, thread).await.1, event("merged"));
     core.stop().await;
 }

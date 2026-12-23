@@ -1,20 +1,22 @@
 //! An agent process: what it is started with, what it is told, and what is made of its output.
 
-use super::{OPENING, is_waiting, over::note_files, retell, wanted};
+use super::{OPENING, beginning, is_waiting, over::note_files, retell, wanted};
 use crate::{
     App, accounts,
     agent::{self, door},
-    attachments, background, drafts,
+    attachments, background,
+    disk::write_all,
+    drafts,
     error::{Error, Result},
     logs::story,
     moves, plugins, processes,
-    providers::updates,
+    providers::{dsh, updates},
     secrets::mask::Mask,
     store::Tx,
     turns::{active, alone::slip_letters, left, live, pause, run::Run},
     words,
 };
-use agents::{Codec, Command, Event, Out, TOKEN};
+use agents::{Codec, Command, Event, Out, Protocol, TOKEN};
 use api::{ThreadId, threads::Thread, turns::ToolCompleted};
 use bytes::{Bytes, BytesMut};
 use host::{Child, Exit, Host, Output, Spec, Status};
@@ -48,10 +50,9 @@ pub struct Agent {
     pub digested: Instant,
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
+    /// What it has yet to answer before its first turn, and until when that is waited for.
+    pub opening: Option<(String, Instant)>,
     pub kill_at: Option<Instant>,
-    /// When it is given up, if it has not begun by then.
-    pub late_at: Option<Instant>,
-    pub is_late: bool,
     /// It had something running since its last answer, of which it may have to tell.
     pub lingers: bool,
     /// It was made ready for whoever has its conversation on a screen.
@@ -83,7 +84,7 @@ impl Agent {
             {
                 retell(tx, thread, first)?;
             }
-            let (protocol, session, env) = wanted(app, tx, thread)?;
+            let (protocol, session, env) = beginning(app, tx, thread, first)?;
             let codec = protocol.open(&session, &mut out);
             let launch = protocol.launch(&session);
             let child = Host::new_child()?;
@@ -96,6 +97,11 @@ impl Agent {
                 agent: Some(thread.to_string()),
                 ..Spec::default()
             };
+            let spec = match protocol {
+                Protocol::Dsh => dsh::enclose(app, tx, &tx.get(thread)?, &session, spec)?,
+                _ => spec,
+            };
+            write_all(&launch.files, |text| text.contains(TOKEN).then(|| text.replace(TOKEN, &token)))?;
             let codec_now = codec.save();
             let next = active(tx, thread)?.into_iter().next();
             let its = left::session(tx, &about, next.as_ref())?;
@@ -166,9 +172,8 @@ impl Agent {
             digested: Instant::now(),
             show_at: None,
             close_at: None,
+            opening: None,
             kill_at: None,
-            late_at: None,
-            is_late: false,
             lingers: false,
             is_ahead: false,
             closed: false,
@@ -177,6 +182,12 @@ impl Agent {
 
     /// Gives the agent what waits for it.
     pub fn hand_over(&mut self) -> Result<()> {
+        self.give(false)
+    }
+
+    /// The same. A prompt goes to an agent that has not said yet whether it is [fit](Codec::is_fit) for it only when
+    /// it says nothing more: its turn then ends as the agent does.
+    pub(super) fn give(&mut self, is_last: bool) -> Result<()> {
         let (app, mut full) = (self.app, self.closed);
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
@@ -199,6 +210,12 @@ impl Agent {
             full = full || rests && plugins::is_held(tx, tx.app, thread.account_id)?;
             // Turned off, or of an account that is gone.
             full = full || rests && !accounts::is_usable(tx, &thread)?;
+            if rests && codec.is_fit() == Some(false) {
+                full = true;
+                if app.ahead.lock().shows(run.thread) {
+                    app.ahead.lock().ask(run.thread);
+                }
+            }
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
@@ -209,6 +226,10 @@ impl Agent {
                         full = full || is_old || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
+                            break;
+                        }
+                        if codec.is_fit().is_none() && !is_last {
+                            // It says soon whether it can have it.
                             break;
                         }
                         let turn = active(tx, run.thread)?.into_iter().next();
@@ -241,11 +262,8 @@ impl Agent {
             {
                 codec.command(letters, &mut out);
             }
-            if let Some(turn) = run.turn.filter(|_| !full && !run.interrupted)
-                && live::follow(tx, run, codec, turn, &mut out)?
-            {
-                codec.command(Command::Interrupt, &mut out);
-                (run.interrupted, run.starts_over) = (true, true);
+            if !full {
+                live::follow(run, codec, tx, &mut out)?;
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {
@@ -314,6 +332,7 @@ impl Agent {
     /// Has the codec read some lines, and does what they say.
     pub(super) async fn read(&mut self, lines: &Bytes) -> Result<()> {
         let (mut out, known) = (Out::default(), &self.app.secrets.known);
+        let was_unsure = self.codec.is_fit().is_none();
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             // Before anything reads it. What is cut between two lines is masked where the pieces come together.
             self.codec.line(&known.over(&String::from_utf8_lossy(line)), &mut out);
@@ -322,7 +341,9 @@ impl Agent {
         if out.events.iter().any(|event| matches!(event, Event::Done(_))) {
             note_files(self.app, self.run.turn).await;
         }
-        self.commit(|_, _, _| Ok(out))
+        self.commit(|_, _, _| Ok(out))?;
+        // What waited for its word is for it now, or for another one.
+        if was_unsure && self.codec.is_fit().is_some() { self.hand_over() } else { Ok(()) }
     }
 
     /// Makes what the codec answers true: in the journal, for the clients, then for the agent.

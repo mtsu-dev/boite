@@ -11,10 +11,8 @@ pub enum Error {
     /// The caller can do something about it. The text is shown as it is. One that begins with a parameter and what it
     /// takes, `limit: expected 1 to 200` or `enabled must be a boolean`, reaches the client as [`Error::Invalid`].
     Refused(String),
-    /// The same, for a client that acts on it: the JSON says which refusal it is.
+    /// The same, for a client that acts on it: the JSON says which refusal it is, so it stays one whatever its words.
     Because(String, Value),
-    /// The same, whatever its first words are.
-    Plain(String, Option<Value>),
     NotFound(String),
     /// The same, for a client that acts on it.
     Gone(String, Value),
@@ -65,14 +63,22 @@ impl Error {
         let Some((field, Some(expected))) = field(message).filter(|(field, _)| !field.starts_with(method)) else {
             return self;
         };
-        let data = json!({ "field": field, "expected": expected });
-        Self::Wrong(format!("{method}.{message}"), data)
+        // These were always refused in their own way.
+        match method.split_once('.') {
+            Some(("projects", _)) if expected == "a boolean" => {
+                Self::Because(format!("{method}.{message}"), json!({ "field": field, "expected": "true or false" }))
+            }
+            Some(("worktrees" | "storage", _)) if expected == "a boolean" => {
+                Self::Wrong(format!("{method} {message}"), json!({ "field": field, "expected": expected }))
+            }
+            _ => Self::Wrong(format!("{method}.{message}"), json!({ "field": field, "expected": expected })),
+        }
     }
 
     /// What says that a parameter is wrong, as a plain refusal.
     pub fn as_refusal(&self) -> Option<Self> {
         let Problem { code: code::INVALID_PARAMS, message, data } = self.problem() else { return None };
-        Some(Self::Plain(message, data))
+        Some(Self::Because(message, data.unwrap_or_default()))
     }
 
     /// For the few places that end the process on an error.
@@ -85,14 +91,10 @@ impl Error {
 
     pub fn problem(&self) -> Problem {
         let (code, message) = match self {
-            Self::Refused(message) | Self::Because(message, _)
-                if field(message).is_some_and(|(_, expected)| expected.is_some()) =>
-            {
+            Self::Refused(message) if field(message).is_some_and(|(_, expected)| expected.is_some()) => {
                 (code::INVALID_PARAMS, message.as_str())
             }
-            Self::Refused(message) | Self::Because(message, _) | Self::Plain(message, _) => {
-                (code::REFUSED, message.as_str())
-            }
+            Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(method) => {
                 let message = format!("unknown method {method}");
@@ -117,7 +119,6 @@ impl Error {
             | Self::Closed(_, data)
             | Self::Wrong(_, data)
             | Self::Away(_, data) => Some(data.clone()),
-            Self::Plain(_, data) => data.clone(),
             Self::Refused(message) | Self::Invalid(message) => named(message),
             _ => None,
         };
@@ -244,13 +245,19 @@ mod tests {
             [code::INVALID_PARAMS, code::INVALID_PARAMS, code::REFUSED]
         );
         let because = Error::Because("client.id: expected digits".into(), json!({ "field": "client" })).problem();
-        assert_eq!((because.code, because.data), (code::INVALID_PARAMS, Some(json!({ "field": "client" }))));
-        let unmet = Error::Plain("toThreadId must be a child".into(), Some(json!({ "field": "toThreadId" }))).problem();
-        assert_eq!((unmet.code, unmet.data), (code::REFUSED, Some(json!({ "field": "toThreadId" }))));
+        assert_eq!((because.code, because.data), (code::REFUSED, Some(json!({ "field": "client" }))));
         let plain = Error::Refused("limit: expected 1 to 200".into()).as_refusal().unwrap().problem();
         assert_eq!(
             (plain.code, plain.data),
             (code::REFUSED, Some(json!({ "field": "limit", "expected": "1 to 200" })))
+        );
+        let of = |method: &str| Error::Invalid("enabled must be a boolean".into()).of_call(method).problem();
+        let (project, scratch) = (of("projects.setWorktreeDefault"), of("storage.cleanup"));
+        assert_eq!(project.message, "projects.setWorktreeDefault.enabled must be a boolean");
+        assert_eq!((project.code, project.data.unwrap()["expected"].clone()), (code::REFUSED, json!("true or false")));
+        assert_eq!(
+            (scratch.code, &*scratch.message),
+            (code::INVALID_PARAMS, "storage.cleanup enabled must be a boolean")
         );
         assert_eq!(data(Error::missing("conversation", "thr_x")), Some(json!({ "threadId": "thr_x" })));
         assert_eq!(data(Error::missing("file", "notes.md")), None);

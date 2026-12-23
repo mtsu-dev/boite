@@ -137,7 +137,7 @@ async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
     let path = repository(&folder);
     let mut core = Core::start(&folder).await;
     let project = add_project(&core, &path).await;
-    let source = converse(&core, &project, json!({ "title": "One", "worktree": {} })).await.unwrap();
+    let source = converse(&core, &project, json!({ "worktree": { "branch": "one" } })).await.unwrap();
     core.turn(source.id, "hello").await;
     // Its branch gets a name meanwhile, and nobody can commit to it then.
     let named = "SELECT NOT data ->> '$.branchNamingPending' FROM threads WHERE id = ?1";

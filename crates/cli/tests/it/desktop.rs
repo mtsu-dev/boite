@@ -7,13 +7,17 @@ use crate::{
 };
 use api::{
     ThreadId,
-    desktop::{Ran, Run, RunParams, Session, Start, StartParams, Status, Stop, Tool},
+    desktop::{DesktopSupport, Ran, Run, RunParams, Session, Start, StartParams, Status, Stop, Tool},
     threads::{Archive, ArchiveParams, Thread, ThreadParams},
 };
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+use std::{
+    fs::{self, File},
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+};
 
 /// Whether this machine can make a desktop. A test that cannot run says so.
-fn is_here(more: &[&str]) -> bool {
+pub fn is_here(more: &[&str]) -> bool {
     // The last is not for a person to start, so it is seldom where programs are.
     let away =
         |name: &str| ["/usr/libexec", "/usr/lib/at-spi2-core"].iter().all(|to| !Path::new(to).join(name).is_file());
@@ -98,13 +102,19 @@ async fn a_program_on_it_reaches_nothing_of_the_person() {
     let key = fs::metadata(&session.env["XAUTHORITY"]).unwrap().permissions().mode();
     assert_eq!(key & 0o777, 0o600);
 
-    // Without the key, another account of this machine is not let in.
+    // Without the key, another account of this machine is not let in. What it says is kept, whatever became of the folder.
+    fs::remove_dir_all(app.log.parent().unwrap()).unwrap();
     let stranger = ["env", "XAUTHORITY=/dev/null", "xmessage", "Who is there"];
     let Ran { app, .. } = core.call::<Run>(asked(&thread, &stranger)).await;
     assert!(app.exit_code.is_some_and(|code| code != 0), "it was let in");
+    assert!(fs::read_to_string(&app.log).unwrap().contains("display"), "it says why");
     let missing = core.client.call::<Run>(&asked(&thread, &["no-such-program"])).await.unwrap_err();
     assert!(missing.message.contains("no-such-program did not start"), "{}", missing.message);
-    assert!(core.call::<Stop>(ThreadParams { thread_id: thread.id }).await.stopped);
+    let Ran { app, .. } = core.call::<Run>(asked(&thread, &["xmessage", "Until the end"])).await;
+    let its = ThreadParams { thread_id: thread.id };
+    let (one, two) = tokio::join!(core.client.call::<Stop>(&its), core.client.call::<Stop>(&its));
+    assert!(!runs(app.pid) && desktops(&folder) == 0, "it says so once all of it ended");
+    assert!(one.unwrap().stopped && two.unwrap().stopped);
     assert!(!core.call::<Stop>(ThreadParams { thread_id: thread.id }).await.stopped);
     core.stop().await;
 }
@@ -142,13 +152,16 @@ async fn an_agent_has_a_desktop_from_its_shell() {
     let (mut core, thread) = begun(&folder).await;
     // The bus of the desktop starts what programs ask how their windows are read.
     let ping = "dbus-send --session --print-reply --dest=org.a11y.Bus / org.freedesktop.DBus.Peer.Ping";
-    let script = format!("eval \"$(boite desktop env)\"\n{ping} && xmessage -timeout 1 Hello\necho ended $?\n");
+    let names =
+        "dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListActivatableNames";
+    let script = format!(
+        "eval \"$(boite desktop env)\"\n{ping} && xmessage -timeout 1 Hello\necho ended $?\n\
+         echo names $({names} | grep -c string)\nprintf 'no secret' | boite desktop type @e1 --stdin\n"
+    );
     fs::write(Path::new(&thread.cwd).join("script"), script).unwrap();
     // In place of the tool, which is installed when it is not there: it says what it was asked, and where.
-    let tool = folder.data().join("tools/agent-desktop/1.4.1/package/bin/agent-desktop");
-    fs::create_dir_all(tool.parent().unwrap()).unwrap();
-    fs::write(&tool, "#!/bin/sh\necho \"asked: $* on $DISPLAY\"\n").unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+    let says = "#!/bin/sh\necho \"asked: $* on $DISPLAY\"\ncase $* in *--stdin) cat;; esac\nexit\n";
+    install(&folder, says);
     let lines = [
         "boite desktop",
         "boite desktop snapshot",
@@ -156,6 +169,7 @@ async fn an_agent_has_a_desktop_from_its_shell() {
         "boite desktop run xmessage It is there",
         "sh script",
         "boite desktop find --name Fine",
+        "boite desktop type @e1 -- --help",
         "boite desktop mcp",
         "boite desktop stop",
     ];
@@ -169,7 +183,11 @@ async fn an_agent_has_a_desktop_from_its_shell() {
         "xmessage It is there: running as pid ",
         "method return",
         "ended 0\n",
+        // The bus itself and that of accessibility: nothing of the person starts on it, such as what keeps passwords.
+        "names 2\n",
+        "no secret",
         "asked: find --name Fine on :",
+        "asked: type @e1 -- --help on :",
         "waits for a client",
         "desktop stopped\n",
     ] {
@@ -178,19 +196,61 @@ async fn an_agent_has_a_desktop_from_its_shell() {
     core.stop().await;
 }
 
+/// Puts files where those of `agent-desktop` are, as large as they are. The program is a script.
+fn install(folder: &Folder, script: &str) {
+    let bin = folder.data().join("tools/agent-desktop/1.4.1/package/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let sizes = if cfg!(target_arch = "x86_64") { [1_958_880, 8_762_240] } else { [1_659_728, 7_025_400] };
+    for (name, size) in ["agent-desktop-linux-clipboard-owner", "agent-desktop"].into_iter().zip(sizes) {
+        fs::write(bin.join(name), script).unwrap();
+        File::options().write(true).open(bin.join(name)).unwrap().set_len(size).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_tool_that_is_not_the_one_we_know_is_not_installed() {
     if !is_here(&[]) {
         return;
     }
     let (folder, internet) = (Folder::new(), Internet::new().await);
+    // The one that is there was cut short, so it is brought again.
+    install(&folder, "#!/bin/sh\n");
+    let program = folder.data().join("tools/agent-desktop/1.4.1/package/bin/agent-desktop");
+    fs::write(&program, "cut").unwrap();
     internet.put("registry.npmjs.org/agent-desktop/-/agent-desktop-1.4.1.tgz", vec![0; 19_206_529]);
-    let core = internet.core(&folder).await;
+    let mut core = internet.core(&folder).await;
     let thread = core.thread(&folder).await;
     let refused = core.client.call::<Tool>(&ThreadParams { thread_id: thread.id }).await.unwrap_err();
     assert!(refused.message.contains("its digest is another one"), "{}", refused.message);
     assert_eq!(refused.code, api::code::UNAVAILABLE, "an agent may go on with one of its own");
     let left: Vec<_> = fs::read_dir(folder.data().join("tools/agent-desktop")).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
+
+    // An agent that has one of its own goes on with it.
+    let own = folder.path().join("bin/agent-desktop");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "#!/bin/sh\necho \"mine: $*\"\n").unwrap();
+    fs::set_permissions(&own, fs::Permissions::from_mode(0o700)).unwrap();
+    core.turn(thread.id, "/run boite desktop start\n/run boite desktop click @e1").await;
+    let said = core.last_words(thread.id).await;
+    assert!(said.contains("mine: click @e1\n"), "{said}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_is_missing_is_said_with_what_brings_it() {
+    let folder = Folder::new();
+    let nowhere = folder.path().join("bin").to_string_lossy().into_owned();
+    let core = Core::start_with(&folder, [("PATH", nowhere)]).await;
+    let thread = core.thread(&folder).await;
+    let its = ThreadParams { thread_id: thread.id };
+    let DesktopSupport { support, missing } = core.call::<Status>(its).await.support;
+    let (why, missing) = (support.reason.unwrap(), missing.unwrap());
+    assert!(!support.available && missing[..2] == ["xvfb", "dbus-daemon"], "{missing:?}");
+    assert!(why.starts_with("missing xvfb, dbus-daemon, ") && why.contains("apt install xvfb dbus-daemon "), "{why}");
+    let refused = core.client.call::<Run>(&asked(&thread, &["xmessage", "It is there"])).await.unwrap_err();
+    assert!(refused.message.contains(&why), "{}", refused.message);
+    assert!(!core.call::<Stop>(its).await.stopped && desktops(&folder) == 0);
     core.stop().await;
 }

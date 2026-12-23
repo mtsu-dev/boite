@@ -66,4 +66,7 @@ pub struct Resolved {
     pub request_id: RequestId,
     pub thread_id: ThreadId,
     pub decision: Decision,
+    /// Nobody answered it: its turn ended first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unanswered: Option<bool>,
 }

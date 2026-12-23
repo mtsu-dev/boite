@@ -2,21 +2,23 @@
 //! command that destroys something, or is written to turn an agent away from its owner waits until the owner says so.
 //! What is looked for is a list: no model reads the letter.
 
-use super::{face, relations};
+use super::{operator, own_face, relations};
 use crate::{
-    error::{Result, refuse},
-    group, letters,
+    error::{Error, Result, refuse},
+    letters,
     store::{Db, Tx},
-    token,
+    token, turns,
+    words::start,
 };
 use api::{
     contacts::{DECIDED, Danger, Flag, Outside, Verdict},
     letters::{Letter, LetterStatus},
 };
 use regex::Regex;
+use serde_json::json;
 use std::{cmp::Reverse, sync::LazyLock};
 
-const DOCUMENT: &str = "contacts:flags";
+pub const DOCUMENT: &str = "contacts:flags";
 /// How many are open at most. None of them is ever dropped: its letter would wait for ever.
 const OPEN: usize = 200;
 
@@ -149,6 +151,13 @@ pub fn shown(db: &Db) -> Result<Vec<Flag>> {
     Ok(open)
 }
 
+/// Whether a letter waits because of one that the mochi of the contacts decides on. The owner is not asked then.
+pub fn is_judged(db: &Db, letter: &str) -> Result<bool> {
+    let is_it = |flag: &Flag| is_open(flag) && flag.letter_id.as_deref() == Some(letter);
+    let flag = all(db)?.into_iter().find(is_it);
+    Ok(flag.is_some_and(|flag| !flag.needs_owner()) && operator::living(db)?.is_some())
+}
+
 /// Whether a letter waits because of one.
 pub fn holds(db: &Db, letter: &str) -> Result<bool> {
     Ok(all(db)?.iter().any(|flag| is_open(flag) && flag.letter_id.as_deref() == Some(letter)))
@@ -181,11 +190,11 @@ pub fn check(tx: &mut Tx, letter: &Letter, contact: &Outside) -> Result<()> {
     };
     let mut flags = all(tx)?;
     if flags.iter().filter(|flag| is_open(flag)).count() >= OPEN {
-        let owner = face(tx)?.unwrap_or_else(group::own_name);
+        let owner = own_face(tx)?;
         refuse!("letter: refused, {OPEN} flagged letters already wait for {owner}'s decision; retry later");
     }
     let relation = relations::between(tx, &contact.core_id, &letter.to.thread_id, &from.thread_id)?;
-    flags.push(Flag {
+    let flag = Flag {
         id: token::id::<24>("cflag_"),
         core_id: contact.core_id.clone(),
         contact: contact.name.clone(),
@@ -196,8 +205,10 @@ pub fn check(tx: &mut Tx, letter: &Letter, contact: &Outside) -> Result<()> {
         relation_id: relation.map(|relation| relation.id),
         at: tx.now,
         status: Verdict::Open,
-    });
-    keep(tx, flags)
+    };
+    flags.push(flag.clone());
+    keep(tx, flags)?;
+    operator::flagged(tx, &flag, letter)
 }
 
 /// Decides those that are open and that `is_one` says.
@@ -222,10 +233,39 @@ pub fn decided(tx: &mut Tx, letter: &str, is_let_in: bool) -> Result<()> {
     decide(tx, verdict, |flag| flag.letter_id.as_deref() == Some(letter)).map(drop)
 }
 
-/// The contact reaches nothing here any more: what it wrote that waited goes back.
-pub fn cut(tx: &mut Tx, contact: &str) -> Result<()> {
-    let cut = decide(tx, Verdict::Cut, |flag| flag.core_id == contact)?;
-    let owner = face(tx)?.unwrap_or_else(group::own_name);
+/// The mochi of the contacts decides on one, unless only the owner may.
+pub fn judge(tx: &mut Tx, id: &str, deliver: bool, reason: Option<String>) -> Result<Flag> {
+    let Some(flag) = all(tx)?.into_iter().find(|flag| flag.id == id) else {
+        let why = format!("contacts.bot.flag.id: {id} is not a flag; see boite contacts");
+        return Err(Error::Wrong(why, json!({ "field": "id" })));
+    };
+    if !is_open(&flag) {
+        let status = serde_json::to_value(flag.status)?;
+        refuse!({ "field": "id" }, "contacts.bot.flag.id: {id} is already {}", status.as_str().unwrap_or_default());
+    }
+    if deliver && flag.needs_owner() {
+        refuse!({ "field": "deliver" }, "only the owner can deliver this letter from Contacts");
+    }
+    let verdict = if deliver { Verdict::Delivered } else { Verdict::Refused };
+    decide(tx, verdict, |flag| flag.id == id)?;
+    let letter = flag.letter_id.as_ref().map(|id| letters::find(tx, id)).transpose()?.flatten();
+    if let Some(letter) = letter.filter(|letter| letter.status == LetterStatus::Received) {
+        if !deliver {
+            let reason = reason.map(|reason| start(reason.trim(), 500)).filter(|reason| !reason.is_empty());
+            let owner = own_face(tx)?;
+            letters::reject(tx, &letter, &reason.unwrap_or_else(|| format!("Refused by {owner}'s Operator")))?;
+        } else if let Some(reader) = letter.to.thread_id.thread() {
+            turns::read_letters(tx, reader)?;
+        }
+    }
+    Ok(Flag { status: verdict, ..flag })
+}
+
+/// The contact reaches nothing here any more, or not by this relation: what it wrote that waited goes back.
+pub fn cut(tx: &mut Tx, contact: &str, relation: Option<&str>) -> Result<()> {
+    let is_of = |flag: &Flag| relation.is_none() || flag.relation_id.as_deref() == relation;
+    let cut = decide(tx, Verdict::Cut, |flag| flag.core_id == contact && is_of(flag))?;
+    let owner = own_face(tx)?;
     for id in cut.into_iter().filter_map(|flag| flag.letter_id) {
         if let Some(letter) = letters::find(tx, &id)?.filter(|letter| letter.status == LetterStatus::Received) {
             letters::reject(tx, &letter, &format!("Access cut by {owner}'s Operator"))?;

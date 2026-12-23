@@ -66,6 +66,15 @@ pub fn change(tx: &mut Tx, before: Mochi, seen: u64, given: Map<String, Value>) 
     rewrite(tx, before, draft, config)
 }
 
+/// One of Boite's own that the group has no use for: nobody else puts away such a one.
+pub fn archive(tx: &mut Tx, id: MochiId, seen: Option<u64>) -> Result<Profile> {
+    let mochi = tx.get::<Mochi>(id)?;
+    seen.map_or(Ok(()), |seen| refuse_older(&mochi, seen))?;
+    let own = Draft { status: Standing::Archived, ..mochi.profile.own.clone() };
+    let config = mochi.own_config();
+    rewrite(tx, mochi, own, config)
+}
+
 fn refuse_older(mochi: &Mochi, seen: u64) -> Result<()> {
     let Profile { id, revision, .. } = mochi.profile;
     if revision != seen {

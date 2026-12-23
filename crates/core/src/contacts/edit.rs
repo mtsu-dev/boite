@@ -1,8 +1,8 @@
 //! What the owner changes of a contact: its name, whether it is trusted, where it answers, and that it is one at all.
 
 use super::{
-    GONE, Known, change, check, flags, get, held, invite, keep, lan, link, list, mail, messages, reach, relations,
-    requests, shown,
+    GONE, Known, change, check, flags, get, held, invite, keep, lan, link, list, machines, mail, messages, operator,
+    reach, relations, requests, shown,
 };
 use crate::{
     error::{Error, Result},
@@ -66,6 +66,7 @@ pub async fn update(
         }
         if trusted == Some(true) {
             held::release(tx, &id)?;
+            operator::trusted(tx, &known)?;
         }
         if url.is_some() {
             let id = id.clone();
@@ -103,10 +104,11 @@ pub fn remove(tx: &mut Tx, ContactParams { core_id: id }: ContactParams) -> Resu
     messages::forget(tx, &id)?;
     relations::forget(tx, &id)?;
     requests::forget(tx, &id)?;
-    flags::cut(tx, &id)?;
+    flags::cut(tx, &id, None)?;
     reach::forget(tx, &id, |_, _| Ok(true))?;
     reach::shut(tx, &id, GONE)?;
     mail::forget(tx, &id)?;
     tx.then(move |app| link::close(app, &id));
+    machines::look(tx)?;
     Ok(DONE)
 }

@@ -8,6 +8,7 @@ use crate::{
     providers::Provider,
     router::Ctx,
     store::{Db, Tx, View},
+    talk,
     telemetry::Fact,
     worktrees::{self, Made, New},
 };
@@ -45,11 +46,13 @@ pub async fn create(
     {
         return Ok(made);
     }
-    selection::learn(ctx.app, asked.account_id, asked.model.as_deref()).await?;
+    let pick = Pick { model: asked.model.clone(), effort: asked.effort.clone(), speed: asked.speed.clone() };
+    selection::learn(ctx.app, asked.account_id, &pick).await?;
     let project = ctx.app.read(|view| {
         choice(view, view.app, &asked, like)?;
         view.get::<Project>(asked.project_id)
     })?;
+    projects::there_is(ctx.app, &project).await?;
     let add = |tx: &mut Tx, asked, cwd, own: Option<&Made>| {
         let thread = add(tx, (asked, like), cwd, own)?;
         let id = thread.read()?.id;
@@ -72,15 +75,14 @@ pub async fn create(
         return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| add(tx, asked, cwd, None));
     };
     if let Some(cwd) = &asked.cwd {
-        let message = "A conversation with a worktree works in that, and nowhere else.";
+        let message = "cwd and worktree exclude each other: a worktree is the working directory";
         return Err(Error::Because(message.into(), json!({ "cwd": cwd })));
     }
     if project.kind == Some(ProjectKind::Drafts) {
         let message = "A draft has no worktree: its folder is not a git repository.";
         return Err(Error::Because(message.into(), json!({ "projectId": project.id })));
     }
-    projects::refuse_gone(&project)?;
-    let new = New { branch: worktree.branch.clone(), title: asked.title.clone(), start: None };
+    let new = New { branch: worktree.branch.clone(), start: None };
     worktrees::add(ctx, &project, new, |tx, made| add(tx, asked, made.path.clone(), Some(made))).await
 }
 
@@ -236,10 +238,12 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
     }
 }
 
-/// Writes a new conversation, and has every sidebar show it.
+/// Writes a new conversation, and has every sidebar show it. A project that was put away is back with it.
 pub fn open_new(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
     tx.put(thread)?;
-    created(tx, thread)
+    let row = created(tx, thread)?;
+    talk::restore_project(tx, thread)?;
+    Ok(row)
 }
 
 /// Has every sidebar show a conversation the journal has.

@@ -32,6 +32,8 @@ methods! {
     Read = "messages.attachment" (ReadParams) -> Bytes, DEVICE;
     /// Whether the first prompt of a conversation may carry images.
     Images = "drafts.images" (ImagesParams) -> Supported, DEVICE;
+    /// Which sounds a model listens to, so that a recording can be one.
+    Hears = "drafts.media" (HearsParams) -> Heard, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -120,4 +122,19 @@ pub struct ImagesParams {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Supported {
     pub supported: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HearsParams {
+    pub provider_id: String,
+    pub account_id: AccountId,
+    pub model: Option<String>,
+}
+
+/// The ends of the names of its files. Nothing for a model that listens to none.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Heard {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<String>,
 }
