@@ -76,7 +76,8 @@ test('live output after published files stays at the bottom on desktop and paire
       await page.waitFor(`(() => { const box = document.querySelector('[data-testid=timeline]'); return !document.querySelector('[data-testid=jump-to-latest]') && box.scrollHeight - box.scrollTop - box.clientHeight <= 1; })()`);
       const [permission] = await client.call('permissions.list', { threadId: thread.id });
       await client.call('permissions.answer', { requestId: permission!.id, decision: 'allow' });
-      await page.waitFor('Array.from(document.querySelectorAll("[data-testid=message] [data-testid=text-part]")).some(part => part.textContent.includes("Checking the next change."))');
+      // The prompt has these words too: they are waited for below the file.
+      await page.waitFor('Array.from(document.querySelectorAll("[data-testid=message]")).at(-1)?.textContent.includes("Checking the next change.")');
       const snapshot = await client.call('threads.get', { threadId: thread.id });
       const continued = snapshot.messages.at(-1)!;
       expect(continued.id).not.toBe(file.id);
