@@ -71,7 +71,7 @@ fn removable(db: &Db, id: AccountId) -> Result<Account> {
 }
 
 /// Takes an account and all that is known of it out of the journal.
-fn forget(tx: &mut Tx, account: &Account) -> Result<()> {
+pub fn forget(tx: &mut Tx, account: &Account) -> Result<()> {
     let account_id = account.id;
     tx.remove::<Account>(account_id)?;
     if let Some(home) = &account.isolation_dir {

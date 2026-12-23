@@ -104,7 +104,7 @@ pub fn start(app: &'static App) -> Result<()> {
         let (gone, kept): (Vec<_>, Vec<_>) =
             tx.rows::<Account>("", [])?.into_iter().partition(|account| account.provider_id == RETIRED);
         for account in &gone {
-            forget(tx, account)?;
+            remove::forget(tx, account)?;
             log!(Info, "removed the account {} of {RETIRED}, which Boite no longer has", account.id);
         }
         // Read anew: how it is found out changes with the versions of Boite and of the agents.
