@@ -264,6 +264,12 @@ fn listing(db: &Db, app: &App) -> Result<Listing> {
 }
 
 impl Provider {
+    /// What a conversation runs on that names no model. `None` while its agent has not said which there are.
+    pub fn default_model(&self) -> Option<String> {
+        let model = self.models.iter().find(|model| model.default).or(self.models.first())?;
+        Some(model.id.clone())
+    }
+
     /// `text` is what `file` was read from.
     fn new(app: &App, own: Option<PathBuf>, mut file: File, switch: Option<bool>, text: &str, search: &Search) -> Self {
         let shelf = Shelf::new(&app.dir, &file.id);

@@ -150,9 +150,9 @@ Add a project with the folder button at the top of the sidebar, beside New
 conversation, or with Add a project at the end of the Filter menu. Before it adds
 your whole home folder or a disk root, Boite asks you to confirm: an agent there
 could reach every file of the machine, so a folder inside it is usually enough.
-The sidebar lists conversations by project or by recent activity: on a desktop, switch between
-Projects and Recent under View in the Filter menu; on a phone, in the list's
-title. Recent puts pinned conversations on top, then groups the rest under Today,
+The sidebar lists conversations by project or by recent activity: switch between
+Projects and Recent under View in the Filter menu, on a desktop as on a phone.
+Recent puts pinned conversations on top, then groups the rest under Today,
 Yesterday and older dates, by when you last wrote in each; a list from a
 single day has no headings. On a phone, each Recent row names its project
 under its title. On a desktop, your mochis head the

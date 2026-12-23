@@ -276,9 +276,9 @@
       {#if bar && MACHINE_PAGES.includes(shown)}<div class="bar">{@render (pick && shown !== 'limits' && notes ? notes : bar)()}</div>{/if}
       {#key target}
       {#if quota}
-        <div class="tabs" role="tablist" aria-label={strings.usage.heading} data-testid="mobile-usage-tabs">
-          <button type="button" role="tab" class="tab" class:on={shown === 'limits'} aria-selected={shown === 'limits'} data-testid="mobile-usage-tab-limits" onclick={() => store.showSettings('limits')}><span class="ui-label">{strings.usage.limits}</span></button>
-          <button type="button" role="tab" class="tab" class:on={shown === 'usage'} aria-selected={shown === 'usage'} data-testid="mobile-usage-tab-usage" onclick={() => store.showSettings('usage')}><span class="ui-label">{strings.usage.heading}</span></button>
+        <div class="segmented" role="tablist" aria-label={strings.usage.heading} data-testid="mobile-usage-tabs">
+          <button type="button" role="tab" class:on={shown === 'limits'} aria-selected={shown === 'limits'} data-testid="mobile-usage-tab-limits" onclick={() => store.showSettings('limits')}><span class="ui-label">{strings.usage.limits}</span></button>
+          <button type="button" role="tab" class:on={shown === 'usage'} aria-selected={shown === 'usage'} data-testid="mobile-usage-tab-usage" onclick={() => store.showSettings('usage')}><span class="ui-label">{strings.usage.heading}</span></button>
         </div>
       {/if}
       {#if shown === 'general'}
@@ -408,10 +408,9 @@
   header { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: 52px; padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left)); border-bottom: 1px solid var(--color-border); }
   header .icon { width: 44px; min-height: 44px; }
   .phone-page { padding: var(--space-4); }
-  /* Usage and Limits: two tabs of one screen, in one track, the chosen one filled. */
-  .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; margin: var(--space-4) var(--space-4) 0; padding: 2px; border: 1px solid var(--color-edge); border-radius: var(--radius-lg); background: var(--color-surface-2); }
-  .tab { min-width: 0; min-height: var(--touch-target); gap: var(--space-2); border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: 400; transition: background var(--dur-2) var(--ease-out-quint), color var(--dur-2) var(--ease-out-quint); }
-  .tab.on { background: var(--color-foreground); border-color: var(--color-foreground); color: var(--color-on-foreground); }
+  /* Usage and Limits, two tabs of one screen: the app's segmented control, the page's width and a finger's height. */
+  .segmented { display: flex; margin: var(--space-4) var(--space-4) 0; }
+  .segmented button { flex: 1; min-width: 0; min-height: var(--touch-target); }
   .phone-page :global(.card) { padding: var(--space-4); }
   .detail :global(.page), .detail :global(.machines-page) { padding: var(--space-4); }
   /* The header already names the screen: its first card starts close under it, its title's room and no more;

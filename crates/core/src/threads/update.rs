@@ -22,15 +22,18 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     }
     let account = asked.account_id.filter(|account| *account != thread.account_id);
     let account = account.map(|account| tx.get::<Account>(account)).transpose()?;
+    let mut usual = None;
     if let Some(account) = &account {
         refuse_busy(tx, &thread)?;
+        let provider = tx.app.providers.get(&account.provider_id)?;
         if let Some(context) = &thread.context_mode {
-            context::check(&*tx.app.providers.get(&account.provider_id)?, context)?;
+            context::check(&provider, context)?;
         }
+        usual = provider.default_model();
         turns::review(tx, thread.id);
     }
     let seen = thread.selection_version;
-    let thread = tx.edit(thread.id, |thread: &mut Thread| choose(thread, asked, account))?;
+    let thread = tx.edit(thread.id, |thread: &mut Thread| choose(thread, asked, account, usual))?;
     if thread.selection_version != seen {
         turns::moved(tx, &thread)?;
     }
@@ -39,7 +42,8 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
 }
 
 /// Makes the choices of a person those of the conversation. They have another number once one of them is what runs it.
-fn choose(thread: &mut Thread, asked: UpdateParams, account: Option<Account>) {
+/// `usual` is the model of another agent's conversations that name none.
+fn choose(thread: &mut Thread, asked: UpdateParams, account: Option<Account>, usual: Option<String>) {
     let selection =
         |thread: &Thread| (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone());
     let before = selection(thread);
@@ -50,7 +54,7 @@ fn choose(thread: &mut Thread, asked: UpdateParams, account: Option<Account>) {
     // Another account does not have what this one said: its first prompt is told.
     if let Some(account) = account {
         if account.provider_id != thread.provider_id {
-            (thread.model, thread.effort, thread.speed) = (None, None, None);
+            (thread.model, thread.effort, thread.speed) = (usual, None, None);
         }
         (thread.account_id, thread.provider_id) = (account.id, account.provider_id);
         turns::forget_session(thread);
