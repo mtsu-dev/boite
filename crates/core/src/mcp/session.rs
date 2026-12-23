@@ -45,6 +45,8 @@ pub struct Session {
     /// The entry it is for, which is empty for the [search](super::search).
     pub entry: String,
     pub id: String,
+    /// The edition of its server. The search has none.
+    pub edition: u64,
     /// What the agent said of itself.
     hello: Value,
     folder: String,
@@ -108,7 +110,7 @@ impl Sessions {
     pub fn open(
         &self,
         app: &'static App,
-        (thread, entry, folder): (ThreadId, &str, &str),
+        (thread, entry, edition, folder): (ThreadId, &str, u64, &str),
         id: Option<String>,
         hello: Value,
     ) -> Arc<Session> {
@@ -117,6 +119,7 @@ impl Sessions {
             thread,
             entry: entry.into(),
             id: id.unwrap_or_else(|| token::id::<32>("")),
+            edition,
             hello,
             folder: folder.into(),
             state: Mutex::default(),
@@ -127,9 +130,9 @@ impl Sessions {
     }
 
     /// A server is not what it was, or not for everybody any more: whoever has it starts again.
-    pub fn close(&self, server: &str, is_for: impl Fn(ThreadId) -> bool) {
-        self.end(|session| session.entry == server && is_for(session.thread));
-        for session in self.all.lock().iter().filter(|session| is_for(session.thread)) {
+    pub fn close(&self, server: &str, which: impl Fn(&Session) -> bool) {
+        self.end(|session| session.entry == server && which(session));
+        for session in self.all.lock().iter().filter(|session| which(session)) {
             if let Some(link) = session.state.lock().open.remove(server) {
                 link.end();
             }

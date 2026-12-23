@@ -335,7 +335,13 @@ fn close(app: &'static App, id: &str, mochi: Option<MochiId>) {
         mochi.is_none() || its.unwrap_or(true)
     };
     let threads = app.mcp.sessions.threads().into_iter().filter(is_its).collect::<HashSet<_>>();
-    app.mcp.sessions.close(id, |thread| threads.contains(&thread));
+    let now = app.read(|view| {
+        let is_on = view.find::<Server>(id.into())?.is_some_and(|server| server.enabled);
+        Ok(is_on.then_some(Kept::of(view, id.into())?.edition))
+    });
+    // The answer to whoever changed it was faster than this: a session may have begun since, with what is true now.
+    let now = now.ok().flatten().filter(|_| mochi.is_none());
+    app.mcp.sessions.close(id, |session| threads.contains(&session.thread) && now != Some(session.edition));
     if mochi.is_none() {
         app.mcp.visits.end(|visit| visit.server == id);
         app.mcp.mails.leave(id);

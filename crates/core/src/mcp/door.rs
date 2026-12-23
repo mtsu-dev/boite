@@ -2,6 +2,7 @@
 //! server at an address is [passed](super::pass) on to, and one that is a program has a [session](super::session) here.
 
 use super::{
+    Kept,
     link::{Answer, LARGEST, Trouble, VERSIONS, address::SESSION},
     of, own, pass, search,
     session::Session,
@@ -10,6 +11,7 @@ use super::{
 use crate::{
     App,
     server::{Body, reply, whole},
+    store::Document as _,
 };
 use agents::rpc::Fault;
 use api::{
@@ -46,9 +48,9 @@ pub async fn answer(app: &'static App, thread: ThreadId, request: Request<Incomi
         let thread = view.get::<Thread>(thread)?;
         // An agent may still have a server where nobody is signed in any more, and is told that when it asks.
         let servers = if entry.is_empty() { of(app, view, &thread) } else { within_reach(view, &thread) }?;
-        Ok((thread.clone(), servers))
+        Ok((thread.clone(), servers, Kept::of(view, entry.clone())?.edition))
     });
-    let Ok((thread, mut servers)) = found else {
+    let Ok((thread, mut servers, edition)) = found else {
         return refused(StatusCode::NOT_FOUND, code::NOT_FOUND, "This conversation is gone.");
     };
     if !entry.is_empty() {
@@ -63,10 +65,10 @@ pub async fn answer(app: &'static App, thread: ThreadId, request: Request<Incomi
         }
         servers = vec![server];
     }
-    let door = Door { app, thread, entry, servers };
+    let door = Door { app, thread, entry, edition, servers };
     match *request.method() {
         Method::POST => door.hear(request).await,
-        Method::GET => match door.session(request.headers()).filter(|session| !session.is_over()) {
+        Method::GET => match door.session(request.headers()).filter(|session| door.goes_on(session)) {
             Some(session) => stream(&session, None, session.listen()),
             None => gone(),
         },
@@ -114,12 +116,17 @@ struct Door {
     app: &'static App,
     thread: Thread,
     entry: String,
+    edition: u64,
     servers: Vec<Server>,
 }
 
 impl Door {
     fn session(&self, headers: &HeaderMap) -> Option<Arc<Session>> {
         self.app.mcp.sessions.find(self.thread.id, &self.entry, &named(headers))
+    }
+
+    fn goes_on(&self, session: &Session) -> bool {
+        !session.is_over() && session.edition == self.edition
     }
 
     async fn hear(self, request: Request<Incoming>) -> Response<Body> {
@@ -133,11 +140,11 @@ impl Door {
             // The handshake of the version without sessions. The client falls back to the one with them.
             return reply(StatusCode::OK, &failure(&id, code::UNKNOWN_METHOD.into(), "Method not found"));
         }
-        let place = (self.thread.id, &*self.entry, &*self.thread.cwd);
+        let place = (self.thread.id, &*self.entry, self.edition, &*self.thread.cwd);
         let sessions = &self.app.mcp.sessions;
         let session = match self.session(&headers) {
             _ if method == "initialize" => sessions.open(self.app, place, None, message["params"].clone()),
-            Some(session) if !session.is_over() => session,
+            Some(session) if self.goes_on(&session) => session,
             Some(session) if !session.id.is_empty() => return gone(),
             // Its agent is older than this core.
             _ => sessions.open(self.app, place, Some(named(&headers)), json!({})),

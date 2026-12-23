@@ -25,9 +25,15 @@ while read -r line; do
     *'"method":"tools/list"'*) say '{"tools":[]}';;
     *'"name":"hang"'*) echo '{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"begun"}}';;
     *'"method":"tools/call"'*)
+      call=$id
       echo '{"jsonrpc":"2.0","id":"q1","method":"sampling/createMessage","params":{"maxTokens":9}}'
-      read -r answer
-      echo "$answer" >> "$LOG"
+      while read -r answer; do
+        echo "$answer" >> "$LOG"
+        id=${answer#*\"id\":}; id=${id%%[,\}]*}
+        # Its tools are asked for as well, in any order.
+        case $answer in *'"method":"tools/list"'*) say '{"tools":[]}';; *) break;; esac
+      done
+      id=$call
       case $answer in
         *'"id":"q1"'*blue*) say '{"content":[{"type":"text","text":"It said blue."}]}';;
         *) say '{"content":[{"type":"text","text":"It said nothing."}]}';;
