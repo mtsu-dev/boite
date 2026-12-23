@@ -69,7 +69,7 @@ interface Run {
 /** Whether a test starts a core, by itself or through a file it shares with others. */
 function startsCore(text: string): boolean {
   if (text.includes('startTestCore')) return true;
-  const shared = [...text.matchAll(/ from '\.\/([\w-]+\.ts)'/g)].filter(([, name]) => name !== 'harness.ts');
+  const shared = [...text.matchAll(/ from '\.\/((?:browser\/)?[\w-]+\.ts)'/g)].filter(([, name]) => name !== 'harness.ts');
   return shared.some(([, name]) => readFileSync(join(CORE, 'test', name!), 'utf8').includes('startTestCore'));
 }
 
