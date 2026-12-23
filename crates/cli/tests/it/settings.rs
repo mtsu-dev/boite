@@ -100,6 +100,21 @@ async fn two_writers_keep_what_each_of_them_wrote() {
     set(&core, favorites(20, "later")).await.unwrap();
     let kept = set(&core, favorites(10, "earlier")).await.unwrap().model_favorites;
     assert_eq!((kept.at, &*kept.items.0[0].model.id.0), (20, "later"));
+    for (id, kept) in [("a", "later"), ("zebra", "zebra"), ("later", "zebra")] {
+        let list = set(&core, favorites(20, id)).await.unwrap().model_favorites;
+        assert_eq!(list.items.0[0].model.id.0, kept, "of the same time, every machine keeps the same");
+    }
+    let one =
+        |id: &str, account: &str| json!({ "providerId": "a", "model": { "id": id, "name": "A" }, "account": account });
+    let list = |items: Vec<Value>| json!({ "modelFavorites": { "at": 30, "items": items } });
+    let many = (0..=200).map(|number| one(&number.to_string(), "Pro")).collect();
+    for wrong in
+        [many, vec![one("", "Pro")], vec![one(&"x".repeat(201), "Pro")], vec![one("a", "a\nb")], vec![one("a", "")]]
+    {
+        assert!(set(&core, list(wrong)).await.unwrap_err().contains("modelFavorites"));
+    }
+    let once = set(&core, list(vec![one("a", " Pro "), one("a", "Pro")])).await.unwrap().model_favorites;
+    assert_eq!(json!(once.items), json!([one("a", "Pro")]));
 
     // From another machine: only what the owner's machines share, without what this one keeps for itself.
     set(&core, json!({ "syncOverrides": ["shortAnswers", "keybinding:of.tomorrow"] })).await.unwrap();

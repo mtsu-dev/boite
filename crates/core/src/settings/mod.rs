@@ -18,7 +18,10 @@ use crate::{
 use agents::Protocol;
 use api::{
     rules::SyncKey,
-    settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated},
+    settings::{
+        Follow, FollowParams, Get, Instruct, InstructParams, ModelFavorite, ModelFavorites, ProxyMode, Set, Settings,
+        Updated,
+    },
 };
 use serde_json::{Map, Value, json};
 use std::{path::Path, time::Duration};
@@ -95,6 +98,14 @@ fn refused(wrong: check::Wrong) -> Error {
     Error::Wrong(wrong.message, json!({ "field": name }))
 }
 
+/// Which of two lists of favorites stays: the greater.
+fn rank(list: &ModelFavorites) -> Result<(u64, String)> {
+    let named = |one: &ModelFavorite| {
+        (one.provider_id.clone(), one.model.id.clone(), one.model.name.clone(), one.account.clone())
+    };
+    Ok((list.at, serde_json::to_string(&list.items.0.iter().map(named).collect::<Vec<_>>())?))
+}
+
 pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     if let Some((name, _)) = change.iter().find(|(name, value)| !experiments::runs(name) && **value == json!(true)) {
         refuse!("{name} is an experiment, which this build of Boite does not have.");
@@ -124,8 +135,8 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     }
     tx.then(|app| app.panel_apps.ring());
     let before = settings(tx)?;
-    // Two machines may change the list at once: the later one stays.
-    if wanted.model_favorites.at < before.model_favorites.at {
+    // Two machines may change the list at once: the later one stays, and of two of the same time the same everywhere.
+    if rank(&wanted.model_favorites)? < rank(&before.model_favorites)? {
         change.remove("modelFavorites");
     }
     let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
