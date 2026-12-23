@@ -67,6 +67,10 @@ async fn an_incognito_conversation_is_written_nowhere() {
     }
     // One process for both, although none stays after a turn by default: only this one knows the conversation.
     assert_eq!(told(&scene.stage.asked()[1]).matches("My name is Ada").count(), 1);
+    // Nor by the agent while it goes on, which it could leave behind if it is ended.
+    let mut held = scene.folder.holding("My name is Ada");
+    held.retain(|file| file.components().any(|part| part.as_os_str() == ".claude"));
+    assert_eq!(held, [""; 0].map(PathBuf::from));
     let gone = threads::ThreadParams { thread_id: scene.thread.id };
     scene.core.call::<threads::Remove>(gone).await;
     scene.core.stop().await;
