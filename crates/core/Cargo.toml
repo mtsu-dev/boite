@@ -20,6 +20,7 @@ host.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+if-addrs.workspace = true
 if-watch.workspace = true
 image.workspace = true
 jiff.workspace = true

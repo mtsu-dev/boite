@@ -121,6 +121,9 @@ counted. What is sent, and how a person turns it off, is in
 | The gateway of the person (`gateway/`) | while it is on | `gateway`, `gateway.allowedBaseUrls` |
 | Notifications of a device (`push.rs`) | when a turn ends, for a device that asked | `network.push` |
 | Machines of the group (`group/`, `server/relay.rs`) | while there is a group | `network.groups` |
+| Boites of other people (`contacts/`) | while there is a contact, and when an invitation is used | `network.contacts`, `network.lan` for one of the local network |
+| The API of Tailscale (`contacts/shares.rs`) | with a key of the owner: at an invitation, and while somebody looks at contacts | `network.contacts` |
+| The servers of names of `ts.net`, and who says where they are (`contacts/public.rs`) | while an invitation through the internet waits to be reachable, and when the system does not know a contact's name | `network.contacts` |
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
@@ -189,6 +192,31 @@ one takes over from, so its words and its signed texts change in neither.
   number: it ends nothing that its parent asked for later.
 - `boite thread new --machine` starts a conversation there that is no child
   (`far/threads.rs`). Its first answer comes back as a letter.
+
+## Somebody else's Boite
+
+A contact is a core of another person (`contacts/`). It has the keys of a machine
+of the group and speaks with the same seals, and nothing it says of itself is
+believed beyond that. The words and the signed texts are those of the Boite that
+this one takes over from.
+
+- One of the two calls and keeps the line open (`call.rs`, `link.rs`), since a
+  machine shared in Tailscale is reached and reaches nobody. Both ask over it,
+  each thing once (`ask.rs`). What one may ask is a line of the table in
+  `operations.rs`, and `reach.rs` alone says which conversations it gets to.
+- What waits for a contact is rows, and one task a contact brings them
+  (`tell.rs`): the list of what is open, messages, answers, then letters. It is
+  rung by `contacts::call` in the change that makes something wait, and again
+  when the line opens.
+- A letter of a contact is a row of `letters` with `contact`. The agent gets it
+  once the owner let it in or trusts whoever wrote it (`held.rs`). What an agent
+  read of a contact takes tools away from the rest of its turn there.
+- There are three ways in, and each is open only while an invitation or a
+  contact needs it. In the tailnet it is the door of the group. On the internet
+  it is three routes that Tailscale Funnel leads here (`funnel.rs`), written down
+  before they are opened, so a core that ended in between closes them. On the
+  local network it is a door of its own that knows these three routes and
+  nothing else (`lan.rs`, `Door::Contacts` in `server/`).
 
 ## What goes to another machine
 

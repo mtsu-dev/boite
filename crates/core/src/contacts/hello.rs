@@ -1,7 +1,7 @@
 //! How a machine that calls a contact says who it is, before anything else: a hello of its own, signed, in the headers
 //! of the call. The one that is called knows its keys already.
 
-use super::{Known, ask, find, is_on, link};
+use super::{Known, ask, find, is_carried, is_on, link};
 use crate::{
     App,
     error::{Error, Result},
@@ -87,6 +87,9 @@ pub fn greet(app: &'static App, mut request: Request<Incoming>, door: watch::Rec
     let Some(known) = known.filter(|known| known.role == Role::Host) else {
         return unknown(app, headers, &from, is_stranger);
     };
+    if !is_carried(&known) {
+        return text(StatusCode::FORBIDDEN, "forbidden");
+    }
     let hello = said(headers);
     if let Err(error) = check(app, &known, &hello, named(headers, SIGNATURE)) {
         return refused(app, &hello, &error);

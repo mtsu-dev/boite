@@ -44,7 +44,7 @@ struct Adapter {
     category: String,
 }
 
-async fn status() -> Result<Firewall> {
+pub async fn status() -> Result<Firewall> {
     let nothing = |state, detail| Firewall { state, networks: vec![], allowed: vec![], blocked: vec![], detail };
     let Some(system) = host::Firewall::of(&env::current_exe()?) else { return Ok(nothing(State::Unsupported, None)) };
     Ok(match run(system.look, LOOK).await? {
