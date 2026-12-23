@@ -231,7 +231,7 @@ async fn a_release_that_is_not_right_is_never_started() {
     let program: (&str, &[u8]) = ("boite-core", b"#!/bin/sh\n");
     let packs: [(&Files, &str); 5] = [
         (&[program, ("server-release.json", fine.as_bytes())], "verification failed"),
-        (&[program, ("server-release.json", fine.as_bytes())], "This disk is full"),
+        (&[program, ("server-release.json", fine.as_bytes())], "the disk is full"),
         (&[program, ("server-release.json", other.as_bytes())], "the archive is that of Boite 3.0.9"),
         (&[("server-release.json", fine.as_bytes())], "the archive is not a whole server"),
         (&[program, ("server-release.json", fine.as_bytes()), ("core.json", b"{}")], "no part of a server"),

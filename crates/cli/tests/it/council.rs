@@ -164,10 +164,13 @@ async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
     let folder = Folder::new();
     let at = |inside: &str| folder.path().join(inside);
     // Agents that are there and signed in. What they list is written for them, and none of them answers.
-    for program in ["bin/claude", "bin/codex", "data/agents/antigravity/1.0.0/agy_acp_server.par"] {
+    let release = at("data/agents/antigravity/releases/1.0.0");
+    for program in ["bin/claude", "bin/codex", "data/agents/antigravity/releases/1.0.0/agy_acp_server.par"] {
         crate::providers::script(&at(program), "");
     }
-    fs::write(at("data/agents/antigravity/.in-use"), r#"{ "version": "1.0.0", "installedAt": 1 }"#).unwrap();
+    let whole = r#"{ "version": "1.0.0", "files": ["agy_acp_server.par"], "installedAt": 1 }"#;
+    fs::write(release.join(".install-complete.json"), whole).unwrap();
+    host::link_folder(&release, &at("data/agents/antigravity/current")).unwrap();
     let sign_in = |login: &Path| {
         fs::create_dir_all(login.parent().unwrap()).unwrap();
         fs::write(login, "{}").unwrap();
