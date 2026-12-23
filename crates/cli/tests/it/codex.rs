@@ -4,18 +4,21 @@ use crate::{
     core::{Core, Folder, PIXEL, tools, words},
     mochis,
     mochis_passes::{apart, run},
+    providers::describe,
     stage::{Line, Say, Stage, installed},
     titles,
 };
 use api::{
     branches::Memory,
     messages::{self, Decision, Part, Role, ToolStatus},
-    permissions, questions, routines,
+    permissions, providers, questions, routines,
     threads::{self, PermissionMode, Thread},
     turns::{self, TurnStatus},
 };
-use serde_json::json;
-use std::{fs, path::PathBuf};
+use serde_json::{Value, json};
+use std::{env, fs, path::PathBuf};
+
+const SHIPPED: &str = include_str!("../../../../packages/core/src/providers/shipped/codex.json");
 
 /// Codex in folders of its own, and the model it asks.
 pub struct Set {
@@ -133,8 +136,14 @@ async fn codex_edits_asks_and_changes_its_ways() {
         vec![Say::Text("As you like.")],
     ];
     let Some(set) = Set::open(script).await else { return };
+    let mut own: Value = serde_json::from_str(SHIPPED).unwrap();
+    let more = json!({ "id": "other", "name": "Other", "effort": { "levels": [{ "id": "high", "label": "High" }] } });
+    own["id"] = "own".into();
+    own["models"].as_array_mut().unwrap().push(more);
+    describe(&set.folder, "own", own["profiles"][env::consts::OS]["executable"].clone(), own);
     let mut core = set.core().await;
-    let thread = free_thread(&core, &set.folder).await;
+    let thread = core.thread_with(&set.folder, "own").await;
+    core.change(thread.id, json!({ "permissionMode": "bypassPermissions" })).await;
     let turn = core.prompt(thread.id, "write").await;
     core.done(turn.id).await;
     let [edit] = &tools(core.parts(thread.id).await)[..] else { panic!("one card") };
@@ -144,7 +153,10 @@ async fn codex_edits_asks_and_changes_its_ways() {
 
     let process = set.folder.agent();
     let to = PermissionMode::Default;
-    core.change(thread.id, json!({ "permissionMode": to, "model": "other-model", "effort": "high" })).await;
+    let probe = json!({ "providerId": "own", "accountId": thread.account_id });
+    let listed = core.ask::<providers::Probe>(probe).await.models.read().unwrap();
+    assert_eq!((&*listed[0].name, listed[0].default), ("Codex default", false));
+    core.change(thread.id, json!({ "permissionMode": to, "model": "other", "effort": "high" })).await;
     let turn = core.prompt(thread.id, "ask").await;
     core.decide(Decision::Allow).await;
     core.decide(Decision::Deny).await;
@@ -162,7 +174,7 @@ async fn codex_edits_asks_and_changes_its_ways() {
     assert_eq!(calls[1].0, ToolStatus::Denied);
     assert!(set.stage.heard().contains(r#"{\"answers\":[\"B\"]}"#), "{}", set.stage.heard());
     let asked = set.stage.asked().pop().unwrap();
-    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!("other-model"), &json!("high")));
+    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!("other"), &json!("high")));
     assert_eq!(set.folder.agent(), process, "the process that was there goes on");
     core.stop().await;
 }

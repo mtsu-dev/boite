@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::mem::{discriminant, take};
 
 /// The sounds that Codex passes on, by the ends of their names. It refuses the others.
-const SOUNDS: [&str; 5] = ["wav", "mp3", "m4a", "webm", "ogg"];
+pub const SOUNDS: [&str; 5] = ["wav", "mp3", "m4a", "webm", "ogg"];
 
 impl Codex {
     pub(super) fn open_thread(&mut self, out: &mut Out) {

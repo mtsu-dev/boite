@@ -191,7 +191,8 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
 fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
     if sent.iter().any(|attachment| attachment.kind == Kind::Image)
         && let provider = db.app.providers.get(&thread.provider_id)?
-        && let Some(blind) = models::blind(db, &provider, thread.account_id, thread.model.as_deref())?
+        && let account = db.get(thread.account_id)?
+        && let Some(blind) = models::blind(db, &provider, &account, (thread.model.as_deref(), &thread.cwd))?
     {
         refuse!("{blind} takes no images: send the prompt without them");
     }

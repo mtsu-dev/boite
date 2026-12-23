@@ -64,15 +64,10 @@ pub(super) fn limits(seen: &Value) -> Limits {
     Limits { windows, ..Limits::default() }
 }
 
-/// Muse lists nothing until somebody is signed in. The model of the person's own settings is always there.
+/// Muse lists nothing until somebody is signed in.
 pub(super) fn models(listed: &Value, efforts: &BTreeMap<String, Vec<Choice>>) -> Vec<Model> {
-    let listed = list(&listed["models"]);
     let is_shown = |row: &&Value| row["providerId"].is_null() || row["providerId"] == MAKER;
-    let own = Model { id: "default".into(), name: "Muse default".into(), ..Model::default() };
-    let mut models: Vec<Model> =
-        [own].into_iter().chain(listed.filter(is_shown).map(|row| model(row, efforts))).collect();
-    models[0].default = !models.iter().any(|model| model.default);
-    models
+    list(&listed["models"]).filter(is_shown).map(|row| model(row, efforts)).collect()
 }
 
 fn model(row: &Value, efforts: &BTreeMap<String, Vec<Choice>>) -> Model {

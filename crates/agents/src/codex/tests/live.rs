@@ -1,7 +1,7 @@
 //! What changes while Codex works, and what it says beside the work.
 
 use super::*;
-use api::accounts::Window;
+use api::{accounts::Window, providers::Media};
 
 fn listed(id: &str, kinds: Value) -> Value {
     json!({ "id": id, "displayName": id, "inputModalities": kinds })
@@ -63,7 +63,8 @@ fn models_come_in_pages_and_some_listen() {
     let last = json!({ "id": asked[0]["id"], "result": { "data": [listed("deaf", json!(["text"]))] } });
     let (events, _) = talk.hear([last]);
     let [Event::Models(models)] = &events[..] else { panic!("{events:?}") };
-    assert_eq!(models.iter().map(|model| &*model.id).collect::<Vec<_>>(), ["ear", "deaf"]);
+    let shown: Vec<_> = models.iter().map(|model| (&*model.id, &*model.media)).collect();
+    assert_eq!(shown, [("ear", &[Media::Audio][..]), ("deaf", &[])]);
 
     let sound = |name: &str| crate::Attachment::File {
         mime_type: "audio/mpeg".into(),
@@ -82,6 +83,22 @@ fn models_come_in_pages_and_some_listen() {
     talk.hear([answer(6, json!({ "thread": { "id": "t" } })), answer(7, json!({ "thread": { "id": "t" } }))]);
     assert_eq!(sent(&mut talk, "ear"), [json!({ "type": "localAudio", "path": "/f/a.mp3" })]);
     assert_eq!(sent(&mut talk, "deaf"), [Value::Null; 0]);
+}
+
+#[test]
+fn only_what_is_faster_is_a_speed_to_choose() {
+    let mut talk = Talk(Codex::open(&Session::default(), &mut Out::default()));
+    talk.hear([answer(1, json!({}))]);
+    let row = |id: &str, tiers: Value| json!({ "id": id, "serviceTiers": tiers, "additionalSpeedTiers": ["fast"] });
+    let rows = [
+        row("new", json!([{ "id": "default" }, { "id": "fast" }, { "id": "priority", "name": "Fast" }])),
+        row("old", json!([{ "id": "default" }])),
+        json!({ "id": "slow", "serviceTiers": [{ "id": "standard" }] }),
+    ];
+    let (events, _) = talk.hear([answer(3, json!({ "data": rows }))]);
+    let [Event::Models(models)] = &events[..] else { panic!("{events:?}") };
+    let speeds = |at: usize| models[at].speeds.iter().map(|speed| (&*speed.id, &*speed.label)).collect::<Vec<_>>();
+    assert_eq!((speeds(0), speeds(1), speeds(2)), (vec![("priority", "Fast")], vec![("fast", "Fast")], vec![]));
 }
 
 #[test]

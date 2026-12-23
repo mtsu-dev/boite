@@ -6,7 +6,7 @@ use crate::{
     read::{list, string, text, words},
 };
 use api::{
-    providers::{Choice, Efforts, Model},
+    providers::{Choice, Efforts, Media, Model},
     threads,
     turns::Usage,
 };
@@ -134,12 +134,15 @@ impl Codex {
 fn model(model: &Value) -> Model {
     let choices = |key: &str, id: &str| {
         let choice = |choice: &Value| {
-            let named = Choice::named(choice[id].as_str().unwrap_or_default());
+            let named = Choice::named(choice.as_str().or(choice[id].as_str()).unwrap_or_default());
             let label = choice["name"].as_str().map_or(named.label, String::from);
             Choice { id: named.id, label, description: string(&choice["description"]) }
         };
         list(&model[key]).map(choice).collect::<Vec<_>>()
     };
+    // An older Codex has the faster ones in a list of their own.
+    let speeds = ["serviceTiers", "additionalSpeedTiers"].map(|key| faster(choices(key, "id")));
+    let takes = |kind: &str| model["inputModalities"].as_array().map(|takes| takes.contains(&kind.into()));
     let levels = choices("supportedReasoningEfforts", "reasoningEffort");
     let default = string(&model["defaultReasoningEffort"]);
     Model {
@@ -147,8 +150,16 @@ fn model(model: &Value) -> Model {
         name: text(&model["displayName"]),
         default: model["isDefault"] == true,
         effort: (!levels.is_empty()).then_some(Efforts { levels, default }),
-        speeds: choices("serviceTiers", "id"),
-        images: model["inputModalities"].as_array().filter(|takes| !takes.contains(&"image".into())).map(|_| false),
+        speeds: speeds.into_iter().find(|speeds| !speeds.is_empty()).unwrap_or_default(),
+        images: takes("image").filter(|takes| !takes),
+        media: takes("audio").filter(|takes| *takes).map(|_| Media::Audio).into_iter().collect(),
         ..Model::default()
     }
+}
+
+/// Without the usual one, which is no choice. `fast` is what `priority` was called.
+fn faster(mut speeds: Vec<Choice>) -> Vec<Choice> {
+    let is_renamed = speeds.iter().any(|speed| speed.id == "priority");
+    speeds.retain(|speed| !matches!(&*speed.id, "default" | "standard") && !(is_renamed && speed.id == "fast"));
+    speeds
 }

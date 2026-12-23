@@ -45,14 +45,19 @@ pub fn know(db: &Db, provider: &Provider, account: &Account, session: &mut Sessi
     let models = agent_folder(own, Path::new(&session.cwd)).join(MODELS);
     session.edition = fs::read(&models).ok().map(token::hash);
     let Some(kept) = models::kept(db, account.id)? else { return Ok(()) };
-    // A list read from another file may name a model otherwise.
-    let is_newer = fs::metadata(models).is_ok_and(|about| modified(&about) > kept.probed_at);
-    if !is_newer {
+    if !changed(own, &session.cwd, kept.probed_at) {
         let listed = models::offered(db, provider, account.id)?.unwrap_or_default();
         let model = listed.iter().find(|model| Some(&model.id) == session.model.as_ref());
         session.vendor = model.and_then(vendor).map(String::from);
     }
     Ok(())
+}
+
+/// Whether pi may have another list of models in a folder than the one it told `then`.
+pub fn changed(own: &Env, cwd: &str, then: Time) -> bool {
+    let is_of_the_folder = agent_folder(own, Path::new("")).is_relative();
+    let models = agent_folder(own, Path::new(cwd)).join(MODELS);
+    is_of_the_folder || fs::metadata(models).is_ok_and(|about| modified(&about) > then)
 }
 
 /// Where pi has the settings of an account.
@@ -135,4 +140,22 @@ fn last_line(path: &Path) -> Option<String> {
         }
     }
     String::from_utf8(end.strip_suffix(b"\n")?.to_vec()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_is_no_longer_that_of_a_file_that_changed() {
+        let folder = env::temp_dir().join(format!("boite-pi-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let own = |at: &str| vec![("PI_CODING_AGENT_DIR".to_string(), Some(at.to_string()))];
+        let at = |then: i64| changed(&own(folder.to_str().unwrap()), "/", Time(then));
+        assert!(!at(0), "it has no file");
+        fs::write(folder.join(MODELS), "{}").unwrap();
+        assert_eq!((at(0), at(i64::MAX)), (true, false));
+        assert!(changed(&own("here"), "/", Time(i64::MAX)), "each folder has its own");
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

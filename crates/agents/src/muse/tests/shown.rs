@@ -27,13 +27,13 @@ fn what_an_account_has_is_shown_in_words() {
     std::fs::remove_dir_all(&home).unwrap();
     let models = account::models(&json!({ "models": [spark, row("m", "Em"), foreign] }), &known);
     let shown: Vec<_> = models.iter().map(|model| (&*model.id, &*model.name, model.default)).collect();
-    let expected = [("default", "Muse default", true), ("muse-spark-1.3", "Muse Spark 1.3", false), ("m", "Em", false)];
+    let expected = [("muse-spark-1.3", "Muse Spark 1.3", false), ("m", "Em", false)];
     assert_eq!(shown, expected);
     let efforts = |at: usize| {
         let efforts = models[at].effort.as_ref().unwrap();
         (efforts.levels.len(), efforts.default.as_deref())
     };
-    assert_eq!((efforts(1), efforts(2)), ((2, Some("medium")), (5, Some("high"))));
+    assert_eq!((efforts(0), efforts(1)), ((2, Some("medium")), (5, Some("high"))));
 
     let window =
         |used: f64, minutes: Value| json!({ "usedPercent": used, "windowDurationMins": minutes, "resetsAtMs": 7 });

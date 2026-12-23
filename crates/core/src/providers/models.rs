@@ -3,7 +3,7 @@
 //! An agent lists them as a conversation starts, so one is opened without a prompt and closed again. What it said is
 //! kept: the next start of Boite shows it at once.
 
-use super::Provider;
+use super::{Provider, pi};
 use crate::{
     App,
     ask::Apart,
@@ -74,11 +74,14 @@ pub fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
 }
 
 /// What sees no images, when an agent does not or this model of it.
-pub fn blind(db: &Db, provider: &Provider, account: AccountId, model: Option<&str>) -> Result<Option<String>> {
+pub fn blind(db: &Db, provider: &Provider, account: &Account, on: (Option<&str>, &str)) -> Result<Option<String>> {
+    let (model, cwd) = on;
     if !provider.can("images") {
         return Ok(Some(provider.name.clone()));
     }
-    let listed = kept(db, account)?.map_or(Ok(vec![]), |kept| kept.models.read())?;
+    let own = provider.env(account.isolation_dir.as_deref());
+    let is_true = |kept: &Catalog| provider.protocol != Some(Protocol::Pi) || !pi::changed(&own, cwd, kept.probed_at);
+    let listed = kept(db, account.id)?.filter(is_true).map_or(Ok(vec![]), |kept| kept.models.read())?;
     let blind = |found: &&Model| Some(&*found.id) == model && found.images == Some(false);
     Ok(provider.models.iter().chain(&listed).find(blind).map(|model| model.name.clone()))
 }
@@ -254,12 +257,24 @@ pub fn heard(tx: &mut Tx, account: &Account, models: Vec<Model>, on: Option<&str
     Ok(())
 }
 
+/// A list starts with the model of the person's own settings, for an agent whose file names one.
+fn with_own(provider: &Provider, mut listed: Vec<Model>) -> Vec<Model> {
+    let is_own = |model: &&Model| model.id == "default";
+    if let (Some(own), None) = (provider.models.iter().find(is_own), listed.iter().find(is_own)) {
+        let default = !listed.iter().any(|model| model.default);
+        listed.insert(0, Model { default, ..own.clone() });
+    }
+    listed
+}
+
 /// An agent listed what it offers an account.
 fn keep(tx: &mut Tx, account: &Account, models: Vec<Model>, sign_in: bool) -> Result<Catalog> {
-    let models = match gateway::of(tx, &*tx.app.providers.get(&account.provider_id)?)? {
+    let provider = tx.app.providers.get(&account.provider_id)?;
+    let models = match gateway::of(tx, &provider)? {
         Some(gateway) => gateway.join(tx, models)?,
         None => models,
     };
+    let models = with_own(&provider, models);
     let kept = Kept::of(tx, account.id)?;
     let catalog = Catalog { models: Json::new(&kept.with_held(models)), probed_at: tx.now };
     save(tx, account, kept, catalog, sign_in)

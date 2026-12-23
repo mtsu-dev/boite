@@ -79,10 +79,9 @@ fn capital(word: &str) -> String {
     letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
 }
 
-/// Every model pi lists, after the one of the person's own settings. `current` is the one it runs, at a level.
+/// Every model pi lists. `current` is the one it runs, at a level.
 pub fn models(listed: &Value, current: &Value, level: Option<&str>) -> Vec<Model> {
-    let own = Model { id: "default".into(), name: "pi default".into(), ..Model::default() };
-    let mut models: Vec<(usize, Model)> = vec![(0, own)];
+    let mut models: Vec<(usize, Model)> = vec![];
     for row in list(listed) {
         let Some(pair) = Pair::of(row) else { continue };
         let (id, length) = (pair.name(), pair.provider.len());
@@ -105,9 +104,7 @@ pub fn models(listed: &Value, current: &Value, level: Option<&str>) -> Vec<Model
         };
         models.push((length, model));
     }
-    let mut models: Vec<Model> = models.into_iter().map(|(_, model)| model).collect();
-    models[0].default = !models.iter().any(|model| model.default);
-    models
+    models.into_iter().map(|(_, model)| model).collect()
 }
 
 /// `None` when pi does not say.
@@ -161,25 +158,16 @@ mod tests {
         let models = models(&listed, &listed[1], Some("high"));
         let shown: Vec<_> =
             models.iter().map(|model| (&*model.id, &*model.name, model.default, model.images)).collect();
-        assert_eq!(
-            shown,
-            [
-                ("default", "pi default", false, None),
-                ("gateway/team/base", "Gateway/team / Base", true, None),
-                ("a/b", "A / b", false, None),
-            ]
-        );
-        let efforts = models[1].effort.as_ref().unwrap();
+        assert_eq!(shown, [("gateway/team/base", "Gateway/team / Base", true, None), ("a/b", "A / b", false, None),]);
+        let efforts = models[0].effort.as_ref().unwrap();
         let levels: Vec<_> = efforts.levels.iter().map(|level| &*level.id).collect();
         assert_eq!(
             (levels, efforts.default.as_deref()),
             (vec!["off", "minimal", "medium", "high", "max"], Some("high"))
         );
-        assert_eq!(models[2].routes, Some(true));
-        assert_eq!(
-            (vendor(&models[1]), vendor(&models[2]), vendor(&models[0])),
-            (Some("gateway/team"), Some("a"), None)
-        );
+        assert_eq!(models[1].routes, Some(true));
+        let own = Model { id: "default".into(), name: "pi default".into(), ..Model::default() };
+        assert_eq!([&models[0], &models[1], &own].map(vendor), [Some("gateway/team"), Some("a"), None]);
         let bounds = ["low", "xhigh", "max"].map(|level| bounded(&listed[1], level));
         assert_eq!(bounds, ["medium", "max", "max"]);
         assert_eq!(bounded(&listed[2], "high"), "off");

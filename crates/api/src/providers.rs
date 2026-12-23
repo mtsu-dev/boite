@@ -6,7 +6,7 @@ use crate::{
     DEVICE, Empty, Json, OWNER, Time,
     call::{events, methods},
     installs::ProviderParams,
-    none,
+    is_false, none,
     policy::Fault,
 };
 use serde::{Deserialize, Serialize};
@@ -125,7 +125,7 @@ pub struct Model {
     #[serde(default)]
     pub default: bool,
     /// Kept for the conversations that use it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub legacy: bool,
     #[serde(default, skip_serializing_if = "none")]
     pub effort: Option<Efforts>,
@@ -134,9 +134,19 @@ pub struct Model {
     /// `false` for one that sees none, whatever its agent does.
     #[serde(default, skip_serializing_if = "none")]
     pub images: Option<bool>,
+    /// What else it takes as it is, where the others read a file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<Media>,
     /// One that hands each request to another model, which is not known before.
     #[serde(default, rename = "virtual", skip_serializing_if = "none")]
     pub routes: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Media {
+    Audio,
+    Video,
 }
 
 /// How hard a model can be asked to think.

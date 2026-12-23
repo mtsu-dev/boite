@@ -142,6 +142,11 @@ impl Protocol {
         self == Self::Pi && pi::lacks_model(session, why)
     }
 
+    /// The sounds it passes on to a model that listens, by the ends of their names.
+    pub fn sounds(self) -> &'static [&'static str] {
+        if self == Self::Codex { &codex::SOUNDS } else { &[] }
+    }
+
     /// Whether a session has a place for [instructions](Session::instructions). They go before a prompt otherwise.
     pub fn takes_instructions(self) -> bool {
         match self {

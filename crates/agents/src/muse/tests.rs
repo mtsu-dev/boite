@@ -110,7 +110,7 @@ fn a_conversation_opens_and_takes_one_prompt_after_another() {
     assert_eq!((&start["modelId"], &start["providerId"]), (&json!("m"), &json!("meta")));
     assert_eq!(start["sessionId"].as_str().map(str::len), Some(36), "Boite names the conversation");
     assert_eq!(events[0], Event::Session { id: "s".into(), resume_at: None });
-    assert!(matches!(&events[1], Event::Models(models) if models.len() == 1), "{events:?}");
+    assert!(matches!(&events[1], Event::Models(models) if models.is_empty()), "{events:?}");
     for told in ["go", "go on"] {
         let (_, asked) = talk.tell(prompt(told));
         assert_eq!(asked[0]["params"]["input"], json!([{ "type": "text", "text": told }]));
