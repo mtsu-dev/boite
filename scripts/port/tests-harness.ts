@@ -11,7 +11,7 @@ import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
-import { Inside, TAILNET, coreOf, invite, shownInPart, type Far } from './tests-answers.ts';
+import { Inside, TAILNET, coreOf, invite, keyOf, shownInPart, type Far } from './tests-answers.ts';
 import { asPlayed, askGmail, playGmail } from './tests-gmail.ts';
 import { isPlayed, kept, play, setDriver } from './tests-driver.ts';
 import { answered, asked } from './tests-names.ts';
@@ -196,10 +196,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
 
 /** A test that signs in the name of a core reads its key where the TypeScript core has it. */
 function showKey(dataDir: string): void {
-  const { own } = JSON.parse(readFileSync(join(dataDir, 'keys.json'), 'utf8')) as { own: string };
-  // The form that every library reads has the secret half alone, after 16 bytes that say which kind it is.
-  const secret = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(own, 'base64').subarray(16, 48)]);
-  writeFileSync(join(dataDir, 'coordination-key.pem'), `-----BEGIN PRIVATE KEY-----\n${secret.toString('base64')}\n-----END PRIVATE KEY-----\n`, { mode: 0o600 });
+  writeFileSync(join(dataDir, 'coordination-key.pem'), keyOf(dataDir).export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 }
 
 /** The address of a core that has just started. */

@@ -3,8 +3,8 @@
  * messages from the rows of the journal, which are what a client receives. What is not here is `inside`.
  */
 import { Database } from 'bun:sqlite';
-import { createHash, randomBytes } from 'node:crypto';
-import { rmSync, writeFileSync } from 'node:fs';
+import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Attachment, Message, MessagePart, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
 import type { CoreClient } from '../../packages/core/src/client.ts';
@@ -461,56 +461,28 @@ export function coreOf(far: Far): unknown {
   return part('');
 }
 
-/** What the core keeps of an agent that does nothing. */
-const AT_REST = {
-  child: 1, generation: 0, protocol: 'echo', env: '', codec: null, read: 0, written: 0, unsure: '', seen: 0, turn: null, interrupted: false,
-  session: { program: '', args: [], cwd: '/', model: null, effort: null, speed: null, permission_mode: 'default', resume: null, resume_at: null, home: null, instructions: '', bare: false, private: false, context: null, servers: [] },
-  background: [], writing: null, usage: null, context: null, context_shown: 0, phase: null, resume_at: null,
-};
+/** The key that the core signs with, as every library reads it: the secret half alone, after 16 bytes that say its kind. */
+export function keyOf(dataDir: string): KeyObject {
+  const { own } = JSON.parse(readFileSync(join(dataDir, 'keys.json'), 'utf8')) as { own: string };
+  const key = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(own, 'base64').subarray(16, 48)]);
+  return createPrivateKey({ key, format: 'der', type: 'pkcs8' });
+}
 
 /**
- * Gives a conversation a key that stays good whatever becomes of its agents, as in the TypeScript core. The Rust one
- * only knows the keys of the agents it started, by their hash in `runs`, and forgets each with its agent: so the row
- * comes back when it goes, and has the hash in capitals, which is the same to whoever looks for it, and another to
- * the core that closes the connections of an agent that ended. The key of a real agent is lost meanwhile.
+ * What lets in the agents of a conversation, made as the core makes it (`crates/core/src/agent/door.rs`): the key is the
+ * same for the agent that a test plays and for one that the core starts.
  */
-const FIXTURE = `
-  BEGIN IMMEDIATE;
-  ALTER TABLE runs RENAME TO runs_before;
-  CREATE TABLE runs (id TEXT PRIMARY KEY, data TEXT NOT NULL, token TEXT COLLATE NOCASE AS (data ->> 'token'));
-  INSERT INTO runs (id, data) SELECT id, data FROM runs_before;
-  DROP TABLE runs_before;
-  CREATE TABLE test_keys (id TEXT PRIMARY KEY, hash TEXT NOT NULL, rest TEXT NOT NULL);
-  CREATE TRIGGER test_key_added AFTER INSERT ON runs BEGIN
-    UPDATE runs SET data = json_set(data, '$.token', hash) FROM test_keys WHERE runs.id = new.id AND test_keys.id = new.id;
-  END;
-  CREATE TRIGGER test_key_kept AFTER UPDATE ON runs BEGIN
-    UPDATE runs SET data = json_set(data, '$.token', hash) FROM test_keys WHERE runs.id = new.id AND test_keys.id = new.id;
-  END;
-  CREATE TRIGGER test_key_back AFTER DELETE ON runs BEGIN
-    INSERT INTO runs (id, data) SELECT id, rest FROM test_keys WHERE id = old.id AND id IN (SELECT id FROM threads);
-  END;
-  COMMIT;`;
-
-/** The keys already given, by data folder and conversation. */
-const given = new Map<string, string>();
-
-/** The key of an agent that a test speaks for. */
 function tokenFor(dataDir: string, thread: string): string {
-  const name = `${dataDir} ${thread}`;
-  const known = given.get(name);
-  if (known !== undefined) return known;
-  const token = randomBytes(32).toString('hex');
-  const hash = createHash('sha256').update(token).digest('hex').toUpperCase();
   const journal = new Database(join(dataDir, 'boite.db'));
   try {
     journal.run('PRAGMA busy_timeout = 5000');
-    if (journal.query("SELECT 1 FROM sqlite_master WHERE name = 'test_keys'").get() === null) journal.run(FIXTURE);
-    journal.query('INSERT INTO test_keys VALUES (?1, ?2, ?3)').run(thread, hash, JSON.stringify({ ...AT_REST, thread, token: hash }));
-    journal.query('INSERT INTO runs (id, data) SELECT id, rest FROM test_keys WHERE id = ?1 ON CONFLICT (id) DO UPDATE SET data = data').run(thread);
+    const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
+    const known = journal.query('SELECT since FROM doors WHERE thread = ?1').get(thread) as { since: number } | null;
+    const since = known?.since ?? Date.now();
+    const token = hash(sign(null, Buffer.from(`agent ${thread} ${since}`), keyOf(dataDir)).toString('base64'));
+    if (known === null) journal.query('INSERT INTO doors (thread, key, since) VALUES (?1, ?2, ?3)').run(thread, hash(token), since);
+    return token;
   } finally {
     journal.close();
   }
-  given.set(name, token);
-  return token;
 }
