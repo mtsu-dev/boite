@@ -13,7 +13,9 @@ mod state;
 pub use change::{answered, distrust, holds, moved, put_away, rested, stays};
 pub use done::{ended, goes_on, held, read, works_on};
 pub use projects::told;
-pub use start::{By, PROMPT, TITLE, answer, begin, note, note_letter, spawned, start_with, started_by, started_there};
+pub use start::{
+    By, PROMPT, TITLE, answer, begin, is_awaited, note, note_letter, spawned, start_with, started_by, started_there,
+};
 
 use crate::{App, error::Result, router::Routes, store::View};
 use agents::Env;
