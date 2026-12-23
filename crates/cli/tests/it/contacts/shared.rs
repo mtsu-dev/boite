@@ -4,6 +4,7 @@ use super::{Person, letters::Desk, meet};
 use crate::{core::words, group::AsItIs};
 use api::{
     contacts::Updated,
+    providers::SetEnabled,
     shared::{Changed, Configure, Decide, Get, List, Offer, Read, Revoke, Search, Subscribe, Threads},
     talk::{self, ListContacts},
 };
@@ -238,4 +239,24 @@ async fn what_ends_while_another_is_waited_for_is_not_shown() {
         bob.one("revoked").await;
         id = agree((ada.place(), &mut ada), (bob.place(), &mut bob), next).await;
     }
+}
+
+/// Nothing is found on an agent that its owner turned off since they said that it looks.
+#[tokio::test]
+async fn an_agent_that_is_off_looks_at_nothing() {
+    let mut guest = Person::new("Bob").await;
+    let (host, [host_id, guest_id]) = meet(Person::new("Ada").await, &mut guest).await;
+    let mut ada = Desk::new(host, &host_id, "I paint the shed").await;
+    let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    let id = associate(&mut ada, &mut bob).await;
+    let account = ada.core().account("echo").await.unwrap().id;
+    let reviewer = json!({ "enabled": true, "providerId": "echo", "accountId": account, "model": null, "effort": null,
+        "revokeOnViolation": true });
+    ada.core().ask::<AsItIs<Configure>>(json!({ "sharedProjectId": id, "reviewer": reviewer })).await;
+    ada.core().ask::<SetEnabled>(json!({ "providerId": "echo", "enabled": false })).await;
+    let scope = json!({ "threadId": bob.thread, "sharedProjectId": id });
+    bob.core().ask::<AsItIs<Threads>>(scope).await;
+    let verdict = &ada.reviews(&id).await["verdicts"][0];
+    assert_eq!((&verdict["verdict"], &verdict["action"]), (&json!("unavailable"), &json!("none")));
+    assert_eq!(verdict["reason"], "Review authority changed before examination.");
 }
