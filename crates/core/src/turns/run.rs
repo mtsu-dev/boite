@@ -3,6 +3,7 @@
 //! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
+mod measured;
 mod writing;
 
 use super::{
@@ -21,14 +22,14 @@ use crate::{
     threads::{self, Slash},
     token,
 };
-use agents::{Codec, Command, Env, Event, Out, Outcome, Protocol, Reply, Session};
+use agents::{Ask, Codec, Command, Env, Event, Out, Outcome, Protocol, Reply, Session};
 use api::{
     ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
     close,
     messages::ToolStatus,
-    threads::{BackgroundRecord, Breakdown, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
@@ -203,13 +204,7 @@ impl Run {
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
             (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
             (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
-            (Event::Billed(sum), _) => {
-                let Some(context) = self.context.as_mut().filter(|context| context.pending.is_some()) else {
-                    return Ok(());
-                };
-                context.billed = Some(sum);
-                tx.edit(thread_id, |thread: &mut Thread| thread.context = self.context.clone()).map(drop)
-            }
+            (Event::Billed(sum), _) => self.billed(tx, sum),
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
@@ -233,12 +228,7 @@ impl Run {
             }
             (Event::Part(part), _) => self.part(tx, part.0),
             (Event::Ask(ask), Some(turn)) => self.ask(tx, turn, *ask),
-            (Event::Edit { ask, path }, Some(turn)) => {
-                if !place::takes(Path::new(&tx.get::<Thread>(thread_id)?.cwd), &path) {
-                    return self.ask(tx, turn, *ask);
-                }
-                tell(tx, thread_id, &Command::Answer { ask: ask.id, reply: Reply::Allow { always: false } })
-            }
+            (Event::Edit { ask, path }, Some(turn)) => self.edit(tx, turn, *ask, &path),
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
                 threads::count_asks(tx, thread_id)
@@ -288,6 +278,14 @@ impl Run {
         Ok(())
     }
 
+    /// It wants to change a file, which it may where the conversation is.
+    fn edit(&mut self, tx: &mut Tx, turn: TurnId, ask: Ask, path: &str) -> Result<()> {
+        if !place::takes(Path::new(&tx.get::<Thread>(self.thread)?.cwd), path) {
+            return self.ask(tx, turn, ask);
+        }
+        tell(tx, self.thread, &Command::Answer { ask: ask.id, reply: Reply::Allow { always: false } })
+    }
+
     /// What its words and its tools say it is at, for few agents tell it themselves.
     fn shows(&mut self, tx: &mut Tx, phase: Phase, detail: Option<String>) {
         if self.phase.as_ref().is_none_or(|(before, known, _)| (before, known) != (&phase, &detail)) {
@@ -301,39 +299,6 @@ impl Run {
         if let Some(turn) = self.turn {
             progress(tx, self.thread, turn, phase, detail, since);
         }
-    }
-
-    /// How full the window is, as the agent says. One that says no window means the one it had.
-    fn measured(&mut self, tx: &mut Tx, tokens: u64, window: Option<u64>, breakdown: Option<Breakdown>) -> Result<()> {
-        let known = self.context.take().unwrap_or_default();
-        let window = window.or(known.window);
-        // An agent may say the same size again without it. One that does not add up is of another count.
-        let breakdown = breakdown
-            .filter(|of| (of.input + of.cache + of.output).abs_diff(tokens) <= 1)
-            .or(known.breakdown.filter(|_| known.tokens == tokens));
-        self.context = Some(Context { tokens, window, at: tx.now, breakdown, ..Context::default() });
-        // Every answer moves it a little. The row follows by steps that someone could see.
-        let moved = tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100;
-        if moved { self.show_context(tx) } else { Ok(()) }
-    }
-
-    /// The conversation is shorter from here on. What is left of it is not known until the agent measures it.
-    fn shortened(&mut self, tx: &mut Tx, before: Option<u64>, after: Option<u64>) -> Result<()> {
-        let known = self.context.take().unwrap_or_default();
-        let (tokens, before) = (after.unwrap_or_default(), before.or(known.before).filter(|_| after.is_none()));
-        let pending = after.is_none().then_some(true);
-        self.context_shown = tokens;
-        self.context =
-            Some(Context { tokens, window: known.window, at: tx.now, pending, before, ..Context::default() });
-        tx.edit(self.thread, |thread: &mut Thread| thread.context = self.context.clone()).map(drop)
-    }
-
-    fn show_context(&mut self, tx: &mut Tx) -> Result<()> {
-        if let Some(context) = self.context.clone().filter(|context| context.tokens != self.context_shown) {
-            self.context_shown = context.tokens;
-            tx.edit(self.thread, |thread: &mut Thread| thread.context = Some(context))?;
-        }
-        Ok(())
     }
 
     /// The process has nothing more to say in this turn, whether it said so or not.
