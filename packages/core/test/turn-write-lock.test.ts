@@ -1,6 +1,12 @@
+import { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
-import { afterEach, expect, test } from 'bun:test';
-import { echoThread, startTestCore, type TestCore } from './harness.ts';
+import { afterEach, expect, jest, test } from 'bun:test';
+import { echoDriver } from '../src/drivers/echo.ts';
+import { setDriver } from '../src/drivers/index.ts';
+import { ReadAhead } from '../src/journal/read-ahead.ts';
+import { eraseHistoryOnce, scheduleHistoryErase } from '../src/journal/thread-erase.ts';
+import { purgeExpiredThreads, scheduleThreadDeletionRetention } from '../src/threads/deletion-retention.ts';
+import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let harness: TestCore | undefined;
 let holder: Bun.Subprocess | undefined;
@@ -122,4 +128,120 @@ test('a prompt waits for another connection that holds the journal write lock br
   expect(await released).toBe(0);
   const messages = (await client.call('threads.get', { threadId })).messages;
   expect(messages.some(message => message.role === 'user' && message.parts.some(part => part.type === 'text' && part.text === 'hello'))).toBe(true);
+});
+
+// A session that starts over reads the conversation, and counts its
+// compactions as it does: that write comes after the turn's own commit.
+test('a turn that starts a new session waits for the journal lock before reading the history', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  await client.call('threads.subscribe', { threadId });
+  const { journal } = harness.core;
+  const first = client.next('turn.finished', turn => turn.threadId === threadId, 15_000);
+  await client.call('turns.start', { threadId, prompt: 'the first prompt' });
+  expect((await first).status).toBe('done');
+  const counted = () => (journal.db.query('SELECT COUNT(*) AS n FROM message_compactions WHERE thread_id = ?').get(threadId) as { n: number }).n;
+  journal.db.query('DELETE FROM message_compactions WHERE thread_id = ?').run(threadId);
+
+  const getSetting = journal.getSetting.bind(journal);
+  let released: Promise<number> | undefined;
+  journal.getSetting = ((key: string) => {
+    if (key === `history-start:${threadId}`) released ??= holdWriteLock(harness!.core);
+    return getSetting(key);
+  }) as typeof journal.getSetting;
+  let carried = '';
+  const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {
+    void Promise.resolve(ctx.continuation!()).then(input => { carried = input.prompt; }, error => { carried = String(error); });
+    return echoDriver.startTurn(ctx);
+  } });
+  try {
+    const second = client.next('turn.finished', turn => turn.threadId === threadId, 15_000);
+    await client.call('turns.start', { threadId, prompt: 'the second prompt' });
+    expect(await second).toMatchObject({ status: 'done', error: null });
+  } finally { restore(); }
+  expect(await released).toBe(0);
+  expect(carried).toContain('the first prompt');
+  expect(counted()).toBeGreaterThan(0);
+});
+
+/** Puts `threadId` in the trash, long expired, with more history than its purge erases at once. */
+function trashLongThread(core: TestCore['core'], threadId: string): { left: () => number; trashed: () => boolean } {
+  const { journal } = core;
+  const turnId = 'trn_old';
+  journal.db.transaction(() => {
+    journal.putTurn({ id: turnId, threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+    for (let n = 0; n < 150; n++) {
+      journal.putMessage({ id: `msg_old_${n}`, threadId, turnId, role: 'user', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: 'old' }] });
+    }
+  })();
+  journal.stageThreadDeletion(threadId, [journal.getThread(threadId)!]);
+  journal.db.query('UPDATE thread_deletions SET deleted_at = 1 WHERE root_id = ?').run(threadId);
+  const trashed = () => journal.listDeletedThreads().some(row => row.id === threadId);
+  return { trashed, left: () => (journal.db.query('SELECT COUNT(*) AS n FROM messages WHERE thread_id = ?').get(threadId) as { n: number }).n };
+}
+
+test('the purge of the trash and each slice it leaves wait for the journal lock', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const { core } = harness;
+  const { left, trashed } = trashLongThread(core, threadId);
+  let released = holdWriteLock(core);
+  purgeExpiredThreads(core);
+  expect(await released).toBe(0);
+  expect(trashed()).toBe(false);
+  const before = left();
+  expect(before).toBeGreaterThan(0);
+  released = holdWriteLock(core);
+  expect(await eraseHistoryOnce(core.journal)).toBe(true);
+  expect(await released).toBe(0);
+  expect(left()).toBeLessThan(before);
+});
+
+test('a lock kept past the wait stops neither the core nor the purge of the trash', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const { core } = harness, { journal } = core;
+  const { left, trashed } = trashLongThread(core, threadId);
+  const { timeout } = journal.db.query('PRAGMA busy_timeout').get() as { timeout: number };
+  const wait = (ms: number) => journal.db.exec(`PRAGMA busy_timeout = ${ms}`);
+  const errors: string[] = [];
+  const log = core.log.bind(core);
+  core.log = (level, message, ...rest) => { if (level === 'error') errors.push(message); log(level, message, ...rest); };
+  const other = new Database(journal.db.filename);
+  let stop = () => {};
+  try {
+    wait(0);
+    other.exec('BEGIN IMMEDIATE');
+    stop = scheduleThreadDeletionRetention(core, 20);
+    await waitFor(() => errors.filter(line => line === 'thread deletion retention: database is locked').length > 1);
+    expect(trashed()).toBe(true);
+    other.exec('ROLLBACK');
+    await waitFor(() => !trashed());
+    stop();
+
+    // The erase starts 30 s after the core and tries again 30 s after a failure.
+    const before = left(), reported: string[] = [];
+    expect(before).toBeGreaterThan(0);
+    other.exec('BEGIN IMMEDIATE');
+    jest.useFakeTimers();
+    const pass = async (ms: number) => { jest.advanceTimersByTime(ms); for (let n = 0; n < 50; n++) await Promise.resolve(); };
+    stop = scheduleHistoryErase(journal, new ReadAhead(null, () => {}), message => reported.push(message));
+    await pass(30_000);
+    expect(reported).toEqual(['deleted history erase: database is locked']);
+    expect(left()).toBe(before);
+    other.exec('ROLLBACK');
+    await pass(30_000);
+    for (let n = 0; n < 20; n++) await pass(50);
+    expect(reported).toHaveLength(1);
+    expect(left()).toBe(0);
+    expect(journal.db.query("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'thread-erase:%'").get()).toEqual({ n: 0 });
+  } finally {
+    stop();
+    jest.useRealTimers();
+    other.close();
+    wait(timeout);
+  }
 });
