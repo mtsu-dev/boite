@@ -216,10 +216,16 @@ fn put_prompt(
     origin::sign(tx, &mut parts, from);
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
-    tx.put(&turn)?;
+    queue(tx, &turn)?;
+    Ok(turn)
+}
+
+/// A new turn waits for its agent.
+fn queue(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    tx.put(turn)?;
     let waits = turn.clone();
     tx.then(move |_| story::queued(&waits));
-    Ok(turn)
+    Ok(())
 }
 
 /// A person asks for something. A conversation is called by the first of it until it has a name.

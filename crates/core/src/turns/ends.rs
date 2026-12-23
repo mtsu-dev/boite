@@ -11,8 +11,8 @@ use super::{
     active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
-    clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, resets,
-    resume, warm,
+    clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, queue,
+    resets, resume, warm,
 };
 use crate::{
     accounts::{set_status, signed_out},
@@ -296,7 +296,7 @@ fn carry_over(tx: &mut Tx, thread: ThreadId, how: TurnStatus) -> Result<()> {
         let operation = if is_letters { Some(letters::back(tx, message)?) } else { None };
         let mut next = new_turn(&thread, tx.now, operation);
         next.queued_at = messages::move_to(tx, message, next.id)?;
-        tx.put(&next)?;
+        queue(tx, &next)?;
     }
     Ok(())
 }
