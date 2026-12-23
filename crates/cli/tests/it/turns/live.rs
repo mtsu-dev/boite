@@ -14,14 +14,15 @@ use serde_json::json;
 #[tokio::test]
 async fn an_effort_reaches_the_turn_that_runs() {
     let folder = Folder::new();
+    folder.offers("pair", &["one"]);
     let mut core = Core::start(&folder).await;
-    let thread = core.thread(&folder).await.id;
+    let thread = core.thread_with(&folder, "pair").await.id;
     core.change(thread, json!({ "effort": "low" })).await;
     let turn = core.prompt(thread, "/ask Which one?").await;
     let Asked(asked) = core.hear::<Asked>(|_| true).await;
     let now = async || turns(&core, thread).await[0].execution.clone();
 
-    for (effort, speed) in [("high", None), ("medium", Some("fast"))] {
+    for (effort, speed) in [("high", None), ("low", Some("fast"))] {
         let version = core.change(thread, json!({ "effort": effort, "speed": speed })).await.selection_version;
         soon("the turn is on it", async || now().await.effort.as_deref() == Some(effort)).await;
         let on = now().await;
@@ -34,12 +35,12 @@ async fn an_effort_reaches_the_turn_that_runs() {
     }
     core.reply(&asked, "this one").await;
     let done = core.finished(turn.id).await;
-    assert_eq!((done.status, done.execution.effort.as_deref()), (TurnStatus::Done, Some("medium")));
+    assert_eq!((done.status, done.execution.effort.as_deref()), (TurnStatus::Done, Some("low")));
 
     // The conversation said `low` until here.
     let switch = core.turn(thread, "next").await.switched.unwrap();
     let sides = [&switch.from, &switch.to].map(|side| (side.effort.as_deref(), side.speed.as_deref()));
-    assert_eq!(sides, [(Some("low"), None), (Some("medium"), Some("fast"))]);
+    assert_eq!(sides, [(Some("low"), None), (Some("low"), Some("fast"))]);
     core.stop().await;
 }
 

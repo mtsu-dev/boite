@@ -100,7 +100,7 @@ fn open(tx: &mut Tx, asked: AskParams) -> Result<RequestId> {
         return Ok(id);
     }
     if tx.get::<Thread>(thread_id)?.archived {
-        refuse!("This conversation is archived: nobody would see the card.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived: nobody would see the card.");
     }
     let (name, reason, minutes) = check(asked.name, &asked.reason, asked.timeout_minutes.unwrap_or(PATIENCE))?;
     let Some(Turn { id: turn_id, .. }) = turns::running(tx, thread_id)? else {

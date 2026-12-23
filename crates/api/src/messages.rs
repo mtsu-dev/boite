@@ -1,15 +1,17 @@
 //! What is said in a conversation: messages, made of parts.
 
 mod files;
+mod light;
 
 pub use files::*;
+pub use light::*;
 
 use crate::{
     Audience::Watchers,
     CouncilId, DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
     call::{events, methods},
-    hooks,
+    hooks, is_false,
     json::split,
     none,
     questions::{self, QuestionAnswer, QuestionOption},
@@ -322,6 +324,8 @@ pub struct ListParams {
     pub limit: Option<usize>,
     #[serde(default, skip_serializing_if = "none")]
     pub max_bytes: Option<usize>,
+    #[serde(flatten)]
+    pub light: Light,
 }
 
 /// A run of messages, oldest first. `before` and `after` name where the pages next to it start, `null` at an end.
@@ -343,6 +347,9 @@ pub struct ToolParams {
     pub thread_id: ThreadId,
     pub message_id: MessageId,
     pub tool_id: String,
+    /// Only what it changed in files.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub diffs_only: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -63,6 +63,15 @@ async fn a_side_question_can_fail_or_be_cancelled() {
     let told = core.hear::<AsideAnswered>(|_| true).await;
     assert_eq!((&*told.request_id, told.answer), ("question-two", None));
     assert!(told.error.is_some());
+
+    let cases = [("one", "", "question", code::INVALID_PARAMS), ("a b", "What?", "requestId", code::INVALID_PARAMS)];
+    for (request, question, field, code) in cases {
+        let refused = core.client.call::<AskAside>(&aside(thread.id, request, question)).await.unwrap_err();
+        assert_eq!((refused.code, refused.data.unwrap()["field"].take()), (code, json!(field)));
+    }
+    core.ask::<Archive>(json!({ "threadId": thread.id })).await;
+    let refused = core.client.call::<AskAside>(&aside(thread.id, "one", "What?")).await.unwrap_err();
+    assert_eq!((refused.code, refused.data.unwrap()["field"].take()), (code::REFUSED, json!("archived")));
     core.stop().await;
 }
 
@@ -240,12 +249,13 @@ async fn a_goal_outlives_its_agent_and_an_accident_but_not_a_core_that_was_close
 async fn an_incognito_conversation_leaves_nothing() {
     let folder = Folder::new();
     let drafts = folder.path().join("drafts").to_string_lossy().into_owned();
+    folder.offers("pair", &["one", "other"]);
     let mut core = Core::start_with(&folder, [("BOITE_DRAFTS_DIR", drafts.clone())]).await;
     let (root, plain) = (folder.data().join("incognito"), core.thread(&folder).await);
     let elsewhere = json!({ "projectId": plain.project_id, "providerId": "echo", "accountId": plain.account_id, "incognito": true });
     let refused = core.refused::<Create>(elsewhere).await.message;
     assert!(refused.contains("drafts only"), "{refused}");
-    let hidden = core.incognito("echo").await;
+    let hidden = core.incognito("pair").await;
     assert!(hidden.incognito && Path::new(&hidden.cwd).starts_with(&root) && Path::new(&hidden.cwd).is_dir());
 
     let mut found = vec![];

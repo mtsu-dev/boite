@@ -10,13 +10,17 @@ mod from_prompt;
 mod listed;
 mod new;
 mod opened;
+mod request;
+mod selection;
+mod shelf;
 mod update;
 
 pub use away::{archive, erase_incognito, forget, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
-pub use new::{blank, create, open_new};
-pub use update::update;
+pub use new::{blank, create, create_from, open_new};
+pub use shelf::{shelve, unshelve};
+pub use update::{refuse_accountless, update};
 
 use crate::{
     agent,
@@ -29,14 +33,14 @@ use crate::{
     stub, team, titles, turns, windows,
 };
 use api::{
-    DONE, Json, ThreadId,
+    DONE, Json, ThreadId, Time,
     branches::{Fork, Rewind, Unrewind},
     capabilities::Get as Capabilities,
     merge,
     threads::{
-        Archive, Command, Create, CreateFromPrompt, Get, List, ListChanges, ListParams, MarkRead, MarkReadParams, Pin,
-        PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams,
-        ThreadStatus, Unsubscribe, Update, Updated,
+        Archive, BackgroundWait, Command, Create, CreateFromPrompt, Get, List, ListChanges, ListParams, MarkRead,
+        MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats, StatsAnswer, Subscribe,
+        Thread, ThreadParams, ThreadStatus, Unsubscribe, Update, Updated,
     },
     trash::{Deleted, Restore},
 };
@@ -70,7 +74,7 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Subscribe>(opened::watch, |_, _| Ok(DONE));
     routes.open::<Unsubscribe>(opened::unwatch, |_, _| Ok(DONE));
     routes.call::<Create, _>(|ctx, asked| create(ctx, asked, |_, _| Ok(())));
-    routes.write::<Update>(|tx, asked| {
+    routes.write_after::<Update>(update::learn, |tx, asked| {
         mochis::check_pick(tx, &asked)?;
         update(tx, asked)
     });
@@ -78,20 +82,23 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Archive>(archive);
     routes.write::<Snooze>(|tx, asked| {
         moves::refuse_leaving(&tx.get(asked.thread_id)?)?;
-        snooze::snooze(tx, asked)?;
-        edit(tx, asked.thread_id, |_| {})
+        let thread = snooze::snooze(tx, asked)?;
+        row(tx, &thread)
     });
     routes.write::<Pin>(|tx, PinParams { thread_id, pinned }| {
         moves::refuse_leaving(&tx.get(thread_id)?)?;
         edit(tx, thread_id, |thread| thread.pinned = pinned.unwrap_or(true))
     });
-    routes.write::<MarkRead>(|tx, MarkReadParams { thread_id, interruption_at }| match interruption_at {
-        Some(_) => Ok(DONE),
-        None => mark_read(tx, thread_id).map(|()| DONE),
+    routes.write::<MarkRead>(|tx, MarkReadParams { thread_id, interruption_at }| {
+        match interruption_at {
+            Some(at) => put_away(tx, thread_id, |stopped| stopped == at)?,
+            None => mark_read(tx, thread_id)?,
+        }
+        Ok(DONE)
     });
     routes.call::<Retitle, _>(titles::retitle);
     routes.read::<Stats>(stats);
-    routes.write::<CreateFromPrompt>(from_prompt::create);
+    routes.call::<CreateFromPrompt, _>(from_prompt::create);
     routes.write::<Remove>(away::remove);
     routes.read::<Deleted>(away::deleted);
     routes.write::<Restore>(away::restore);
@@ -155,9 +162,19 @@ pub fn edit(tx: &mut Tx, id: ThreadId, change: impl FnOnce(&mut Thread)) -> Resu
 
 fn mark_read(tx: &mut Tx, id: ThreadId) -> Result<()> {
     if tx.get::<Thread>(id)?.unread {
-        tx.edit(id, |thread: &mut Thread| thread.unread = false)?;
+        tx.edit(id, |thread: &mut Thread| (thread.unread, thread.first_unread_message_id) = (false, None))?;
     }
     agent::read(tx, id)
+}
+
+/// A person was told that what it had left running ended without waking it.
+fn put_away(tx: &mut Tx, id: ThreadId, is_it: impl FnOnce(Time) -> bool) -> Result<()> {
+    let thread = tx.get::<Thread>(id)?;
+    let Some(BackgroundWait::Interrupted { at, .. }) = thread.background_wait else { return Ok(()) };
+    if thread.interruption_read_at != Some(at) && is_it(at) {
+        tx.edit(id, |thread: &mut Thread| thread.interruption_read_at = Some(at))?;
+    }
+    Ok(())
 }
 
 /// A conversation, then those it started and those that they did.
@@ -173,7 +190,11 @@ pub fn family(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
 
 fn refuse_busy(db: &Db, thread: &Thread) -> Result<()> {
     if is_busy(db, thread.id)? {
-        refuse!("{} is running. Stop it first.", thread.title);
+        refuse!(
+            { "threadId": thread.id, "reason": "turn-in-flight", "status": thread.status, "expected": "an idle thread" },
+            "{} is running. Stop it first.",
+            thread.title
+        );
     }
     Ok(())
 }

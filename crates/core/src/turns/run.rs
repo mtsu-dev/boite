@@ -71,6 +71,9 @@ pub struct Run {
     #[serde(default)]
     pub chosen: u64,
     pub interrupted: bool,
+    /// It was, so that it goes on with the same turn under other permissions.
+    #[serde(default)]
+    pub starts_over: bool,
     /// What it left running, which keeps it open.
     #[serde(default)]
     pub background: Vec<BackgroundRecord>,
@@ -143,6 +146,7 @@ impl Run {
             chosen: 0,
             between: None,
             interrupted: false,
+            starts_over: false,
             background: vec![],
             writing: None,
             usage: None,
@@ -333,15 +337,21 @@ impl Run {
         }
         // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
         let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
-        let stops = self.interrupted || tx.one::<i64>(untold, [self.thread])?.is_some();
-        if stops
+        let is_asked = tx.one::<i64>(untold, [self.thread])?.is_some();
+        let starts_over = take(&mut self.starts_over) && !is_asked;
+        if (self.interrupted || is_asked)
+            && !starts_over
             && is_here
             && let End::Said(Outcome::Failed { why: Failure::Lost, .. }) = how
         {
             lose_session(tx, self.thread)?;
         }
         let how = match how {
-            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if stops => End::Said(Outcome::Stopped),
+            End::Said(Outcome::Done) => how,
+            _ if starts_over => End::StartsOver,
+            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted || is_asked => {
+                End::Said(Outcome::Stopped)
+            }
             how => how,
         };
         (self.turn, self.phase, self.interrupted) = (None, None, false);

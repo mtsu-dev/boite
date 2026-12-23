@@ -8,12 +8,9 @@ use crate::{asks, error::Result, store::Tx};
 use agents::{Codec, Command, Out, Session};
 use api::{
     TurnId,
-    threads::{PermissionMode, Thread},
+    threads::Thread,
     turns::{StartedOn, Turn, TurnStatus},
 };
-
-/// The document that names the turns whose agent stops to come back with other permissions.
-const MOVING: &str = "moving";
 
 /// A person chose something else than what a conversation was on `before`.
 pub fn chosen(tx: &mut Tx, before: &Thread, thread: &Thread) -> Result<()> {
@@ -63,7 +60,7 @@ pub fn follow(tx: &mut Tx, run: &mut Run, codec: &mut dyn Codec, turn: TurnId, o
     let (effort, speed, permission_mode) = wanted;
     let wanted = Session { effort, speed, permission_mode, ..run.session.clone() };
     let now = codec.adapt_now(&run.session, &wanted, out);
-    let turn = tx.edit(turn.id, |turn: &mut Turn| {
+    tx.edit(turn.id, |turn: &mut Turn| {
         let on = &mut turn.execution;
         if (&on.effort, &on.speed) != (&now.effort, &now.speed) {
             let started_on = StartedOn { effort: on.effort.clone(), speed: on.speed.clone() };
@@ -75,32 +72,11 @@ pub fn follow(tx: &mut Tx, run: &mut Run, codec: &mut dyn Codec, turn: TurnId, o
             on.selection_version = thread.selection_version;
         }
     })?;
-    if now.permission_mode != run.session.permission_mode && trusts(now.permission_mode) {
-        asks::allow_all(tx, thread.id)?;
+    if now.permission_mode != run.session.permission_mode {
+        asks::settle_by_mode(tx, thread.id, now.permission_mode)?;
     }
     run.session = now;
-    let stops = run.session.permission_mode != wanted.permission_mode;
-    if stops {
-        let mut moving = tx.document::<Vec<TurnId>>(MOVING)?;
-        moving.push(turn.id);
-        tx.put_document(MOVING, &moving)?;
-    }
-    Ok(stops)
-}
-
-fn trusts(mode: PermissionMode) -> bool {
-    matches!(mode, PermissionMode::Yolo | PermissionMode::BypassPermissions)
-}
-
-/// Its agent stopped, or a person wants the turn to end. Says whether it was to go on with other permissions.
-pub fn forget(tx: &mut Tx, turn: TurnId) -> Result<bool> {
-    let mut moving = tx.document::<Vec<TurnId>>(MOVING)?;
-    let is_moving = moving.contains(&turn);
-    if is_moving {
-        moving.retain(|moving| *moving != turn);
-        tx.put_document(MOVING, &moving)?;
-    }
-    Ok(is_moving)
+    Ok(run.session.permission_mode != wanted.permission_mode)
 }
 
 /// The agent stopped, and is told to go on.

@@ -40,10 +40,10 @@ pub use requests::{
     REPEATED, content, forget_requests, made, made_saying, remember, remember_saying, request_in, reused,
 };
 pub use restart::{abandon, recover};
-pub use resume::{due, forget_session, lose_session, take_up};
+pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
-pub use stop::{make_way, stop, stop_all, stop_one};
+pub use stop::{make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
     accounts,
@@ -91,8 +91,8 @@ impl Row for Turn {
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     let ready = |app, asked: &mut StartParams| {
-        settle(app, &mut asked.attachments, &asked.attachment_ids)?;
-        worktrees::check_folder(app, asked.thread_id)
+        worktrees::present(app, asked.thread_id)?;
+        settle(app, &mut asked.attachments, &asked.attachment_ids)
     };
     routes.write_after::<Start>(ready, start_now);
     routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
@@ -205,7 +205,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     // One that left is archived too, and nobody writes in it here if it is brought back.
     moves::refuse_locked(thread)?;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to write in it.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
@@ -213,6 +213,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
+    threads::refuse_accountless(db, thread)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 

@@ -196,11 +196,11 @@ async fn all_that_was_said_before_is_here() {
     assert_eq!(head(&said[0])["state"], "complete", "nothing is under way any more");
     assert_eq!(words(&said[0].parts), "a common word");
     let Part::Image(image) = said[0].parts[1].read().unwrap() else { panic!("an image") };
-    assert_eq!((image.data.as_str(), image.outline.width), ("", Some(1)), "a page has its size, not its bytes");
+    assert_eq!(image.data, PIXEL, "whole, for whoever does not ask for less");
     let place = PartParams { thread_id: recent, message_id: said[0].head.id, part_index: 1 };
     assert_eq!(core.call::<Read>(place.into()).await.data, PIXEL);
     assert_eq!(serde_json::from_str::<Value>(said[1].parts[1].text()).unwrap(), hook, "as it was, known or not");
-    let asked = ToolParams { thread_id: recent, message_id: answer, tool_id: "call".into() };
+    let asked = ToolParams { thread_id: recent, message_id: answer, tool_id: "call".into(), diffs_only: false };
     let Part::Tool(Tool { output: whole, .. }) = core.call::<ToolPart>(asked).await.part.read().unwrap() else {
         panic!("a call")
     };

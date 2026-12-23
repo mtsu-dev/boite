@@ -4,11 +4,11 @@ use super::{Core, Folder};
 use api::{
     Json, ProjectId, RequestId, ThreadId, TurnId,
     accounts::{self, Account},
-    messages::{self, Decision, Message, Part, Role, Tool},
+    messages::{self, Decision, Light, Message, Part, Role, Tool},
     permissions::{self, Permission},
     projects,
     questions::{self, Question, QuestionAnswer},
-    threads::{self, Thread, ThreadParams, Updated},
+    threads::{self, SubscribeParams, Thread, ThreadParams, Updated},
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -70,7 +70,7 @@ impl Core {
 
     /// Hears what goes on in a conversation from here on.
     pub async fn subscribe(&self, thread_id: ThreadId) {
-        self.call::<threads::Subscribe>(ThreadParams { thread_id }).await;
+        self.call::<threads::Subscribe>(SubscribeParams { thread_id, channels: None }).await;
     }
 
     /// Changes the choices of a conversation, as its menus do.
@@ -163,8 +163,8 @@ impl Core {
     }
 
     async fn page(&self, thread_id: ThreadId, from: Option<usize>) -> Vec<Message> {
-        let params =
-            messages::ListParams { thread_id, before: None, after: None, from, limit: Some(100), max_bytes: None };
+        let (before, after, limit, max_bytes, light) = (None, None, Some(100), None, Light::default());
+        let params = messages::ListParams { thread_id, before, after, from, limit, max_bytes, light };
         self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()
     }
 
@@ -192,7 +192,7 @@ impl Core {
     /// Answers a question in words.
     pub async fn reply(&self, asked: &Question, text: &str) {
         let answer = QuestionAnswer { text: Some(text.into()), ..QuestionAnswer::default() };
-        let params = questions::AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer };
+        let params = questions::AnswerParams::new(asked.thread_id, asked.id, answer);
         self.call::<questions::Answer>(params).await;
     }
 

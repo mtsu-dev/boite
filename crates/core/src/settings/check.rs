@@ -39,6 +39,10 @@ fn wrong<T>(field: impl Into<String>, expected: &str) -> Result<T, Wrong> {
 pub fn read(chosen: &Map<String, Value>) -> Result<Settings, Wrong> {
     let mut settings: Settings = serde_path_to_error::deserialize(chosen).map_err(|error| {
         let field = error.path().to_string();
+        if field.starts_with("titleModel") {
+            let message = "titleModel must be null, or a provider and one of its models".into();
+            return Wrong { message, field };
+        }
         Wrong { message: misread(&field, &error.inner().to_string()), field }
     })?;
     if let Some(rule) = &mut settings.auto_compact {

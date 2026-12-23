@@ -373,7 +373,10 @@ impl Provider {
     fn is_on(&self) -> Result<()> {
         self.allowed()?;
         if !self.enabled {
-            refuse!("{} is turned off on this machine. Turn it on in Settings > Providers to use it.", self.name)
+            // The interface looks for these words and says them in its own language.
+            let off =
+                format!("{} is turned off on this machine. Turn it on in Settings > Providers to use it", self.name);
+            return Err(Error::Away(off, json!({ "providerId": self.id, "disabled": true })));
         }
         Ok(())
     }
@@ -382,7 +385,10 @@ impl Provider {
         self.is_on()?;
         match &self.found.program {
             Some(program) => Ok(program),
-            None => refuse!("{} is not installed on this machine.", self.name),
+            None => {
+                let away = format!("{} is not installed on this machine.", self.name);
+                Err(Error::Away(away, json!({ "providerId": self.id })))
+            }
         }
     }
 

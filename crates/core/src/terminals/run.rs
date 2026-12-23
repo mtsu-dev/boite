@@ -62,7 +62,7 @@ pub fn routes(routes: &mut Routes) {
 fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAnswer> {
     let command = command.trim().to_string();
     if command.is_empty() || command.len() > LONGEST || command.contains('\0') {
-        return Err(Error::Invalid(format!("a command has 1 to {LONGEST} bytes, and no NUL")));
+        return Err(Error::Invalid(format!("command: expected 1 to {LONGEST} bytes, and no NUL")));
     }
     let cwd = place(tx, thread_id)?;
     let Some(turn) = turns::last(tx, thread_id)? else {

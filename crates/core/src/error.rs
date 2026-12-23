@@ -26,6 +26,8 @@ pub enum Error {
     Ungrouped(Value),
     /// The parameters make no sense. Begins with the field, then says what it should have been: `limit: expected ...`.
     Invalid(String),
+    /// The same, when its data is not what the text says.
+    Wrong(String, Value),
     /// Not now: something this needs is away.
     Unavailable(String),
     /// The same, for a client that acts on it.
@@ -53,6 +55,25 @@ impl Error {
         }
     }
 
+    /// The same with the call before its parameter, for whoever made several: `threads.search.limit: expected ...`.
+    pub fn of_call(self, method: &str) -> Self {
+        let Self::Invalid(message) = &self else { return self };
+        let Some((field, Some(expected))) = field(message).filter(|(field, _)| !field.starts_with(method)) else {
+            return self;
+        };
+        let data = json!({ "field": field, "expected": expected });
+        Self::Wrong(format!("{method}.{field}: expected {expected}"), data)
+    }
+
+    /// What says that a parameter is wrong, as a plain refusal.
+    pub fn as_refusal(&self) -> Option<Self> {
+        let Problem { code: code::INVALID_PARAMS, message, data } = self.problem() else { return None };
+        Some(match data {
+            Some(data) => Self::Because(message, data),
+            None => Self::Refused(message),
+        })
+    }
+
     /// For the few places that end the process on an error.
     pub fn into_anyhow(self) -> anyhow::Error {
         match self {
@@ -78,12 +99,14 @@ impl Error {
                 let message = "This machine belongs to no group.".into();
                 return Problem { code: code::UNAVAILABLE, message, data: Some(proof.clone()) };
             }
-            Self::Invalid(message) => (code::INVALID_PARAMS, message.as_str()),
+            Self::Invalid(message) | Self::Wrong(message, _) => (code::INVALID_PARAMS, message.as_str()),
             Self::Unavailable(message) | Self::Away(message, _) => (code::UNAVAILABLE, message.as_str()),
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
         let data = match self {
-            Self::Because(_, data) | Self::Gone(_, data) | Self::Away(_, data) => Some(data.clone()),
+            Self::Because(_, data) | Self::Gone(_, data) | Self::Wrong(_, data) | Self::Away(_, data) => {
+                Some(data.clone())
+            }
             Self::Refused(message) | Self::Invalid(message) => named(message),
             _ => None,
         };
@@ -113,13 +136,30 @@ fn named(message: &str) -> Option<Value> {
 /// What is wrong with a value that does not read, from the words of whoever reads JSON.
 pub fn misread(field: &str, reason: &str) -> String {
     let reason = reason.rsplit_once(" at line ").map_or(reason, |(reason, _)| reason);
+    // One among the fields of others names itself.
+    if self::field(reason).is_some_and(|(_, expected)| expected.is_some()) {
+        return reason.into();
+    }
     if let Some(name) = reason.strip_prefix("missing field `").and_then(|rest| rest.strip_suffix('`')) {
         let place = if field.is_empty() { name.to_owned() } else { format!("{field}.{name}") };
         return format!("{place}: expected a value");
     }
     match reason.split_once(", expected ") {
-        Some((_, what)) => format!("{field} must be {what}"),
+        Some((_, what)) => format!("{field} must be {}", kind(what)),
         None => format!("{field}: {reason}"),
+    }
+}
+
+/// What a value has to be, in the words of a person rather than of this program.
+fn kind(what: &str) -> String {
+    match what {
+        "u8" | "u16" | "u32" | "u64" | "usize" => "a whole number of 0 or more".into(),
+        "i32" | "i64" => "a whole number".into(),
+        "f32" | "f64" => "a number".into(),
+        "a sequence" => "an array".into(),
+        "a map" => "an object".into(),
+        what if what.starts_with("struct ") => "an object".into(),
+        what => what.replace('`', ""),
     }
 }
 
@@ -207,6 +247,9 @@ mod tests {
             ("", "missing field `threadId` at line 1 column 2", "threadId: expected a value"),
             ("open", "missing field `previous`", "open.previous: expected a value"),
             ("mode", "a proxy needs an address", "mode: a proxy needs an address"),
+            ("mode", "unknown variant `x`, expected `a` or `b`", "mode must be a or b"),
+            ("since.seq", "invalid value: integer `-1`, expected u64", "since.seq must be a whole number of 0 or more"),
+            ("threads.get", "omitTools must be a boolean or 'running'", "omitTools must be a boolean or 'running'"),
         ];
         for (field, reason, said) in cases {
             assert_eq!(misread(field, reason), said);

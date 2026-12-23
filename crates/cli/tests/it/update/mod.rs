@@ -222,7 +222,7 @@ async fn answer(core: &mut Core, thread: &threads::Thread, text: &str) {
         None => core.hear::<questions::Asked>(|_| true).await.0.id,
     };
     let answer = questions::QuestionAnswer { text: Some(text.into()), ..Default::default() };
-    core.call::<questions::Answer>(questions::AnswerParams { thread_id: thread.id, question_id, answer }).await;
+    core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, question_id, answer)).await;
 }
 
 #[tokio::test]

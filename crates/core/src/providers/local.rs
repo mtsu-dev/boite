@@ -42,7 +42,11 @@ pub async fn add(ctx: Ctx, asked: LocalAgent) -> Result<Added> {
         let id = id(&agent.name);
         let path = folder(ctx.app).join(format!("{id}.json"));
         if ctx.app.providers.get(&id).is_ok() || path.exists() {
-            return Err(Error::Invalid(format!("There already is an agent with the id {id}: choose another name.")));
+            let data = json!({ "field": "name", "providerId": id, "expected": "a name no other agent has" });
+            return Err(Error::Wrong(
+                format!("There already is an agent with the id {id}: choose another name."),
+                data,
+            ));
         }
         write_whole(&path, describe(&id, &agent))?;
         let Listing { loaded, rejected } = reload(ctx.app)?;
@@ -56,7 +60,10 @@ pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
     spawn_blocking(move || {
         let provider = ctx.app.providers.get(&asked.provider_id)?;
         let Some(path) = &provider.own else {
-            refuse!("{} comes with Boite and cannot be removed. Turn it off instead.", provider.name);
+            refuse!(
+                { "field": "providerId", "providerId": provider.id },
+                "{} comes with Boite and cannot be removed. Turn it off instead.", provider.name
+            );
         };
         let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
                     AND provider = ?1 LIMIT 1";
@@ -82,10 +89,11 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
         return invalid("command", "the name of a program in PATH, or an absolute path");
     }
     if !(if is_path { Path::new(&command).is_file() } else { host::locate(&command).is_some() }) {
-        return Err(Error::Invalid(format!("Boite cannot find {command} on this machine.")));
+        let data = json!({ "field": "command", "expected": "a program of this machine" });
+        return Err(Error::Wrong(format!("Boite cannot find {command} on this machine."), data));
     }
-    if !args.iter().all(|arg| is_line(arg)) {
-        return invalid("args", "texts of one line, none of them empty");
+    if let Some(at) = args.iter().position(|arg| !is_line(arg)) {
+        return invalid(&format!("args[{at}]"), "a text of one line that is not empty");
     }
     let is_name = |name: &str| {
         !name.starts_with(|first: char| first.is_ascii_digit())

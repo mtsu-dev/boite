@@ -97,7 +97,7 @@ impl Picture {
                 link.aside(move || self.came(Ok(data)));
             }
             Some(Part::Tool(call)) => {
-                let asked = ToolParams { thread_id, message_id, tool_id: call.tool_id.clone() };
+                let asked = ToolParams { thread_id, message_id, tool_id: call.tool_id.clone(), diffs_only: false };
                 link.try_ask::<ToolPart>(asked, move |answer| {
                     let documents = match answer.map(|answer| answer.part.read()) {
                         Ok(Ok(Part::Tool(call))) => call.documents,

@@ -189,7 +189,7 @@ fn attach(
 fn place(db: &Db, thread: ThreadId) -> Result<String> {
     let thread = db.get::<Thread>(thread)?;
     if thread.archived {
-        refuse!("This conversation is archived. Restore it to use its terminals.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Restore it to use its terminals.");
     }
     moves::refuse_locked(&thread)?;
     if !Path::new(&thread.cwd).is_dir() {
