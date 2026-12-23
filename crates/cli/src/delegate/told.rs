@@ -158,10 +158,10 @@ impl Row<'_> {
                 lines.push(format!("  waiting for: {} ({})", one_line(r#for, 200), elapsed(*since, now)));
             }
             Some(BackgroundWait::Interrupted { r#for, reason, .. }) => {
-                let why = reason.words();
                 lines.push(format!(
-                    "  interrupted: {} ended without waking it ({why}); boite send {id} \"<instruction>\" resumes it",
-                    one_line(r#for, 200)
+                    "  interrupted: {} ended without waking it ({}); boite send {id} \"<instruction>\" resumes it",
+                    one_line(r#for, 200),
+                    reason.words()
                 ));
             }
             None => {}

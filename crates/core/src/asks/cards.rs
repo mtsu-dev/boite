@@ -10,13 +10,15 @@ use crate::{
 };
 use api::{
     MessageId, QuestionId, ThreadId, Time, TurnId,
+    mails::AccessAsk,
     messages::{Head, MessageState, Part, Role},
     mochi_settings,
-    questions::{AskAnswer, AskParams, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption},
+    questions::{AskAnswer, AskParams, Asked, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption},
     settings::SettingAsk,
     threads::Thread,
     turns::Turn,
 };
+use rusqlite::Row;
 use serde_json::to_value;
 
 /// What a question has, whoever asks it.
@@ -32,11 +34,13 @@ pub struct Draw {
     pub model_switch: Option<bool>,
     pub open: Option<Page>,
     pub decision: Option<DecisionAsk>,
+    pub mail_access: Option<AccessAsk>,
 }
 
 impl Draw {
     pub fn question(self, thread_id: ThreadId, turn_id: TurnId, created_at: Time) -> Question {
-        let Self { text, options, allow_text, multiple, setting, agent_setting, model_switch, open, decision } = self;
+        let Self { text, options, allow_text, multiple, .. } = self;
+        let Self { setting, agent_setting, model_switch, open, decision, mail_access, .. } = self;
         Question {
             id: QuestionId::new(),
             thread_id,
@@ -51,6 +55,7 @@ impl Draw {
             model_switch,
             open,
             decision,
+            mail_access,
             created_at,
         }
     }
@@ -72,6 +77,7 @@ pub fn part(asked: &Question, started_at: Option<Time>, finished_at: Option<Time
         agent_setting: asked.agent_setting.as_ref().map(to_value).transpose()?,
         open: asked.open.clone(),
         decision: asked.decision.as_ref().map(to_value).transpose()?,
+        mail_access: asked.mail_access.as_ref().map(to_value).transpose()?,
     })
 }
 
@@ -143,6 +149,24 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
     raise(tx, Held { asked, ask: String::new(), place })?;
     threads::count_asks(tx, thread_id)?;
     Ok(id)
+}
+
+/// A question that an older Boite had open, in a conversation whose words are here. It waits where it is drawn, and says
+/// nothing again: whoever has to know heard of it there.
+pub fn take_over(tx: &mut Tx, asked: Question) -> Result<()> {
+    let sql = "SELECT message, idx FROM parts WHERE head ->> 'questionId' = ?2
+        AND message IN (SELECT seq FROM messages WHERE turn = ?1)";
+    let place = |row: &Row| Ok(Place { message: row.get(0)?, index: row.get::<_, i64>(1)? as usize });
+    let Some(place) = tx.all(sql, (asked.turn_id, asked.id), place)?.pop() else { return Ok(()) };
+    messages::edit(tx, place, |part| {
+        if let Part::Question { answer, .. } = part {
+            *answer = None;
+        }
+    })?;
+    let thread = asked.thread_id;
+    tx.emit(&Asked(asked.clone()));
+    tx.put(&Held { asked, ask: String::new(), place })?;
+    threads::count_asks(tx, thread)
 }
 
 /// What a question was about is settled without its answer.

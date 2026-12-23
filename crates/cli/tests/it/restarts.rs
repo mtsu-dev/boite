@@ -1,6 +1,6 @@
 //! The core ends in the middle of something, and another one takes its place.
 
-use crate::core::{Core, Folder, soon};
+use crate::core::{Core, Folder, runs, soon};
 use api::{
     composer, messages, questions, resources,
     turns::{self, TurnStatus},
@@ -47,7 +47,6 @@ async fn a_question_still_waits_after_a_restart() {
     core.stop().await;
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_agent_whose_core_never_comes_back_ends() {
     let folder = Folder::new();
@@ -58,8 +57,7 @@ async fn an_agent_whose_core_never_comes_back_ends() {
     let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
     core.crash().await;
 
-    let agent = format!("/proc/{agent}");
-    soon("nobody asks for it any more", async || !Path::new(&agent).exists()).await;
+    soon("nobody asks for it any more", async || !runs(agent)).await;
 }
 
 #[tokio::test]

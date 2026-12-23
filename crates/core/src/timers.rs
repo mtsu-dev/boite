@@ -4,7 +4,7 @@
 //! starts, before anybody connects.
 
 use crate::{
-    App, announcements, attachments, brain, council,
+    App, announcements, attachments, brain, contacts, council,
     error::{Error, Result, log},
     goals, group, letters, limits, mochis, moves,
     providers::updates,
@@ -12,7 +12,7 @@ use crate::{
     store::Tx,
     team, threads, transcripts, turns, update, worktrees,
 };
-use api::{CouncilId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
+use api::{CouncilId, MailboxId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -25,6 +25,8 @@ const LOOK: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Timer {
+    /// A mailbox that triggers read may have new mail.
+    Mail(MailboxId),
     /// Some requests are too old for a client to repeat.
     Requests,
     /// A conversation has been done, or deleted, for long enough.
@@ -89,11 +91,16 @@ pub enum Timer {
     Pack,
     /// A machine that was sending a conversation says nothing more.
     Arrival(String),
+    /// An invitation for a contact is too old.
+    Invitations,
+    /// A contact of several machines did not hear a request in time.
+    Asks,
 }
 
 impl Timer {
     fn fire(self, tx: &mut Tx) -> Result<()> {
         match self {
+            Self::Mail(mailbox) => mochis::mail::due(tx, mailbox),
             Self::Requests => turns::forget_requests(tx),
             Self::Tidy => threads::tidy(tx),
             Self::Retry(thread) => turns::due(tx, thread),
@@ -132,6 +139,8 @@ impl Timer {
                 moves::expire(tx, id);
                 Ok(())
             }
+            Self::Invitations => contacts::due(tx),
+            Self::Asks => contacts::late(tx),
         }
     }
 }
@@ -142,6 +151,12 @@ pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
     tx.execute(sql, (serde_json::to_string(timer)?, at))?;
     tx.then(|app| app.timers.notify_one());
     Ok(())
+}
+
+/// Sets one that is not set.
+pub fn set_first(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
+    let is_set = tx.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some();
+    if is_set { Ok(()) } else { set(tx, timer, at) }
 }
 
 /// What a timer was for is done.

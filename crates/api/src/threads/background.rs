@@ -25,6 +25,19 @@ pub enum BackgroundKind {
     Other,
 }
 
+impl BackgroundKind {
+    /// What one is called that has no name.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::Agent => "agent",
+            Self::Monitor => "monitor",
+            Self::Workflow => "workflow",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// What a row says of all that runs in the background.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BackgroundWork {
@@ -88,9 +101,9 @@ pub enum BackgroundState {
     Running,
     Completed,
     Error,
+    Cancelled,
     /// Its agent no longer tells of it, and did not say how it went.
     Ended,
-    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -193,9 +193,3 @@ pub fn answered(tx: &mut Tx, turn: &Turn, how: TurnStatus) -> Result<()> {
     }
     Ok(())
 }
-
-/// The sessions of accounts that a conversation can still come back to, which are not lost to anybody.
-pub fn kept(db: &Db, thread: ThreadId) -> Result<impl Iterator<Item = (AccountId, String)>> {
-    let saved = Left::of(db, thread)?.saved.into_iter();
-    Ok(saved.filter_map(|(account, saved)| Some((account, saved.session?))))
-}

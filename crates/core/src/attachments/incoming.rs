@@ -85,7 +85,7 @@ pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
     if let Some(thread) = thread_id {
         ctx.app.read(|view| refuse_large(view, thread))?;
     }
-    if host::room(&ctx.app.dir).is_some_and(|room| room < bytes.saturating_add(SPARE)) {
+    if host::room(&ctx.app.dir).is_some_and(|(free, _)| free < bytes.saturating_add(SPARE)) {
         refuse!("{}: not enough free space on this machine", limits::label(&file, 0));
     }
     let id = new_id();

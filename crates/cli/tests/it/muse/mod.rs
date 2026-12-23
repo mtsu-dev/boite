@@ -2,7 +2,7 @@
 
 mod real;
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, script};
 use api::{
     accounts::{self, AccountStatus, Login, LoginState},
     messages::Part,
@@ -11,16 +11,17 @@ use api::{
     turns::TurnStatus,
 };
 use serde_json::json;
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::{env::consts::EXE_SUFFIX, fs};
 
 /// Puts a release of Muse in the home of the test, beside a launcher that is not to be started.
-fn install(folder: &Folder, release: &str, script: &str) {
-    let bin = folder.path().join("home/.local/bin");
-    fs::create_dir_all(&bin).unwrap();
-    for (name, script) in [("muse".to_string(), "exit 1"), (format!("muse-bin-{release}"), script)] {
-        fs::write(bin.join(&name), format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(bin.join(name), PermissionsExt::from_mode(0o755)).unwrap();
+fn install(folder: &Folder, release: &str, text: &str) {
+    let there = if cfg!(windows) { "home/AppData/Local/Programs/muse" } else { "home/.local/bin" };
+    let bin = folder.path().join(there);
+    let launcher = script(&bin.join("muse"), "exit 1");
+    if cfg!(windows) {
+        fs::rename(launcher, bin.join("muse.cmd")).unwrap();
     }
+    script(&bin.join(format!("muse-bin-{release}")), text);
     fs::write(bin.join(".muse-version"), format!("{release}\n")).unwrap();
 }
 
@@ -114,7 +115,7 @@ async fn the_whole_way_with_a_muse_of_this_test() {
 
     // Another release takes the place of the one that was found, while the core runs.
     let mut core = Core::start(&folder).await;
-    fs::remove_file(folder.path().join("home/.local/bin/muse-bin-1.4.14-R1")).unwrap();
+    fs::remove_file(folder.path().join(format!("home/.local/bin/muse-bin-1.4.14-R1{EXE_SUFFIX}"))).unwrap();
     install(&folder, "1.4.15-R1", HOST);
     core.subscribe(thread.id).await;
     let turn = core.prompt(thread.id, "go on").await;

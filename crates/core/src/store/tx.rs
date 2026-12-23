@@ -163,7 +163,7 @@ impl Tx<'_> {
 
     /// Tells the clients, once this is true.
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.told.push(Told::Frame(To::Audience(event.audience(), E::HEARERS), Frame::event(event)));
+        self.told.push(Told::Frame(To::hearers(event), Frame::event(event)));
     }
 
     /// The same of a message that is being written.
@@ -220,6 +220,9 @@ impl Tx<'_> {
     fn commit(&mut self) -> Result<Vec<Effect>> {
         for id in self.threads.keys().copied().collect::<Vec<_>>() {
             far::stir(self, id)?;
+        }
+        if !self.threads.is_empty() || !self.projects.is_empty() {
+            self.then(|app| app.panel_apps.stir());
         }
         let schedule = if self.schedule { Some(turns::schedule(self)?) } else { None };
         for id in take(&mut self.projects) {

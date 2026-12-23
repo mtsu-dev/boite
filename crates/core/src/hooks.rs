@@ -101,28 +101,31 @@ fn status(app: &'static App) -> Result<Status> {
     let providers = app.providers.available().into_iter().map(|provider| {
         let runs_hooks = provider.can("hooks");
         let own = accounts.iter().filter(|account| runs_hooks && account.provider_id == provider.id);
-        hooks::Provider {
+        let accounts = own.filter_map(|account| shared(app, &provider, account).transpose()).collect::<Result<_>>()?;
+        Ok(hooks::Provider {
             provider_id: provider.id.clone(),
             name: provider.name.clone(),
             runs_hooks,
             reports: runs_hooks && matches!(provider.protocol, Some(Protocol::Claude | Protocol::Codex)),
             sources: provider.hook_sources.iter().filter(|_| runs_hooks).map(|from| source(&provider, from)).collect(),
-            accounts: own.filter_map(|account| shared(&provider, account)).collect(),
+            accounts,
             counts: counts.get(&provider.id).copied().unwrap_or_default(),
-        }
+        })
     });
-    Ok(Status { since: app.hooks.since, providers: providers.collect(), recent })
+    Ok(Status { since: app.hooks.since, providers: providers.collect::<Result<_>>()?, recent })
 }
 
-fn shared(provider: &Provider, account: &Account) -> Option<Shared> {
-    let missed = share::missed(provider, Path::new(account.isolation_dir.as_ref()?)).into_iter();
-    let mut problems: Vec<_> =
-        missed.map(|path| Missed { path, message: "This account has its own.".into() }).collect();
-    if provider.shared.is_empty() {
-        let message = format!("{} does not say what its accounts share, so this one has none.", provider.name);
-        problems.push(Missed { path: String::new(), message });
-    }
-    Some(Shared { account_id: account.id, label: account.label.clone(), problems })
+/// Brought up to date for this, as at the start of its agent: two accounts can share the files this writes.
+fn shared(app: &'static App, provider: &Provider, account: &Account) -> Result<Option<Shared>> {
+    let Some(folder) = &account.isolation_dir else { return Ok(None) };
+    let problems = if provider.shared.is_empty() {
+        let message =
+            format!("{} does not say what a separate account shares, so it runs none of your hooks", provider.name);
+        vec![Missed { path: String::new(), message }]
+    } else {
+        app.write(|_| Ok(share::prepare(provider, Path::new(folder))))?
+    };
+    Ok(Some(Shared { account_id: account.id, label: account.label.clone(), problems }))
 }
 
 fn source(provider: &Provider, HookSource { variable, path, format }: &HookSource) -> Source {

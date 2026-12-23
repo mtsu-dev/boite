@@ -6,6 +6,7 @@ use crate::{
     DEVICE, Done, Json, ProjectId, ThreadId, Time,
     call::{events, methods},
     none,
+    plugins::Actor,
     threads::ThreadParams,
 };
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,9 @@ pub struct Todo {
     pub status: TodoStatus,
     /// The conversation it was last changed from.
     pub thread_id: Option<ThreadId>,
+    /// The plugin that last changed it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub plugin: Option<Actor>,
     pub created_at: Time,
     pub updated_at: Time,
 }

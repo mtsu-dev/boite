@@ -17,6 +17,10 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--not-done", true),
     ("--review", true),
     ("--last", true),
+    ("--state-version", true),
+    ("--mission", true),
+    ("--state", true),
+    ("--version", true),
     ("--name", true),
     ("--title", true),
     ("--model", true),
@@ -41,6 +45,8 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--timeout", true),
     ("--limit", true),
     ("--why", true),
+    ("--ref", true),
+    ("--remove", true),
     ("--force", false),
     ("--mochi", true),
     ("--skip", false),
@@ -71,6 +77,10 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--query", true),
     ("--now", false),
     ("--wait", false),
+    ("--contact", true),
+    ("--to", true),
+    ("--new", false),
+    ("--share", false),
     ("--before", true),
     ("--entry", true),
     ("--offset", true),
@@ -107,9 +117,18 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--crop", true),
     ("--seconds", true),
     ("--fps", true),
+    ("--session", true),
+    ("--after", true),
+    ("--kinds", true),
 ];
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];
+
+/// Whether a value follows this word, when it is an option that every command takes.
+pub fn common(word: &str) -> Option<bool> {
+    let known = OPTIONS.iter().find(|(name, _)| *name == word && COMMON.contains(name));
+    known.map(|(_, has_value)| *has_value)
+}
 
 #[derive(Debug, Default)]
 pub struct Args {

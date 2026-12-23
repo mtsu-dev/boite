@@ -233,7 +233,7 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
     Ok(Spawned {
         thread: threads::one(view, id)?,
         turn_id,
-        address: Address { core_id: HERE.into(), thread_id: id },
+        address: Address { core_id: HERE.into(), thread_id: id.into() },
         project: project.map(|project| project.name).unwrap_or_default(),
         machine: None,
     })
@@ -267,7 +267,7 @@ pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let letter = letters::new(tx, name, Origin::Agent, &thread, starter.as_ref().unwrap_or(&thread), text);
     let letter = match machine {
         Some(core_id) => Letter {
-            to: Address { core_id, thread_id: by.thread_id },
+            to: Address { core_id, thread_id: by.thread_id.into() },
             to_title: by.title,
             to_machine: by.machine.unwrap_or_default(),
             ..letter

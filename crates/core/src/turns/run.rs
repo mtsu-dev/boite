@@ -204,7 +204,7 @@ impl Run {
                 Ok(())
             }
             (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
-            (Event::Over { id, how }, _) => background::over(tx, thread_id, &mut self.background, &id, how),
+            (Event::Over { id, state }, _) => background::over(tx, thread_id, &mut self.background, &id, state),
             (Event::Begin { text, label }, None) => {
                 self.turn = Some(alone::begun(tx, thread_id, text, label)?);
                 Ok(())

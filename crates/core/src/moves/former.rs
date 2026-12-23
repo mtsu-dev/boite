@@ -1,5 +1,5 @@
 //! The moves of the Boite before this one. One that was done leads where it led, and a machine that asks again for what
-//! came here gets the same answer. One that was under way is over: nobody goes on with it here.
+//! came here gets the same answer. One that was under way is over, unless this core is what that Boite became.
 
 use super::{
     Answer, Move,
@@ -21,16 +21,22 @@ pub struct Former {
 }
 
 /// In the change that brings in the row of the conversation.
-pub fn take_over(tx: &mut Tx, id: ThreadId, former: Option<Former>, note: Option<Notice>, why: &str) -> Result<()> {
+pub fn take_over(
+    tx: &mut Tx,
+    id: ThreadId,
+    former: Option<Former>,
+    note: Option<Notice>,
+    why: Option<&str>,
+) -> Result<()> {
     if note.is_some() {
         tx.edit(id, |thread: &mut Thread| thread.move_note = note)?;
     }
     let Some(Former { id: request, view }) = former else { return Ok(()) };
-    let state = match view {
-        State::Waiting { target } | State::Moving { target } | State::Confirming { target, .. } => {
+    let state = match (view, why) {
+        (State::Waiting { target } | State::Moving { target } | State::Confirming { target, .. }, Some(why)) => {
             State::Failed { target, reason: why.into() }
         }
-        over => over,
+        (state, _) => state,
     };
     put(tx, &Move { thread: id, request, state, mochi: None, at: tx.now })
 }

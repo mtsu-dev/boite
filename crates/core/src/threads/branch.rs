@@ -329,6 +329,8 @@ fn copy_to(
         first_unread_message_id: None,
         archived: false,
         archived_at: None,
+        archive_reason: None,
+        created_by: None,
         done_at: None,
         pinned: false,
         snoozed_until: None,

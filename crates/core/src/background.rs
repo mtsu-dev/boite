@@ -83,11 +83,22 @@ pub fn follow(
     known: &mut Vec<BackgroundRecord>,
     told: Vec<Background>,
 ) -> Result<()> {
-    let now = tx.now;
+    let (now, all) = (tx.now, ended(tx, thread_id)?);
     let thread = tx.get::<Thread>(thread_id)?;
+    // One that is over does not run again because a list comes late.
+    let is_over = |id: &str| {
+        all.iter().any(|record| {
+            record.task.id == id
+                && record.session_generation == thread.session_generation
+                && parent_turn_id.is_none_or(|turn| record.parent_turn_id == Some(turn))
+        })
+    };
     let mut before = std::mem::take(known);
     for Background { id, kind, description, tool_id } in told {
         let same = before.iter().position(|record| record.task.id == id).map(|index| before.remove(index));
+        if same.is_none() && is_over(&id) {
+            continue;
+        }
         let started_at = same.as_ref().map_or(now, |same| same.task.started_at);
         let task = BackgroundTask { id, kind, description, tool_id, started_at };
         known.push(match same {
@@ -106,7 +117,7 @@ pub fn follow(
             },
         });
     }
-    finish(tx, thread_id, before, BackgroundState::Ended, Some(BackgroundEnd::NoLongerReported))?;
+    finish(tx, thread_id, before, BackgroundState::Ended, BackgroundEnd::NoLongerReported, known)?;
     tell(tx, thread_id, known)
 }
 
@@ -114,23 +125,35 @@ pub fn follow(
 pub fn over(
     tx: &mut Tx,
     thread: ThreadId,
-    known: &mut [BackgroundRecord],
+    known: &mut Vec<BackgroundRecord>,
     id: &str,
-    how: BackgroundState,
+    state: BackgroundState,
 ) -> Result<()> {
-    let settle =
-        |record: &mut BackgroundRecord| (record.state, record.reason) = (how, Some(BackgroundEnd::ProviderReported));
-    if let Some(record) = known.iter_mut().find(|record| record.task.id == id) {
-        settle(record);
-        return Ok(());
+    let why = BackgroundEnd::ProviderReported;
+    if let Some(index) = known.iter().position(|record| record.task.id == id) {
+        let gone = vec![known.remove(index)];
+        finish(tx, thread, gone, state, why, known)?;
+        return tell(tx, thread, known);
     }
     let mut all = ended(tx, thread)?;
     let unsure =
         |record: &&mut BackgroundRecord| record.task.id == id && record.reason == Some(BackgroundEnd::NoLongerReported);
     let Some(record) = all.iter_mut().rev().find(unsure) else { return Ok(()) };
-    settle(record);
+    (record.state, record.reason) = (state, Some(why));
+    (record.observed_at, record.finished_at) = (tx.now, Some(tx.now));
     Ended(all).put(tx, thread)?;
+    wakes(tx, thread, known)?;
     tell(tx, thread, known)
+}
+
+/// Once nothing of it runs any more, an agent at rest has a while to go on by itself.
+fn wakes(tx: &mut Tx, thread: ThreadId, left: &[BackgroundRecord]) -> Result<()> {
+    if !left.is_empty() || turns::has_running(tx, thread)? {
+        return Ok(());
+    }
+    let at = tx.now + GRACE;
+    timers::set(tx, &Timer::Woken(thread), at)?;
+    team::wakes_by(tx, thread, at)
 }
 
 /// What a turn had left running that ended since without being done, and what became of it.
@@ -151,8 +174,12 @@ pub fn left_by(db: &Db, turn: &Turn) -> Result<Option<(String, Interruption)>> {
 
 /// What some of them are about.
 pub fn names(records: &[BackgroundRecord]) -> String {
-    let mut names: Vec<&str> = vec![];
-    for name in records.iter().map(|record| record.task.description.trim()) {
+    let mut names = vec![];
+    for BackgroundRecord { task, .. } in records {
+        let name = match task.description.trim() {
+            "" => task.kind.word(),
+            name => name,
+        };
         if !names.contains(&name) {
             names.push(name);
         }
@@ -162,7 +189,7 @@ pub fn names(records: &[BackgroundRecord]) -> String {
 
 /// Its agent is about to be closed, because a person stopped all of it.
 pub fn cancel(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) -> Result<()> {
-    finish(tx, thread, std::mem::take(known), BackgroundState::Cancelled, None)?;
+    finish(tx, thread, std::mem::take(known), BackgroundState::Cancelled, BackgroundEnd::SessionEnded, known)?;
     tell(tx, thread, known)
 }
 
@@ -176,8 +203,8 @@ pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, wh
     let last = "SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1";
     let shown = tx.one::<TurnId>(last, [thread])?.map(|turn| show(tx, thread, turn, &text)).transpose()?;
     owe(tx, thread, format!("[Boite: {text} Check the work before rerunning it.]"), shown.map(|at| (at, text)))?;
-    let how = if why == BackgroundEnd::CoreRestarted { BackgroundState::Cancelled } else { BackgroundState::Ended };
-    finish(tx, thread, std::mem::take(known), how, Some(why))?;
+    let state = if why == BackgroundEnd::CoreRestarted { BackgroundState::Cancelled } else { BackgroundState::Ended };
+    finish(tx, thread, std::mem::take(known), state, why, known)?;
     tell(tx, thread, known)
 }
 
@@ -269,28 +296,34 @@ pub fn forget_loss(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     Lost::forget(tx, thread)
 }
 
+/// Some of them run no more, and these still do.
 fn finish(
     tx: &mut Tx,
     thread: ThreadId,
     gone: Vec<BackgroundRecord>,
     state: BackgroundState,
-    reason: Option<BackgroundEnd>,
+    reason: BackgroundEnd,
+    left: &[BackgroundRecord],
 ) -> Result<()> {
     if gone.is_empty() {
         return Ok(());
     }
     let now = tx.now;
-    if reason != Some(BackgroundEnd::NoLongerReported) {
-        team::work_ended(tx, thread, &gone, reason)?;
-    } else if !turns::has_running(tx, thread)? {
-        timers::set(tx, &Timer::Woken(thread), now + GRACE)?;
+    if matches!(reason, BackgroundEnd::NoLongerReported | BackgroundEnd::ProviderReported) {
+        wakes(tx, thread, left)?;
+    } else {
+        // Whoever stopped it knows.
+        let is_known = state == BackgroundState::Cancelled && reason == BackgroundEnd::SessionEnded;
+        team::work_ended(tx, thread, &gone, reason, !is_known)?;
     }
     let mut all = ended(tx, thread)?;
-    all.extend(gone.into_iter().map(|record| {
-        // Its agent may have said it before.
-        let is_open = record.state == BackgroundState::Running;
-        let (state, reason) = if is_open { (state, reason) } else { (record.state, record.reason) };
-        BackgroundRecord { state, reason, observed_at: now, finished_at: Some(now), ..record }
+    let (reason, finished_at) = (Some(reason), Some(now));
+    all.extend(gone.into_iter().map(|record| BackgroundRecord {
+        state,
+        reason,
+        observed_at: now,
+        finished_at,
+        ..record
     }));
     all.drain(..all.len().saturating_sub(KEPT));
     Ended(all).put(tx, thread)?;

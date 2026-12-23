@@ -17,7 +17,7 @@ use api::{
 use serde_json::{Value, json};
 
 /// Everything a turn wrote, in all its messages.
-async fn said(core: &mut Core, thread: ThreadId, prompt: &str) -> String {
+pub async fn said(core: &mut Core, thread: ThreadId, prompt: &str) -> String {
     let turn = core.turn(thread, prompt).await.id;
     let messages = core.messages(thread).await;
     let own = messages.iter().filter(|message| message.head.turn_id == turn && message.head.role != Role::User);
@@ -100,12 +100,12 @@ async fn an_agent_starts_a_conversation_and_has_its_first_answer() {
 
     // What it answered wakes the one that started it.
     let turn = core.hear::<Finished>(|event| event.0.thread_id == from).await.0;
-    assert_eq!(turn.execution.operation, Some(Operation::Delegation));
+    assert_eq!(turn.execution.operation, Some(Operation::Coordination));
     let first = core.messages(made).await.remove(0);
     holds(&words(&first.parts), &["This thread was started by the agent of thread \"", "not typed by the user."]);
     let answer = letters(&core, from).await;
     assert_eq!(answer.len(), 1);
-    assert_eq!((answer[0].letter.from.thread_id, answer[0].letter.origin), (made, Origin::Agent));
+    assert_eq!((&answer[0].letter.from.thread_id, answer[0].letter.origin), (&made.into(), Origin::Agent));
     let refusal = "a thread an agent started cannot start another until the user writes in it; ask the agent of";
     holds(&answer[0].letter.text, &["Helper: done\n", refusal]);
 
@@ -254,7 +254,7 @@ async fn an_agent_asks_another_and_gets_one_answer() {
 
     let asking = core.prompt(one, &commands([&format!("send {other} Which colour? --wait --timeout 60")])).await.id;
     let woken = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
-    assert_eq!(woken.execution.operation, Some(Operation::Delegation));
+    assert_eq!(woken.execution.operation, Some(Operation::Coordination));
     let question = letters(&core, other).await.remove(0).letter;
     let heard = core.last_words(other).await;
     holds(
@@ -320,7 +320,7 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     // One that is paused hears it all later.
     core.ask::<talk::Configure>(allow(near, "brief", true)).await;
     said(&mut core, one, &write(near)).await;
-    assert_eq!(letters(&core, near).await[0].letter.status, LetterStatus::Queued);
+    assert_eq!(letters(&core, near).await[0].letter.status, LetterStatus::Received);
     assert!(core.messages(near).await.is_empty());
     core.crash().await;
     let mut core = Core::start(&folder).await;

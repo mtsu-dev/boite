@@ -119,6 +119,9 @@ pub enum Part {
         /// The [`DecisionAsk`](crate::questions::DecisionAsk) it is the card of, or one of an older Boite.
         #[serde(default, skip_serializing_if = "none")]
         decision: Option<Value>,
+        /// The [`AccessAsk`](crate::mails::AccessAsk) it is the card of, or one of an older Boite.
+        #[serde(default, skip_serializing_if = "none")]
+        mail_access: Option<Value>,
     },
     /// Its ids are plain text: those of an older Boite look otherwise.
     SecretRequest {

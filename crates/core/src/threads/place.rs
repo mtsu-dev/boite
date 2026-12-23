@@ -15,11 +15,7 @@ use api::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{
-    fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 use tokio::task::spawn_blocking;
 
 use super::UNTITLED;
@@ -142,11 +138,7 @@ pub fn waiting(db: &Db) -> Result<usize> {
 
 /// Erases a folder, which may be gone already.
 pub async fn erase(folder: PathBuf) -> Result<()> {
-    let erased = spawn_blocking(move || fs::remove_dir_all(folder)).await.map_err(anyhow::Error::from)?;
-    match erased {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
-    }
+    Ok(spawn_blocking(move || host::remove_folder(&folder)).await??)
 }
 
 /// Whether a conversation or a project is in a folder.
@@ -181,11 +173,11 @@ fn within(project: &Project, cwd: &str) -> Result<String> {
         Error::Because(format!("cwd: {cwd} {why}."), data)
     };
     let folder = Path::new(&project.path).join(cwd);
-    let real = folder.canonicalize().map_err(|_| wrong("does not exist"))?;
+    let real = host::real(&folder).map_err(|_| wrong("does not exist"))?;
     if !real.is_dir() {
         return Err(wrong("is not a folder"));
     }
-    let root = Path::new(&project.path).canonicalize().map_err(|_| wrong("has no project any more"))?;
+    let root = host::real(&project.path).map_err(|_| wrong("has no project any more"))?;
     if real == root || !real.starts_with(root) {
         return Err(wrong("is not inside the project"));
     }

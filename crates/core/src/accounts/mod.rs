@@ -3,16 +3,18 @@
 //! The first one is the login the agent already uses on this machine. Every other has a folder of its own, which the
 //! agent takes for the person's: it keeps the login there, and finds [what they share](share) with the others.
 
+pub mod identity;
 pub mod logins;
 pub mod share;
 
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    gateway, limits,
+    gateway, limits, mochis,
     providers::{AuthKind, Provider, behind, models},
     router::{Ctx, Routes},
     store::{Db, Row, Tx},
+    token, turns,
 };
 use agents::{Env, Protocol, Session};
 use api::{
@@ -20,18 +22,20 @@ use api::{
     accounts::{
         self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, Removed, RenameParams, Updated,
     },
+    threads::Thread,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
 };
 use tokio::task::spawn_blocking;
 
 /// The agents whose own login a person took out of Boite: it does not come back by itself.
 const REMOVED: &str = "accounts.removed";
+/// An agent that ran `agy` for each prompt. Another one has its place.
+const RETIRED: &str = "antigravity-cli";
 /// The accounts whose login their agent refused, whatever the files say, until something shows that it works again.
 const REFUSED: &str = "accounts.refused";
 
@@ -50,7 +54,10 @@ impl Row for Account {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<List>(|view, _| view.rows("ORDER BY rowid", []));
+    routes.read::<List>(|view, _| {
+        identity::learn(view.app);
+        view.rows("ORDER BY rowid", [])
+    });
     routes.read::<accounts::Threads>(|view, Named { account_id }| {
         let sql = "SELECT count(*) FROM threads WHERE parent IS NULL AND data ->> 'accountId' = ?1";
         Ok(Count { count: view.one(sql, [account_id])?.unwrap_or(0) })
@@ -60,7 +67,9 @@ pub fn routes(routes: &mut Routes) {
         let label = checked(&label)?;
         tx.edit(account_id, |account: &mut Account| account.label = label)
     });
-    routes.write::<accounts::Check>(|tx, CheckParams { account_id, refresh }| look(tx, account_id, refresh));
+    routes.call::<accounts::Check, _>(|Ctx { app, .. }, CheckParams { account_id, refresh }| async move {
+        if refresh { identity::check(app, account_id).await } else { app.write(|tx| look(tx, account_id, false)) }
+    });
     routes.call::<accounts::Remove, _>(remove);
     logins::routes(routes);
 }
@@ -78,6 +87,37 @@ pub fn seed(tx: &mut Tx) -> Result<()> {
             tx.put(&new(tx, &provider, "Default".into(), provider.isolation.always_isolated)?)?;
         }
     }
+    Ok(())
+}
+
+/// Whether the agent of a conversation can take more work: it is on, and its account is still here.
+pub fn is_usable(tx: &Tx, thread: &Thread) -> Result<bool> {
+    let is_on = tx.app.providers.get(&thread.provider_id).is_ok_and(|provider| provider.is_on().is_ok());
+    Ok(is_on && tx.find::<Account>(thread.account_id)?.is_some())
+}
+
+/// What an older core left: the accounts of an agent that Boite no longer has, and what it read of the others.
+pub fn start(app: &'static App) -> Result<()> {
+    let gone = app.write(|tx| {
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            tx.rows::<Account>("", [])?.into_iter().partition(|account| account.provider_id == RETIRED);
+        for account in &gone {
+            forget(tx, account)?;
+            log!(Info, "removed the account {} of {RETIRED}, which Boite no longer has", account.id);
+        }
+        // Read anew: how it is found out changes with the versions of Boite and of the agents.
+        for account in kept.iter().filter(|account| account.status == AccountStatus::Unauthenticated) {
+            look(tx, account.id, false)?;
+        }
+        Ok(gone)
+    })?;
+    spawn_blocking(move || {
+        for account in gone {
+            if let Err(error) = host::remove_folder(&folder(app, account.id)) {
+                log!("the folder of account {}: {error}", account.id);
+            }
+        }
+    });
     Ok(())
 }
 
@@ -113,15 +153,20 @@ fn add(app: &'static App, asked: AddParams) -> Result<Account> {
 fn checked(label: &str) -> Result<String> {
     let label = label.trim();
     if !(1..=100).contains(&label.chars().count()) {
-        return Err(Error::Invalid("The name must have 1 to 100 characters.".into()));
+        return Err(Error::Invalid("label: expected 1 to 100 characters".into()));
     }
     Ok(label.into())
+}
+
+/// Where an account has its login, unless it is the one that the agent already uses.
+fn folder(app: &App, id: AccountId) -> PathBuf {
+    app.dir.join("accounts").join(id.to_string())
 }
 
 /// An account whose folder is ready, and which the journal does not have yet.
 fn new(tx: &Tx, provider: &Provider, label: String, isolated: bool) -> Result<Account> {
     let id = AccountId::new();
-    let folder = tx.app.dir.join("accounts").join(id.to_string());
+    let folder = folder(tx.app, id);
     let mut account = Account {
         id,
         provider_id: provider.id.clone(),
@@ -132,7 +177,7 @@ fn new(tx: &Tx, provider: &Provider, label: String, isolated: bool) -> Result<Ac
         created_at: Time::now(),
         login_revision: None,
     };
-    prepare(provider, &account);
+    prepare(tx.app, provider, &account);
     account.status = standing(tx, provider, account.isolation_dir.as_deref())?;
     Ok(account)
 }
@@ -142,7 +187,7 @@ fn new(tx: &Tx, provider: &Provider, label: String, isolated: bool) -> Result<Ac
 pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result<(Protocol, Session, Env)> {
     let provider = app.providers.get(&account.provider_id)?;
     let (protocol, program) = provider.runnable()?;
-    prepare(&provider, account);
+    prepare(app, &provider, account);
     let mut session = Session {
         program: behind(program),
         args: provider.args.clone(),
@@ -157,12 +202,14 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
 }
 
 /// Makes the folder of an account ready for its agent, which starts right after. What cannot be shared is no reason
-/// not to work.
-fn prepare(provider: &Provider, account: &Account) {
-    if let Some(folder) = &account.isolation_dir
-        && let Err(error) = share::prepare(provider, Path::new(folder))
-    {
-        log!("account {}: {error:?}", account.id);
+/// not to work, and is told once.
+fn prepare(app: &App, provider: &Provider, account: &Account) {
+    let Some(folder) = &account.isolation_dir else { return };
+    let missed = share::prepare(provider, Path::new(folder));
+    let said: Vec<_> = missed.iter().map(|missed| format!("{}: {}", missed.path, missed.message)).collect();
+    let before = app.missed.lock().insert(account.id, said.clone()).unwrap_or_default();
+    if said != before && !said.is_empty() {
+        log!("accounts: {} ({}) does not share {}", account.label, provider.id, said.join("; "));
     }
 }
 
@@ -185,6 +232,12 @@ pub fn homes(app: &'static App) -> Result<Vec<PathBuf>> {
         homes.extend(own.filter_map(|variable| share::home(&provider, variable)));
     }
     Ok(homes)
+}
+
+/// The first file an agent keeps its login in, from its folder.
+pub fn session_file(provider: &Provider) -> Option<&str> {
+    let own = provider.profile.session.as_ref().filter(|files| !files.is_empty());
+    own.unwrap_or(&provider.auth.session).first().map(String::as_str)
 }
 
 /// Whether an agent can work with a login. Whoever the gateway serves needs none.
@@ -234,8 +287,11 @@ pub fn first_choice<'a>(accounts: impl IntoIterator<Item = &'a Account>) -> Opti
 fn look(tx: &mut Tx, id: AccountId, anew: bool) -> Result<Account> {
     let account = tx.get::<Account>(id)?;
     if anew || !tx.document::<BTreeSet<AccountId>>(REFUSED)?.contains(&id) {
-        let provider = tx.app.providers.get(&account.provider_id)?;
-        let status = standing(tx, &provider, account.isolation_dir.as_deref())?;
+        // Nobody can work with that of an agent whose file is gone.
+        let status = match tx.app.providers.get(&account.provider_id) {
+            Ok(provider) => standing(tx, &provider, account.isolation_dir.as_deref())?,
+            Err(_) => AccountStatus::Error,
+        };
         set_status(tx, id, status)?;
     }
     tx.get(id)
@@ -257,19 +313,43 @@ pub fn check_login(tx: &mut Tx, id: AccountId) -> Result<()> {
 
 /// What is known now of the login of an account.
 pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<()> {
-    if tx.find::<Account>(id)?.is_some_and(|account| account.status != status) {
+    if let Some(account) = tx.find::<Account>(id)?.filter(|account| account.status != status) {
+        tell_status(&account, status);
         tx.edit(id, |account: &mut Account| account.status = status)?;
         forget_refusal(tx, id)?;
     }
     Ok(())
 }
 
+/// Never who the account is.
+fn tell_status(account: &Account, status: AccountStatus) {
+    let Account { id, provider_id, status: before, .. } = account;
+    match status {
+        AccountStatus::Ok => log!(Info, "Account {id} of {provider_id} went from {before} to {status}"),
+        _ => log!("Account {id} of {provider_id} went from {before} to {status}"),
+    }
+}
+
+/// Somebody signed in to an account, who may be someone else than before.
+fn connect(tx: &mut Tx, id: AccountId, found: AccountStatus) -> Result<()> {
+    tx.edit(id, |account: &mut Account| {
+        account.status = found;
+        account.login_revision = Some(token::id::<12>(""));
+    })?;
+    forget_refusal(tx, id)?;
+    limits::forget(tx, id, false)
+}
+
 /// An agent refused the login of its account.
 pub fn signed_out(tx: &mut Tx, id: AccountId) -> Result<()> {
+    *tx.app.checks.refusals.lock().entry(id).or_default() += 1;
     set_status(tx, id, AccountStatus::Unauthenticated)?;
     let mut refused: BTreeSet<AccountId> = tx.document(REFUSED)?;
-    refused.insert(id);
-    tx.put_document(REFUSED, &refused)
+    if refused.insert(id) {
+        log!("The agent rejected the login of account {id}; it is marked signed out");
+        tx.put_document(REFUSED, &refused)?;
+    }
+    Ok(())
 }
 
 fn forget_refusal(tx: &mut Tx, id: AccountId) -> Result<()> {
@@ -280,39 +360,75 @@ fn forget_refusal(tx: &mut Tx, id: AccountId) -> Result<()> {
     Ok(())
 }
 
-/// The account goes with its login. Its conversations stay, and wait for another.
-async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
-    let app = ctx.app;
-    logins::cancel(app, account_id).await?;
-    spawn_blocking(move || {
-        app.write(|tx| {
-            let account = tx.get::<Account>(account_id)?;
-            let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
-                        AND data ->> '$.execution.accountId' = ?1 LIMIT 1";
-            if tx.one::<i64>(busy, [account_id])?.is_some() {
-                refuse!(
-                    "{} is at work in a conversation. Stop it, or wait for it, before you remove it.",
-                    account.label
-                );
-            }
-            if account.isolation_dir.is_none() {
-                let mut removed: BTreeSet<String> = tx.document(REMOVED)?;
-                removed.insert(account.provider_id);
-                tx.put_document(REMOVED, &removed)?;
-            }
-            tx.remove::<Account>(account_id)?;
-            forget_refusal(tx, account_id)?;
-            limits::forget(tx, account_id, true)?;
-            models::forget(tx, account_id)?;
-            tx.emit(&Removed { account_id });
-            Ok(())
-        })?;
-        // Never what the row says: a folder of ours, or none. The folders it shares are links, which go alone.
-        let folder = app.dir.join("accounts").join(account_id.to_string());
-        if folder.exists() {
-            fs::remove_dir_all(folder)?;
+/// Another login took the place of the one that these accounts had.
+pub fn changed_hands(tx: &mut Tx, which: impl Fn(&Account) -> bool) -> Result<()> {
+    for account in tx.rows::<Account>("", [])?.iter().filter(|account| which(account)) {
+        if let Ok(provider) = tx.app.providers.get(&account.provider_id) {
+            let found = standing(tx, &provider, account.isolation_dir.as_deref())?;
+            connect(tx, account.id, found)?;
+            models::forget(tx, account.id)?;
         }
-        Ok(DONE)
-    })
-    .await?
+    }
+    limits::tell(tx)
+}
+
+/// The account goes with its login. Its conversations stay, and wait for another.
+async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
+    let app = ctx.app;
+    app.read(|view| removable(view, id))?;
+    logins::cancel(app, id).await?;
+    let _left = app.errands.clear(id).await;
+    app.write(|tx| {
+        // Something may have begun meanwhile.
+        let account = removable(tx, id)?;
+        if account.isolation_dir.is_none() {
+            let mut removed: BTreeSet<String> = tx.document(REMOVED)?;
+            removed.insert(account.provider_id.clone());
+            tx.put_document(REMOVED, &removed)?;
+        }
+        forget(tx, &account)?;
+        // An idle agent still has the login.
+        turns::let_go(tx, "providerId", &account.provider_id)
+    })?;
+    // Never what the row says: a folder of ours, or none. The folders it shares are links, which go alone.
+    let folder = folder(app, id);
+    let place = folder.display().to_string();
+    if let Err(error) = spawn_blocking(move || host::remove_folder(&folder)).await? {
+        refuse!("The account is removed, but {place} could not be deleted: {error}");
+    }
+    Ok(DONE)
+}
+
+/// Only an account that nothing runs on can go.
+fn removable(db: &Db, id: AccountId) -> Result<Account> {
+    let account = db.get::<Account>(id)?;
+    if mochis::uses(db, id)? {
+        refuse!(
+            { "accountId": id },
+            "this account is used by a mochi; choose another account in its settings first"
+        );
+    }
+    let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
+                AND data ->> '$.execution.accountId' = ?1 LIMIT 1";
+    if db.one::<i64>(busy, [id])?.is_some() {
+        refuse!(
+            { "accountId": id },
+            "this account is running a turn; stop it or wait for it before removing the account"
+        );
+    }
+    Ok(account)
+}
+
+/// Takes an account and all that is known of it out of the journal.
+fn forget(tx: &mut Tx, account: &Account) -> Result<()> {
+    let account_id = account.id;
+    tx.remove::<Account>(account_id)?;
+    tx.app.missed.lock().remove(&account_id);
+    tx.app.checks.refusals.lock().remove(&account_id);
+    forget_refusal(tx, account_id)?;
+    limits::forget(tx, account_id, true)?;
+    models::forget(tx, account_id)?;
+    mochis::revoke(tx, account_id)?;
+    tx.emit(&Removed { account_id });
+    Ok(())
 }

@@ -91,7 +91,7 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
         let by =
             json!({ "threadId": thread_id, "title": title, "projectId": project_id, "project": of, "machine": name });
         let more = [("displayText".to_string(), json!(start.task)), ("startedBy".to_string(), by)];
-        let text = spawn::brief(parent, Some((name, &project.name)), &child, &start.task)?;
+        let text = spawn::brief(&stand_in, Some((name, &project.name)), &child, &start.task)?;
         turns::begin_with(tx, &child, Text { text, more: more.into_iter().collect(), ..Text::default() })?;
         Ok(child.id)
     })?;
@@ -309,7 +309,7 @@ pub async fn letter(app: &'static App, from: Member, words: Words) -> Result<Rec
         let from = Correspondent {
             core_id: guest.machine,
             machine: guest.name,
-            thread_id: parent,
+            thread_id: parent.into(),
             title: guest.title,
             status: ThreadStatus::Idle,
             project: Some(guest.project),

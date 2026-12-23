@@ -4,12 +4,13 @@
 use crate::{
     error::{Error, Result, refuse},
     hub::To,
+    plugins,
     router::Routes,
     store::{Db, Document, Tx},
     token,
 };
 use api::{
-    AGENT, Audience, DONE, Done, ProjectId, ThreadId,
+    AGENT, Audience, DONE, Done, Event, ProjectId, ThreadId,
     threads::Thread,
     todos::{Add, AddParams, List, Remove, RemoveParams, Todo, TodoStatus, Update, UpdateParams, Updated},
 };
@@ -54,7 +55,7 @@ fn put(tx: &mut Tx, project_id: ProjectId, mut todos: Vec<Todo>) -> Result<()> {
     let agents = tx.app.hub.lock().agents();
     for thread in agents {
         if tx.find::<Thread>(thread)?.is_some_and(|thread| thread.project_id == Some(project_id)) {
-            tx.emit_to(To::Audience(Audience::Watchers(thread), AGENT), &updated);
+            tx.emit_to(To::Audience(Audience::Watchers(thread), AGENT, Updated::NAME), &updated);
         }
     }
     Ok(())
@@ -75,6 +76,7 @@ fn add(tx: &mut Tx, AddParams { thread_id, text }: AddParams) -> Result<Todo> {
         text: written(&text)?,
         status: TodoStatus::Open,
         thread_id: Some(thread_id),
+        plugin: plugins::actor(tx),
         created_at: tx.now,
         updated_at: tx.now,
     };
@@ -111,7 +113,7 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Todo> {
         todo.text = written(text)?;
     }
     todo.status = status.unwrap_or(todo.status);
-    (todo.thread_id, todo.updated_at) = (Some(asked.thread_id), tx.now);
+    (todo.thread_id, todo.plugin, todo.updated_at) = (Some(asked.thread_id), plugins::actor(tx), tx.now);
     let todo = todo.clone();
     put(tx, project, todos)?;
     Ok(todo)

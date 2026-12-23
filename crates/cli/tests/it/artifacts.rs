@@ -58,7 +58,7 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     core.turn(thread, &lines.join("\n")).await;
     // It reads the same calls as a proof does.
     core.call::<api::files::ListChanged>(params(json!({ "threadId": thread }))).await;
-    // The folder itself stays: Windows keeps the one an agent works in.
+    // On Windows the folder itself stays for as long as the agent works in it.
     fs::remove_dir_all(project.join("shots")).unwrap();
     fs::remove_file(project.join("film.mp4")).unwrap();
 

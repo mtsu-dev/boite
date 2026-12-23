@@ -161,7 +161,7 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
 }
 
 /// What the running turn of a conversation wants its agent started with, or the next one.
-fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
+fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
     let its = left::session(db, &thread, turn.as_ref())?;
@@ -171,7 +171,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
 
 /// The same for what was chosen, whether the conversation is there or not, in the session it goes on from.
 fn outfit(
-    app: &App,
+    app: &'static App,
     db: &Db,
     thread: Thread,
     execution: Execution,

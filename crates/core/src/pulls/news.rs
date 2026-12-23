@@ -1,7 +1,7 @@
 //! What is new on a pull request: a pure function of what an agent was told and of what GitHub shows now, and the
 //! words it is told in.
 
-use super::remarks::Remark;
+use super::{former::Known, remarks::Remark};
 use api::{
     pulls::{BaseFailure, Checks, LinkedPullRequest, PullState, Queue, Seen},
     triggers::Moment,
@@ -138,6 +138,14 @@ impl Run {
     fn line(&self) -> String {
         let how = if self.conclusion == "FAILURE" { String::new() } else { format!(" ({})", plain(&self.conclusion)) };
         format!("{}{how}{}", self.name, after(&self.url))
+    }
+}
+
+impl From<Known> for Memory {
+    fn from(known: Known) -> Self {
+        let Known { head, passed, conflicting, behind, queued, remarks_through, remark_ids } = known;
+        let (head, through, remarks) = (head.unwrap_or_default(), remarks_through, remark_ids);
+        Self { head, passed, conflicting, behind, queued, through, remarks, ..Self::default() }
     }
 }
 
@@ -335,6 +343,11 @@ pub fn after(url: &str) -> String {
 impl Change {
     fn new(kind: Kind, on: &str, items: Vec<(String, String)>) -> Self {
         Self { kind, on: on.into(), items }
+    }
+
+    pub fn said(remarks: &[Remark]) -> Self {
+        let items = remarks.iter().map(|remark| (remark.id.clone(), remark.line())).collect();
+        Self::new(Kind::Remarks, "", items)
     }
 
     fn lines(&self) -> Vec<String> {

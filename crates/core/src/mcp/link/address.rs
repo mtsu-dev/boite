@@ -4,7 +4,7 @@
 use super::{Answer, Ear, LARGEST, Trouble, lines::Events, reply};
 use crate::{
     App,
-    mcp::{discover::challenge, links, safe::Own, tokens},
+    mcp::{discover::challenge, gmail, links, safe::Own, tokens},
     web,
 };
 use agents::{
@@ -139,6 +139,9 @@ impl Address {
         }
         let refusal = challenge(response.headers());
         if response.status() == StatusCode::FORBIDDEN && refusal.error.as_deref() == Some("insufficient_scope") {
+            if gmail::is_one(server) {
+                return Err(gmail::only_reads(server));
+            }
             tokens::wants(self.app, &self.id, refusal.scope.as_deref().unwrap_or_default());
         }
         self.check(response).await

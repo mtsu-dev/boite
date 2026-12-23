@@ -5,6 +5,7 @@ use crate::{
     App, context,
     drafts::ready::{self, Claim},
     error::{Error, Result},
+    plugins,
     providers::Provider,
     router::Ctx,
     store::{Db, Tx, View},
@@ -100,7 +101,8 @@ fn choice(db: &Db, app: &App, asked: &CreateParams, like: Option<&Thread>) -> Re
 }
 
 fn add(tx: &mut Tx, (asked, like): (CreateParams, Option<&Thread>), place: &Place) -> Result<Json<Thread>> {
-    let thread = as_asked(tx, tx.app, tx.now, (&asked, like), place)?;
+    let as_asked = as_asked(tx, tx.app, tx.now, (&asked, like), place)?;
+    let thread = Thread { created_by: plugins::actor(tx), ..as_asked };
     let row = open_new(tx, &thread)?;
     if let Some(client) = tx.client.filter(|_| asked.subscribe) {
         tx.then(move |app| app.hub.lock().watch(client, Watchers(thread.id)));
@@ -178,6 +180,8 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         first_unread_message_id: None,
         archived: false,
         pinned: false,
+        archive_reason: None,
+        created_by: None,
         done_at: None,
         agent_done_at: None,
         archived_at: None,

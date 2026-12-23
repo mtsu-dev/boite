@@ -31,7 +31,8 @@ pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_let
 pub use begin::{begin_waiting, let_go, pump};
 pub use clock::{rest, stand};
 pub use compact::due as compact_if_full;
-pub use left::{can_come_back, kept, moves, session as session_of};
+pub use ends::Again;
+pub use left::{can_come_back, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{
@@ -40,20 +41,21 @@ pub use now::{
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{
-    REPEATED, content, forget_requests, made, made_saying, remember, remember_saying, request_in, reused,
+    REPEATED, content, forget_requests, made, made_saying, remember, remember_in, remember_saying, request_in, reused,
 };
-pub use restart::{abandon, recover};
+pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
 pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
 pub use session::{
-    Sessions, cut, review,
+    Sessions, cut, lost, review,
     warm::{self, Warm},
 };
-pub use stop::{make_way, stop, stop_all, stop_background, stop_one};
+pub use stop::{drop_queued, make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
     App, accounts,
     attachments::{for_turn, refuse_named, settle},
+    contacts,
     error::{Error, Result, refuse},
     goals, messages, moves, origin,
     providers::models,
@@ -186,7 +188,7 @@ fn say_as(
     pastes::send(tx, &thread, turn.id, typed)?;
     let mut parts = messages::sent(asked.prompt, asked.attachments);
     references::attach(&mut parts, &references)?;
-    origin::sign(&mut parts, from);
+    origin::sign(tx, &mut parts, from);
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
@@ -228,6 +230,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
     threads::refuse_accountless(db, thread)?;
+    contacts::refuse_turn(db, thread)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 
@@ -353,7 +356,7 @@ pub fn say_in(
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
     references::attach(&mut parts, &references)?;
-    origin::sign(&mut parts, from);
+    origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
     add(tx, turn.thread_id, message)
 }

@@ -11,7 +11,7 @@ use api::{
     turns::{self, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf, time::Duration};
 use tokio::time::timeout;
 
 /// OpenCode in a folder of its own, whose model is a [`Stage`].
@@ -45,13 +45,8 @@ impl Scene {
         });
         // Version 1 would fill its new settings folder with 170 MB of packages.
         let offline = "OPENCODE_DISABLE_MODELS_FETCH=1 npm_config_registry=http://127.0.0.1:9";
-        let script = format!(
-            "#!/bin/sh\nexport {offline} OPENCODE_CONFIG_CONTENT='{config}'\nexec '{}' \"$@\"\n",
-            real.display()
-        );
-        let program = folder.path().join("bin/opencode2");
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(program, PermissionsExt::from_mode(0o755)).unwrap();
+        let text = format!("export {offline} OPENCODE_CONFIG_CONTENT='{config}'\nexec '{}' \"$@\"", real.display());
+        crate::core::script(&folder.path().join("bin/opencode2"), &text);
         Some(Self { folder, stage })
     }
 

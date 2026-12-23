@@ -14,7 +14,7 @@ mod picture;
 pub use copies::given;
 pub use holds::{all_held, forget_thread, hold, hold_all, hold_too, let_go, name, path, review};
 pub use incoming::{Incoming, forget};
-pub use keep::{copy, place_all, write};
+pub use keep::{copy, place_all, share, write};
 pub use limits::{check, weight};
 pub use picture::measure;
 

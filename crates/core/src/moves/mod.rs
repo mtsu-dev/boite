@@ -95,15 +95,24 @@ pub fn routes(routes: &mut Routes) {
 pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| {
         // Those in the trash have nowhere to go.
-        for Move { thread, request, .. } in tx.rows::<Move>("WHERE id IN (SELECT id FROM threads)", [])? {
-            tell(tx, thread, &request, Event::Restarted)?;
-            rested(tx, thread)?;
+        for it in tx.rows::<Move>("WHERE id IN (SELECT id FROM threads)", [])? {
+            go_on(tx, &it)?;
         }
         for thread in tx.rows::<Thread>("WHERE data ->> 'pendingMove' IS NOT NULL", [])? {
             project::rested(tx, &thread)?;
         }
         arrivals::recover(tx)
     })
+}
+
+fn go_on(tx: &mut Tx, Move { thread, request, .. }: &Move) -> Result<()> {
+    tell(tx, *thread, request, Event::Restarted)?;
+    rested(tx, *thread)
+}
+
+/// A conversation of the core before this one is here: its move goes on, if it was under way.
+pub fn came_in(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.find::<Move>(thread)?.map_or(Ok(()), |it| go_on(tx, &it))
 }
 
 fn put(tx: &mut Tx, now: &Move) -> Result<()> {

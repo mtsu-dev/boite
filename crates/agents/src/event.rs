@@ -109,10 +109,10 @@ pub enum Event {
     Tasks(Vec<threads::Task>),
     /// What it left running, whole each time. It outlives the turn, and keeps the process open.
     Background(Vec<Background>),
-    /// How one of them ended, which comes before or after it is gone from the list.
+    /// How one of these ended, told before it is no longer among them or after.
     Over {
         id: String,
-        how: BackgroundState,
+        state: BackgroundState,
     },
     /// What the person might ask next.
     Suggestion(String),

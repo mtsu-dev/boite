@@ -6,10 +6,12 @@ use super::{
     named, not_drafts, one,
 };
 use crate::{
+    contacts,
     error::{Result, log, refuse},
     files,
     mochis::triggers,
     router::Ctx,
+    secrets,
     store::{Db, Document, Tx},
     threads,
 };
@@ -102,6 +104,15 @@ fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Re
     Ok(one(tx, project.id)?.unwrap_or(project))
 }
 
+/// Takes over a project that was off the list of the core before this one, with the conversations that were open in it.
+pub fn take_over(tx: &mut Tx, project: Project, open: Vec<ThreadId>) -> Result<()> {
+    let path = project.path.clone();
+    if at(tx, &path)?.is_some() || Gone::of(tx, path.clone())?.0.is_some() {
+        return Ok(());
+    }
+    Gone(Some(Away { project, open })).put(tx, path)
+}
+
 /// A project as it begins, before anybody chose more than where it is and its name.
 fn blank(now: Time, name: String, path: String) -> Project {
     Project {
@@ -140,7 +151,9 @@ pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -
     let open = threads::shelve(tx, project_id)?;
     let path = project.path.clone();
     Gone(Some(Away { open, project })).put(tx, path)?;
+    contacts::closed(tx, project_id)?;
     tx.remove::<Project>(project_id)?;
+    secrets::project_over(tx, project_id);
     tx.then(triggers::files::follow);
     tx.emit(&Removed { project_id });
     Ok(DONE)

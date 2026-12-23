@@ -192,7 +192,7 @@ fn rearm(before: Option<&Routine>, routine: &mut Routine, now: Time) {
     }
 }
 
-fn arm(tx: &mut Tx, routine: &Routine) -> Result<()> {
+pub fn arm(tx: &mut Tx, routine: &Routine) -> Result<()> {
     match routine.next_at {
         Some(at) => timers::set(tx, &Timer::Routine(routine.id), at),
         None if is_spent(routine) => timers::set(tx, &Timer::Routine(routine.id), tx.now + SPENT),

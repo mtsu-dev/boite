@@ -87,7 +87,7 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     let mut core = Core::start(&folder).await;
     core.keep_agents().await;
     let drafts = core.call::<Drafts>(Empty {}).await;
-    let place = fs::canonicalize(&drafts.path).unwrap();
+    let place = host::real(&drafts.path).unwrap();
     let choice = with(&chosen(&core, drafts.id, "with-an-agent").await, "subscribe", true);
     core.ask::<Prepare>(choice.clone()).await;
     let there = place.join(&inside(&place)[0]);

@@ -17,7 +17,10 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::time::sleep;
+use tokio::{
+    task::{JoinHandle, spawn_blocking},
+    time::sleep,
+};
 
 /// How long the processes of a conversation have to leave its folder. What they still hold goes at the next start.
 const LEAVE: Duration = Duration::from_millis(500);
@@ -94,15 +97,15 @@ pub fn erase(app: &'static App, folder: String) {
     });
 }
 
-/// A core starts or ends: none is left.
-pub fn sweep(app: &'static App) {
+/// A core starts or ends: none is left. Their folders go behind the start, which waits for no agent to leave.
+pub fn sweep(app: &'static App) -> JoinHandle<()> {
     if let Err(error) = app.write(threads::erase_incognito) {
         log!("incognito conversations: {error:?}");
     }
     let root = root(app);
-    if root.exists()
-        && let Err(error) = fs::remove_dir_all(&root)
-    {
-        log!("incognito folders: {error}");
-    }
+    spawn_blocking(move || {
+        if let Err(error) = host::remove_folder(&root) {
+            log!("incognito folders: {error}");
+        }
+    })
 }

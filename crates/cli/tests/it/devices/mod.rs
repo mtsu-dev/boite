@@ -4,7 +4,7 @@ mod push;
 
 pub use push::{Browser, delivery};
 
-use crate::core::{Core, Folder, record, shut_down};
+use crate::core::{Core, Folder, record, script, shut_down};
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
     agent::Where,
@@ -35,7 +35,6 @@ use std::{
 use tokio::task::{JoinSet, spawn_blocking};
 
 /// `printenv` is how the agent shows what it was started with.
-#[cfg(unix)]
 #[tokio::test]
 async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let folder = Folder::new();
@@ -119,9 +118,14 @@ impl Phone {
     }
 
     pub fn core_id(&self) -> String {
+        hex(self.public_pem().as_bytes())
+    }
+
+    /// The half of that key that the core gives to others.
+    pub fn public_pem(&self) -> String {
         let head = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];
         let public = BASE64.encode([&head, self.key.public_key().as_ref()].concat());
-        hex(format!("-----BEGIN PUBLIC KEY-----\n{public}\n-----END PUBLIC KEY-----\n").as_bytes())
+        format!("-----BEGIN PUBLIC KEY-----\n{public}\n-----END PUBLIC KEY-----\n")
     }
 
     pub fn proof(&self, core: &str, at: Time) -> Hello {
@@ -144,6 +148,12 @@ fn nobody() -> Hello {
         client,
         accepts,
     }
+}
+
+/// A phone that came in with a link.
+pub async fn paired(core: &Core) -> Client {
+    let link = core.call::<Pair>(PairParams::default()).await;
+    Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap().0
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -332,13 +342,10 @@ async fn whoever_tries_too_often_is_refused_and_nobody_else() {
     core.stop().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn tailscale_gives_the_core_its_public_address() {
-    use std::os::unix::fs::PermissionsExt;
     let folder = Folder::new();
-    let program = folder.path().join("tailscale");
-    let script = r#"#!/bin/sh
+    let text = r#"
 case "$*" in
 "status --json") echo '{"BackendState":"Running","Self":{"DNSName":"box.tail0.ts.net."},"CertDomains":["box.tail0.ts.net"]}' ;;
 "serve status --json") cat "$0.json" 2>/dev/null ;;
@@ -349,8 +356,7 @@ case "$*" in
 *) exit 2 ;;
 esac
 "#;
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+    let program = script(&folder.path().join("tailscale"), text);
     let config = folder.path().join("tailscale.json");
     std::fs::write(&config, r#"{"TCP":{"443":{"TCPForward":"127.0.0.1:22"}}}"#).unwrap();
     let core = Core::start_with(&folder, [("BOITE_TAILSCALE_CLI", program.to_string_lossy().into_owned())]).await;
@@ -369,6 +375,7 @@ esac
     assert_eq!(core.call::<TailnetDisable>(Empty {}).await.state, TailnetState::Off);
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with(&core.url));
     assert!(!core.call::<TailnetStatus>(Empty {}).await.public_url_matches);
-    assert_eq!(core.call::<FirewallStatus>(Empty {}).await.state, FirewallState::Unsupported, "only Windows is asked");
+    let state = core.call::<FirewallStatus>(Empty {}).await.state;
+    assert!(state != FirewallState::Error && (state == FirewallState::Unsupported) != cfg!(windows), "{state:?}");
     core.stop().await;
 }

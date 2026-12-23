@@ -1,5 +1,6 @@
 //! What an agent asks of the browser of its conversation.
 
+use super::{Codec, Passkey, PasskeyDecision};
 use crate::{is_false, none};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,6 +13,10 @@ pub enum Action {
     ProfileAdd {
         name: String,
     },
+    /// The same tab with the sign-ins of another profile.
+    ProfileSwitch {
+        profile: String,
+    },
     Open {
         url: String,
         #[serde(default, skip_serializing_if = "none")]
@@ -19,6 +24,9 @@ pub enum Action {
         /// In the active tab, when there is one.
         #[serde(default, skip_serializing_if = "is_false")]
         reuse: bool,
+        /// A person typed the address: the tab stays when it does not open, for them to correct it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        manual: bool,
     },
     Navigate {
         url: String,
@@ -132,11 +140,67 @@ pub enum Action {
     DownloadDiscard {
         download_id: String,
     },
+    RecordingStart {
+        /// Draws where the agent clicks.
+        #[serde(default, skip_serializing_if = "none")]
+        indicators: Option<bool>,
+        #[serde(default, skip_serializing_if = "none")]
+        frame_rate: Option<u32>,
+        #[serde(default, skip_serializing_if = "none")]
+        codec: Option<Codec>,
+    },
+    RecordingStop,
+    RecordingRead {
+        recording_id: String,
+        offset: u64,
+        #[serde(default, skip_serializing_if = "none")]
+        max_bytes: Option<u64>,
+    },
+    RecordingDiscard {
+        recording_id: String,
+    },
+    Recipes,
+    RecipeGet {
+        name: String,
+    },
+    RecipeSave {
+        name: String,
+        about: String,
+        #[serde(default, skip_serializing_if = "none")]
+        usage: Option<String>,
+        source: String,
+        sites: Vec<String>,
+    },
+    RecipeDelete {
+        name: String,
+    },
+    /// How a run of one ended.
+    RecipeResult {
+        name: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "none")]
+        error: Option<String>,
+    },
+    Passkey {
+        decision: PasskeyDecision,
+        #[serde(default, skip_serializing_if = "none")]
+        request_id: Option<String>,
+        #[serde(default, skip_serializing_if = "none")]
+        passkeys: Option<Vec<Passkey>>,
+    },
     /// Of this command line alone: a script of an agent runs in a page nobody sees, and asks for each of its steps.
     Script(Script),
     /// What another version of a client asks for.
     #[serde(other)]
     Unknown,
+}
+
+impl Action {
+    /// The word a client asks for it by.
+    pub fn kind(&self) -> String {
+        let told = serde_json::to_value(self).unwrap_or_default();
+        told["kind"].as_str().unwrap_or("unknown").into()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,11 +376,12 @@ pub enum Orientation {
     Landscape,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ColorScheme {
     Light,
     Dark,
+    #[default]
     System,
 }
 

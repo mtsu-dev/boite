@@ -267,7 +267,7 @@ impl Agent {
     fn ask(&mut self, id: String, directive: &str, rest: &str) -> Doing<String> {
         let (tool, cards) = match directive {
             "/ask" => {
-                say(&Output::Ask { id, text: rest.into(), options: vec![] });
+                say(&Output::Ask { id, text: rest.into(), options: vec![], closed: false, multiple: false });
                 return Ok(format!("{}\n", self.answer()?.unwrap_or_else(|| "skipped".into())));
             }
             "/choose" => {
@@ -278,7 +278,7 @@ impl Agent {
                 };
                 let options = [("short", "Short", "one line back"), ("long", "Long", "the whole prompt back")];
                 let text = "Which shape should the echo take?".into();
-                say(&Output::Ask { id, text, options: options.map(option).into() });
+                say(&Output::Ask { id, text, options: options.map(option).into(), closed: false, multiple: false });
                 let answer = self.answer()?.map(|answer| format!("answered {answer}"));
                 return Ok(answer.unwrap_or_else(|| "question cancelled".into()));
             }

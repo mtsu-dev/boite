@@ -10,7 +10,7 @@ use crate::{
     turns, words, workflows, worktrees,
 };
 use api::{
-    ThreadId, TurnId,
+    ThreadId, Time, TurnId,
     letters::Origin,
     threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread},
     turns::{Operation, Turn, TurnStatus},
@@ -171,21 +171,30 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
 }
 
 /// Something that a child had left running went with its agent.
-pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Option<BackgroundEnd>) -> Result<()> {
-    let reason = match why {
-        Some(BackgroundEnd::SessionEnded) => Interruption::SessionEnded,
-        Some(BackgroundEnd::CoreRestarted) => Interruption::CoreRestarted,
-        _ => Interruption::Cancelled,
-    };
-    interrupted(tx, id, background::names(gone), reason)
+pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: BackgroundEnd, tells: bool) -> Result<()> {
+    let child = tx.get::<Thread>(id)?;
+    if !awaits_its_work(&child) {
+        return Ok(());
+    }
+    let is_restart = why == BackgroundEnd::CoreRestarted;
+    let reason = if is_restart { Interruption::CoreRestarted } else { Interruption::SessionEnded };
+    interrupted(tx, &child, background::names(gone), reason, tells)
 }
 
-/// What a child waited for will not wake it: its parent hears of it.
-fn interrupted(tx: &mut Tx, id: ThreadId, names: String, reason: Interruption) -> Result<()> {
+/// All that a child waited for is over: it has until then to go on by itself.
+pub fn wakes_by(tx: &mut Tx, id: ThreadId, at: Time) -> Result<()> {
     let child = tx.get::<Thread>(id)?;
-    let (Some(BackgroundWait::Waiting { .. }), Some(parent)) = (&child.background_wait, Parent::of(tx, &child)?) else {
-        return Ok(());
-    };
+    if let Some(BackgroundWait::Waiting { r#for, since, .. }) = child.background_wait {
+        let wait = BackgroundWait::Waiting { r#for, since, until: Some(at) };
+        tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
+    }
+    Ok(())
+}
+
+/// What a child waited for will not wake it: its last answer is all it says, until somebody tells it more.
+fn interrupted(tx: &mut Tx, child: &Thread, names: String, reason: Interruption, tells: bool) -> Result<()> {
+    let id = child.id;
+    let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
     let words = reason.words();
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
@@ -199,7 +208,7 @@ fn interrupted(tx: &mut Tx, id: ThreadId, names: String, reason: Interruption) -
             "It was waiting on its background work ({names}), which ended without waking it: {words}. Its last answer \
              was a checkpoint, not its result."
         );
-        let why = (reason != Interruption::Cancelled).then_some(why);
+        let why = tells.then_some(why);
         if workflows::lost(tx, &step, id, why)? {
             return Ok(());
         }
@@ -213,8 +222,7 @@ fn interrupted(tx: &mut Tx, id: ThreadId, names: String, reason: Interruption) -
          last message was a checkpoint, not its final result. {resume}boite send {id} \"<instruction>\" steers it.",
         child.title
     );
-    // Whoever cancelled it knows.
-    if reason != Interruption::Cancelled {
+    if tells {
         let letter = parent.letter(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, text);
         post(tx, &letter)?;
     }
@@ -229,8 +237,8 @@ pub fn not_woken(tx: &mut Tx, child: &Thread, left: Option<(String, Interruption
     if is_held(tx, child)? {
         return Ok(());
     }
-    if let Some((names, reason @ (Interruption::Error | Interruption::Cancelled))) = left {
-        return interrupted(tx, id, names, reason);
+    if let Some((names, reason)) = left {
+        return interrupted(tx, child, names, reason, true);
     }
     let text = format!(
         "Your background work ({names}) completed, but no turn of yours followed it, so your last answer is still a \

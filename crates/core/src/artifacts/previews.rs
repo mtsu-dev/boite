@@ -78,7 +78,7 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
     if !metadata.is_file() || !super::is_page(&found.relative) {
         refuse!("artifacts.preview path must be an HTML file");
     }
-    let folder = found.absolute.parent().expect("a file is in a folder").canonicalize()?;
+    let folder = host::real(found.absolute.parent().expect("a file is in a folder"))?;
     let path = found.relative;
     let way = cwd.join(&path).parent().expect("a file is in a folder").to_path_buf();
     let same = |open: &Preview| open.thread == thread_id && open.path == path && open.folder == folder;
@@ -182,7 +182,7 @@ async fn answer(app: &'static App, port: u16, path: &str, headers: &HeaderMap) -
         let open = looked_at(&mut previews, at);
         (open.folder.clone(), open.way.clone())
     };
-    if way.canonicalize().ok()? != folder {
+    if host::real(&way).ok()? != folder {
         return None;
     }
     let (file, mime) = beside(&folder, path)?;
@@ -205,7 +205,7 @@ fn beside(folder: &Path, asked: &str) -> Option<(PathBuf, &'static str)> {
     }
     let mime = web(&asked)?;
     // Whoever puts a link in the place of the folder does not widen what is served.
-    if folder.canonicalize().ok()? != folder {
+    if host::real(folder).ok()? != folder {
         return None;
     }
     let file = files::existing(folder, &asked).ok()?.0.absolute;
@@ -223,7 +223,7 @@ mod tests {
     fn a_page_is_given_what_is_beside_it_and_no_more() {
         let outside = env::temp_dir().join(format!("boite-preview-{}", process::id()));
         fs::create_dir_all(outside.join("site/.git")).unwrap();
-        let folder = outside.canonicalize().unwrap().join("site");
+        let folder = host::real(&outside).unwrap().join("site");
         for name in ["a b.js", "notes.txt", ".env.js", ".git/hook.js", "../secret.js"] {
             fs::write(folder.join(name), "1").unwrap();
         }
