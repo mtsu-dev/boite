@@ -14,6 +14,19 @@ pub fn write_whole(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     fs::rename(part, path)
 }
 
+/// The same in a folder that is there, for what the next start depends on: a power cut right after leaves it whole.
+pub fn write_lasting(path: &Path, content: &[u8]) -> io::Result<()> {
+    let part = part(path);
+    let mut file = File::create(&part)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    fs::rename(part, path)?;
+    // Its name is written with the folder.
+    #[cfg(unix)]
+    File::open(path.parent().unwrap_or(path))?.sync_all()?;
+    Ok(())
+}
+
 /// The same in a folder that is there, for a file that only this user can read.
 pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     let part = part(path);

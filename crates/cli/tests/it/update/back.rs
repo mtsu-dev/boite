@@ -59,20 +59,69 @@ async fn a_core_that_does_not_stay_gives_the_place_back() {
     fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
 
     let release = json!({ "version": NEW, "publishedAt": "", "url": "", "signature": "", "journal": JOURNAL, "keepsChannel": true });
-    for (is_tried, host, patience, why) in [
-        (true, "127.0.0.1", "60000", "it ended before it was ready"),
-        (false, "nowhere.invalid", "60000", "nowhere.invalid"),
-        (false, "127.0.0.1", "0", "it did not answer within 0 s"),
+    let late = "it did not answer within 0 s";
+    for (is_tried, failed, option, value, why) in [
+        (true, None, "--host", "127.0.0.1", "it ended before it was ready"),
+        (false, None, "--host", "nowhere.invalid", "nowhere.invalid"),
+        (false, None, "--host", "127.0.0.1", late),
+        (false, None, "--public-url", "ftp://nowhere", "publicUrl"),
+        (true, Some("it was cut off on its way back"), "--host", "127.0.0.1", "it was cut off on its way back"),
+        // The last, for no other core can write there after it.
+        (false, None, "--host", "127.0.0.1", "directory"),
     ] {
-        let note = json!({ "release": release, "folder": place.root, "is_tried": is_tried, "failed": null });
+        if why == "directory" {
+            let _ = fs::remove_file(data.join("core.json"));
+            fs::create_dir(data.join("core.json")).unwrap();
+        }
+        let note = json!({ "release": release, "folder": place.root, "is_tried": is_tried, "failed": failed });
         fs::write(data.join("update.json"), note.to_string()).unwrap();
         let mut core = Command::new(place.root.join("boite-core"));
-        core.args(["--port", "0", "--host", host]).env("BOITE_DATA_DIR", &data).env("BOITE_UPDATE_PATIENCE", patience);
+        core.args(["--port", "0", option, value]).env("BOITE_DATA_DIR", &data);
+        core.env("BOITE_UPDATE_PATIENCE", if why == late { "0" } else { "60000" });
         let said = String::from_utf8(core.output().unwrap().stdout).unwrap();
-        assert!(said.ends_with(&format!("back: change --port 0 --host {host}\n")), "{why}: {said}");
+        assert!(said.ends_with(&format!("back: change --port 0 {option} {value}\n")), "{why}: {said}");
         let note: Value = serde_json::from_slice(&fs::read(data.join("update.json")).unwrap()).unwrap();
         assert!(note["failed"].as_str().unwrap().contains(why), "{note}");
     }
+}
+
+/// The one before it reads the journal again before it is back in its place, so a cut in between leaves one that starts.
+#[tokio::test]
+async fn a_way_back_that_was_cut_off_goes_on() {
+    let place = Installed::new().await;
+    let data = place.folder.data();
+    let mut core = place.start(&[], &[]).await;
+    let thread = core.thread(&place.folder).await;
+    assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
+    core.stop().await;
+    // The new one is there, changed the journal, and did not stay.
+    let bench = place.root.with_file_name(".server-next");
+    fs::create_dir(&bench).unwrap();
+    fs::rename(&place.root, bench.join("stage")).unwrap();
+    place.lay(NEW);
+    let version = || -> u32 { place.folder.journal().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap() };
+    let was = version();
+    let journal = place.folder.journal();
+    journal.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).unwrap();
+    journal.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+    journal.execute_batch(&format!("DROP TABLE timers; PRAGMA user_version = {}", was + 1)).unwrap();
+    drop(journal);
+    let release = json!({ "version": NEW, "publishedAt": "", "url": "", "signature": "", "journal": JOURNAL, "keepsChannel": true });
+    let note = json!({ "release": release, "folder": place.root, "is_tried": true, "failed": "it was tired" });
+    fs::write(data.join("update.json"), note.to_string()).unwrap();
+
+    // Nobody can change the places of the folders, as when the power goes just before.
+    let beside = place.root.parent().unwrap();
+    let allow = |mode| fs::set_permissions(beside, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    let mut change = Command::new(bench.join("stage/boite-core"));
+    let ended = change.args(["change", "--port", "0"]).env("BOITE_DATA_DIR", &data).output().unwrap();
+    allow(0o700);
+    assert!(!ended.status.success() && version() == was, "{ended:?}");
+    let core = place.start(&[], &[]).await;
+    stands(&core, &format!("Boite {NEW} did not start, so this one goes on: it was tired")).await;
+    assert_eq!(core.last_words(thread.id).await, "hello\n");
+    core.stop().await;
 }
 
 /// A power cut, or a person, came in between: the one that is there goes on.

@@ -146,7 +146,6 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
 
     let Start { host, public_url, import, channel, .. } = start;
     let app = App::open(dir, program, format!("http://{}", reach::here(address)), channel, import).await?;
-    update::settle(app).map_err(Error::into_anyhow)?;
     if let Some(url) = public_url {
         let change = Map::from_iter([("publicUrl".into(), url.into())]);
         app.write(|tx| settings::set(tx, change)).map_err(Error::into_anyhow)?;
@@ -162,6 +161,8 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
         version: info.version.clone(),
     };
     write_private(&record, &serde_json::to_vec(&written)?)?;
+    // Whatever fails before this, a new core gives the place back.
+    update::settle(app).map_err(Error::into_anyhow)?;
     let chosen = env::var_os("BOITE_UI_DIR").filter(|ui| !ui.is_empty());
     let ui = chosen.map_or_else(|| program.with_file_name("ui"), PathBuf::from);
     let server: &'static Server = Box::leak(Box::new(Server { app, token, info, ui, strangers: Strangers::new() }));
