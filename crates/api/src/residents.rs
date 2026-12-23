@@ -2,19 +2,18 @@
 
 use crate::{
     AGENT, Done, MochiId, ProjectId, QuestionId, ThreadId, Time,
-    agent::OwnParams,
     call::methods,
     none,
     permissions::Permission,
     pulls::Badge,
     questions::Question,
-    threads::{ThreadStatus, Wake},
+    threads::{ThreadParams, ThreadStatus, Wake},
     worktrees::FolderAction,
 };
 use serde::{Deserialize, Serialize};
 
 methods! {
-    View = "resident.view" (OwnParams) -> Viewed, AGENT;
+    View = "resident.view" (ThreadParams) -> Viewed, AGENT;
     List = "resident.threads" (ListParams) -> Vec<Row>, AGENT;
     Read = "resident.thread" (ReadParams) -> Detail, AGENT;
     /// What a person does to a conversation, but to delete it.

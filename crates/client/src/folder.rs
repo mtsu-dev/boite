@@ -1,42 +1,35 @@
-use anyhow::{Context, Result, bail};
+//! Where a core keeps what it knows, for whoever has to find it.
+
+use anyhow::{Context, Result};
 use std::{
     env,
     path::{Path, PathBuf},
 };
 
-/// The data folder of the core of this machine: the one that is `asked` for, that of `BOITE_DATA_DIR`, or the one that
-/// Boite has always had, by the name of its `channel`.
-pub fn data_dir(asked: Option<&str>, channel: &str) -> Result<PathBuf> {
-    let named = asked.map(Into::into).or_else(|| env::var_os("BOITE_DATA_DIR"));
-    if let Some(folder) = named.filter(|folder| !folder.is_empty()) {
-        return Ok(folder.into());
+/// The folder that was `given`, or `BOITE_DATA_DIR`, or the one of every day. `dev` is for the Boite beside that one.
+pub fn data(given: Option<&Path>, dev: bool) -> Result<PathBuf> {
+    let named = env::var_os("BOITE_DATA_DIR").map(PathBuf::from);
+    if let Some(folder) = given.map(Path::to_path_buf).or(named).filter(|folder| !folder.as_os_str().is_empty()) {
+        return Ok(folder);
     }
     let home = env::home_dir().context("this user has no home folder: set BOITE_DATA_DIR")?;
-    let folder = usual(&home, env::consts::OS, channel, |name| env::var_os(name).map(PathBuf::from));
-    // Whoever builds Boite lives in one, and a build of theirs has to stay out of it.
-    if cfg!(debug_assertions) {
-        bail!(
-            "this is a debug build, and {} is where a real Boite keeps everything. \
-             Name another folder with --data-dir <folder> or BOITE_DATA_DIR.",
-            folder.display()
-        );
-    }
-    Ok(folder)
+    let shared = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    // A program under work never opens the folder of every day.
+    let name = if cfg!(debug_assertions) { "boite3" } else { "boite2" };
+    let name = if dev { format!("{name}-dev") } else { name.into() };
+    Ok(match env::consts::OS {
+        "windows" => env::var_os("LOCALAPPDATA").map_or_else(|| home.join("AppData/Local"), PathBuf::from).join(name),
+        "macos" => home.join("Library/Application Support").join(name),
+        _ => chosen(&home.join(".local/share"), shared.as_deref(), &name),
+    })
 }
 
-fn usual(home: &Path, system: &str, channel: &str, named: impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
-    let name = if channel == "dev" { "boite2-dev" } else { "boite2" };
-    match system {
-        "windows" => named("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData/Local")).join(name),
-        "macos" => home.join("Library/Application Support").join(name),
-        _ => {
-            let old = home.join(".local/share").join(name);
-            let Some(new) = named("XDG_DATA_HOME").filter(|folder| folder.is_absolute()) else { return old };
-            // Boite did not always look at that variable, and what it kept until then stays where it is.
-            let (new, is_used) = (new.join(name), |folder: &Path| folder.join("journal.db").exists());
-            if is_used(&old) && !is_used(&new) { old } else { new }
-        }
-    }
+/// The one that `XDG_DATA_HOME` asks for, unless conversations are only where Boite had them before it heard of that.
+fn chosen(usual: &Path, shared: Option<&Path>, name: &str) -> PathBuf {
+    let has = |folder: &Path| ["journal.db", "boite.db"].iter().any(|journal| folder.join(journal).exists());
+    let usual = usual.join(name);
+    let shared = shared.filter(|shared| shared.is_absolute()).map(|shared| shared.join(name));
+    shared.filter(|shared| has(shared) || !has(&usual)).unwrap_or(usual)
 }
 
 #[cfg(test)]
@@ -45,20 +38,18 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn it_is_the_folder_that_boite_has_always_had() {
-        let base = env::temp_dir().join(format!("boite-usual-{}", std::process::id()));
-        let (home, share) = (base.join("home"), base.join("share"));
-        let given = |name: &str| (name == "XDG_DATA_HOME").then(|| share.clone());
-        let old = home.join(".local/share/boite2");
-        assert_eq!(usual(&home, "linux", "stable", |_| None), old);
-        assert_eq!(usual(&home, "linux", "stable", |_| Some("here".into())), old, "nobody knows where that is");
-        assert_eq!(usual(&home, "linux", "stable", given), share.join("boite2"));
-        fs::create_dir_all(&old).unwrap();
-        fs::write(old.join("journal.db"), "").unwrap();
-        assert_eq!(usual(&home, "linux", "stable", given), old, "its journal is there");
-        assert_eq!(usual(&home, "linux", "dev", given), share.join("boite2-dev"));
-        assert_eq!(usual(&home, "macos", "stable", given), home.join("Library/Application Support/boite2"));
-        assert_eq!(usual(&home, "windows", "stable", |_| None), home.join("AppData/Local/boite2"));
-        fs::remove_dir_all(&base).unwrap();
+    fn conversations_stay_where_they_were() {
+        let root = env::temp_dir().join(format!("boite-folder-{}", std::process::id()));
+        let (usual, shared) = (root.join("usual"), root.join("shared"));
+        let of = |shared| chosen(&usual, shared, "boite2");
+        assert_eq!(of(None), usual.join("boite2"));
+        assert_eq!(of(Some(Path::new("not/absolute"))), usual.join("boite2"));
+        assert_eq!(of(Some(&shared)), shared.join("boite2"));
+        for (folder, expected) in [(&usual, &usual), (&shared, &shared)] {
+            fs::create_dir_all(folder.join("boite2")).unwrap();
+            fs::write(folder.join("boite2/journal.db"), "").unwrap();
+            assert_eq!(of(Some(&shared)), expected.join("boite2"));
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }

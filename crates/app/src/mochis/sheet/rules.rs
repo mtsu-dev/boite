@@ -79,7 +79,9 @@ pub fn lists(form: &mut Form, rights: &Rights) -> Option<Rights> {
         for (nth, (name, list)) in
             [(ALONE, &rights.alone), (ASKS, &rights.ask), (NEVER, &rights.never)].iter().enumerate()
         {
-            let Some(written) = form.prose(words.say(*name), "", &list.join("\n"), words.say(A_LINE)) else { continue };
+            let Some(written) = form.prose(words.say(*name), "", &list.join("\n"), words.say(A_LINE)) else {
+                continue;
+            };
             let lines = written.lines().map(str::trim).filter(|line| !line.is_empty()).map(Into::into).collect();
             let mut all = rights.clone();
             *[&mut all.alone, &mut all.ask, &mut all.never][nth] = lines;

@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { posix } from 'node:path';
+import { cliLines, coreCommand } from './core-command.ts';
 import { checkSignature, readSignature } from './minisign.ts';
 
 // Android paths, also when the tests run on Windows.
@@ -568,7 +569,7 @@ export function signIns(accounts: unknown): Record<string, SignIn> {
 
 /** What the running core says of its accounts; `refresh` adopts a CLI login made since it started. */
 function coreSignIns(release: Release, refresh: boolean): Record<string, SignIn> {
-  const result = spawnSync(join(PATHS.bin, 'bun'), [join(release.dir, 'core', 'main.js'), 'accounts', '--json', ...(refresh ? ['--refresh'] : [])], {
+  const result = spawnSync(...coreCommand(release.dir, join(PATHS.bin, 'bun'), 'accounts', '--json', ...(refresh ? ['--refresh'] : [])), {
     // A refresh starts each agent once to ask it, seconds apiece on a slow phone.
     encoding: 'utf8', env: coreEnv(release), timeout: refresh ? 180_000 : 30_000,
   });
@@ -693,8 +694,7 @@ function writeCliShim(): void {
     `#!${PREFIX}/bin/sh`,
     '# Written by boite-server.',
     `export BOITE_DATA_DIR="\${BOITE_DATA_DIR:-${PATHS.data}}"`,
-    `exec "${join(PATHS.bin, 'bun')}" "${join(PATHS.current, 'core', 'main.js')}" cli "$@"`,
-    '',
+    ...cliLines(PATHS.current, join(PATHS.bin, 'bun')), '',
   ].join('\n');
   writeFileSync(join(PATHS.cli, 'boite'), script, { mode: 0o755 });
 }
@@ -794,7 +794,7 @@ async function supervise(): Promise<void> {
       }
       if (stopping || host === null) break;
       rotateLog();
-      const core = spawn(join(PATHS.bin, 'bun'), [join(release.dir, 'core', 'main.js'), '--host', host, '--port', String(config.port)], {
+      const core = spawn(...coreCommand(release.dir, join(PATHS.bin, 'bun'), '--host', host, '--port', String(config.port)), {
         cwd: HOME, env: coreEnv(release, config), stdio: ['ignore', 'inherit', 'inherit'],
       });
       child = core;
@@ -1032,7 +1032,7 @@ async function pair(args: Args): Promise<{ ok: true; url: string; urls: string[]
   if (!release) throw new Error('Boite is not installed');
   // As `boite-core pair`: a browser by default, `--owner` for a computer that drives this core.
   const role = args.flag('--owner') ? 'owner' : 'device';
-  const result = spawnSync(join(PATHS.bin, 'bun'), [join(release.dir, 'core', 'main.js'), 'pair', ...(role === 'owner' ? ['--owner'] : [])], {
+  const result = spawnSync(...coreCommand(release.dir, join(PATHS.bin, 'bun'), 'pair', ...(role === 'owner' ? ['--owner'] : [])), {
     encoding: 'utf8', env: coreEnv(release), timeout: 30_000,
   });
   const url = (result.stdout ?? '').trim();

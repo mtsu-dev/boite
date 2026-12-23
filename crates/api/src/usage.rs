@@ -160,6 +160,3 @@ pub struct Spent {
     pub usage: Option<Usage>,
     pub price: Option<Price>,
 }
-
-// For the callers that have not moved yet.
-pub type GetParams = AboutParams;

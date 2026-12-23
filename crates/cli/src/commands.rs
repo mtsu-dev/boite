@@ -6,7 +6,7 @@ use crate::{
     ask,
     boite::{Boite, Said},
     browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
-    settings, show, talk, threads, todos, transcripts, view, window, workflow,
+    settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -16,6 +16,8 @@ use serde::Deserialize;
 use std::{
     env, fs,
     io::{self, Write},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::Path,
     process::ExitCode,
 };
 
@@ -177,10 +179,6 @@ const COMMANDS: &[Command] = commands! {
     "incidents resolve" "<n> --why <text>" ["--why" "--project"] report::resolve, "it is over: what was done or found";
     "incidents reopen" "<n> --why <text>" ["--why" "--project"] report::reopen, "it is not over: why";
     "incidents note" "<n> --why <text>" ["--why" "--project"] report::note, "add a note";
-    "transcripts" "[list] [--query <words>] [--limit <n>]" ["--query" "--limit"] transcripts::list, "the old conversations that were packed, the last to move first";
-    "transcripts failures" "[conversation] [--query <words>] [--limit <n>]" ["--query" "--limit"] transcripts::failures, "what went wrong in them: failed tools, turns and requests, with the line to read from";
-    "transcripts read" "<conversation> [--session <id>] [--after <line>] [--kinds <a,b>] [--query <words>] [--limit <n>]"
-        ["--session" "--after" "--kinds" "--query" "--limit"] transcripts::read, "their records, one JSON a line, each with its number";
     "mochi memory" "[--domain <notebook>]" ["--domain"] mochi::memory, "your memory and the names of your notebooks, or one of them";
     "mochi remember" "<fact> [--domain <notebook>] [--about <subject>] [--section <title>] [--replace <start of a line>]"
         ["--domain" "--about" "--section" "--replace"] mochi::remember, "note a fact in your memory, or in a notebook";
@@ -194,6 +192,10 @@ const COMMANDS: &[Command] = commands! {
     "mochi routines" "" [] mochi::routines, "your routines";
     "mochi schedule" "<json>" [] mochi::schedule, "make a routine, or change the fields given of the one whose id is given";
     "mochi unschedule" "<routine-id>" [] mochi::unschedule, "remove a routine";
+    "mochi triggers" "" [] mochi::triggers::list, "what wakes you from outside: files, pull requests, incidents, mail, webhooks";
+    "mochi trigger" "<json>" [] mochi::triggers::save, "make a trigger (name, prompt, source, enabled, cooldownSeconds), or change the fields given of the one whose id is given";
+    "mochi untrigger" "<trigger-id>" [] mochi::triggers::remove, "remove a trigger";
+    "mochi trigger-test" "<trigger-id>" [] mochi::triggers::test, "wake you once with a sample event";
     "mochi checkpoints" "[routine-id]" [] mochi::checkpoints, "what your routines run apart left at their last run, or one of them";
     "mochi tidy" "" [] mochi::tidy, "what the last nights did to your memory";
     "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
@@ -291,14 +293,18 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
     }
     #[derive(Deserialize)]
     struct Record {
+        #[serde(default)]
+        host: String,
         port: u16,
         token: String,
     }
-    let file = client::data_dir(args.text("--data-dir"), "stable")?.join("core.json");
+    let file = client::folder::data(args.text("--data-dir").map(Path::new), false)?.join("core.json");
     let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
-    let Record { port, token } =
+    let Record { host, port, token } =
         serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;
-    let (client, ..) = Client::connect(&format!("http://127.0.0.1:{port}"), &token, "cli").await?;
+    // One that listens on every address does so on this one.
+    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
+    let (client, ..) = Client::connect(&format!("http://{}", SocketAddr::new(host, port)), &token, "cli").await?;
     Ok((client, None))
 }
 

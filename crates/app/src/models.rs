@@ -1,14 +1,14 @@
 //! Where a model is chosen: the agents on the left, the models of one on the right, and those a person marked with a star.
 
+mod list;
+
 use crate::{
     app::{Order, Shown, View},
-    chip, choices,
-    effort::Levels,
-    logo, menu,
+    chip, logo, menu,
     pages::Page,
-    sheet::{Look, icon_button, press},
-    texts::CONNECT,
-    theme::{CONTROL_HEAD, Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+    sheet::{Look, press},
+    texts::{CANCEL, CONNECT_PROVIDER, Text},
+    theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
     AccountId,
@@ -16,16 +16,27 @@ use api::{
     providers::{Model, Provider},
 };
 use egui::{
-    Color32, CornerRadius, FontId, Frame, Id, Key, Margin, Modifiers, Rect, Response, ScrollArea, Sense, StrokeKind,
-    TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
+    CornerRadius, FontId, Frame, Id, Key, Margin, Modifiers, Rect, Response, ScrollArea, Sense, StrokeKind, TextEdit,
+    Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
+const SWITCH_TO: Text = Text("Switch this conversation to {}?", "Passer cette conversation à {} ?");
+const SWITCH_KEEPS: Text = Text(
+    "{} starts a new session that receives about 20K tokens of this conversation: its last compaction summary, or \
+     excerpts of the opening, then the latest exchanges. The rest stays in the history, but {} does not read it. \
+     Nothing is compacted.",
+    "{} démarre une nouvelle session qui reçoit environ 20 000 jetons de cette conversation : son dernier résumé de \
+     compaction, ou des extraits du début, puis les derniers échanges. Le reste reste dans l'historique, mais {} ne le \
+     lit pas. Rien n'est compacté.",
+);
+const FAVORITES: Text = Text("Favorites", "Favoris");
+const SEARCH_MODELS: Text = Text("Search models", "Rechercher un modèle");
+const REFRESH_MODELS: Text = Text("Refresh models", "Actualiser les modèles");
+const SWITCH: Text = Text("Switch", "Changer d'agent");
 const SIZE: Vec2 = vec2(438.0, 358.0);
 const RAIL: f32 = 56.0;
 const TILE: f32 = 36.0;
 const HEAD: f32 = 47.0;
-const LINE: f32 = 34.0;
-
 #[derive(Default)]
 pub struct Picker {
     /// The agent whose models are shown, when it is not the one in use.
@@ -39,16 +50,6 @@ pub struct Picker {
     asks: Option<Choice>,
     /// The account that a model is taken on, when it is not the one in use.
     account: Option<AccountId>,
-}
-
-/// A model in a list, and what is said of it there.
-struct Entry<'a> {
-    agent: &'a Provider,
-    id: &'a str,
-    name: &'a str,
-    /// The model itself, when its agent still has it.
-    model: Option<&'a Model>,
-    on: bool,
 }
 
 impl Picker {
@@ -70,7 +71,9 @@ impl Picker {
         let card = ui.allocate_response(SIZE, Sense::hover()).rect;
         let store = view.store;
         let agent = self.agent.as_deref().unwrap_or(&choice.provider_id);
-        let Some(agent) = store.provider(agent).or_else(|| store.providers.first()) else { return };
+        let Some(agent) = store.provider(agent).or_else(|| store.providers.first()) else {
+            return;
+        };
         let rail = card.with_max_x(card.left() + RAIL);
         self.rail(ui, view, rail, agent, orders);
         let column = card.with_min_x(rail.right() + 1.0);
@@ -109,7 +112,7 @@ impl Picker {
                         (place.center(), pressed.on_hover_text(name).clicked())
                     };
                     if self.starred || !view.store.favorites.is_empty() {
-                        let (center, clicked) = tile(ui, words.favorites, self.starred);
+                        let (center, clicked) = tile(ui, words.say(FAVORITES), self.starred);
                         let mark = set.icon(icon::STAR, 18.0, theme.muted);
                         ui.painter().galley(center - mark.size() / 2.0, mark, theme.muted);
                         self.starred |= clicked;
@@ -129,8 +132,8 @@ impl Picker {
             );
         });
         for (nth, mark, name, order) in [
-            (0.0, icon::REFRESH, words.refresh_models, Order::Models(agent.id.clone(), true)),
-            (1.0, icon::PLUS, words.say(CONNECT), Order::Setting(Page::Accounts, None)),
+            (0.0, icon::REFRESH, words.say(REFRESH_MODELS), Order::Models(agent.id.clone(), true)),
+            (1.0, icon::PLUS, words.say(CONNECT_PROVIDER), Order::Setting(Page::Accounts, None)),
         ] {
             let middle = rail.bottom() - 4.0 - TILE / 2.0 - nth * (TILE + 4.0);
             let foot = Rect::from_center_size(pos2(rail.center().x, middle), Vec2::splat(TILE));
@@ -146,7 +149,7 @@ impl Picker {
     /// The name of the agent, and the field that looks for a model. Says whether the first one found is chosen.
     fn head(&mut self, ui: &mut Ui, view: &View, head: Rect, agent: &Provider) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let name = if self.starred { words.favorites } else { &agent.name };
+        let name = if self.starred { words.say(FAVORITES) } else { &agent.name };
         let name = set.line(name, Theme::text(Face::Medium, TEXT_BODY, theme.foreground), 180.0);
         let left = head.left() + 12.0;
         ui.painter().galley(pos2(left, head.center().y - name.size().y / 2.0), name.clone(), theme.foreground);
@@ -163,7 +166,7 @@ impl Picker {
         let id = Id::unique("model search");
         let edit = TextEdit::singleline(&mut self.query)
             .id(id)
-            .hint_text(words.search_models)
+            .hint_text(words.say(SEARCH_MODELS))
             .frame(Frame::NONE)
             .margin(Margin::ZERO)
             .font(FontId::proportional(TEXT_META))
@@ -176,120 +179,6 @@ impl Picker {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         entered
-    }
-
-    /// The models: those with a star, or those of an agent that answer what is looked for.
-    fn list(
-        &mut self,
-        ui: &mut Ui,
-        view: &View,
-        (agent, choice): (&Provider, &Choice),
-        entered: bool,
-        orders: &mut Vec<Order>,
-    ) {
-        let words = view.set.words;
-        let used = choices::model(view.store, choice).map(|model| &model.id);
-        if self.starred {
-            for star in &view.store.favorites {
-                let Some(agent) = view.store.provider(&star.provider_id.0) else { continue };
-                let model = agent.models.iter().find(|model| model.id == star.model.id.0);
-                let on = agent.id == choice.provider_id && Some(&star.model.id.0) == used;
-                self.entry(
-                    ui,
-                    view,
-                    choice,
-                    &Entry { agent, id: &star.model.id.0, name: &star.model.name.0, model, on },
-                    orders,
-                );
-            }
-            if view.store.favorites.is_empty() {
-                note(ui, view, words.no_favorites);
-            }
-            return;
-        }
-        let query = self.query.trim().to_lowercase();
-        let current = |model: &Model| agent.id == choice.provider_id && Some(&model.id) == used;
-        let found =
-            |model: &&Model| model.name.to_lowercase().contains(&query) || model.id.to_lowercase().contains(&query);
-        let (old, new): (Vec<_>, Vec<_>) =
-            agent.models.iter().filter(found).partition(|model| model.legacy && !current(model));
-        if entered && let Some(first) = new.first().or(old.first()) {
-            self.take(view, choice, agent, first, orders);
-            ui.close();
-        }
-        self.accounts(ui, view, (agent, choice), orders);
-        if new.is_empty() && old.is_empty() {
-            note(ui, view, if agent.models.is_empty() { words.no_models_at_all } else { words.no_models });
-        }
-        let shown = if self.old || !query.is_empty() { old.len() } else { 0 };
-        for model in &new {
-            self.entry(
-                ui,
-                view,
-                choice,
-                &Entry { agent, id: &model.id, name: &model.name, model: Some(model), on: current(model) },
-                orders,
-            );
-        }
-        if !old.is_empty() && query.is_empty() {
-            self.old ^= older(ui, view, self.old);
-        }
-        for model in old.iter().take(shown) {
-            self.entry(
-                ui,
-                view,
-                choice,
-                &Entry { agent, id: &model.id, name: &model.name, model: Some(model), on: false },
-                orders,
-            );
-        }
-    }
-
-    /// A model with its star and, under the one in use, its levels of effort.
-    fn entry(&mut self, ui: &mut Ui, view: &View, choice: &Choice, entry: &Entry, orders: &mut Vec<Order>) {
-        let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let place = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
-        if ui.is_rect_visible(place) {
-            let star = pos2(place.right() - 15.0, place.center().y);
-            let line = place.with_max_x(place.right() - CONTROL_HEAD);
-            let id = ui.scope_id().with((&entry.agent.id, entry.id));
-            let pressed = press(ui, id, line, entry.name, Look::Drawn, theme);
-            if entry.on || pressed.hovered() || ui.rect_contains_pointer(place) {
-                ui.painter().rect_filled(place, RADIUS_SM, if entry.on { theme.accent_soft } else { theme.hover });
-            }
-            let sign = pos2(place.left() + 15.0, place.center().y);
-            if self.starred {
-                logo::show(ui, set, &entry.agent.id, &entry.agent.name, sign, 16.0);
-            } else if entry.on {
-                let check = set.icon(icon::CHECK, 14.0, theme.accent_text);
-                ui.painter().galley(sign - check.size() / 2.0, check, theme.accent_text);
-            }
-            let name = set.line(entry.name, Theme::text(Face::Text, TEXT_BODY, theme.foreground), line.width() - 56.0);
-            ui.painter().galley(pos2(place.left() + 30.0, sign.y - name.size().y / 2.0), name, theme.foreground);
-            if !entry.on && entry.model.is_some_and(|model| model.effort.is_some()) {
-                let zap = set.icon(icon::ZAP, 12.0, theme.muted);
-                ui.painter().galley(pos2(line.right() - 14.0, sign.y - zap.size().y / 2.0), zap, theme.muted);
-            }
-            let marked = view.store.favorite(&entry.agent.id, entry.id);
-            let (mark, does) =
-                if marked { (icon::STAR_FILLED, words.unfavorite) } else { (icon::STAR, words.favorite) };
-            ui.push_id(id, |ui| {
-                if icon_button(ui, set, star, mark, 14.0, does, true) {
-                    orders.push(Order::Star(entry.agent.id.clone(), entry.id.into(), entry.name.into()));
-                }
-            });
-            if pressed.on_hover_text(entry.id).clicked()
-                && let Some(model) = entry.model
-            {
-                self.take(view, choice, entry.agent, model, orders);
-                if self.asks.is_none() {
-                    ui.close();
-                }
-            }
-        }
-        if let Some(model) = entry.model.filter(|_| entry.on) {
-            levels(ui, view, model, choice, orders);
-        }
     }
 
     /// The accounts of an agent that has several. That of the agent in use is taken at once.
@@ -342,13 +231,16 @@ impl Picker {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let inside = column.shrink(16.0);
         let agent = view.store.agent(&asked.provider_id);
-        let title =
-            set.text(words.switch_to(agent), Theme::text(Face::Title, TEXT_BODY, theme.foreground), inside.width());
+        let title = set.text(
+            words.fill(SWITCH_TO, agent),
+            Theme::text(Face::Title, TEXT_BODY, theme.foreground),
+            inside.width(),
+        );
         let body =
-            set.text(words.switch_keeps(agent), Theme::text(Face::Text, TEXT_META, theme.subtle), inside.width());
+            set.text(words.fill(SWITCH_KEEPS, agent), Theme::text(Face::Text, TEXT_META, theme.subtle), inside.width());
         let below = inside.min + vec2(0.0, title.size().y + 8.0);
         let mut right = inside.right();
-        for (name, look) in [(words.switch, Look::Primary), (words.cancel, Look::Outline)] {
+        for (name, look) in [(words.say(SWITCH), Look::Primary), (words.say(CANCEL), Look::Outline)] {
             let ink = if look == Look::Primary { theme.accent_ink } else { theme.foreground };
             let said = set.line(name, Theme::text(Face::Medium, TEXT_BODY, ink), f32::INFINITY);
             let size = said.size() + vec2(26.0, 11.0);
@@ -366,50 +258,4 @@ impl Picker {
         ui.painter().galley(inside.min, title, theme.foreground);
         ui.painter().galley(below, body, theme.subtle);
     }
-}
-
-/// The levels of effort of the model in use, each a small button.
-fn levels(ui: &mut Ui, view: &View, model: &Model, choice: &Choice, orders: &mut Vec<Order>) {
-    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let Some(levels) = Levels::of(model, choice) else { return note(ui, view, words.no_levels) };
-    let line = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
-    let middle = line.top() + 15.0;
-    let zap = set.icon(icon::ZAP, 12.0, theme.muted);
-    ui.painter().galley(pos2(line.left() + 30.0, middle - zap.size().y / 2.0), zap, theme.muted);
-    let of = set.line(words.effort, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
-    let mut left = line.left() + 46.0 + of.size().x + 8.0;
-    ui.painter().galley(pos2(line.left() + 46.0, middle - of.size().y / 2.0), of, theme.muted);
-    for (at, level) in levels.all.iter().enumerate() {
-        let on = levels.at == Some(at);
-        let name = words.level(level);
-        let said = set.line(name, Theme::text(Face::Medium, TEXT_META, theme.foreground), f32::INFINITY);
-        let place = Rect::from_min_size(pos2(left, middle - 13.0), vec2(said.size().x + 20.0, 26.0));
-        left = place.right() + 2.0;
-        if on {
-            ui.painter().rect_filled(place, RADIUS_MD, theme.accent_soft);
-        }
-        if press(ui, ui.scope_id().with(("level", at)), place, name, Look::Bare, theme).clicked() {
-            orders.push(Order::Choose(Choice { effort: Some(level.id.clone()), ..choice.clone() }));
-        }
-        ui.painter().galley(place.center() - said.size() / 2.0, said, theme.foreground);
-    }
-}
-
-/// The line that opens and closes the older models.
-fn older(ui: &mut Ui, view: &View, open: bool) -> bool {
-    let (set, theme, name) = (view.set, view.set.theme, view.set.words.old_models);
-    let place = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
-    let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
-    let said = set.line(name, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
-    ui.painter().galley(pos2(place.left() + 30.0, place.center().y - said.size().y / 2.0), said, theme.muted);
-    let mark = set.icon(if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 14.0, theme.muted);
-    ui.painter().galley(pos2(place.right() - 24.0, place.center().y - mark.size().y / 2.0), mark, theme.muted);
-    pressed.clicked()
-}
-
-fn note(ui: &mut Ui, view: &View, said: &str) {
-    let ink = view.set.theme.subtle;
-    let said = view.set.text(said, Theme::text(Face::Text, TEXT_META, ink), ui.available_width() - 38.0);
-    let place = ui.allocate_response(vec2(ui.available_width(), said.size().y + 12.0), Sense::hover()).rect;
-    ui.painter().galley(place.min + vec2(30.0, 4.0), said, Color32::PLACEHOLDER);
 }

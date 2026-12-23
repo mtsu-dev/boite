@@ -1,5 +1,6 @@
-//! The MCP servers of the old Boite, and the ways of outside agents to its mochis, with what opens them. All of them come
-//! in turned off while that Boite may still use it: a token that one of them renews is worth nothing to the other.
+//! The MCP servers of the old Boite, the ways of outside agents to its mochis, and what wakes those, with what opens them.
+//! All of them come in turned off while that Boite may still use it: a token that one of them renews is worth nothing to
+//! the other.
 
 use super::{Old, is_new};
 use crate::{
@@ -15,6 +16,7 @@ use api::{
     MochiId,
     mcp::{Server, Values},
     remote::Access,
+    triggers::Trigger,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -24,6 +26,9 @@ const SERVERS: &str = "
     SELECT one.value FROM settings, json_each(settings.value) AS one WHERE settings.key = 'mcp:servers' ORDER BY one.id";
 const REMOTES: &str =
     "SELECT data FROM agent_entities WHERE kind = 'remote' AND data ->> 'agentId' = ?1 ORDER BY rowid";
+
+const TRIGGERS: &str =
+    "SELECT data FROM agent_entities WHERE kind = 'trigger' AND data ->> 'agentId' = ?1 ORDER BY rowid";
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -85,5 +90,12 @@ impl Old {
             Ok(remote::Former { access, key, seq })
         };
         self.beside::<Access>(format!("a remote access of {mochi}"), REMOTES, [mochi])?.into_iter().map(bring).collect()
+    }
+
+    /// Each with what opens it, if it is a webhook.
+    pub(super) fn triggers(&self, mochi: MochiId) -> Result<Vec<(Trigger, Option<String>)>> {
+        let mut opens = self.secrets::<String>("mochi-trigger-secrets.json")?;
+        let found = self.beside::<Trigger>(format!("a trigger of {mochi}"), TRIGGERS, [mochi])?.into_iter();
+        Ok(found.map(|trigger| (opens.remove(trigger.id.as_str()), trigger)).map(|(key, it)| (it, key)).collect())
     }
 }

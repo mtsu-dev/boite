@@ -9,7 +9,7 @@ use crate::{
     sheet::{Look, Setter, press},
     state,
     store::Store,
-    texts::Text,
+    texts::{DONE, MARK_DONE, Text},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -18,6 +18,7 @@ use api::{
 };
 use egui::{Color32, FontId, Id, Pos2, Rect, RectAlign, Response, Stroke, Tooltip, Ui, pos2, vec2};
 
+const ACTIONS: Text = Text("Conversation actions", "Actions de la conversation");
 const LOW: f32 = 38.0;
 const TALL: f32 = 66.0;
 /// Where what a row says begins, after the mark of its provider.
@@ -38,7 +39,9 @@ pub fn show(
     orders: &mut Vec<Order>,
 ) -> bool {
     let (set, theme) = (view.set, view.set.theme);
-    let Some(thread) = view.store.thread(row.thread) else { return false };
+    let Some(thread) = view.store.thread(row.thread) else {
+        return false;
+    };
     let tall = row.is_tall(view.store);
     let middle = rect.top() + if tall { 22.0 } else { 19.0 };
     let left = rect.left() + INSET;
@@ -101,13 +104,13 @@ fn is_pointed(ui: &Ui, id: Id, rect: Rect) -> bool {
 /// The two buttons that take the place of the state: done, when nothing goes on, and all that can be done.
 fn actions(ui: &Ui, view: &View, thread: &Thread, row: &Row, at: Pos2, orders: &mut Vec<Order>) -> f32 {
     let (set, words, id) = (view.set, view.set.words, Id::unique(("row", thread.id)));
-    let more = menu::small(ui, set, id.with("more"), at, icon::MORE, words.actions);
+    let more = menu::small(ui, set, id.with("more"), at, icon::MORE, words.say(ACTIONS));
     menu::under(&more, |ui| menu::conversation(ui, view, thread, Named::Row(thread.id), orders));
     if thread.archived || row.state.is_busy() || row.state == State::Waits {
         return at.x - 16.0;
     }
     let at = at - vec2(32.0, 0.0);
-    if menu::small(ui, set, id.with("done"), at, icon::CHECK, words.mark_done).clicked() {
+    if menu::small(ui, set, id.with("done"), at, icon::CHECK, words.say(MARK_DONE)).clicked() {
         let thread_id = thread.id;
         orders.push(Order::tell::<Archive>(ArchiveParams { thread_id, archived: None, only_if_idle: true }));
     }
@@ -194,7 +197,9 @@ fn crew(ui: &Ui, set: &Setter, thread: &Thread, (row, open): (&Row, bool), left:
 /// One of the subagents, under the row of the conversation it works for.
 pub fn member(ui: &Ui, view: &View, row: &Row, rect: Rect, orders: &mut Vec<Order>) {
     let (set, theme, middle) = (view.set, view.set.theme, rect.center().y);
-    let Some(thread) = view.store.thread(row.thread) else { return };
+    let Some(thread) = view.store.thread(row.thread) else {
+        return;
+    };
     let rect = rect.with_min_x(rect.left() + INSET - 8.0);
     let on = view.shown == Shown::Thread(thread.id);
     let ground = if on { theme.card.blend(theme.active) } else { theme.card };
@@ -207,7 +212,7 @@ pub fn member(ui: &Ui, view: &View, row: &Row, rect: Rect, orders: &mut Vec<Orde
         state::mark(ui, set, row.state, pos2(rect.left() + 14.0, middle));
     }
     let rests = row.state == State::Rests;
-    let said = if rests { set.words.done.into() } else { state::said(set, row, thread.created_at) };
+    let said = if rests { set.words.say(DONE).into() } else { state::said(set, row, thread.created_at) };
     let ink = if rests || row.state == State::New { theme.suggestion } else { state::color(theme, row.state) };
     let said = set.line(said, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY);
     let right = rect.right() - 11.0 - said.size().x;

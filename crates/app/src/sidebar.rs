@@ -1,27 +1,29 @@
 //! The list of conversations, in a card for each project.
 
+pub mod categories;
+mod pieces;
+
 use crate::{
     app::{Order, Shown, View},
     card::{self, Counts, Open, Pressed, tile},
     cut, foot,
     kept::Kept,
-    menu, mochis,
+    mochis,
     motion::glide,
     naming::Naming,
     order::{Card, Display, Listing, Row},
+    phrases::Counted,
     row,
-    sheet::{Look, Setter, press},
     store::Store,
-    texts::Text,
-    theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
-    words::Counted,
+    texts::{DONE_ONES, SHOW_MORE, Text},
+    theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_META, Theme},
 };
 use api::{ProjectId, ThreadId, projects::Project};
-use egui::{
-    Id, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, containers::scroll_area::ScrollBarVisibility, pos2, vec2,
-};
+use egui::{Id, Rect, ScrollArea, Sense, Ui, UiBuilder, containers::scroll_area::ScrollBarVisibility, pos2, vec2};
+use pieces::{first, fold, works};
 use std::{collections::HashSet, hash::Hash};
 
+const ARCHIVED_GROUP: Text = Text("Archived", "Archivés");
 const HEAD: f32 = 46.0;
 const LINE: f32 = 38.0;
 /// Of a small line: one that opens a part of a card, or names it, and a subagent.
@@ -74,7 +76,7 @@ impl Sidebar {
 
     /// The conversations from the top of the list to its foot, without those that are not shown.
     pub fn rows(&self, view: &View) -> Vec<ThreadId> {
-        let cards = self.listing.cards.iter().filter(|card| !self.is_folded(card));
+        let cards = self.listing.cards.iter().filter(|card| !self.is_folded(card) && !self.is_shut(card));
         let lines = cards.flat_map(|card| self.lines(card, view));
         lines.filter_map(|line| if let Line::Row(row) = line { Some(row.thread) } else { None }).collect()
     }
@@ -93,6 +95,7 @@ impl Sidebar {
         let has = |part| card.project.is_some_and(|project| self.parts.contains(&(project, part)));
         Open {
             folded: self.is_folded(card),
+            sorted: self.display().categories,
             // They are shown until a person hides them, or the other way round when they are to be grouped.
             working: has(Counted::Working) == self.kept.display.group_working,
             done: has(Counted::Done),
@@ -122,7 +125,7 @@ impl Sidebar {
         lines.extend((more > 0).then_some(Line::More(more)));
         let words = view.set.words;
         for (on, name, rows) in
-            [(open.done, words.done_group, &card.done), (open.archived, words.archived_group, &card.archived)]
+            [(open.done, words.say(DONE_ONES), &card.done), (open.archived, words.say(ARCHIVED_GROUP), &card.archived)]
         {
             if on && !rows.is_empty() {
                 lines.push(Line::Part(name));
@@ -147,15 +150,15 @@ impl Sidebar {
     fn refresh(&mut self, ui: &Ui, store: &Store, area: Rect) {
         let minute = ui.input(|input| (input.time / 60.0) as u64);
         let held = ui.rect_contains_pointer(area);
-        let from = (store.version, self.kept.display, minute, held);
+        let from = (store.version, self.display(), minute, held);
         let same = |made: (u64, Display, u64, bool)| {
             made == from || (made.0, made.1, made.2) == (from.0, from.1, from.2) && held
         };
         if !self.made.is_some_and(same) {
             let still = held && self.made.is_some_and(|made| made.1 == from.1);
-            let mut listing = Listing::of(store, self.kept.display);
-            if self.kept.display.own_order {
-                listing.sort(&self.kept.order);
+            let mut listing = Listing::of(store, from.1);
+            if from.1.own_order {
+                listing.sort(&self.kept.order, store);
             }
             self.listing = if still { listing.held(&self.listing) } else { listing };
         }
@@ -165,10 +168,18 @@ impl Sidebar {
 
     /// Puts a project a place higher or lower: from then on the order is the person's.
     pub fn shift(&mut self, project: ProjectId, up: bool) {
-        let shown = self.listing.cards.iter().chain(&self.listing.idle).filter_map(|card| card.project);
-        let mut order: Vec<_> = shown.collect();
-        let Some(from) = order.iter().position(|id| *id == project) else { return };
+        let shown = || self.listing.cards.iter().chain(&self.listing.idle);
+        let mut order: Vec<_> = shown().filter_map(|card| card.project).collect();
+        let Some(from) = order.iter().position(|id| *id == project) else {
+            return;
+        };
         let to = if up { from.saturating_sub(1) } else { (from + 1).min(order.len() - 1) };
+        // Beside one of another category it would stay where it is.
+        let category =
+            |project| shown().find(|card| card.project == Some(project)).and_then(|card| card.category.as_ref());
+        if category(order[from]) != category(order[to]) {
+            return;
+        }
         order.swap(from, to);
         (self.kept.order, self.kept.display.own_order, self.made) = (order, true, None);
     }
@@ -193,8 +204,10 @@ impl Sidebar {
                 ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden);
             let seen = scroll.show(ui, |ui| {
                 mochis::show(ui, view, orders);
-                for card in &cards {
-                    self.card(ui, view, card, orders);
+                if self.display().categories {
+                    self.groups(ui, view, &cards, orders);
+                } else {
+                    cards.iter().for_each(|card| self.card(ui, view, card, orders));
                 }
                 if !idle.is_empty() {
                     self.rest(ui, view, &idle, orders);
@@ -274,7 +287,9 @@ impl Sidebar {
         drop(lines);
         self.naming = naming;
         unfolded.into_iter().for_each(|thread| toggle(&mut self.crews, thread));
-        let Some(project) = card.project.and_then(|id| view.store.project(id)) else { return };
+        let Some(project) = card.project.and_then(|id| view.store.project(id)) else {
+            return;
+        };
         if asked == Some(Pressed::Name) {
             self.whole.insert(project.id);
             asked = None;
@@ -289,7 +304,9 @@ impl Sidebar {
     /// Folds the project, or opens the part of it that a count tells of.
     fn press(&mut self, project: ProjectId, pressed: Pressed, orders: &mut Vec<Order>) {
         let folded = self.kept.folded.contains(&project);
-        let Pressed::Count(part) = pressed else { return toggle(&mut self.kept.folded, project) };
+        let Pressed::Count(part) = pressed else {
+            return toggle(&mut self.kept.folded, project);
+        };
         if folded {
             self.kept.folded.remove(&project);
         }
@@ -333,7 +350,7 @@ impl Sidebar {
             }
             Line::Works(count) => works(ui, view.set, (card, *count), place, self.open(card).working),
             Line::More(count) => {
-                fold(ui, view.set, Id::unique(("more", card.project)), place, true, &words.more(*count))
+                fold(ui, view.set, Id::unique(("more", card.project)), place, true, &words.fill(SHOW_MORE, *count))
             }
             Line::Part(name) => {
                 let name =
@@ -347,91 +364,9 @@ impl Sidebar {
             }
         }
     }
-
-    /// The menu of what the list shows and how, under its button.
-    pub fn options(&mut self, button: &Response, set: &Setter) {
-        let (words, display) = (set.words, &mut self.kept.display);
-        menu::under(button, |ui| {
-            menu::head(ui, set, words.say(VIEW));
-            for (recent, name) in [(false, words.projects), (true, words.recent)] {
-                if menu::choice(ui, set, display.recent == recent, name, None) {
-                    display.recent = recent;
-                }
-            }
-            menu::rule(ui, set);
-            menu::head(ui, set, words.say(SORT));
-            for (own, name) in [(false, LATEST), (true, OWN)] {
-                if menu::choice(ui, set, display.own_order == own, words.say(name), None) {
-                    display.own_order = own;
-                }
-            }
-            menu::rule(ui, set);
-            menu::head(ui, set, words.display);
-            for (on, name, about) in [
-                (&mut display.group_working, words.group_working, WORKING),
-                (&mut display.done, words.show_done, DONE),
-                (&mut display.group_idle, words.group_idle, IDLE),
-            ] {
-                if menu::choice(ui, set, *on, name, Some(words.say(about))) {
-                    *on = !*on;
-                }
-            }
-        });
-    }
 }
 
-const VIEW: Text = Text("View", "Vue");
-const SORT: Text = Text("Sort projects by", "Trier les projets par");
-const LATEST: Text = Text("Latest activity", "Dernière activité");
-const OWN: Text = Text("Own order", "Ordre personnel");
-const WORKING: Text = Text("Folds the conversations at work", "Replie les conversations au travail");
-const DONE: Text = Text("Shows the conversations marked done", "Affiche les conversations marquées terminées");
-const IDLE: Text = Text("Folds the projects at rest", "Replie les projets au repos");
-
-/// How many are at work, on a line of its own that shows them or not.
-fn works(ui: &Ui, set: &Setter, (card, count): (&Card, usize), place: Rect, open: bool) -> bool {
-    let (theme, middle) = (set.theme, place.center().y);
-    let said = format!("{} {count}", set.words.working_word);
-    let pressed = press(ui, Id::unique(("works", card.project)), place, &said, Look::Bare, theme);
-    ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(open));
-    let ink = if open { theme.foreground } else { theme.suggestion };
-    card::ring(ui, theme, pos2(place.left() + 14.0, middle));
-    let [name, count] = [set.words.working_word.to_string(), count.to_string()]
-        .map(|text| set.line(text, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY));
-    ui.painter().galley(pos2(place.left() + 31.0, middle - name.size().y / 2.0), name, ink);
-    ui.painter().galley(pos2(place.right() - 11.0 - count.size().x, middle - count.size().y / 2.0), count, ink);
-    pressed.clicked()
-}
-
-/// A line that says how many there are, and shows them or not.
-fn fold(ui: &Ui, set: &Setter, id: Id, place: Rect, open: bool, name: &str) -> bool {
-    let theme = set.theme;
-    let pressed = press(ui, id, place, name, Look::Bare, theme);
-    let ink = if pressed.hovered() { theme.foreground } else { theme.suggestion };
-    let chevron = set.icon(if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 14.0, ink);
-    let name = set.line(name, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY);
-    let middle = place.center().y;
-    ui.painter().galley(pos2(place.left() + 8.0, middle - chevron.size().y / 2.0), chevron, ink);
-    ui.painter().galley(pos2(place.left() + 29.0, middle - name.size().y / 2.0), name, ink);
-    pressed.clicked()
-}
-
-/// The way to a first project.
-fn first(ui: &mut Ui, set: &Setter, orders: &mut Vec<Order>) {
-    let theme = set.theme;
-    let place = ui.allocate_response(vec2(ui.available_width(), HEAD), Sense::hover()).rect;
-    let pressed = press(ui, Id::unique("first project"), place, set.words.add_project, Look::Drawn, theme);
-    ui.painter().rect_filled(place, RADIUS_LG, if pressed.hovered() { theme.surface_2 } else { theme.card });
-    let mark = set.icon(icon::FOLDER_PLUS, 16.0, theme.foreground);
-    let name = set.line(set.words.add_project, Theme::text(Face::Text, TEXT_BODY, theme.foreground), f32::INFINITY);
-    ui.painter().galley(pos2(place.left() + 12.0, place.center().y - mark.size().y / 2.0), mark, theme.foreground);
-    ui.painter().galley(pos2(place.left() + 38.0, place.center().y - name.size().y / 2.0), name, theme.foreground);
-    if pressed.clicked() {
-        orders.push(Order::Browse(None));
-    }
-}
-
-fn toggle<T: Eq + Hash + Copy>(set: &mut HashSet<T>, id: T) {
+fn toggle<T: Eq + Hash>(set: &mut HashSet<T>, id: T) {
     if !set.remove(&id) {
         set.insert(id);
     }

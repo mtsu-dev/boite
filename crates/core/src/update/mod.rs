@@ -1,64 +1,60 @@
 //! The next Boite of this machine.
 //!
-//! A [release](release) is downloaded beside the one that runs, checked, and [takes its place](change) by a rename.
-//! Agents and terminals belong to the host, which does not notice, and clients come back by themselves. [`state`] says
-//! what leads where, and this file does it.
+//! [Where this one is](place) says who brings it. In the folder of a server this one does: a [release](release) is
+//! downloaded beside it, checked, and [takes its place](change). Agents and terminals belong to the host, which does not
+//! notice, and clients come back by themselves. [`state`] says what leads where, and [`work`] is what takes a while.
 
 mod change;
+mod channel;
+mod phone;
 mod place;
 mod release;
+mod sign;
 mod state;
+mod window;
+mod work;
 
-pub use change::{explain, run as change};
-pub use place::Place;
+pub use change::{begin, give_up, run as change, try_out};
+pub use release::JOURNAL;
 
 use crate::{
     App,
     error::{Error, Result, log, refuse},
     policy,
-    providers::{bring, updates},
+    providers::updates,
     router::{Ctx, Routes},
-    server::Ending,
-    settings::experiments::{Build, build},
-    store::{self, Db, Tx},
+    store::Tx,
     timers::{self, Timer},
-    turns, web,
 };
-use anyhow::ensure;
 use api::{
     Refresh, Time,
-    policy::Rule,
+    policy::{Rule, UpdateRule},
     update::{
-        Cancel, Changed, Channel, Everything, EverythingParams, Follow, FollowParams, Get, Install, InstallParams,
-        Mode, NotStarted, Started, Status,
+        Cancel, Changed, Channel, Everything, EverythingParams, Follow, FollowParams, Get, GetApp, Install,
+        InstallParams, MoveInstall, Moved, NotStarted, PendingMove, Report, Started, Status,
     },
 };
 use change::Note;
-use hyper::{Request, StatusCode};
+use channel::Chosen;
 use parking_lot::Mutex;
+use place::{About, Place};
 use release::Release;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
 use state::{Event, State};
-use std::{env, mem::discriminant, path::Path, pin::pin, sync::LazyLock, time::Duration};
+use std::{env, mem::discriminant, path::Path, sync::LazyLock, time::Duration};
 use tokio::{
     sync::watch,
     task::{self, AbortHandle},
-    time::timeout,
 };
 
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
-/// For how long what was found is what there is.
-const FRESH: Duration = Duration::from_secs(60);
-/// How long an install waits to know better.
-const PATIENCE: Duration = Duration::from_secs(10);
-const KEPT: &str = "update";
+/// The first look, once a start is over.
+const SOON: Duration = Duration::from_secs(8);
 
-/// What this Boite is called: the release it was installed as, or else what it was built as.
+/// What this Boite is called. A program of the tests is called what the folder says that it is in.
 pub static VERSION: LazyLock<String> = LazyLock::new(|| {
-    let installed = env::current_exe().ok().and_then(|program| Place::of(&program));
-    let built = option_env!("BOITE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
-    installed.map_or_else(|| built.into(), |place| place.version)
+    let program = env::current_exe().ok().filter(|_| cfg!(debug_assertions));
+    let said = program.and_then(|program| About::read(program.parent()?));
+    said.map_or_else(|| option_env!("BOITE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")).into(), |about| about.version)
 });
 
 pub struct Updates {
@@ -66,15 +62,11 @@ pub struct Updates {
     state: watch::Sender<State>,
     /// The look, or the download, at hand.
     work: Mutex<Option<AbortHandle>>,
-    /// Where releases go, and what signs them. `None` for a Boite that somebody else brings.
-    source: Option<(Place, Vec<u8>)>,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Kept {
-    /// The one that the owner chose.
-    channel: Option<Channel>,
-    checked_at: Option<Time>,
+    place: Place,
+    chosen: Mutex<Chosen>,
+    moved: Mutex<Option<Moved>>,
+    checked_at: Mutex<Option<Time>>,
+    window: window::Window,
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -83,31 +75,46 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Cancel>(|tx, _| step(tx, Event::Cancel));
     routes.call::<Follow, _>(follow);
     routes.call::<Everything, _>(everything);
+    routes.call::<Report, _>(window::report);
+    routes.call::<GetApp, _>(window::get);
 }
 
 impl Updates {
-    pub fn new(program: &Path) -> Self {
-        let source = Place::of(program).zip(release::key());
-        Self { state: watch::Sender::new(State::Idle), work: Mutex::default(), source }
+    pub fn new(program: &Path, dir: &Path) -> Self {
+        let (place, state) = match Place::of(program, dir) {
+            Ok(place) => (place, State::Idle),
+            Err(error) => (Place::Elsewhere, State::Failed(None, format!("{error:#}."))),
+        };
+        let channel = if let Place::Phone(phone) = &place { phone.channel() } else { channel::of(&VERSION) };
+        Self {
+            state: watch::Sender::new(state),
+            work: Mutex::default(),
+            place,
+            chosen: Mutex::new(Chosen { channel, ..Chosen::default() }),
+            moved: Mutex::default(),
+            checked_at: Mutex::default(),
+            window: window::Window::default(),
+        }
     }
 
     /// Whether this core is about to end, so that nothing starts any more.
     pub fn is_near(&self) -> bool {
         matches!(*self.state.borrow(), State::Installing(_))
     }
-}
 
-/// What a release says of this program, for whoever ships it.
-pub fn facts() -> String {
-    let facts = json!({
-        "version": *VERSION, "target": release::target(), "host": host::PROTOCOL, "journal": [1, store::VERSION],
-    });
-    facts.to_string()
+    /// Whether there is anything to look for: somebody else looks after the others.
+    fn looks(&self) -> bool {
+        matches!(self.place, Place::Folder(_) | Place::Phone(_))
+    }
 }
 
 /// What only the tests may set.
 fn debug(name: &str) -> Option<String> {
     cfg!(debug_assertions).then(|| env::var(name).ok()).flatten()
+}
+
+fn debug_time(name: &str, usual: Duration) -> Duration {
+    debug(name).and_then(|ms| ms.parse().ok()).map_or(usual, Duration::from_millis)
 }
 
 /// This core stays. It is told apart from here on from one that only tries to.
@@ -119,12 +126,26 @@ pub fn settle(app: &'static App) -> Result<()> {
     Note::take(&app.dir)?;
     app.store.keep()?;
     app.host.begin();
-    if let Some(Note { release, failed: Some(why) }) = note {
-        let why = format!("Boite {} did not start, so this one goes on: {why}.", release.install.version);
+    let updates = &app.update;
+    if let Some(Note { release, failed: Some(why), .. }) = note {
+        let why = format!("Boite {} did not start, so this one goes on: {why}.", release.version);
         log!("{why}");
-        app.update.state.send_replace(State::Failed(Some(release), why));
+        updates.state.send_replace(State::Failed(Some(release), why));
     }
-    Ok(())
+    match &updates.place {
+        Place::Folder(folder) => {
+            *updates.chosen.lock() = channel::settle(&app.dir, &VERSION);
+            *updates.moved.lock() = channel::moved(&app.dir);
+            folder.clear();
+        }
+        Place::Phone(_) => {
+            if let Some(why) = phone::failure(&app.dir) {
+                updates.state.send_replace(State::Failed(None, why));
+            }
+        }
+        Place::Image | Place::Elsewhere => return Ok(()),
+    }
+    app.write(|tx| timers::set(tx, &Timer::Release, tx.now + debug_time("BOITE_UPDATE_SOON", SOON)))
 }
 
 async fn get(Ctx { app, .. }: Ctx, Refresh { refresh }: Refresh) -> Result<Status> {
@@ -132,10 +153,8 @@ async fn get(Ctx { app, .. }: Ctx, Refresh { refresh }: Refresh) -> Result<Statu
         policy::check(Rule::UpdatesServer)?;
         app.write(look)?;
         looked(app).await;
-    } else if app.read(|view| is_due(view))? {
-        app.write(look)?;
     }
-    app.read(|view| status(view, app))
+    Ok(status(app))
 }
 
 /// Until nobody looks any more.
@@ -143,19 +162,31 @@ async fn looked(app: &App) {
     let _ = app.update.state.subscribe().wait_for(|state| !matches!(state, State::Checking(_))).await;
 }
 
-fn is_due(db: &Db) -> Result<bool> {
-    let Kept { checked_at, .. } = db.document(KEPT)?;
-    let is_old = checked_at.is_none_or(|last| last + EVERY <= Time::now());
-    Ok(is_old && !policy::forbids(Rule::UpdatesServer))
-}
-
-/// It is time to look. With nobody there, whoever comes next asks for it.
+/// It is time to look. A Boite that left Nightly by itself installs what it finds.
 pub fn due(tx: &mut Tx) -> Result<()> {
-    if tx.app.hub.lock().has_clients() && is_due(tx)? { look(tx) } else { Ok(()) }
+    timers::set(tx, &Timer::Release, tx.now + EVERY)?;
+    if policy::forbids(Rule::UpdatesServer) {
+        return Ok(());
+    }
+    look(tx)?;
+    tx.then(|app| {
+        tokio::spawn(async {
+            looked(app).await;
+            let Status { version, pending_move, .. } = status(app);
+            let Some((version, PendingMove { install: MoveInstall::Auto, .. })) = version.zip(pending_move) else {
+                return;
+            };
+            log!(Info, "installing {version}: this server moved to Release from {}", *VERSION);
+            if let Err(error) = app.write(|tx| install(tx, version)) {
+                log!("the move to Release: {error:?}");
+            }
+        });
+    });
+    Ok(())
 }
 
 fn look(tx: &mut Tx) -> Result<()> {
-    if tx.app.update.source.is_some() { step(tx, Event::Look).map(drop) } else { Ok(()) }
+    if tx.app.update.looks() { step(tx, Event::Look).map(drop) } else { Ok(()) }
 }
 
 fn install(tx: &mut Tx, version: String) -> Result<Status> {
@@ -164,20 +195,30 @@ fn install(tx: &mut Tx, version: String) -> Result<Status> {
 }
 
 async fn follow(Ctx { app, .. }: Ctx, FollowParams { channel, consent }: FollowParams) -> Result<Status> {
-    policy::check(Rule::UpdatesServer)?;
-    if app.update.source.is_none() {
-        refuse!("Boite does not update itself on this machine, so it has no channel to choose.");
-    }
     if channel == Channel::Nightly && !consent {
-        refuse!("Nightly is a build of every day. Confirm that you want it.");
+        let why = "core.updateChannel.consent: expected true, given once the owner confirms Switch to Nightly";
+        return Err(Error::Invalid(why.into()));
+    }
+    policy::check(Rule::UpdatesServer)?;
+    match app.update.place {
+        Place::Folder(_) => {}
+        Place::Phone(_) => {
+            refuse!("This Boite follows the channel that the Boite Server app is set to. Change it there.")
+        }
+        Place::Image => {
+            refuse!("This Boite is in a container, which follows its image: pull the nightly or the latest one.")
+        }
+        Place::Elsewhere => {
+            refuse!("Only a server that a systemd user service runs keeps a channel. This Boite follows its own build.")
+        }
     }
     app.write(|tx| {
-        let kept: Kept = tx.document(KEPT)?;
-        tx.put_document(KEPT, &Kept { channel: Some(channel), ..kept })?;
-        step(tx, Event::Follow)
+        let status = step(tx, Event::Follow(channel))?;
+        log!(Info, "updates follow {:?} from now on", status.channel);
+        Ok(())
     })?;
     looked(app).await;
-    app.read(|view| status(view, app))
+    Ok(status(app))
 }
 
 async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<Started> {
@@ -189,71 +230,91 @@ async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<St
         }
     }
     let refused = params.server.and_then(|version| app.write(|tx| install(tx, version)).err());
-    let server_error = refused.map(|error| error.problem().message);
-    Ok(Started { agents, failed, server: app.read(|view| status(view, app))?, server_error })
+    let app_error = params.app.as_deref().and_then(|version| app.update.window.refusal(version));
+    if let Some(version) = params.app.filter(|_| app_error.is_none()) {
+        tokio::spawn(window::ask(app, version));
+    }
+    Ok(Started {
+        agents,
+        failed,
+        server: status(app),
+        server_error: refused.map(|error| error.problem().message),
+        app: app.update.window.status(),
+        app_error,
+    })
 }
 
-/// The channel of this very build.
-fn built() -> Channel {
-    if build(&VERSION) == Build::Nightly { Channel::Nightly } else { Channel::Stable }
-}
-
-fn status(db: &Db, app: &App) -> Result<Status> {
-    let Kept { channel, checked_at } = db.document(KEPT)?;
-    let Updates { state, source, .. } = &app.update;
-    let state = state.borrow().clone();
+fn status(app: &App) -> Status {
+    let updates = &app.update;
+    let (state, chosen) = (updates.state.borrow().clone(), updates.chosen.lock().clone());
     let release = state.release();
-    Ok(Status {
-        mode: if source.is_some() { Mode::Systemd } else { Mode::Manual },
+    let (received, total) = if let State::Downloading(_, far) = state { far } else { (0, 0) };
+    let pending_move = chosen.moving.map(|moved| {
+        let can_follow = matches!(&state, State::Available(release) if release.keeps_channel);
+        let is_held = policy::read().update(Rule::UpdatesServer) == Some(UpdateRule::Check);
+        let install = match (can_follow, is_held) {
+            (false, _) => MoveInstall::Waits,
+            (true, true) => MoveInstall::Held,
+            (true, false) => MoveInstall::Auto,
+        };
+        PendingMove { moved, install }
+    });
+    Status {
+        mode: updates.place.mode(),
         phase: state.phase(),
         current_version: VERSION.clone(),
-        version: release.map(|release| release.install.version.clone()),
-        channel: channel.unwrap_or(built()),
-        chooses_channel: source.is_some(),
-        blocked: release.and_then(Release::blocked),
-        published_at: release.map(|release| release.published_at.clone()),
-        checked_at,
-        received: if let State::Downloading(_, received) = state { received } else { 0 },
-        total: release.map(|release| release.install.archive_bytes),
+        version: release.map(|release| release.version.clone()),
+        channel: chosen.channel,
+        chooses_channel: matches!(updates.place, Place::Folder(_)),
+        moved_to_release: updates.moved.lock().clone(),
+        pending_move,
+        blocked: release.filter(|_| matches!(state, State::Blocked(_))).and_then(Release::blocked),
+        published_at: release.map(|release| release.published_at.clone()).filter(|at| !at.is_empty()),
+        checked_at: *updates.checked_at.lock(),
+        received,
+        total: (total > 0).then_some(total),
         error: if let State::Failed(_, why) = &state { Some(why.clone()) } else { None },
-    })
+    }
 }
 
 /// Goes where `event` leads, begins what is to be done there, and tells the clients.
 fn step(tx: &mut Tx, event: Event) -> Result<Status> {
     let app = tx.app;
-    let before = app.update.state.borrow().clone();
-    let is_other = matches!(event, Event::Follow);
+    let updates = &app.update;
+    let before = updates.state.borrow().clone();
+    let other = if let Event::Follow(channel) = event { Some(channel) } else { None };
     let after = state::next(before.clone(), event)?;
-    if is_other || discriminant(&before) != discriminant(&after) {
-        let mut kept: Kept = tx.document(KEPT)?;
+    if let Some(channel) = other {
+        let mut chosen = updates.chosen.lock();
+        *chosen = channel::choose(&app.dir, channel, &chosen, &VERSION)?;
+    }
+    if other.is_some() || discriminant(&before) != discriminant(&after) {
         let work = match &after {
-            State::Checking(_) => {
-                timers::set(tx, &Timer::Release, tx.now + EVERY)?;
-                Some(tokio::spawn(check(app, kept.channel.unwrap_or(built()))).abort_handle())
-            }
-            State::Downloading(release, _) => Some(tokio::spawn(bring_in(app, release.clone())).abort_handle()),
+            State::Checking(_) => Some(tokio::spawn(work::check(app, updates.chosen.lock().channel)).abort_handle()),
+            State::Downloading(release, _) => Some(tokio::spawn(work::bring_in(app, release.clone())).abort_handle()),
             // The same work goes on.
-            State::Waiting(_) => app.update.work.lock().take(),
-            State::Installing(release) => {
-                Note { release: release.clone(), failed: None }.write(&app.dir)?;
-                tx.then(|app| app.ending.send_modify(|ending| *ending = Some(Ending::Update)));
-                None
-            }
-            State::Idle | State::Current | State::Available(_) | State::Blocked(_) | State::Failed(..) => None,
+            State::Waiting(_) => updates.work.lock().take(),
+            _ => None,
         };
-        if matches!(before, State::Checking(_)) && !is_other {
-            kept.checked_at = Some(tx.now);
-            tx.put_document(KEPT, &kept)?;
+        if matches!(before, State::Checking(_)) && other.is_none() {
+            *updates.checked_at.lock() = Some(tx.now);
+            if let Place::Phone(phone) = &updates.place {
+                updates.chosen.lock().channel = phone.channel();
+            }
         }
-        let mut at_hand = app.update.work.lock();
+        if !matches!(after, State::Checking(_) | State::Current) {
+            let version = after.release().map_or("", |release| &release.version);
+            let why = if let State::Failed(_, why) = &after { why } else { "" };
+            log!(Info, "update of Boite: {:?} {version} {why}", after.phase());
+        }
+        let mut at_hand = updates.work.lock();
         if let Some(over) = at_hand.take() {
             over.abort();
         }
         *at_hand = work;
     }
-    app.update.state.send_replace(after);
-    let status = status(tx, app)?;
+    updates.state.send_replace(after);
+    let status = status(app);
     tx.emit(&Changed(status.clone()));
     Ok(status)
 }
@@ -266,93 +327,5 @@ fn say(app: &'static App, event: Event) {
     });
     if let Err(error) = said {
         log!("the update of Boite: {error:?}");
-    }
-}
-
-async fn check(app: &'static App, channel: Channel) {
-    let Some((_, key)) = &app.update.source else { return };
-    say(
-        app,
-        match newest(channel, key).await {
-            Ok(found) => Event::Found(found.map(Box::new)),
-            Err(error) => Event::Unknown(format!("Boite could not learn which release is its last: {error:#}.")),
-        },
-    );
-}
-
-/// What a channel offers to this Boite.
-async fn newest(channel: Channel, key: &[u8]) -> anyhow::Result<Option<Release>> {
-    let address = release::address(channel);
-    let answer = web::send(Request::get(&address).body(vec![])?).await?;
-    if answer.status() == StatusCode::NOT_FOUND {
-        // Nothing was shipped yet.
-        return Ok(None);
-    }
-    ensure!(answer.status() == StatusCode::OK, "{address} answers {}", answer.status());
-    let release = release::read(str::from_utf8(answer.body())?, key, channel)?;
-    Ok(Some(release).filter(|release| release.is_news(channel == built())))
-}
-
-/// What to bring once the owner asked for `offered`. A channel moves on, and a Boite that finds the next one right after
-/// it began again stops twice.
-async fn last(app: &'static App, offered: Release, key: &[u8]) -> Result<Release> {
-    let Kept { channel, checked_at } = app.read(|view| view.document(KEPT))?;
-    if checked_at.is_some_and(|last| Time::now() - last < FRESH) {
-        return Ok(offered);
-    }
-    let found = timeout(PATIENCE, newest(channel.unwrap_or(built()), key)).await.map_err(Into::into).flatten();
-    let found = found.unwrap_or_else(|error| {
-        log!("whether there is a newer Boite: {error:#}");
-        None
-    });
-    let release = offered.clone().or_newer(found);
-    if release != offered {
-        say(app, Event::Newer(release.clone().into()));
-    }
-    Ok(release)
-}
-
-/// Downloads a release, or a newer one, then waits until it can take over.
-async fn bring_in(app: &'static App, offered: Release) {
-    let Some((place, key)) = &app.update.source else { return };
-    let brought = async {
-        let release = last(app, offered, key).await?;
-        let (install, shelf) = (&release.install, place.releases());
-        // What the update before this one left.
-        shelf.clear(&[place.releases().folder(&place.version).to_string_lossy().into()]);
-        let part = shelf.part(&install.sha256)?;
-        bring::check_room("Boite", install, &part)?;
-        bring::download("Boite", install, &part, |received| say(app, Event::Received(received))).await?;
-        bring::check("Boite", install, &part).await?;
-        bring::shelve(shelf, install.clone(), &part).await?;
-        say(app, Event::Ready);
-        rest(app, release.host).await
-    };
-    if let Err(error) = brought.await {
-        let why = match error {
-            Error::Internal(error) => format!("Boite could not be updated: {error:#}. Try again."),
-            other => other.problem().message,
-        };
-        say(app, Event::Broke(why));
-    }
-}
-
-/// Waits until nothing would be cut off, and lets the next one take over in the same breath.
-async fn rest(app: &'static App, host: u32) -> Result<()> {
-    loop {
-        // Before looking, so that what ends right after is heard.
-        let mut ended = pin!(app.providers.ended.notified());
-        ended.as_mut().enable();
-        // The host outlives the core with all it runs, unless the next one speaks to another kind.
-        let stays = host == host::PROTOCOL;
-        let is_quiet = updates::are_done(app) && (stays || app.terminals.are_closed());
-        let is_over = app.write(|tx| {
-            let is_over = is_quiet && (stays || turns::is_quiet(tx)?);
-            if is_over { step(tx, Event::Quiet).map(|_| true) } else { Ok(false) }
-        })?;
-        if is_over {
-            return Ok(());
-        }
-        ended.await;
     }
 }

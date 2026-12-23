@@ -9,7 +9,7 @@ use crate::{
     app::Order,
     form::{Form, button, button_wide, sure_button, sure_wide},
     sheet::{Look, icon_button},
-    texts::Text,
+    texts::{DONE, EDIT, PAUSE, PAUSED, REMOVE, RESUME, ROUTINES, Text},
     theme::icon,
     times::local,
     words::Words,
@@ -20,7 +20,6 @@ use api::{
 };
 use serde_json::json;
 
-const ROUTINES: Text = Text("Routines", "Routines");
 const HINT: Text = Text(
     "It wakes on its own for these, even with this window closed. One still running is never started twice.",
     "Il se réveille seul pour celles-ci, même cette fenêtre fermée. Une routine encore en cours n'est jamais relancée.",
@@ -28,12 +27,8 @@ const HINT: Text = Text(
 pub const NONE: Text = Text("No routine yet.", "Aucune routine pour l'instant.");
 pub const ADD: Text = Text("Add a routine", "Ajouter une routine");
 pub const RUN: Text = Text("Run now", "Lancer maintenant");
-pub const EDIT: Text = Text("Edit", "Modifier");
-const REMOVE: Text = Text("Remove", "Supprimer");
 const CHECKED: Text =
     Text("Wakes only when its check finds something new", "Ne se réveille que si sa vérification trouve du nouveau");
-const PAUSED: Text = Text("Paused", "En pause");
-const OVER: Text = Text("Done", "Terminé");
 const WEEK: [(Text, Text); 7] = [
     (Text("Sunday", "dimanche"), Text("Sun", "dim")),
     (Text("Monday", "lundi"), Text("Mon", "lun")),
@@ -141,7 +136,7 @@ fn is_over(routine: &Routine) -> bool {
 /// When it runs next, or why it does not.
 pub fn stands(words: &Words, routine: &Routine) -> String {
     match routine.next_at {
-        _ if is_over(routine) => words.say(OVER).into(),
+        _ if is_over(routine) => words.say(DONE).into(),
         Some(at) if routine.enabled => when(words, at),
         _ => words.say(PAUSED).into(),
     }
@@ -155,7 +150,8 @@ pub fn acts(words: &Words, routine: &Routine) -> Vec<(char, &'static str, Order)
         let value = super::head::fields(json!({ "enabled": !routine.enabled }));
         let (id, expected_revision) = (Some(routine.id), Some(routine.revision));
         let flip = Order::tell::<Save>(SaveParams { id, expected_revision, thread_id: None, value });
-        let (mark, name) = if routine.enabled { (icon::MOON, words.pause()) } else { (icon::AGAIN, words.go_on()) };
+        let (mark, name) =
+            if routine.enabled { (icon::MOON, words.say(PAUSE)) } else { (icon::AGAIN, words.say(RESUME)) };
         acts.push((mark, name, flip));
     }
     acts

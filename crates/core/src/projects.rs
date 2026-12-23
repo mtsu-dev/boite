@@ -14,6 +14,7 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     find, icons,
+    mochis::triggers,
     router::Routes,
     store::{Db, Document, Row, Tx},
 };
@@ -49,6 +50,7 @@ impl Row for Project {
 
     fn written(&self, _: String, tx: &mut Tx) {
         tx.project_changed(self.id);
+        tx.then(triggers::files::follow);
     }
 }
 

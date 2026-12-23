@@ -1,8 +1,9 @@
 # The Rust core
 
 Boite is moving from a Bun core and a Svelte interface to one native program.
-This page is the map of `crates/` and the rules its code follows. The
-TypeScript core still ships, and nothing here replaces it yet.
+This page is the map of `crates/` and the rules its code follows. One word of
+the root `package.json` says which of the two cores a build packs
+([which core is packed](releasing.md#which-core-is-packed)).
 
 The new core speaks the contract of `packages/contracts`, so the current
 interface and the phones connect to it unchanged. It keeps a journal of its own,
@@ -16,8 +17,9 @@ cargo test -p boite-app            # the window at work: it compiles a graphics 
 cargo clippy --workspace --all-targets
 bun scripts/port/wire.ts           # all that those tests heard, against the TypeScript contract
 bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
+bun scripts/port/tests.ts          # the TypeScript core's own tests on this core
 bun scripts/port/compare.ts        # what an import brought in, against the journal it came from
-bun scripts/port/ship.ts           # a release for this machine, signed, in a folder: it sends nothing
+bun scripts/port/update.ts         # a server of the TypeScript core updates itself to this one, and goes back
 bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 ```
 
@@ -98,7 +100,8 @@ closing one ends the connections that came through it.
   time, then is refused (`server/strangers.rs`).
 
 A data folder has one core. It holds `core.lock` for as long as it runs, and the
-next one names it and leaves.
+next one names it and leaves. The file goes with the core: the installer on
+Windows asks nobody to stop when there is none.
 
 ## What goes out
 
@@ -121,7 +124,8 @@ counted. What is sent, and how a person turns it off, is in
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
-| Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, or as the way out of the local one | `dictation` |
+| Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, the other one after it where the person allowed that | `dictation` |
+| A model of dictation and what runs it (`speech/install.rs`) | when the owner picks one or gives a link | `dictation` |
 
 Programs go out by themselves: the agents to their models, `gh` for pull requests
 (`pullRequests`) and for a report (`issueReports`), `git` to the remotes of a
@@ -263,9 +267,11 @@ the document (`schema.sql`).
 - A message is a row, its parts are others. A part is stored twice when it is
   large: `head` as a page shows it, `body` whole and compressed, read only when
   someone opens it.
-- Until this core ships, `schema.sql` is edited in place. From its first release on
-  no step of `STEPS` (`store/mod.rs`) changes any more: another column, table or
-  index is one more file of SQL at the end of the list. A step is one transaction,
+- No step of `STEPS` (`store/mod.rs`) changes once a build has published it:
+  another column, table or index is one more file of SQL at the end of the list,
+  an `include_str!` each. A release says how many it has, plus a thousand, and
+  a core refuses to be replaced by one that has fewer
+  ([the next Boite](#the-next-boite)). A step is one transaction,
   changes nothing but the journal, and leaves each document readable by the
   structs of the day. A journal newer than the program is refused.
 - What is erased leaves room in the file, which the next records take. Past 16 MB
@@ -579,32 +585,41 @@ merges.
 
 ## The next Boite
 
-`boite install` makes a place: `releases/<version>`, and `current`, a link to the
-one in use. Only a Boite that runs from there, and that has a key compiled in,
-updates itself (`update/`). Its channel is its own: nothing the TypeScript core
-serves is read, and nothing is served yet.
+Where the program is says who brings the next one (`update/place.rs`):
+
+| Place | Who | What this core does |
+| --- | --- | --- |
+| A folder of its own that a systemd service starts, with `boite-core`, `boite` and `ui` | the core | all of it |
+| Beside the controller of Boite Server on a phone | the controller | asks it, and ends when it is ready (`phone.rs`) |
+| The desktop app | the window | tells the owner's other machines how far it is, and passes on what they want (`window.rs`) |
+| An image, or a folder that somebody else looks after | they | says so |
+
+The rest is about the first one. It reads the same releases as the desktop app,
+with the same key: a branch of the repository names the newest one of a channel,
+`latest.json` beside its files has the rest (`release.rs`), and only the
+signature of the archive makes any of it true (`sign.rs`).
 
 - `update/state.rs` says what follows what. The rest of the folder does it.
-- An offer is a signed file (`release.rs`): the channel, the target, the size and
-  digest of the archive, the journals it reads and the host it speaks to. It is
-  believed for its signature, never for its address.
 - An install asks the channel again when its offer is more than a minute old, for ten
   seconds at most, and brings the newest. The one that was offered stands when the
   channel says nothing better. Two releases in a row would stop Boite twice.
-- The core writes `update.json`, leaves its port and becomes `boite change`, which
-  turns the link, starts the new core and waits for its first line. The process id
-  stays, or systemd is told the new one.
-- The new core removes the note in `update::settle`. Before that line it gives the
-  host no order and moves nothing from the log into the journal's file. So a core
-  that ends or hangs before it is undone by turning the link back and, if the
-  journal changed, deleting its log. Nothing is copied, however large the journal, so
-  there is no backup to keep either.
+- The archive is unpacked in `.<folder>-next`, beside the folder in use, and both
+  trade places in one step. The old one stays there until the new one does.
+- The core writes `update.json` in the data folder, leaves its port and becomes
+  `boite-core change`, which has the new program try the journal and becomes it. The
+  process stays the same one all along, so systemd sees a service that never ended.
+- The new core removes the note in `update::settle`. Before that it gives the host no
+  order and moves nothing from the log into the journal's file. So a core that ends
+  or hangs before it is undone by trading the folders back and, if the journal
+  changed, deleting its log. Nothing is copied, however large the journal, so there
+  is no backup to keep either.
 - What comes before `settle` in `server::run` must keep to that.
 - An update waits for the programs of agents being installed or updated, and for
   nothing else. The update of an agent that has not begun goes on with the next
   core (`Known::waits`), before anything of that agent starts. The host goes on
   with the turns. A release that speaks to another host (`host::PROTOCOL`) also
   waits for turns and terminals to end, as that host is replaced with all it runs.
+- What failed is said until there is another release, and is not tried again by itself.
 
 ## What a person sets by hand
 
@@ -643,12 +658,33 @@ serves is read, and nothing is served yet.
 ## Dictation
 
 `speech/` turns a recording into text and keeps neither. Who listens is a
-program the person named, `whisper-server` or `whisper-cli` (`local.rs`), or a
-service that has a key (`cloud.rs`). The sound reaches a program in memory, and
-leaves the machine in one function, `cloud::hear`, which asks the rule
+program of this machine (`engine.rs`) or a service that has a key (`cloud.rs`).
+The sound leaves the machine in one function, `cloud::hear`, which asks the rule
 `dictation` of the administrator first. The choice and the keys are in
-`speech.json` alone. A server keeps its model for two and a half minutes after
-the last request.
+`speech.json` alone. The models are in `speech/` of the data folder, in the
+places where the Boite before this one had them: nobody downloads one twice.
+
+- `catalogue.rs` has the models and what runs them, each file with its size and
+  digest. `install.rs` brings them one at a time. An unfinished one goes on from
+  where it stopped, unless a person gave it up. A link leads to a file of
+  whisper.cpp: how it begins is looked at before the rest is fetched.
+- Parakeet, Cohere and Nemotron run on sherpa-onnx, a library of 32 MB that comes
+  with the first of them. The core never loads it. `boite speech` does
+  (`crates/host/src/speech.rs`), a process of our own program that is asked in
+  frames, sound included, over its input. One runs at a time, it reads its model
+  once, and it ends two and a half minutes after the last request, or with the
+  core. The structures of its C interface are in `os/sherpa.rs`, for version
+  1.13.8 and no other: `const` assertions hold them to what a C compiler says.
+- whisper.cpp runs as `whisper-server`, which stays as long, or `whisper-cli`,
+  which reads its model for each recording. Both get the sound in memory.
+- Whistle's own program only takes a file. That one is in a folder of this user,
+  for as long as the program runs. A core that starts removes what a killed one
+  left.
+- A recording that is written down while it is made (`streams.rs`) goes to
+  Nemotron in pieces that have numbers. It holds the one place there is until its
+  end, a word of its owner, the end of their connection, or three minutes.
+- Giving up a transcription leaves the model where it is. The process looks
+  between two pieces whether anybody still waits.
 
 ## What it cost and what went wrong
 
@@ -673,8 +709,9 @@ the last request.
 
 - `resources::start` looks at the agents once a second while a turn runs and a
   client is there, and every five seconds while none is. It rests otherwise.
-- What an agent starts is followed only for whoever has the conversation open
-  (`processes.rs`). On Windows the job of the agent tells each start and end. On
+- An agent is written down as it starts and as it ends, with its code
+  (`processes.rs`). What it starts is followed only for whoever has the
+  conversation open. On Windows the job of the agent tells each start and end. On
   Linux it is what each look finds. macOS tells nothing without a debugger.
 - `memory.rs` ends the heaviest process an agent started once a limit is passed,
   never the agent. Only Windows also holds a conversation to its limit.
@@ -740,6 +777,22 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
   arms in `Protocol`. Tests replay lines recorded from the real program.
 - **A platform difference**: `host/src/os/`. Nothing else names an operating
   system.
+
+## The tests of the TypeScript core
+
+As long as both cores are here, the tests of the first judge the second. No test
+is changed for it: `scripts/port/tests-harness.ts` takes the place of the
+harness that starts a core, and `suite.ts` gives the browser tests this one.
+
+`tests.ts` has a verdict for each test, `suite.ts` for each file. `fail` is a
+bug here, or a sentence that changed on purpose. `missing` names a method that
+is not written yet. `inside` is a test that looks into the TypeScript core
+itself and says nothing of this one: what it protects needs a test of ours.
+`--core ts` runs the same on the TypeScript core, because a test that is red
+there too says nothing.
+
+`rust.yml` runs both on Linux and prints the result in the summary of the job.
+Neither holds a release back.
 
 ## House rules
 

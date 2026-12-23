@@ -53,7 +53,9 @@ pub fn needs(words: &Words, preset: &Preset) -> Option<String> {
 
 /// Its program is not on this machine.
 pub fn missing(words: &Words, server: &Server, is_on: bool) -> String {
-    let Way::Stdio { command, .. } = &server.way else { return words.say(FAILED).into() };
+    let Way::Stdio { command, .. } = &server.way else {
+        return words.say(FAILED).into();
+    };
     let name = &server.name;
     if command.starts_with("http://") || command.starts_with("https://") {
         return words.either(
@@ -107,7 +109,9 @@ pub fn failure(words: &Words, server: &Server, probe: &Probe) -> String {
                 format!("{} a répondu par l'erreur HTTP {status}. Vérifiez que son URL du serveur est bien l'adresse MCP du serveur et que ses identifiants sont justes.", server.name),
             );
         }
-        None => return probe.error.clone().unwrap_or_else(|| words.say(FAILED).into()),
+        None => {
+            return probe.error.clone().unwrap_or_else(|| words.say(FAILED).into());
+        }
     };
     words.fill(said, &server.name)
 }

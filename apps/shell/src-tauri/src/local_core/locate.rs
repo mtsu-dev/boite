@@ -89,7 +89,8 @@ fn repo_root() -> Option<PathBuf> {
 /// The sidecar beside this executable and the arguments that make it the core.
 /// A `core/main.js` beside it means the sidecar is the Bun runtime under the
 /// core's name (the Windows installer, see `stage-sidecar.ts`) and the bundle is
-/// its script; without one the sidecar is the compiled core and takes nothing.
+/// its script, with its Workers beside it; without one the sidecar is the core
+/// and takes nothing.
 fn sidecar() -> Result<Option<(PathBuf, Vec<String>)>, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let name = if cfg!(windows) {
@@ -100,9 +101,10 @@ fn sidecar() -> Result<Option<(PathBuf, Vec<String>)>, String> {
     let directory = exe.parent().ok_or("the shell executable has no parent directory")?;
     let path = directory.join(name);
     if !path.exists() { return Ok(None); }
+    let args = bundle_args(directory);
     #[cfg(windows)]
-    check_workers(directory)?;
-    Ok(Some((path, bundle_args(directory))))
+    if !args.is_empty() { check_workers(directory)?; }
+    Ok(Some((path, args)))
 }
 
 fn bundle_args(directory: &Path) -> Vec<String> {

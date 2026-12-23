@@ -17,6 +17,8 @@ pub struct Kept {
     pub folded: HashSet<ProjectId>,
     /// The projects as the person ordered them.
     pub order: Vec<ProjectId>,
+    /// The categories that are folded, and the empty name for the projects that are in none.
+    pub shut: HashSet<String>,
     /// Those that are on.
     pub experiments: Experiments,
     pub panel: Layout,

@@ -11,7 +11,7 @@
 
 use crate::{
     App,
-    error::{Error, Result, log},
+    error::{Error, Result, log, misread, refuse},
     hub::{ClientId, Frame, To},
     mochis, policy,
     store::{Tx, View},
@@ -20,7 +20,10 @@ use crate::{
 use api::{Method, Request, SessionId, ThreadId, devices::Role, policy::Rule, secrets};
 use futures_util::{FutureExt, future::BoxFuture};
 use serde::Serialize;
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    json,
+    value::{RawValue, to_raw_value},
+};
 use std::{
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -149,8 +152,8 @@ impl Routes {
 
     fn add<M: Method>(&mut self, run: impl Fn(&Call, M::Params) -> Result<()> + Send + Sync + 'static) {
         let run = Box::new(move |call: &Call| {
-            let params = serde_json::from_str(call.params.map_or("{}", RawValue::get));
-            run(call, params.map_err(|error| Error::Invalid(format!("{}: {error}", M::NAME)))?)
+            let text = call.params.map_or("{}", RawValue::get);
+            run(call, serde_json::from_str(text).map_err(|_| unread::<M>(text))?)
         });
         let known = self.0.insert(M::NAME, Route { callers: M::CALLERS, closed_by: policy::closing(M::NAME), run });
         assert!(known.is_none(), "{} is registered twice", M::NAME);
@@ -187,6 +190,26 @@ fn panicked(method: &str) -> Error {
     Error::Internal(anyhow::anyhow!("{method} panicked"))
 }
 
+/// What is wrong in parameters that do not read, and where. A second reading finds the place, for the first is made
+/// for the requests that are right.
+fn unread<M: Method>(text: &str) -> Error {
+    let Err(error) = serde_path_to_error::deserialize::<_, M::Params>(&mut serde_json::Deserializer::from_str(text))
+    else {
+        return Error::Invalid(format!("{}: expected one JSON object", M::NAME));
+    };
+    let (path, reason) = (error.path().to_string(), error.inner().to_string());
+    let field = if path == "." { "" } else { &path };
+    // No row can have such an id, so the answer is the one for a row that is gone.
+    if let Some((_, got)) = reason.split_once("expected an id such as ").and_then(|(_, id)| id.split_once(", got ")) {
+        let name = field.rsplit('.').next().unwrap_or(field);
+        let got = got.split('"').nth(1).unwrap_or(got);
+        let noun = name.trim_end_matches("Id").to_lowercase();
+        return Error::Gone(format!("unknown {noun} {got}"), json!({ name: got, "field": field }));
+    }
+    let about = if field.is_empty() && !reason.starts_with("missing field") { M::NAME } else { field };
+    Error::Invalid(misread(about, &reason))
+}
+
 /// The conversation a request is about.
 fn named(params: Option<&RawValue>) -> Option<ThreadId> {
     #[derive(serde::Deserialize)]
@@ -202,12 +225,12 @@ impl App {
     fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
         if !caller.may(route.callers) {
             let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
-            return Err(Error::Unauthorized(format!("{method} is {whom}.")));
+            refuse!("{method} is {whom}.");
         }
         route.closed_by.map_or(Ok(()), policy::check)?;
         let Caller::Agent(own) = caller else { return Ok(()) };
         if named(params) != Some(own) {
-            return Err(Error::Unauthorized("An agent speaks for its own conversation only.".into()));
+            refuse!("An agent speaks for its own conversation only.");
         }
         self.read(|view| mochis::refuse_call(view, own, method))
     }

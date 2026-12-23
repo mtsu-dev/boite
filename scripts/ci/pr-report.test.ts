@@ -6,7 +6,7 @@ const metrics = (total: number, liveMessages = 37): Transfer['claude'] => ({ tot
 export const TRANSFER: Transfer = { claude: metrics(15_378), codex: metrics(18_010, 39), opencode: metrics(19_725, 47) };
 const SHA = 'a'.repeat(40);
 export const transferReport = (changes: Partial<TransferReport> = {}): TransferReport => ({ kind: 'transfer', version: 1, pr: 1210, head: SHA, base: 'b'.repeat(40), metrics: TRANSFER, ...changes });
-export const SIZES = { uiEntryChunk: 1_000, uiDist: 2_000, coreBundle: 3_000, coreJavaScript: 4_000 };
+export const SIZES = { uiEntryChunk: 1_000, uiDist: 2_000, coreBundle: 3_000, coreJavaScript: 4_000, coreProgram: 0 };
 export const bundleReport = (changes: Partial<BundleReport> = {}): BundleReport => ({ kind: 'bundle', version: 1, pr: 1210, head: SHA, base: 'b'.repeat(40), sizes: SIZES, ...changes });
 
 describe('parseReport', () => {

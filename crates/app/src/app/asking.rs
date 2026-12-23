@@ -6,12 +6,14 @@ use crate::{
     experiments::Experiment,
     mochis::{Here, Sheet},
     pages::mcp::signs,
-    store::{Conversation, News, page, readable},
+    store::{Change, Conversation, News, Said, page, readable},
     work::Source,
 };
 use api::{
-    Empty, MessageId, Method, ProjectId, ThreadId, accounts, installs, keybindings,
-    mcp::{Listed, ServerParams, Standing},
+    ById, Empty, MessageId, Method, ProjectId, ThreadId, accounts,
+    composer::{Key, ListPage, PageParams},
+    installs, keybindings,
+    mcp::{Listed, Standing},
     messages::{self, Part},
     mochis, permissions, projects, providers, pulls, questions, settings,
     steps::{Steps, StepsParams},
@@ -24,25 +26,35 @@ impl App {
     /// Asks for everything the window shows: the core is new, or was away.
     pub(super) fn greet(&self) {
         self.link.ask::<projects::List>(Empty {}, News::Projects);
-        self.link.ask::<accounts::List>(Empty {}, News::Accounts);
-        self.link.ask::<providers::List>(Empty {}, |listing| News::Providers(readable(&listing.loaded)));
-        self.link.ask::<settings::Get>(Empty {}, News::settings);
-        self.link.ask::<permissions::List>(permissions::ListParams::default(), News::Permissions);
-        self.link.ask::<questions::List>(permissions::ListParams::default(), News::Questions);
-        self.link.ask::<keybindings::Get>(Empty {}, News::Keys);
+        self.link.keep::<projects::Categories>(Empty {}, Change::Categories);
+        self.link.keep::<accounts::List>(Empty {}, Change::Accounts);
+        self.link.keep::<providers::List>(Empty {}, |listing| Change::Providers(readable(&listing.loaded)));
+        self.link.keep::<settings::Get>(Empty {}, |settings| Change::Settings(Box::new(settings)));
+        self.link.keep::<permissions::List>(threads::AboutParams::default(), Change::Permissions);
+        self.link.keep::<questions::List>(threads::AboutParams::default(), Change::Questions);
+        self.link.keep::<keybindings::Get>(Empty {}, Change::Keys);
         for errand in [
             Ask::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
-            Ask::learn::<update::Get>(update::StatusParams { refresh: false }),
-            Ask::learn::<installs::Updates>(installs::UpdatesParams { refresh: false }),
+            Ask::learn::<update::Get>(api::Refresh { refresh: false }),
+            Ask::learn::<installs::Updates>(api::Refresh { refresh: false }),
         ] {
             errand.run(&self.link);
         }
+        self.unsent(None);
         self.ask_page();
         self.mochis();
         self.list();
         if let Shown::Thread(thread) = self.shown {
             self.open(thread, None);
         }
+    }
+
+    /// What is written and not sent in every conversation, a page at a time: the list marks them.
+    pub(super) fn unsent(&self, after: Option<Key>) {
+        self.link.try_ask::<ListPage>(PageParams { after }, |answer| match answer {
+            Ok(page) => News::read(Ok(page.records), |records| News::Unsent(records, page.next)),
+            Err(problem) => News::Refused(problem.message),
+        });
     }
 
     /// What the page in view shows, as it is now.
@@ -56,8 +68,8 @@ impl App {
     /// Where the sign-in of each server stands, which has a question of its own.
     pub(super) fn signs(&self, all: &Listed) {
         for server in all.servers.iter().filter(|server| signs::has(server)) {
-            let params = ServerParams { id: server.id.clone() };
-            self.link.ask::<Standing>(params, |sign| News::Sign(sign, false));
+            let params = ById { id: server.id.clone() };
+            self.link.keep::<Standing>(params, Change::Sign);
         }
     }
 
@@ -68,21 +80,21 @@ impl App {
 
     pub(super) fn mochis(&self) {
         // Of one desk at most, that of the mochi in view.
-        let here = self.thread().and_then(|thread| Here::of(&self.store, thread)).map(|here| here.profile.id);
+        let here = self.shown.thread().and_then(|thread| Here::of(&self.store, thread)).map(|here| here.profile.id);
         let params = mochis::GetParams { desk: Some(here), ..Default::default() };
-        self.link.ask::<mochis::Get>(params, |known| News::Mochis(Box::new(known)));
+        self.link.keep::<mochis::Get>(params, |known| Change::Mochis(Box::new(known)));
     }
 
     /// Every conversation, with those that are put away when the list shows some of them.
     pub(super) fn list(&self) {
         let params = threads::ListParams { include_archived: self.sidebar.kept.display.done, ..Default::default() };
-        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, News::Threads));
+        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::Threads));
         self.sidebar.put_away().into_iter().for_each(|project| self.put_away(project));
     }
 
     pub(super) fn put_away(&self, project: ProjectId) {
         let params = threads::ListParams { project_id: Some(project), include_archived: true };
-        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, News::PutAway));
+        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
     }
 
     /// Asks for something whose effect comes as events.
@@ -95,7 +107,7 @@ impl App {
         self.store.pulls.entry(thread_id).or_insert_with(|| {
             self.link.try_ask::<pulls::Badged>(pulls::LookParams { thread_id, refresh: false }, move |answer| {
                 // One that cannot be read is one that is not shown.
-                News::Pull(thread_id, answer.ok().flatten())
+                Change::Pull(thread_id, answer.ok().flatten()).into()
             });
             None
         });
@@ -104,7 +116,7 @@ impl App {
         }
         self.store.steps.entry(thread_id).or_insert_with(|| {
             let params = StepsParams { thread_ids: vec![thread_id], since: None };
-            self.link.ask::<Steps>(params, |answer| News::Steps(answer.turns));
+            self.link.keep::<Steps>(params, |answer| Change::Steps(answer.turns));
             Vec::new()
         });
     }
@@ -123,22 +135,25 @@ impl App {
         self.team(thread_id);
         self.link.try_ask::<pulls::Linked>(pulls::LookParams { thread_id, refresh: false }, move |answer| {
             // There may be no way to ask GitHub.
-            answer.map_or(News::Done, |pulls| News::Pulls(thread_id, pulls))
+            answer.map_or(News::Done, |pulls| News::Said(thread_id, Said::Pulls(pulls)))
         });
     }
 
     /// Asks who works for a conversation.
     pub(super) fn team(&self, thread_id: ThreadId) {
-        self.link.ask::<team::Get>(team::GetParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
+        self.link
+            .ask::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
     }
 
     /// Asks what each of them did since they were given work.
     pub(super) fn works(&self, thread: ThreadId) {
         let team = self.store.open.as_ref().and_then(|open| open.team.as_ref());
-        let Some(team) = team.filter(|_| self.timeline.score.is_some()) else { return };
+        let Some(team) = team.filter(|_| self.timeline.score.is_some()) else {
+            return;
+        };
         let thread_ids = team.members.iter().map(|member| member.thread).collect();
         self.link.ask::<Steps>(StepsParams { thread_ids, since: Some(team.from) }, move |works| {
-            News::Worked(thread, works.turns)
+            News::Said(thread, Said::Worked(works.turns))
         });
     }
 
@@ -154,7 +169,7 @@ impl App {
     pub(super) fn complete(&self, (message_id, index): Source) -> Option<()> {
         let open = self.store.open.as_ref()?;
         let thread_id = open.thread;
-        let whole = move |part| News::Part(thread_id, message_id, index, Box::new(part));
+        let whole = move |part| News::Said(thread_id, Said::Part(message_id, index, Box::new(part)));
         match open.part(message_id, index)? {
             Part::Tool(call) => {
                 let light = [call.input_deferred, call.output_deferred, call.documents_deferred];
@@ -178,14 +193,16 @@ impl App {
     }
 
     pub(super) fn models(&mut self, provider_id: String, refresh: bool) {
-        let Some(account_id) = self.store.account(&provider_id).map(|account| account.id) else { return };
+        let Some(account_id) = self.store.account(&provider_id).map(|account| account.id) else {
+            return;
+        };
         if !self.store.asked.insert(provider_id.clone()) && !refresh {
             return;
         }
         let asked = provider_id.clone();
         let params = providers::ProbeParams { provider_id: asked, account_id, refresh, revalidate: false, model: None };
         self.link.try_ask::<providers::Probe>(params, move |answer| match answer {
-            Ok(catalog) => News::models(provider_id, &catalog.models).unwrap_or(News::Done),
+            Ok(catalog) => Change::models(provider_id, &catalog.models).map_or(News::Done, News::Store),
             // Only a person who asked for them is told that there are none.
             Err(problem) if refresh => News::Refused(problem.message),
             Err(_) => News::Done,

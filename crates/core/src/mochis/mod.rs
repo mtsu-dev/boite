@@ -19,6 +19,7 @@ mod desk;
 mod facts;
 mod folder;
 mod followed;
+mod mail;
 mod memory;
 pub mod moved;
 mod notebooks;
@@ -41,6 +42,7 @@ mod shelf;
 mod task;
 mod tidy;
 mod told;
+pub mod triggers;
 mod view;
 mod wakes;
 
@@ -75,6 +77,7 @@ use api::{
     routines::{self as routine, Routine},
     team,
     threads::Thread,
+    triggers::Trigger,
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
@@ -163,6 +166,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Entrust>(desk::entrust);
     routes.write::<Tell>(facts::from_outside);
     remote::routes(routes);
+    triggers::routes(routes);
     routes.write::<routine::Save>(routines::save);
     routes.write::<routine::Remove>(routines::remove);
     routes.write::<routine::Run>(routines::run);
@@ -339,11 +343,13 @@ pub struct Former {
     /// Who may use which account there.
     pub grants: Vec<Grant>,
     pub remotes: Vec<remote::Former>,
+    pub triggers: Vec<(Trigger, Option<String>)>,
 }
 
-/// Unless it `goes_on` here, its routines wait for a person to turn them on: that Boite may still run them.
+/// Unless it `goes_on` here, its routines and what wakes it wait for a person to turn them on: that Boite may still run
+/// them.
 pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
-    let Former { profile, session, config, routines, brain, grants, remotes } = former;
+    let Former { profile, session, config, routines, brain, grants, remotes, triggers } = former;
     if tx.find::<Mochi>(profile.id)?.is_some() {
         return Ok(());
     }
@@ -354,6 +360,7 @@ pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
     tx.put(&Mochi { profile, session, config, brain })?;
     tidy::arm(tx)?;
     remotes.into_iter().try_for_each(|former| remote::take_over(tx, former, goes_on))?;
+    triggers.into_iter().try_for_each(|former| triggers::take_over(tx, former, goes_on))?;
     for routine in routines {
         let next_at = routine.next_at.filter(|_| goes_on);
         let routine = Routine { enabled: routine.enabled && goes_on, next_at, ..routine };
