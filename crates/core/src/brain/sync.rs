@@ -20,7 +20,7 @@ pub async fn run(app: &'static App, push: bool) -> Result<()> {
         refuse!("The brain has to be the root of a Git checkout to synchronize.");
     };
     let git = Git::at(path);
-    let (before, head) = look(app, &git, path).await?;
+    let (before, head) = look(&git, path).await?;
     if !before.changes.is_empty() {
         refuse!(
             "Brain has local file changes. Commit or resolve them before synchronizing; Boite leaves them untouched."
@@ -35,7 +35,7 @@ pub async fn run(app: &'static App, push: bool) -> Result<()> {
         refuse!("Brain upstream must name a remote branch");
     }
     reach(&git, ["fetch", "--no-tags", "--", &remote]).await?;
-    let (now, still) = look(app, &git, path).await?;
+    let (now, still) = look(&git, path).await?;
     if (&now.branch, &now.upstream, &still) != (&before.branch, &before.upstream, &head) {
         refuse!("Brain branch, upstream or HEAD changed during synchronization. Retry from the intended branch.");
     }
@@ -62,8 +62,8 @@ pub async fn run(app: &'static App, push: bool) -> Result<()> {
     relink(app).await
 }
 
-async fn look(app: &App, git: &Git, path: &Path) -> Result<(GitStatus, String)> {
-    Ok((git::status(&app.statuses, path).await?, git.line(["rev-parse", "HEAD"]).await?))
+async fn look(git: &Git, path: &Path) -> Result<(GitStatus, String)> {
+    Ok((git::look(path).await?, git.line(["rev-parse", "HEAD"]).await?))
 }
 
 /// Has git talk to the other side. What it says of a failure may hold the password of an address.

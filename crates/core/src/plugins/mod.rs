@@ -49,8 +49,9 @@ use tokio::sync::Notify;
 pub use access::{actor, check, holder};
 pub use adds::{expand, guide, slash_commands};
 pub use choices::{Choices, Runs};
+pub use command::NAMED;
 pub use gateway::recover;
-pub use manifest::is_id;
+pub use manifest::{is_id, is_name};
 pub use pools::is_held;
 
 /// The Bun that Boite runs scripts with, and what it is told first.

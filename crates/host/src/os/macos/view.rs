@@ -117,7 +117,10 @@ impl View {
         // The rectangle that means "as large as the window".
         let whole = CGRect::new(CGPoint::new(f64::INFINITY, f64::INFINITY), CGSize::new(0., 0.));
         let how = CGWindowImageOption::BoundsIgnoreFraming | CGWindowImageOption::BestResolution;
-        #[expect(deprecated, reason = "what replaces it asks a person again each month, and shows no more of a window")]
+        #[expect(
+            deprecated,
+            reason = "what replaces it answers later, through a stream, and shows no more of a window"
+        )]
         let image = objc2_core_graphics::CGWindowListCreateImage(
             whole,
             CGWindowListOption::OptionIncludingWindow,
@@ -142,4 +145,84 @@ fn colors(image: &CGImage) -> Result<Picture, Trouble> {
     let lines = data.chunks(row).take(height).flat_map(|line| line[..BYTES * width].as_chunks::<BYTES>().0);
     let pixels = lines.flat_map(|pixel| places.map(|place| pixel[place])).collect();
     Ok(Picture { width: width as u32, height: height as u32, pixels })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Picture, Trouble, View, Window, list};
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::{
+        env,
+        process::Command,
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+
+    /// A program of the system, which ends with the test.
+    struct Opened(Window);
+
+    impl Opened {
+        fn open(name: &str) -> Self {
+            let before = list().unwrap();
+            assert!(Command::new("/usr/bin/open").args(["-n", "-a", name]).status().unwrap().success());
+            let is_new = |window: &Window| before.iter().all(|old| old.id != window.id) && !window.is_minimized;
+            let part = format!("/{name}.app/");
+            Self(soon(name, || list().unwrap().into_iter().find(|one| one.path.contains(&part) && is_new(one))))
+        }
+
+        fn end(&self) {
+            let _ = kill_process(Pid::from_raw(self.0.pid.cast_signed()).unwrap(), Signal::KILL);
+        }
+    }
+
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            self.end();
+        }
+    }
+
+    fn soon<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(found) = look() {
+                return found;
+            }
+            assert!(Instant::now() < until, "{what} never came");
+            sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// How much of the first is not in the second, in hundredths.
+    fn differs(one: &Picture, other: &Picture) -> usize {
+        assert_eq!((one.width, one.height), (other.width, other.height));
+        let pairs = one.pixels.iter().zip(&other.pixels);
+        100 * pairs.filter(|(one, other)| one.abs_diff(**other) > 32).count() / one.pixels.len()
+    }
+
+    #[test]
+    fn a_window_is_seen_under_another_until_it_is_put_away() {
+        if env::var_os("CI").is_none() {
+            eprintln!("skipped: it opens two programs on the screen of this Mac");
+            return;
+        }
+        let below = Opened::open("Calculator");
+        let mut view = View::open(below.0.id).unwrap();
+        let alone = view.picture().unwrap();
+        assert!(!alone.is_black() && alone.width % below.0.width == 0, "{}x{}", alone.width, alone.height);
+        assert_eq!(alone.pixels.len(), (alone.width * alone.height * 3) as usize);
+
+        let above = Opened::open("TextEdit");
+        let covered = view.picture().unwrap();
+        assert!(differs(&alone, &covered) < 5, "{} of 100", differs(&alone, &covered));
+        let other = View::open(above.0.id).unwrap().picture().unwrap();
+        assert_ne!((other.width, other.height), (alone.width, alone.height));
+
+        let away = "tell application \"System Events\" to set visible of process \"Calculator\" to false";
+        assert!(Command::new("/usr/bin/osascript").args(["-e", away]).status().unwrap().success());
+        soon("it is away", || (view.picture().err() == Some(Trouble::Minimized)).then_some(()));
+        assert!(list().unwrap().iter().any(|one| one.id == below.0.id && one.is_minimized));
+        below.end();
+        soon("it is gone", || (view.picture().err() == Some(Trouble::Gone)).then_some(()));
+        assert_eq!(View::open(below.0.id).err(), Some(Trouble::Gone));
+    }
 }

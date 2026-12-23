@@ -28,7 +28,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
         talk::stopped(tx, thread_id)?;
         pulls::stop(tx, thread_id)?;
         stop(tx, turn)?;
-        return Ok(Stopped { stopped: true });
+        return Ok(Stopped { stopped: true, pending: None });
     }
     let team = turns.is_empty() && team::stopped(tx, thread_id)?;
     let is_all = turns.is_empty() && expected_turn_id.is_none();
@@ -36,7 +36,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
         talk::stopped(tx, thread_id)?;
     }
     let rest = is_all && stop_rest(tx, thread_id)?;
-    Ok(Stopped { stopped: team || rest })
+    Ok(Stopped { stopped: team || rest, pending: None })
 }
 
 /// Ends a turn, or has the agent that works on it do so.

@@ -85,9 +85,10 @@ async fn make(app: &'static App, project: &Project, New { branch, title, start }
 
 /// Where the worktree of a branch goes.
 pub async fn place(app: &'static App, project: &Project, branch: &str) -> Result<PathBuf> {
-    let mut path = stored(app, project).await?.join(slug(branch));
+    let name = slug(branch.strip_prefix("boite/").unwrap_or(branch));
+    let mut path = stored(app, project).await?.join(&name);
     if fs::try_exists(&path).await? {
-        path.set_file_name(format!("{}-{}", slug(branch), random()));
+        path.set_file_name(format!("{name}-{}", random()));
     }
     Ok(path)
 }
@@ -188,12 +189,12 @@ async fn newest(git: &Git) -> Result<Start> {
     if let Some(remote) = remote
         && let Ok(Some(commit)) = fetched(&git.clone().within(REMOTE), remote).await
     {
-        return Ok(Start { commit, fallback: None });
+        return Ok(Start { commit, fallback: None, diverged: None });
     }
     let Some((name, commit)) = default_branch(git, remote).await? else {
         refuse!("This repository has no commit yet: a worktree starts from one.");
     };
-    Ok(Start { commit, fallback: remote.map(|_| name) })
+    Ok(Start { commit, fallback: remote.map(|_| name), diverged: None })
 }
 
 /// The remote that counts: `origin`, or the first when none is called that.

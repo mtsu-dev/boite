@@ -164,7 +164,8 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     let shell = core.call::<terminals::Open>(params.clone()).await.id;
     witness.call::<terminals::Open>(&params).await.unwrap();
     let (typed, long) = match cfg!(windows) {
-        true => ("cat .env; echo en$('')d\r", "cat .env; 1..99"),
+        // Without a terminal, PowerShell writes in an old code page, where a letter of the key is another byte.
+        true => ("cat .env; echo en$('')d\r", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cat .env; 1..99"),
         false => ("cat .env; echo en''d\r", "cat .env; seq 99"),
     };
     core.call::<terminals::Write>(terminals::WriteParams { id: shell, data: typed.into() }).await;

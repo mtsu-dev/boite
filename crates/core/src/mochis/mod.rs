@@ -287,14 +287,6 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
     refuse!("{thread} is no mochi's thread")
 }
 
-/// The one that an agent names, or its own.
-fn meant(db: &Db, thread: ThreadId, named: Option<&str>) -> Result<Mochi> {
-    match named.filter(|name| !name.trim().is_empty()) {
-        Some(name) => by_name(db, name),
-        None => called(db, Who { thread_id: Some(thread), agent_id: None }),
-    }
-}
-
 /// By its id, or by a name that only one has.
 fn by_name(db: &Db, name: &str) -> Result<Mochi> {
     if let Ok(id) = name.parse::<MochiId>() {

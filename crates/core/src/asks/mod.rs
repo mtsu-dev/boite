@@ -27,6 +27,7 @@ use api::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 
 /// The tool of a command that asks for the rights of the machine's owner.
 const ROOT_COMMAND: &str = "RootCommand";
@@ -281,11 +282,12 @@ fn told(
     Ok(DONE)
 }
 
-/// What a person chose and wrote, as a sentence for the agent.
+/// What a person chose, then on a line of its own what they wrote, for the agent.
 fn words(options: &[QuestionOption], answer: QuestionAnswer) -> String {
-    let chosen =
-        options.iter().filter(|option| answer.option_ids.contains(&option.id)).map(|option| option.label.clone());
-    chosen.chain(answer.text).collect::<Vec<_>>().join(", ")
+    let label = options.iter().map(|option| (option.id.as_str(), option.label.as_str())).collect::<HashMap<_, _>>();
+    let chosen = answer.option_ids.iter().map(|id| label.get(&**id).copied().unwrap_or(id));
+    let chosen = chosen.collect::<Vec<_>>().join(", ");
+    [chosen, answer.text.unwrap_or_default()].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 /// Nobody answers in a conversation that goes away.

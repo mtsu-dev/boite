@@ -86,7 +86,7 @@ mod stirred;
 mod store;
 mod stub;
 mod talk;
-mod tasks;
+pub mod tasks;
 mod team;
 mod telemetry;
 mod terminals;
@@ -103,7 +103,7 @@ mod usage;
 mod veil;
 mod waits;
 mod wakes;
-mod web;
+pub mod web;
 mod whips;
 mod windows;
 mod words;
@@ -111,6 +111,7 @@ mod workflows;
 mod worktrees;
 
 pub use browser::{download_name, refusal as browser_refusal};
+pub use plugins::{NAMED as COMMAND_NAMED, is_name as is_command_name};
 pub use settings::experiments::has as has_experiment;
 
 use accounts::logins::Logins;
@@ -128,7 +129,7 @@ use prices::Prices;
 use providers::Providers;
 use router::{Caller, Routes};
 use server::Reach;
-use settings::experiments::Desktop;
+use settings::{apps::Apps, experiments::Desktop};
 use shared::{Shared, Turnstile};
 use std::{
     collections::{HashMap, HashSet},
@@ -186,6 +187,7 @@ pub struct App {
     limits: limits::Asking,
     pools: gateway::quotas::Asking,
     desktop: Mutex<Desktop>,
+    apps: Mutex<Apps>,
     sessions: Mutex<Sessions>,
     /// Who waits for a card of [Boite itself](asks::own).
     approvals: Mutex<HashMap<RequestId, oneshot::Sender<Decision>>>,
@@ -295,6 +297,7 @@ impl App {
             checks: accounts::identity::Checks::default(),
             missed: Mutex::default(),
             desktop: Mutex::default(),
+            apps: Mutex::default(),
             sessions: Mutex::default(),
             approvals: Mutex::default(),
             ahead: Mutex::default(),

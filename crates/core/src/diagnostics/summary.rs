@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
-    env::consts::{ARCH, OS},
+    env::consts::OS,
     process,
     sync::Arc,
     thread::available_parallelism,
@@ -146,7 +146,7 @@ fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
         platform: OS.into(),
         os_release: machine::label().unwrap_or_default(),
         os_version: None,
-        arch: ARCH.into(),
+        arch: crate::update::PROCESSOR.into(),
         cpus: available_parallelism().map_or(1, usize::from),
         memory_mb: memory.map_or(0, |memory| memory.total >> 20),
         free_memory_mb: memory.and_then(|memory| memory.available).unwrap_or(0) >> 20,

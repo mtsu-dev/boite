@@ -2,8 +2,9 @@
 //! watches the same screen in the Device panel.
 
 use crate::{
+    args::wrong,
     boite::{Boite, Said},
-    desktop,
+    desktop, usage,
 };
 use anyhow::{Context, Result, bail, ensure};
 use api::{
@@ -34,17 +35,15 @@ const EACH: Duration = Duration::from_secs(1);
 const REQUEST: &str = "boite settings request deviceStream true --why \"<what the live stream is for>\"";
 
 pub fn help() -> String {
+    let text = HELP.trim_end();
     if boite_core::has_experiment("device-stream") {
-        return format!("{HELP}The live stream is off by default; to ask the owner for it: {REQUEST}\n");
+        return format!("{text}\nThe live stream is off by default; to ask the owner for it: {REQUEST}");
     }
-    HELP.into()
+    text.into()
 }
 
 pub async fn list(boite: Boite) -> Result<Said> {
-    match boite.args.words.first().map(String::as_str) {
-        None | Some("list") => boite.no_more_than(1)?,
-        Some(action) => bail!("device: unknown action {action}; boite device help lists them"),
-    }
+    boite.no_more_than(0)?;
     let list = boite.call::<List>(ThreadParams { thread_id: boite.thread()? }).await?;
     let mut lines = vec![];
     for host in &list.hosts {
@@ -81,7 +80,7 @@ pub async fn open(boite: Boite) -> Result<Said> {
         None => None,
         Some("android") => Some(Platform::Android),
         Some("ios") => Some(Platform::Ios),
-        Some(_) => bail!("device open --platform expects android or ios"),
+        Some(_) => usage!("device open --platform expects android or ios"),
     };
     let patience = boite.args.value("--timeout")?.unwrap_or(PATIENCE);
     let mut shown = boite.call::<Open>(OpenParams { thread_id, device_id, host_id: None, platform }).await?.session;
@@ -158,7 +157,7 @@ pub async fn swipe(boite: Boite) -> Result<Said> {
 }
 
 pub async fn text(boite: Boite) -> Result<Said> {
-    let text = boite.word(0, "a text")?.into();
+    let text = boite.word(0, "text")?.into();
     let id = named(&boite, 1)?;
     send(&boite, id, Act::Text { text }).await
 }
@@ -167,14 +166,14 @@ pub async fn key(boite: Boite) -> Result<Said> {
     let name = boite.word(0, "a key")?;
     let Ok(key) = serde_json::from_value::<Key>(json!(name)) else {
         let keys = HELP.lines().find_map(|line| line.trim().strip_prefix("key ")?.split(' ').next());
-        bail!("device key must be one of {}", keys.unwrap_or_default().replace('|', ", "));
+        usage!("device key must be one of {}", keys.unwrap_or_default().replace('|', ", "));
     };
     let id = named(&boite, 1)?;
     send(&boite, id, Act::Key { key }).await
 }
 
 async fn send(boite: &Boite, id: Option<MobileId>, input: Act) -> Result<Said> {
-    input.check().map_err(anyhow::Error::msg)?;
+    input.check().map_err(wrong)?;
     let thread_id = boite.thread()?;
     let device_id = match id {
         Some(id) => id,
@@ -210,12 +209,14 @@ pub async fn close(boite: Boite) -> Result<Said> {
 /// The device that the last word names, if there is one there.
 fn named(boite: &Boite, index: usize) -> Result<Option<MobileId>> {
     boite.no_more_than(index + 1)?;
-    boite.args.words.get(index).map(|id| id.parse().map_err(anyhow::Error::msg)).transpose()
+    boite.args.words.get(index).map(|id| id.parse().map_err(wrong)).transpose()
 }
 
 fn pixel(boite: &Boite, index: usize, what: &str) -> Result<u32> {
-    let side = boite.args.words.get(index).and_then(|side| side.parse().ok());
-    side.with_context(|| format!("device {what} needs a whole number of screen pixels"))
+    match boite.args.words.get(index).and_then(|side| side.parse().ok()) {
+        Some(side) => Ok(side),
+        None => usage!("device {what} needs a whole number of screen pixels"),
+    }
 }
 
 /// As the shell of the agent reads it back.

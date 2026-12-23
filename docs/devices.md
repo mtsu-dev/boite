@@ -82,8 +82,8 @@ Settings, Machines and updates has two lists:
 - Windows that agents may see: the apps each project may capture without asking. Remove
   one and the next capture asks again.
 - Windows that agents never see: names or paths no agent may capture, even with your
-  permission. Password managers and the Windows sign-in and lock screens are
-  always on it.
+  permission. Password managers and the sign-in and lock screens of Windows and
+  macOS are always on it.
 
 A minimized window is refused: restore it first. Window titles of apps you
 have not allowed stay hidden from the agent.
@@ -92,7 +92,7 @@ have not allowed stay hidden from the agent.
 | --- | --- |
 | Windows | Yes, even a window covered by others |
 | Linux | On an X11 session only. Refused under Wayland and with no display |
-| macOS | Not available |
+| macOS | Yes, even a window covered by others, once you allow Boite in System Settings, Privacy & Security, Screen & System Audio Recording |
 
 ## A virtual desktop for the agent
 

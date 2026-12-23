@@ -5,29 +5,36 @@ mod ask;
 mod boite;
 mod browser;
 mod commands;
-mod contacts;
 mod core;
 mod council;
 mod delegate;
 mod design;
 mod desktop;
 mod device;
+mod help;
 mod logs;
 mod mcp;
 mod mochi;
+mod msys;
 mod owner;
 mod panel_apps;
+mod pending;
 mod place;
 mod plugins;
 mod projects;
 mod pulls;
+mod reach;
 mod report;
-mod resident;
+mod route;
+mod rows;
 mod secrets;
+mod send;
+mod server;
 mod settings;
 mod show;
 mod state;
 mod talk;
+mod thread;
 mod threads;
 mod todos;
 mod transcripts;
@@ -59,7 +66,7 @@ Usage: boite <command>, or boite help for those of agents and their owner
   echo                an agent that repeats what it is told, for the tests";
 
 fn main() -> ExitCode {
-    let typed: Vec<_> = env::args().collect();
+    let typed: Vec<_> = env::args_os().map(|word| word.to_string_lossy().into_owned()).collect();
     let args: Vec<_> = typed.iter().skip(1).map(String::as_str).collect();
     // The app, the services and the scripts beside it start `boite-core`, and mean the core.
     let is_core = typed.first().is_some_and(|own| Path::new(own).file_stem().is_some_and(|own| own == "boite-core"));

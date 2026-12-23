@@ -16,7 +16,7 @@ use crate::{
 use api::{
     ProjectId, ThreadId, Time,
     agent::{SpawnThreadParams, Spawned, ThreadLink},
-    letters::{Address, HERE, Letter, Mode, Origin},
+    letters::{Address, Letter, Mode, Origin},
     messages::{Part, Text},
     mochis as api_mochis, none,
     projects::Project,
@@ -232,7 +232,7 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
     Ok(Spawned {
         thread: threads::one(view, id)?,
         turn_id,
-        address: Address { core_id: HERE.into(), thread_id: id.into() },
+        address: Address { core_id: view.app.keys.id.clone(), thread_id: id.into() },
         project: project.map(|project| project.name).unwrap_or_default(),
         machine: None,
     })

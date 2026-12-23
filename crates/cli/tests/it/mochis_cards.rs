@@ -13,8 +13,8 @@ use api::{
     messages::{Part, PartChanged},
     mochi_settings::{Apply, ApplyParams, Key, Read, Request},
     mochis::{
-        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetGrants, SetLimits, SetRoot, Tell,
-        Who,
+        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetAvatar, SetGrants, SetLimits,
+        SetRoot, Tell, Who,
     },
     panel::Requested,
     questions::{Answer, Asked, OpenPage, Question},
@@ -155,7 +155,7 @@ async fn it_does_in_the_projects_what_its_person_would() {
 
     let lines = ["threads".into(), format!("thread show {one}"), format!("thread rename {one} The ink")];
     let said = core.answer(thread, &commands(lines)).await;
-    for expected in ["questions=1", "last answer: ", "renamed: ", "\"The ink\" project=\"project\""] {
+    for expected in ["questions=1", "last answer: ", " idle \"The ink\" project=\"project\""] {
         assert!(said.contains(expected), "{expected}: {said}");
     }
     assert!(said.contains(&two.to_string()) && !said.contains(&format!("\n{thread}")), "{said}");
@@ -164,7 +164,8 @@ async fn it_does_in_the_projects_what_its_person_would() {
     core.hear::<Finished>(|ended| ended.0.thread_id == one).await;
     let lines = [format!("thread done {one}"), "threads --archived".into(), format!("thread unarchive {one}")];
     let said = core.answer(thread, &commands(lines)).await;
-    assert!(said.contains(&format!("done: {one} idle,done \"The ink\"")) && said.contains("reopened: "), "{said}");
+    assert!(said.contains(&format!("{one} idle,done \"The ink\"")), "{said}");
+    assert!(said.contains(&format!("{one} idle \"The ink\"")), "{said}");
     let read = core.messages(one).await.iter().map(|message| words(&message.parts)).collect::<Vec<_>>().join("\n");
     for expected in [
         "> Which?\n\nBlue",
@@ -265,8 +266,23 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     fs::write(&text, "text").unwrap();
     let wear = |file: &std::path::Path| format!("settings mochi picture {}", file.display());
     let said = core.answer(thread, &commands([wear(&text), wear(&face)])).await;
-    assert!(said.contains("the bytes are not a image/png image") && said.contains("Pixel wears img:"), "{said}");
+    assert!(said.contains("is not a PNG, JPEG, WebP or GIF image") && said.contains("now wears img:"), "{said}");
     assert!(snapshot(&core).await.profiles[0].own.avatar.starts_with("img:"));
+    for (avatar, is_worn) in [("abc", false), ("bot:e.1.2.3.4", false), ("bot:d.1.2.3.4.1.1.0", true), ("AB", true)] {
+        let asked = json!({ "threadId": thread, "avatar": avatar });
+        if is_worn {
+            assert_eq!(core.ask::<SetAvatar>(asked).await.own.avatar, avatar);
+        } else {
+            let why = core.refused::<SetAvatar>(asked).await.message;
+            assert!(
+                why.starts_with("avatar: expected one or two characters (an emoji, letters), a robot code"),
+                "{why}"
+            );
+        }
+    }
+    let other = json!({ "threadId": core.thread(&folder).await.id });
+    let why = core.refused::<Read>(other).await.message;
+    assert_eq!(why, "agent: this thread is no mochi's conversation; name one: Pixel");
     core.stop().await;
 }
 

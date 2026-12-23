@@ -241,10 +241,15 @@ async fn what_stands_where_a_link_goes_is_left_or_comes_back() {
     assert_eq!(fs::read_to_string(&grok).unwrap(), "Mine.\n");
 }
 
-#[tokio::test]
-async fn git_keeps_the_folder_the_same_on_two_machines() {
-    let folder = Folder::new();
-    let (here, there) = (make(&folder), folder.path().join("there"));
+fn commit(root: &Path, name: &str) {
+    write(root, &[(name, name)]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", name]);
+}
+
+/// The folder and that of another machine, which share a repository.
+fn on_two_machines(folder: &Folder) -> (PathBuf, PathBuf) {
+    let (here, there) = (make(folder), folder.path().join("there"));
     git(folder.path(), &["init", "--bare", "shared.git"]);
     for args in [
         &["init"][..],
@@ -256,11 +261,38 @@ async fn git_keeps_the_folder_the_same_on_two_machines() {
         git(&here, args);
     }
     git(folder.path(), &["clone", "-b", "main", "shared.git", "there"]);
-    let commit = |root: &Path, name: &str| {
-        write(root, &[(name, name)]);
-        git(root, &["add", "."]);
-        git(root, &["commit", "-m", name]);
-    };
+    (here, there)
+}
+
+#[tokio::test]
+async fn what_comes_in_is_seen_while_others_look() {
+    let folder = Folder::new();
+    let (here, there) = on_two_machines(&folder);
+    let core = Core::start(&folder).await;
+    core.call::<Configure>(config(&here)).await;
+    let readers: Vec<_> = (0..4)
+        .map(|_| {
+            let client = core.client.clone();
+            tokio::spawn(async move { while client.call::<Get>(&Empty {}).await.is_ok() {} })
+        })
+        .collect();
+    for name in ["one.md", "two.md", "three.md", "four.md", "five.md", "six.md"] {
+        commit(&there, name);
+        git(&there, &["push"]);
+        let status = core.call::<Sync>(Empty {}).await;
+        assert!(here.join(name).exists(), "{name} did not come in: {:?}", status.git);
+        assert_eq!(status.git.unwrap().behind, 0, "{name}");
+    }
+    core.stop().await;
+    for reader in readers {
+        reader.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn git_keeps_the_folder_the_same_on_two_machines() {
+    let folder = Folder::new();
+    let (here, there) = on_two_machines(&folder);
     commit(&there, "from-there.md");
     git(&there, &["push"]);
     commit(&here, "from-here.md");
@@ -301,7 +333,11 @@ async fn git_keeps_the_folder_the_same_on_two_machines() {
     core.stop().await;
 
     commit(&here, "mine.md");
-    let pulled = async |core: &Core| core.call::<Get>(Empty {}).await.last_sync;
+    let pulled = async |core: &Core| {
+        let status = core.call::<Get>(Empty {}).await;
+        assert!(status.problems.is_empty(), "{:?}", status.problems);
+        status.last_sync
+    };
     core = Core::start(&folder).await;
     soon("it is pulled again", async || pulled(&core).await > before).await;
     let status = json!(core.call::<Get>(Empty {}).await.git);

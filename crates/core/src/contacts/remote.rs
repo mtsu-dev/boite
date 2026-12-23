@@ -295,7 +295,7 @@ fn in_touch(view: &View, thread: ThreadId) -> Result<Vec<Contact>> {
         project: one.remote.project,
         agent: one.remote.agent.unwrap_or_default(),
         branch: one.remote.branch,
-        active_at: one.created_at,
+        active_at: Some(one.created_at),
         last_completed_at: None,
         project_archived: false,
         paused: false,

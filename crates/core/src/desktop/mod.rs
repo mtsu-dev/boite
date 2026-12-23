@@ -167,7 +167,7 @@ async fn stop(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) ->
         tx.get::<Thread>(thread_id)?;
         close(tx, thread_id, |_| true)
     })?;
-    Ok(Stopped { stopped: computer::stop(app, thread_id).await || is_desktop })
+    Ok(Stopped { stopped: computer::stop(app, thread_id).await || is_desktop, pending: None })
 }
 
 /// The desktop of a conversation. One that was made for the other way to act on it goes: `agent-desktop` must never act

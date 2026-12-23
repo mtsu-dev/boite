@@ -77,7 +77,7 @@ fn blocked() -> Option<Blocked> {
     let rules = policy::read();
     let rule = [Rule::UpdatesApp, Rule::UpdatesServer].into_iter().find(|rule| rules.forbids(*rule))?;
     let message = rules.refusal_of("the announcements fetch", rule).problem().message;
-    Some(Blocked { block: rules.block(rule), message })
+    Some(Blocked { policy: rule, message })
 }
 
 fn is_for_us(db: &Db, item: &Announcement) -> bool {
