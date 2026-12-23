@@ -270,11 +270,14 @@ pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: Option<&
         post(tx, one.clone())?;
     }
     let is_open = council.status == Status::Running;
-    if let Some(why) = why.filter(|_| is_open) {
-        advance::stop(&mut council, why, tx.now);
-        post(tx, blank(tx, &council, SYSTEM, why.into()))?;
-    } else if let Some(at) = council.round_deadline {
-        timers::set(tx, &Timer::Round(council.id), at)?;
+    match (why, council.round_deadline) {
+        _ if !is_open => {}
+        (Some(why), _) => {
+            advance::stop(&mut council, why, tx.now);
+            post(tx, blank(tx, &council, SYSTEM, why.into()))?;
+        }
+        (None, Some(at)) => timers::set(tx, &Timer::Round(council.id), at)?,
+        (None, None) => {}
     }
     council.delivered |= why.is_some() || !is_open && council.updated_at < old;
     tx.put(&council)

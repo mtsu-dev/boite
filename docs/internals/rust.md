@@ -274,53 +274,95 @@ the document (`schema.sql`).
 
 ## Taking over
 
-`boite core --import <folder>` brings in what the Boite of that data folder
-knows (`import/`). That folder is only read, so both can be tried side by side,
-and importing again brings what never came or went on there since, except what
-went on here too. What a person removed here does not come back.
+A core that starts in the folder of the Boite before it finds `journal.db`
+there and goes on as what that one became (`import/`, `Mode::Next`). There is
+nothing to choose and nothing to copy: `boite.db` comes beside the old journal,
+accounts, attachments, checkpoints and the agents' own files stay where they
+are, and `core.json` keeps the port and the token.
 
-Accounts, projects and what is of the machine (`machine.rs`) come before the
-core serves. Conversations follow behind everything else, the last ones to move
-first, a few messages at a time. Each row passes through its Rust type, while a
-part keeps the very text it had: a field this build does not know stays in it.
-A conversation shows once all of it is there, because its own row is written
-last, with what is kept beside it (`beside.rs`). An import that was cut goes on
-at the next start with `--import`. What cannot be read stays there, and the log
-says what and how many.
+In the order in which it happens:
 
-- What comes: conversations with their turns, messages, files, pull requests
-  and drafts, mochis, MCP servers with what opens them, the choice of dictation with its keys, teams with their tasks
-  and letters and their children on other machines, workflows, councils
-  with what was said in them, goals and loops, to-dos, incidents, settings, the agents a person described, the
-  devices that were let in, and what was spent, in deleted conversations too.
-- Nothing starts by itself. A turn, a workflow or a round of a council that ran there is stopped here, a goal or a
-  loop is paused, the routines of a mochi are off, and so are the MCP servers and the ways of outside agents to a
-  mochi, queued prompts wait for a person, and a letter that was on its way has expired.
+1. `core.lock` is taken, as both Boites do, so the two never run at once. The
+   old one takes that file away as it ends, so the lock counts once the file at
+   that path is the one that was locked. What its keeper still holds is ended
+   (`keeper.rs`): no agent of that Boite can speak to this one.
+2. Before the core serves (`machine.rs`, `lists.rs`, `next.rs`): accounts,
+   projects, those that were taken off the list, settings, devices with their
+   tokens and notifications, the keys, the group, mochis with their routines,
+   MCP servers, and a row for every conversation, with its turns.
+3. Then, on a thread of its own, what was said in each: first those with
+   something under way, then the last ones to move. A request that names a
+   conversation which is still to come has it brought in at once, and waits
+   (`coming.rs`): nothing is ever shown, or begun, without what was said before.
+4. With the last of its words a conversation goes on (`turns::came_in`): a
+   prompt that waited is sent, a turn that was cut is taken up, a goal, a loop,
+   a workflow, a council, a watch or a planned wake goes on. If that Boite
+   ended more than an hour ago, or somebody had closed it, this is the same as
+   after [any long absence](#a-turn): what waited waits for a person.
+
+The document `imported:<id>` says how far each is: `0` is a row without words.
+So a core that is cut anywhere goes on at the next start, and one that has it
+all (`imported`) opens the old journal only to see that nothing was added.
+When it was, because a person had gone back, what went on only there comes, and
+what went on in both stays as it is here.
+
+- A journal older than version 27 is refused, with what to do. What later
+  versions added has a stand-in (`older.rs`), and one that is newer than any
+  known is read as far as it is known.
+- A damaged page takes only what was on it: each message is read by itself, and
+  the log says what stayed there. A journal that cannot be opened at all stops
+  the first start. It is never taken for an empty one.
+- 200 MB of the disk stay free. With less the rest waits, whoever asks for a
+  conversation is told why, and it goes on once there is room.
+
+### Going back
+
+The old Boite is never written to: its journal is the same to the byte. To go
+back, stop this core and start the old version in the same folder. What is lost
+then is what happened here: conversations, answers and settings since the
+change, which stay in `boite.db` and are there again after the next change.
+Devices that were let in here have to be let in again there, and one that was
+removed here is still let in there. For 30 days no transcript is packed, so the
+old Boite finds the files that its agents left.
+
+Terminals of the old core end, and so do its agents: their turns go on in new
+ones. A pull request that is watched tells a failed check once more. What does
+not come is the goal, workflows and councils of a deleted conversation, and
+incognito conversations, which never outlive their core.
+
+The old journal may be very large. The proposal, which nothing does yet: once
+it has all been here for 30 days, Settings offers its room, and only a person
+says yes. Nothing removes it before, and nothing removes it unasked.
+
+### A trial beside it
+
+`boite core --import <folder>` brings the same things into another folder, for
+who wants to try both side by side. It is the same code with everything held
+back, since the old Boite may be at work (`Mode::Trial`):
+
+- Nothing starts by itself. A turn, a workflow or a round of a council that ran
+  there is stopped here, a goal or a loop is paused, the routines of a mochi
+  are off, and so are the MCP servers and the ways of outside agents to a
+  mochi. Queued prompts wait, and a letter on its way has expired.
+- What both have on the disk is left to the old one: the mochis are paused,
+  since two nights would write the same memory, and the projects keep the
+  worktrees of archived conversations.
 - What opens the machine to others, shares something or updates what both have
-  stays off (`HELD`), and the log names it. The folder of a person's rules comes
-  in at work, but writes no link into the profiles of the agents, and pulls
-  nothing by itself, before the person says so here.
-- What does not come: deleted conversations, the letters of agents
-  outside a team, watches of pull requests, contacts,
-  where a device gets its notifications, and incognito conversations.
+  stays off (`HELD`), and the log names it. The folder of a person's rules
+  writes no link into the profiles of the agents and pulls nothing by itself.
+- Deleted conversations, projects taken off the list, watches of pull requests
+  and where a device gets its notifications do not come.
+- A conversation shows once all of it is there. Importing again brings what
+  never came or went on there since.
 
-With `--take-identity` this core also takes the key of the old one, with its
-group and the devices that have a key, so a phone and the other machines find
-the same machine. One group cannot have it twice: from then on the old Boite
-stays closed. A core that a device or a group already knows by a key of its own
-refuses. Without the option it is another machine, and only the devices that
-have a token come in.
+With `--take-identity` (`Mode::Machine`) this core also takes the key of the
+old one, with its group and the devices that have a key, and holds back only
+what starts by itself. One group cannot have a machine twice: from then on the
+old Boite stays closed. A core that a device or a group already knows by a key
+of its own refuses.
 
-To change over: import while the old Boite runs, and look around. Then close
-it, start this core once more with `--import`, `--take-identity` and the port of the old one, and
-turn on what the log named. Each phone has to allow notifications again.
-Nothing says whether a Boite is gone for good or closed for the night, so they
-do not come. Keep the old folder: accounts with a login of their own have it
-in there, and nothing is copied out of it but files of conversations and agents.
-
-To come back: stop this core and start the old Boite. Its folder is as it was,
-and what was said here meanwhile stays here. A device that is removed in one is
-still let in by the other.
+A debug build refuses the usual data folder, which is where the Boite of
+whoever builds it lives: name another with `--data-dir` or `BOITE_DATA_DIR`.
 
 ## A turn
 

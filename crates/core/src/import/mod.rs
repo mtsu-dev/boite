@@ -11,6 +11,7 @@
 //!
 //! What cannot be read is told, and stays there.
 
+mod archive;
 mod beside;
 mod coming;
 pub mod keeper;
@@ -46,6 +47,7 @@ use std::{
     thread::Builder,
     time::{Duration, Instant},
 };
+use tokio::runtime::Handle;
 
 /// The first version of the old journal whose rows still mean what they do today. What later ones added has a
 /// [stand-in](older).
@@ -120,12 +122,14 @@ impl Old {
             Err(error) => refuse!("{} cannot be read: {}", path.display(), error.into_anyhow()),
         };
         let (accounts, projects, left, logged, said, unread, gone) = Default::default();
-        let mut old = Self { app, folder: folder.into(), mode, db, accounts, projects, left, logged, said, unread, gone };
+        let mut old =
+            Self { app, folder: folder.into(), mode, db, accounts, projects, left, logged, said, unread, gone };
         if goes_on && app.read(|view| view.document::<Option<Whole>>(DONE))? == Some(old.whole()?) {
             return Ok(None);
         }
         (old.accounts, old.projects) = (old.accounts()?, old.projects()?);
         if goes_on {
+            old.left = old.was_left()?;
             old.gone()?;
         }
         old.machine()?;
@@ -135,7 +139,6 @@ impl Old {
         old.servers()?;
         speech::take_over(app, folder)?;
         if goes_on {
-            old.left = old.was_left()?;
             old.outlines()?;
         }
         Ok(Some(old))
@@ -143,6 +146,11 @@ impl Old {
 
     fn goes_on(&self) -> bool {
         self.mode == Mode::Next
+    }
+
+    /// Whether that Boite may still be at work, in the very folders this one has now.
+    fn lives_on(&self) -> bool {
+        self.mode == Mode::Trial
     }
 
     /// What stands in [`DONE`] once all of this journal is here.
@@ -218,9 +226,13 @@ impl Old {
 
     /// Brings in the conversations, on a thread of its own.
     pub fn start(self) -> Result<()> {
+        // What goes on once it is here is work for the threads of the core.
+        let core = Handle::current();
         let bring = move || {
+            let _core = core.enter();
             let started = Instant::now();
-            match if self.goes_on() { self.follow() } else { self.conversations() } {
+            let conversations = if self.goes_on() { self.follow() } else { self.conversations() };
+            match conversations {
                 Ok(brought) => log!(
                     "import: {brought} conversations with {} messages in {:.0?}, {} things could not be read",
                     self.said.get(),
@@ -253,6 +265,7 @@ impl Old {
             self.projects.values().for_each(|id| tx.project_changed(*id));
             Ok(())
         })?;
+        self.archive()?;
         Ok(brought)
     }
 

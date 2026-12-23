@@ -42,10 +42,7 @@ const LATER: [(&str, &[(&str, &str)]); 22] = [
         &[("message_id", "NULL"), ("part_index", "NULL"), ("field", "NULL"), ("data", "NULL"), ("codec", "0")],
     ),
     ("sessions", &[("role", "'device'")]),
-    (
-        "thread_deletions",
-        &[("thread_id", "NULL"), ("root_id", "thread_id"), ("archived", "0"), ("deleted_at", "0")],
-    ),
+    ("thread_deletions", &[("thread_id", "NULL"), ("root_id", "thread_id"), ("archived", "0"), ("deleted_at", "0")]),
     ("agent_entities", &[("kind", "NULL"), ("id", "NULL"), ("data", "NULL")]),
     ("removed_turn_usage", &[("finished_at", "NULL"), ("provider_id", "NULL"), ("model", "NULL"), ("usage", "NULL")]),
     ("delegated_agents", &[("thread_id", "NULL"), ("root_id", "NULL"), ("profile_id", "NULL"), ("task", "NULL")]),

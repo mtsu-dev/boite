@@ -34,6 +34,10 @@ const MESSAGES: usize = 200;
 const BYTES: usize = 4 << 20;
 /// How a file is named that was sent in pieces.
 const UPLOAD: &str = "upload:";
+/// Which fields of a part are in a table of their own there.
+const APART: &str = "$blob";
+/// How the picture of a document is named there, before its place among those of its call.
+const PICTURE: &str = "documents.";
 
 /// A message on its way in: its place there, and its parts as the journal has them, or as one of our files.
 pub struct Said {
@@ -118,15 +122,20 @@ impl Old {
 
     /// The part with its long texts, which the old journal has in a table of their own.
     fn unpacked(&self, message: MessageId, index: usize, part: &str) -> Result<String> {
-        const APART: &str = "$blob";
-        if !part.contains(APART) {
+        if !part.contains(APART) && !part.contains(r#""documents."#) {
             return Ok(part.into());
         }
         let mut fields = serde_json::from_str::<Map<String, Value>>(part)?;
-        let Some(Value::Array(apart)) = fields.remove(APART) else { return Ok(part.into()) };
+        // A Boite that knew no better left them beside the documents.
+        let beside = fields.keys().filter(|name| name.starts_with(PICTURE)).cloned().collect::<Vec<_>>();
+        for name in beside {
+            let picture = fields.remove(&name).unwrap_or_default();
+            put_back(&mut fields, &name, picture);
+        }
+        let apart = fields.remove(APART).unwrap_or_default();
         let sql = "SELECT data, codec FROM part_blobs WHERE message_id = ?1 AND part_index = ?2 AND field = ?3";
         let mut texts = self.db.prepare_cached(sql)?;
-        for name in apart.iter().filter_map(Value::as_str) {
+        for name in apart.as_array().into_iter().flatten().filter_map(Value::as_str) {
             let text = texts.query_row((message, index as i64, name), |row| {
                 Ok((row.get_ref(0)?.as_bytes()?.to_vec(), row.get::<_, i64>(1)? == 1))
             });
@@ -135,7 +144,7 @@ impl Old {
                 (data, true) => zstd::decode_all(&*data).map_err(|error| anyhow!("{error}"))?,
                 (data, false) => data,
             };
-            fields.insert(name.into(), String::from_utf8(text)?.into());
+            put_back(&mut fields, name, String::from_utf8(text)?.into());
         }
         Ok(serde_json::to_string(&fields)?)
     }
@@ -212,5 +221,17 @@ impl Kept {
             Self::Packed(head, body) => head.len() + body.as_ref().map_or(0, Vec::len),
             Self::File(_) => 0,
         }
+    }
+}
+
+/// Puts a value back into the part that it was taken out of.
+fn put_back(part: &mut Map<String, Value>, name: &str, value: Value) {
+    let Some(place) = name.strip_prefix(PICTURE) else {
+        part.insert(name.into(), value);
+        return;
+    };
+    let document = place.parse::<usize>().ok().and_then(|place| part.get_mut("documents")?.get_mut(place));
+    if let Some(document) = document.filter(|document| document["kind"] == "image" && document["data"] == "") {
+        document["data"] = value;
     }
 }

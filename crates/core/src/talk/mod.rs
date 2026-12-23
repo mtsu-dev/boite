@@ -33,8 +33,8 @@ use api::{
     letters::{Address, HERE, Letter, Mode},
     settings::Reach,
     talk::{
-        Changed, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
-        Search, Seen, Send, Talk, Unarchive, Wait,
+        Changed, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation, Search, Seen,
+        Send, Talk, Unarchive, Wait,
     },
     threads::{Thread, ThreadParams},
 };

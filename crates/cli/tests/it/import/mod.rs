@@ -1,5 +1,6 @@
 //! Taking over from the Boite before this one.
 
+mod next;
 mod person;
 mod work;
 
@@ -8,7 +9,7 @@ use api::{
     Empty, MessageId, ThreadId, accounts,
     attachments::Read,
     incidents,
-    messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
+    messages::{Message, Part, PartParams, ToolParams, ToolPart},
     mochis, projects,
     pulls::{Linked, LookParams},
     search::{Search, SearchParams},
@@ -64,7 +65,11 @@ struct Before {
 
 impl Before {
     fn new(folder: &Folder) -> Self {
-        let (project, folder) = (folder.path().join("project"), folder.path().join("before"));
+        Self::at(folder, folder.path().join("before"))
+    }
+
+    fn at(folder: &Folder, before: PathBuf) -> Self {
+        let (project, folder) = (folder.path().join("project"), before);
         std::fs::create_dir(&folder).unwrap();
         let db = Connection::open(folder.join("journal.db")).unwrap();
         db.execute_batch(TABLES).unwrap();
@@ -167,15 +172,21 @@ async fn all_that_was_said_before_is_here() {
     let image = json!({ "type": "image", "mimeType": "image/png", "data": PIXEL, "alt": null });
     before.say(recent, 2, "user", &json!([{ "type": "text", "text": "a common word" }, image]));
     let output = "a long output ".repeat(1000);
+    // One picture is in the table of long values, and an older Boite left the other beside its document.
+    let [diff, picture] = [
+        json!({ "kind": "diff", "path": "a.md", "oldText": "", "newText": "a" }),
+        json!({ "kind": "image", "mimeType": "image/png", "data": "", "alt": null }),
+    ];
     let call = json!({ "type": "tool", "toolId": "call", "name": "Bash", "input": {}, "output": "", "status": "done",
-        "documents": [], "$blob": ["output"], "nativeAgents": [] });
+        "documents": [diff, picture, picture], "$blob": ["output", "documents.1"], "documents.2": PIXEL,
+        "nativeAgents": [] });
     let hook = json!({ "type": "hook", "event": "Stop", "outcome": "blocked", "message": "no" });
     let answer = before.say(recent, 3, "assistant", &json!([call, hook]));
     let packed = zstd::encode_all(output.as_bytes(), 3).unwrap();
-    before
-        .db
-        .execute("INSERT INTO part_blobs VALUES (?1, 0, 'output', ?2, 1)", params![answer.to_string(), packed])
-        .unwrap();
+    for (field, data, codec) in [("output", &*packed, 1), ("documents.1", PIXEL.as_bytes(), 0)] {
+        let moved = params![answer.to_string(), field, data, codec];
+        before.db.execute("INSERT INTO part_blobs VALUES (?1, 0, ?2, ?3, ?4)", moved).unwrap();
+    }
 
     let mut core = before.taken_over(&folder, old).await;
     let accounts = core.call::<accounts::List>(Empty {}).await;
@@ -201,10 +212,11 @@ async fn all_that_was_said_before_is_here() {
     assert_eq!(core.call::<Read>(place.into()).await.data, PIXEL);
     assert_eq!(serde_json::from_str::<Value>(said[1].parts[1].text()).unwrap(), hook, "as it was, known or not");
     let asked = ToolParams { thread_id: recent, message_id: answer, tool_id: "call".into() };
-    let Part::Tool(Tool { output: whole, .. }) = core.call::<ToolPart>(asked).await.part.read().unwrap() else {
-        panic!("a call")
-    };
-    assert_eq!(whole.as_deref(), Some(&*output));
+    let call = serde_json::from_str::<Value>(core.call::<ToolPart>(asked).await.part.text()).unwrap();
+    assert_eq!(call["output"], output);
+    let shown = call["documents"].as_array().unwrap().iter().map(|document| &document["data"]).collect::<Vec<_>>();
+    assert_eq!(json!(shown), json!([null, PIXEL, PIXEL]));
+    assert_eq!((call.get("documents.1"), call.get("documents.2")), (None, None));
 
     let links = core.call::<Linked>(LookParams { thread_id: old, refresh: false }).await;
     assert_eq!(links.iter().map(|link| link.url.as_str()).collect::<Vec<_>>(), [url]);
@@ -302,6 +314,9 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     assert_eq!((shown.sessions.len(), shown.sessions[0].thread_id), (1, own));
     let is_unread = |thread: &Thread| thread.id == unread;
     assert!(!core.threads().await.iter().any(is_unread), "a mochi that cannot be read stays there whole");
+    assert!(shown.limits.paused, "no night of one starts here: the old Boite has them, in the same folders");
+    let [project] = &core.call::<projects::List>(Empty {}).await[..] else { panic!("one project came in") };
+    assert_eq!(project.auto_remove_worktrees, Some(false), "both have the same worktrees");
     let ink = shown.routines.iter().find(|routine| routine.name == "Ink").expect("its routine");
     assert_eq!((ink.enabled, ink.next_at), (false, None), "the old Boite may still run it");
     let bot = &shown.remote_accesses[0];

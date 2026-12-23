@@ -158,10 +158,7 @@ pub fn chat_apps() -> Vec<PathBuf> {
 /// Where the program listens in which a Boite of before this one keeps its agents.
 pub fn keepers() -> PathBuf {
     let named = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_absolute());
-    named.map_or_else(
-        || env::temp_dir().join(format!("boite-{}", getuid().as_raw())),
-        |folder| folder.join("boite"),
-    )
+    named.map_or_else(|| env::temp_dir().join(format!("boite-{}", getuid().as_raw())), |folder| folder.join("boite"))
 }
 
 /// Speaks to a program that listens at a path of its own.

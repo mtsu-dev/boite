@@ -12,7 +12,7 @@ use crate::{
     error::{Result, log, refuse},
     messages, mochis,
     store::Tx,
-    threads,
+    threads, transcripts,
     turns::{self, Arrival},
 };
 use api::{
@@ -147,6 +147,11 @@ impl Old {
             self.app.write(|tx| outlines.into_iter().try_for_each(|outline| outline.write(tx)))?;
         }
         self.app.write(threads::tidy)?;
+        // It erases these when it ends, unless it had no time to.
+        let private = "SELECT json_array(account_id, session_id) FROM threads
+            WHERE coalesce(incognito, 0) AND session_id IS NOT NULL";
+        let private = self.beside("what an incognito conversation left", private, [])?;
+        transcripts::leave(self.app, private.into_iter().collect());
         let queued = "SELECT json_quote(id) FROM composer_records WHERE section = 'inputs' AND value IS NOT NULL";
         self.rows::<String>(queued, [])?.iter().try_for_each(|id| self.draft("inputs", id))?;
 
@@ -209,6 +214,7 @@ impl Old {
                 }
             }
         }
+        self.archive()?;
         let whole = self.whole()?;
         self.app.write(|tx| tx.put_document(DONE, &whole))?;
         Ok(brought)

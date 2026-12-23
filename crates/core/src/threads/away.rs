@@ -185,21 +185,23 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
     let is_packed = settings.transcript_storage.is_some();
     let forgets = if is_packed { 0 } else { settings.thread_deletion_retention_days.0 };
-    type Leave = fn(&mut Tx, ThreadId) -> Result<()>;
+    type Leave = fn(&mut Tx, Vec<ThreadId>) -> Result<()>;
     let kinds: [(u32, &str, Leave); 2] = [
         (
             settings.thread_done_retention_days.0,
             "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
-            delete,
+            |tx, ids| ids.into_iter().try_for_each(|id| delete(tx, id)),
         ),
-        (forgets, "SELECT id, at FROM trash", forget),
+        (forgets, "SELECT id, at FROM trash", |tx, ids| {
+            transcripts::gone(tx, &ids)?;
+            ids.into_iter().try_for_each(|id| forget(tx, id))
+        }),
     ];
     let mut next: Option<Time> = None;
     for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
         let before = tx.now - DAY * days;
-        for id in tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))? {
-            leave(tx, id)?;
-        }
+        let old = tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))?;
+        leave(tx, old)?;
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
         next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
     }

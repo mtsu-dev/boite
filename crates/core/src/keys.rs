@@ -4,7 +4,7 @@
 //! They are in a file of their own, so that a copy of the journal opens nothing.
 
 use crate::{disk::write_private, group::seal, token};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use ring::{
     rand::SystemRandom,
@@ -21,8 +21,6 @@ const P256: [u8; 36] = [
     0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x6d, 0x30, 0x6b, 0x02, 0x01, 0x01, 0x04, 0x20,
 ];
 const P256_PUBLIC: [u8; 5] = [0xa1, 0x44, 0x03, 0x42, 0x00];
-/// The file of the core before this one that has its own key.
-const OWN: &str = "coordination-key.pem";
 const BEGIN: &str = "-----BEGIN PUBLIC KEY-----\n";
 const END: &str = "\n-----END PUBLIC KEY-----\n";
 
@@ -66,7 +64,8 @@ impl Keys {
         };
         let last = kept.clone();
         if let Some(Former { own, sealed, push }) = before {
-            if own != kept.own && is_known {
+            let own = own.unwrap_or(kept.own);
+            if own != last.own && is_known {
                 bail!("devices or a group know this core by a name of its own, so it cannot take that of another one");
             }
             // The subscriptions of the devices that come in are to these.
@@ -100,7 +99,8 @@ fn pair(own: &str) -> Result<Ed25519KeyPair> {
 
 /// The keys of the Boite that this one takes over from.
 pub struct Former {
-    own: String,
+    /// None for one that no device with a key and no other machine ever knew.
+    own: Option<String>,
     /// The one machines sealed for, if it was in a group.
     sealed: Option<String>,
     push: Option<String>,
@@ -108,13 +108,12 @@ pub struct Former {
 
 impl Former {
     /// Its files have them between two lines, and its journal those that push services know, `push`.
-    pub fn read(folder: &Path, push: Option<(String, String)>) -> Result<Self> {
+    pub fn read(folder: &Path, push: Option<(String, String)>) -> Self {
         let read = |name: &str| -> Result<String> {
             let text = fs::read_to_string(folder.join(name))?;
             Ok(text.lines().filter(|line| !line.starts_with('-')).collect())
         };
-        let own = read(OWN).and_then(|own| pair(&own).map(|_| own));
-        let own = own.with_context(|| format!("the machine of {} has no key to take", folder.display()))?;
+        let own = read("coordination-key.pem").and_then(|own| pair(&own).map(|_| own));
         // Its last 32 bytes, after what says which kind it is.
         let sealed = read("group-box-key.pem").and_then(|key| Ok(BASE64.decode(key)?));
         let sealed = sealed.ok().and_then(|key| key.last_chunk::<32>().map(|key| BASE64.encode(key)));
@@ -124,12 +123,13 @@ impl Former {
             EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &whole, &SystemRandom::new()).ok()?;
             Some(BASE64.encode(whole))
         });
-        Ok(Self { own, sealed, push })
+        Self { own: own.ok(), sealed, push }
     }
 
-    /// A Boite that no device and no other machine ever knew has no name.
-    pub fn is_named(folder: &Path) -> bool {
-        folder.join(OWN).exists()
+    /// That machine and no other.
+    pub fn named(self) -> Result<Self> {
+        ensure!(self.own.is_some(), "that machine has no key to take");
+        Ok(self)
     }
 }
 

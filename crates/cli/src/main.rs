@@ -23,6 +23,7 @@ mod show;
 mod talk;
 mod threads;
 mod todos;
+mod transcripts;
 mod view;
 mod window;
 mod workflow;
@@ -44,7 +45,8 @@ use tokio::runtime::Builder;
 const USAGE: &str = "\
 Usage: boite <command>, or boite help for those of agents and their owner
 
-  core                runs the core of the data folder (BOITE_DATA_DIR)
+  core                runs the core of the data folder
+    --data-dir <folder> that one, and not that of BOITE_DATA_DIR or the usual one
     --port <n>          on this port
     --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
     --take-identity     and as the machine it was, for its phones and its group: that one must not run any more
@@ -102,6 +104,10 @@ fn core(args: &[&str]) -> Result<()> {
                 let folder = Path::new(options.next().context("--import needs a data folder")?);
                 start.import = Some(Import { folder, mode: Mode::Trial });
             }
+            // It is needed before anything else.
+            "--data-dir" => {
+                options.next().context("--data-dir needs a folder")?;
+            }
             "--channel" => {
                 let known = options.next().filter(|channel| ["stable", "dev"].contains(channel));
                 start.channel = known.context("--channel is stable or dev")?.to_string();
@@ -116,7 +122,7 @@ fn core(args: &[&str]) -> Result<()> {
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
     let program = env::current_exe()?;
-    match runtime.block_on(server::run(&data_dir()?, &program, start))? {
+    match runtime.block_on(server::run(&data_dir(args)?, &program, start))? {
         Ending::All | Ending::Core => Ok(()),
         Ending::Update => Err(host::turn_into(Command::new(program).arg("change").args(args)).into()),
     }
@@ -125,24 +131,15 @@ fn core(args: &[&str]) -> Result<()> {
 /// What a core becomes to bring the next one, which gets the same options.
 fn change(options: &[&str]) -> Result<()> {
     let runtime = Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(update::change(&data_dir()?, &env::current_exe()?, options))
+    runtime.block_on(update::change(&data_dir(options)?, &env::current_exe()?, options))
 }
 
 fn host(folder: &Path) -> Result<()> {
     Builder::new_current_thread().enable_all().build()?.block_on(host::server::run(folder))
 }
 
-/// Not the folder of the current Boite: this core writes another journal.
-fn data_dir() -> Result<PathBuf> {
-    if let Some(folder) = env::var_os("BOITE_DATA_DIR") {
-        return Ok(folder.into());
-    }
-    let home = env::home_dir().context("this user has no home folder: set BOITE_DATA_DIR")?;
-    Ok(match env::consts::OS {
-        "windows" => {
-            env::var_os("LOCALAPPDATA").map_or_else(|| home.join("AppData/Local"), PathBuf::from).join("Boite3")
-        }
-        "macos" => home.join("Library/Application Support/Boite3"),
-        _ => env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from).join("boite3"),
-    })
+/// The data folder that these options are for.
+fn data_dir(options: &[&str]) -> Result<PathBuf> {
+    let value = |name: &str| options.windows(2).find(|pair| pair[0] == name).map(|pair| pair[1]);
+    client::data_dir(value("--data-dir"), value("--channel").unwrap_or("stable"))
 }

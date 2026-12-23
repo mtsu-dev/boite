@@ -227,13 +227,10 @@ impl App {
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
         let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(Error::into_anyhow)?;
         let is_known = is_known.is_some();
-        // In its own folder this core may have a name already, or be the first to need one.
-        let takes = |import: &Import| match import.mode {
-            Mode::Trial => false,
-            Mode::Machine => true,
-            Mode::Next => !is_known && Former::is_named(import.folder),
-        };
-        let before = import.filter(takes).map(|it| Former::read(it.folder, import::push_keys(it.folder))).transpose()?;
+        // In its own folder this core may be known already, or the first to need a name.
+        let before = import.filter(|import| import.mode == Mode::Machine || import.mode == Mode::Next && !is_known);
+        let before = before.map(|it| (it.mode, Former::read(it.folder, import::push_keys(it.folder))));
+        let before = before.map(|(mode, it)| if mode == Mode::Machine { it.named() } else { Ok(it) }).transpose()?;
         let keys = Keys::load(dir, before, is_known)?;
         let (host, survivors) = Host::hold(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {

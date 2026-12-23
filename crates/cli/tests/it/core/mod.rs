@@ -83,8 +83,9 @@ impl Core {
     }
 
     pub async fn shipped_with(folder: &Folder, own: impl IntoIterator<Item = (&str, String)>) -> Option<Self> {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        let program = home.join(".local/lib/boite/boite-core");
+        let named = std::env::var_os("BOITE_SHIPPED_CORE").map(PathBuf::from);
+        let installed = |home| PathBuf::from(home).join(".local/lib/boite/boite-core");
+        let program = named.or_else(|| std::env::var_os("HOME").map(installed))?;
         let nowhere = "http://127.0.0.1:9";
         let mut command = Command::new(&program);
         command.args(["--port", "0"]).env("PATH", "/usr/bin:/bin").env("BOITE_KEEPER", "0");

@@ -21,6 +21,7 @@ mod switched;
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
+pub use ends::Again;
 pub use limited::{forget_limits, freed, moved};
 pub use now::{
     active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
@@ -30,7 +31,6 @@ pub use requests::{REPEATED, forget_requests, made, remember, request_in};
 pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
 pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;
-pub use ends::Again;
 pub use session::{Sessions, cut, lost, review};
 pub use stop::{make_way, stop, stop_all, stop_one};
 
