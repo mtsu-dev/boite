@@ -127,9 +127,12 @@ pub fn links(db: &Db, thread: ThreadId) -> Result<Vec<LinkedPullRequest>> {
 
 /// The one a conversation is known by: the last that is open, or the last.
 pub fn shown(db: &Db, thread: ThreadId) -> Result<Option<LinkedPullRequest>> {
-    let mut links = Pulls::of(db, thread)?.links;
+    Ok(last(Pulls::of(db, thread)?.links))
+}
+
+fn last(mut links: Vec<LinkedPullRequest>) -> Option<LinkedPullRequest> {
     let open = links.iter().rposition(|link| link.state == PullState::Open);
-    Ok(open.map(|at| links.swap_remove(at)).or_else(|| links.pop()))
+    open.map(|at| links.swap_remove(at)).or_else(|| links.pop())
 }
 
 impl Pulls {
@@ -138,18 +141,21 @@ impl Pulls {
     }
 }
 
-/// What the row of a conversation shows: the last link that is open, or else the pull request of its branch.
+/// What the row of a conversation shows: the last link that is open, the open one of its branch, or what is over.
 async fn badge(ctx: Ctx, LookParams { thread_id, refresh }: LookParams) -> Result<Option<Badge>> {
-    let mut links = look(ctx.app, thread_id, refresh).await?;
-    let mut shown = links.iter().rposition(|link| link.state == PullState::Open).map(|at| links.swap_remove(at));
-    if shown.is_none() {
-        shown = match of_branch(ctx.app, thread_id, refresh).await {
+    let mut shown = last(look(ctx.app, thread_id, refresh).await?);
+    if let Some(error) = shown.as_ref().and_then(|link| link.error.as_ref()).filter(|_| refresh) {
+        refuse!("{error}");
+    }
+    let is_open = |link: &LinkedPullRequest| link.state == PullState::Open;
+    if !shown.as_ref().is_some_and(is_open) {
+        let found = match of_branch(ctx.app, thread_id, refresh).await {
             // Nobody asked: a machine without `gh` has no pull requests to show.
             Err(_) if !refresh => None,
             found => found?,
         };
+        shown = if found.as_ref().is_some_and(is_open) { found } else { shown.or(found) };
     }
-    let shown = shown.or_else(|| links.pop());
     Ok(shown.map(|LinkedPullRequest { number, url, state, .. }| Badge { number, url, state }))
 }
 
@@ -195,14 +201,15 @@ async fn of_branch(app: &'static App, thread: ThreadId, refresh: bool) -> Result
         return Ok(best(github::of_branch(&repository, &branch).await?, &branch));
     }
     let Page { pulls, whole } = page(app, &repository).await?;
-    let recent = best(pulls, &branch);
+    let recent = best(pulls.iter().cloned(), &branch);
     if whole || recent.as_ref().is_some_and(|pull| pull.state == PullState::Open) {
         return Ok(recent);
     }
     let read = async { Ok(github::of_branch(&repository, &branch).await) };
     let older = app.pulls.branches.keep((repository.clone(), branch.clone()), QUIET, read).await??;
-    // What moved since is on the page.
-    Ok(recent.or_else(|| best(older, &branch)))
+    // What moved since is on the page, and one that is still open may be older than it.
+    let older = older.into_iter().filter(|old| pulls.iter().all(|pull| pull.link.number != old.link.number));
+    Ok(best(pulls.iter().cloned().chain(older), &branch))
 }
 
 /// The open one, or the last.
