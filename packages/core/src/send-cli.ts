@@ -91,7 +91,7 @@ async function mochiThread(client: CoreClient, threadId: string, target: string,
   if (machine === undefined) return true;
   const there = view.projects.filter(project => machineKey(project.machine ?? '') === machineKey(machine));
   if (there.length === 0) return false;
-  const { agents } = await client.call('collaboration.directory', { threadId });
+  const { agents } = await client.call('collaboration.directory', { threadId, machine });
   const found = agents.find(agent => agent.threadId === target && machineKey(agent.machine) === machineKey(machine));
   // A project of another machine is listed as `<machine>/<name>`; the directory names it bare.
   const bareName = (name: string) => name.slice(name.indexOf('/') + 1);

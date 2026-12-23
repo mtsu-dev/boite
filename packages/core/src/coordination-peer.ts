@@ -22,11 +22,11 @@ import { awaitingImport, heldLetter } from './contacts/handover.ts';
 import { assertContacts, contactsPeerRefusal } from './contacts/switch.ts';
 
 /**
- * How many requests a minute one machine may have answered. One lookup by an
- * agent is about ten of them: its directory, the contacts behind the member
- * and each of their lists. A machine of the group works for the same owner
- * and may hold dozens of agents; a contact, or a machine linked by hand, asks
- * for itself.
+ * How many requests a minute one machine may have answered. An agent that
+ * lists or searches every reachable conversation spends about ten: the
+ * directory, the contacts behind the member and each of their lists. A machine
+ * of the group works for the same owner and may hold dozens of agents; a
+ * contact, or a machine linked by hand, asks for itself.
  */
 export const REQUESTS_PER_MINUTE = { member: 600, other: 120 };
 
@@ -76,9 +76,9 @@ export class PeerDesk {
     const peer = (known && !this.#core.contacts.isRelayPeer(known) ? known : undefined) ?? this.#core.group.removedPeer(id);
     if (!peer) return new Response('unknown peer', { status: 403 });
     // These HTTP requests bypass the owner RPC gate, including ones carried by an existing link.
-    let quota: number;
-    try { quota = policedRoutes(this.#core, peer) === null ? REQUESTS_PER_MINUTE.other : REQUESTS_PER_MINUTE.member; }
+    try { policedRoutes(this.#core, peer); }
     catch { return new Response('forbidden', { status: 403 }); }
+    const quota = this.#core.group.peers().some(member => member.coreId === peer.coreId) ? REQUESTS_PER_MINUTE.member : REQUESTS_PER_MINUTE.other;
     let envelope: Envelope;
     let sealing: Sealing | null = null;
     try {

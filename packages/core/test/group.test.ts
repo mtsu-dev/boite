@@ -842,6 +842,18 @@ test('agents of one machine may look up another\'s conversations dozens of times
   expect(dialled).not.toContain('localhost');
 });
 
+test('a machine removed from the group keeps the short minute of a stranger, linked by hand again or not', async () => {
+  const { a, b } = await joinedPair('Home');
+  await waitFor(() => members(b).length === 2);
+  const peer = b.core.group.peers().find((entry) => entry.coreId === id(a))!;
+  const card = b.core.coordination.identity();
+  await a.core.group.remove(id(b));
+  a.core.coordination.trust({ ...card, url: 'http://127.0.0.1:1' });
+  const rates = (a.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
+  rates.set(id(b), { since: Date.now(), count: REQUESTS_PER_MINUTE.other });
+  expect(await thrown(b.core.coordination.request(peer, 'directory', {}))).toThrow('asked too much this minute');
+});
+
 test('a request begun for a member is never sent readable once this machine has left the group', async () => {
   const { a, b } = await joinedPair('Home');
   await waitFor(() => members(b).length === 2);

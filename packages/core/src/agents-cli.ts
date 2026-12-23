@@ -6,9 +6,10 @@
  * prefix, resolved against the directory. `contacts` and `ask` reach other
  * owners' Boites linked as contacts.
  */
-import type { AgentAddress, AgentContact, AgentLetter, AgentMatch, AgentRelation, CoordinationView } from '@boite/contracts';
+import type { AgentAddress, AgentContact, AgentLetter, AgentMatch, AgentRelation, CoordinationView, RpcResult } from '@boite/contracts';
 import { threadActive, COORDINATION_RECENT_COMPLETION_MS, TRANSCRIPT_READ_BUDGET, TRANSCRIPT_READ_ENTRIES } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
+import { namesMachine } from './coordination-letter.ts';
 
 /** What `boite threads` says when nothing is reachable. */
 export const NO_CONTACT = 'no other thread is reachable; the user can turn communication on in the thread\'s Communication settings and link machines in Machines';
@@ -100,15 +101,26 @@ export function resolveAgent(typed: string, contacts: AgentContact[], selfCore: 
   if (where === null && target !== typed) return { coreId: selfCore, threadId };
   if (where !== null && /^[0-9a-f]{64}$/.test(where)) return { coreId: where, threadId };
   const found = contacts.filter(contact => contact.threadId === threadId && (where === null
-    || contact.machine.replace(/\s+/g, '-').toLowerCase() === where.toLowerCase()
-    || (/^[0-9a-f]{6,}$/.test(where) && contact.coreId.startsWith(where))
+    || namesMachine(where, contact.machine, contact.coreId)
     || (where === 'here' && contact.coreId === selfCore)));
   if (found.length === 1) return { coreId: found[0]!.coreId, threadId };
-  // A machine that did not answer lists nothing: its thread may well exist.
-  const silent = where === null ? undefined : unavailable.find(name => name.replace(/\s+/g, '-').toLowerCase() === where.toLowerCase());
-  if (found.length === 0 && silent !== undefined) throw new Error(`thread ${target}: ${silent} did not answer, so whether it has this thread is unknown; try again in a minute`);
-  if (found.length === 0) throw new Error(`thread ${target}: no reachable thread has this address; boite threads lists them, boite threads find <words> searches them`);
+  // A machine that did not answer listed nothing: its thread may well exist.
+  const silent = unavailable.length === 0 ? '' : ` (unavailable, so not searched: ${unavailable.join(', ')})`;
+  if (found.length === 0) throw new Error(`thread ${target}: no reachable thread has this address${silent}; boite threads lists them, boite threads find <words> searches them`);
   throw new Error(`thread ${target}: ${found.length} threads share this id; name the machine: ${found.map(contact => shortAddress(contact, '')).join(', ')}`);
+}
+
+/**
+ * The contacts an address may name: the threads of the machine it starts with,
+ * or of this one for a bare id, as `boite threads` prints them. Every machine
+ * is asked only when that one answered and lists no such thread: a contact may
+ * go by the same name.
+ */
+export async function contactsAt(client: CoreClient, threadId: string, typed: string): Promise<RpcResult<'collaboration.directory'>> {
+  const parts = threadArgument(typed).split('/');
+  const near = await client.call('collaboration.directory', { threadId, machine: parts.length > 1 ? parts[0]! : 'here' });
+  if (near.unavailable.length > 0 || near.agents.some(agent => agent.threadId === parts.at(-1))) return near;
+  return client.call('collaboration.directory', { threadId });
 }
 
 /** How the other end relates to this thread, in the words `boite threads` prints. */
@@ -182,12 +194,11 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
   };
   const action = want(0, 'find, read, send, reply, log, wait, inbox, contacts or ask');
   const view = (): Promise<CoordinationView> => client.call('collaboration.get', { threadId });
-  const directory = () => client.call('collaboration.directory', { threadId });
   // The directory is asked only when the address needs it, or for the contact line a send prints: a full core id or, for a read, a leading @ names the thread alone.
   const resolve = async (target: string, contact = true): Promise<{ to: AgentAddress; self: AgentAddress; contact?: AgentContact }> => {
     const bare = threadArgument(target);
     const named = /^[0-9a-f]{64}\//.test(bare) || (!contact && bare !== target && !bare.includes('/'));
-    const [{ self }, { agents, unavailable }] = await Promise.all([view(), named ? Promise.resolve({ agents: [] as AgentContact[], unavailable: [] }) : directory()]);
+    const [{ self }, { agents, unavailable }] = await Promise.all([view(), named ? Promise.resolve({ agents: [] as AgentContact[], unavailable: [] }) : contactsAt(client, threadId, target)]);
     const to = resolveAgent(target, agents, self.coreId, unavailable);
     return { to, self, contact: agents.find(agent => sameAddress(agent, to)) };
   };
@@ -247,7 +258,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
       const letter = current.messages.find(m => m.id === target && m.to.coreId === self.coreId && m.to.threadId === threadId);
       if (!letter) throw new AgentsUsage('reply needs an incoming message id from threads inbox');
       to = { coreId: letter.from.coreId, threadId: letter.from.threadId };
-      contact = (await directory()).agents.find(agent => sameAddress(agent, to));
+      contact = (await contactsAt(client, threadId, `${to.coreId === self.coreId ? 'here' : to.coreId}/${to.threadId}`)).agents.find(agent => sameAddress(agent, to));
     } else ({ to, self, contact } = await resolve(target));
     const letter = await client.call('collaboration.send', { threadId, to, text: body, requestId: options.requestId ?? crypto.randomUUID(), ...(action === 'reply' ? { replyTo: target } : {}) });
     const recipient = contact ? contactLine(contact, self.coreId) : 'warning: recipient activity is unknown; sending or replying may wake an inactive thread and restore its archived project. Check boite threads or threads read before contacting it.';

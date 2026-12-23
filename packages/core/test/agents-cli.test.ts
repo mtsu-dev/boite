@@ -75,9 +75,8 @@ test('a thread address written as the composer mentions it, with its @, names th
   expect(resolveAgent('@thr_0123456789ab', elsewhere, core)).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
   expect(resolveAgent('@thr_0123456789ab', [], core)).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
   expect(() => resolveAgent('thr_0123456789ab', [], core)).toThrow('no reachable thread');
-  // A machine that did not answer listed none of its threads: the address is unknown, not wrong.
-  expect(() => resolveAgent('build-box/thr_0123456789ab', [], core, ['Build box'])).toThrow('Build box did not answer');
-  expect(() => resolveAgent('build-box/thr_0123456789ab', [], core, ['Laptop'])).toThrow('no reachable thread');
+  // A machine that did not answer listed none of its threads: the address may be right, so the error names it.
+  expect(() => resolveAgent('build-box/thr_0123456789ab', [], core, ['Build box'])).toThrow('no reachable thread has this address (unavailable, so not searched: Build box)');
   expect(resolveAgent(`@${core}/thr_0123456789ab`, [], 'other')).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
   expect(threadArgument('@thr_0123456789ab')).toBe('thr_0123456789ab');
   expect(threadArgument('thr_0123456789ab')).toBe('thr_0123456789ab');
@@ -97,6 +96,31 @@ test('threads read of an @ address asks the core for this machine\'s thread with
   await agentsCommand(client, 'thr_reader', ['read', '@thr_0123456789ab'], { wait: false }, lines => printed.push(...lines));
   expect(asked).toEqual([{ coreId: core, threadId: 'thr_0123456789ab' }]);
   expect(printed.join('\n')).toContain("boite threads read '@thr_0123456789ab' --entry e1 --offset 4");
+});
+
+test('an address is looked for on the machine it names, and a bare id on this one before the others', async () => {
+  const core = 'a'.repeat(64), far = 'b'.repeat(64);
+  const local: AgentContact = { ...contact, coreId: core, threadId: 'thr_near' };
+  const remote: AgentContact = { ...contact, coreId: far, threadId: 'thr_far', machine: 'Build box' };
+  let asked: unknown[] = [];
+  const client = { call: async (method: string, params: { machine?: string; target?: unknown }) => {
+    if (method === 'collaboration.get') return { self: { coreId: core, threadId: 'thr_reader' }, messages: [] };
+    if (method !== 'collaboration.directory') return { contact: remote, more: false, entries: [], read: params.target };
+    asked.push(params.machine);
+    return { agents: params.machine === undefined || params.machine === 'build-box' ? [local, remote] : [local], unavailable: params.machine === 'laptop' ? ['Laptop'] : [] };
+  } } as unknown as CoreClient;
+  const lookups = async (address: string) => {
+    asked = [];
+    let read: unknown;
+    await agentsCommand(client, 'thr_reader', ['read', address], { wait: false }, (_lines, value) => { read = (value as { read: unknown }).read; });
+    return { asked, read };
+  };
+  expect(await lookups('build-box/thr_far')).toEqual({ asked: ['build-box'], read: { coreId: far, threadId: 'thr_far' } });
+  expect(await lookups('thr_near')).toEqual({ asked: ['here'], read: { coreId: core, threadId: 'thr_near' } });
+  expect(await lookups('thr_far')).toEqual({ asked: ['here', undefined], read: { coreId: far, threadId: 'thr_far' } });
+  // One that does not answer is named, and the others are left alone.
+  expect(await lookups('laptop/thr_far').then(() => '', (error: Error) => error.message)).toContain('unavailable, so not searched: Laptop');
+  expect(asked).toEqual(['laptop']);
 });
 
 test('a mention is read with its @ address quoted: PowerShell drops a bare @word, so the guide and the usage say to quote it', async () => {

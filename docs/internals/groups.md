@@ -523,13 +523,14 @@ allowance, 600 requests a minute, is only spent by requests that are its own,
 fresh and not seen before, one turned away for that allowance included: by
 name up to three times the allowance a minute, and past that by date, nothing
 as old as what was turned away being taken again. A request is dated against
-the clock once its body is in. An agent that reads or writes to a conversation
-of a member spends about ten of them: the member's directory, the contacts it
-carries and each of their lists. A contact, or a machine linked by hand, keeps
+the clock once its body is in. A contact, or a machine linked by hand, keeps
 120 (`REQUESTS_PER_MINUTE`). Past it the machine answers a signed "later" with
 the time left. That is the machine's word for all its addresses, so the asker
 tries no other one, nor the owner app's relay: each would only hear it again
-and be counted once more.
+and be counted once more. Listing or searching every reachable conversation
+spends about ten: a member's directory, the contacts it carries and each of
+their lists. A thread's address asks the machine it names alone, or this one for
+a bare id, and the others only when the thread is not there.
 
 **Tickets.** A device of the group needs none: its key opens every member. A
 ticket is what the desktop app of a member, and a client paired the older way

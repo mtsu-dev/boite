@@ -17,7 +17,7 @@
  */
 import type { ArchivedContact, AgentContact, AgentSpawn, AgentWatch, PermissionRequest, Project, ProjectThreadDetail, ProjectThreadRow, QuestionRequest, RpcParams, RpcResult, ThreadSummary, ThreadWake } from '@boite/contracts';
 import { isMethodNotFound, type CoreClient } from './client.ts';
-import { contactLine, INACTIVE_CONTACT_WARNING, inactiveContact, NO_CONTACT, resolveAgent, threadArgument } from './agents-cli.ts';
+import { contactLine, contactsAt, INACTIVE_CONTACT_WARNING, inactiveContact, NO_CONTACT, resolveAgent, threadArgument } from './agents-cli.ts';
 import { requiredText, Usage, type Parsed } from './cli-args.ts';
 import { THREAD_ACTIONS } from './cli-commands.ts';
 
@@ -251,7 +251,7 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
   const contactDetail = async (value: string): Promise<{ contact: AgentContact; selfCore: string; lastAnswer: string | null }> => {
     const [{ self }, { agents, unavailable }] = await Promise.all([
       client.call('collaboration.get', { threadId }),
-      /^[0-9a-f]{64}\//.test(value) ? Promise.resolve({ agents: [] as AgentContact[], unavailable: [] }) : client.call('collaboration.directory', { threadId }),
+      /^[0-9a-f]{64}\//.test(value) ? Promise.resolve({ agents: [] as AgentContact[], unavailable: [] }) : contactsAt(client, threadId, value),
     ]);
     const target = resolveAgent(value, agents, self.coreId, unavailable);
     const page = await client.call('collaboration.read', { threadId, target, limit: 20 });

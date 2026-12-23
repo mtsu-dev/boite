@@ -2,7 +2,7 @@
 import type { Core } from './core.ts';
 import { archivedContacts, archiveReach, type RpcParams, type CoordinationBridgeResponse } from '@boite/contracts';
 import { threadsWhere } from './journal/thread-rows.ts';
-import { invalidParams, refused } from './errors.ts';
+import { invalidParams, refused, requiredText } from './errors.ts';
 import { boundedBody, MAX_ANSWER, MAX_BODY, ROUTE } from './coordination-wire.ts';
 
 /** Forward only the original signed envelope; this path grants no peer permission. */
@@ -19,7 +19,7 @@ export async function forwardCoordination(core: Core, params: RpcParams<'collabo
 export function registerCoordination(core: Core): void {
   core.router.register('collaboration.get', p => core.coordination.get(p.threadId));
   core.router.register('collaboration.configure', p => core.coordination.configure(p.threadId, p.config));
-  core.router.register('collaboration.directory', p => core.coordination.directory(p.threadId));
+  core.router.register('collaboration.directory', p => core.coordination.directory(p.threadId, p.machine === undefined ? undefined : requiredText(p.machine, 'machine', 100)));
   const canReopen = (threadId: string) => archiveReach(
     core.threads.require(threadId), core.coordination.scope(threadId),
     id => core.coordination.config(id), id => core.delegation.remote.parentOf(id) !== undefined,

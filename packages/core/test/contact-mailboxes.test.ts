@@ -338,6 +338,28 @@ test('a contact cannot use the group route, and removing it withdraws a reply al
   expect(a.core.coordination.get(source).wakes).toBe(0);
 }, 30000);
 
+test('an address that names a machine asks that machine alone, and one of this machine asks nobody', async () => {
+  const { a, b, bi, ci, ac, source, recipient } = await routed();
+  const near = (await echoThread(a, ac, 'Neighbour')).threadId;
+  const gateway = a.core.group.peers().find(peer => peer.coreId === bi)!.name;
+  const own = spyOn(b.core.coordination as unknown as { localDirectory(): unknown }, 'localDirectory');
+  const behind = spyOn(b.core.coordination.mailboxes, 'handle');
+  const asked = async (machine?: string) => {
+    own.mockClear(); behind.mockClear();
+    const { agents } = await a.core.coordination.directory(source, machine);
+    return { near: agents.some(agent => agent.threadId === near), far: agents.some(agent => agent.coreId === ci && agent.threadId === recipient), own: own.mock.calls.length, behind: behind.mock.calls.length > 0 };
+  };
+  try {
+    expect(await asked()).toEqual({ near: true, far: true, own: 1, behind: true });
+    expect(await asked(gateway.toUpperCase())).toEqual({ near: true, far: false, own: 1, behind: false });
+    expect(await asked(bi.slice(0, 8))).toEqual({ near: true, far: false, own: 1, behind: false });
+    expect(await asked('here')).toEqual({ near: true, far: false, own: 0, behind: false });
+    // A name no linked machine has may be a contact's, which only the members carry: everything is asked.
+    expect(await asked('someone-else')).toEqual({ near: true, far: true, own: 1, behind: true });
+  } finally { own.mockRestore(); behind.mockRestore(); }
+  expect(await thrown(ac.call('collaboration.directory', { threadId: source, machine: 7 as never }))).toThrow('machine: expected');
+}, 30000);
+
 test('a remembered gateway gives way once it stops offering the contact and another member still does', async () => {
   const { a, b, c, ci, source } = await routed();
   const d = await startTestCore();
