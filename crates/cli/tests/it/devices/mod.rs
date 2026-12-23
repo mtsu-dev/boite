@@ -4,7 +4,10 @@ mod push;
 
 pub use push::{Browser, delivery};
 
-use crate::core::{Core, Folder, record, shut_down};
+use crate::{
+    core::{Core, Folder, record, shut_down},
+    group::typed::typed,
+};
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
     agent::Where,
@@ -155,6 +158,9 @@ async fn a_phone_comes_in_with_a_link_and_leaves_when_the_owner_says() {
     assert_eq!(link.url, format!("{}/?grant={}", core.url, link.grant));
     let forged = Hello { device: thief.offer("another link").device, ..phone.offer(&link.grant) };
     assert_eq!(refusal(&core, &forged).await.code, code::UNAUTHORIZED);
+    let nameless = Phone { public: "no key".into(), ..Phone::new() };
+    let why = refusal(&core, &nameless.offer(&link.grant)).await;
+    assert_eq!((why.code, &why.data.unwrap()["field"]), (code::INVALID_PARAMS, &json!("device.publicKey")));
 
     let (_, welcome, mut lost) = Client::open(&core.url, &phone.offer(&link.grant)).await.unwrap();
     record("result", "hello", &serde_json::to_string(&welcome).unwrap());
@@ -212,8 +218,9 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
     let (laptop, welcome, mut events) = Client::connect(&core.url, &again.token, "laptop").await.unwrap();
     assert_eq!(welcome.principal, Principal::Owner);
     let own = laptop.call::<Pair>(&PairParams { role: Role::Owner }).await.unwrap();
-    for file in std::fs::read_dir(folder.data()).unwrap().map(|file| file.unwrap().path()).filter(|path| path.is_file())
-    {
+    let files = std::fs::read_dir(folder.data()).unwrap().map(|file| file.unwrap().path());
+    // Not the locks of the journal, which hold nothing and which nobody else may read on Windows.
+    for file in files.filter(|path| path.is_file() && !path.to_string_lossy().ends_with("-shm")) {
         let kept = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
         assert!(!kept.contains(&again.token) && !kept.contains(&link.grant), "{}", file.display());
     }
@@ -237,11 +244,21 @@ pub fn knock(address: &str, headers: &str) -> u16 {
     let mut read = 0;
     loop {
         let head = answer[..read].windows(4).position(|end| end == b"\r\n\r\n").map(|at| at + 4);
-        match head.map(|head| (&answer[9..12], &answer[head..read])) {
-            Some((b"101", [_, _, high, low, ..])) => return u16::from_be_bytes([*high, *low]),
+        match head.map(|head| (&answer[9..12], closing(&answer[head..read]))) {
+            Some((b"101", Some(code))) => return code,
             Some((status, _)) if status != b"101" => return std::str::from_utf8(status).unwrap().parse().unwrap(),
             _ => read += Some(stream.read(&mut answer[read..]).unwrap()).filter(|more| *more > 0).unwrap(),
         }
+    }
+}
+
+/// The code of the close among these frames. A core that did not change yet says why in a text before it.
+fn closing(frames: &[u8]) -> Option<u16> {
+    match *frames {
+        [0x88, _, high, low, ..] => Some(u16::from_be_bytes([high, low])),
+        [_, 126, high, low, ..] => closing(frames.get(4 + usize::from(u16::from_be_bytes([high, low]))..)?),
+        [_, length, ..] => closing(frames.get(2 + usize::from(length)..)?),
+        _ => None,
     }
 }
 
@@ -293,6 +310,8 @@ async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
         assert_eq!(knock(&address, &format!("Host: {address}\r\nOrigin: {origin}")), code, "{origin}");
     }
 
+    // The key of a phone puts the machine in a group of its own, and one in a group hears its members there anyway.
+    core.call::<api::group::Leave>(Empty {}).await;
     core.set(json!({ "listenOnLan": false })).await;
     while events.next().await.is_some() {}
     // Until nobody listens there any more.
@@ -355,6 +374,14 @@ esac
     assert_eq!((on.state, on.served_target, on.public_url_matches), (TailnetState::On, Some(core.url.clone()), true));
     let link = core.call::<Pair>(PairParams::default()).await;
     assert!(link.url.starts_with("https://box.tail0.ts.net/?grant="), "{}", link.url);
+
+    // The same from a terminal.
+    let said = |words: &[&str]| typed(&folder, &[&["tailscale"], words].concat(), "");
+    let told = format!("Serving https://box.tail0.ts.net -> {}. Pairing links use it.", core.url);
+    assert_eq!((said(&[]), said(&["on"])), (Ok(told.clone()), Ok(told)));
+    let ready = "Ready: https://box.tail0.ts.net is not served. Run \"boite-core tailscale on\".";
+    assert_eq!(said(&["off"]).as_deref(), Ok(ready));
+    assert!(said(&["up"]).unwrap_err().ends_with("tailscale takes status, on or off, got up"));
 
     assert_eq!(core.call::<TailnetDisable>(Empty {}).await.state, TailnetState::Off);
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with(&core.url));

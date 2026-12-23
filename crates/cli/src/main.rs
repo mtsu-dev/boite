@@ -12,6 +12,7 @@ mod design;
 mod desktop;
 mod logs;
 mod mochi;
+mod owner;
 mod place;
 mod projects;
 mod pulls;
@@ -43,6 +44,11 @@ Usage: boite <command>, or boite help for those of agents and their owner
     --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
     --take-identity     and as the machine it was, for its phones and its group: that one must not run any more
     --channel <name>    as stable, or as dev beside the one of every day
+  core pair           a link that lets one device in; with --owner, another computer of yours
+  core group [status|create <name>|invite|join|leave]
+                      the group of this machine; join reads the invitation on its standard input
+  core tailscale [status|on|off]
+                      HTTPS for this machine in its tailnet; --replace takes the address from what has it
   host <folder>       runs the agents of a core, which starts it itself
   echo                an agent that repeats what it is told, for the tests";
 
@@ -52,6 +58,8 @@ fn main() -> ExitCode {
     // The app, the services and the scripts beside it start `boite-core`, and mean the core.
     let is_core = typed.first().is_some_and(|own| Path::new(own).file_stem().is_some_and(|own| own == "boite-core"));
     let done = match args[..] {
+        ["core", command @ ("pair" | "group" | "tailscale"), ref typed @ ..] => return owner::run(command, typed),
+        [command @ ("pair" | "group" | "tailscale"), ref typed @ ..] if is_core => return owner::run(command, typed),
         ["core", ref options @ ..] => core::run(options),
         ["change", ref options @ ..] => core::change(options),
         ["try", folder] => update::try_out(Path::new(folder)),

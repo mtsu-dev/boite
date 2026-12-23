@@ -56,6 +56,11 @@ fn read<'a>(typed: &[&'a str]) -> Result<(PathBuf, Start<'a>)> {
     Ok((client::folder::data(folder, start.channel == "dev")?, start))
 }
 
+/// The data folder of the core that has these options.
+pub fn folder(typed: &[&str]) -> Result<PathBuf> {
+    read(typed).map(|(folder, _)| folder)
+}
+
 pub fn run(typed: &[&str]) -> Result<()> {
     let (folder, start) = read(typed)?;
     update::begin(&folder, typed)?;

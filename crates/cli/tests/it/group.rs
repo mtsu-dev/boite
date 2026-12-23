@@ -3,6 +3,7 @@
 
 mod network;
 mod relay;
+pub mod typed;
 
 use crate::{
     core::{Core, Folder, soon, words},

@@ -5,18 +5,16 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
+    browser, council, delegate, design, desktop, logs, mochi, owner, place, projects, pulls, report, resident, secrets,
     settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
 use client::Client;
 use futures_util::future::BoxFuture;
-use serde::Deserialize;
 use std::{
-    env, fs,
+    env,
     io::{self, Write},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::Path,
     process::ExitCode,
 };
@@ -291,21 +289,8 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
         let (client, ..) = Client::connect(&url, &token, "cli").await?;
         return Ok((client, Some(thread.parse().map_err(|error| anyhow!("{}: {error}", names::THREAD))?)));
     }
-    #[derive(Deserialize)]
-    struct Record {
-        #[serde(default)]
-        host: String,
-        port: u16,
-        token: String,
-    }
-    let file = client::folder::data(args.text("--data-dir").map(Path::new), false)?.join("core.json");
-    let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
-    let Record { host, port, token } =
-        serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;
-    // One that listens on every address does so on this one.
-    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
-    let (client, ..) = Client::connect(&format!("http://{}", SocketAddr::new(host, port)), &token, "cli").await?;
-    Ok((client, None))
+    let folder = client::folder::data(args.text("--data-dir").map(Path::new), false)?;
+    Ok((owner::client(&folder).await?, None))
 }
 
 #[cfg(test)]
