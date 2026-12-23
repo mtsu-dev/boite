@@ -18,5 +18,6 @@ mod wire;
 
 pub use act::act;
 pub use chrome::{Begun, Chrome, Progress, Told, VARIABLE, find};
+pub use masks::masked_body;
 pub use screen::{Picture, Screen};
 pub use tab::{Page, Tab};

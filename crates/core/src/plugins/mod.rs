@@ -28,7 +28,12 @@ mod shown;
 pub mod source;
 mod updates;
 
-use crate::{App, error::log, router::Routes};
+use crate::{
+    App,
+    error::{Result, log},
+    router::Routes,
+    store::{Db, Document},
+};
 use api::plugins::{
     Accounts, Add, App as Program, Autostart, Cancel, ChangeAccount, CheckUpdates, Dev, Gateway, GetSettings, Inspect,
     Install, Interfaces, List, Run, SetEnabled, SetGrants, SetSettings, Uninstall,
@@ -39,6 +44,7 @@ use tokio::sync::Notify;
 
 pub use access::{actor, check, holder};
 pub use adds::{expand, guide, slash_commands};
+pub use gateway::recover;
 pub use pools::is_held;
 
 pub fn routes(routes: &mut Routes) {
@@ -65,7 +71,11 @@ pub fn routes(routes: &mut Routes) {
 
 /// What is known of the plugins while the core runs. Nobody who holds the hub asks for it.
 #[derive(Default)]
-pub struct Plugins(Mutex<State>);
+pub struct Plugins {
+    state: Mutex<State>,
+    /// Rung at each change of a program that runs.
+    changed: Notify,
+}
 
 #[derive(Default)]
 struct State {
@@ -79,6 +89,8 @@ struct State {
     previews: adding::Previews,
     tokens: access::Tokens,
     programs: programs::Programs,
+    /// Those of the last core that still run, until their tasks have them.
+    left: HashMap<String, (host::Child, u32, String)>,
     looks: updates::Looks,
     /// The logins that a plugin said it has.
     pools: HashMap<String, pools::Known>,
@@ -92,14 +104,28 @@ struct State {
 
 impl Plugins {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.0.lock()
+        self.state.lock()
     }
+}
+
+/// The port where the Douane of this machine listens, or will.
+pub fn douane_port(db: &Db) -> Result<u16> {
+    Ok(gateway::port(&choices::Choices::of(db, gateway::DOUANE.into())?))
+}
+
+/// Whether it answers.
+pub fn has_douane(app: &'static App) -> bool {
+    gateway::runs(app, gateway::DOUANE)
 }
 
 /// Starts what starts with the core. A plugin that cannot be read keeps no other from starting.
 pub fn start(app: &'static App) {
     disk::tidy(app);
     for id in shown::ids(app) {
+        let was_there = app.plugins.lock().left.contains_key(&id);
+        if was_there {
+            programs::start(app, &id, programs::Part::Gateway);
+        }
         if let Err(error) = programs::resume(app, &id, true) {
             log!("plugin {id}: {}", error.problem().message);
         }

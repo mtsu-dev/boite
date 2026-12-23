@@ -193,6 +193,9 @@ impl Tx<'_> {
         for id in self.threads.keys().copied().collect::<Vec<_>>() {
             far::stir(self, id)?;
         }
+        if !self.threads.is_empty() || !self.projects.is_empty() {
+            self.then(|app| app.panel_apps.stir());
+        }
         let schedule = if self.schedule { Some(turns::schedule(self)?) } else { None };
         for id in take(&mut self.projects) {
             if let Some(updated) = projects::updated(self, id)? {

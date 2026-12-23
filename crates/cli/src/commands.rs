@@ -5,7 +5,7 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, place, plugins, projects, pulls, report, resident, secrets,
+    browser, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls, report, resident, secrets,
     settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -118,6 +118,19 @@ const COMMANDS: &[Command] = commands! {
     "view example" "" [] view::example, "a page to start from";
     "preview" "<file.html>" [] view::preview, "open a page of the project, with the files beside it, in the panel";
     "preview-close" "<file.html>" [] view::close, "close that page";
+    "app" "[help]" [] panel_apps::help, "HTML pages of yours in the panel (Settings > Experiments > Panel apps): these lines, and what such a page can do";
+    "app list" "" [] panel_apps::list, "the apps this thread maintains, and their versions";
+    "app read" "<id>" [] panel_apps::read, "the HTML, the mission, the state and the sources of one";
+    "app create" "<name> <file.html|-> --mission <text> [--state <json>]" ["--mission" "--state"] panel_apps::create, "publish one in this conversation";
+    "app update" "<id> [file.html|-] --version <N> [--name <name>] [--mission <text>]" ["--version" "--name" "--mission"] panel_apps::update, "publish its next version";
+    "app restore" "<id> <old-version> --version <N>" ["--version"] panel_apps::restore, "copy an earlier version into a new one";
+    "app save" "<id> --state <json> --version <N> --state-version <S>" ["--state" "--version" "--state-version"] panel_apps::save, "write its state";
+    "app open" "<id>" [] panel_apps::open, "show its tab";
+    "app pin" "<id>" [] panel_apps::pin, "show it in the other conversations of the project too";
+    "app unpin" "<id>" [] panel_apps::unpin, "show it here only";
+    "app request" "<id> thread|file <relative-path>|https <url>" [] panel_apps::request, "ask the owner for a source: the status of this thread, a file of the project, or public JSON";
+    "app revoke" "<id> <source-id>" [] panel_apps::revoke, "disconnect a source";
+    "app remove" "<id> --version <N>" ["--version"] panel_apps::remove, "remove one, with its state";
     "design" "[help]" [] design::help, "these lines, and where the files are";
     "design list" "" [] design::list, "the designs of this project";
     "design create" "<title> [--slug <s>] [--from-project]" ["--slug" "--from-project"] design::create, "start one, with the colors and sizes of the project if you say so";

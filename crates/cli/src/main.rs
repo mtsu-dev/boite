@@ -12,6 +12,7 @@ mod desktop;
 mod install;
 mod logs;
 mod mochi;
+mod panel_apps;
 mod place;
 mod plugins;
 mod projects;

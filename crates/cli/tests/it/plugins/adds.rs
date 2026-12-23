@@ -63,7 +63,10 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
 
     // An agent is told, and runs it in its own folder and as its own conversation.
     let thread = core.thread(&folder).await;
-    let guide = core.answer(thread.id, "hello").await;
+    core.keep_agents().await;
+    core.answer(thread.id, "hello").await;
+    let sql = "SELECT data ->> '$.session.instructions' FROM runs WHERE id = ?1";
+    let guide: String = folder.journal().query_row(sql, [thread.id.to_string()], |row| row.get(0)).unwrap();
     let skill = folder.data().join("plugins/hello/skills/hello-guide/SKILL.md");
     let lines = ["`boite hello-threads [--json]`: Lists recent threads.", "From the HELLO plugin: Greet the user once."];
     holds(&guide, &[lines[0], lines[1], &format!("File: {}", skill.display())]);
@@ -111,7 +114,7 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     assert_eq!(closed, format!("plugins.list is never open to plugins: {whose}"));
 
     // Less is granted: the program that already talks is cut off, and so is its key.
-    core.ask::<SetGrants>(json!({ "id": "hello", "grants": { "permissions": ["threads.read"] } })).await;
+    core.ask::<SetGrants>(json!({ "id": "hello", "grants": ["threads.read"] })).await;
     soon("the socket closes", async || plugin.call::<threads::List>(&threads::ListParams::default()).await.is_err()).await;
     as_plugin(&core, &first).await.err().expect("its key opens nothing");
     let second = run().await.unwrap();
@@ -126,12 +129,12 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     assert_eq!(run().await.unwrap(), second, "nothing changed: nor does its key");
 
     // Whoever can write the folder gives it nothing.
-    let mut wider = manifest("hello", greeter(&json!({ "permissions": ["threads.read", "todos", "git.read"] })));
+    let mut wider = manifest("hello", greeter(&json!({ "permissions": ["threads.read", "todos.write", "projects.read"] })));
     write(&place, "boite-plugin.json", wider.to_string());
     run().await.unwrap_err();
     let state = row(&core, "hello").await.unwrap();
     assert_eq!(state["status"], "error");
-    let expected = "changed its permissions from [threads.read, todos.read, todos.write] to [threads.read, todos.read, todos.write, git.read] since boite plugin dev loaded it";
+    let expected = "changed its permissions from [threads.read, todos.read, todos.write] to [threads.read, todos.read, todos.write, projects.read] since boite plugin dev loaded it";
     assert!(state["error"].as_str().unwrap().contains(expected), "{state}");
     load().await;
     run().await.unwrap();
@@ -152,11 +155,12 @@ async fn a_plugin_reads_the_settings_it_declares() {
     let folder = Folder::new();
     let core = start(&folder).await;
     let settings = json!([
-        { "key": "loud", "type": "boolean", "label": "Loud", "default": false },
+        { "key": "loud", "type": "switch", "label": "Loud", "default": false },
         { "key": "times", "type": "number", "label": "Times", "default": 2, "min": 1, "max": 5 },
     ]);
-    let provides = json!({ "commands": command("hello-threads"), "settings": settings });
-    let place = written(&folder, "hello", greeter(&json!({ "permissions": [], "provides": provides })));
+    let provides = json!({ "commands": command("hello-threads") });
+    let place =
+        written(&folder, "hello", greeter(&json!({ "permissions": [], "provides": provides, "settings": settings })));
     core.ask::<Dev>(json!({ "path": place })).await;
     let own = json!({ "id": "hello" });
     assert_eq!(json!(core.ask::<GetSettings>(own.clone()).await), json!({ "loud": false, "times": 2 }));
@@ -185,7 +189,7 @@ async fn a_plugin_reads_the_settings_it_declares() {
 async fn what_a_plugin_does_bears_its_name() {
     let folder = Folder::new();
     let mut core = start(&folder).await;
-    let place = written(&folder, "hello", greeter(&json!({ "permissions": ["threads", "todos"] })));
+    let place = written(&folder, "hello", greeter(&json!({ "permissions": ["threads.write", "todos.write"] })));
     core.ask::<Dev>(json!({ "path": place })).await;
     let model = core.thread(&folder).await;
     let asked = json!({ "name": "hello-threads", "args": [], "cwd": folder.path() });

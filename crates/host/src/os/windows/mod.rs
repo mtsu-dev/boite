@@ -23,7 +23,7 @@ use crate::{command::locate, frame::Exit};
 use anyhow::{Context, Result};
 use std::{
     env, fs, io,
-    os::windows::{io::AsRawHandle, process::CommandExt},
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     ptr::null_mut,
@@ -38,6 +38,7 @@ use windows_sys::Win32::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
     },
+    Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle},
     System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS},
 };
 
@@ -67,6 +68,17 @@ pub fn private_file(path: &Path) -> io::Result<fs::File> {
 /// A path as another program wrote it: programs that write bytes write UTF-8.
 pub fn path_of(bytes: &[u8]) -> PathBuf {
     String::from_utf8_lossy(bytes).into_owned().into()
+}
+
+/// Whether an open file is the one at this path, and has no other name.
+pub fn is_only_name(file: &fs::File, path: &Path) -> bool {
+    let named = fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path);
+    let of = |file: &fs::File| {
+        let mut found = BY_HANDLE_FILE_INFORMATION::default();
+        let is_known = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut found) } != 0;
+        is_known.then_some((found.nNumberOfLinks, found.dwVolumeSerialNumber, found.nFileIndexHigh, found.nFileIndexLow))
+    };
+    of(file).is_some_and(|open| open.0 == 1 && named.is_ok_and(|named| of(&named) == Some(open)))
 }
 
 /// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.

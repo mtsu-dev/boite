@@ -136,6 +136,12 @@ fn nobody() -> Hello {
     Hello { token: None, grant: None, nonce: None, device: None, ticket: None, protocol_version: PROTOCOL, client }
 }
 
+/// A phone that came in with a link.
+pub async fn paired(core: &Core) -> Client {
+    let link = core.call::<Pair>(PairParams::default()).await;
+    Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap().0
+}
+
 pub fn hex(bytes: &[u8]) -> String {
     digest(&SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }

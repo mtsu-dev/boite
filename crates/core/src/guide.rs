@@ -3,7 +3,7 @@
 use crate::{
     App, brain, context,
     error::{Error, Result},
-    mochis, plugins,
+    mochis, panel_apps, plugins,
     settings::settings,
     store::{Db, Document, Tx},
     talk, team, token,
@@ -77,7 +77,7 @@ fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
         return Ok(shared + &team);
     }
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
-    let plugins = plugins::guide(app, db)?;
+    let plugins = plugins::guide(app, db)? + &panel_apps::guide(db, thread)?;
     let own = if team::is_child(db, thread)? { "" } else { OWN };
     let talk = if talk::config(db, thread.id)?.mode == Mode::Off { "" } else { TALK };
     Ok([INSTRUCTIONS, own, talk, incidents, &plugins, &shared, &team].concat())

@@ -1,7 +1,7 @@
 //! What the owner chose for a plugin: whether it is on, what it may do, its settings and what of it starts by itself.
 //! They are kept apart from what is installed, so an update that asks for more brings nothing they did not tick.
 
-use super::{brings, settings};
+use super::{brings, gateway, settings};
 use crate::{
     App,
     error::{Error, Result},
@@ -27,6 +27,9 @@ pub struct Choices {
     /// Where its gateway listened last. It outlives the plugin, for the agents know the address.
     #[serde(skip_serializing_if = "api::none")]
     pub port: Option<u16>,
+    /// Its gateway that runs.
+    #[serde(skip_serializing_if = "api::none")]
+    pub left: Option<gateway::Left>,
 }
 
 /// When a program of a plugin runs.

@@ -12,7 +12,7 @@ fn platform() -> String {
 }
 
 /// A manifest whose program is at `address`.
-fn shipped(id: &str, version: &str, address: &str, program: &[u8]) -> Value {
+pub fn shipped(id: &str, version: &str, address: &str, program: &[u8]) -> Value {
     let artifact = json!({ "url": format!("https://{address}"), "sha256": sha256(program) });
     manifest(
         id,
@@ -24,12 +24,12 @@ fn shipped(id: &str, version: &str, address: &str, program: &[u8]) -> Value {
 }
 
 /// How far an install went, once it is over.
-async fn settled(core: &Core, id: &str) -> Value {
+pub async fn settled(core: &Core, id: &str) -> Value {
     soon("the install ends", async || row(core, id).await.is_some_and(|row| row["status"] != "installing")).await;
     row(core, id).await.unwrap()
 }
 
-async fn online(folder: &Folder, internet: &Internet, more: Option<(&str, String)>) -> Core {
+pub async fn online(folder: &Folder, internet: &Internet, more: Option<(&str, String)>) -> Core {
     let git = ("BOITE_GIT", folder.path().join("git").to_str().unwrap().to_string());
     Core::start_with(folder, [git, ("BOITE_WEB", internet.address.clone())].into_iter().chain(more)).await
 }
@@ -95,7 +95,7 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     let program = "#!/bin/sh\necho one\n".to_string() + &"#".repeat(300_000);
     internet.stick("dl.test/tell-1", program.as_bytes(), 100_000);
     let mut listed = shipped("tell", "1.0.0", "dl.test/tell-1", program.as_bytes());
-    listed["updates"] = json!({ "repository": "https://example.com/owner/tell", "ref": "main" });
+    listed["updates"] = json!({ "url": "https://example.com/owner/tell", "ref": "main" });
     write(folder.path(), "list.json", json!([listed]).to_string());
     let list = folder.path().join("list.json").to_str().unwrap().to_string();
     let mut core = online(&folder, &internet, Some(("BOITE_RECOMMENDED", list))).await;
@@ -134,7 +134,7 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     core.stop().await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn bun_comes_with_the_first_plugin_that_is_a_script() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let core = online(&folder, &internet, None).await;

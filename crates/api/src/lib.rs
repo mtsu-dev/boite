@@ -59,6 +59,7 @@ pub mod mochis;
 pub mod moves;
 pub mod notebooks;
 pub mod panel;
+pub mod panel_apps;
 pub mod permissions;
 pub mod plugins;
 pub mod policy;
@@ -97,7 +98,7 @@ pub mod workflows;
 pub mod worktrees;
 
 pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};
-pub use id::{
+pub use id::{PanelAppId, PanelSourceId, 
     AccountId, CouncilId, MessageId, MochiId, MochiSessionId, ProjectId, QuestionId, RemoteId, RequestId, RoutineId,
     RunId, SessionId, ThreadId, TurnId, random,
 };

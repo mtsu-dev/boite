@@ -57,6 +57,7 @@ mod moves;
 mod origin;
 mod outside;
 mod panel;
+mod panel_apps;
 mod plugins;
 mod policy;
 mod presence;
@@ -172,6 +173,7 @@ pub struct App {
     sessions: Mutex<Sessions>,
     tickets: Mutex<Tickets>,
     designs: designs::Designs,
+    panel_apps: panel_apps::Live,
     blocks: Mutex<artifacts::views::Blocks>,
     previews: Mutex<artifacts::previews::Previews>,
     /// The state of a repository and the files of a project, for as long as somebody asks.
@@ -181,6 +183,8 @@ pub struct App {
     pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
+    /// Logins of this machine are being given to a gateway.
+    handing: tokio::sync::Mutex<()>,
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
     asides: Mutex<aside::Asides>,
@@ -259,12 +263,14 @@ impl App {
             limits: Shared::default(),
             pools: Shared::default(),
             designs: Mutex::default(),
+            panel_apps: panel_apps::Live::default(),
             blocks: Mutex::default(),
             previews: Mutex::default(),
             statuses: Shared::default(),
             names: Shared::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
+            handing: tokio::sync::Mutex::default(),
             heavy: Mutex::default(),
             asides: Mutex::default(),
             brain: tokio::sync::Mutex::default(),
@@ -302,6 +308,7 @@ impl App {
         providers::reload(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
+        let survivors = plugins::recover(self, survivors)?;
         let survivors = providers::updates::recover(self, survivors)?;
         turns::recover(self, survivors)?;
         secrets::recover(self)?;
@@ -322,6 +329,7 @@ impl App {
         moves::start(self)?;
         timers::start(self)?;
         plugins::start(self);
+        panel_apps::start(self);
         old.map_or(Ok(()), Old::start)
     }
 }
@@ -341,6 +349,7 @@ fn routes() -> Routes {
     browser::routes(&mut routes);
     council::routes(&mut routes);
     designs::routes(&mut routes);
+    panel_apps::routes(&mut routes);
     desktop::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);

@@ -8,6 +8,7 @@ pub mod there;
 use crate::{
     error::{Error, Result, refuse},
     gateway,
+    plugins,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
@@ -92,7 +93,7 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     }
     // A client gives back what it was told, which here says nothing of what the person chose.
     change.retain(|name, _| experiments::runs(name) && !RETIRED.contains(&&**name));
-    let wanted = check::read(&change).map_err(|wrong| Error::Invalid(wrong.message))?;
+    let mut wanted = check::read(&change).map_err(|wrong| Error::Invalid(wrong.message))?;
     if let Some(folder) = check::folder(&wanted)
         && !Path::new(folder).is_absolute()
     {
@@ -101,9 +102,12 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     if let Some(titles) = &wanted.title_model {
         tx.app.providers.get(&titles.provider_id.0)?;
     }
-    if wanted.subscription_proxy.as_ref().is_some_and(|proxy| proxy.mode == Some(ProxyMode::Local)) {
-        refuse!("This build of Boite cannot run a gateway itself. Give the address of one that runs.");
+    if let Some(proxy) = wanted.subscription_proxy.as_mut().filter(|proxy| proxy.mode == Some(ProxyMode::Local)) {
+        *proxy = gateway::local::here(proxy.enabled, plugins::douane_port(tx)?)?;
+        change.insert("subscriptionProxy".into(), json!(proxy));
+        gateway::local::prepare(tx);
     }
+    tx.then(|app| app.panel_apps.ring());
     let before = settings(tx)?;
     // Two machines may change the list at once: the later one stays.
     if wanted.model_favorites.at < before.model_favorites.at {

@@ -181,6 +181,12 @@ pub fn home(app: &App, account: &Account) -> Result<PathBuf> {
     Ok(homes.into_iter().next().unwrap_or_default())
 }
 
+/// The first file an agent keeps its login in, from its folder.
+pub fn session_file(provider: &Provider) -> Option<&str> {
+    let own = provider.profile.session.as_ref().filter(|files| !files.is_empty());
+    own.unwrap_or(&provider.auth.session).first().map(String::as_str)
+}
+
 /// Whether an agent can work with a login. Whoever the gateway serves needs none.
 fn standing(db: &Db, provider: &Provider, folder: Option<&str>) -> Result<AccountStatus> {
     Ok(if gateway::of(db, provider)?.is_some() { AccountStatus::Ok } else { status(provider, folder) })

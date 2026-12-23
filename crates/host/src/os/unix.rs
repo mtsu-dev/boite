@@ -70,6 +70,13 @@ pub fn private_file(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
+/// Whether an open file is the one at this path, and has no other name.
+pub fn is_only_name(file: &fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(open), Ok(named)) = (file.metadata(), fs::symlink_metadata(path)) else { return false };
+    open.nlink() == 1 && (open.dev(), open.ino()) == (named.dev(), named.ino())
+}
+
 /// A folder that is another one, elsewhere.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(from, to)

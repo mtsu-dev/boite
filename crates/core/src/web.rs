@@ -47,6 +47,11 @@ pub async fn member(request: Request<Vec<u8>>, limit: Duration, largest: usize) 
     whole(dial(request), limit, largest).await
 }
 
+/// What a server that runs on this machine answers, whatever its status.
+pub async fn here(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
+    member(request, LIMIT, LARGEST).await
+}
+
 /// All of an answer, if it is no larger and takes no longer.
 pub async fn whole(
     answer: impl Future<Output = Result<Response<Incoming>>>,
@@ -206,7 +211,8 @@ pub async fn public(host: &str, port: u16) -> Result<Option<SocketAddr>> {
     Ok(all.first().copied().filter(|_| all.iter().all(|at| is_public(at.ip()))))
 }
 
-fn is_public(address: IpAddr) -> bool {
+/// Whether it is an address of the internet.
+pub fn is_public(address: IpAddr) -> bool {
     const PRIVATE: [([u8; 4], u32); 15] = [
         ([0, 0, 0, 0], 8),
         ([10, 0, 0, 0], 8),

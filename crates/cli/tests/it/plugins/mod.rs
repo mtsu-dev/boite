@@ -1,7 +1,10 @@
 //! Plugins: what they add, what they reach, and where they come from.
 
 mod adds;
+mod gateway;
 mod installs;
+mod pages;
+mod programs;
 
 use crate::core::{Core, Folder, git, write};
 use api::{Empty, plugins};

@@ -165,6 +165,7 @@ pub fn change(app: &'static App, id: &str, part: Part, change: impl FnOnce(&mut 
     if let Some(one) = app.plugins.lock().programs.get_mut(&(id.into(), part)) {
         change(one);
     }
+    app.plugins.changed.notify_waiters();
     shown::tell(app, id);
 }
 
@@ -243,6 +244,11 @@ async fn run(app: &'static App, id: &str, stopped: &mut watch::Receiver<bool>) -
     Ok(ended.map(|code| Ended { code, why: None }))
 }
 
+/// Waits until it is told to stop.
+pub async fn told(stopped: &mut watch::Receiver<bool>) {
+    let _ = stopped.wait_for(|stop| *stop).await;
+}
+
 /// Follows a process until it ends or is told to. The code it ended with is none after a signal, and all is none when it
 /// was stopped here.
 pub async fn follow(
@@ -256,7 +262,7 @@ pub async fn follow(
     loop {
         let output = tokio::select! {
             output = child.next() => output,
-            _ = stopped.wait_for(|stop| *stop), if !is_stopping => {
+            () = told(stopped), if !is_stopping => {
                 is_stopping = true;
                 child.kill(GRACE);
                 continue;
