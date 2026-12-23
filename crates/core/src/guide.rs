@@ -45,11 +45,16 @@ pub fn instructions(app: &'static App, db: &Db, thread: &Thread) -> Result<Strin
 /// out, and a mochi has a brain of its own, on its passes too.
 fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     let words = Words::of(db)?;
-    let team = team::guide(db, thread, &words)?.unwrap_or_default();
+    let mut team = team::guide(db, thread, &words)?.unwrap_or_default();
     let machine = boiteos::guide(app.providers.get(&thread.provider_id)?.protocol);
     if thread.agent_session_id.is_some() {
         let is_operator = contacts::is_operator(db, thread.id)?;
         let own = ["coordination.contactsSelf", "coordination.contactsLimits"].into_iter().filter(|_| is_operator);
+        let api::team::Config { enabled, paused, .. } = api::team::Config::of(db, thread.id)?;
+        if !enabled && !paused && !team::is_wanted(db, thread.id)? {
+            // What it may not have is of no use to it until somebody speaks of that.
+            team.clear();
+        }
         return Ok([mochis::guide(app, db, &words)?, machine, line(&words.several(own, " ")), team].concat());
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };

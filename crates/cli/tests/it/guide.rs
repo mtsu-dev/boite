@@ -1,7 +1,12 @@
 //! What Boite says to an agent of its own: once a session, or at every prompt.
 
-use crate::core::{Core, Folder};
-use api::settings::Instruct;
+use crate::{
+    brain,
+    core::{Core, Folder},
+    mochis::born,
+    team::alone,
+};
+use api::{settings::Instruct, team};
 use serde_json::json;
 
 const STYLE: &str = "Answer style: brief updates. Lead with the result. Keep the final reply plain, concise and \
@@ -39,5 +44,25 @@ async fn an_agent_is_reminded_of_the_commands_that_a_request_is_about() {
         ("Look at it", ""),
     ] {
         assert_eq!(core.answer(thread, prompt).await, format!("{prompt}{reminder}"));
+    }
+}
+
+/// A mochi works every day: what it may not have takes no room in what it reads until somebody speaks of it.
+#[tokio::test]
+async fn a_mochi_without_subagents_reads_of_them_once_somebody_speaks_of_them() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    core.keep_agents().await;
+    let [first, second] = [born(&mut core, &folder, "Pixel").await.1, born(&mut core, &folder, "Ink").await.1];
+    core.turn(first, "Look at the printer").await;
+    assert!(brain::told(&folder, first).contains("Boite subagents"));
+    core.stop().await;
+
+    let mut core = Core::start(&folder).await;
+    for (thread, prompt, is_told) in [(first, "Look at it", false), (second, "Give it to a subagent", true)] {
+        let config = json!({ "enabled": false, "paused": false, "profiles": [] });
+        core.ask::<team::Configure>(json!({ "threadId": thread, "config": config })).await;
+        core.turn(thread, prompt).await;
+        assert_eq!(brain::told(&folder, thread).contains("Boite subagents"), is_told, "{prompt}");
     }
 }
