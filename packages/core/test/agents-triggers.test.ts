@@ -349,7 +349,6 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   await waitFor(() => driver.prompts.get(threadId)?.length === 2 && settled(h, threadId));
   expect(driver.prompts.get(threadId)!.at(-1)).toContain('package.json');
 
-  oldEnough(trigger);
   edit('src/code.ts');
   edit('src/other.ts');
   edit('src/other.js');
@@ -357,9 +356,14 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   edit('src/node_modules/nested/also-skip.ts');
   mkdirSync(join(folder, 'src/new/tree'), { recursive: true });
   edit('src/new/tree/new-view.tsx');
+  // A Mac can report the file of a new folder later than the debounce lasts: they meet in the event the cooldown holds.
+  const wanted = ['src/code.ts', 'src/other.ts', 'src/new/tree/new-view.tsx'];
+  await waitFor(() => wanted.every(path => queuedPaths(trigger).includes(path)));
+  oldEnough(trigger);
+  h.core.workforce.triggers.tick();
   await waitFor(() => driver.prompts.get(threadId)?.length === 3 && settled(h, threadId));
   const prompt = driver.prompts.get(threadId)!.at(-1)!;
-  for (const path of ['src/code.ts', 'src/other.ts', 'src/new/tree/new-view.tsx']) expect(prompt).toContain(path);
+  for (const path of wanted) expect(prompt).toContain(path);
   expect(prompt).not.toContain('other.js');
   expect(prompt).not.toContain('skip.ts');
 
