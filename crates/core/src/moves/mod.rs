@@ -108,9 +108,10 @@ pub fn start(app: &'static App) -> Result<()> {
     })
 }
 
-fn go_on(tx: &mut Tx, Move { thread, request, .. }: &Move) -> Result<()> {
+fn go_on(tx: &mut Tx, Move { thread, request, state, mochi, .. }: &Move) -> Result<()> {
     tell(tx, *thread, request, Event::Restarted)?;
-    rested(tx, *thread)
+    // One that was cut goes once the other machine has put away what it had of it: its branch is taken until then.
+    if matches!(state, State::Moving { .. }) && mochi.is_none() { Ok(()) } else { rested(tx, *thread) }
 }
 
 /// A conversation of the core before this one is here: its move goes on, if it was under way.
@@ -250,7 +251,12 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
         Step::Ask => group::call(tx, &to.core_id)?,
         // Its files alone make nothing there, and may be sent again.
         Step::Discard if before.mochi.is_some() => {}
-        Step::Discard => tx.then(move |app| drop(tokio::spawn(discard(app, to.core_id, before.request)))),
+        Step::Discard => tx.then(move |app| {
+            tokio::spawn(async move {
+                discard(app, to.core_id, before.request).await;
+                app.write(|tx| rested(tx, thread)).unwrap_or_else(|error| log!("{thread}: {error:?}"));
+            });
+        }),
         Step::Leave => {
             goals::pause(tx, thread)?;
             turns::stop_all(tx, thread)?;

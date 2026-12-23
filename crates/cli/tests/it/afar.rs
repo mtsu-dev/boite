@@ -260,11 +260,12 @@ async fn a_machine_that_is_away_is_named() {
 #[tokio::test]
 async fn a_name_that_two_projects_have_is_none() {
     let pair = Pair::new(false, false).await.unwrap();
-    pair.lets(true).await;
     let path = pair.far.folder.path().join("other").join("project");
     std::fs::create_dir_all(&path).unwrap();
     let second = pair.far.core.ask::<projects::Add>(json!({ "path": path, "name": "Project" })).await.id;
     let first = pair.far.core.row(pair.other).await.project_id.unwrap();
+    // A machine names its projects when it hears of a mochi, which it does from here on.
+    pair.lets(true).await;
     let new = |project: &str| {
         json!({ "threadId": pair.own, "machine": pair.far.id, "project": project, "prompt": "/say Done.",
             "requestId": project })

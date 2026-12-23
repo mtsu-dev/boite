@@ -121,7 +121,7 @@ fn is_away(ctx: Ctx, machine: Option<&str>) -> Result<bool> {
     if id.len() != 64 || !id.bytes().all(|letter| matches!(letter, b'0'..=b'9' | b'a'..=b'f')) {
         return refused(format!("ui.reveal target.coreId must be {known}, 64 lowercase hex characters"));
     }
-    let others = ctx.app.read(|view| group::others(view, ctx.app))?;
+    let others = ctx.app.read(|view| group::links::machines(view, ctx.app))?;
     if others.iter().any(|other| other.card.core_id == id) {
         return Ok(true);
     }

@@ -68,7 +68,6 @@ fn features() -> Map<String, serde_json::Value> {
         "pluginGrants",
         "gatewayMove",
         "desktopUpdates",
-        "revealMachines",
     ]
     .into_iter()
     .map(|name| (name.to_string(), true.into()))

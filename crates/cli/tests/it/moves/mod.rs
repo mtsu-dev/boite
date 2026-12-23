@@ -15,7 +15,7 @@ use api::{
 use serde_json::{Value, json};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{MAIN_SEPARATOR, Path, PathBuf},
 };
 
 /// A git that waits before one command for as long as the test wants, so that a core can end there.
@@ -125,8 +125,10 @@ impl Machine {
 /// Two machines of a group with the same project, the first with a conversation at work in a worktree.
 async fn pair(from: bool, to: bool) -> Option<(Machine, Machine, Thread)> {
     let (mut near, mut far) = (Machine::start(from).await?, Machine::start(to).await?);
+    // On Windows, git gives the files it knows the line endings of the machine they come to.
     let project = repository(&near.folder);
-    git(far.folder.path(), &["clone", "-q", &project.to_string_lossy(), "project"]);
+    git(&project, &["config", "core.autocrlf", "false"]);
+    git(far.folder.path(), &["clone", "-q", "-c", "core.autocrlf=false", &project.to_string_lossy(), "project"]);
     let path = far.project();
     far.core.ask::<api::projects::Add>(json!({ "path": path })).await;
     (near.id, far.id) = join(&mut near.core, &mut far.core).await;
@@ -184,6 +186,7 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
     let (before, now) = (near.row(thread).await, far.row(there).await);
     let [old, new] = [&before, &now].map(|row| PathBuf::from(row["cwd"].as_str().unwrap()));
     assert_eq!(state(&old), state(&new));
+    assert!(!now["cwd"].as_str().unwrap().ends_with(MAIN_SEPARATOR), "{new:?}");
     assert_eq!((&now["title"], &now["branch"]), (&before["title"], &before["branch"]));
 
     far.core.subscribe(there).await;
@@ -192,7 +195,7 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
     assert!(said[1].0 == "assistant" && said[1].1.contains("I paint the shed"), "{said:?}");
     far.core.turn(there, "What now?").await;
     let (_, told) = far.said(there).await.pop().unwrap();
-    assert!(told.contains("This conversation moved from") && told.contains(&*new.to_string_lossy()), "{told}");
+    assert!(told.contains("This conversation moved from") && told.contains(&now["cwd"].to_string()), "{told}");
     there
 }
 
@@ -239,8 +242,11 @@ async fn cut(from: bool, to: bool, at: At, is_near: bool) {
         At::Prepare => "worktree add",
         At::Publish => "symbolic-ref",
     });
-    leave(&near, &far, thread.id).await;
-    let holder = if matches!(at, At::Pack) { &near } else { &far };
+    // Whoever has it leave waits for as long as git does.
+    tokio::select! {
+        () = leave(&near, &far, thread.id) => {}
+        () = holder.held() => {}
+    }
     holder.held().await;
     if is_near {
         near = near.crash().await;

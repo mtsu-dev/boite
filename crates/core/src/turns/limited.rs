@@ -3,7 +3,8 @@
 
 use super::{
     ends::can_resume,
-    resume::{First, Trouble, after_a_limit, give_up, note, plan, stay, take_up},
+    resume::{First, Trouble, after_a_limit, give_up, note, plan, take_up},
+    stop::stay,
 };
 use crate::{
     App,
