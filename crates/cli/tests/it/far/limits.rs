@@ -106,6 +106,7 @@ async fn a_child_waits_for_a_parent_that_is_off_for_long() {
     it.let_in().await;
     let child = it.spawn("[usage-limit:3600000] The shed is blue").await;
     it.child(child, |child| child.thread.read().unwrap().retry.is_some()).await;
+    let it_was = it.near.url.clone();
     it.near.crash().await;
     for _ in 0..4 {
         it.far = back(it.far, &folders[1]).await;
@@ -114,6 +115,11 @@ async fn a_child_waits_for_a_parent_that_is_off_for_long() {
         soon("it asks again later", async || later() > Time::now().0).await;
         assert!(it.far.row(child).await.recovery.unwrap().detail.is_none());
     }
+    // The same address again, or neither would find the other.
+    let port = it_was.rsplit(':').next().unwrap();
+    it.near = Core::start_as(&folders[0], &["--port", port], []).await;
+    it.far = back(it.far, &folders[1]).await;
+    soon("it goes on", async || goes_on(&it, child).await).await;
 }
 
 async fn goes_on(it: &Far, child: ThreadId) -> bool {
