@@ -12,6 +12,7 @@ import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
 import { Inside, coreOf, shownInPart, type Far } from './tests-answers.ts';
+import { asPlayed, askGmail, playGmail } from './tests-gmail.ts';
 import { isPlayed, kept, play, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
 
@@ -37,6 +38,8 @@ const web = Bun.serve({
       const body = request.body === null ? {} : { body: await request.arrayBuffer() };
       return globalThis.fetch(url.href, { method: request.method, headers: request.headers, ...body });
     }
+    const said = near && url.port !== String(web.port) ? undefined : await askGmail(request, fetchOf).catch(() => undefined);
+    if (said !== undefined) return said;
     if (!near) return new Response(null, { status: 503 });
     return fetchOf(new Request(request, { redirect: 'manual' })).catch(() => new Response(null, { status: 502 }));
   },
@@ -84,6 +87,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     const prompt = Array.from(core.journal.walkTurnMessages(id, turn.id)).filter((message) => message.role === 'user');
     return { thread, turn, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
   });
+  if (options.mail?.gmailUrl !== undefined) playGmail(options.mail.gmailUrl, web.url.origin);
   const log = join(dataDir, 'core.log');
   const began = { ...process.env };
   lend(began);
@@ -94,6 +98,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
       BOITE_WEB: `127.0.0.1:${web.port}`,
       BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'),
       BOITE_HOST_ALONE: '10',
+      BOITE_MAIL_PACE: options.mail?.pollMs?.toString(),
       // The test agent of the TypeScript core says 16 letters every 5 ms, this one a word at a time.
       BOITE_ECHO_PACE: '2',
     },
@@ -109,7 +114,8 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const open = async (): Promise<CoreClient> => {
     const client = await connect(url, token);
     clients.push(client);
-    const call = client.call.bind(client);
+    const asked = client.call.bind(client);
+    const call = (async (method: RpcMethodName, params: never) => asPlayed(await asked(method, params))) as typeof client.call;
     client.call = (async (method: RpcMethodName, params: never) => {
       lend(began);
       const result = await call(method, params);
@@ -151,7 +157,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     now(method, params) {
       // One that ends as it was asked to has no answers left, where the true one still is in the test's own process.
       if (isStopped || program.exitCode === 0) throw new Inside(`${method} of a core that has stopped`);
-      return askNow({ url, token, method, params }) as never;
+      return asPlayed(askNow({ url, token, method, params })) as never;
     },
     client: open,
     info: setup.core,

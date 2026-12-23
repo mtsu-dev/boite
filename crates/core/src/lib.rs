@@ -203,6 +203,7 @@ pub struct App {
     /// The webhooks that are being read, and the files that a trigger watches.
     readers: mochis::triggers::webhook::Readers,
     watches: mochis::triggers::files::Watches,
+    mail: mochis::mail::Live,
     browsers: browser::Browsers,
     windows: windows::Windows,
     desktops: desktop::Desktops,
@@ -285,6 +286,7 @@ impl App {
             remote_calls: Mutex::default(),
             readers: mochis::triggers::webhook::Readers::default(),
             watches: Mutex::default(),
+            mail: mochis::mail::Live::default(),
             browsers: browser::Browsers::default(),
             windows: windows::Windows::default(),
             desktops: desktop::Desktops::default(),
@@ -328,6 +330,7 @@ impl App {
         moves::start(self)?;
         timers::start(self)?;
         mochis::triggers::files::follow(self);
+        mochis::mail::start(self)?;
         old.map_or(Ok(()), Old::start)
     }
 }

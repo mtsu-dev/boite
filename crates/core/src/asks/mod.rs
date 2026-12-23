@@ -72,7 +72,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.write::<questions::Ask>(cards::ask);
     routes.write::<questions::Answer>(|tx, given| {
-        let Question { options, setting, agent_setting, decision, .. } =
+        let Question { options, setting, agent_setting, decision, mail_access, .. } =
             tx.get::<Held<Question>>(given.question_id)?.asked;
         let chosen = &given.answer.option_ids;
         if !options.iter().any(|option| *chosen == [&*option.id]) {
@@ -81,6 +81,9 @@ pub fn routes(routes: &mut Routes) {
             }
             if decision.is_some() {
                 refuse!("A decision is answered with Go or Not yet.");
+            }
+            if mail_access.is_some() {
+                refuse!("A mailbox is connected on the page of its card, or not now.");
             }
         }
         answer(tx, given.question_id, Some(given.answer))
@@ -236,6 +239,7 @@ pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) 
             Question { setting: Some(setting), .. } => asked::words(setting, &answer),
             Question { agent_setting: Some(setting), .. } => mochis::outcome(tx, thread_id, setting, &answer)?,
             Question { decision: Some(decision), .. } => mochis::decided(tx, thread_id, question, decision, &answer)?,
+            Question { mail_access: Some(_), .. } => mochis::mail::accessed(&answer),
             Question { options, .. } => words(options, answer),
         };
         if words.eq_ignore_ascii_case("go") {

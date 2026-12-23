@@ -1,10 +1,11 @@
 //! The servers where a person signs in: the page that is open, and what came of it.
 
 use super::{
+    changed,
     discover::{Found, discover},
-    end,
+    end, gmail,
     oauth::{self, Client, Method, Source},
-    safe::{Grant, Safe},
+    safe::{Grant, Held, Safe},
     tokens::forget,
 };
 use crate::{
@@ -19,9 +20,7 @@ use crate::{
 };
 use api::{
     ById, Time,
-    mcp::{
-        Changed, Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Standing, Start, StartParams, Way,
-    },
+    mcp::{Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Standing, Start, StartParams, Way},
     policy::Rule,
 };
 use hyper::{
@@ -35,9 +34,6 @@ use tokio::time::sleep;
 pub const ROUTE: &str = "/callback";
 /// How long a person has to sign in.
 const PATIENCE: Duration = Duration::from_secs(600);
-/// Mail can be read through Boite, whatever a server or a person asks for.
-const GMAIL: (&str, &str) =
-    ("https://gmailmcp.googleapis.com/mcp/v1", "https://www.googleapis.com/auth/gmail.readonly");
 
 /// How far the sign-in of a server is. It is gone with the core, unlike what came of it.
 #[derive(Clone, Default)]
@@ -71,7 +67,7 @@ pub fn routes(routes: &mut Routes) {
 /// A sign-in moved, and the clients look at the servers again.
 pub fn say(app: &'static App) -> Result<()> {
     app.write(|tx| {
-        tx.emit(&Changed {});
+        changed(tx);
         Ok(())
     })
 }
@@ -116,7 +112,7 @@ fn redirect(app: &App) -> String {
 }
 
 /// Finds out where one signs in and has the page ready. Whoever asked opens it.
-async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: StartParams) -> Result<SignIn> {
+pub async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: StartParams) -> Result<SignIn> {
     policy::check(Rule::Mcp)?;
     if given.as_ref().is_some_and(|given| given.secret.is_some()) {
         check_link(app, Some(client))?;
@@ -148,10 +144,7 @@ async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: 
             // The client stays, or the next sign-in would register another.
             if let Some(Open { client, found, .. }) = &open {
                 Safe::change(app, |held| {
-                    let grant = held.servers.entry(id.clone()).or_default().grant.get_or_insert_default();
-                    if grant.url != url {
-                        *grant = Grant { url: url.clone(), ..Grant::default() };
-                    }
+                    let grant = grant_for(held, &id, &url);
                     grant.clients.insert(found.desk.issuer.clone(), client.clone());
                 })?;
             }
@@ -175,6 +168,43 @@ async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: 
     }
     say(app)?;
     app.read(|view| standing(view, &id))
+}
+
+/// Has a server signed in at with the client of its person, unless that `replaces` one it has and may not. The tokens
+/// that another client got are given up.
+pub async fn keep_client(app: &'static App, id: &str, given: api::mcp::Client, replaces: bool) -> Result<bool> {
+    let (_, url, _) = door(app, id)?;
+    let found = discover(&url).await?;
+    let Some(client) = choose(&found, Some(given), None, None, "")? else { return Ok(false) };
+    let is_kept = Safe::change(app, |held| {
+        let grant = grant_for(held, id, &url);
+        if !replaces && grant.clients.values().any(|client| client.source == Source::User) {
+            return false;
+        }
+        if grant.clients.get(&found.desk.issuer) != Some(&client) {
+            forget(grant);
+            grant.clients.insert(found.desk.issuer.clone(), client);
+        }
+        true
+    })?;
+    if is_kept {
+        app.mcp.attempts.lock().remove(id);
+        app.write(|tx| {
+            end(tx, id);
+            changed(tx);
+            Ok(())
+        })?;
+    }
+    Ok(is_kept)
+}
+
+/// What came of the sign-ins at the address of a server, and of no other that it had.
+fn grant_for<'a>(held: &'a mut Held, id: &str, url: &str) -> &'a mut Grant {
+    let grant = held.servers.entry(id.into()).or_default().grant.get_or_insert_default();
+    if grant.url != url {
+        *grant = Grant { url: url.into(), ..Grant::default() };
+    }
+    grant
 }
 
 /// The person brings the address on which the page ended, for a browser that could not come back by itself.
@@ -222,8 +252,8 @@ fn choose(
 
 /// What to ask for: what the person saved, else what the server wants, and what it missed since.
 fn scope(url: &str, saved: Option<&str>, found: &Found, wanted: Option<&str>) -> Option<String> {
-    if url == GMAIL.0 {
-        return Some(GMAIL.1.into());
+    if url == gmail::ADDRESS {
+        return Some(gmail::SCOPE.into());
     }
     let mut asked = saved.or(found.scope.as_deref()).into_iter().chain(wanted).collect::<Vec<_>>().join(" ");
     if saved.is_none() && !asked.is_empty() && found.desk.scopes.iter().any(|scope| scope == "offline_access") {
@@ -296,7 +326,7 @@ async fn finish(app: &'static App, address: &str) -> Option<bool> {
         app.mcp.attempts.lock().remove(&id);
         app.write(|tx| {
             end(tx, &id);
-            tx.emit(&Changed {});
+            changed(tx);
             Ok(())
         })
     };
@@ -310,7 +340,7 @@ async fn finish(app: &'static App, address: &str) -> Option<bool> {
 }
 
 /// Gives up a sign-in that is open, else signs out. The clients stay: they are good for the next sign-in.
-async fn disconnect(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<SignIn> {
+pub async fn disconnect(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<SignIn> {
     app.read(|view| view.get::<Server>(id.clone()).map(drop))?;
     let left = app.mcp.attempts.lock().remove(&id);
     if left.is_none_or(|left| left.open.is_none()) {

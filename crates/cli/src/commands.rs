@@ -200,6 +200,12 @@ const COMMANDS: &[Command] = commands! {
     "mochi trigger" "<json>" [] mochi::triggers::save, "make a trigger (name, prompt, source, enabled, cooldownSeconds), or change the fields given of the one whose id is given";
     "mochi untrigger" "<trigger-id>" [] mochi::triggers::remove, "remove a trigger";
     "mochi trigger-test" "<trigger-id>" [] mochi::triggers::test, "wake you once with a sample event";
+    "mochi mail" "[list|help]" [] mochi::mail::list, "your mailboxes: id, Gmail connector, status, the mails set aside and those that Google withholds";
+    "mochi mail models" "" [] mochi::mail::models, "the models that may sort your mail, the small ones first";
+    "mochi mail plan" "<json>" [] mochi::mail::plan, "ask the user for a Mail trigger, on a card that says what you make: name, prompt, filter (all or no-bulk), cooldownSeconds, triage ({providerId,accountId,model} of mail models)";
+    "mochi mail client" "<mailbox-id> [<download-id>]" [] mochi::mail::client, "after a Go that creates the client: the redirect address to register on it, or with the file that the browser downloaded, hand it to Boite, which reads and deletes it";
+    "mochi mail connect" "<mailbox-id>" [] mochi::mail::connect, "ask the user to sign in on the page of Google; connected at once when the plan showed that somebody is";
+    "mochi mail disconnect" "<mailbox-id>" [] mochi::mail::disconnect, "stop reading a mailbox; its Gmail connector stays signed in, which MCP Servers undoes";
     "mochi checkpoints" "[routine-id]" [] mochi::checkpoints, "what your routines run apart left at their last run, or one of them";
     "mochi tidy" "" [] mochi::tidy, "what the last nights did to your memory";
     "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
@@ -237,6 +243,11 @@ fn answer(mut args: Args) -> Result<Said> {
         let text = help(args.words.get(1).map(String::as_str))?;
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
+    // `mochi mail help` has a page of its own, unlike the rest of its family.
+    if args.words == ["mochi", "mail", "help"] {
+        let text = help(Some("mochi mail"))?;
+        return Said::new([text.clone()], &serde_json::json!({ "help": text }));
+    }
     if let [family, word] = &args.words[..]
         && word == "help"
         && let Some((_, text)) = HELPS.iter().find(|(name, _)| name == family)
@@ -271,10 +282,13 @@ fn find(typed: &[String]) -> Result<(&'static Command, usize)> {
     })
 }
 
-/// All commands, or those that begin with a word.
+/// All commands, or those that begin with these words.
 pub fn help(family: Option<&str>) -> Result<String> {
-    let shown =
-        COMMANDS.iter().filter(|command| family.is_none_or(|word| command.words.split(' ').next() == Some(word)));
+    let shown = COMMANDS.iter().filter(|command| {
+        family.is_none_or(|family| {
+            command.words.strip_prefix(family).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+    });
     let lines: Vec<_> = shown
         .map(|Command { words, takes, does, .. }| format!("  {}\n      {does}", format!("{words} {takes}").trim_end()))
         .collect();

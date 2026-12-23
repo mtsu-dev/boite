@@ -11,7 +11,7 @@ mod says;
 use crate::{
     App,
     error::{Result, log},
-    providers,
+    mochis, providers,
     router::{Ctx, Routes},
     settings,
 };
@@ -24,7 +24,11 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 26] = [
+const CLOSED: [(&str, Rule); 30] = [
+    ("agents.mail.access", Rule::MailTriggers),
+    ("agents.mail.client", Rule::MailTriggers),
+    ("agents.mail.connect", Rule::MailTriggers),
+    ("agents.mail.plan", Rule::MailTriggers),
     ("browser.command", Rule::AgentBrowser),
     ("browser.remoteFrame", Rule::AgentBrowser),
     ("browser.remoteInput", Rule::AgentBrowser),
@@ -84,7 +88,8 @@ fn look(app: &'static App) -> Result<Policy> {
         providers::reload(app)?;
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
-            settings::ruled(tx, &before, &now)
+            settings::ruled(tx, &before, &now)?;
+            mochis::mail::look_again(tx)
         })?;
     }
     Ok(now.told())

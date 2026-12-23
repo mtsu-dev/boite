@@ -18,6 +18,9 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+#[cfg(unix)]
+use crate::mochis_mail::google::Google;
+
 const DAY: i64 = 24 * 60 * MINUTE;
 
 /// The index of what the old Boite packed, with one conversation.
@@ -95,23 +98,31 @@ async fn a_question_that_nobody_answered_still_waits() {
     core.stop().await;
 }
 
+impl Before {
+    /// A mochi whose own conversation this is.
+    fn mochi(&self, own: ThreadId) -> String {
+        let [id, session] = ["profile", "session"].map(|kind| format!("agt_{kind}_{:020}", 1));
+        self.set(own, &format!("agent_session_id = '{session}'"));
+        let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": null, "effort": null,
+            "permissionMode": "default" });
+        let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
+            "status": "active", "selection": route });
+        self.entity("profile", &id, profile);
+        self.entity("session", &session, json!({ "agentId": id, "threadId": own }));
+        self.keep(&format!("agents:runtime:{id}"), &json!({ "defaultRoute": route, "allowedRoutes": [] }));
+        id
+    }
+}
+
 /// What wakes it is as it was: a time that came while no Boite ran, a file of a project, and a webhook with its secret.
 #[tokio::test]
 async fn a_mochi_goes_on_with_all_that_wakes_it() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
     let own = before.thread(1, 900);
-    let [id, session, routine, file, hook] =
-        [("profile", 1), ("session", 1), ("routine", 1), ("trigger", 1), ("trigger", 2)]
-            .map(|(kind, number)| format!("agt_{kind}_{number:020}"));
-    before.set(own, &format!("agent_session_id = '{session}'"));
-    let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": null, "effort": null,
-        "permissionMode": "default" });
-    let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
-        "status": "active", "selection": route });
-    before.entity("profile", &id, profile);
-    before.entity("session", &session, json!({ "agentId": id, "threadId": own }));
-    before.keep(&format!("agents:runtime:{id}"), &json!({ "defaultRoute": route, "allowedRoutes": [] }));
+    let id = before.mochi(own);
+    let [routine, file, hook] =
+        [("routine", 1), ("trigger", 1), ("trigger", 2)].map(|(kind, number)| format!("agt_{kind}_{number:020}"));
     let ink = json!({ "agentId": id, "name": "Ink", "prompt": "Look at the ink.", "enabled": true,
         "nextAt": Time::now().0 - 1, "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null,
         "lastScheduledAt": null, "check": null });
@@ -149,6 +160,51 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
     soon("a file wakes it", async || told("Read the page.").await).await;
     let opens = fs::read_to_string(folder.data().join("mcp.json")).unwrap();
     assert!(opens.contains("a secret of a webhook"));
+    core.stop().await;
+}
+
+/// A mail that was told there is not told again, and one that waited there is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_mailbox_is_read_on_from_where_it_was() {
+    let (google, folder) = (Google::open().await, Folder::new());
+    google.comes("Told there", json!({ "id": "told" }));
+    google.comes("It waited there", json!({ "id": "waited" }));
+    let before = Before::in_place(&folder);
+    let own = before.thread(1, 900);
+    let id = before.mochi(own);
+    let [mailbox, trigger] = ["mailbox", "trigger"].map(|kind| format!("agt_{kind}_{:020}", 1));
+    let (now, address) = (Time::now().0, "https://gmailmcp.googleapis.com/mcp/v1");
+    let server = json!({ "id": "gmail", "name": "Gmail", "enabled": false, "scope": "global", "projectIds": [],
+        "transport": "http", "url": address, "oauth": {}, "env": {}, "headers": {}, "envKeys": [], "headerKeys": [],
+        "secretEnvKeys": [], "secretHeaderKeys": [] });
+    before.keep("mcp:servers", &json!([server]));
+    let grant = json!({ "url": address, "resource": address, "issuer": "https://accounts.google.com",
+        "tokenEndpoint": "https://oauth2.googleapis.com/token",
+        "clients": { "https://accounts.google.com": { "clientId": "boite", "authMethod": "none", "source": "user" } },
+        "tokens": { "accessToken": "access-of-0", "refreshToken": "renew-of-0", "expiresAt": now + 60 * MINUTE } });
+    fs::write(folder.data().join("mcp-oauth.json"), json!({ "gmail": grant }).to_string()).unwrap();
+    let row = json!({ "agentId": id, "provider": "google", "serverId": "gmail", "connector": "Gmail",
+        "hasClient": true, "status": "connected", "connectedAt": 1 });
+    before.entity("mailbox", &mailbox, row);
+    let source = json!({ "kind": "mail", "mailboxId": mailbox, "filter": "all" });
+    let reads = json!({ "agentId": id, "name": "Inbox", "prompt": "Read the mail.", "enabled": true,
+        "cooldownSeconds": 1, "source": source, "hasSecret": false });
+    before.entity("trigger", &trigger, reads);
+    let read = json!({ "since": now - 60 * MINUTE, "checkedAt": now - MINUTE, "fullAt": now - MINUTE, "idleSince": null,
+        "seen": { "told": now - MINUTE, "waited": now - MINUTE }, "queues": { trigger.as_str(): ["waited"] },
+        "sorted": {} });
+    before.keep(&format!("agents:mail-state:{mailbox}"), &read);
+    before.left();
+
+    let core = google.core(&folder).await;
+    let told =
+        async |words: &str| core.messages(own).await.iter().any(|message| words_of(&message.parts).contains(words));
+    soon("the mail that waited is told", async || told("It waited there").await).await;
+    google.comes("It came here", json!({ "id": "here" }));
+    soon("the next one is told", async || told("It came here").await).await;
+    google.goes_by().await;
+    assert_eq!(google.read(), ["waited", "here"], "each of them once");
     core.stop().await;
 }
 

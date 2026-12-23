@@ -44,6 +44,8 @@ mod mochis;
 #[cfg(unix)]
 mod mochis_cards;
 #[cfg(unix)]
+mod mochis_mail;
+#[cfg(unix)]
 mod mochis_passes;
 #[cfg(unix)]
 mod mochis_triggers;

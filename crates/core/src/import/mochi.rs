@@ -15,8 +15,6 @@ use std::path::PathBuf;
 const ENTITY: &str = "SELECT data FROM agent_entities WHERE kind = ?1 AND id = ?2";
 const ROUTINES: &str =
     "SELECT data FROM agent_entities WHERE kind = 'routine' AND data ->> 'agentId' = ?1 ORDER BY rowid";
-const MAILBOXES: &str =
-    "SELECT data FROM agent_entities WHERE kind = 'mailbox' AND data ->> 'agentId' = ?1 ORDER BY rowid";
 
 /// What waits for a mochi there: what happened, and the turns that something else asked for.
 #[derive(Default, Deserialize)]
@@ -78,7 +76,7 @@ impl Old {
             grants: self.setting::<Vec<Grant>>("agents:account-grants")?,
             remotes: self.remotes(id)?,
             triggers: self.triggers(id)?,
-            mailboxes: self.beside(format!("a mailbox of {id}"), MAILBOXES, [id])?,
+            mailboxes: self.mailboxes(id)?,
             facts: self.kept::<Pending>("agents:pending", id)?.all(),
         }))
     }

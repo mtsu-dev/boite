@@ -8,7 +8,7 @@
 use super::{
     Mochi, apart,
     copies::{self, Files},
-    memory,
+    mail, memory,
     quotes::Said,
     tidy,
 };
@@ -23,8 +23,9 @@ use crate::{
     turns,
 };
 use api::{
-    MochiId, RoutineId, ThreadId, Time, TurnId,
+    MailboxId, MochiId, RoutineId, ThreadId, Time, TurnId,
     context::ContextMode,
+    mails::SetAside,
     mochis::{Apart, Selection},
     threads::{ArchiveParams, PermissionMode, Thread},
     turns::{Operation, Turn, TurnStatus},
@@ -43,6 +44,8 @@ pub enum Purpose {
     Memory { said: Vec<Said>, first: Option<String> },
     /// The memory is put in order after a day, until then.
     Tidy { said: Vec<Said>, until: Time },
+    /// A mail is read before its mochi.
+    Sort { mailbox: MailboxId, mail: SetAside },
 }
 
 /// One that runs. The row leaves as it ends.
@@ -86,6 +89,7 @@ impl Purpose {
             Self::Routine(_) => 20,
             Self::Memory { .. } => 10,
             Self::Tidy { .. } => 15,
+            Self::Sort { .. } => 3,
         };
         Duration::from_secs(minutes * 60)
     }
@@ -98,7 +102,7 @@ impl Purpose {
     /// What one over a memory reads.
     pub fn said(&self) -> &[Said] {
         match self {
-            Self::Routine(_) => &[],
+            Self::Routine(_) | Self::Sort { .. } => &[],
             Self::Memory { said, .. } | Self::Tidy { said, .. } => said,
         }
     }
@@ -108,8 +112,8 @@ impl Purpose {
 pub fn ready(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     let parent = tx.get::<Thread>(mochi.thread())?;
     tx.app.providers.get(&parent.provider_id)?.runnable()?;
-    let runs_on = (parent.model.clone(), parent.effort.clone());
-    Ok(team::Ready::beside(&parent, runs_on, None, parent.permission_mode))
+    let to = Selection { model: parent.model, effort: parent.effort, ..mochi.profile.own.selection.clone() };
+    Ok(team::Ready::beside(to, None))
 }
 
 /// What one runs on that has no tool, or why it cannot.
@@ -122,8 +126,16 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     let to = Selection { model: small.clone(), ..mochi.profile.own.selection.clone() };
     let runs_on = match small {
         Some(_) if super::profile::allows(tx, mochi, &mochi.config(), &to)? => (small, None),
-        _ => (parent.model.clone(), parent.effort.clone()),
+        _ => (parent.model, parent.effort),
     };
+    let (provider_id, account_id) = (parent.provider_id, parent.account_id);
+    bare_on(tx, Selection { provider_id, account_id, model: runs_on.0, effort: runs_on.1, ..to })
+}
+
+/// The same, on what somebody chose.
+pub fn bare_on(tx: &Tx, to: Selection) -> Result<team::Ready> {
+    let provider = tx.app.providers.get(&to.provider_id)?;
+    provider.runnable()?;
     let bare = ContextMode {
         label: "custom".into(),
         instructions: false,
@@ -135,7 +147,7 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     };
     let has_none = context::check(&provider, &bare).is_ok();
     let mode = if has_none { PermissionMode::DontAsk } else { PermissionMode::Plan };
-    Ok(team::Ready::beside(&parent, runs_on, has_none.then_some(bare), mode))
+    Ok(team::Ready::beside(Selection { permission_mode: mode, ..to }, has_none.then_some(bare)))
 }
 
 /// Starts one. Its conversation has a title, and a person sees a label in the place of its `prompt`.
@@ -170,7 +182,7 @@ pub fn runs(db: &Db, thread: ThreadId) -> Result<bool> {
 
 /// Whether one runs that writes the memory of a mochi.
 pub fn writes(db: &Db, mochi: MochiId) -> Result<bool> {
-    Ok(of(db, mochi)?.iter().any(|pass| !pass.purpose.acts()))
+    Ok(of(db, mochi)?.iter().any(|pass| matches!(pass.purpose, Purpose::Memory { .. } | Purpose::Tidy { .. })))
 }
 
 pub fn shown(passes: &[Pass]) -> Vec<Apart> {
@@ -219,7 +231,12 @@ const READS: &[&str] = &[
 ];
 
 pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
-    if READS.contains(&method) || !runs(db, from)? {
+    let Some(pass) = db.find::<Pass>(from)? else { return Ok(()) };
+    // It reads what anybody on earth may write to its mochi.
+    if matches!(pass.purpose, Purpose::Sort { .. }) {
+        return Err(Error::Unauthorized(format!("{method} is refused: who sorts a mail calls nothing and answers")));
+    }
+    if READS.contains(&method) {
         return Ok(());
     }
     let instead = match method {
@@ -276,6 +293,7 @@ fn over(tx: &mut Tx, pass: &Pass, end: End) -> Result<()> {
         Purpose::Routine(routine) => return apart::ended(tx, &mochi, pass, *routine, end),
         Purpose::Memory { .. } => memory::ended(tx, &mochi, pass, end)?,
         Purpose::Tidy { until, .. } => tidy::ended(tx, &mochi, pass, *until, end)?,
+        Purpose::Sort { mailbox, mail: sorted } => return mail::sorted(tx, *mailbox, sorted, &end),
     }
     // What was said meanwhile, and the nights of the other mochis.
     memory::resume(tx, &mochi)?;

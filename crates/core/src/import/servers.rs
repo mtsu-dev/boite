@@ -9,11 +9,15 @@ use crate::{
         self,
         safe::{Grant, Key, Own},
     },
-    mochis::remote,
+    mochis::{
+        mail::{self, Queued, Reading, Seen, Sort},
+        remote,
+    },
     token,
 };
 use api::{
-    MochiId,
+    MochiId, Time, TriggerId,
+    mails::Mailbox,
     mcp::{Server, Values},
     remote::Access,
     triggers::Trigger,
@@ -26,9 +30,10 @@ const SERVERS: &str = "
     SELECT one.value FROM settings, json_each(settings.value) AS one WHERE settings.key = 'mcp:servers' ORDER BY one.id";
 const REMOTES: &str =
     "SELECT data FROM agent_entities WHERE kind = 'remote' AND data ->> 'agentId' = ?1 ORDER BY rowid";
-
 const TRIGGERS: &str =
     "SELECT data FROM agent_entities WHERE kind = 'trigger' AND data ->> 'agentId' = ?1 ORDER BY rowid";
+const MAILBOXES: &str =
+    "SELECT data FROM agent_entities WHERE kind = 'mailbox' AND data ->> 'agentId' = ?1 ORDER BY rowid";
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -48,6 +53,20 @@ struct Opens {
 #[serde(default)]
 struct Log {
     seq: u64,
+}
+
+/// How far a mailbox was read. A sort that was cut there is over: when in doubt, the mail wakes its mochi.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Read {
+    since: Option<Time>,
+    checked_at: Option<Time>,
+    full_at: Option<Time>,
+    idle_since: Option<Time>,
+    seen: BTreeMap<String, Time>,
+    queues: BTreeMap<TriggerId, Vec<String>>,
+    /// The mails that a model read or was reading, by their trigger.
+    sorted: BTreeMap<TriggerId, BTreeMap<String, String>>,
 }
 
 impl Old {
@@ -90,6 +109,23 @@ impl Old {
             Ok(remote::Former { access, key, seq })
         };
         self.beside::<Access>(format!("a remote access of {mochi}"), REMOTES, [mochi])?.into_iter().map(bring).collect()
+    }
+
+    pub(super) fn mailboxes(&self, mochi: MochiId) -> Result<Vec<mail::Former>> {
+        let bring = |mailbox: Mailbox| {
+            let read: Read = self.kept("agents:mail-state", mailbox.id)?;
+            let Read { since, checked_at, full_at, idle_since, seen, queues, sorted } = read;
+            let queue = |(trigger, mails): (TriggerId, Vec<String>)| {
+                let is_sorted = |id: &String| sorted.get(&trigger).is_some_and(|marks| marks.contains_key(id));
+                let queued = |id| Queued { sort: if is_sorted(&id) { Sort::Wakes } else { Sort::New }, id };
+                (trigger, mails.into_iter().map(queued).collect())
+            };
+            let queues = queues.into_iter().map(queue).collect();
+            let reading = Reading { since, checked_at, full_at, idle_since, queues, ..Reading::default() };
+            Ok(mail::Former { mailbox, reading, seen: Seen(seen) })
+        };
+        let found = self.beside::<Mailbox>(format!("a mailbox of {mochi}"), MAILBOXES, [mochi])?;
+        found.into_iter().map(bring).collect()
     }
 
     /// Each with what opens it, if it is a webhook.

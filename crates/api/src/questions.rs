@@ -5,7 +5,7 @@ use crate::{
     Audience::Everyone,
     DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
-    mochi_settings, none,
+    mails, mochi_settings, none,
     panel::Surface,
     settings::SettingAsk,
     threads::AboutParams,
@@ -41,6 +41,9 @@ pub struct Question {
     /// It is the card of a mochi that waits for a Go.
     #[serde(default, skip_serializing_if = "none")]
     pub decision: Option<DecisionAsk>,
+    /// Its button opens the page where the person lets a mochi read their mail, and that closes it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub mail_access: Option<mails::AccessAsk>,
     pub created_at: Time,
 }
 
@@ -52,7 +55,11 @@ pub struct Page {
 impl Question {
     /// Nobody else says what becomes of it: no parent, and no mochi.
     pub fn is_for_owner(&self) -> bool {
-        self.setting.is_some() || self.agent_setting.is_some() || self.model_switch.is_some() || self.decision.is_some()
+        self.setting.is_some()
+            || self.agent_setting.is_some()
+            || self.model_switch.is_some()
+            || self.decision.is_some()
+            || self.mail_access.is_some()
     }
 }
 
@@ -67,6 +74,9 @@ pub struct DecisionAsk {
     /// What a person may look at first: a file, the changes or a page.
     #[serde(default, skip_serializing_if = "none")]
     pub review: Option<Surface>,
+    /// The mail it would read. Only the core writes such a card.
+    #[serde(default, skip_serializing_if = "none")]
+    pub mail: Option<mails::Plan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

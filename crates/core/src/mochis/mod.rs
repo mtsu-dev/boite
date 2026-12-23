@@ -19,7 +19,7 @@ mod desk;
 mod facts;
 mod folder;
 mod followed;
-mod mail;
+pub mod mail;
 mod memory;
 pub mod moved;
 mod notebooks;
@@ -67,9 +67,7 @@ use crate::{
     words,
 };
 use api::{
-    MochiId, ThreadId, Time,
-    mails::Mailbox,
-    mochi_settings as setting,
+    MochiId, ThreadId, Time, mochi_settings as setting,
     mochis::{
         Approve, Changed, Config, Configure, Create, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant, Limits,
         NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Root, Save, SaveBrain, Selection, Session, SetAvatar,
@@ -170,6 +168,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Tell>(facts::from_outside);
     remote::routes(routes);
     triggers::routes(routes);
+    mail::routes(routes);
     routes.write::<routine::Save>(routines::save);
     routes.write::<routine::Remove>(routines::remove);
     routes.write::<routine::Run>(routines::run);
@@ -347,7 +346,7 @@ pub struct Former {
     pub grants: Vec<Grant>,
     pub remotes: Vec<remote::Former>,
     pub triggers: Vec<(Trigger, Option<String>)>,
-    pub mailboxes: Vec<Mailbox>,
+    pub mailboxes: Vec<mail::Former>,
     /// What it was yet to be told.
     pub facts: Vec<Fact>,
 }
@@ -368,7 +367,7 @@ pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
     tidy::arm(tx)?;
     remotes.into_iter().try_for_each(|former| remote::take_over(tx, former, goes_on))?;
     triggers.into_iter().try_for_each(|former| triggers::take_over(tx, former, goes_on))?;
-    mailboxes.into_iter().try_for_each(|mailbox| tx.put(&mailbox))?;
+    mailboxes.into_iter().try_for_each(|former| mail::take_over(tx, former, goes_on))?;
     for routine in routines {
         let next_at = routine.next_at.filter(|_| goes_on);
         let routine = Routine { enabled: routine.enabled && goes_on, next_at, ..routine };

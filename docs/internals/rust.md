@@ -124,6 +124,7 @@ counted. What is sent, and how a person turns it off, is in
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
+| The mail of a mochi (`mochis/mail/`) | every 15 seconds while a trigger reads a mailbox | `mailTriggers`, `mcp` |
 | Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, the other one after it where the person allowed that | `dictation` |
 | A model of dictation and what runs it (`speech/install.rs`) | when the owner picks one or gives a link | `dictation` |
 
@@ -497,6 +498,20 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
   dropped, and an answer that forgets most of the memory is refused whole.
   Before a night (`Timer::Night`) writes, `copies.rs` keeps the files under
   their hash. An undo puts them back, unless somebody wrote there since.
+- What happens outside is a trigger (`triggers.rs`): a webhook, the files of a
+  project, a pull request, an incident or a mail. Each is taken in once, under
+  a name that `requests` keeps, and becomes a fact, or waits there
+  (`triggers/waiting.rs`) while a cooldown, a turn or a pause holds it.
+- A mail is read through the Gmail server of MCP and no other way (`mail/`). A
+  mailbox follows that server, and `Timer::Mail` checks it while a trigger that
+  is on reads it, for Gmail tells nobody. A mail leaves its queue with the turn
+  that tells it. Each time a reading begins anew or stops it has another
+  `epoch`, so an answer of Google that comes too late writes nothing.
+- A mail that a model reads first is a pass that may call nothing (`sort.rs`).
+  All but a clear no wakes the mochi. What it set aside is told at the next wake.
+- A mochi makes a mailbox and its trigger after a Go for exactly that, once a
+  step (`cards.rs`), and only a person signs in. The client file it downloads is
+  sealed: `browser/google.rs` knows it, and no agent reads it.
 - `settings.rs` holds the cards on which an agent asks to change a setting of a
   mochi. A value is tried on the mochi before its card is drawn, and all that
   changes a mochi calls `settings::changed`, which closes the cards it settles.
