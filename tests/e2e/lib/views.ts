@@ -1,23 +1,15 @@
 import type { BrowserPage } from './cdp.ts';
 
 /**
- * Lists the sidebar's threads by project or by recency: the View group of the
- * display menu on a desktop, the two words of the phone's title (ViewSwitch.svelte)
- * when `prefix` is `mobile-`.
+ * Lists the threads by project or by recency: the View group of the display
+ * menu, the sidebar's or, when `prefix` is `mobile-`, the phone's.
  */
 export async function showThreadView(page: BrowserPage, view: 'projects' | 'recent', prefix = ''): Promise<void> {
-  if (prefix) {
-    const side = `[data-testid=${prefix}view-switch] [data-value=${view}]`;
-    await page.waitFor(`document.querySelector('${side}')`);
-    if (await page.evaluate(`document.querySelector('${side}').getAttribute('aria-checked') !== 'true'`)) await page.click(side);
-    await page.waitFor(`document.querySelector('${side}')?.getAttribute('aria-checked') === 'true'`);
-    return;
-  }
-  await openDisplayOptions(page);
-  const row = `[data-testid=view-switch] [data-value="view:${view}"]`;
+  await openDisplayOptions(page, prefix);
+  const row = `[data-testid=${prefix}view-switch] [data-value="view:${view}"]`;
   if (await page.evaluate(`document.querySelector('${row}').getAttribute('aria-checked') !== 'true'`)) await page.click(row);
   await page.waitFor(`document.querySelector('${row}')?.getAttribute('aria-checked') === 'true'`);
-  await closeDisplayOptions(page);
+  await closeDisplayOptions(page, prefix);
 }
 
 /** Orders the projects by recent activity or by the user's own arrangement, from the same panel. */

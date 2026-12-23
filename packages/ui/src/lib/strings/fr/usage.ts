@@ -8,7 +8,7 @@ export const fr: Translation = {
     modelsToday: 'Modèles du jour',
     localHour: 'Par heure locale',
     others: 'Autres modèles',
-    topTwoDays: 'Principaux fils sur les deux jours',
+    topTwoDays: 'Principales conversations sur les deux jours',
     heading: 'Consommation',
     note: "Les coûts sont les jetons au tarif API public de chaque modèle, d'après models.dev. Un modèle sans tarif connu prend le coût rapporté par son agent. Sur un abonnement, ce n'est pas une facture.",
     thread: 'Conversation',

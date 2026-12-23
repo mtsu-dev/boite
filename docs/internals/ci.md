@@ -580,7 +580,10 @@ fresh Bun processes, four at once by default; `BOITE_TEST_WORKERS` accepts 1 to
 core has a fresh data directory and port. Full per-file output and nonzero
 exit failures are retained. A file still running after five minutes, its event
 loop blocked where no test timeout can fire, is ended and reported with what it
-printed (`BOITE_TEST_FILE_DEADLINE_MS`).
+printed (`BOITE_TEST_FILE_DEADLINE_MS`). The echo agent types 16 characters
+every 5 ms, except in a mochi's own thread, where a text comes in at most 100
+pieces: its first prompt, echoed whole, took 4 s in every test that creates one
+on the echo agent (2026-12-22).
 
 ### Core and UI shards
 
@@ -594,7 +597,9 @@ that platform and architecture
 the lightest shard as for the E2E shards. Each shard starts its longest files
 first, so a slow file does not end a run alone, and a file with no record runs
 last. The runner prints each file's seconds (`=== jobs.test.ts (exit 0, 3.21 s)
-===`); refresh the record from green runs:
+===`); refresh the record from green runs, and when a slow file is added:
+`agents-group-mochi.test.ts`, with no record, ran alone for the last two minutes
+of the Intel Mac's shard 2/3, cut at its 15 (run 51191240827, 2026-12-22).
 
 ```sh
 bun scripts/ci/core-shards.ts refresh <run id> [<run id> ...]

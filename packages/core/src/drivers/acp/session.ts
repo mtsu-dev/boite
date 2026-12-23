@@ -765,7 +765,7 @@ export class AcpSession {
     await settleWithin(EXIT_GRACE_MS, connection instanceof OpenCodeConnection ? connection.ended : closed);
     await new Promise(resolve => setTimeout(resolve, 0)); // what the reader's last tick handed over
     const workers = !this.#ended && !this.#closing && this.#geminiHome !== null && this.#sessionId !== null && turn?.antigravity && !turn.isStopped
-      ? await refreshDetachedOnExit(this.#geminiHome, this.#sessionId, turn.toolCallIds(), detached)
+      ? await refreshDetachedOnExit(this.#geminiHome, this.#sessionId, turn, detached)
       : detached;
     if (this.#ended) return;
     // A Stop or a close asked for before or during the wait ended it on purpose.
