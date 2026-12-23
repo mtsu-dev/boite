@@ -7,8 +7,10 @@ mod home;
 mod relay;
 
 pub use away::{Live, put_away};
-pub use home::{elsewhere, look, rested, settle};
-pub use relay::{Relay, alias, as_ours, cancel, home as through, late, leave, tell_asker, tell_forward};
+pub use home::{elsewhere, look, rested, settle, take_over};
+pub use relay::{
+    Relay, Withdrawn, alias, as_ours, by_holder, cancel, home as through, late, leave, limit, tell_asker, tell_forward,
+};
 
 use super::{ask::is_off_there, check, is_on, route::Asked};
 use crate::{
@@ -139,7 +141,11 @@ pub async fn hear(app: &'static App, from: Member, hand: Hand) -> Result<Handed>
             Hand::Withdraw { id } => relay::withdrawn(tx, &from, &id).map(|()| done),
             Hand::Forwarded { id, contact } => relay::forwarded(tx, &from, &id, &contact).map(|()| done),
             Hand::Answer { request, name, threads, own_end } => {
-                relay::answered(tx, *request, &name, &threads, own_end).map(|()| done)
+                let said = relay::Ended { name, threads, own_end };
+                if !relay::heard_from(tx, &from, &request, &said)? {
+                    relay::answered(tx, *request, &said)?;
+                }
+                Ok(done)
             }
         }
     })
@@ -150,6 +156,14 @@ pub fn filed(app: &'static App, from: &Member, asked: Asked) -> Result<Filed> {
     app.write(|tx| {
         check(tx)?;
         relay::file(tx, from, asked)
+    })
+}
+
+/// The home has this one ask a contact that it is linked to.
+pub fn sent_for(app: &'static App, from: &Member, asked: Asked) -> Result<Filed> {
+    app.write(|tx| {
+        check(tx)?;
+        relay::send_for(tx, from, asked)
     })
 }
 
@@ -172,6 +186,11 @@ fn stand(db: &Db) -> Result<Option<Stand>> {
 
 fn home_id(db: &Db) -> Result<Option<String>> {
     Ok(stand(db)?.and_then(|stand| stand.home))
+}
+
+/// Whether the mochis of the group live here.
+pub fn is_home(db: &Db, app: &App) -> Result<bool> {
+    Ok(home_id(db)?.as_ref() == Some(&app.keys.id))
 }
 
 /// The machines of the group but this one.

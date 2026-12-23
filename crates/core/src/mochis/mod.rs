@@ -385,7 +385,7 @@ pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
     if household.grants.is_empty() {
         put_household(tx, &Household { grants, ..household })?;
     }
-    tx.put(&Mochi { profile, session, config, brain })?;
+    tx.put(&Mochi { profile: builtin::beside(tx, profile)?, session, config, brain })?;
     tidy::arm(tx)?;
     remotes.into_iter().try_for_each(|former| remote::take_over(tx, former, goes_on))?;
     triggers.into_iter().try_for_each(|former| triggers::take_over(tx, former, goes_on))?;

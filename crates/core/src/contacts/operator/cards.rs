@@ -38,7 +38,7 @@ pub const OPEN: &str = "yes";
 pub const LEAVE: &str = "no";
 
 /// What an open card is about, by the name of its question.
-type Cards = BTreeMap<String, Card>;
+pub type Cards = BTreeMap<String, Card>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", rename_all_fields = "camelCase")]
@@ -48,7 +48,11 @@ pub enum Card {
     /// Whether what the request plans is done, or what it asks when it plans nothing.
     Owner { request_id: String },
     /// Whether work that the contact asked for in the chat starts. Once it `starts` the card is closed.
-    Chat { work: WorkParams, starts: bool },
+    Chat {
+        work: WorkParams,
+        #[serde(default)]
+        starts: bool,
+    },
 }
 
 impl Card {

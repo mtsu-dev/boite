@@ -6,6 +6,7 @@
 mod act;
 mod cards;
 mod chat;
+mod former;
 mod hears;
 mod settle;
 mod touch;
@@ -14,6 +15,7 @@ mod work;
 
 pub use cards::{DECLINED, accept, closed, is_card, resume, withdraw};
 pub use chat::{asked as mentioned, catch_up};
+pub use former::{Former, take_over};
 pub use hears::{NONE, asked, flagged, left, trusted};
 pub use settle::{Answer, connect, pending, route, settle};
 pub use touch::in_touch;

@@ -5,18 +5,24 @@
 //! Each side keeps what it has yet to say on the request itself, and says it at the next [visit](crate::group::visit)
 //! to the other: a machine that sleeps hears it when it is back. A contact knows nothing of all this. It reads the
 //! conversation of the other machine as one of the home, under an [alias].
+//!
+//! A contact that only another machine is linked to is asked by that one, its [holder](holders), under its own alias.
 
 mod asks;
 mod files;
+mod holders;
 
-pub use asks::{answered, cancel, forwarded, leave, taken_back};
-pub use files::{file, tell_asker, tell_forward, withdrawn};
+pub use asks::{Ended, answered, cancel, forwarded, leave, limit, taken_back};
+pub use files::{WITHDRAWN, Withdrawn, file, tell_asker, tell_forward, withdrawn};
+pub use holders::{by_holder, heard_from, send_for};
 
 use super::{Hand, Said, ask, home_id, others};
 use crate::{
     App,
     contacts::{
-        changed, find, operator, own_face,
+        Known, changed,
+        copies::{self, Copied, Joined, Opened, Through, met},
+        find, mirror, operator, own_face,
         requests::{self, Kept, all, edit, keep},
     },
     error::{Error, Result},
@@ -26,7 +32,7 @@ use crate::{
 };
 use api::{
     Time,
-    contacts::{AskParams, Direction, Outcome, Request, Stage},
+    contacts::{AskParams, Direction, Grant, Outcome, Relation, Request, Stage},
     is_false,
     letters::{Correspondent, End},
     none,
@@ -51,7 +57,18 @@ pub struct Relay {
     /// The home has it.
     #[serde(skip_serializing_if = "is_false")]
     pub through_host: bool,
-    /// The machine whose agent asked has yet to hear what became of it.
+    /// The machine that is linked to the contact, and asks it for this one.
+    #[serde(skip_serializing_if = "none")]
+    pub holder: Option<String>,
+    /// That one has yet to take it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub pending_holder: bool,
+    #[serde(skip_serializing_if = "none")]
+    pub holder_admission: Option<holders::Admission>,
+    /// The home that had this machine ask its contact.
+    #[serde(skip_serializing_if = "none")]
+    pub asked_by: Option<String>,
+    /// The machine whose agent asked, or that home, has yet to hear what became of it.
     #[serde(skip_serializing_if = "is_false")]
     pub pending_member: bool,
     /// The conversations that go with that.
@@ -73,11 +90,13 @@ pub struct Names {
 
 impl Relay {
     pub fn waits(&self) -> bool {
-        self.pending_host.is_some() || self.pending_member || !self.cancel_to.is_empty()
+        self.pending_host.is_some() || self.pending_holder || self.pending_member || !self.cancel_to.is_empty()
     }
 
+    /// Whether the home has it, or is to have it.
     fn is_relayed(&self) -> bool {
-        self.pending_host.is_some() || self.through_host
+        let is_sent = self.holder.is_some() || self.asked_by.is_some();
+        !is_sent && (self.pending_host.is_some() || self.through_host)
     }
 }
 
@@ -85,6 +104,11 @@ impl Relay {
 pub fn home(db: &Db, app: &App) -> Result<Option<Member>> {
     let Some(home) = home_id(db)?.filter(|home| *home != app.keys.id) else { return Ok(None) };
     if operator::living(db)?.is_some() { Ok(None) } else { group::member(db, &home).map(Some) }
+}
+
+/// The machine that hears what became of one.
+fn listener(request: &Kept) -> &String {
+    request.relay.asked_by.as_ref().unwrap_or(&request.shown.from.core_id)
 }
 
 fn is_ours(app: &App, request: &Request) -> bool {
@@ -109,6 +133,30 @@ pub fn as_ours(db: &Db, app: &App, from: &Correspondent) -> Result<Correspondent
     Ok(Correspondent { core_id: app.keys.id.clone(), thread_id: alias(app, from)?, machine, ..from.clone() })
 }
 
+/// A conversation here hears that it is in touch with one of a contact, and may write at once: the machine that is linked
+/// to that contact says it later.
+fn join(tx: &mut Tx, Relation { id, core_id, local, remote, .. }: &Relation) -> Result<()> {
+    let Some(known) = met(tx, core_id)? else { return Ok(()) };
+    let Known { shown, through: Some(Through { machine, min_tier, .. }), joined, .. } = known else { return Ok(()) };
+    if joined.iter().any(|one| one.id == *id) {
+        return Ok(());
+    }
+    let new = Joined { id: id.clone(), thread_id: local.thread_id.clone(), remote: remote.thread_id.clone() };
+    let opened = |Grant { project_id, read_threads, .. }: Grant| Opened { project_id, read_threads };
+    let copied = Copied {
+        core_id: shown.core_id,
+        name: shown.name,
+        min_tier,
+        link: shown.link,
+        offers: shown.offers.iter().map(|offer| offer.name.clone()).collect(),
+        capabilities: shown.capabilities,
+        project_offers: shown.offers,
+        grants: shown.grants.into_iter().map(opened).collect(),
+        relations: joined.into_iter().chain([new]).collect(),
+    };
+    copies::take(tx, &machine, vec![copied], false)
+}
+
 /// The group changed, or who has an Operator in it: what waits goes where it can.
 pub fn settle(tx: &mut Tx) -> Result<()> {
     let (own, home, others) = (&tx.app.keys.id, home_id(tx)?, others(tx, tx.app)?);
@@ -116,8 +164,9 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
     let before = all(tx)?;
     let mut requests = before.clone();
     for request in &mut requests {
+        let is_heard = !others.contains(listener(request));
         let (shown, relay) = (&mut request.shown, &mut request.relay);
-        if relay.pending_member && !others.contains(&shown.from.core_id) {
+        if relay.pending_member && is_heard {
             (relay.pending_member, relay.threads) = (false, vec![]);
         }
         relay.cancel_to.retain(|id| others.contains(id));
@@ -137,16 +186,21 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
             group::call(tx, other)?;
         }
         if request.relay.pending_member {
-            group::call(tx, &request.shown.from.core_id)?;
+            group::call(tx, listener(&request))?;
         }
         let id = request.shown.id.clone();
+        if let Some(holder) = request.relay.holder.as_ref().filter(|_| request.relay.pending_holder)
+            && holders::stands(tx, &id)?.is_some()
+        {
+            group::call(tx, holder)?;
+        }
         match &home {
             _ if request.relay.pending_host.is_none() => {}
             _ if has_one => file_here(tx, request)?,
             None => asks::end(tx, &id, operator::NONE)?,
             Some(home) if home == own => {}
             Some(home) => {
-                asks::limit(tx)?;
+                limit(tx)?;
                 group::call(tx, home)?;
             }
         }
@@ -176,9 +230,11 @@ fn file_here(tx: &mut Tx, request: Kept) -> Result<()> {
 fn waiting(db: &Db, app: &App, member: &str) -> Result<Vec<Kept>> {
     let is_home = home(db, app)?.is_some_and(|home| home.card.core_id == member);
     let mut requests = all(db)?;
-    requests.retain(|Kept { shown, relay, .. }| {
+    requests.retain(|request| {
+        let relay = &request.relay;
         is_home && relay.pending_host.is_some()
-            || relay.pending_member && shown.from.core_id == member
+            || relay.pending_holder && relay.holder.as_deref() == Some(member)
+            || relay.pending_member && listener(request) == member
             || relay.cancel_to.iter().any(|id| id == member)
     });
     Ok(requests)
@@ -187,7 +243,10 @@ fn waiting(db: &Db, app: &App, member: &str) -> Result<Vec<Kept>> {
 /// Since when the oldest of that waits.
 pub fn since(db: &Db, app: &App, member: &str) -> Result<Option<Time>> {
     let waiting = waiting(db, app, member)?;
-    Ok(waiting.iter().map(|one| one.shown.decided_at.unwrap_or(one.shown.created_at)).min())
+    let moved = |Request { decided_at, forwarded_at, created_at, .. }: &Request| {
+        decided_at.or(*forwarded_at).unwrap_or(*created_at)
+    };
+    Ok(waiting.iter().map(|one| moved(&one.shown)).min())
 }
 
 pub async fn hand_over(app: &'static App, member: &Member) -> Result<()> {
@@ -196,7 +255,11 @@ pub async fn hand_over(app: &'static App, member: &Member) -> Result<()> {
         let id = request.shown.id.clone();
         if request.relay.pending_host.is_some() {
             asks::offer(app, member, request).await?;
+        } else if request.relay.pending_holder {
+            holders::offer(app, member, request).await?;
         } else if request.relay.pending_member {
+            // Whoever reads that they are in touch may write at once.
+            mirror::tell(app, member).await?;
             let hand = app.read(|view| answer(view, request))?;
             if !matches!(ask::<machines::ContactHand>(app, member, &hand).await?, Said::Nothing) {
                 app.write(|tx| edit(tx, &id, |now| (now.relay.pending_member, now.relay.threads) = (false, vec![])))?;
@@ -223,7 +286,7 @@ fn answer(db: &Db, request: Kept) -> Result<Hand> {
 pub fn late(tx: &mut Tx) -> Result<()> {
     let (now, mut next) = (tx.now, None::<Time>);
     for Kept { shown, relay, .. } in all(tx)? {
-        if relay.pending_host.is_none() && relay.cancel_to.is_empty() {
+        if relay.pending_host.is_none() && !relay.pending_holder && relay.cancel_to.is_empty() {
             continue;
         }
         let until = shown.decided_at.unwrap_or(shown.created_at) + LONG;
@@ -231,6 +294,10 @@ pub fn late(tx: &mut Tx) -> Result<()> {
             next = Some(next.map_or(until, |next| next.min(until)));
         } else if relay.pending_host.is_some() {
             asks::end(tx, &shown.id, LOST)?;
+        } else if let Some(holder) = relay.holder.filter(|_| relay.pending_holder) {
+            let name = group::member(tx, &holder).map(|there| there.card.name);
+            let name = name.unwrap_or_else(|_| "the machine that holds the contact".into());
+            asks::end(tx, &shown.id, &format!("Not delivered: {name} stayed unreachable for 7 days"))?;
         } else {
             edit(tx, &shown.id, |request| request.relay.cancel_to.clear())?;
         }

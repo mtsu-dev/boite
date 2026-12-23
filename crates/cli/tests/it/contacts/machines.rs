@@ -9,12 +9,13 @@ use super::{
 use crate::{
     core::{Core, holds},
     group::AsItIs,
+    mochis::until,
 };
 use api::{
     Empty, Problem,
-    contacts::CancelRequest,
+    contacts::{CancelRequest, Decide},
     group::{self, SetBotsHome},
-    mochis::{Changed, Ensure, Get, Profile, Save},
+    mochis::{Changed, Ensure, Get, PassStatus, Profile, Save, Snapshot, Standing, Status},
     questions::Asked,
     threads::TrustContactHistory,
 };
@@ -37,7 +38,7 @@ fn count(group: &Value) -> usize {
 }
 
 /// Puts a machine in the group of another, which has one from then on.
-async fn enter(host: &mut Person, guest: &mut Person) {
+pub async fn enter(host: &mut Person, guest: &mut Person) {
     if host.core.call::<AsItIs<group::Get>>(Empty {}).await.is_null() {
         host.core.ask::<AsItIs<group::Create>>(json!({ "name": "Home" })).await;
     }
@@ -47,7 +48,7 @@ async fn enter(host: &mut Person, guest: &mut Person) {
 }
 
 /// Their owner names the machine that has the mochis. All of them know it then.
-async fn home(id: &str, machines: &mut [&mut Person]) {
+pub async fn home(id: &str, machines: &mut [&mut Person]) {
     let first = machines.first_mut().unwrap();
     first.core.ask::<AsItIs<SetBotsHome>>(json!({ "coreId": id })).await;
     for machine in machines {
@@ -56,7 +57,7 @@ async fn home(id: &str, machines: &mut [&mut Person]) {
 }
 
 /// Somebody's machine, with contacts.
-async fn desk(person: Person, about: &str) -> Desk {
+pub async fn desk(person: Person, about: &str) -> Desk {
     person.core.set(json!({ "contacts": true })).await;
     let id = person.id().await;
     Desk::new(person, &id, about).await
@@ -99,7 +100,15 @@ async fn goes_home(near: Person, far: Person) {
     let (mut near, mut far) = (Side::over(near).await, desk(far, "I buy the paint").await);
     enter(&mut near.person, &mut far.person).await;
     let own = near.state().await["bot"]["agentId"].clone();
+    // A Boite that did not change yet leaves one that is at work where it is, or whose memory is.
+    let first = near.operator;
+    near.rests(first).await;
+    let is_kept = |status: &Status| status.memory.as_ref().is_some_and(|last| last.status != PassStatus::Running);
+    until(&mut near.person.core, |shown| shown.status.iter().any(is_kept)).await;
     home(&far.id.clone(), &mut [&mut near.desk.person, &mut far.person]).await;
+    // Nor does it say of its contacts that one left.
+    let is_gone = |shown: &Snapshot| shown.profiles.iter().all(|one| one.own.status == Standing::Archived);
+    until(&mut near.person.core, is_gone).await;
     has_none(&mut near).await;
     let there = far.until(|state| state["bot"]["agentId"] == own).await["bot"]["threadId"].clone();
     let operator = there.as_str().unwrap().parse().unwrap();
@@ -243,6 +252,16 @@ async fn an_agent_asks_a_contact_through_the_machine_that_has_the_operator() {
     let cancelled = |id: Value| move |one: &Value| one["id"] == id && one["status"] == "cancelled";
     ada.request(cancelled(theirs["id"].clone())).await;
     bob.request(cancelled(own["id"].clone())).await;
+
+    // Whoever is in touch may write at once.
+    den.agent(&["threads ask --contact Ada Lend me a ladder"]).await;
+    let theirs = ada.request(pending("in")).await;
+    let yes = json!({ "id": theirs["id"], "accept": true, "threadId": ada.thread });
+    ada.core().ask::<AsItIs<Decide>>(yes).await;
+    let there = format!("send Ada/{}", ada.thread);
+    den.hears(&format!("boite {there}")).await;
+    holds(&den.agent(&[&format!("{there} The tall one")]).await, &["Delivery is not consent"]);
+    ada.hears("The tall one").await;
 
     // What is asked while that machine is off waits for it.
     let Side { desk: Desk { person, id, thread, project }, operator } = bob;

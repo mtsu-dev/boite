@@ -12,6 +12,7 @@ use api::{
     messages::Role,
     mochis::Ensure,
     questions, talk,
+    threads::ThreadStatus,
     turns::{self, Finished},
 };
 use serde_json::{Value, json};
@@ -64,6 +65,13 @@ impl Desk {
                 }
                 Err(why) => panic!("{why:?}"),
             }
+        }
+    }
+
+    /// Once a conversation does nothing.
+    pub async fn rests(&mut self, thread: ThreadId) {
+        while matches!(self.core().row(thread).await.status, ThreadStatus::Running | ThreadStatus::Queued) {
+            self.person.core.hear::<Finished>(|event| event.0.thread_id == thread).await;
         }
     }
 

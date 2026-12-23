@@ -1,6 +1,6 @@
 //! The side of the machine whose agent asks.
 
-use super::{LONG, Names, Relay, is_ours, settle};
+use super::{LONG, Names, Relay, is_ours, join, settle};
 use crate::{
     App,
     contacts::{
@@ -8,8 +8,8 @@ use crate::{
         find,
         machines::{Filed, Said, ask, check_home, home_id, others},
         notice,
-        requests::{self, Kept, MOST, all, edit, keep},
-        route::Asked,
+        requests::{self, Kept, MOST, all, edit, keep, say},
+        route::{Aim, Asked},
     },
     error::{Error, Result, refuse},
     group::{self, Member, ask as machines},
@@ -18,7 +18,7 @@ use crate::{
     words,
 };
 use api::{
-    contacts::{AskParams, Direction, Outcome, Request, Stage, Taken, Target, Want},
+    contacts::{AskParams, Direction, Near, Outcome, Relation, Request, Stage, Taken, Target, Want},
     letters::End,
     talk::{Contact, LONGEST},
     threads::Thread,
@@ -73,8 +73,8 @@ pub async fn offer(app: &'static App, home: &Member, asked: Kept) -> Result<bool
     let Kept { shown: Request { id, from, text, want, git_remote, .. }, relay, .. } = asked;
     let Names { contact, target } = relay.pending_host.unwrap_or_default();
     let (action, from, text) = ("host-ask".into(), Some(from), Some(text));
-    let route =
-        Asked { action, id: Some(id.clone()), from, text, contact, target, want, git_remote, ..Asked::default() };
+    let (id_there, target) = (Some(id.clone()), target.map(Aim::Named));
+    let route = Asked { action, id: id_there, from, text, contact, target, want, git_remote, ..Asked::default() };
     let filed: Filed = match ask::<machines::Route>(app, home, &route).await? {
         Said::So(filed) => serde_json::from_str(filed.get())?,
         Said::No(why) => return app.write(|tx| end(tx, &id, &why)).map(|()| true),
@@ -107,7 +107,7 @@ pub fn end(tx: &mut Tx, id: &str, why: &str) -> Result<()> {
         is_over = true;
         (request.shown.status, request.shown.decided_at) = (Outcome::Refused, Some(now));
         (request.shown.reason, request.shown.stage) = (Some(words::start(why, 500)), None);
-        (request.own_end, request.relay.pending_host) = (true, None);
+        (request.own_end, request.relay.pending_host, request.relay.pending_holder) = (true, None, false);
     })?;
     match request.filter(|_| is_over) {
         Some(request) => notice::not_sent(tx, &request),
@@ -128,17 +128,37 @@ pub fn forwarded(tx: &mut Tx, from: &Member, id: &str, contact: &str) -> Result<
     .map(drop)
 }
 
+/// What another machine says beside the request that is over.
+pub struct Ended {
+    /// What it calls the contact.
+    pub name: String,
+    pub threads: Vec<Contact>,
+    pub own_end: bool,
+}
+
+impl Ended {
+    /// Refuses an end that is none. Gives the name of the contact.
+    pub fn check(&self, request: &Request) -> Result<String> {
+        if !matches!(request.status, Outcome::Accepted | Outcome::Refused) {
+            return Err(Error::Invalid("hand.request.status: expected accepted or refused".into()));
+        }
+        words::text("hand.name", &self.name, 100, true)
+    }
+
+    /// Whether the machines of this owner ended it by themselves.
+    pub fn is_own(&self, request: &Request) -> bool {
+        self.own_end && request.status == Outcome::Refused && request.decided_by.is_none()
+    }
+}
+
 /// What became of it.
-pub fn answered(tx: &mut Tx, request: Request, name: &str, threads: &[Contact], own_end: bool) -> Result<()> {
+pub fn answered(tx: &mut Tx, request: Request, said: &Ended) -> Result<()> {
     let asker = request.from.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
     if request.from.core_id != tx.app.keys.id || asker.is_none() {
         return Err(Error::Invalid("hand.request: expected a request of a thread here".into()));
     }
     check_name("hand.request.id", &request.id)?;
-    if !matches!(request.status, Outcome::Accepted | Outcome::Refused) {
-        return Err(Error::Invalid("hand.request.status: expected accepted or refused".into()));
-    }
-    let contact = words::text("hand.name", name, 100, true)?;
+    let (contact, own_end) = (said.check(&request)?, said.is_own(&request));
     let mut requests = all(tx)?;
     let is_it = |one: &Kept| one.shown.direction == Direction::Out && one.shown.id == request.id;
     // It is said again until this machine is heard.
@@ -146,13 +166,16 @@ pub fn answered(tx: &mut Tx, request: Request, name: &str, threads: &[Contact], 
         return Ok(());
     }
     requests.retain(|one| !is_it(one));
-    let own_end = own_end && request.status == Outcome::Refused && request.decided_by.is_none();
     let relay = Relay { through_host: true, ..Relay::default() };
-    let shown = Request { direction: Direction::Out, contact, stage: None, ..request };
+    // Told as the contact calls the conversation here.
+    let from = &request.from.thread_id;
+    let relation = request.relation.map(|one| Relation { local: Near { thread_id: from.clone(), ..one.local }, ..one });
+    let shown = Request { direction: Direction::Out, contact, stage: None, relation, ..request };
     let answered = Kept { pending_send: false, own_end, relay, ..Kept::new(shown) };
     requests.push(answered.clone());
     keep(tx, requests)?;
-    notice::tell_asker(tx, &answered, threads)
+    answered.shown.relation.iter().try_for_each(|relation| join(tx, relation))?;
+    notice::tell_asker(tx, &answered, &said.threads)
 }
 
 /// The machine that was the home gives one back, for it puts its Operator away.
@@ -176,24 +199,33 @@ pub fn taken_back(tx: &mut Tx, from: &Member, id: &str) -> Result<()> {
     if is_back { settle(tx) } else { Ok(()) }
 }
 
-/// Takes one back that went to the home, or that waits for it. Every machine hears it, for the home may have moved.
+/// Takes one back that went to another machine of the group, or that waits for it. All of them hear it when it went to
+/// the home, for that may be another one by now.
 pub fn cancel(tx: &mut Tx, before: &Kept) -> Result<Option<Taken>> {
-    let (request, is_relayed) = (&before.shown, before.relay.is_relayed());
-    let may = is_relayed || request.stage == Some(Stage::Bot) || find(tx, &request.core_id)?.is_some();
-    if !is_ours(tx.app, request) || !may {
+    let (request, relay, is_relayed) = (&before.shown, &before.relay, before.relay.is_relayed());
+    let is_sent = !is_relayed && request.stage != Some(Stage::Bot) && relay.holder.is_none();
+    let known = if is_sent { find(tx, &request.core_id)? } else { None };
+    if !is_ours(tx.app, request) || is_sent && known.is_none() {
         let id = &request.id;
         refuse!({ "field": "id" }, "id: {id} is sent by another machine of this group; cancel it there");
     }
-    if !is_relayed {
+    let there = relay.holder.as_ref().or(relay.asked_by.as_ref());
+    let cancel_to = if is_relayed { others(tx, tx.app)? } else { there.cloned().into_iter().collect() };
+    if !is_relayed && cancel_to.is_empty() {
         return Ok(None);
     }
-    let (now, others) = (tx.now, others(tx, tx.app)?);
+    let (now, tell) = (tx.now, cancel_to.clone());
     edit(tx, &request.id, |request| {
         (request.shown.status, request.shown.decided_at) = (Outcome::Cancelled, Some(now));
         request.shown.stage = None;
-        request.relay = Relay { through_host: true, cancel_to: others.clone(), ..Relay::default() };
+        (request.pending_send, request.pending_cancel) = (false, known.is_some());
+        let Relay { holder, asked_by, .. } = std::mem::take(&mut request.relay);
+        request.relay = Relay { through_host: is_relayed, holder, asked_by, cancel_to, ..Relay::default() };
     })?;
+    if let Some(known) = known {
+        say(tx, &known)?;
+    }
     limit(tx)?;
-    others.iter().try_for_each(|other| group::call(tx, other))?;
+    tell.iter().try_for_each(|other| group::call(tx, other))?;
     Ok(Some(Taken { cancelled: true }))
 }

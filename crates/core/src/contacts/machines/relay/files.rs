@@ -1,6 +1,6 @@
 //! The side of the home, where the [Operator](crate::contacts::operator) is.
 
-use super::{LONG, Relay, is_ours};
+use super::{LONG, Relay, asks::limit, is_ours, listener};
 use crate::{
     contacts::{
         answers::check_name,
@@ -8,7 +8,7 @@ use crate::{
         machines::{Filed, Hand, ask, home_id},
         operator, relations, repository,
         requests::{self, Kept, all, edit, say},
-        route::{Asked, needed},
+        route::{Aim, Asked, needed},
         tier,
     },
     error::{Error, Result, log, refuse},
@@ -24,15 +24,15 @@ use api::{
 use serde::{Deserialize, Serialize};
 
 /// What was taken back before it came here: it is not filed when it does.
-const WITHDRAWN: &str = "contacts:withdrawn-asks";
+pub const WITHDRAWN: &str = "contacts:withdrawn-asks";
 const KEPT: usize = 256;
 /// How many conversations of a project go with an answer.
 const NAMED: usize = 20;
 
 #[derive(Serialize, Deserialize)]
-struct Withdrawn {
-    from: String,
-    id: String,
+pub struct Withdrawn {
+    pub from: String,
+    pub id: String,
     at: Time,
 }
 
@@ -65,6 +65,11 @@ pub fn file(tx: &mut Tx, member: &Member, asked: Asked) -> Result<Filed> {
             return Err(Error::Invalid("agent: invalid remote contact".into()));
         };
         let git_remote = git_remote.map(|remote| repository::checked(&remote, "route.ask.gitRemote")).transpose()?;
+        let named = |target| match target {
+            Aim::Named(target) => Ok(target),
+            Aim::Known(_) => Err(Error::Invalid("target: expected <contact>/<thread-id>".into())),
+        };
+        let target = target.map(named).transpose()?;
         requests::file(tx, AskParams { thread_id, contact, text, target, want }, from, git_remote, id)?
     };
     let Request { id, core_id, contact, stage, status, .. } = request;
@@ -73,7 +78,7 @@ pub fn file(tx: &mut Tx, member: &Member, asked: Asked) -> Result<Filed> {
 }
 
 /// Who another machine says is there, with no more words than a card has.
-fn theirs(member: &Member, there: Correspondent) -> Result<Correspondent> {
+pub fn theirs(member: &Member, there: Correspondent) -> Result<Correspondent> {
     let is_named = (1..=200).contains(&there.title.trim().chars().count());
     if there.core_id != member.card.core_id || !is_named || there.mode == Mode::Off {
         return Err(Error::Invalid("agent: invalid remote contact".into()));
@@ -84,9 +89,9 @@ fn theirs(member: &Member, there: Correspondent) -> Result<Correspondent> {
     Ok(Correspondent { machine: member.card.name.clone(), project, agent, branch, resources, ..there })
 }
 
-/// The machine whose agent asked is to hear what became of it.
+/// The machine whose agent asked, or that had this one ask, is to hear what became of it.
 pub fn tell_asker(tx: &mut Tx, request: &Kept, threads: &[Contact]) -> Result<()> {
-    let member = &request.shown.from.core_id;
+    let member = listener(request);
     if group::member(tx, member).is_err() {
         return Ok(());
     }
@@ -114,18 +119,17 @@ pub fn tell_forward(tx: &mut Tx, request: &Request) -> Result<()> {
     Ok(())
 }
 
-fn withdrawals(tx: &Tx) -> Result<Vec<Withdrawn>> {
+pub fn withdrawals(tx: &Tx) -> Result<Vec<Withdrawn>> {
     let mut all: Vec<Withdrawn> = tx.document(WITHDRAWN)?;
     all.retain(|one| tx.now < one.at + LONG);
     Ok(all)
 }
 
-/// The machine whose agent asked wants it no more: here, and at the contact.
+/// The machine whose agent asked wants it no more, or the home that had this one ask: here, and at whoever has it next.
 pub fn withdrawn(tx: &mut Tx, from: &Member, id: &str) -> Result<()> {
     check_name("hand.id", id)?;
     let member = &from.card.core_id;
-    let is_it =
-        |one: &Kept| one.shown.id == id && one.shown.direction == Direction::Out && one.shown.from.core_id == *member;
+    let is_it = |one: &Kept| one.shown.id == id && one.shown.direction == Direction::Out && listener(one) == member;
     let Some(before) = all(tx)?.into_iter().find(is_it) else {
         let mut withdrawn = withdrawals(tx)?;
         withdrawn.retain(|one| one.from != *member || one.id != id);
@@ -137,17 +141,26 @@ pub fn withdrawn(tx: &mut Tx, from: &Member, id: &str) -> Result<()> {
     if !matches!(status, Outcome::Pending | Outcome::Accepted) {
         return Ok(());
     }
-    let (now, known) = (tx.now, find(tx, &core_id)?);
+    let is_held = before.relay.holder.is_some();
+    let holder = before.relay.holder.filter(|holder| holder != member);
+    let (now, known, next) = (tx.now, find(tx, &core_id)?.filter(|_| !is_held), holder.clone());
     edit(tx, id, |request| {
         let shown = &mut request.shown;
         (shown.status, shown.decided_at, shown.stage, shown.relation) = (Outcome::Cancelled, Some(now), None, None);
         request.pending_cancel = known.is_some() && status == Outcome::Pending && stage != Some(Stage::Bot);
-        (request.pending_send, request.relay) = (false, Relay::default());
+        let Relay { holder, asked_by, .. } = std::mem::take(&mut request.relay);
+        let cancel_to = next.into_iter().collect();
+        (request.pending_send, request.relay) = (false, Relay { holder, asked_by, cancel_to, ..Relay::default() });
     })?;
-    if let Some(known) = known {
-        say(tx, &known)?;
+    if let Some(holder) = holder {
+        limit(tx)?;
+        group::call(tx, &holder)?;
     }
-    let Some(relation) = relation.filter(|_| status == Outcome::Accepted) else { return Ok(()) };
+    if let Some(known) = &known {
+        say(tx, known)?;
+    }
+    let is_over = known.is_some() && status == Outcome::Accepted;
+    let Some(relation) = relation.filter(|_| is_over) else { return Ok(()) };
     let is_its = |one: &Relation| one.id == relation.id && one.request_id == id;
     relations::cut_off(tx, "The request that made this relation was withdrawn", is_its).map(drop)
 }

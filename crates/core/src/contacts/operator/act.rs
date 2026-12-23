@@ -8,7 +8,8 @@ use super::{
 use crate::{
     contacts::{
         self, Known, flags, get, machines, own_face, reach, relations,
-        requests::{self, Kept, edit, say},
+        requests::{self, Kept, edit, set_out},
+        whom,
     },
     error::{Error, Result, log, refuse},
     router::Ctx,
@@ -37,8 +38,9 @@ pub fn forward(tx: &mut Tx, asked: ForwardParams) -> Result<Request> {
     if before.stage != Some(Stage::Bot) {
         refuse!({ "field": "id" }, "id: {id} already went to {}", before.contact);
     }
-    let known = requests::contact(tx, &contact)?;
+    let known = whom::contact(tx, tx.app, &contact)?;
     requests::refuse_full(tx, &known)?;
+    let relay = machines::by_holder(tx, tx.app, &known)?;
     let given = |field: &Option<String>| field.clone().filter(|field| !field.is_empty());
     let named = given(&target).map(|target| target.parse());
     let named = named.transpose().map_err(|_| Error::Invalid("target: expected a thread id of the contact".into()))?;
@@ -53,13 +55,9 @@ pub fn forward(tx: &mut Tx, asked: ForwardParams) -> Result<Request> {
         shown.text = words.unwrap_or_else(|| std::mem::take(&mut shown.text));
         shown.want = want.or(shown.want);
         (shown.stage, shown.forwarded_at) = (None, Some(now));
-        request.pending_send = true;
+        (request.pending_send, request.relay) = (relay.holder.is_none(), relay);
     })?;
-    let asker = before.from.thread_id.thread().filter(|_| before.from.core_id == tx.app.keys.id);
-    if let Some(asker) = asker {
-        reach::wrote(tx, asker, &known.core_id)?;
-    }
-    say(tx, &known)?;
+    set_out(tx, &known, &before.from)?;
     let request = request.map_or_else(|| pending(tx, &id, Direction::Out), Ok)?.view(tx)?;
     machines::tell_forward(tx, &request)?;
     Ok(request)
@@ -170,7 +168,7 @@ pub fn turn_down(tx: &mut Tx, asked: TurnDownParams) -> Result<Request> {
 pub fn cut(tx: &mut Tx, asked: CutOffParams) -> Result<CutOff> {
     let CutOffParams { thread_id, contact, relation, project, reason } = asked;
     check::<CutOffAccess>(tx, thread_id)?;
-    let known = requests::contact(tx, &contact)?;
+    let known = whom::own(tx, &contact)?;
     let (id, name) = (&known.core_id, &known.name);
     let reason = text("reason", &reason, 500, true)?;
     let own = own_face(tx)?;

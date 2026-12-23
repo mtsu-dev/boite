@@ -55,6 +55,7 @@ mod sync;
 mod tell;
 pub mod through;
 mod tier;
+mod whom;
 
 pub use ask::hear;
 pub use former::{Former, Heard, take_over};
@@ -65,7 +66,10 @@ pub use join::{ROUTE as JOIN, welcome};
 pub use lan::{doors, is_awaited as is_awaited_near, lets_in};
 pub use link::ROUTE as LINK;
 pub use mail::{is_open, is_outside, kept_out, letter};
-pub use operator::{catch_up, closed as card_closed, hides, is_card, is_it as is_operator, moved as mochi_moved};
+pub use operator::{
+    Former as FormerOperator, catch_up, closed as card_closed, hides, is_card, is_it as is_operator,
+    moved as mochi_moved,
+};
 pub use reach::closed;
 pub use relations::left;
 pub use remote::{directory, look, search};

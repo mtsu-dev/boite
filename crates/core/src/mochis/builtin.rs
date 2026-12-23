@@ -61,6 +61,16 @@ pub fn operator(db: &Db) -> Result<Option<Mochi>> {
     living(db, Builtin::Contacts)
 }
 
+/// One that comes in is put away where one of its kind is there already.
+pub fn beside(db: &Db, mut newcomer: Profile) -> Result<Profile> {
+    if let Some(kind) = newcomer.builtin
+        && living(db, kind)?.is_some()
+    {
+        newcomer.own.status = Standing::Archived;
+    }
+    Ok(newcomer)
+}
+
 /// Of the same kind there is one, wherever the second comes from.
 pub fn refuse_second(db: &Db, kind: Builtin) -> Result<()> {
     let Some(_) = living(db, kind)? else { return Ok(()) };

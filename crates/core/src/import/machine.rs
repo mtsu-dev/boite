@@ -70,8 +70,8 @@ const TEMPLATES: &str = "SELECT data FROM workflow_templates ORDER BY rowid";
 const RETURN: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The turns that no conversation has any more, and those of the ones that stay there, as `usage::keep` leaves a turn.
-fn spent(goes_on: bool) -> String {
-    let (usage, comes) = (rows::used("provider"), rows::thread_ids(goes_on));
+fn spent(mode: Mode) -> String {
+    let (usage, comes) = (rows::used("provider"), rows::thread_ids(mode));
     format!(
         "WITH left_there AS (SELECT threads.id, provider_id, model
              FROM threads WHERE NOT coalesce(incognito, 0) AND id NOT IN ({comes})),
@@ -232,7 +232,7 @@ impl Old {
         if self.app.read(|view| Ok(view.document::<Option<Time>>(&mark("spent"))?.is_some()))? {
             return Ok(());
         }
-        let turns = self.beside::<Box<RawValue>>("what a turn used", &spent(self.goes_on()), [])?;
+        let turns = self.beside::<Box<RawValue>>("what a turn used", &spent(self.mode), [])?;
         self.app.write(|tx| {
             is_new(tx, "spent")?;
             let sql = "INSERT INTO turns (data) VALUES (?1)";
