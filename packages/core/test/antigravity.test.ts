@@ -7,6 +7,7 @@ import { antigravityCatalog } from '../src/drivers/acp/antigravity-catalog.ts';
  * that is an `authenticate` call rather than a CLI.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -735,6 +736,18 @@ describe('antigravity', () => {
     await waitFor(() => !alive(pid), 10_000);
   }, 30000);
 
+  /** The thread says once that the worker still busy was lost, and does not name the one that had reported. */
+  async function expectLostWorker(client: CoreClient, threadId: ThreadId): Promise<void> {
+    const [done, busy] = fakeLog().split('\n').filter(line => line.startsWith('worker:')).map(line => line.slice('worker:'.length));
+    const { messages } = await client.call('threads.get', { threadId });
+    const notices = messages.filter(message => message.role === 'system'
+      && message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')));
+    expect(notices).toHaveLength(1);
+    const text = JSON.stringify(notices[0]!.parts);
+    expect(text).toContain(busy!);
+    expect(text).not.toContain(done!);
+  }
+
   test.each(['swarm-exit', 'swarm-exit-before-answer', 'swarm-exit-before-answer-late-launch'])('a worker that reported before exit is not reported lost (%s)', async (scenario) => {
     const client = await startCore({ warmProcessMinutes: 0 });
     const { threadId } = await agyThread(client);
@@ -754,14 +767,26 @@ describe('antigravity', () => {
       closePipes?.();
       intercepted?.mockRestore();
     }
-    const [done, busy] = fakeLog().split('\n').filter(line => line.startsWith('worker:')).map(line => line.slice('worker:'.length));
-    const { messages } = await client.call('threads.get', { threadId });
-    const notices = messages.filter(message => message.role === 'system'
-      && message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')));
-    expect(notices).toHaveLength(1);
-    const text = JSON.stringify(notices[0]!.parts);
-    expect(text).toContain(busy!);
-    expect(text).not.toContain(done!);
+    await expectLostWorker(client, threadId);
+  }, 30000);
+
+  test('a worker the exit lost is reported once, even when the disk answers slowly', async () => {
+    const client = await startCore({ warmProcessMinutes: 0 });
+    const { threadId } = await agyThread(client);
+    // Each folder and file on the way to a record is checked, one after the other: about a second in all.
+    const lstat = fs.lstat;
+    const slow = spyOn(fs, 'lstat').mockImplementation((async (...args: Parameters<typeof fs.lstat>) => {
+      if (String(args[0]).includes(`${sep}.system_generated`)) await Bun.sleep(40);
+      return lstat(...args);
+    }) as typeof fs.lstat);
+    try {
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+      await client.call('turns.start', { threadId, prompt: 'investigate scenario:swarm-exit-before-answer' });
+      expect((await finished).error).toContain('exited with code 3');
+    } finally {
+      slow.mockRestore();
+    }
+    await expectLostWorker(client, threadId);
   }, 30000);
 
   test.each(['short-command', 'short-command-other-kind'])('a command that ends after its turn leaves the background list on its own (%s)', async (scenario) => {

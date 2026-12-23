@@ -1097,6 +1097,8 @@ into that turn. Stop on a held turn closes the
 process, and its children with it. A held turn that saw every child it
 launched report or be killed leaves the process free: a later prompt can be
 cancelled for queued input, and an agent update replaces it. An unreadable record holds nothing open.
+When the agent exits during a turn, the driver reads these records once more, for
+up to 5 s, and the thread names the children that had not reported.
 Background commands need both `execute` kind and `in_progress` status. They
 can arrive in either order. Later updates close the command by call ID, even
 when they omit or change its kind.

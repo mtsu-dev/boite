@@ -23,7 +23,7 @@
  */
 import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { EXIT_GRACE_MS, settleWithin } from '../exit.ts';
+import { settleWithin } from '../exit.ts';
 
 const NATIVE_ID = /^[A-Za-z0-9-]{1,64}$/;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -34,6 +34,11 @@ const MAX_CHILDREN = 64;
 const TRANSCRIPT_TAIL_BYTES = 64 * 1024;
 const HIGH_PRIORITY = 'MESSAGE_PRIORITY_HIGH';
 const LOW_PRIORITY = 'MESSAGE_PRIORITY_LOW';
+/**
+ * How long a dead agent's turn waits for the last read of its children. Two of them take 65 reads in a row,
+ * which a loaded disk does not answer in the half second a closing pipe gets: the lost work then went unreported.
+ */
+const EXIT_READ_MS = 5_000;
 /** The tools whose children outlive their call. */
 const LAUNCHERS = new Set(['invoke_subagent', 'swarm']);
 
@@ -179,10 +184,10 @@ export async function readDetachedWork(home: string, session: string, launches: 
   return { launched, atWork };
 }
 
-/** Give the final inbox read its own bounded grace, after stdio has delivered any late launches. */
+/** The final read of the children, after stdio has delivered any late launches; `lastKnown` when it does not end in time. */
 export async function refreshDetachedOnExit(home: string, session: string, launches: ReadonlySet<string>, lastKnown: string[]): Promise<string[]> {
   let atWork = lastKnown;
-  await settleWithin(EXIT_GRACE_MS, readDetachedWork(home, session, launches).then(work => {
+  await settleWithin(EXIT_READ_MS, readDetachedWork(home, session, launches).then(work => {
     // An unreadable or missing snapshot cannot disprove the last successful read.
     if (work.launched > 0) atWork = work.atWork;
   }, () => undefined));
