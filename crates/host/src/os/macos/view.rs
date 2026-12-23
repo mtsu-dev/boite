@@ -208,7 +208,7 @@ mod tests {
         let below = Opened::open("Calculator");
         let mut view = View::open(below.0.id).unwrap();
         let alone = view.picture().unwrap();
-        assert!(!alone.is_black() && alone.width % below.0.width == 0, "{}x{}", alone.width, alone.height);
+        assert!(!alone.is_black() && alone.width.is_multiple_of(below.0.width), "{}x{}", alone.width, alone.height);
         assert_eq!(alone.pixels.len(), (alone.width * alone.height * 3) as usize);
 
         let above = Opened::open("TextEdit");
