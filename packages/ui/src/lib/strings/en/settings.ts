@@ -188,7 +188,7 @@ export const strings = {
       custom: 'Custom',
       /** A small thread in a palette's colours under the tiles: the one in use, or the one pointed at before it is picked. */
       preview: {
-        label: 'Preview of a thread',
+        label: 'Preview of a conversation',
         current: 'In use: {name}',
         trying: 'Preview: {name}, not saved',
         use: 'Use {name}',

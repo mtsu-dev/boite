@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { HarnessUpdate, OsProfile } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
+import { removeDir } from '../src/fs-retry.ts';
 import { isNativeBinary, standaloneOwner } from '../src/providers/update-standalone.ts';
 import { tarball } from './fixtures/tarball.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -45,9 +46,13 @@ afterEach(async () => {
   if (bin !== null) {
     if (WINDOWS) spawnSync('icacls', [bin, '/remove:d', EVERYONE], { windowsHide: true });
     else chmodSync(bin, 0o755);
-    rmSync(dirname(bin), { recursive: true, force: true });
+    // Every process of the core has exited by now. Windows still refused the folder once (EBUSY on a
+    // runner, 2026-12-22): wait up to 5 s, and fail if something holds it for good.
+    const left: string[] = [];
+    await removeDir(dirname(bin), (message) => left.push(message), 50);
+    bin = null;
+    expect(left).toEqual([]);
   }
-  bin = null;
 });
 
 /** The fake agent's descriptor, its program found on PATH as `upfake`, its own updater failing the way `opencode upgrade` does on a bare copy. */

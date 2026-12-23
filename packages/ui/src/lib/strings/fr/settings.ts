@@ -180,7 +180,7 @@ export const fr: Translation = {
       improveContrast: 'Améliorer le contraste',
       custom: 'Personnalisée',
       preview: {
-        label: "Aperçu d'un fil",
+        label: "Aperçu d'une conversation",
         current: 'En cours : {name}',
         trying: 'Aperçu : {name}, non enregistré',
         use: 'Utiliser {name}',

@@ -62,7 +62,7 @@ test('runtime settings keep approved models and effort after the provider replac
   const currentModels = provider.models;
   provider.models = approvedModels;
   const threadId = h.core.workforce.sessionOf(agent.id)!.threadId;
-  // Echo would stream the whole mochi context back, 16 characters per timer: over 5 s on a Windows runner.
+  // Echo would stream the whole mochi context back, 100 pieces on as many timers: over a second on a Windows runner.
   const driver = scripted(() => ({ text: 'Hello' }));
   try {
     await client.call('turns.start', { threadId, prompt: 'Hello' });

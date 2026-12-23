@@ -26,7 +26,7 @@ let client: CoreClient;
 let restore: (() => void) | undefined;
 let echo: () => void;
 beforeEach(async () => {
-  // echo types the whole prompt back 16 characters at a time: a mochi's first context takes it over 10 s on a slow runner.
+  // echo types a mochi's whole first context back, in up to 100 timed pieces: every turn here answers one line.
   echo = scripted(() => ({ text: 'Done.' })).restore;
   h = await startTestCore();
   client = await h.connect();
