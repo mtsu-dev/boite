@@ -34,10 +34,13 @@ pub fn info(app: &App, dir: &Path, endpoint: Endpoint) -> CoreInfo {
 fn features() -> Map<String, serde_json::Value> {
     [
         "threadSnapshots",
+        "threadPrefixProofs",
         "readingPages",
         "messagePositions",
         "deferredToolParts",
         "deferredThinking",
+        "diffOnlyToolParts",
+        "streamChannels",
         "loadEvents",
         "listChanges",
         "threadListPages",
@@ -61,6 +64,8 @@ fn features() -> Map<String, serde_json::Value> {
         "deviceProjects",
         "deviceAgentSettings",
         "boiteInstructions",
+        "pluginGrants",
+        "gatewayMove",
         "desktopUpdates",
     ]
     .into_iter()
@@ -89,6 +94,7 @@ impl Server {
             Caller::Core | Caller::Owner | Caller::Paired(_, Role::Owner) => (Principal::Owner, None),
             Caller::Paired(_, Role::Device) => (Principal::Session, None),
             Caller::Agent(thread) => (Principal::Agent, Some(thread)),
+            Caller::Plugin(_) => (Principal::Plugin, None),
         };
         let mut core = CoreInfo { now: Time::now(), ..self.info.clone() };
         if let Some(address) = self.app.reach.address() {
@@ -105,15 +111,7 @@ mod tests {
 
     /// What the TypeScript core says it can do and this one cannot yet: whoever adds it names it above, and takes it
     /// from here.
-    const NOT_YET: [&str; 7] = [
-        "diffOnlyToolParts",
-        "draftPreparation",
-        "gatewayMove",
-        "pluginGrants",
-        "revealMachines",
-        "streamChannels",
-        "threadPrefixProofs",
-    ];
+    const NOT_YET: [&str; 2] = ["draftPreparation", "revealMachines"];
 
     /// The clients show a part of the interface only to a core that says it has it, so nothing fails without the word.
     #[test]

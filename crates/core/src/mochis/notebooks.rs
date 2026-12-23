@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     error::{Result, refuse},
-    search::{self, Term},
+    search::{self, Term, Within},
     store::{Tx, View},
 };
 use api::{
@@ -232,9 +232,11 @@ fn in_conversations(view: &View, mochi: &Mochi, terms: &[Term]) -> Result<Vec<Hi
     let mut titles: Vec<_> = watched.into_iter().map(|watch| (watch.thread.id, watch.thread.title)).collect();
     titles.extend(merge::former(view, mochi.profile.id)?);
     let threads: Vec<_> = titles.iter().map(|(id, _)| *id).chain([own]).collect();
-    let filter = "threads.id IN (SELECT value FROM json_each(?2))";
+    let given = serde_json::to_string(&threads)?;
+    let within = "id IN (SELECT value FROM json_each(?1))";
+    let within = Within { threads: within, given: &given, most: usize::MAX, each: false };
     let mut hits = vec![];
-    for found in search::matches(view, terms, filter, serde_json::to_string(&threads)?)? {
+    for found in search::matches(view, terms, within)? {
         let role = match found.role {
             Role::User => Speaker::User,
             Role::Assistant => Speaker::Assistant,

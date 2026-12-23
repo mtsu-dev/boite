@@ -1,7 +1,7 @@
 //! What has to happen to an agent at some moment, if nothing else does before.
 
 use super::agent::Agent;
-use crate::{error::Result, settings::settings};
+use crate::{error::Result, settings::settings, turns::ahead::GRACE};
 use api::threads::Thread;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -43,15 +43,22 @@ impl Agent {
             }
         } else {
             self.kill_at = None;
-            if !self.run.background.is_empty() {
+            let is_shown = self.app.ahead.lock().shows(self.run.thread);
+            self.is_ahead = self.is_ahead || is_shown;
+            if is_shown || !self.run.background.is_empty() {
                 self.close_at = None;
             } else if self.close_at.is_none() {
                 let minutes = self.app.read(|view| {
-                    let private = view.get::<Thread>(self.run.thread)?.is_private();
+                    let thread = view.get::<Thread>(self.run.thread)?;
+                    if thread.session_generation != self.run.generation {
+                        return Ok(0);
+                    }
+                    let private = thread.is_private();
                     let warm = settings(view)?.warm_process_minutes.0;
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
-                self.close_at = Some(now + Duration::from_secs(60 * u64::from(minutes)));
+                let warm = Duration::from_secs(60 * u64::from(minutes));
+                self.close_at = Some(now + if self.is_ahead { warm.max(GRACE) } else { warm });
             }
         }
         Ok(())

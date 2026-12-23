@@ -165,7 +165,7 @@ async fn prepare(app: &'static App, id: &str, from: &Member, offer: Offer) -> Re
     if !offer.identity.is(&identity) || offer.workspace.is_some() != head.is_some() || project.kind.is_some() {
         refuse!("The destination folder no longer matches the source project");
     }
-    (thread.project_id, thread.cwd) = (Some(project.id), projects::folder_of(&project)?);
+    (thread.project_id, thread.cwd) = (Some(project.id), projects::folder_of(&project, &offer.from.title)?);
     (thread.title, thread.title_source) = (offer.from.title.clone(), TitleSource::User);
     let place = match &offer.workspace {
         Some(work) => Some(settle(app, id, &project, &mut thread, work).await?),

@@ -14,12 +14,21 @@ use std::{
 const CONTROLLER: &str = r#"#!/bin/sh
 case "$2" in
   update) printf '{"ok":true,"version":"%s","available":"3.1.0","channel":"nightly","managedUpdate":1}' "$BOITE_WAS" ;;
-  managed-update-launch) cp "$3" "$(dirname "$0")/../plan.json"; echo '{"ok":true}' ;;
+  managed-update-launch)
+    basename "$(dirname "$3")" | grep -Eq "$BOITE_NAMES" || { echo "$3 is not in its private folder" >&2; exit 1; }
+    cp "$3" "$(dirname "$0")/../plan.json"; echo '{"ok":true}' ;;
 esac
 "#;
 
 /// What this program is called where nothing beside it says otherwise.
 const THIS: &str = env!("CARGO_PKG_VERSION");
+
+/// What the controller takes for the folder of an update, in its own words.
+fn names() -> &'static str {
+    let controller = include_str!("../../../../../apps/android-server/termux/managed-update.ts");
+    let (before, _) = controller.split_once("$/.test(entry.name)").unwrap();
+    before.rsplit_once('/').unwrap().1
+}
 
 /// The folders of the app, around the data folder of the test.
 fn installed(root: &Path) {
@@ -52,6 +61,7 @@ async fn the_app_of_a_phone_brings_its_release() {
         ("BOITE_ANDROID_SERVER_ROOT", root.to_string_lossy().into_owned()),
         ("BOITE_UPDATE_SOON", "600000".into()),
         ("BOITE_WAS", THIS.into()),
+        ("BOITE_NAMES", format!("{}$", names())),
     ];
     fs::write(root.join("data/server-update-result.json"), r#"{"version":"3.0.0","error":"it was taken back"}"#)
         .unwrap();

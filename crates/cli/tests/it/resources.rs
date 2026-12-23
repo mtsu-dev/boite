@@ -1,6 +1,6 @@
 //! What agents cost, and that nothing of them stays.
 
-use crate::core::{Core, Folder, PATIENCE};
+use crate::core::{self, Core, Folder, PATIENCE};
 use api::{resources, threads::LoadChanged, trace, turns::TurnStatus};
 use host::{Child, Host, Output, Spec};
 use std::{path::Path, time::Duration};
@@ -10,11 +10,9 @@ fn boite() -> &'static Path {
 }
 
 /// Runs a script of the shell in a host.
-#[cfg(unix)]
 fn script(host: &Host, folder: &Folder, script: &str) -> Child {
     let spec = Spec {
-        program: "/bin/sh".into(),
-        args: vec!["-c".into(), script.into()],
+        program: core::script(&folder.path().join("agent"), script).to_string_lossy().into_owned(),
         cwd: folder.path().to_string_lossy().into_owned(),
         ..Spec::default()
     };
@@ -22,7 +20,6 @@ fn script(host: &Host, folder: &Folder, script: &str) -> Child {
 }
 
 /// What a child printed until `wanted` is satisfied, or until it ended.
-#[cfg(unix)]
 async fn printed(child: &mut Child, wanted: impl Fn(&str) -> bool) -> String {
     let mut text = String::new();
     let reading = async {
@@ -38,26 +35,36 @@ async fn printed(child: &mut Child, wanted: impl Fn(&str) -> bool) -> String {
     text
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn what_left_the_group_of_an_agent_ends_with_it() {
     let folder = Folder::new();
     let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
-    // A session of its own, and a parent that is gone: nothing but the host still knows whose this is.
-    let left = "(setsid sh -c 'echo $$; sleep 1000; :' &) ; exec sleep 1000";
-    let mut agent = script(&host, &folder, left);
-    let pid = printed(&mut agent, |text| text.ends_with('\n')).await;
-    // Empty once it is dead, even before it is buried.
-    let runs = || std::fs::read(format!("/proc/{}/cmdline", pid.trim())).is_ok_and(|line| !line.is_empty());
-    assert!(runs());
+    // A session of its own where the system has a program for it, and a parent that is gone: nothing but the host still
+    // knows whose this is.
+    let alone = if cfg!(target_os = "linux") { "setsid" } else { "" };
+    let left = format!("({alone} sh -c 'sleep 1001; :' & echo) ; exec sleep 1002");
+    let mut agent = script(&host, &folder, &left);
+    printed(&mut agent, |text| text.ends_with('\n')).await;
+    // Not a shell that is about to start it.
+    let sleeps = |line: &str| line.ends_with("1001") && !line.contains("-c");
+    let pid = async {
+        loop {
+            let measured = host.measure(vec![agent.id]).await;
+            let mut inside = measured.into_iter().flat_map(|measure| measure.inside);
+            if let Some(found) = inside.rfind(|one| one.line.as_deref().is_some_and(sleeps)) {
+                return found.pid;
+            }
+        }
+    };
+    let pid = tokio::time::timeout(PATIENCE, pid).await.expect("the host knows it");
+    assert!(core::runs(pid));
 
     agent.kill(Duration::from_secs(5));
     printed(&mut agent, |_| false).await;
-    assert!(!runs(), "it is gone when its agent is said to have ended");
+    assert!(!core::runs(pid), "it is gone when its agent is said to have ended");
     host.stop().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_host_works_in_a_folder_whose_path_no_socket_can_have() {
     let folder = Folder::new();
@@ -94,12 +101,13 @@ async fn an_agent_at_work_shows_what_it_uses_and_can_be_ended() {
     core.stop().await;
 }
 
-/// Runs a script in the agent of a conversation: the shell of its own that `/run` has none of.
-#[cfg(target_os = "linux")]
-fn runs(folder: &Folder, name: &str, script: &str) -> String {
-    let file = folder.path().join(name);
+/// Runs a script in the agent of a conversation: the shell of its own that `/run` has none of. On Windows it is one of
+/// that system, for what `sh` starts there has no parent any more.
+fn runs(folder: &Folder, name: &str, sh: &str, cmd: &str) -> String {
+    let (shell, ending, script) = if cfg!(windows) { ("cmd /c", ".cmd", cmd) } else { ("sh", ".sh", sh) };
+    let file = folder.path().join(name.to_string() + ending);
     std::fs::write(&file, script).unwrap();
-    format!("/run sh {}", file.display())
+    format!("/run {shell} {}", file.display())
 }
 
 /// It can be over before anybody looks, and no look tells with what code it ended.
@@ -121,7 +129,6 @@ async fn an_agent_is_written_down_as_it_starts_and_as_it_ends() {
     core.stop().await;
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn whoever_watches_an_agent_sees_what_it_starts() {
     let folder = Folder::new();
@@ -130,11 +137,11 @@ async fn whoever_watches_an_agent_sees_what_it_starts() {
     let (_other, mut unseen) = core.another().await;
     core.open(thread.id).await;
     // The word after it is a secret by its name, and stays out of what is kept.
-    let line = runs(&folder, "work.sh", "sleep 2.5 && true");
+    let line = runs(&folder, "work", "sleep 2.5 && true", "@ping -n 4 127.0.0.1 >nul");
     let turn = core.prompt(thread.id, &format!("{line} --token=hunter2hunter2\n/ask more?")).await;
 
     let shell =
-        core.hear::<trace::Started>(|it| it.0.command_line.as_ref().is_some_and(|it| it.contains("work.sh"))).await.0;
+        core.hear::<trace::Started>(|it| it.0.command_line.as_ref().is_some_and(|it| it.contains("work."))).await.0;
     let kept = shell.command_line.clone().unwrap();
     assert!(!kept.contains("hunter2") && shell.thread_id == thread.id && shell.exited_at.is_none(), "{shell:?}");
     let sleeps = core.hear::<trace::Started>(|it| it.0.parent_pid == Some(shell.pid)).await.0;
@@ -158,7 +165,23 @@ async fn whoever_watches_an_agent_sees_what_it_starts() {
     core.stop().await;
 }
 
-#[cfg(target_os = "linux")]
+/// Only Windows can hold an agent to its cap. What asks for more is refused it, and lives on.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_agent_gets_no_more_memory_than_its_cap() {
+    let folder = Folder::new();
+    let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
+    let asks = "try { $held = [byte[]]::new(600MB); 'it is given' } catch { 'it is refused' }";
+    let args = ["-NoProfile", "-Command", asks].map(String::from).to_vec();
+    let spec = |memory| Spec { program: "powershell".into(), args: args.clone(), memory, ..Spec::default() };
+    for (cap, said) in [(None, "it is given"), (Some(400 << 20), "it is refused")] {
+        let mut agent = host.spawn(Host::new_child().unwrap(), spec(cap));
+        assert_eq!(printed(&mut agent, |_| false).await.trim(), said);
+    }
+    host.stop().await;
+}
+
+#[cfg_attr(windows, ignore = "the system refuses it the memory first, see above")]
 #[tokio::test]
 async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let folder = Folder::new();
@@ -168,22 +191,10 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let cap = serde_json::json!({ "threadMemoryCapMb": 100 });
     core.call::<api::settings::Set>(cap.as_object().unwrap().clone()).await;
     // One line without an end, which `tail` has to keep whole. What an agent starts first counts as itself.
-    let line = runs(
-        &folder,
-        "hog.sh",
-        "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1",
-    );
+    let hog = "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1";
+    let line = runs(&folder, "hog", hog, "");
     // It has said something by then, so that the note has a place in its answer.
-    let turn = core
-        .prompt(
-            thread.id,
-            &format!(
-                "/alone
-/tool Ready
-{line}"
-            ),
-        )
-        .await;
+    let turn = core.prompt(thread.id, &format!("/alone\n/tool Ready\n{line}")).await;
 
     let stopped = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure).await;
     let limit = trace::MemoryNews::Killed { reason: trace::Limit::ThreadQuota, limit_bytes: 100 << 20 };
@@ -215,13 +226,13 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     core.stop().await;
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
     let folder = Folder::new();
-    let inhibitor = folder.path().join("bin/systemd-inhibit");
-    std::fs::write(&inhibitor, "#!/bin/sh\nexec cat\n").unwrap();
-    std::fs::set_permissions(&inhibitor, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // Windows has no program for it: the core asks the system.
+    for name in ["systemd-inhibit", "caffeinate"] {
+        core::script(&folder.path().join("bin").join(name), "exec cat");
+    }
     let mut core = Core::start_with(&folder, [("BOITE_KEEP_AWAKE", "1".into())]).await;
     let vigil = async |core: &Core| core.call::<trace::KeepAwake>(api::Empty {}).await;
     assert_eq!(vigil(&core).await, trace::Vigil { held: false, available: true });

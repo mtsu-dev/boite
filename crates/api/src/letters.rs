@@ -1,7 +1,8 @@
 //! Letters: what one agent writes to another, and what the core tells a parent of its children.
 
-use crate::{ThreadId, Time, none, threads::ThreadStatus};
+use crate::{ThreadId, Time, contacts::Outside, is_false, none, threads::ThreadStatus};
 use serde::{Deserialize, Serialize};
+use std::{fmt, str::FromStr};
 
 /// The name an agent of this core has in a letter, where one of another machine has that of its core.
 pub const HERE: &str = "local";
@@ -33,6 +34,12 @@ pub struct Letter {
     /// The question it answered, instead of being read as a message.
     #[serde(default, skip_serializing_if = "none")]
     pub answered: Option<String>,
+    /// The other end is somebody else's: what they are called, and whose machine it is.
+    #[serde(default, skip_serializing_if = "none")]
+    pub contact: Option<Outside>,
+    /// The owner read it and let it in.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_let_in: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,14 +54,23 @@ pub enum Origin {
     Result,
     /// What a child waits for.
     Question,
+    /// What became of a request to a contact, told by this core.
+    Contact,
+    /// A person on the machine of a contact, as that machine says.
+    ContactHuman,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LetterStatus {
+    /// It waits for the machine of its reader.
     Queued,
+    /// It waits for its reader.
+    Received,
     /// Its reader has it.
     Delivered,
+    /// A turn began with it, and nobody can say whether it was read until that turn is done. It is not told again.
+    Uncertain,
     /// It no longer means anything.
     Expired,
     Rejected,
@@ -64,7 +80,66 @@ pub enum LetterStatus {
 #[serde(rename_all = "camelCase")]
 pub struct Address {
     pub core_id: String,
-    pub thread_id: ThreadId,
+    pub thread_id: End,
+}
+
+/// A conversation as one end of a letter. One of this machine has its [id](ThreadId). Somebody else's core can write
+/// others: that of a conversation it answers for in the name of its group, or of what is no conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct End(String);
+
+impl End {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The conversation it can be here.
+    #[must_use]
+    pub fn thread(&self) -> Option<ThreadId> {
+        self.0.parse().ok()
+    }
+}
+
+impl FromStr for End {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let (id, machine) = text.split_once('~').map_or((text, None), |(id, machine)| (id, Some(machine)));
+        let is_id = (1..=128).contains(&id.len())
+            && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+        let is_machine = machine.is_none_or(|machine| {
+            machine.len() == 16 && machine.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        });
+        if is_id && is_machine { Ok(Self(text.into())) } else { Err("expected the id of a conversation".into()) }
+    }
+}
+
+impl TryFrom<String> for End {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        text.parse()
+    }
+}
+
+impl From<ThreadId> for End {
+    fn from(id: ThreadId) -> Self {
+        Self(id.to_string())
+    }
+}
+
+impl fmt::Display for End {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl PartialEq<ThreadId> for End {
+    fn eq(&self, id: &ThreadId) -> bool {
+        self.thread() == Some(*id)
+    }
 }
 
 /// Who wrote, as it was then.
@@ -72,7 +147,7 @@ pub struct Address {
 #[serde(rename_all = "camelCase")]
 pub struct Correspondent {
     pub core_id: String,
-    pub thread_id: ThreadId,
+    pub thread_id: End,
     pub title: String,
     pub machine: String,
     pub resources: String,

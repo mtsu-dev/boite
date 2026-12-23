@@ -24,10 +24,7 @@ pub fn check(files: &[Attachment]) -> Result<()> {
             refuse!("{label}: {mime_type} is not an image format an agent reads ({})", IMAGES.join(", "));
         }
         if is_named(&file.data) {
-            // An agent opens a file where it is, however large. An image goes to it whole.
-            if file.kind == Kind::Image {
-                total += file.data.rsplit(':').next().and_then(|bytes| bytes.parse().ok()).unwrap_or(0);
-            }
+            total += weight(file);
             continue;
         }
         let Some(bytes) = decoded(&file.data).filter(|bytes| *bytes > 0 || file.kind == Kind::File) else {
@@ -43,6 +40,13 @@ pub fn check(files: &[Attachment]) -> Result<()> {
         refuse!("the attachments weigh {} MB together, over the {most} MB one turn may carry", megabytes(total));
     }
     Ok(())
+}
+
+/// How much of a turn a file takes that the core keeps. An agent opens a file where it is, however large, and is given an
+/// image whole.
+pub fn weight(file: &Attachment) -> u64 {
+    let bytes = || file.data.rsplit(':').next().and_then(|bytes| bytes.parse().ok());
+    if file.kind == Kind::Image { bytes().unwrap_or_default() } else { 0 }
 }
 
 /// What a person calls it.

@@ -3,7 +3,7 @@
 //! A Go is good once, for the lines of its card, and lets the mochi [propose](super::alone) to do the like alone. After
 //! a Not yet, the same card is refused for a day.
 
-use super::{alone, of_thread, words::text};
+use super::{alone, mail, of_thread, words::text};
 use crate::{
     asks::{self, Draw},
     error::{Error, Result, refuse},
@@ -47,17 +47,22 @@ fn is_same(one: &DecisionAsk, other: &DecisionAsk) -> bool {
 }
 
 pub fn ask(tx: &mut Tx, asked: AskParams, decision: DecisionAsk) -> Result<QuestionId> {
-    let AskParams { thread_id, text: title, options, multiple, .. } = asked;
+    let AskParams { thread_id, text, options, multiple, .. } = asked;
     if of_thread(tx, thread_id)?.is_none() {
         refuse!(
             "decision: a decision card is a mochi's, asked from its own conversation; ask a plain question with boite ask"
         );
     }
-    if !options.is_empty() || multiple {
+    if !options.is_empty() || multiple == true {
         refuse!("decision: a decision card offers Go and Not yet only; leave options and --multiple out");
     }
-    let title = said("text", &title, LONGEST)?;
     let decision = checked(Path::new(&tx.get::<Thread>(thread_id)?.cwd), decision)?;
+    draw(tx, thread_id, &text, decision)
+}
+
+/// Shows a card, unless its person has the same one before them or put it off.
+pub fn draw(tx: &mut Tx, thread_id: ThreadId, title: &str, decision: DecisionAsk) -> Result<QuestionId> {
+    let title = said("text", title, LONGEST)?;
     let open = asks::questions(tx, Some(thread_id))?;
     let open = open.iter().find(|open| open.decision.as_ref().is_some_and(|open| is_same(open, &decision)));
     if let Some(open) = open {
@@ -83,7 +88,7 @@ pub fn said(field: &str, given: &str, longest: usize) -> Result<String> {
 }
 
 /// A card as it may be shown.
-fn checked(folder: &Path, DecisionAsk { lines, not_done, review }: DecisionAsk) -> Result<DecisionAsk> {
+fn checked(folder: &Path, DecisionAsk { lines, not_done, review, .. }: DecisionAsk) -> Result<DecisionAsk> {
     if !(1..=LINES).contains(&lines.len()) {
         refuse!({ "field": "decision.lines" }, "decision.lines: expected 1 to {LINES} lines, exactly what goes");
     }
@@ -100,7 +105,7 @@ fn checked(folder: &Path, DecisionAsk { lines, not_done, review }: DecisionAsk) 
         }
         None => None,
     };
-    Ok(DecisionAsk { lines, not_done: said("decision.notDone", &not_done, LONGEST)?, review })
+    Ok(DecisionAsk { lines, not_done: said("decision.notDone", &not_done, LONGEST)?, review, mail: None })
 }
 
 /// What its person made of a card, for the mochi.
@@ -113,6 +118,9 @@ pub fn decided(
 ) -> Result<String> {
     if answer.option_ids == ["go"] {
         alone::said_go(tx, thread)?;
+        if let Some(plan) = &decision.mail {
+            mail::said_go(tx, id, plan)?;
+        }
         return Ok(format!(
             "Go ({id}), once, for exactly the lines of this card. Anything else, or the same again, needs another card."
         ));

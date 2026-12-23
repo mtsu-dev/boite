@@ -45,6 +45,11 @@ pub fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<
     Option::deserialize(from).map(Some)
 }
 
+/// `field?: T`, which is a value when it is there at all.
+pub fn here<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}
+
 /// `field?: unknown`, where `null` is a value like the others.
 pub fn some<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
     T::deserialize(from).map(Some)
@@ -74,6 +79,12 @@ macro_rules! texts {
 }
 
 texts! {
+    /// An id that may be of nothing here.
+    SomeId, "a nonempty id", |text| (!text.is_empty()).then(|| text.into());
+    ProofHash, "16 to 128 URL-safe characters", |text| {
+        let plain = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-');
+        ((16..=128).contains(&text.len()) && text.chars().all(plain)).then(|| text.into())
+    };
     Name, "1 to 200 characters on one line", |text| line(text, 200);
     Program, "the name or the path of a program, of 1 to 300 characters", |text| line(text, 300);
     /// As either system writes it: the machine that uses it has the last word.

@@ -193,6 +193,7 @@ pub fn from_outside(tx: &mut Tx, asked: TellParams) -> Result<Told> {
         Caller::Paired(session, _) => {
             format!("by the paired device {}", json!(tx.get::<Paired>(session)?.session.client.name))
         }
+        Caller::Plugin(plugin) => format!("by the plugin {}", plugin.id),
         Caller::Core | Caller::Owner | Caller::Agent(_) => "with the owner's token".into(),
     };
     let text = format!(

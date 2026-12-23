@@ -1,5 +1,4 @@
-//! A mochi that an agent makes for its person: at once where that is allowed, or by a card. Nothing exists then until
-//! the person agrees.
+//! An agent makes a mochi. Nothing exists until the person agrees on a card, unless the settings let it.
 
 use super::{
     Mochi, all,
@@ -8,22 +7,23 @@ use super::{
 };
 use crate::{
     asks::{self, Draw},
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     router::Ctx,
     settings::settings,
-    store::{Db, Tx},
+    store::Tx,
     team, turns,
 };
 use api::{
     ThreadId,
-    mochis::{Bearings, CardParams, CreateParams, Created, Draft, Selection, Standing, Wanted},
+    mochis::{Bearings, CardParams, CreateAnswer, CreateParams, Created, Draft, Selection, Standing},
     questions::QuestionOption,
     settings::{BotCreation, Requested, SettingAsk},
     threads::{PermissionMode, Thread},
     turns::Operation,
 };
+use serde_json::json;
 
-pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<Wanted> {
+pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<CreateAnswer> {
     let parent = ctx.app.read(|view| view.get::<Thread>(asked.thread_id))?;
     if parent.archived {
         refuse!("an archived thread cannot create a mochi");
@@ -51,31 +51,34 @@ pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<Wanted> {
     let model = bot.selection.model.clone().unwrap_or_else(|| bot.selection.provider_id.clone());
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         refuse_taken(tx, &bot.name)?;
-        if settings(tx)?.agent_bot_creation == BotCreation::Free {
-            return Ok(Wanted::Made(Box::new(make(tx, bot)?)));
-        }
-        propose(tx, asked.thread_id, bot, model).map(Box::new).map(Wanted::Asked)
+        Ok(match settings(tx)?.agent_bot_creation {
+            BotCreation::Free => CreateAnswer::Made(Box::new(make(tx, bot)?)),
+            BotCreation::Ask => CreateAnswer::Asked(Box::new(propose(tx, asked.thread_id, bot, model)?)),
+        })
     })
 }
 
-fn refuse_taken(db: &Db, name: &str) -> Result<()> {
-    let is_so = |mochi: &Mochi| {
-        let own = &mochi.profile.own;
-        own.status != Standing::Archived && own.name.to_lowercase() == name.to_lowercase()
+fn refuse_taken(tx: &Tx, name: &str) -> Result<()> {
+    let is_it = |mochi: &Mochi| {
+        let Draft { name: other, status, .. } = &mochi.profile.own;
+        *status != Standing::Archived && other.to_lowercase() == name.to_lowercase()
     };
-    let Some(Mochi { profile, .. }) = all(db)?.into_iter().find(is_so) else { return Ok(()) };
-    let name = &profile.own.name;
-    refuse!(
-        { "field": "name" },
-        "a mochi named {name:?} already exists ({}); boite settings mochi --mochi {name:?} reads its settings",
-        profile.id
-    )
+    if let Some(Mochi { profile, .. }) = all(tx)?.into_iter().find(is_it) {
+        let (id, name) = (profile.id, json!(profile.own.name));
+        refuse!(
+            { "field": "name" },
+            "a mochi named {name} already exists ({id}); boite settings mochi --mochi {name} reads its settings"
+        );
+    }
+    Ok(())
 }
 
 fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Result<Requested> {
     let name = &bot.name;
-    let open = "SELECT 1 FROM questions WHERE thread = ?1 AND lower(data ->> '$.setting.bot.name') = ?2";
-    if tx.one::<i64>(open, (thread, name.to_lowercase()))?.is_some() {
+    let open =
+        "SELECT data ->> '$.setting.bot.name' FROM questions WHERE thread = ?1 AND data ->> '$.setting.kind' = 'bot'";
+    let open: Vec<String> = tx.all(open, [thread], |row| row.get(0))?;
+    if open.iter().any(|other| other.to_lowercase() == name.to_lowercase()) {
         refuse!({ "field": "name" }, "a card asking to create the mochi \"{name}\" is already open in this thread");
     }
     let refuse = QuestionOption { id: "refuse".into(), label: "Decline".into(), description: None };
@@ -86,19 +89,21 @@ fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Resul
 }
 
 pub fn approve(tx: &mut Tx, asked: CardParams) -> Result<Created> {
-    let Some(SettingAsk::Bot { bot, .. }) = asks::agreed(tx, asked.thread_id, asked.question_id)? else {
-        refuse!("This card creates no mochi.");
+    let CardParams { thread_id, question_id, .. } = asked;
+    let Some(SettingAsk::Bot { bot, .. }) = asks::agreed(tx, thread_id, question_id)? else {
+        let why = format!("agents.create.approve: {question_id} is no open mochi card of thread {thread_id}");
+        return Err(Error::Gone(why, json!({ "field": "questionId" })));
     };
+    // Somebody may have taken it since the card was drawn.
     refuse_taken(tx, &bot.name)?;
-    let created = make(tx, *bot)?;
-    let (id, name, Some(thread)) = (created.agent.id, &created.agent.own.name, created.thread_id) else {
-        return Ok(created);
-    };
-    let told = format!(
-        "approved: the mochi \"{name}\" exists ({id}); its conversation is {thread}, and boite send {thread} <text> writes to it"
-    );
-    turns::go_on(tx, asked.thread_id, Operation::Event, told, "Mochi created")?;
-    Ok(created)
+    let made = make(tx, *bot)?;
+    let (id, name) = (made.agent.id, &made.agent.own.name);
+    let to = made
+        .thread_id
+        .map(|thread| format!("; its conversation is {thread}, and boite send {thread} <text> writes to it"));
+    let told = format!("approved: the mochi \"{name}\" exists ({id}){}", to.unwrap_or_default());
+    turns::go_on(tx, thread_id, Operation::Event, told, "Mochi created")?;
+    Ok(made)
 }
 
 fn make(tx: &mut Tx, bot: Bearings) -> Result<Created> {

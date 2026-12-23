@@ -48,6 +48,12 @@ pub struct Told {
     failures: u32,
 }
 
+impl Told {
+    pub fn new(memory: Memory, waiting: Vec<Change>) -> Self {
+        Self { memory, waiting, failures: 0 }
+    }
+}
+
 pub async fn watch(ctx: Ctx, WatchParams { thread_id, url }: WatchParams) -> Result<PullRequestWatch> {
     let pulls = ctx.app.read(|view| Pulls::of(view, thread_id))?;
     let address = target(&pulls.links, url.as_deref())?;
@@ -140,7 +146,10 @@ pub fn leave(tx: &mut Tx, thread: ThreadId, which: impl Fn(&str) -> bool) -> Res
         return Ok(false);
     }
     pulls.put(tx, thread)?;
-    tx.edit(thread, |thread: &mut Thread| thread.pull_request_watches.retain(|watch| !which(&watch.url)))?;
+    tx.edit(thread, |thread: &mut Thread| {
+        thread.pull_request_watches.retain(|watch| !which(&watch.url));
+        turns::rest(thread);
+    })?;
     Ok(true)
 }
 
@@ -247,6 +256,7 @@ fn take(tx: &mut Tx, thread: Thread, url: &str, found: &Answer<Reading>) -> Resu
                 }
                 open || watch.url != url
             });
+            turns::rest(thread);
         })?;
     }
     if let Ok(reading) = found {

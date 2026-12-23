@@ -223,6 +223,7 @@ async fn recover(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
     Ok(Some(match action {
         FolderAction::Check => "Folder found again".into(),
         FolderAction::Folder | FolderAction::Worktree => format!("Moved to {}", thread.cwd),
+        FolderAction::Unknown => return Ok(None),
     }))
 }
 
@@ -249,7 +250,7 @@ pub fn answer(tx: &mut Tx, asked: AnswerParams) -> Result<Done> {
         refuse!("resident.answer.questionId: {} is not a pending question of {}", asked.question_id, thread.id);
     };
     let is_skipped = asked.skip == Some(true);
-    let given = QuestionAnswer { option_ids: asked.option_ids, text: asked.text, value: None };
+    let given = QuestionAnswer { option_ids: asked.option_ids, text: asked.text, ..QuestionAnswer::default() };
     let done = asks::answer(tx, question.id, (!is_skipped).then_some(given))?;
     desk::follow(tx, mochi.profile.id, thread.id, Origin::Touched)?;
     let what = if is_skipped { "Question skipped" } else { "Question answered" };

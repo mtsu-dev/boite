@@ -15,7 +15,7 @@ use super::{
 use crate::{
     App,
     error::Result,
-    messages, moves, prices,
+    import, messages, moves, prices,
     store::{Db, Document, Tx},
     talk, threads,
     timers::{self, Timer},
@@ -77,6 +77,18 @@ pub fn is_awake(db: &Db, mochi: &Mochi) -> Result<bool> {
     Ok(!paused && mochi.profile.own.status == Standing::Active)
 }
 
+/// Whether work may begin beside its conversation, which counts in what it costs.
+pub fn may_work(tx: &mut Tx, mochi: &Mochi) -> Result<bool> {
+    if moves::leaving(tx, mochi.thread())?.is_some() || !is_awake(tx, mochi)? {
+        return Ok(false);
+    }
+    let is_spent = is_spent(tx, mochi)?;
+    if is_spent {
+        say_spent(tx, mochi, "a trigger")?;
+    }
+    Ok(!is_spent)
+}
+
 fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
     let Some(thread) = tx.find::<Thread>(mochi.thread())? else { return Ok(Some(Hold::Event)) };
     let is_leaving = moves::leaving(tx, thread.id)?.is_some();
@@ -85,6 +97,7 @@ fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
         || thread.archived
         || threads::is_busy(tx, thread.id)?
         || thread.retry.is_some()
+        || import::is_coming(tx, thread.id)?
         || !allowed::may_go_on(tx, &thread)?
         || talk::is_held(tx, thread.id)? && !is_called(tx, mochi.profile.id)?
     {
@@ -162,10 +175,10 @@ pub fn woken_today(db: &Db, thread: ThreadId, now: Time) -> Result<u32> {
     Ok(if day == schedule::day_of(now) { times } else { 0 })
 }
 
-/// A line of the core in a conversation, under its last turn.
+/// A line of the core in a conversation, under its last turn if it has any.
 pub fn remark(tx: &mut Tx, thread_id: ThreadId, text: Text) -> Result<()> {
     let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1";
-    let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { return Ok(()) };
+    let turn_id = tx.one::<TurnId>(last, [thread_id])?.unwrap_or_else(TurnId::new);
     let state = MessageState::Complete;
     let head = Head { id: MessageId::new(), thread_id, turn_id, role: Role::System, state, created_at: tx.now };
     messages::add(tx, head, &[Part::Text(text)]).map(drop)
@@ -194,7 +207,7 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
         }
     }
     let is_asked = |fact: &Waiting| Asked::of_key(&fact.key).is_some();
-    // Who sent it reads the answer, or its trigger says what to do about it: nothing else is told in that turn.
+    // Who sent it reads the answer, or its trigger says what to do about it: nothing else that wakes is told then.
     let (alone, others): (Vec<_>, Vec<_>) = waiting
         .into_iter()
         .partition(|fact| is_asked(fact) || remote::is_from_one(&fact.key) || triggers::is_one(&fact.key));
@@ -204,12 +217,16 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
     let is_asked = first.as_ref().is_some_and(|fact| is_asked(fact) || triggers::is_test(&fact.key));
     let told = match first {
         None => together(tx, mochi, only, others)?,
+        Some(Waiting { key, text, .. }) if triggers::is_one(&key) => {
+            let label = triggers::label(tx, &key)?;
+            let beside = format!("mochi = ?1 AND turn IS NULL AND NOT wakes AND {SETTLED}");
+            let (beside, mut keys) = events(facts::of(tx, &beside, id)?, false);
+            keys.push(key);
+            let prompt = [Some(text), beside].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+            Told { operation: Operation::Event, label, prompt, keys, owes: false }
+        }
         Some(Waiting { key, text: prompt, .. }) => {
-            let label = match Asked::of_key(&key) {
-                Some(asked) => asked.label().into(),
-                None if triggers::is_one(&key) => triggers::label(tx, &key)?,
-                None => remote::label(tx, &key)?,
-            };
+            let label = Asked::of_key(&key).map_or_else(|| remote::label(tx, &key), |asked| Ok(asked.label().into()))?;
             Told { operation: Operation::Event, label, prompt, keys: vec![key], owes: false }
         }
     };
@@ -228,6 +245,19 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
     }
     turns::pump(tx, thread)?;
     Ok(turn)
+}
+
+/// What is told beside something else, and the keys of what is told by then. A routine looks for itself at what does not
+/// fit.
+fn events(facts: Vec<Waiting>, for_a_routine: bool) -> (Option<String>, Vec<String>) {
+    let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
+    let (rest, told) = match fitting(&lines, LONGEST) {
+        0 => return (None, vec![]),
+        _ if for_a_routine => ("other threads changed too and are not listed here: `boite threads`", lines.len()),
+        taken => ("more, told next time", taken),
+    };
+    let text = format!("{EVENTS}\n{}", list(&lines, LONGEST, rest));
+    (Some(text), facts.into_iter().take(told).map(|fact| fact.key).collect())
 }
 
 fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting>) -> Result<Told> {
@@ -253,17 +283,10 @@ fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting
         // The latest matter most to a routine that looks at everything.
         facts.reverse();
     }
-    let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
-    let taken = fitting(&lines, LONGEST);
-    if taken > 0 {
-        // A routine looks for itself at what it is not told.
-        let (rest, told) = match routine {
-            Some(_) => ("other threads changed too and are not listed here: `boite threads`", lines.len()),
-            None => ("more, told next time", taken),
-        };
-        parts.push(format!("{EVENTS}\n{}", list(&lines, LONGEST, rest)));
-        keys.extend(facts.into_iter().take(told).map(|fact| fact.key));
-    }
+    let (text, told) = events(facts, routine.is_some());
+    let taken = told.len();
+    parts.extend(text);
+    keys.extend(told);
     let (operation, label) = match routine {
         Some(routine) => (Operation::Routine, format!("Routine · {}", routine.name)),
         None if taken == 1 => (Operation::Event, "1 project event".into()),

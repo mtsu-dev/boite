@@ -1,0 +1,258 @@
+//! The letters between a conversation here and one of a contact. They are kept and asked about as those between the
+//! machines of a group, and carried by the [link](super::link). What differs is what each side believes: a contact
+//! says who writes, never what it may reach, nor who it is to the owner of this machine.
+
+use super::{
+    Known, ask, changed, face, find, flags, get, held, operations::Deliver, reach, requests, tell::AGAIN, tier,
+};
+use crate::{
+    App,
+    error::{Error, Result, refuse},
+    group, letters, projects,
+    store::{Db, Tx},
+    talk::{self, abroad, mail},
+};
+use api::{
+    Time,
+    contacts::{LETTERS, Outside, SendHumanParams, TopicLetter, TopicPage, TopicParams},
+    letters::{Address, Correspondent, HERE, Letter, LetterStatus, Mode, Origin},
+    talk::{LONGEST, SendParams},
+    threads::Thread,
+};
+use std::{collections::HashSet, time::Duration};
+
+/// How long a letter waits for a contact that is several machines: the one that answers for them may be off for days.
+const LONG: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How far ahead the clock of a contact may be.
+const AHEAD: Duration = Duration::from_secs(60);
+/// What another Boite calls a place that its group answers at for a while.
+const PLACE: &str = "cmb_";
+const HUMAN: &str = "humanLetters";
+
+/// Whether a letter has somebody else's words, or is about them.
+pub fn is_outside(letter: &Letter) -> bool {
+    letter.contact.is_some() || letter.origin == Origin::Contact
+}
+
+fn speaks_human(known: &Known) -> bool {
+    known.capabilities.as_ref().is_some_and(|spoken| spoken.contains_key(HUMAN))
+}
+
+/// A letter to a conversation of a contact, by the agent of one here or by the owner in its name.
+pub fn letter(tx: &mut Tx, from: &Thread, to: Address, text: String, origin: Origin) -> Result<Letter> {
+    super::check(tx)?;
+    let known = get(tx, &to.core_id)?;
+    if let Some(why) = abroad::held(tx, from, &to.core_id)? {
+        refuse!("{why}");
+    }
+    match origin {
+        Origin::ContactHuman if !speaks_human(&known) => refuse!("{NO_HUMAN}"),
+        Origin::ContactHuman => {}
+        _ => tier::check_sender(tx, from)?,
+    }
+    reach::wrote(tx, from.id, &to.core_id)?;
+    changed(tx);
+    let is_long = known.group.is_some() && !to.thread_id.as_str().starts_with(PLACE);
+    let expires_at = tx.now + if is_long { LONG } else { talk::FRESH };
+    let letter = letters::new(tx, letters::name(), origin, from, from, text);
+    Ok(Letter {
+        to_title: to.thread_id.to_string(),
+        to_machine: known.name.clone(),
+        contact: Some(outside(&known)),
+        status: LetterStatus::Queued,
+        to,
+        expires_at,
+        ..letter
+    })
+}
+
+/// The owner writes to the agent of a contact, in the name of a conversation of theirs.
+pub fn by_hand(tx: &mut Tx, asked: SendHumanParams) -> Result<Letter> {
+    super::check(tx)?;
+    let SendHumanParams { thread_id, to, text, request_id, reply_to } = asked;
+    if find(tx, &to.core_id)?.is_none() {
+        refuse!("{NO_HUMAN}");
+    }
+    talk::send(tx, SendParams { thread_id, to, text, reply_to, request_id }, Origin::ContactHuman)
+}
+
+const NO_HUMAN: &str = "to.coreId: expected a contact with negotiated humanLetters version 1";
+
+fn outside(known: &Known) -> Outside {
+    Outside { core_id: known.core_id.clone(), name: known.name.clone() }
+}
+
+/// Gives a contact the letters for its conversations. Gives when to go on, if one still waits.
+pub async fn hand_over(app: &'static App, known: &Known) -> Result<Option<Duration>> {
+    let id = &known.core_id;
+    let mut asked = HashSet::new();
+    for letter in app.read(|view| mail::waiting(view, id))? {
+        asked.insert(letter.id.clone());
+        let Some(sent) = app.write(|tx| leaving(tx, known, &letter))? else { continue };
+        let answer = ask::ask::<Deliver>(app, known, &sent).await;
+        let goes_on = app.write(|tx| match answer {
+            Ok(receipt) => mail::stand(tx, &letter.id, receipt).map(|()| true),
+            Err(Error::Refused(why)) => letters::reject(tx, &letter, &why).map(|()| true),
+            Err(_) => mail::unreachable(tx, id).map(|()| false),
+        })?;
+        if !goes_on {
+            return Ok(Some(AGAIN));
+        }
+    }
+    let next = app.write(|tx| mail::again(tx, id, &asked))?;
+    Ok(next.map(|at| (at - Time::now()).max(Duration::from_millis(1))))
+}
+
+/// A letter as it leaves: with what its conversation is now, and nothing of what this owner calls anybody.
+fn leaving(tx: &mut Tx, known: &Known, letter: &Letter) -> Result<Option<Letter>> {
+    let Some(from) = mail::sender(tx, letter)? else { return Ok(None) };
+    let agent = from.agent.filter(|_| letter.origin != Origin::ContactHuman);
+    let machine = face(tx)?.unwrap_or_else(group::own_name);
+    let from = Correspondent { agent, machine, ..from };
+    Ok(Some(Letter { from, contact: None, to_machine: known.machine.clone(), ..letter.clone() }))
+}
+
+/// A conversation of this machine, as a contact reads it.
+pub fn card(db: &Db, app: &App, thread: &Thread) -> Result<Correspondent> {
+    let machine = face(db)?.unwrap_or_else(group::own_name);
+    Ok(Correspondent { machine, ..mail::card(db, app, thread)? })
+}
+
+/// The contact is gone: nothing goes to it any more.
+pub fn forget(tx: &mut Tx, contact: &str) -> Result<()> {
+    let mut unread = mail::waiting(tx, contact)?;
+    unread.retain(|letter| letter.status != LetterStatus::Uncertain);
+    unread.iter().try_for_each(|letter| letters::reject(tx, letter, super::GONE))
+}
+
+/// Who a contact says is there, under the name this owner gave it, and with no more words than a card has.
+pub fn checked(known: &Known, there: Correspondent) -> Result<Correspondent> {
+    let is_named = (1..=200).contains(&there.title.trim().chars().count());
+    if there.core_id != known.core_id || !is_named || there.mode == Mode::Off {
+        return Err(Error::Invalid("agent: invalid remote contact".into()));
+    }
+    let short = |text: Option<String>| text.filter(|text| text.chars().count() <= 200);
+    let (project, agent, branch) = (short(there.project), short(there.agent), short(there.branch));
+    let resources = if there.resources.chars().count() <= 500 { there.resources } else { String::new() };
+    Ok(Correspondent { machine: known.name.clone(), project, agent, branch, resources, ..there })
+}
+
+/// One for a conversation here. The same one again only says how it stands.
+pub async fn receive(app: &'static App, from: Known, letter: Letter) -> Result<mail::Receipt> {
+    if letter.to.core_id != app.keys.id {
+        refuse!("message belongs to another core");
+    }
+    let is_long = letter.text.trim().is_empty() || letter.text.chars().count() > LONGEST;
+    let ids = [Some(&letter.id), letter.reply_to.as_ref()];
+    if is_long || ids.into_iter().flatten().any(|id| id.is_empty() || id.len() > 100) {
+        return Err(Error::Invalid(format!("letter.text: expected 1 to {LONGEST} characters")));
+    }
+    app.write(|tx| {
+        let known = get(tx, &from.core_id)?;
+        let to = letter.to.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
+        let to = to.filter(|to| to.parent_thread_id.is_none() && !to.is_private());
+        let reached = match &to {
+            Some(to) => reach::may_reach(tx, &known, to, &letter.from.thread_id)?,
+            None => false,
+        };
+        let Some(to) = to.filter(|_| reached) else {
+            refuse!("letter.to: not a thread of a project opened to you");
+        };
+        if let Some(why) = abroad::refusal(tx, &to, &known.core_id)? {
+            refuse!("{why}");
+        }
+        let kept = believed(tx, &known, &to, letter.clone())?;
+        if let Some(before) = letters::find(tx, &letter.id)? {
+            let said =
+                |it: &Letter| (it.from.core_id.clone(), it.from.thread_id.clone(), it.to.thread_id.clone(), it.origin);
+            if said(&before) != said(&kept) || before.text != kept.text || before.reply_to != kept.reply_to {
+                refuse!("message id already used for different content");
+            }
+            return Ok(mail::receipt(app, before));
+        }
+        let Letter { created_at, expires_at, .. } = letter;
+        if created_at > tx.now + AHEAD || expires_at <= tx.now || expires_at > created_at + LONG {
+            refuse!("message expired or timestamps invalid");
+        }
+        flags::check(tx, &kept, &outside(&known))?;
+        talk::post(tx, kept.clone())?;
+        changed(tx);
+        Ok(mail::receipt(app, letters::find(tx, &kept.id)?.unwrap_or(kept)))
+    })
+}
+
+/// A letter as this machine keeps it: what its sender says, as far as a contact is believed.
+fn believed(tx: &Tx, known: &Known, to: &Thread, letter: Letter) -> Result<Letter> {
+    let from = checked(known, letter.from)?;
+    let from = match letter.origin {
+        Origin::ContactHuman if !speaks_human(known) => {
+            refuse!("letter.origin: contact-human requires negotiated humanLetters support")
+        }
+        Origin::ContactHuman => Correspondent { agent: None, ..from },
+        Origin::Agent => {
+            tier::check_heard(tx, from.agent.as_deref())?;
+            from
+        }
+        Origin::User | Origin::Resident | Origin::Result | Origin::Question | Origin::Contact => {
+            refuse!("letter.origin: expected contact agent or attested contact-human")
+        }
+    };
+    let project = projects::of(tx, to)?;
+    Ok(Letter {
+        checkpoint: None,
+        from,
+        to: Address { core_id: HERE.into(), thread_id: to.id.into() },
+        to_title: to.title.clone(),
+        to_project: project.map(|project| project.name),
+        to_machine: group::own_name(),
+        created_at: tx.now,
+        status: LetterStatus::Received,
+        error: None,
+        answered: None,
+        contact: Some(outside(known)),
+        is_let_in: false,
+        ..letter
+    })
+}
+
+/// How a letter stands, for a contact that asks about it by its name.
+pub async fn stands(app: &'static App, from: Known, asked: mail::Sent) -> Result<mail::Receipt> {
+    mail::standing(app, &from.core_id, &asked)
+}
+
+/// Why a letter of a contact is for this conversation no longer, when that is so. While contacts are off it waits.
+pub fn kept_out(db: &Db, letter: &Letter, to: &Thread) -> Result<Option<&'static str>> {
+    let contact = &letter.from.core_id;
+    if letter.origin == Origin::Contact {
+        return Ok((!requests::told(db, letter)?).then_some("The request it answers is gone"));
+    }
+    if let Some(why) = abroad::refusal(db, to, contact)? {
+        return Ok(Some(why));
+    }
+    let Some(known) = find(db, contact)? else { return Ok(Some(abroad::REVOKED)) };
+    let reaches = reach::may_reach(db, &known, to, &letter.from.thread_id)?;
+    Ok((!reaches).then_some("Project closed to this contact"))
+}
+
+/// Whether the agent of a conversation may read a letter of a contact now.
+pub fn is_open(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
+    Ok(super::is_on(db) && kept_out(db, letter, to)?.is_none() && !held::waits(db, letter, to)?)
+}
+
+/// What two conversations in touch wrote to each other, the last first when a page is asked for `before`.
+pub fn topic(db: &Db, asked: &TopicParams) -> Result<TopicPage> {
+    let TopicParams { thread_id, core_id, remote_thread_id, before } = asked;
+    if super::relations::between(db, core_id, &(*thread_id).into(), remote_thread_id)?.is_none() {
+        refuse!("threadId: expected an open contact conversation");
+    }
+    let sql = "SELECT seq, data FROM letters
+                WHERE (sender = ?1 AND reader = ?2 AND data ->> '$.to.coreId' = ?3
+                       OR sender = ?2 AND reader = ?1 AND data ->> '$.from.coreId' = ?3)
+                  AND (?4 IS NULL OR seq < ?4) ORDER BY seq DESC LIMIT ?5";
+    let params = (thread_id, remote_thread_id.as_str(), core_id, before, LETTERS as i64 + 1);
+    let mut found = db.all(sql, params, |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+    let more = found.len() > LETTERS;
+    found.truncate(LETTERS);
+    let read = |(seq, letter): (i64, String)| Ok(TopicLetter { seq, letter: serde_json::from_str(&letter)? });
+    Ok(TopicPage { messages: found.into_iter().rev().map(read).collect::<Result<_>>()?, more })
+}

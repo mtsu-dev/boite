@@ -5,7 +5,7 @@ use super::{
     allowed::{allows, enforce, is_granted},
     builtin,
     facts::{self, Asked},
-    household, pass, pictures, put_household, routines, settings, tidy, triggers, wakes,
+    household, mail, pass, pictures, put_household, routines, settings, tidy, triggers, wakes,
     words::text,
 };
 use crate::{
@@ -182,6 +182,15 @@ pub fn on(chosen: team::Chosen, permission_mode: PermissionMode) -> Selection {
     Selection { provider_id, account_id, model, effort, permission_mode }
 }
 
+/// Has one say who it is, before anything else is said and once it is awake.
+fn introduce(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
+    let began = "SELECT 1 FROM turns WHERE thread = ?1 LIMIT 1";
+    if tx.one::<i64>(began, [mochi.thread()])?.is_some() {
+        return Ok(());
+    }
+    facts::ask(tx, mochi.profile.id, Asked::Introduce, INTRODUCE)
+}
+
 /// A new one, in a conversation where it introduces itself.
 pub fn born(tx: &mut Tx, draft: Draft, builtin: Option<Builtin>) -> Result<Mochi> {
     let own = checked(tx, draft, None)?;
@@ -206,7 +215,7 @@ pub fn born(tx: &mut Tx, draft: Draft, builtin: Option<Builtin>) -> Result<Mochi
         routines::morning(tx, id, None)?;
     }
     tidy::arm(tx)?;
-    facts::ask(tx, id, Asked::Introduce, INTRODUCE)?;
+    introduce(tx, &mochi)?;
     Ok(mochi)
 }
 
@@ -259,6 +268,9 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
         enforce(tx, &mochi)?;
     }
     tx.then(triggers::files::follow);
+    for mailbox in mail::of(tx, mochi.profile.id)? {
+        mail::soon(tx, &mailbox)?;
+    }
     let (own, thread_id) = (&mochi.profile.own, mochi.thread());
     let Some(thread) = tx.find::<Thread>(thread_id)? else { return Ok(mochi.profile) };
     if own.status != Standing::Active {
@@ -275,6 +287,7 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
             thread_id,
             title: Some(own.name.clone()),
             account_id: moves.as_ref().map(|to| to.account_id),
+            require_saved_session: false,
             expected_selection_version: None,
             model: moves.as_ref().map(|to| to.model.clone()),
             effort: moves.as_ref().map(|to| to.effort.clone()),
@@ -282,6 +295,9 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
             permission_mode: moves.as_ref().map(|to| to.permission_mode),
         };
         threads::update(tx, change)?;
+    }
+    if before.status != Standing::Active && own.status == Standing::Active {
+        introduce(tx, &mochi)?;
     }
     if own.instructions != before.instructions && !archived {
         facts::ask(tx, mochi.profile.id, Asked::Instructions, INSTRUCTIONS_CHANGED)?;
@@ -305,6 +321,9 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
     config.default_route = runnable(tx, config.default_route, Some(&before.default_route))?;
     if config.allowed_routes.len() > ROUTES {
         refuse!("allowedRoutes: expected at most {ROUTES} routes");
+    }
+    if config.allowed_routes.iter().any(|route| route.name.trim().is_empty()) {
+        refuse!("allowedRoutes.name: expected a name");
     }
     let ids: HashSet<_> = config.allowed_routes.iter().map(|route| &route.id).collect();
     if ids.len() != config.allowed_routes.len() {

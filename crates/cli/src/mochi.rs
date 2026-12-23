@@ -1,5 +1,6 @@
 //! `boite mochi`: what the agent of a mochi does with its memory, its open list, its routines and its desk.
 
+pub mod mail;
 pub mod triggers;
 
 use crate::{
@@ -11,8 +12,8 @@ use api::{
     Time,
     mochi_settings::{self, Reading, RequestParams, Setting},
     mochis::{
-        self, Create, CreateParams, GetParams, NewSession, NewSessionParams, PutOnDesk, PutPicture, PutPictureParams,
-        Selection, SetAvatar, SetAvatarParams, Wanted, WatchParams, When, Who,
+        self, Create, CreateAnswer, CreateParams, GetParams, NewSession, NewSessionParams, PutOnDesk, PutPicture,
+        PutPictureParams, Selection, SetAvatar, SetAvatarParams, WatchParams, When, Who,
     },
     notebooks::{
         AddItem, AddItemParams, CloseItem, CloseItemParams, Hit, Item, ItemState, List, ListItems, ListItemsParams,
@@ -305,9 +306,9 @@ pub async fn create(boite: Boite) -> Result<Said> {
         effort: boite.args.value("--effort")?,
         projects: None,
     };
-    let wanted = boite.call::<Create>(asked).await?;
-    let lines = match &wanted {
-        Wanted::Made(made) => {
+    let answer = boite.call::<Create>(asked).await?;
+    let lines = match &answer {
+        CreateAnswer::Made(made) => {
             let Selection { provider_id, model, effort, .. } = &made.agent.own.selection;
             let effort = effort.as_ref().map(|effort| format!(" ({effort})")).unwrap_or_default();
             let mut lines = vec![
@@ -318,7 +319,7 @@ pub async fn create(boite: Boite) -> Result<Said> {
             lines.extend(own.map(|own| format!("conversation: {own}; boite send {own} <text> writes to it")));
             lines
         }
-        Wanted::Asked(asked) => vec![
+        CreateAnswer::Asked(asked) => vec![
             format!("asked: {}", asked.question_id),
             "card: the owner approves or declines the mochi, which would have full access".into(),
             "Nothing is created yet: the setting agentBotCreation is \"ask\" on this machine. To create mochis without \
@@ -328,7 +329,7 @@ pub async fn create(boite: Boite) -> Result<Said> {
                 .into(),
         ],
     };
-    Said::new(lines, &wanted)
+    Said::new(lines, &answer)
 }
 
 /// Its own, or those of the one that `--mochi` names.

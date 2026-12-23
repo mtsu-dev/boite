@@ -4,10 +4,10 @@
 use super::{
     Household, Mochi, builtin,
     facts::{self, Fact},
-    household, merge, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
+    household, mail, merge, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
 };
 use crate::{
-    App,
+    App, asks,
     error::{Result, refuse},
     moves::{
         Agent,
@@ -110,6 +110,8 @@ pub fn left(db: &Db, app: &App, mochi: &Mochi) -> Result<Left> {
     Ok(Left {
         triggers: count("SELECT count(*) FROM triggers WHERE mochi = ?1")?,
         mailboxes: count("SELECT count(*) FROM mailboxes WHERE mochi = ?1")?,
+        decisions: asks::questions(db, Some(mochi.thread()))?.iter().filter(|it| it.decision.is_some()).count() as u64,
+        connectors: count("SELECT count(*) FROM mcp_servers, json_each(data, '$.agents') WHERE key = ?1")?,
         threads: count("SELECT count(*) FROM desk WHERE mochi = ?1")?,
         remote: Some(count("SELECT count(*) FROM remotes WHERE mochi = ?1")?),
         grants: grants.iter().filter(|grant| grant.agent_ids.iter().flatten().any(|own| *own == id)).count() as u64,
@@ -161,6 +163,7 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     pass::halt(tx, Some(id))?;
     wakes::remark(tx, thread_id, Text { text: format!("Moved to {machine}"), ..Text::default() })?;
     forget_wakers(tx, id)?;
+    asks::close_all(tx, thread_id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1", [id])?;
     tx.execute("DELETE FROM desk WHERE mochi = ?1", [id])?;
     timers::unset(tx, &Timer::Facts(id))?;
@@ -197,7 +200,7 @@ pub fn forget_wakers(tx: &mut Tx, id: MochiId) -> Result<()> {
     for trigger in triggers::of(tx, id)? {
         triggers::forget(tx, &trigger)?;
     }
-    Ok(())
+    mail::forget_all(tx, id)
 }
 
 /// Gives a folder a name that says why nobody lives in it. One that holds nothing goes.

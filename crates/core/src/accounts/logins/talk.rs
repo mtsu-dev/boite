@@ -42,6 +42,10 @@ impl Talk {
         Some(Self { way, rpc: Rpc::default() })
     }
 
+    pub fn is_codex(&self) -> bool {
+        matches!(self.way, Way::Codex)
+    }
+
     pub fn open(&mut self) -> String {
         let mut out = Out::default();
         let info = json!({ "name": "boite", "title": "Boite", "version": *crate::update::VERSION });

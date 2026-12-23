@@ -30,7 +30,7 @@ async fn children_that_end_together_wake_their_parent_once() {
     core.hear::<Finished>(|event| event.0.thread_id == quick).await;
 
     let team = core.ask::<team::Get>(json!({ "threadId": parent })).await;
-    assert_eq!(json!(team.messages)[0]["status"], "queued", "the other one still works");
+    assert_eq!(json!(team.messages)[0]["status"], "received", "the other one still works");
     assert!(core.messages(parent).await.is_empty());
 
     core.allow(asked.id).await;

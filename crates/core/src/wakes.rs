@@ -71,7 +71,7 @@ fn take(tx: &mut Tx, JobWakeParams { thread_id, job, text }: JobWakeParams) -> R
 }
 
 fn waiting(db: &Db, thread: ThreadId) -> Result<Vec<Letter>> {
-    letters::all(db, "WHERE reader = ?1 AND sender = reader AND status = 'queued' ORDER BY seq", [thread])
+    letters::all(db, "WHERE reader = ?1 AND sender = reader AND status = 'received' ORDER BY seq", [thread])
 }
 
 /// Has an agent that is free read of every job that ended, in a turn of its own.
@@ -93,7 +93,7 @@ pub fn read(tx: &mut Tx, id: ThreadId) -> Result<Option<Turn>> {
 /// A person stopped or paused its agent: it is not told later either. Says whether there was something to tell.
 pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let sql = "UPDATE letters SET data = json_set(data, '$.status', 'expired')
-                WHERE reader = ?1 AND sender = reader AND status = 'queued'";
+                WHERE reader = ?1 AND sender = reader AND status = 'received'";
     Ok(tx.execute(sql, [thread])? > 0)
 }
 

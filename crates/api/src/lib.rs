@@ -35,6 +35,7 @@ pub mod branches;
 pub mod browser;
 pub mod capabilities;
 pub mod composer;
+pub mod contacts;
 pub mod context;
 pub mod core;
 pub mod council;
@@ -62,7 +63,9 @@ pub mod mochis;
 pub mod moves;
 pub mod notebooks;
 pub mod panel;
+pub mod panel_apps;
 pub mod permissions;
+pub mod plugins;
 pub mod policy;
 pub mod presence;
 pub mod projects;
@@ -101,8 +104,8 @@ pub mod worktrees;
 
 pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};
 pub use id::{
-    AccountId, CouncilId, MailboxId, MessageId, MochiId, MochiSessionId, ProjectId, QuestionId, RemoteId, RequestId,
-    RoutineId, RunId, SessionId, ThreadId, TriggerId, TurnId, random,
+    AccountId, CouncilId, MailboxId, MessageId, MochiId, MochiSessionId, PanelAppId, PanelSourceId, ProjectId,
+    QuestionId, RemoteId, RequestId, RoutineId, RunId, SessionId, ThreadId, TriggerId, TurnId, random,
 };
 pub use json::{Json, is_false, merge, none};
 pub use time::Time;
@@ -112,7 +115,7 @@ pub use wire::{Incoming, PIECE, PIECE_MARK, Problem, Request, close, code};
 pub const PROTOCOL: u32 = 2;
 
 /// Parameters of a method that takes none, and the payload of an event that says only that it happened.
-#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Empty {}
 
 /// The answer of a method that only had to do something: `{"ok":true}`.

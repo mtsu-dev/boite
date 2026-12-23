@@ -8,7 +8,7 @@ use crate::{
 };
 use api::triggers::{Outcome, Save, Unwatched};
 use serde_json::json;
-use std::fs;
+use std::{fs, path::Path};
 
 #[tokio::test]
 async fn files_that_change_together_are_told_together() {
@@ -57,6 +57,11 @@ async fn files_that_change_together_are_told_together() {
     core.stop().await;
 }
 
+/// Windows gives a folder no other name while a program is in it, and Git looks at a project now and then.
+async fn moved(from: &Path, to: &Path) {
+    soon("the folder has another name", async || fs::rename(from, to).is_ok()).await;
+}
+
 /// The project is a folder that comes and goes: a disk, a share.
 #[tokio::test]
 async fn a_folder_that_was_away_is_watched_again_and_a_link_in_its_place_is_not() {
@@ -67,12 +72,12 @@ async fn a_folder_that_was_away_is_watched_again_and_a_link_in_its_place_is_not(
     let source =
         json!({ "kind": "file", "projectId": project(&core, &folder).await, "patterns": [], "debounceMs": 50 });
     let trigger = made(&core, mochi, source, json!({})).await.trigger;
-    fs::rename(&at, &away).unwrap();
-    std::os::unix::fs::symlink(&away, &at).unwrap();
+    moved(&at, &away).await;
+    host::link_folder(&away, &at).unwrap();
     until(&mut core, |shown| the(shown, &trigger).watch_unavailable).await;
     write(&away, "unseen.md", "x");
-    fs::remove_file(&at).unwrap();
-    fs::rename(&away, &at).unwrap();
+    fs::remove_file(&at).or_else(|_| fs::remove_dir(&at)).unwrap();
+    moved(&away, &at).await;
     until(&mut core, |shown| !the(shown, &trigger).watch_unavailable).await;
     write(&at, "seen.md", "x");
     assert_eq!(told(&mut core, thread).await.1["paths"], json!(["seen.md"]));
@@ -82,7 +87,7 @@ async fn a_folder_that_was_away_is_watched_again_and_a_link_in_its_place_is_not(
     let asked = core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await.0;
     write(&at, "late.md", "x");
     came_to(&mut core, &trigger, Outcome::Queued).await;
-    fs::rename(&at, &away).unwrap();
+    moved(&at, &away).await;
     fs::create_dir(&at).unwrap();
     came_to(&mut core, &trigger, Outcome::Skipped).await;
     core.ask::<api::questions::Skip>(json!({ "threadId": thread, "questionId": asked.id })).await;

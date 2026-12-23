@@ -118,6 +118,9 @@ impl Spending<'_> {
     fn detail(&self, asked: &ThreadParams) -> Result<Detail> {
         let (from, until) = span(&asked.edges)?;
         let wanted = asked.provider_id.as_deref();
+        if wanted.is_some_and(|id| id.trim().is_empty()) {
+            return Err(Error::Invalid("providerId: expected the id of an agent".into()));
+        }
         let total = |id: ThreadId| -> Result<_> {
             let (mut models, mut sums) = (Models::default(), Sorted::new());
             over(self.db, "thread = ?1 AND finished >= ?2 AND finished < ?3", (id, from, until), |turn| {
@@ -135,6 +138,7 @@ impl Spending<'_> {
         turns.truncate(MOST_TURNS);
 
         let started = "SELECT id FROM threads WHERE parent = ?1
+                       UNION ALL SELECT id FROM shelved WHERE root IS NULL AND data ->> 'parentThreadId' = ?1
                        UNION ALL SELECT id FROM trash WHERE data ->> 'parentThreadId' = ?1 AND NOT ?2";
         let mut children = vec![];
         for child in self.db.all(started, (id, self.is_guest), |row| row.get(0))? {
@@ -172,12 +176,13 @@ impl Spending<'_> {
         }
     }
 
-    /// Every conversation there is, by its id, deleted ones included.
+    /// Every conversation there is, by its id, deleted ones and those of a removed project included.
     fn places(&self) -> Result<HashMap<String, Place>> {
         let all = "WITH RECURSIVE hidden (id) AS (
                      SELECT id FROM threads WHERE data ->> 'incognito'
                      UNION SELECT threads.id FROM threads JOIN hidden ON parent = hidden.id)
                    SELECT id, project, id IN hidden, 0 FROM threads
+                   UNION ALL SELECT id, project, 0, root IS NOT NULL FROM shelved
                    UNION ALL SELECT id, data ->> 'projectId', 0, 1 FROM trash";
         let read = |row: &rusqlite::Row| {
             let (id, project) = (Some(row.get(0)?), row.get(1)?);
@@ -188,7 +193,8 @@ impl Spending<'_> {
     }
 
     fn thread(&self, id: ThreadId) -> Result<Thread> {
-        let deleted = "SELECT data FROM trash WHERE id = ?1 AND NOT ?2";
+        let deleted = "SELECT data FROM trash WHERE id = ?1 AND NOT ?2
+                       UNION ALL SELECT data FROM shelved WHERE id = ?1 AND (root IS NULL OR NOT ?2)";
         match (self.db.find::<Thread>(id)?, self.db.one::<String>(deleted, (id, self.is_guest))?) {
             (Some(thread), _) => Ok(thread),
             (None, Some(deleted)) => Ok(serde_json::from_str(&deleted)?),

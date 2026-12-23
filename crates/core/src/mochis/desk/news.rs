@@ -72,7 +72,7 @@ fn goes_on(db: &Db, thread: &Thread, turn: &Turn, read: &[Letter]) -> Result<boo
         || thread.retry.is_some()
         || thread.wake.is_some()
         || thread.background_work.is_some();
-    Ok(by_itself || threads::is_busy(db, thread.id)? || goals::is_at_work(db, thread.id)?)
+    Ok(by_itself || threads::is_busy(db, thread.id)? || goals::goes_on(db, thread.id)?)
 }
 
 /// A turn of some conversation is over. What nobody has to act on waits longer, by how often the last news was nothing.
@@ -90,7 +90,8 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     }
     let mut asked = vec![];
     for letter in read.iter().filter(|letter| letter.origin == LetterOrigin::Resident) {
-        asked.extend(of_thread(tx, letter.from.thread_id)?.map(|mochi| mochi.profile.id));
+        let Some(from) = letter.from.thread_id.thread() else { continue };
+        asked.extend(of_thread(tx, from)?.map(|mochi| mochi.profile.id));
     }
     let (id, title, status) = (thread.id, json!(thread.title), json!(turn.status));
     let pull = pull(tx, &thread)?.map(|pull| {

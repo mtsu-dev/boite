@@ -4,6 +4,7 @@
 use crate::{
     App, brain,
     error::Result,
+    plugins,
     settings::settings,
     skills::{self, Reader},
     store::Db,
@@ -14,13 +15,16 @@ pub const ALL: &str = include_str!("guide.md");
 const BLOCKS: [&str; 9] = ["intro", "who", "talk", "alone", "memory", "wakes", "threads", TOOLS, "settings"];
 const TOOLS: &str = "tools";
 
-pub fn guide(app: &App, db: &Db) -> Result<String> {
+pub fn guide(app: &'static App, db: &Db) -> Result<String> {
     let (own, has_tools) = (settings(db)?.boite_instructions, brain::guides(db)?);
     let mut told = vec![];
     for (name, text) in BLOCKS.into_iter().zip(ALL.trim_end().split("\n\n")) {
         let text = own.get(&format!("mochi.{name}")).map_or(text, |own| own.trim());
         told.push(match name {
-            TOOLS if has_tools => format!("{text}\n{}", skills::told(app, db, Reader::Mochi)?).trim().into(),
+            TOOLS if has_tools => {
+                let (skills, plugins) = (skills::told(app, db, Reader::Mochi)?, plugins::guide(app, db)?);
+                [text, skills.trim_end(), &plugins].join("\n").trim().into()
+            }
             TOOLS => skills::of_mochi(app),
             _ => text.to_string(),
         });

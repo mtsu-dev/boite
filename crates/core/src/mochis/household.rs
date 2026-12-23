@@ -3,7 +3,7 @@
 use super::all;
 use crate::{
     App,
-    error::{Result, refuse},
+    error::Result,
     store::{Db, Tx},
 };
 use api::{
@@ -23,15 +23,17 @@ pub struct Household {
     pub root: Option<PathBuf>,
 }
 
-/// An account goes, unless a mochi may run on it. Nobody is granted it any more.
-pub fn part_with(tx: &mut Tx, account: AccountId) -> Result<()> {
-    for mochi in all(tx)? {
+/// Whether a mochi runs on an account, or is allowed to.
+pub fn uses(db: &Db, account: AccountId) -> Result<bool> {
+    Ok(all(db)?.iter().any(|mochi| {
         let Config { default_route, allowed_routes, subagents, .. } = mochi.config();
         let mut routes = allowed_routes.iter().chain(&subagents.profiles).map(|route| route.account_id);
-        if default_route.account_id == account || routes.any(|id| id == account) {
-            refuse!("This account is used by a mochi: {}. Choose another one in its settings first.", mochi.name());
-        }
-    }
+        default_route.account_id == account || routes.any(|id| id == account)
+    }))
+}
+
+/// An account is no more, so it is granted to nobody.
+pub fn revoke(tx: &mut Tx, account: AccountId) -> Result<()> {
     let mut household = household(tx)?;
     let before = household.grants.len();
     household.grants.retain(|grant| grant.account_id != account);

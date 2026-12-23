@@ -30,8 +30,9 @@ pub trait Operation {
     type Answer: Serialize + DeserializeOwned;
 }
 
+/// One table of all that somebody may ask for, who asks, and what is said to one that asks for something else.
 macro_rules! operations {
-    ($($(#[$doc:meta])* $name:ident = $wire:literal, $body:ty => $answer:ty, $run:path;)+) => {
+    ($from:ty, $unknown:path; $($(#[$doc:meta])* $name:ident = $wire:literal, $body:ty => $answer:ty, $run:path;)+) => {
         $(
             $(#[$doc])*
             pub struct $name;
@@ -44,20 +45,24 @@ macro_rules! operations {
         )+
 
         /// Does what another machine asks for.
-        pub async fn run(app: &'static App, from: Member, operation: &str, body: &str) -> Result<Box<RawValue>> {
+        pub async fn run(app: &'static App, from: $from, operation: &str, body: &str) -> Result<Box<RawValue>> {
             match operation {
                 $($wire => {
                     let body = serde_json::from_str::<$body>(body);
                     let body = body.map_err(|error| Error::Invalid(format!("{operation}: {error}")))?;
                     Ok(to_raw_value(&$run(app, from, body).await?)?)
                 })+
-                _ => Err(Error::Refused(format!("This machine does not know {operation}. Update it."))),
+                _ => Err($unknown(operation)),
             }
         }
     };
 }
 
+pub(crate) use operations;
+
 operations! {
+    Member, unknown;
+
     /// The list of the group: each side adds what the other knows.
     Sync = "group.sync", Roster => Told, sync;
     /// News for a device that is subscribed there.
@@ -71,7 +76,6 @@ operations! {
     /// A letter for one. Again, for how it stands.
     Deliver = "deliver", Letter => mail::Receipt, mail::receive;
     /// The same for a machine that sends each only once.
-    #[expect(dead_code, reason = "this one sends it again")]
     Stands = "receipt", mail::Sent => mail::Receipt, mail::stands;
 
     /// A child of a conversation here is to work there. Or whether it does.
@@ -102,6 +106,10 @@ operations! {
     SettingRead = "setting.read", there::Which => there::Stand, there::read;
     /// It changed there.
     SettingChanged = "setting.changed", there::Stand => serde_json::Value, there::heard;
+}
+
+fn unknown(operation: &str) -> Error {
+    Error::Refused(format!("This machine does not know {operation}. Update it."))
 }
 
 /// The list as it is after that, or that whoever answers just learnt it is out.

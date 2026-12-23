@@ -1,7 +1,7 @@
 //! What a mochi asks to change of itself, what it does in the projects, and what its person gives it.
 
 use crate::{
-    core::{Core, Folder, commands, words},
+    core::{Core, Folder, commands, sh, words},
     devices::Phone,
     mochis::{born, count, missed, routine, snapshot, until},
     pulls::{GitHub, link, pull},
@@ -27,13 +27,13 @@ use client::Client;
 use serde_json::{Value, json};
 use std::fs;
 
-async fn choose(core: &Core, thread: ThreadId, question: QuestionId, option: &str) {
+pub async fn choose(core: &Core, thread: ThreadId, question: QuestionId, option: &str) {
     let given = json!({ "threadId": thread, "questionId": question, "optionIds": [option], "text": null });
     core.ask::<Answer>(given).await;
 }
 
 /// The last words of the next turn of a conversation.
-async fn next(core: &mut Core, thread: ThreadId) -> String {
+pub async fn next(core: &mut Core, thread: ThreadId) -> String {
     core.hear::<Finished>(|ended| ended.0.thread_id == thread).await;
     core.last_words(thread).await
 }
@@ -195,7 +195,7 @@ async fn it_hears_of_a_turn_that_says_nothing_and_not_of_everything() {
     core.ask::<SetLimits>(json!({ "paused": true })).await;
     let other = core.thread(&folder).await.id;
     let script = folder.path().join("wait.sh");
-    let wait = format!("cd {}\nwhile [ ! -e go ]; do sleep 0.02; done\n", folder.path().display());
+    let wait = format!("cd '{}'\nwhile [ ! -e go ]; do sleep 0.02; done\n", sh(folder.path()));
     fs::write(&script, wait).unwrap();
     let turn = core.prompt(other, &format!("Wait.\n/run sh {}", script.display())).await;
     core.hear::<PartChanged>(|part| matches!(part.part.read(), Ok(Part::Text(_)))).await;
@@ -283,7 +283,8 @@ async fn its_desk_tells_it_what_fails_and_what_waits_for_a_person() {
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
     let ink = routine(&core, id, hourly, "/say Why?").await;
-    let check = json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo no ink; exit 3" } });
+    let check =
+        json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo 'no ink'; exit 3" } });
     core.ask::<routines::Save>(check).await;
     core.stop().await;
     folder.journal().execute_batch(&missed(&ink)).unwrap();
@@ -348,7 +349,7 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
     assert!(said.contains("a decision card is a mochi's"), "{said}");
     for (options, text) in [(json!([]), "Go"), (json!(["go"]), "and merge")] {
         let words = json!({ "threadId": thread, "questionId": card.id, "optionIds": options, "text": text });
-        assert!(core.refused::<Answer>(words).await.message.contains("Go or Not yet"));
+        assert!(core.refused::<Answer>(words).await.message.contains("takes no free text"));
     }
 
     // The same waits for a day after a Not yet. What changed may be asked, and a Go lets it propose to do it alone.
@@ -371,5 +372,30 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
         "no card changes what it never does"
     );
     core.ask::<Request>(alone).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn its_person_and_itself_put_days_in_its_calendar() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let schedules = [
+        json!({ "kind": "monthly", "day": 14, "time": "09:00", "timezone": "Europe/Paris" }),
+        json!({ "kind": "yearly", "month": 11, "day": 14, "time": "09:00", "timezone": "Europe/Paris" }),
+        json!({ "kind": "once", "at": 4_102_444_800_000_i64 }),
+    ];
+    let before = snapshot(&core).await.routines.len();
+    let mut lines = vec![];
+    for schedule in &schedules {
+        let made = routine(&core, id, schedule.clone(), "Review.").await;
+        assert_eq!(json!(made.schedule), *schedule);
+        assert!(made.next_at.unwrap() > Time::now());
+        lines.push(format!("mochi schedule {}", json!({ "name": "Mine", "prompt": "Review.", "schedule": schedule })));
+    }
+    let said = core.answer(thread, &commands(lines)).await;
+    let shown = snapshot(&core).await.routines;
+    let mine: Vec<_> = shown.iter().filter(|it| it.name == "Mine").map(|it| json!(it.schedule)).collect();
+    assert_eq!((shown.len() - before, &*mine), (6, &schedules[..]), "{said}");
     core.stop().await;
 }
