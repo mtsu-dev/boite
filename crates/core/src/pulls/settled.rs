@@ -75,7 +75,10 @@ fn is_wanted(db: &Db, thread: &Thread) -> Result<bool> {
     let Some(project) = thread.project_id.filter(|_| has_own && thread.agent_session_id.is_none()) else {
         return Ok(false);
     };
-    let wants = |project: Project| project.auto_archive_merged_pr != Some(false) && project.path != thread.cwd;
+    let wants = |project: Project| {
+        let is_away = project.archived == Some(true) || project.path == thread.cwd;
+        !is_away && project.auto_archive_merged_pr != Some(false)
+    };
     Ok(db.find::<Project>(project)?.is_some_and(wants))
 }
 
@@ -156,13 +159,13 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
 async fn ask(app: &'static App, thread: &Thread) -> Result<()> {
     let id = thread.id;
     let project = app.read(|view| thread.project_id.map(|project| view.get::<Project>(project)).transpose())?;
-    let (Some(project), Some(branch)) = (project, &thread.branch) else { return Ok(()) };
+    let Some(project) = project else { return Ok(()) };
     let links = look(app, id, false).await?;
     if links.iter().any(|link| link.state == PullState::Open) {
         return Ok(());
     }
-    let proof = match tip(thread, branch).await? {
-        Some(tip) => heads::merged(app, Some(id), &project, branch, &tip).await,
+    let proof = match tip(thread).await? {
+        Some((tip, branch)) => heads::merged(app, Some(id), &project, branch.as_deref(), &tip).await,
         None => None,
     };
     // A merge that its folder does not prove leaves something behind. One that is closed proves nothing, ever.
@@ -192,19 +195,20 @@ async fn ask(app: &'static App, thread: &Thread) -> Result<()> {
     })
 }
 
-/// The commit a conversation is at, when all it has is in there and it is on its branch.
-async fn tip(thread: &Thread, branch: &str) -> Result<Option<String>> {
+/// The commit a conversation is at, when all it has is in there, and the branch it is on: its agent may have made
+/// another than the one it began with.
+async fn tip(thread: &Thread) -> Result<Option<(String, Option<String>)>> {
     let said = Git::at(&thread.cwd).run(["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]).await?;
-    let (said, mut tip, mut is_there) = (String::from_utf8_lossy(&said), None, false);
+    let (said, mut tip, mut branch) = (String::from_utf8_lossy(&said), None, None);
     for line in said.lines() {
         match line.strip_prefix("# ").map(|line| line.split_once(' ').unwrap_or_default()) {
             Some(("branch.oid", commit)) => tip = Some(commit.to_string()),
-            Some(("branch.head", name)) => is_there = name == branch,
+            Some(("branch.head", name)) => branch = Some(name.to_string()).filter(|name| name != "(detached)"),
             Some(_) => {}
             None => return Ok(None),
         }
     }
-    Ok(tip.filter(|_| is_there))
+    Ok(tip.map(|tip| (tip, branch)))
 }
 
 #[cfg(test)]
