@@ -2,11 +2,13 @@
 //! [closed in](crate::protected) there. A job is a row on both sides: the machine that does it [decides](here) what
 //! becomes of it, and the one that asked [keeps](there) the last it heard.
 
+mod asked;
 mod here;
 mod repository;
 mod there;
 
-pub use here::{base, checkout, ended, hear, job_of, refuse_turn};
+pub use asked::hear;
+pub use here::{base, checkout, ended, job_of, refuse_turn};
 pub use there::{flush, heard, look_again, take_job};
 
 use super::{Asking, Kept, actor, call, get, queue, side_of, watch};
