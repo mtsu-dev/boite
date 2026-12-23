@@ -21,11 +21,12 @@ use crate::{
     waits::Waits,
 };
 use api::{
-    RequestId, ThreadId, Time, TurnId,
+    ProjectId, ThreadId, Time, TurnId,
     incidents::Scope,
+    projects::Project,
     secrets::{
-        Answer, Ask, CardStatus, CommandUse, Door, Held, HeldAnswer, HeldChanged, Lifetime, List, Listed, Pending,
-        Protect, Revoke, Revoked, SecretHeld, SecretRef, Storage, Use, UseParams, Used,
+        Answer, Ask, CardId, CardStatus, CommandUse, Door, Held, HeldAnswer, HeldChanged, Lifetime, List, Listed,
+        Pending, Protect, Revoke, Revoked, SecretHeld, SecretRef, Storage, Use, UseParams, Used,
     },
     threads::{AboutParams, Thread},
     turns::Turn,
@@ -33,7 +34,8 @@ use api::{
 use mask::Known;
 use parking_lot::Mutex;
 use pastes::Paste;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use serde_json::{Value as Json, json};
+use std::{collections::HashMap, fmt::Display, sync::Arc, time::Duration};
 use uses::Value;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -46,7 +48,7 @@ pub struct Secrets {
     keys: Mutex<HashMap<SecretRef, Lent>>,
     pastes: Mutex<HashMap<SecretRef, Paste>>,
     /// The agents that wait for a card.
-    cards: Waits,
+    cards: Waits<CardId>,
 }
 
 /// A value, and what everybody may know of it.
@@ -56,6 +58,8 @@ struct Lent {
     turn: TurnId,
     /// Of one that is good for a single use: it has begun.
     is_taken: bool,
+    /// Of the same, once the launcher in front of a program refused it: that program, and no other one.
+    only_for: Option<Json>,
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -79,22 +83,32 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(list);
 }
 
-async fn list(Ctx { app, client, .. }: Ctx, _: Scope) -> Result<Listed> {
+async fn list(Ctx { app, client, .. }: Ctx, scope: Scope) -> Result<Listed> {
+    app.read(|view| match scope {
+        Scope { thread_id: Some(thread), .. } => view.get::<Thread>(thread).map(drop),
+        Scope { project_id: Some(project), .. } => view.get::<Project>(project).map(drop),
+        _ => Err(wrong("projectId", "a thread id or a project id", "expected a thread id or a project id")),
+    })?;
     let encrypted = app.hub.lock().is_sealed(client);
     Ok(Listed { secrets: [], storage: Storage::Memory, encrypted, protect_paste: true })
 }
 
-/// A value comes only from this machine, or through a link that is as good.
-pub fn check_link(app: &App, client: Option<ClientId>) -> Result<()> {
+/// A value comes only from this machine, or through a link that is as good. `otherwise` says it to the person.
+pub fn check_link(app: &App, client: Option<ClientId>, otherwise: &str) -> Result<()> {
     if !client.is_some_and(|client| app.hub.lock().is_sealed(client)) {
-        refuse!("A key only travels where nobody else can read it: type it on the computer itself, or over HTTPS.");
+        refuse!({ "field": "connection", "expected": "loopback, Tailscale or HTTPS" }, "{otherwise}");
     }
     Ok(())
 }
 
+/// What is wrong with a parameter, for the form or the agent that it came from.
+fn wrong(field: &str, expected: impl Into<Json>, why: impl Display) -> Error {
+    Error::Because(format!("{field}: {why}"), json!({ "field": field, "expected": expected.into() }))
+}
+
 fn held(
     r#ref: SecretRef,
-    request_id: RequestId,
+    request_id: CardId,
     thread_id: ThreadId,
     name: &str,
     lifetime: Lifetime,
@@ -122,7 +136,10 @@ fn held(
 fn keep(tx: &mut Tx, turn: TurnId, about: SecretHeld, value: Value) {
     let (secrets, thread) = (&tx.app.secrets, about.thread_id);
     value.cover(&secrets.known, &about.name);
-    secrets.keys.lock().insert(about.r#ref.clone(), Lent { about, value: Arc::new(value), turn, is_taken: false });
+    secrets
+        .keys
+        .lock()
+        .insert(about.r#ref.clone(), Lent { about, value: Arc::new(value), turn, is_taken: false, only_for: None });
     tell(tx, thread);
 }
 
@@ -152,21 +169,23 @@ impl Secrets {
     }
 
     /// For a use of it in this conversation. One that is good for a single use is not there for another meanwhile.
-    fn take(&self, thread: ThreadId, r#ref: &SecretRef) -> Result<Arc<Value>> {
+    fn take(&self, thread: ThreadId, r#ref: &SecretRef, now: Time) -> Result<Arc<Value>> {
         let mut keys = self.keys.lock();
         let Some(lent) = keys.get_mut(r#ref) else { return Err(gone()) };
         if lent.about.thread_id != thread {
-            refuse!("This key belongs to another conversation.");
+            let why = "this secret belongs to another conversation";
+            return Err(wrong("ref", "a ref this conversation received", why));
         }
         if lent.is_taken {
-            refuse!("This key is good for one use, which has begun.");
+            return Err(wrong("ref", "an unused ref", "this single-use secret is already in use"));
         }
+        lent.check(now)?;
         lent.is_taken = lent.about.lifetime == Lifetime::Once;
         Ok(lent.value.clone())
     }
 
     fn check(&self, r#ref: &SecretRef, now: Time) -> Result<()> {
-        self.keys.lock().get(r#ref).filter(|lent| !lent.is_over(now)).map(drop).ok_or_else(gone)
+        self.keys.lock().get(r#ref).ok_or_else(gone)?.check(now)
     }
 
     /// The core ends, and its memory outlives it by a moment.
@@ -179,6 +198,15 @@ impl Secrets {
 impl Lent {
     fn is_over(&self, now: Time) -> bool {
         self.about.expires_at.is_some_and(|at| at <= now)
+    }
+
+    fn check(&self, now: Time) -> Result<()> {
+        if self.is_over(now) {
+            let after = if self.about.lifetime == Lifetime::Hour { "an hour" } else { "ten minutes" };
+            let why = format!("this secret expired after {after} and was erased; ask for it again");
+            return Err(wrong("ref", "a live ref", why));
+        }
+        Ok(())
     }
 }
 
@@ -193,6 +221,24 @@ impl Loan {
     /// Whether it may still go, asked right before it does.
     fn check(&self) -> Result<()> {
         self.app.secrets.check(&self.r#ref, Time::now())
+    }
+
+    /// Whether this program may have it.
+    fn is_for(&self, program: &Json) -> Result<()> {
+        let keys = self.app.secrets.keys.lock();
+        if keys.get(&self.r#ref).and_then(|lent| lent.only_for.as_ref()).is_some_and(|only| only != program) {
+            refuse!(
+                { "field": "use", "expected": "the original action, command, args and cwd" },
+                "ref: retry the same recipient after a launcher version refusal, or ask for a new ref"
+            );
+        }
+        Ok(())
+    }
+
+    fn keep_for(&self, program: Json) {
+        if let Some(lent) = self.app.secrets.keys.lock().get_mut(&self.r#ref).filter(|lent| lent.is_taken) {
+            lent.only_for.get_or_insert(program);
+        }
     }
 
     /// It went.
@@ -222,24 +268,30 @@ impl Drop for Loan {
 }
 
 fn gone() -> Error {
-    Error::Refused(
-        "This key is gone: it was used, its time was over, or it was taken back. Ask for it again with boite secret ask."
-            .into(),
-    )
+    wrong("ref", "a live ref", "this secret was erased or never existed; ask for it again")
 }
 
 async fn lend(ctx: Ctx, asked: UseParams) -> Result<Used> {
-    let cwd = files::folder(ctx.app, asked.thread_id).await?;
-    let value = ctx.app.secrets.take(asked.thread_id, &asked.r#ref)?;
+    let thread_id = asked.thread_id;
+    if ctx.app.read(|view| view.get::<Thread>(thread_id))?.archived {
+        refuse!(
+            { "threadId": thread_id, "field": "archived", "expected": false },
+            "an archived conversation uses no secret"
+        );
+    }
+    let cwd = files::folder(ctx.app, thread_id).await?;
+    let value = ctx.app.secrets.take(thread_id, &asked.r#ref, Time::now())?;
     let loan = Loan { app: ctx.app, value, r#ref: asked.r#ref };
     Ok(match asked.r#use {
         Door::Write(asked) => {
             let (path, replaced) = uses::write(&cwd, asked, loan).await?;
             Used::Write { path: path.to_string_lossy().into(), replaced }
         }
-        Door::Run(asked) if asked.r#as.is_none() || asked.check_args.is_some() => {
-            return Err(Error::Invalid("secrets.use: run takes the variable `as`, and checks nothing".into()));
+        Door::Run(CommandUse { check_args: Some(_), .. }) => {
+            let why = "expected a list of strings for a pipe recipient check";
+            return Err(wrong("checkArgs", "string[] on pipe", why));
         }
+        Door::Run(CommandUse { r#as: None, .. }) => return Err(uses::not_a_variable("as")),
         Door::Run(asked) => Used::Run(uses::run(ctx, &cwd, asked, loan).await?),
         Door::Pipe(asked) => Used::Pipe(uses::run(ctx, &cwd, CommandUse { r#as: None, ..asked }, loan).await?),
     })
@@ -251,7 +303,6 @@ pub fn turn_over(tx: &mut Tx, turn: &Turn) -> Result<()> {
     // Only the one that runs has cards.
     if turn.started_at.is_some() {
         cards::close_all(tx, CardStatus::Cancelled, "thread = ?1", [thread])?;
-        tx.execute("DELETE FROM secret_requests WHERE thread = ?1", [thread])?;
     }
     pastes::forget(tx, |place| place.is_sent_for(id));
     erase(tx, |lent| lent.turn == id && matches!(lent.about.lifetime, Lifetime::Once | Lifetime::Turn));
@@ -261,9 +312,15 @@ pub fn turn_over(tx: &mut Tx, turn: &Turn) -> Result<()> {
 /// A conversation goes away. Nothing that was lent to it stays.
 pub fn conversation_over(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     cards::close_all(tx, CardStatus::Cancelled, "thread = ?1", [thread])?;
+    tx.execute("DELETE FROM secret_requests WHERE thread = ?1", [thread])?;
     pastes::forget(tx, |place| place.is_in(thread));
     erase(tx, |lent| lent.about.thread_id == thread);
     Ok(())
+}
+
+/// A project goes away, and with it what was pasted for the conversations it was yet to have.
+pub fn project_over(tx: &Tx, project: ProjectId) {
+    pastes::forget(tx, |place| place.is_for_new_in(project));
 }
 
 /// Closes the cards that waited too long, and erases the values whose time is over.
@@ -285,7 +342,11 @@ fn set_timer(tx: &mut Tx) -> Result<()> {
 
 /// The agents that waited for a card lost sight of it with the last core.
 pub fn recover(app: &'static App) -> Result<()> {
-    app.write(|tx| cards::close_all(tx, CardStatus::Cancelled, "true", []))
+    app.write(|tx| {
+        cards::close_all(tx, CardStatus::Cancelled, "true", [])?;
+        tx.execute("DELETE FROM secret_requests", [])?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -299,14 +360,19 @@ mod tests {
         for (lifetime, minutes) in [(Lifetime::Once, Some(10)), (Lifetime::Hour, Some(60)), (Lifetime::Turn, None)] {
             let (secrets, own) = (Secrets::default(), SecretRef::new(""));
             let typed: Typed = serde_json::from_str("\"a-key-of-a-person\"").unwrap();
-            let about = held(own.clone(), RequestId::new(), thread, "KEY", lifetime, now);
-            let lent =
-                Lent { about, value: Arc::new(Value::new(typed).unwrap()), turn: TurnId::new(), is_taken: false };
+            let about = held(own.clone(), CardId::new(), thread, "KEY", lifetime, now);
+            let lent = Lent {
+                about,
+                value: Arc::new(Value::new(typed).unwrap()),
+                turn: TurnId::new(),
+                is_taken: false,
+                only_for: None,
+            };
             secrets.keys.lock().insert(own.clone(), lent);
 
-            assert!(secrets.take(ThreadId::new(), &own).is_err(), "of another conversation");
-            assert!(secrets.take(thread, &own).is_ok());
-            assert_eq!(secrets.take(thread, &own).is_err(), lifetime == Lifetime::Once, "while it is used");
+            assert!(secrets.take(ThreadId::new(), &own, now).is_err(), "of another conversation");
+            assert!(secrets.take(thread, &own, now).is_ok());
+            assert_eq!(secrets.take(thread, &own, now).is_err(), lifetime == Lifetime::Once, "while it is used");
             let after = MINUTE * minutes.unwrap_or(60 * 24);
             assert!(secrets.check(&own, now + (after - Duration::from_millis(1))).is_ok(), "{lifetime:?}");
             assert_eq!(secrets.check(&own, now + after).is_err(), minutes.is_some(), "{lifetime:?}");

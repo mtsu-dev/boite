@@ -3,14 +3,16 @@
 use crate::os::Group;
 use anyhow::{Context, Result, bail};
 use std::{
-    env, io,
+    env,
+    future::Ready,
+    io,
     path::{Path, PathBuf},
     process::{ExitStatus, Output, Stdio},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::Command,
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{ChildStdout, Command},
     time::timeout,
 };
 
@@ -71,32 +73,58 @@ pub struct Captured {
     pub is_cut: bool,
 }
 
+/// What a command says first, before it is given anything. Gives what goes in front of its input, or nothing at all when
+/// it is to have none.
+type Greet = fn(&mut BufReader<ChildStdout>) -> Ready<Option<Vec<u8>>>;
+
 /// Runs a command for whoever waits for it: all it started ends with it at its limit, and when nobody waits any more.
 /// Of each output it keeps the first `most` bytes. `started` is called once it runs.
 pub async fn capture(
-    mut command: Command,
+    command: Command,
     input: &[u8],
     limit: Duration,
     most: usize,
     started: impl FnOnce(),
 ) -> Result<Captured> {
+    capture_after(command, input, limit, most, started, None::<Greet>).await
+}
+
+/// The same for one that is not given its input before it said something: `greet` reads that.
+pub async fn capture_after(
+    mut command: Command,
+    input: &[u8],
+    limit: Duration,
+    most: usize,
+    started: impl FnOnce(),
+    greet: Option<impl AsyncFnOnce(&mut BufReader<ChildStdout>) -> Option<Vec<u8>>>,
+) -> Result<Captured> {
     let program = command.as_std().get_program().to_string_lossy().into_owned();
-    command.stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() });
+    command.stdin(if input.is_empty() && greet.is_none() { Stdio::null() } else { Stdio::piped() });
     command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let (mut child, group) = Group::spawn(&mut command).with_context(|| format!("could not run {program}"))?;
     let mut group = Leash(Some(group));
     started();
     let (out, err) = (child.stdout.take().expect("it is piped"), child.stderr.take().expect("it is piped"));
     let (mut stdout, mut stderr, stdin) = (vec![], vec![], child.stdin.take());
-    let feed = async move {
-        // One that ends before it read everything says why itself.
-        if let Some(mut stdin) = stdin {
-            let _ = stdin.write_all(input).await;
-        }
+    let talk = async {
+        let mut out = BufReader::new(out);
+        let first = match greet {
+            Some(greet) => greet(&mut out).await,
+            None => Some(vec![]),
+        };
+        let feed = async move {
+            // One that ends before it read everything says why itself.
+            if let (Some(mut stdin), Some(first)) = (stdin, first)
+                && stdin.write_all(&first).await.is_ok()
+            {
+                let _ = stdin.write_all(input).await;
+            }
+        };
+        tokio::join!(feed, keep(out, &mut stdout, most)).1
     };
-    let work = async { tokio::join!(feed, child.wait(), keep(out, &mut stdout, most), keep(err, &mut stderr, most)) };
+    let work = async { tokio::join!(child.wait(), talk, keep(err, &mut stderr, most)) };
     let (status, is_cut) = match timeout(limit, work).await {
-        Ok((_, status, out, err)) => {
+        Ok((status, out, err)) => {
             // What it leaves behind on purpose may stay.
             group.0 = None;
             (Some(status?), out? | err?)

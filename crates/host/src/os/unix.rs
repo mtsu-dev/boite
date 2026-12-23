@@ -37,7 +37,9 @@ use std::{
     time::Duration,
 };
 use system::Family;
-pub use system::{Changes, FOLLOWS, Orphans, Table, Tree, graphics, identity, machine, share_memory, start_key};
+pub use system::{
+    Changes, FOLLOWS, Orphans, Table, Tree, graphics, identity, launcher, machine, share_memory, start_key,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
@@ -325,6 +327,29 @@ pub fn open(mut command: Command, size: Size, _memory: Option<u64>) -> io::Resul
         screen: Some(screen),
         exit: Box::pin(async move { child.wait().await.map(exit).unwrap_or_default() }),
     })
+}
+
+/// What a launcher says of itself, on descriptor 3 of its own.
+pub struct Report(io::PipeReader);
+
+impl Report {
+    pub fn open(command: &mut Command) -> io::Result<Self> {
+        let (report, end) = io::pipe()?;
+        ioctl_fionbio(&report, true)?;
+        let end = fcntl_dupfd_cloexec(end, 10)?;
+        // SAFETY: as for the browser below.
+        unsafe {
+            command.pre_exec(move || Ok(dup2(&end, &mut ManuallyDrop::new(OwnedFd::from_raw_fd(3)))?));
+        }
+        Ok(Self(report))
+    }
+
+    /// The little there is by now: what the launcher started may keep the other end open.
+    pub fn read(mut self) -> String {
+        let mut said = [0; 3];
+        let read = io::Read::read(&mut self.0, &mut said).unwrap_or(0);
+        String::from_utf8_lossy(&said[..read]).into_owned()
+    }
 }
 
 /// Starts a browser, which reads its orders from descriptor 3 and answers on descriptor 4.
