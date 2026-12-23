@@ -2,6 +2,7 @@ import type { Journal } from '../journal.ts';
 import { deleteComposerInput } from './composer-assets.ts';
 import { eraseThreadApps } from './panel-apps.ts';
 import type { ReadAhead } from './read-ahead.ts';
+import { bytesOf } from './statements.ts';
 import { messageOfError } from './stream-buffer.ts';
 import { rewindTrailCursor } from './trail.ts';
 import { eraseThreadUsage } from './usage-slots.ts';
@@ -31,8 +32,8 @@ interface HistoryTable {
   rows: string;
   /** What a slice names its rows by: a table without rowids goes by message. */
   key: 'rowid' | 'message_id';
-  /** What a row holds, read from its header alone. */
-  bytes: string;
+  /** The column that holds nearly all of a row, if one does: its size is the row's (`bytesOf`). */
+  value?: string;
   /** Reads, for a row `r`, the pages its deletion reads: its values, its index entries, what its triggers look up. */
   touch: string;
 }
@@ -42,16 +43,16 @@ interface HistoryTable {
  * of it. Deleting a row reads every page of its values to free them.
  */
 const HISTORY: readonly HistoryTable[] = [
-  { table: 'part_blobs', rows: 'thread_id = ?1', key: 'rowid', bytes: 'octet_length(data)',
+  { table: 'part_blobs', rows: 'thread_id = ?1', key: 'rowid', value: 'data',
     touch: 'unicode(r.data), (SELECT 1 FROM part_blobs x WHERE x.message_id = r.message_id AND x.part_index = r.part_index AND x.field = r.field)' },
-  { table: 'media_displays', rows: 'thread_id = ?1', key: 'message_id', bytes: 'octet_length(data)', touch: 'unicode(r.data)' },
-  { table: 'messages', rows: 'thread_id = ?1', key: 'rowid', bytes: 'octet_length(parts)',
+  { table: 'media_displays', rows: 'thread_id = ?1', key: 'message_id', value: 'data', touch: 'unicode(r.data)' },
+  { table: 'messages', rows: 'thread_id = ?1', key: 'rowid', value: 'parts',
     touch: `unicode(r.parts), (SELECT 1 FROM messages x WHERE x.id = r.id), (SELECT 1 FROM native_agent_messages x WHERE x.message_id = r.id),
       (SELECT 1 FROM message_compactions x WHERE x.message_id = r.id), (SELECT 1 FROM message_uploads x WHERE x.message_id = r.id),
       (SELECT x.created_at FROM message_search_keys x WHERE x.message_id = r.id)` },
-  { table: 'events', rows: 'thread_id = ?1', key: 'rowid', bytes: 'octet_length(payload)', touch: 'unicode(r.payload)' },
-  { table: 'processes', rows: TRACE, key: 'rowid', bytes: '0', touch: 'r.io_bytes' },
-  { table: 'command_lines', rows: TRACE, key: 'rowid', bytes: 'octet_length(text)', touch: 'unicode(r.text)' },
+  { table: 'events', rows: 'thread_id = ?1', key: 'rowid', value: 'payload', touch: 'unicode(r.payload)' },
+  { table: 'processes', rows: TRACE, key: 'rowid', touch: 'r.io_bytes' },
+  { table: 'command_lines', rows: TRACE, key: 'rowid', value: 'text', touch: 'unicode(r.text)' },
 ];
 
 /** What one slice deletes at most: this many rows, or the first ones that hold this many bytes. A larger row goes alone. */
@@ -107,9 +108,14 @@ const TOUCH_TURNS = `SELECT unicode(t.usage), unicode(t.execution), unicode(t.ch
     (SELECT 1 FROM turn_requests x WHERE x.thread_id = t.thread_id AND x.request_id = '')
   FROM thread_deletions d CROSS JOIN turns t ON t.thread_id = d.thread_id WHERE d.root_id = ?`;
 
+/** The bytes of a row of a table, in SQL. */
+const rowBytes = (journal: Journal, { value }: HistoryTable): string => value === undefined ? '0' : bytesOf(journal.db, value);
+
 /** What a thread holds in a table, counted to one row past a slice. */
-const sizeOf = ({ table, rows, bytes }: HistoryTable): string =>
-  `SELECT count(*) AS rows, total(bytes) AS bytes FROM (SELECT ${bytes} AS bytes FROM ${table} WHERE ${rows} LIMIT ${SLICE_ROWS + 1})`;
+const sizeOf = (journal: Journal, from: HistoryTable): string => {
+  const { table, rows } = from;
+  return `SELECT count(*) AS rows, total(bytes) AS bytes FROM (SELECT ${rowBytes(journal, from)} AS bytes FROM ${table} WHERE ${rows} LIMIT ${SLICE_ROWS + 1})`;
+};
 
 interface Size { rows: number; bytes: number }
 
@@ -122,16 +128,17 @@ function stillFits(sum: Size, size: Size): boolean {
 
 function fitsOneSlice(journal: Journal, threadIds: string[]): boolean {
   const sum: Size = { rows: 0, bytes: 0 };
-  return threadIds.every(id => HISTORY.every(from => stillFits(sum, journal.db.query(sizeOf(from)).get(id) as Size)));
+  return threadIds.every(id => HISTORY.every(from => stillFits(sum, journal.db.query(sizeOf(journal, from)).get(id) as Size)));
 }
 
 /** Has the Worker read what `eraseThreads` deletes at once of the family of `rootId`. */
-export async function readFamilyAhead(ahead: ReadAhead, rootId: string): Promise<void> {
+export async function readFamilyAhead(journal: Journal, rootId: string): Promise<void> {
+  const { ahead } = journal, sizes = HISTORY.map(from => sizeOf(journal, from));
   await ahead.rows(TOUCH_TURNS, rootId);
   const ids = (await ahead.rows<{ id: string }>('SELECT thread_id AS id FROM thread_deletions WHERE root_id = ?', rootId) ?? []).map(row => row.id);
   const sum: Size = { rows: 0, bytes: 0 };
-  for (const id of ids) for (const from of HISTORY) {
-    const size = (await ahead.rows<Size>(sizeOf(from), id))?.[0];
+  for (const id of ids) for (const sql of sizes) {
+    const size = (await ahead.rows<Size>(sql, id))?.[0];
     if (size === undefined || !stillFits(sum, size)) return;
   }
   for (const id of ids) for (const { table, rows, touch } of HISTORY) await ahead.rows(`SELECT ${touch} FROM ${table} r WHERE ${rows}`, id);
@@ -154,8 +161,9 @@ export async function eraseHistoryOnce(journal: Journal, ahead?: ReadAhead): Pro
   if (journal.isClosed()) return false;
   const id = nextPending(journal);
   if (id === null) return false;
-  for (const { table, rows, key, bytes, touch } of HISTORY) {
-    const pick = `SELECT ${key} AS key, ${bytes} AS bytes FROM ${table} WHERE ${rows} LIMIT ${SLICE_ROWS}`;
+  for (const from of HISTORY) {
+    const { table, rows, key, touch } = from;
+    const pick = `SELECT ${key} AS key, ${rowBytes(journal, from)} AS bytes FROM ${table} WHERE ${rows} LIMIT ${SLICE_ROWS}`;
     const found = await ahead?.rows<Picked>(pick, id) ?? null;
     if (journal.isClosed()) return false;
     const picked = found ?? journal.timed('deleted history erase', () => journal.db.query(pick).all(id) as Picked[]);
@@ -166,8 +174,11 @@ export async function eraseHistoryOnce(journal: Journal, ahead?: ReadAhead): Pro
     await ahead?.rows(`SELECT ${touch} FROM ${table} r WHERE r.${key} IN (SELECT value FROM json_each(?))`, list);
     if (journal.isClosed()) return false;
     journal.timed('deleted history erase', () => journal.db.transaction(() => {
-      if (table === 'messages') journal.db.query('DELETE FROM native_agent_messages WHERE message_id IN (SELECT id FROM messages WHERE rowid IN (SELECT value FROM json_each(?)))').run(list);
       // A rowid may name another thread's row by now: only this one's go.
+      if (table === 'messages') {
+        journal.db.query(`DELETE FROM native_agent_messages WHERE thread_id = ?1
+          AND message_id IN (SELECT id FROM messages WHERE thread_id = ?1 AND rowid IN (SELECT value FROM json_each(?2)))`).run(id, list);
+      }
       journal.db.query(`DELETE FROM ${table} WHERE ${rows} AND ${key} IN (SELECT value FROM json_each(?2))`).run(id, list);
       if (table === 'events') rewindTrailCursor(journal.db);
     })());

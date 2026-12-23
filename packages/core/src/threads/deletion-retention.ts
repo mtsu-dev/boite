@@ -18,7 +18,7 @@ export function scheduleThreadDeletionRetention(core: Core, everyMs = 60_000): (
     try {
       let root = expiredFamilies(core)[0];
       for (let first = startup; root !== undefined; root = expiredFamilies(core)[0], first = false) {
-        if (!first) await readFamilyAhead(core.journal.ahead, root);
+        if (!first) await readFamilyAhead(core.journal, root);
         // Restored meanwhile, or no longer expired: the purge reads the trash again.
         if (stopped) return;
         const family = root;

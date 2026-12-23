@@ -55,6 +55,29 @@ export function runWrite(db: Database, sql: string, ...params: SQLQueryBindings[
   }
 }
 
+/** Whether the SQLite of a connection has `octet_length`, asked once. */
+const octets = new WeakMap<Database, boolean>();
+
+/**
+ * SQL for the bytes `value` holds. `octet_length` (SQLite 3.43+) reads them
+ * from the row's header; an older system SQLite, such as macOS 13's (3.39.5),
+ * has no such function and reads the whole value.
+ */
+export function bytesOf(db: Database, value: string): string {
+  let known = octets.get(db);
+  if (known === undefined) {
+    try {
+      db.query("SELECT octet_length('')").get();
+      known = true;
+    } catch (error) {
+      if (!(error instanceof Error) || !/no such function/i.test(error.message)) throw error;
+      known = false;
+    }
+    octets.set(db, known);
+  }
+  return known ? `octet_length(${value})` : `length(CAST(${value} AS BLOB))`;
+}
+
 /** Runs synchronous work and tells `note` what it took, for the stall report (`loop-watch.ts`). */
 export function timedBy(note: ((label: string, ms: number) => void) | undefined): <T>(label: string, run: () => T) => T {
   if (note === undefined) return (_label, run) => run();

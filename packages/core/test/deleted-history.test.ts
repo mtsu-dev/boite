@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ThreadSummary } from '@boite/contracts';
+import type { MessagePart, ThreadSummary } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { ReadAhead } from '../src/journal/read-ahead.ts';
 import { eraseHistoryOnce } from '../src/journal/thread-erase.ts';
@@ -14,7 +14,7 @@ const HISTORY = ['messages', 'part_blobs', 'events', 'processes', 'command_lines
 const rows = (journal: Journal, table: string, threadId: string): number =>
   (journal.db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE thread_id = ?`).get(threadId) as { n: number }).n;
 const history = (journal: Journal, threadId: string): number => HISTORY.reduce((sum, table) => sum + rows(journal, table, threadId), 0);
-const messageBytes = (journal: Journal): number => (journal.db.query('SELECT total(octet_length(parts)) AS n FROM messages').get() as { n: number }).n;
+const messageBytes = (journal: Journal): number => (journal.db.query('SELECT total(length(CAST(parts AS BLOB))) AS n FROM messages').get() as { n: number }).n;
 
 /** A conversation of `count` turns, each with an answer of `size` characters, a tool output kept apart, an event and a process. */
 function converse(journal: Journal, thread: ThreadSummary, count: number, size = 10): void {
@@ -86,22 +86,25 @@ test('a purged family is gone at once, and its history follows in slices that a 
   } finally { journal.close(); }
 });
 
+/** Purges a family of 6 long answers, one of 2 MB, and returns the 100 KB of messages each slice freed. */
+async function freedBySlice(journal: Journal, ahead?: ReadAhead): Promise<number[]> {
+  const root = threadRow('root');
+  converse(journal, root, 6, 200_000);
+  journal.db.query("UPDATE messages SET parts = json_array(json_object('type', 'text', 'text', ?)) WHERE id = 'msg_root_4'").run('z'.repeat(2_000_000));
+  trash(journal, root, [root]);
+  expect(journal.purgeDeletedThreads(1, undefined, { historyLater: true })).toBe(1);
+  const freed: number[] = [];
+  for (let before = messageBytes(journal); await eraseHistoryOnce(journal, ahead);) {
+    const after = messageBytes(journal);
+    if (after !== before) freed.push(Math.round((before - after) / 100_000));
+    before = after;
+  }
+  return freed;
+}
+
 test('a slice stops at the bytes it may free, and a message larger than that goes alone', async () => {
   const journal = new Journal(file);
-  try {
-    const root = threadRow('root');
-    converse(journal, root, 6, 200_000);
-    journal.db.query("UPDATE messages SET parts = json_array(json_object('type', 'text', 'text', ?)) WHERE id = 'msg_root_4'").run('z'.repeat(2_000_000));
-    trash(journal, root, [root]);
-    journal.purgeDeletedThreads(1, undefined, { historyLater: true });
-    const freed: number[] = [];
-    for (let before = messageBytes(journal); await eraseHistoryOnce(journal);) {
-      const after = messageBytes(journal);
-      if (after !== before) freed.push(Math.round((before - after) / 100_000));
-      before = after;
-    }
-    expect(freed).toEqual([4, 4, 20, 2]);
-  } finally { journal.close(); }
+  try { expect(await freedBySlice(journal)).toEqual([4, 4, 20, 2]); } finally { journal.close(); }
 });
 
 test('a short family goes whole in the transaction that removes it', async () => {
@@ -125,10 +128,28 @@ class Meanwhile extends ReadAhead {
   }
 }
 
+test('an SQLite without octet_length, as older than 3.43, purges in the same slices', async () => {
+  const journal = new Journal(file);
+  try {
+    const query = journal.db.query.bind(journal.db), asked: string[] = [];
+    journal.db.query = ((sql: string) => {
+      if (sql.includes('octet_length')) throw new Error('no such function: octet_length');
+      return query(sql);
+    }) as typeof journal.db.query;
+    const ahead = new Meanwhile(sql => asked.push(sql));
+    expect(await freedBySlice(journal, ahead)).toEqual([4, 4, 20, 2]);
+    expect(history(journal, 'root')).toBe(0);
+    // The Worker's connection has the same SQLite.
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.filter(sql => sql.includes('octet_length'))).toEqual([]);
+  } finally { journal.close(); }
+});
+
 test('a row that another conversation took while a slice was read stays', async () => {
   const journal = new Journal(file);
   try {
     const root = threadRow('root'), kept = threadRow('kept');
+    const parts: MessagePart[] = [{ type: 'text', text: 'kept' }, { type: 'tool', toolId: 'review', name: 'Agent', input: { prompt: 'Review' }, output: 'done', status: 'done' }];
     converse(journal, root, 70);
     journal.db.query("DELETE FROM part_blobs WHERE thread_id = 'root'").run();
     trash(journal, root, [root]);
@@ -140,13 +161,15 @@ test('a row that another conversation took while a slice was read stays', async 
       const { row } = journal.db.query("SELECT rowid AS row FROM messages WHERE id = 'msg_root_0'").get() as { row: number };
       journal.db.query("DELETE FROM messages WHERE id = 'msg_root_0'").run();
       journal.putThread(kept);
-      journal.putMessage({ id: 'msg_kept', threadId: 'kept', turnId: 'trn_kept', role: 'assistant', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: 'kept' }] });
+      journal.putMessage({ id: 'msg_kept', threadId: 'kept', turnId: 'trn_kept', role: 'assistant', state: 'complete', createdAt: 1, parts });
       journal.db.query("UPDATE messages SET rowid = ? WHERE id = 'msg_kept'").run(row);
     });
     while (await eraseHistoryOnce(journal, ahead)) { /* one slice */ }
     expect(taken).toBe(true);
     expect(history(journal, 'root')).toBe(0);
-    expect(journal.getMessage('msg_kept')?.parts).toEqual([{ type: 'text', text: 'kept' }]);
+    expect(journal.getMessage('msg_kept')?.parts).toEqual(parts);
+    // Its agent call keeps what names it too.
+    expect(rows(journal, 'native_agent_messages', 'kept')).toBe(1);
   } finally { journal.close(); }
 });
 

@@ -295,8 +295,9 @@ then on it is gone for everyone. A history that fits one slice (64 rows and 512
 KiB) goes with it. A longer one is named by a `thread-erase:<thread id>` setting,
 and its messages, values, events and trace follow one slice per transaction, 50
 ms apart (`journal/thread-erase.ts`). The setting goes with the last slice, so a
-core stopped in between takes the rest up 30 s after its next start. Reads and
-restoration also check expiry.
+core stopped in between takes the rest up 30 s after its next start. A row's size
+comes from its header, or from its value read whole on an SQLite before 3.43,
+which has no `octet_length`. Reads and restoration also check expiry.
 A removed project's pending deletions expire on their own schedule. Files, worktrees and branches
 stay on disk; the
 [settled worktree cleanup](development.md#settled-worktree-cleanup) later removes
@@ -408,7 +409,9 @@ Worker read the rows first on a read-only connection, one per read; the core
 then runs its own statement, which finds the pages in the system's cache. Only
 that statement decides and writes, so an answer is never older than the journal,
 and a Worker that is late, fails or is absent costs time, not correctness. It
-starts at the first read and ends after 15 s without one.
+starts at the first read and ends after 15 s without one. A read not over after
+60 s is left to the core, with those that wait behind it, and no other is sent
+until it ends: the Worker cannot stop inside a read.
 
 A journal has two of them. `ahead` serves the background passes: the purge, its
 slices and the old values. `pages` serves what someone waits for. A request on a
@@ -420,10 +423,11 @@ a Worker. The handler itself stays synchronous, so a snapshot still leaves in
 the tick it was read in, with the text still in memory, and the frames a
 connection sent after it wait their turn.
 
-Reading another agent's conversation always asks for its rows first and checks
-permission after they are read. The Worker and the page take the same walk: the
-rows of the conversation from its end, in the order they were written, until the
-page is full. An older page skips the rows written since by the date the search
+Reading another agent's conversation always asks for its rows first. Permission
+is checked before they are asked for, and again once they are read, on the state
+of that moment. The Worker and the page take the same walk: the rows of the
+conversation from its end, in the order they were written, until the page is
+full. An older page skips the rows written since by the date the search
 index keeps, and reads a row's own only for a message that is not in it. Only
 the messages shown are read whole.
 
