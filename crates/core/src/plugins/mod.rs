@@ -47,8 +47,8 @@ use std::{
 use tokio::sync::Notify;
 
 pub use access::{actor, check, holder};
-pub use choices::{Choices, Runs};
 pub use adds::{expand, guide, slash_commands};
+pub use choices::{Choices, Runs};
 pub use gateway::recover;
 pub use manifest::is_id;
 pub use pools::is_held;

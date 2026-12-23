@@ -6,6 +6,7 @@ use super::{
     *,
 };
 use crate::{core::soon, internet::Internet};
+use api::accounts::Add;
 use api::gateway::{Move, MovePlan};
 use api::plugins::{Gateway, Install, SetEnabled, Uninstall};
 use std::{
@@ -205,8 +206,10 @@ async fn the_logins_of_this_machine_move_into_it() {
         "openai": { "name": "OpenAI", "api": "https://api.openai.com/v1", "npm": "@ai-sdk/openai" },
     });
     write(folder.path(), "cache/opencode/models.json", catalog.to_string());
-    write(folder.path(), "bin/codex", "#!/bin/sh\n");
-    fs::set_permissions(place("bin/codex"), fs::Permissions::from_mode(0o755)).unwrap();
+    for agent in ["bin/claude", "bin/codex", "bin/opencode"] {
+        write(folder.path(), agent, "#!/bin/sh\n");
+        fs::set_permissions(place(agent), fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let git = ("BOITE_GIT", place("git"));
     let web = ("BOITE_WEB", internet.address.clone());
     let homes = [
@@ -218,6 +221,9 @@ async fn the_logins_of_this_machine_move_into_it() {
         ("PATH", format!("{}:/usr/bin:/bin", place("bin"))),
     ];
     let core = Core::start_with(&folder, homes.into_iter().chain([git, web, own])).await;
+    // An account of its own that nobody signed in yet.
+    core.ask::<Add>(json!({ "providerId": "codex", "label": "Second" })).await;
+    core.ask::<Add>(json!({ "providerId": "opencode", "label": "Own", "useDefaultLocation": true })).await;
     let nowhere = core.ask::<MovePlan>(json!({ "target": "plugin" })).await;
     assert_eq!((nowhere.origin, nowhere.management_token), (None, false));
     let refused = core.refused::<Move>(json!({ "ids": ["x"], "target": "plugin" })).await.message;

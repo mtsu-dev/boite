@@ -105,7 +105,8 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     listed["updates"] = json!({ "repository": "https://example.com/owner/tell", "ref": "main" });
     write(folder.path(), "list.json", json!([listed]).to_string());
     let list = folder.path().join("list.json").to_str().unwrap().to_string();
-    let mut core = online(&folder, &internet, Some(("BOITE_RECOMMENDED", list))).await;
+    let list = ("BOITE_RECOMMENDED", list);
+    let mut core = online(&folder, &internet, Some(list.clone())).await;
     let state = row(&core, "tell").await.unwrap();
     assert_eq!((&state["status"], &state["availableVersion"]), (&json!("not-installed"), &json!("1.0.0")));
 
@@ -123,6 +124,9 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     internet.put("dl.test/tell-2", "#!/bin/sh\necho two");
     let newer = shipped("tell", "1.1.0", "dl.test/tell-2", b"#!/bin/sh\necho two");
     published(&folder, "owner/tell", &[("boite-plugin.json", &newer.to_string())]);
+    // A look right after another is the same one, but this core never looked.
+    core.stop().await;
+    let core = online(&folder, &internet, Some(list.clone())).await;
     core.ask::<CheckUpdates>(json!({ "id": "tell" })).await;
     let state = row(&core, "tell").await.unwrap();
     assert_eq!(state["availableVersion"], "1.1.0", "{state}");
@@ -130,10 +134,25 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     assert_eq!(settled(&core, "tell").await["version"], "1.1.0");
     assert_eq!(boite(&folder, &["tell-tell"]).unwrap(), "two");
 
+    // What came is not what was said: nothing of it stays, and the one before goes on.
+    internet.put("dl.test/tell-3", "#!/bin/sh\necho three");
+    let other = shipped("tell", "1.1.5", "dl.test/tell-3", b"#!/bin/sh\necho two");
+    published(&folder, "owner/tell", &[("boite-plugin.json", &other.to_string())]);
+    core.stop().await;
+    let core = online(&folder, &internet, Some(list.clone())).await;
+    core.ask::<CheckUpdates>(json!({ "id": "tell" })).await;
+    core.ask::<Install>(json!({ "id": "tell" })).await;
+    let state = settled(&core, "tell").await;
+    assert_eq!((&state["status"], &state["version"]), (&json!("error"), &json!("1.1.0")), "{state}");
+    assert!(state["error"].as_str().unwrap().contains("does not match the one its manifest publishes"), "{state}");
+    assert_eq!(boite(&folder, &["tell-tell"]).unwrap(), "two");
+
     // One that asks for more is only told of.
     let mut wider = shipped("tell", "1.2.0", "dl.test/tell-2", b"#!/bin/sh\necho two");
     wider["permissions"] = json!(["threads.read"]);
     published(&folder, "owner/tell", &[("boite-plugin.json", &wider.to_string())]);
+    core.stop().await;
+    let core = online(&folder, &internet, Some(list)).await;
     core.ask::<CheckUpdates>(json!({ "id": "tell" })).await;
     let state = row(&core, "tell").await.unwrap();
     assert_eq!(state["availableVersion"], "1.1.0", "{state}");
@@ -165,7 +184,7 @@ async fn a_record_that_no_longer_holds_is_shown_and_can_go() {
             (platform.to_string(), json!({ "url": "https://example.com/it", "sha256": "0".repeat(64) }))
         });
         let manifest = json!({ "schema": schema, "id": id, "name": id, "description": "It.", "version": "1.0.0",
-            "homepage": "https://example.com/it", "license": "MIT", "executable": id,
+            "homepage": "https://example.com/it", "executable": id,
             "artifacts": Value::from_iter(platforms), "provides": { "accountPools": { "providers": providers } } });
         let record = json!({ "schema": 1, "origin": "url", "installedAt": 1, "manifest": manifest,
             "source": { "url": "https://example.com/it", "ref": "HEAD", "commit": "c".repeat(40) } });

@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn only_where_it_listens_is_ours_to_write() {
-        let file = std::env::temp_dir().join(format!("boite-gateway-{}.toml", std::process::id()));
+        let file = env::temp_dir().join(format!("boite-gateway-{}.toml", std::process::id()));
         configure(&file, 8787).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(text.lines().nth(2), Some("listen = \"127.0.0.1:8787\""), "{text}");

@@ -177,8 +177,14 @@ mod tests {
 
     #[test]
     fn the_first_ones_stay_when_there_are_too_many() {
-        let rows = |count: usize, of: &str| (0..count).map(|n| json!({ "id": format!("{of}-{n}"), "label": "L",
-            "used_percent": n })).collect::<Vec<_>>();
+        let rows = |count: usize, of: &str| {
+            (0..count)
+                .map(|n| {
+                    json!({ "id": format!("{of}-{n}"), "label": "L",
+            "used_percent": n })
+                })
+                .collect::<Vec<_>>()
+        };
         let mut entries = rows(1050, "entry");
         entries[0]["windows"] = json!(rows(64, "window"));
         let more = (0..40).map(|n| json!({ "provider": format!("more-{n}"), "entries": rows(1, "later") }));
@@ -190,9 +196,7 @@ mod tests {
 
     #[test]
     fn an_account_that_waits_is_not_one_that_cannot_be_read() {
-        let said = |entries: Value, display: &str| {
-            json!({ "providers": [{ "provider": "claude", "display": display, "entries": entries }] })
-        };
+        let said = |entries: Value, display: &str| json!({ "providers": [{ "provider": "claude", "display": display, "entries": entries }] });
         let (window, full) = (json!([{ "id": "week", "used_percent": 40 }]), "upstream quota exceeded");
         let one = |more: Value| {
             let mut row = json!({ "id": "a", "label": "A", "status": "cooldown", "error": full });
@@ -211,7 +215,12 @@ mod tests {
 
         // What it said last stays, with when that was.
         let pool = |entry: PoolEntry| {
-            vec![Pool { provider_id: "claude".into(), name: "Claude".into(), display: Display::Accounts, entries: vec![entry] }]
+            vec![Pool {
+                provider_id: "claude".into(),
+                name: "Claude".into(),
+                display: Display::Accounts,
+                entries: vec![entry],
+            }]
         };
         let now = with_what_was_known(pool(failed), &pool(old.clone())).remove(0).entries.remove(0);
         assert_eq!((&now.windows, now.updated_at), (&old.windows, old.updated_at));

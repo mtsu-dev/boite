@@ -255,7 +255,7 @@ mod tests {
             Model { id: id.into(), effort: Some(effort), ..Model::default() }
         };
         let starts = |way: Way| {
-            let to = Address { kind: ProxyKind::Douane, api: String::new(), key: Default::default() };
+            let to = Address { kind: ProxyKind::Douane, api: String::new(), is_here: false, key: Default::default() };
             let models = Gateway { to, way }.joined(["claude-opus-5-6", "claude-sonnet-5-6"].map(own).into(), offers());
             models.into_iter().map(|model| model.effort.unwrap().default.unwrap_or_default()).collect::<Vec<_>>()
         };

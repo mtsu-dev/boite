@@ -6,10 +6,14 @@ use api::{
     gateway::{Item, ItemKind, Reason, Source},
 };
 use serde_json::{Map, Value, json};
-use std::{env, fs, path::{Path, PathBuf}};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 const COPILOT: &str = "github-copilot";
 const GO: &str = "opencode-go";
+const OPENCODE: &str = "opencode/auth.json";
 /// The agents whose own file Douane takes as it is, and what it calls each.
 pub const LOGINS: [(&str, &str); 3] = [("claude", "claude"), ("codex", "codex"), ("grok", "xai")];
 /// The packages of OpenCode that speak as OpenAI does.
@@ -86,11 +90,16 @@ pub fn logins(app: &App, db: &Db) -> Result<Vec<Login>> {
         if !is_whole && provider != "opencode" {
             continue;
         }
-        let home = accounts::home(app, &account)?;
+        // OpenCode has several folders of its own, and its logins are in one of them.
+        let own = accounts::share::homes(&*app.providers.get(provider)?);
+        let home = match own.into_iter().find(|home| home.join(OPENCODE).exists()) {
+            Some(folder) if !is_whole && account.isolation_dir.is_none() => folder,
+            _ => accounts::home(app, &account)?,
+        };
         if is_whole {
             let file = accounts::session_file(&*app.providers.get(provider)?).map(|file| home.join(file));
             found.push(whole(&account, file.and_then(|file| json_of(&file))));
-        } else if let Some(read) = json_of(&home.join("opencode/auth.json")) {
+        } else if let Some(read) = json_of(&home.join(OPENCODE)) {
             let catalog = catalog.get_or_insert_with(|| {
                 let own = env::var_os("XDG_CACHE_HOME").filter(|own| !own.is_empty()).map(PathBuf::from);
                 let cache = own.or_else(|| env::home_dir().map(|home| home.join(".cache"))).unwrap_or_default();

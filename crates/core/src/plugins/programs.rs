@@ -341,9 +341,8 @@ mod tests {
     #[test]
     fn a_program_that_fails_too_often_stays_down() {
         let (start, mut crashes) = (Time::now(), vec![]);
-        let mut fails = |minutes: u64| {
-            again(&mut crashes, start + Duration::from_secs(60 * minutes)).map(|wait| wait.as_secs())
-        };
+        let mut fails =
+            |minutes: u64| again(&mut crashes, start + Duration::from_secs(60 * minutes)).map(|wait| wait.as_secs());
         assert_eq!([0, 1, 2].map(&mut fails), [Some(2), Some(10), Some(30)]);
         // The first one is forgotten after five minutes.
         assert_eq!([5, 6, 6].map(&mut fails), [Some(30), Some(30), None]);

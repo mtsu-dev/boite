@@ -6,9 +6,9 @@ mod words;
 pub use words::{bytes, https, is_id, is_name};
 
 use super::settings;
-use words::{described, is_inside, is_program, is_version};
 use api::plugins::{BUILT_IN, Manifest, Rejected, permissions::Permission};
 use serde_json::{Map, Value, json};
+use words::{described, is_inside, is_program, is_version};
 
 pub const FILE: &str = "boite-plugin.json";
 /// A manifest has its skills in it.
@@ -360,3 +360,6 @@ impl<'a> Place<'a> {
         Ok(manifest)
     }
 }
+
+#[cfg(test)]
+mod tests;

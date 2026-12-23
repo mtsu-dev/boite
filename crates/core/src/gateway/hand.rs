@@ -7,7 +7,6 @@
 mod logins;
 
 use super::{is_key, local};
-use logins::{LOGINS, Login, logins};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
@@ -26,6 +25,7 @@ use hyper::{
     Request, StatusCode,
     header::{ACCEPT, CONTENT_TYPE},
 };
+use logins::{LOGINS, Login, logins};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 

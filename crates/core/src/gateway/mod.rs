@@ -194,10 +194,7 @@ impl Address {
 
     /// What to do when it does not take the key.
     pub fn refused(&self) -> String {
-        format!(
-            "{} requires a valid client API key (HTTP 401). Set it in Settings > Providers.",
-            self.name()
-        )
+        format!("{} requires a valid client API key (HTTP 401). Set it in Settings > Providers.", self.name())
     }
 
     fn key(&self) -> String {

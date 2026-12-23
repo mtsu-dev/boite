@@ -97,7 +97,7 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
 #[tokio::test]
 async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     let folder = Folder::new();
-    let mut core = start(&folder).await;
+    let core = start(&folder).await;
     let place = written(&folder, "hello", greeter(&json!({ "permissions": ["threads.read", "todos"] })));
     let all = json!({ "threadId": core.thread(&folder).await.id });
     let load = async || core.ask::<Dev>(json!({ "path": place })).await;
@@ -127,8 +127,12 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
         refused.message,
         "todos.list needs the plugin permission todos.read, which the owner did not grant (granted: threads.read)"
     );
+    // Its owner loads it again, with all that it asks for.
     load().await;
-    assert_eq!(run().await.unwrap(), second, "nothing changed: nor does its key");
+    let third = run().await.unwrap();
+    assert_ne!(third, second);
+    load().await;
+    assert_eq!(run().await.unwrap(), third, "nothing changed: nor does its key");
 
     // Whoever can write the folder gives it nothing.
     let mut wider =
@@ -137,13 +141,14 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     run().await.unwrap_err();
     let state = row(&core, "hello").await.unwrap();
     assert_eq!(state["status"], "error");
-    let expected = "changed its permissions from [threads.read, todos.read, todos.write] to [threads.read, todos.read, todos.write, projects.read] since boite plugin dev loaded it";
+    let expected = "changed its permissions from [threads.read, todos.read, todos.write] to [projects.read, threads.read, todos.write] since boite plugin dev loaded it";
     assert!(state["error"].as_str().unwrap().contains(expected), "{state}");
     load().await;
     run().await.unwrap();
 
     // Two cannot bring one name.
     wider["id"] = json!("other");
+    wider["executable"] = json!("other");
     wider["provides"] = json!({ "commands": command("hello-threads") });
     let other = written(&folder, "other", wider);
     let taken = core.refused::<Dev>(json!({ "path": other })).await.message;

@@ -55,8 +55,11 @@ async fn left(folder: &Folder, internet: &Internet, own: &(&'static str, String)
     let thread = before.thread(1, 500);
     before.keep(&format!("created-by:{thread}"), &json!({ "pluginId": "clock", "pluginName": "Clock" }));
     let app = "app_00000000000000000001";
-    before.keep("panel-apps", &json!([{ "id": app, "projectId": "prj_00000000000000000001", "threadId": thread,
-        "name": "Dial", "mission": "Tell the time", "pinned": true, "version": 2, "stateVersion": 3 }]));
+    before.keep(
+        "panel-apps",
+        &json!([{ "id": app, "projectId": "prj_00000000000000000001", "threadId": thread,
+        "name": "Dial", "mission": "Tell the time", "pinned": true, "version": 2, "stateVersion": 3 }]),
+    );
     before.keep(&format!("panel-code:{app}:1"), &json!("<i>1</i>"));
     before.keep(&format!("panel-code:{app}:2"), &json!("<b>2</b>"));
     before.keep(&format!("panel-state:{app}"), &json!({ "hours": 5 }));
@@ -79,10 +82,16 @@ async fn plugins_come_in_and_run_where_the_old_boite_does_not() {
     assert_eq!(proxy["mode"], "local");
     assert_eq!(proxy["baseUrl"], format!("http://127.0.0.1:{}/v1", gateway["port"]));
     let read = |name: &str| fs::read_to_string(folders[1].data().join(name)).unwrap_or_default();
-    assert_eq!((&*read("douane/clients"), &*read("plugin-data/douane/notes")), ("key-1\n", "kept"));
+    assert_eq!(
+        (&*read("douane/clients"), &*read("plugin-data/douane/notes")),
+        ("", "kept"),
+        "the key comes, and no other is made"
+    );
     let kept = "SELECT data FROM documents WHERE id = 'gateway.token'";
     let kept = folders[1].journal().query_row(kept, [], |row| row.get::<_, String>(0)).unwrap();
     assert_eq!(kept, "\"managed-4242\"");
+    let key = "SELECT data ->> 'text' FROM documents WHERE id = 'gateway.key'";
+    assert_eq!(folders[1].journal().query_row(key, [], |row| row.get::<_, String>(0)).unwrap(), "key-1");
 
     // So does what an agent keeps in the panel.
     let all = json!({ "includeArchived": true });
