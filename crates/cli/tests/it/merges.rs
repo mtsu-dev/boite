@@ -31,7 +31,7 @@ async fn planned(core: &Core, ids: &[MochiId]) -> Plan {
     preview(core, ids).await.plan.expect("they can be merged")
 }
 
-async fn merge(core: &Core, ids: &[MochiId], name: &str) -> Merged {
+pub async fn merge(core: &Core, ids: &[MochiId], name: &str) -> Merged {
     let request_id = Some(format!("merge-{name}"));
     core.call::<Merge>(MergeParams { agent_ids: ids.into(), into: ids[0], name: name.into(), request_id }).await
 }
@@ -50,12 +50,17 @@ async fn allow(core: &Core, id: MochiId, budget: u32) {
 }
 
 /// One that has introduced itself, and nothing of it runs any more.
-async fn at_rest(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadId) {
+pub async fn at_rest(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadId) {
     let (id, thread) = born(core, folder, name).await;
+    rested(core, id).await;
+    (id, thread)
+}
+
+/// One that nothing keeps from being merged any more.
+pub async fn rested(core: &mut Core, id: MochiId) {
     while preview(core, &[]).await.candidates.iter().any(|one| one.agent_id == id && one.blocked.is_some()) {
         core.hear::<Changed>(|_| true).await;
     }
-    (id, thread)
 }
 
 fn own(shown: &Snapshot, id: MochiId) -> Profile {

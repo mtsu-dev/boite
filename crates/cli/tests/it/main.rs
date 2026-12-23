@@ -8,6 +8,7 @@
 mod accounts;
 mod acp;
 mod activity;
+mod afar;
 mod ahead;
 mod artifacts;
 mod attachments;
