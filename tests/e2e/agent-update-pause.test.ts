@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { pairingUrlOf, startCore, type RunningCore } from './lib/core.ts';
+import { programOf, shellProgram } from './lib/program.ts';
 
 let core: RunningCore;
 let client: CoreClient;
@@ -32,11 +33,12 @@ beforeAll(async () => {
   writeFileSync(state, '1.0.0');
   const fixture = resolve('packages/core/test/fixtures/update-agent.ts');
   // A core that runs the echo agent as a program starts this one with `echo`, and has its own `boite` first on the path.
-  const program = join(core.dataDir, 'fake-agent');
-  writeFileSync(program, `#!/bin/sh\n[ "$1" = echo ] && exec boite echo\nexec '${process.execPath}' "$@"\n`);
-  chmodSync(program, 0o755);
+  const path = join(core.dataDir, 'fake-agent');
+  const program = process.platform === 'win32'
+    ? await programOf(join(import.meta.dir, 'lib', 'echo-or-bun.ts'), path)
+    : shellProgram(path, `[ "$1" = echo ] && exec boite echo\nexec '${process.execPath}' "$@"`);
   const profile = {
-    detect: {}, executable: [process.platform === 'win32' ? { kind: 'path', value: 'bun' } : { kind: 'file', value: program }], isolation: {},
+    detect: {}, executable: [{ kind: 'file', value: program }], isolation: {},
     update: { versionArgs: [fixture, state, '--version'], latestArgs: [fixture, state, 'check'], args: [fixture, state, 'update-gated'] },
   };
   mkdirSync(join(core.dataDir, 'providers'), { recursive: true });
