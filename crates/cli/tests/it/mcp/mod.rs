@@ -47,7 +47,7 @@ done
 "#;
 
 /// The program above, as a person sets it up.
-async fn notes(core: &Core, folder: &Folder) -> Server {
+pub async fn notes(core: &Core, folder: &Folder) -> Server {
     let program = script(&folder.path().join("notes"), PROGRAM);
     let log = folder.path().join("notes.log");
     save(
@@ -66,7 +66,7 @@ async fn save(core: &Core, asked: Value) -> Server {
 }
 
 /// What the program wrote down.
-fn log(folder: &Folder) -> Vec<String> {
+pub fn log(folder: &Folder) -> Vec<String> {
     let log = fs::read_to_string(folder.path().join("notes.log")).unwrap_or_default();
     log.lines().map(str::to_string).collect()
 }

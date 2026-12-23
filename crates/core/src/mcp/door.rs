@@ -4,7 +4,7 @@
 use super::{
     Kept,
     link::{Answer, LARGEST, Trouble, VERSIONS, address::SESSION},
-    of, own, pass, search,
+    may_have_any, of, own, pass, search,
     session::Session,
     within_reach,
 };
@@ -48,15 +48,15 @@ pub async fn answer(app: &'static App, thread: ThreadId, request: Request<Incomi
         let thread = view.get::<Thread>(thread)?;
         // An agent may still have a server where nobody is signed in any more, and is told that when it asks.
         let servers = if entry.is_empty() { of(app, view, &thread) } else { within_reach(view, &thread) }?;
-        Ok((thread.clone(), servers, Kept::of(view, entry.clone())?.edition))
+        let edition = Kept::of(view, entry.clone())?.edition;
+        Ok((thread.clone(), servers, edition, may_have_any(view, &thread)?))
     });
-    let Ok((thread, mut servers, edition)) = found else {
+    let Ok((thread, mut servers, edition, may)) = found else {
         return refused(StatusCode::NOT_FOUND, code::NOT_FOUND, "This conversation is gone.");
     };
     if protected::is_here(&entry) {
         servers = vec![];
     } else if !entry.is_empty() {
-        let may = thread.context_mode.as_ref().is_none_or(|context| context.mcp);
         let server = servers.into_iter().find(|server| server.id == entry);
         let Some(server) = server.or_else(|| own::of(app, &thread, &entry).filter(|_| may)) else {
             let why = format!("The MCP server {entry} is turned off, or not for this conversation.");

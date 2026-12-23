@@ -6,7 +6,7 @@ use crate::{
     claude, codex,
     core::{repository, write},
     group::AsItIs,
-    mcp::Agent,
+    mcp::{self, Agent},
     stage::{Say, Stage},
 };
 use api::{
@@ -127,6 +127,39 @@ async fn what_reads_a_letter_of_somebody_else_works_in_a_closed_room() {
     let said = ada.runs(&agent, "cat .env").await.unwrap_err();
     assert!(!said.contains(KEY), "{said}");
     assert_eq!(ada.core().ask::<AsItIs<Get>>(scope).await["protection"]["activeOverrides"], 0);
+}
+
+/// A server of the owner runs outside, with what it knows. The agent has its door, and could name one there.
+#[tokio::test]
+async fn no_server_of_the_owner_answers_in_a_closed_room() {
+    if !has_walls() {
+        return;
+    }
+    let (mut ada, bob, ..) = neighbours(Person::new("Ada").await).await;
+    let folder = ada.person.folder.path();
+    mcp::notes(ada.core(), &ada.person.folder).await;
+    // The same program once more, in the file of Claude.
+    let env = json!({ "LOG": folder.join("notes.log"), "KEY": KEY });
+    let own = json!({ "mcpServers": { "notes": { "command": folder.join("notes"), "args": [], "env": env } } });
+    fs::write(folder.join("home/.claude.json"), own.to_string()).unwrap();
+    bob.send(&ada, "Which blue is it?").await;
+    ada.hears("Which blue is it?").await;
+    ada.core().rests(ada.thread).await;
+    let held = Agent::new(&mut ada.person.core, ada.thread).await;
+    for server in ["notes", "own/notes"] {
+        let said = held.call(server, "read_note").await.unwrap_err();
+        assert!(said.contains("not for this conversation"), "{server}: {said}");
+    }
+    let found = held.ask("", "tools/call", json!({ "name": "search", "arguments": { "query": "note" } })).await;
+    assert!(!found.to_string().contains("read_note"), "{found}");
+    assert!(mcp::log(&ada.person.folder).is_empty());
+
+    // Another conversation of the same project has both.
+    let other = ada.core().thread(&ada.person.folder).await;
+    let free = Agent::new(&mut ada.person.core, other.id).await;
+    for server in ["notes", "own/notes"] {
+        assert!(free.call(server, "read_note").await.unwrap().contains("1789"), "{server}");
+    }
 }
 
 /// An agent of this machine reads a letter of Bob's, and runs in its room what the model wants.
