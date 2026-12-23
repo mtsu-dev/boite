@@ -9,7 +9,7 @@ use crate::{
     goals, group, letters, limits, mochis, moves,
     providers::updates,
     pulls, secrets, snooze,
-    store::Tx,
+    store::{Db, Tx},
     team, threads, transcripts, turns, update, worktrees,
 };
 use api::{CouncilId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
@@ -43,6 +43,8 @@ pub enum Timer {
     Worktree(ThreadId),
     /// Letters have waited long enough for others to be read with them.
     Letters(ThreadId),
+    /// Some letters were done with long ago.
+    Mail,
     /// Nobody read a letter in time.
     Stale(String),
     /// A turn of a subagent is over, and its parent does not know how it went yet.
@@ -104,6 +106,7 @@ impl Timer {
             Self::Wake(thread) => turns::wake(tx, thread),
             Self::Activity(thread) => goals::due(tx, thread),
             Self::Letters(thread) => turns::read_letters(tx, thread),
+            Self::Mail => letters::tidy(tx),
             Self::Stale(letter) => letters::expire(tx, &letter),
             Self::Result(turn) => team::settle(tx, turn),
             Self::Woken(thread) => team::ask_final(tx, thread),
@@ -145,6 +148,10 @@ pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
     tx.execute(sql, (serde_json::to_string(timer)?, at))?;
     tx.then(|app| app.timers.notify_one());
     Ok(())
+}
+
+pub fn is_set(db: &Db, timer: &Timer) -> Result<bool> {
+    Ok(db.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some())
 }
 
 /// What a timer was for is done.

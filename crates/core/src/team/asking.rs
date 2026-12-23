@@ -1,11 +1,12 @@
 //! What a child asks, brought to its parent, and what the two write to each other.
 
-use super::{Parent, changed, ends::LONGEST, far, post};
+use super::{Parent, changed, ends::LONGEST, far, over, post};
 use crate::{
     asks,
     error::{Result, refuse},
     letters,
     store::{Db, Document, Tx},
+    talk,
     timers::{self, Timer},
     turns,
     words::{self, start},
@@ -187,14 +188,15 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
             refuse!("a member of a council reads only what its rounds say, and answers there");
         }
     }
-    if from.archived || to.archived {
+    let is_to_child = to.parent_thread_id == Some(from.id);
+    if from.archived || to.archived && !(is_to_child && over::back(tx, to.id)?) {
         refuse!("delegation messages require unarchived threads");
     }
     let root = from.parent_thread_id.unwrap_or(from.id);
     may_write(tx, root)?;
     let letter = letters::new(tx, letters::name(), origin, &from, &to, text);
     turns::remember(tx, Some(&key), &letter.id)?;
-    let letter = if to.parent_thread_id == Some(from.id) {
+    let letter = if is_to_child {
         give(tx, to.id, letter)?
     } else {
         post(tx, &letter)?;
@@ -211,6 +213,8 @@ pub fn give(tx: &mut Tx, child: ThreadId, mut letter: Letter) -> Result<Letter> 
         letter.answered = Some(question.to_string());
         asks::answer(tx, question, Some(answer))?;
     }
+    // Its other letters wake it again too, unless a person chose otherwise.
+    talk::resumed(tx, child)?;
     post(tx, &letter)?;
     Ok(letters::find(tx, &letter.id)?.unwrap_or(letter))
 }

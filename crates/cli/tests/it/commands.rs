@@ -21,6 +21,17 @@ pub fn boite(folder: &Folder, words: &[&str]) -> Result<String, String> {
     if ran.status.success() { Ok(text(ran.stdout)) } else { Err(text(ran.stderr)) }
 }
 
+#[test]
+fn the_manual_of_workflows_needs_no_core() {
+    let folder = Folder::new();
+    for words in [&["workflow"][..], &["workflow", "help"]] {
+        assert!(boite(&folder, words).unwrap().starts_with("A workflow is a JSON plan the core runs for you"));
+    }
+    // What follows two dashes is never the name of a command.
+    let why = boite(&folder, &["delegate", "council", "--", "table"]).unwrap_err();
+    assert!(why.starts_with("error: no core has run here"), "{why}");
+}
+
 #[tokio::test]
 async fn an_agent_finds_the_command_of_its_own_core() {
     let folder = Folder::new();

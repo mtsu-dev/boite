@@ -78,6 +78,14 @@ pub fn last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
     Ok(db.rows("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [thread])?.pop())
 }
 
+/// The last one that was about what the conversation is for, and not about its context.
+pub fn last_of_task(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+    let last = "WHERE thread = ?1
+                  AND coalesce(data -> 'execution' ->> 'operation', '') NOT IN ('compact', 'keepalive')
+                ORDER BY queued DESC, rowid DESC LIMIT 1";
+    Ok(db.rows(last, [thread])?.pop())
+}
+
 pub fn last_begun(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
     let last = "WHERE thread = ?1 AND status <> 'queued' ORDER BY queued DESC, rowid DESC LIMIT 1";
     Ok(db.rows(last, [thread])?.pop())

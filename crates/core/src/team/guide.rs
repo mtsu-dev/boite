@@ -22,7 +22,8 @@ const SPAWN: &str = "- boite delegate spawn \"<brief>\" [--model <provider/model
     speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing \
     only its brief and file/shell tools, not the user's instructions or MCP. ";
 const MACHINE: &str = " --machine <name> [--project <name>] runs it on another machine of your group (boite delegate \
-    models --machine <name> lists its models), in the matching or named project.";
+    models --machine <name> lists its models), in the matching or named project. A mochi must name the remote project \
+    with --project.";
 const REST: &str =
     "- The brief is all a child sees: goal, files it owns, limits, how to verify. Shared checkout: give \
     parallel children distinct files, or --worktree (a branch from your last commit; its result names it).
@@ -42,7 +43,7 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     }
     let Config { enabled, any_model, profiles, .. } = Config::of(db, thread.id)?;
     if !enabled {
-        return Ok(Some(format!("{HEAD} {OFF}\n{}", workflows::GUIDE)));
+        return Ok(Some(format!("{HEAD} {OFF}\n{}\n{}", council::GUIDE, workflows::GUIDE)));
     }
     let models = match (any_model, profiles.is_empty()) {
         (Some(true) | None, _) => {

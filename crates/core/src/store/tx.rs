@@ -6,7 +6,7 @@ use crate::{
     error::Result,
     hub::{ClientId, Frame, Live, To},
     mochis, projects,
-    team::far,
+    team::{self, far},
     threads, turns,
 };
 use api::{Event, ProjectId, ThreadId, Time};
@@ -40,6 +40,8 @@ pub struct Tx<'a> {
     effects: Vec<Effect>,
     /// The conversations whose row changed, with its last JSON.
     threads: BTreeMap<ThreadId, String>,
+    /// The conversations that may be over, though their row did not change.
+    looks: BTreeSet<ThreadId>,
     /// The projects whose row or count of conversations changed.
     projects: BTreeSet<ProjectId>,
     schedule: bool,
@@ -97,6 +99,7 @@ impl App {
             live: vec![],
             effects: vec![],
             threads: BTreeMap::new(),
+            looks: BTreeSet::new(),
             projects: BTreeSet::new(),
             schedule: false,
             mochis: false,
@@ -176,6 +179,11 @@ impl Tx<'_> {
         self.threads.insert(id, json);
     }
 
+    /// What a child waited for may be over: it is put away if so.
+    pub(crate) fn look_at(&mut self, child: ThreadId) {
+        self.looks.insert(child);
+    }
+
     /// What a project shows changed.
     pub(crate) fn project_changed(&mut self, id: ProjectId) {
         self.projects.insert(id);
@@ -190,6 +198,8 @@ impl Tx<'_> {
     }
 
     fn commit(&mut self) -> Result<Vec<Effect>> {
+        let touched = self.threads.keys().copied().chain(take(&mut self.looks)).collect::<BTreeSet<_>>();
+        touched.into_iter().try_for_each(|id| team::look(self, id))?;
         for id in self.threads.keys().copied().collect::<Vec<_>>() {
             far::stir(self, id)?;
         }

@@ -90,7 +90,7 @@ const COMMANDS: &[Command] = commands! {
     "workflow check" "<plan>" [] workflow::check, "validate a JSON plan (file or inline)";
     "workflow run" "<plan> [--request-id <id>]" ["--request-id"] workflow::run, "start a JSON plan (file or inline)";
     "workflow templates" "" [] workflow::templates, "the plans kept for this project";
-    "workflow save" "<name> <plan>" [] workflow::save, "keep a JSON plan for this project (file or inline)";
+    "workflow save" "<name> <plan|run-id>" [] workflow::save, "keep a JSON plan for this project (file, inline, or that of a run)";
     "workflow start" "<template> [--request-id <id>]" ["--request-id"] workflow::start, "run a plan that was kept, by its name or id";
     "workflow list" "" [] workflow::list, "runs of this thread";
     "workflow show|status" "<run-id> [<step-or-execution>|--details]" ["--details"] workflow::show, "each step's state, or one result, or everything";
@@ -209,7 +209,8 @@ const COMMANDS: &[Command] = commands! {
 };
 
 /// The families whose help is more than a line for each command.
-const HELPS: &[(&str, &str)] = &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
+const HELPS: &[(&str, &str)] =
+    &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP), ("workflow", workflow::HELP)];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
     let answered = Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
@@ -233,13 +234,18 @@ fn answer(mut args: Args) -> Result<Said> {
         let text = help(args.words.get(1).map(String::as_str))?;
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
-    if let [family, word] = &args.words[..]
-        && word == "help"
+    let family = match &args.words[..] {
+        [family, word] if word == "help" => Some(family),
+        // It does nothing by itself.
+        [family] if family == "workflow" => Some(family),
+        _ => None,
+    };
+    if let Some(family) = family
         && let Some((_, text)) = HELPS.iter().find(|(name, _)| name == family)
     {
         return Said::new([(*text).into()], &serde_json::json!({ "help": text }));
     }
-    let (command, length) = find(&args.words)?;
+    let (command, length) = find(args.named())?;
     let usage = || format!("usage: boite {} {}", command.words, command.takes);
     args.only(command.options).with_context(usage)?;
     args.words.drain(..length);

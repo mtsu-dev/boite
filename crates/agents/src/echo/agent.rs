@@ -28,6 +28,8 @@ use std::{
 const FLOOR: u64 = 100;
 pub const CALL: u64 = 25;
 const COMPACTED: (Option<u64>, u64) = (Some(1800), 300);
+/// How long it takes to go on once what it left running is over.
+const LOOKS: Duration = Duration::from_millis(60);
 
 /// The agent itself: `boite echo`.
 pub fn run() {
@@ -59,7 +61,8 @@ pub fn run() {
     if !bare {
         say(&Output::Commands(commands()));
     }
-    while let Ok(input) = agent.inputs.recv() {
+    let mut next = None;
+    while let Some(input) = next.take().or_else(|| agent.inputs.recv().ok()) {
         match input {
             Input::See(images) => agent.seen = images,
             Input::Prompt(prompt) => match passed(&prompt) {
@@ -80,9 +83,17 @@ pub fn run() {
             Input::Add { message, .. } => message.into_iter().for_each(|message| say(&Output::Untold(message))),
             Input::Answer(_) | Input::Interrupt => {}
         }
-        if let Some((time, text)) = agent.leave.take() {
+        if let Some((time, text, wakes)) = agent.leave.take() {
             sleep(time);
             say(&Output::Left(None));
+            if !wakes {
+                continue;
+            }
+            // It takes a moment to look at what that gave, and is gone if its input was closed meanwhile.
+            match agent.inputs.recv_timeout(LOOKS) {
+                Err(RecvTimeoutError::Disconnected) => break,
+                came => next = came.ok(),
+            }
             say(&Output::Begin("It is over.".into()));
             say(&Output::Text(text));
             say(&Output::Done { words: 1 });
@@ -108,7 +119,7 @@ pub struct Agent {
     /// How many of its turns there was no room for.
     crowded: u32,
     /// What it does once it has answered.
-    leave: Option<(Duration, String)>,
+    leave: Option<(Duration, String, bool)>,
     linger: Duration,
 }
 
@@ -168,10 +179,11 @@ impl Agent {
             "/slow" => self.pace = Some(millis(100)),
             "/pause" => self.pause(millis(0))?,
             "/linger" => self.linger = millis(100),
-            "/leave" => {
+            "/leave" | "/drop" => {
                 let (time, text) = rest.split_once(' ').unwrap_or((rest, ""));
                 say(&Output::Left(Some(text.into())));
-                self.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text.into()));
+                let time = Duration::from_millis(time.parse().unwrap_or(100));
+                self.leave = Some((time, text.into(), directive == "/leave"));
             }
             "/fail" => return Err(Output::Failed(rest.into())),
             "/busy" => return Err(Output::Busy(rest.into())),

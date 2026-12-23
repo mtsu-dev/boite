@@ -323,6 +323,15 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     core.hear::<Finished>(|event| event.0.thread_id == near).await;
     assert_eq!(letters(&core, near).await[0].letter.status, LetterStatus::Delivered);
     core.stop().await;
+
+    // A month later nobody asks for them.
+    let journal = folder.journal();
+    let month = "UPDATE letters SET data = json_set(data, '$.createdAt', data ->> 'createdAt' - 2592000000)";
+    journal.execute(month, []).unwrap();
+    assert_eq!(journal.execute("UPDATE timers SET at = 0 WHERE what = '\"Mail\"'", []).unwrap(), 1);
+    let core = Core::start(&folder).await;
+    assert!(letters(&core, near).await.is_empty() && letters(&core, far).await.is_empty());
+    core.stop().await;
 }
 
 #[tokio::test]

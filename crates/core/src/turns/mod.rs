@@ -18,12 +18,13 @@ mod session;
 mod stop;
 mod switched;
 
-pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
+pub use alone::{GRACE, add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
 pub use limited::{forget_limits, freed, moved};
 pub use now::{
-    active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
+    active, has_running, is_free, is_quiet, last, last_begun, last_of_task, programs, running, schedule, shown_last,
+    working,
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{REPEATED, forget_requests, made, remember, request_in};
@@ -31,7 +32,7 @@ pub use restart::{abandon, recover};
 pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
-pub use stop::{drop_queued, make_way, stop, stop_all, stop_one};
+pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_one};
 
 use crate::{
     attachments::{for_agent, settle},
@@ -42,7 +43,7 @@ use crate::{
     secrets::pastes,
     snooze,
     store::{Row, Tx},
-    talk,
+    talk, team,
     threads::{self, UNTITLED},
     titles,
 };
@@ -117,6 +118,7 @@ fn say_as(
     if let Some(turn) = made(tx, request.as_deref())? {
         return tx.get(turn);
     }
+    team::back(tx, asked.thread_id)?;
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
     if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id).cloned() {
         (thread.model, thread.effort, thread.speed) = (choice.model, choice.effort, choice.speed.flatten());

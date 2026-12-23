@@ -11,7 +11,7 @@ use crate::{
     letters::{self, Mail},
     messages, moves,
     store::Tx,
-    threads,
+    talk, threads,
     timers::{self, Timer},
     wakes, workflows,
 };
@@ -28,12 +28,17 @@ use std::time::Duration;
 
 /// The call an agent makes to be woken.
 pub const WAKE: &str = "ScheduleWakeup";
-/// How long an agent that still runs has to wake by itself.
-const GRACE: Duration = Duration::from_secs(30);
+/// How long an agent that still runs has to wake by itself, or to go on once what it left running is over.
+pub const GRACE: Duration = Duration::from_secs(30);
 
 /// Writes a turn whose first words are not a person's.
 pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<Turn> {
-    let turn = new_turn(&tx.get(thread)?, tx.now, Some(operation));
+    let thread = tx.get::<Thread>(thread)?;
+    if operation == Operation::Delegation && thread.parent_thread_id.is_some() {
+        // Its parent has it go on, which is over a stop as a person's words are.
+        talk::resumed(tx, thread.id)?;
+    }
+    let turn = new_turn(&thread, tx.now, Some(operation));
     say(tx, &turn, Role::System, &[Part::Text(labelled(text, label))])?;
     tx.put(&turn)?;
     Ok(turn)
@@ -129,6 +134,22 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         pump(tx, thread)?;
     }
     Ok(())
+}
+
+/// The letters that wait for an agent, at the end of what somebody asks of it now.
+pub fn join_letters(tx: &mut Tx, turn: &Turn, prompt: &mut Prompt) -> Result<()> {
+    use Operation::{Compact, Coordination, Delegation, Keepalive};
+    let is_apart = matches!(turn.execution.operation, Some(Compact | Coordination | Delegation | Keepalive));
+    // A command of the agent stands alone.
+    if is_apart || prompt.text.starts_with('/') {
+        return Ok(());
+    }
+    let reader = tx.get::<Thread>(turn.thread_id)?;
+    let Some(Mail { said, letters }) = letters::take(tx, &reader, false)? else { return Ok(()) };
+    prompt.text = format!("{}\n{}", prompt.text, said.text);
+    let message = say(tx, turn, Role::System, &[Part::Text(said)])?;
+    letters::give(tx, &reader, &letters, message)?;
+    letters::begun(tx, turn.id)
 }
 
 /// The letters that wait for an agent in the middle of a turn, as an addition to it.

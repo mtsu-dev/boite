@@ -12,7 +12,7 @@ use api::{
     turns::{self, Finished, TurnStatus},
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{fs, path::Path};
 
 /// A child that was given `task`, whose events this client hears.
 pub async fn spawn(core: &Core, parent: ThreadId, task: &str) -> ThreadId {
@@ -113,9 +113,15 @@ async fn children_run_on_what_the_owner_allows() {
         assert_eq!((&*child.profile_id, ran.as_deref()), (profile, Some("echo")), "{by}");
     }
     core.ask::<team::Configure>(config(false)).await;
+    // To name what the conversation runs on is no other choice.
+    let same = json!({ "threadId": parent.id, "task": "x", "requestId": "same", "model": "echo/echo" });
+    core.ask::<team::Spawn>(same).await;
+    core.change(parent.id, json!({ "model": "former" })).await;
+    let limited = json!({ "enabled": true, "paused": false, "profiles": [], "anyModel": false });
+    core.ask::<team::Configure>(json!({ "threadId": parent.id, "config": limited })).await;
     let why = core.refused::<team::Spawn>(task("model", "echo")).await.message;
     assert!(
-        why.starts_with("the owner limited subagents to this conversation's model and the profiles (big)"),
+        why.starts_with("the owner limited subagents to this conversation's model and the profiles (conversation)"),
         "{why}"
     );
 }
@@ -224,9 +230,18 @@ async fn a_child_has_a_worktree_for_as_long_as_there_is_something_in_it() {
     let letter = &core.ask::<team::Get>(json!({ "threadId": parent })).await.messages[0].text;
     assert!(letter.ends_with(&kept.line()), "{letter}");
 
+    // What git was told to leave out is work too.
+    fs::write(path.join(".git/info/exclude"), "notes.txt\n").unwrap();
+    let writer = spawn_with(&core, parent, "/shell echo mind the tests > notes.txt", own.clone()).await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let (_, agents) = wait(&core, parent).await;
+    let kept = agents.into_iter().find(|child| child.thread.id == writer).unwrap().worktree.unwrap();
+    assert_eq!((kept.state, kept.commits, kept.dirty), (FolderState::Kept, Some(0), Some(true)));
+    assert!(Path::new(&kept.path).join("notes.txt").exists());
+
     let idle = spawn_with(&core, parent, "nothing to do", own).await;
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
-    let removed = |agents: Vec<Child>| agents.into_iter().nth(1).unwrap().worktree.unwrap();
+    let removed = |agents: Vec<Child>| agents.into_iter().nth(2).unwrap().worktree.unwrap();
     let gone = removed(wait(&core, parent).await.1);
     assert_eq!(gone.state, FolderState::Removed);
     assert!(!Path::new(&gone.path).exists());
@@ -274,6 +289,7 @@ async fn an_agent_leads_its_team_from_a_terminal() {
         "delegate models",
         "delegate profiles",
         "delegate wait x",
+        "delegate spawn conversation as before",
     ];
     let said = core.answer(parent, &alone(&lines)).await;
     for expected in [
@@ -284,6 +300,7 @@ async fn an_agent_leads_its_team_from_a_terminal() {
         "error: subagents are paused; boite delegate resume continues them\n",
         "The team is no longer paused.\nNo stopped subagent to continue.\n",
         "\nany model: yes, see boite delegate models\nwithout --model or --profile: this conversation's model\n",
+        " (this conversation)\nstatus: ",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }

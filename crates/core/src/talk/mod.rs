@@ -239,20 +239,22 @@ fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
     let mut letters = letters::all(db, shown, (id, api::letters::NEVER, SHOWN))?;
     letters.reverse();
     let hour = Time::now() - HOUR;
-    let count = |end: &str| {
-        let sql = format!(
-            "SELECT count(*) FROM letters WHERE {end} = ?1 AND data ->> 'createdAt' > ?2 AND data ->> 'expiresAt' < ?3"
-        );
-        db.one::<u32>(&sql, (id, hour, api::letters::NEVER)).map(Option::unwrap_or_default)
-    };
+    let count = |sql: &str| db.one::<u32>(sql, (id, hour)).map(Option::unwrap_or_default);
     Ok(Talk {
         own: Address { core_id: HERE.into(), thread_id: id },
         auto_paused: config.paused && stopped,
         config,
         messages: letters.into_iter().map(|letter| seen(db, &thread, letter)).collect::<Result<_>>()?,
-        sent: count("sender")?,
+        sent: count(
+            // What the core wrote of its own has no end.
+            "SELECT count(*) FROM letters WHERE sender = ?1 AND data ->> 'createdAt' > ?2
+                AND data ->> 'expiresAt' < 9007199254740991",
+        )?,
         send_limit: None,
-        wakes: count("reader")?,
+        wakes: count(
+            "SELECT count(*) FROM turns WHERE thread = ?1 AND data ->> 'queuedAt' > ?2
+                       AND data -> 'execution' ->> 'operation' = 'coordination'",
+        )?,
         wake_limit: None,
     })
 }

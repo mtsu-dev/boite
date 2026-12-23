@@ -1,7 +1,7 @@
 //! Beginning a turn once its conversation is free, and what its agent is told first.
 
 use super::{
-    Turn, active,
+    Turn, active, alone,
     ends::{Again, End, end},
     resume, review, run, session, switched,
 };
@@ -59,10 +59,11 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     pastes::lend(tx, turn.thread_id, turn.id)?;
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
-    if let Command::Prompt(prompt) = &mut command
-        && let Some(lost) = background::take_loss(tx, turn.thread_id)?
-    {
-        prompt.text = format!("{lost}\n\n{}", prompt.text);
+    if let Command::Prompt(prompt) = &mut command {
+        if let Some(lost) = background::take_loss(tx, turn.thread_id)? {
+            prompt.text = format!("{lost}\n\n{}", prompt.text);
+        }
+        alone::join_letters(tx, &turn, prompt)?;
     }
     let held = "INSERT INTO commands (thread, data, held) VALUES (?1, ?2, ?3)";
     tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;

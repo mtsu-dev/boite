@@ -37,7 +37,8 @@ const GIVEN: &str = "
         WHERE workflow_steps.thread_id = delegated_agents.thread_id)),
       'left', json((SELECT json_object('commits', coalesce(value ->> 'commits', 0),
           'dirty', json(iif(value ->> 'dirty', 'true', 'false')), 'error', value ->> 'error')
-        FROM settings WHERE key = 'delegation-worktree:' || thread_id)))
+        FROM settings WHERE key = 'delegation-worktree:' || thread_id)),
+      'apart', json(iif(EXISTS (SELECT 1 FROM settings WHERE key = 'delegation-worktree:' || thread_id), 'true', 'false')))
     FROM delegated_agents WHERE thread_id = ?1
     UNION ALL SELECT json_object('task', '', 'profile_id', '', 'step', json_object('run', run_id, 'key', step_key))
     FROM workflow_steps WHERE thread_id = ?1 AND thread_id NOT IN (SELECT thread_id FROM delegated_agents)

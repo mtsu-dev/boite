@@ -21,6 +21,12 @@ fn document(project: Option<ProjectId>) -> String {
     format!("templates/{}", project.map(|id| id.to_string()).unwrap_or_default())
 }
 
+pub fn is_kept(db: &Db, id: &str) -> Result<bool> {
+    let kept = "SELECT 1 FROM documents, json_each(documents.data) AS kept
+                 WHERE documents.id GLOB 'templates/*' AND kept.value ->> 'id' = ?1 LIMIT 1";
+    Ok(db.one::<i64>(kept, [id])?.is_some())
+}
+
 pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Template>> {
     view.document(&document(project(view, thread_id)?))
 }

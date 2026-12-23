@@ -13,8 +13,8 @@ pub enum Act {
     Ask(usize),
     /// Ends whatever still goes on in the conversation of a member.
     Stop(ThreadId),
-    /// Gives the answers of the round to whoever asked for them.
-    Tell,
+    /// Gives the answers of the round, which began then, to whoever asked for them.
+    Tell(Time),
 }
 
 /// The next round begins: every member is asked, those that missed the last one too.
@@ -51,10 +51,11 @@ pub fn advance(council: &mut Council) -> Vec<Act> {
     if council.status != Status::Running || council.members.iter().any(|member| member.pending) {
         return vec![];
     }
+    let tells = since(council).map(Act::Tell);
     council.status = Status::Waiting;
     council.rounds_done = council.round;
     council.round_deadline = None;
-    stops(council).chain([Act::Tell]).collect()
+    stops(council).chain(tells).collect()
 }
 
 /// Ends the council, and what its members still do.
@@ -131,7 +132,7 @@ mod tests {
         assert_eq!(advance(&mut council), []);
         heard(&mut council, 0, false, None);
         let threads: Vec<_> = council.members.iter().map(|member| Act::Stop(member.thread_id.unwrap())).collect();
-        assert_eq!(advance(&mut council), [&threads[..], &[Act::Tell]].concat());
+        assert_eq!(advance(&mut council), [&threads[..], &[Act::Tell(Time(1000))]].concat());
         assert_eq!((council.status, council.rounds_done, council.round_deadline), (Status::Waiting, 1, None));
         assert_eq!(advance(&mut council), []);
         // The one that was absent is asked again.

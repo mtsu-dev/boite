@@ -8,7 +8,7 @@ use crate::{
     store::{Db, Document, Tx},
     team,
     threads::{self, archive},
-    turns,
+    turns, workflows,
 };
 use api::{
     ThreadId,
@@ -117,6 +117,8 @@ pub fn goes_on(db: &Tx, thread: &Thread) -> Result<Option<&'static str>> {
         Some("a turn is still running")
     } else if thread.background_work.is_some() {
         Some("background work is still running")
+    } else if workflows::is_at_work(db, thread.id)? {
+        Some("a workflow is still running")
     } else if waits_for_answer(db, thread.id)? {
         Some("a permission or question is still waiting for an answer")
     } else if db.app.asides.lock().contains_key(&thread.id) {

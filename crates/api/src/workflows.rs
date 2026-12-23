@@ -212,6 +212,9 @@ pub struct StartParams {
     pub thread_id: ThreadId,
     pub plan: Value,
     pub request_id: String,
+    /// The template that the plan came from, which the run then names.
+    #[serde(default, skip_serializing_if = "none")]
+    pub template_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

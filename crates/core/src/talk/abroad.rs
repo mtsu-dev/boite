@@ -191,12 +191,10 @@ pub async fn shown(app: &'static App, from: Member, asked: read::Query) -> Resul
             );
         }
         let thread = view.find::<Thread>(asked.thread_id)?.map(|thread| Thread { archived: false, ..thread });
-        let Some(thread) = thread.filter(|thread| thread.parent_thread_id.is_none()) else {
-            refuse!("read.threadId: not a thread open to other machines");
+        let thread = match thread.filter(|thread| thread.parent_thread_id.is_none()) {
+            Some(thread) if refusal(view, &thread, &from.card.core_id)?.is_none() => thread,
+            _ => refuse!("read.threadId: not a thread open to other machines"),
         };
-        if let Some(why) = refusal(view, &thread, &from.card.core_id)? {
-            refuse!("{why}");
-        }
         let contact = ours(app, directory::contact(view, &thread, config(view, thread.id)?)?);
         read::transcript(view, contact, &asked.page)
     })

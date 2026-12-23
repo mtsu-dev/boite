@@ -63,9 +63,8 @@ async fn told(core: &mut Core, council: &Council, round: u32) -> (Council, Strin
     let mark = &json!(letter.parts[0])["council"];
     assert_eq!((&mark["councilId"], &mark["round"]), (&json!(council.id), &json!(round)), "{mark}");
     let said = words(&letter.parts);
-    let letters = said.lines().find(|line| line.starts_with('[')).expect("the letters are data");
-    let letters: Vec<Value> = serde_json::from_str(letters).unwrap();
-    (council, letters[0]["text"].as_str().unwrap().to_string())
+    assert!(said.starts_with(&format!("Council {}, round {round}: each member reviewed alone", council.id)), "{said}");
+    (council, said)
 }
 
 /// What was said in the salon in a round, and by whom.
@@ -156,6 +155,34 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
             &format!("council: {}\nstatus: done", council.id),
         ],
     );
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_answer_too_long_for_the_letter_is_read_whole_with_the_command_it_names() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    // The parent works, so the letter waits, and what it says of another round is no longer true once it is read.
+    core.prompt(id, "/alone\n/allow go").await;
+    let asked = core.hear::<Requested>(|event| event.0.thread_id == id).await.0;
+    // A member says back what it was asked.
+    let request = "a long finding ".repeat(780);
+    let models = ["lister/small", "lister/large"];
+    let council = core.ask::<Start>(json!({ "threadId": id, "request": request, "models": models })).await;
+    let council = when(&mut core, &council, |council| council.rounds_done == 1).await;
+    core.ask::<Stop>(json!({ "councilId": council.id })).await;
+    core.allow(asked.id).await;
+    let (council, letter) = told(&mut core, &council, 1).await;
+    holds(
+        &letter,
+        &["\n\nThis council is closed: no more rounds.\n\n", "\n[cut at 12000 characters]\nWhole answer: boite"],
+    );
+    assert!(!letter.contains("One more round"), "{letter}");
+    assert_eq!(council.status, Status::Done);
+    let whole = letter.lines().find_map(|line| line.strip_prefix("Whole answer: boite delegate result ")).unwrap();
+    core.turn(id, &format!("/run boite delegate result {whole} 12000")).await;
+    holds(&core.last_words(id).await, &["End your answer with one line of its own", "\nnext offset: complete\n"]);
     core.stop().await;
 }
 
@@ -329,7 +356,9 @@ async fn a_council_is_what_was_asked_for_or_there_is_none() {
             "models[1]: echo/echo has no huge effort; its levels are low, high. Nothing was started.",
         ),
     ] {
-        assert_eq!(core.refused::<Start>(asked(models)).await.message, expected);
+        let refusal = core.refused::<Start>(asked(models)).await;
+        assert_eq!(refusal.message, expected);
+        assert_eq!(refusal.data.unwrap()["field"], "models");
     }
     assert_eq!(core.ask::<council::List>(json!({})).await.councils.len(), 0);
 

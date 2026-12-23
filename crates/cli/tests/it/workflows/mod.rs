@@ -1,14 +1,15 @@
 //! Workflows: plans whose steps are subagents, and what happens to a run on its way.
 
+mod states;
 mod terminal;
 
-use crate::core::{Core, Folder, words};
+use crate::core::{Core, Folder, shown, words};
 use api::{
     ThreadId,
     messages::Role,
     questions::{self, Asked},
     team::{self, PauseOrigin},
-    threads,
+    threads::{self, BackgroundWait, Updated},
     turns::{self, Finished},
     workflows::{self, Changed, Run, RunStatus, StepStatus},
 };
@@ -71,10 +72,11 @@ async fn told(core: &Core, thread: ThreadId) -> Vec<(String, String)> {
     told.filter(|(shown, _)| shown.starts_with("Workflow ")).collect()
 }
 
-/// How many conversations the steps of its runs had. None of them is one of its subagents.
+/// How many conversations the steps of its runs had, those put away included. None of them is one of its
+/// subagents.
 async fn conversations(core: &Core, thread: ThreadId) -> usize {
     assert!(core.ask::<team::Get>(json!({ "threadId": thread })).await.agents.is_empty());
-    let threads = core.ask::<threads::List>(json!({})).await.read().unwrap();
+    let threads = core.ask::<threads::List>(json!({ "includeArchived": true })).await.read().unwrap();
     threads.iter().filter(|one| one.parent_thread_id == Some(thread)).count()
 }
 
@@ -268,6 +270,40 @@ async fn whoever_pauses_or_stops_it_decides_when_it_goes_on() {
     let stopped = when(&mut core, &next, |run| run.status == RunStatus::Stopped).await;
     assert_eq!(stopped.error.as_deref(), Some("The thread was archived."));
     assert_eq!(told(&core, thread).await.len(), 1, "whoever stopped it knows");
+}
+
+#[tokio::test]
+async fn a_step_whose_work_ended_without_waking_it_is_asked_for_its_result() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let steps = json!([
+        { "id": "build", "task": "/drop 50 the build\nit is on its way" }, { "id": "ship", "task": "{{build}}" },
+    ]);
+    let run = run(&core, thread, steps).await;
+    let is_over =
+        |event: &Updated| matches!(shown(event).background_wait, Some(BackgroundWait::Waiting { until: Some(_), .. }));
+    core.hear::<Updated>(is_over).await;
+    let waits = control(&core, &run, "pause", None).await;
+    assert_eq!(states(&waits), [("build", StepStatus::Running, 0), ("ship", StepStatus::Waiting, 0)]);
+    core.stop().await;
+
+    // The time it had to go on by itself is up, but whoever paused the run decides when it does.
+    let journal = folder.journal();
+    journal.execute("UPDATE timers SET at = 0", []).unwrap();
+    let past = "UPDATE threads SET data = json_set(data, '$.backgroundWait.until', 0)
+                 WHERE data -> '$.backgroundWait' IS NOT NULL";
+    journal.execute(past, []).unwrap();
+    let mut core = start(&folder).await;
+    let build = waits.nodes[0].instances[0].thread_id.unwrap();
+    core.turn(thread, "go on").await;
+    assert_eq!(core.messages(build).await.iter().filter(|message| message.head.role == Role::System).count(), 1);
+
+    control(&core, &run, "resume", None).await;
+    let over = when(&mut core, &run, |run| run.status == RunStatus::Done).await;
+    let asked = "Your background work (the build) completed, but no turn of yours followed it";
+    let shipped = over.nodes[1].instances[0].task.clone().unwrap();
+    assert!(shipped.starts_with(asked), "{shipped}");
 }
 
 #[tokio::test]

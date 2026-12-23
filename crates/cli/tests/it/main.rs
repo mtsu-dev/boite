@@ -13,6 +13,7 @@ mod artifacts;
 mod attachments;
 mod brain;
 mod browser;
+mod children;
 mod claude;
 #[cfg(unix)]
 mod codex;

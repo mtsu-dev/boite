@@ -75,6 +75,9 @@ impl Row for Run {
             tx.emit(&Changed { thread_id, run_id: self.id });
         });
         team::changed(tx, self.root_thread_id);
+        if self.status == RunStatus::Done {
+            executions(self).filter_map(|one| one.thread_id).for_each(|step| tx.look_at(step));
+        }
     }
 }
 
@@ -148,6 +151,23 @@ pub fn resume(tx: &mut Tx, root: ThreadId) -> Result<Vec<RunId>> {
 
 /// Runs whose end the conversation has not heard of.
 const UNTOLD: &str = "WHERE thread = ?1 AND state IN ('done', 'failed') AND NOT data ->> 'delivered'";
+
+pub fn has_open(db: &Db, root: ThreadId) -> Result<bool> {
+    let open = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused') LIMIT 1";
+    Ok(db.one::<i64>(open, [root])?.is_some())
+}
+
+/// Whether a run of a conversation works now. A paused one waits for nobody but a person, and ends with the conversation.
+pub fn is_at_work(db: &Db, root: ThreadId) -> Result<bool> {
+    let running = "SELECT 1 FROM workflows WHERE thread = ?1 AND state = 'running' LIMIT 1";
+    Ok(db.one::<i64>(running, [root])?.is_some())
+}
+
+/// Whether a conversation is one of a run that somebody paused.
+pub fn is_paused(db: &Db, child: ThreadId) -> Result<bool> {
+    let Some(step) = team::step(db, child)? else { return Ok(false) };
+    Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.status == RunStatus::Paused))
+}
 
 pub fn has_news(db: &Db, root: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(&format!("SELECT 1 FROM workflows {UNTOLD} LIMIT 1"), [root])?.is_some())
@@ -246,6 +266,16 @@ fn is_later(run: &Run, step: &StepOf, turn: &Turn) -> bool {
     });
     let over = over.find(|(thread, _)| *thread == Some(turn.thread_id)).and_then(|(_, at)| at);
     over.is_some_and(|at| turn.queued_at >= at)
+}
+
+/// Whether the last turn of the conversation of a step came after the step was over: it answers the parent.
+pub fn was_sent_back(db: &Db, step: &StepOf, last: Option<&Turn>) -> Result<bool> {
+    let (Some(run), Some(last)) = (db.find::<Run>(step.run)?, last) else { return Ok(false) };
+    Ok(is_later(&run, step, last))
+}
+
+pub fn is_done(db: &Db, step: &StepOf) -> Result<bool> {
+    Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.status == RunStatus::Done))
 }
 
 /// What a step had left running ended without waking it: that is all it will say. Says whether it is one at work.

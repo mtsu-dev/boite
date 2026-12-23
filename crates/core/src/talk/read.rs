@@ -2,7 +2,7 @@
 
 use super::directory::readable;
 use crate::{
-    error::{Error, Result, refuse},
+    error::{Result, refuse},
     messages,
     store::{Db, View},
 };
@@ -90,7 +90,7 @@ fn page(db: &Db, thread: ThreadId, limit: usize, before: Option<Time>) -> Result
 fn one(db: &Db, thread: ThreadId, id: &str, offset: usize, tool: Option<&str>) -> Result<Entry> {
     let sql = "SELECT seq, data FROM messages WHERE id = ?1 AND thread = ?2";
     let found = db.all(sql, (id, thread), |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?.pop();
-    let (message, head) = found.ok_or_else(|| Error::missing("message", id))?;
+    let Some((message, head)) = found else { refuse!("entry: {id} is not an entry of this thread") };
     let head = serde_json::from_str::<Head>(&head)?;
     let (text, tools) = said(db, message)?;
     let Some(tool) = tool else { return cut(&head, &text, tools, Some(offset), ENTRY_PAGE) };
@@ -126,7 +126,7 @@ fn cut(head: &Head, text: &str, tools: Vec<String>, offset: Option<usize>, room:
     let length = text.encode_utf16().count();
     let start = offset.unwrap_or(0);
     if start > length {
-        refuse!("offset: expected an integer from 0 to {length}");
+        refuse!("offset: expected 0 to {length}, the length of entry {}", head.id);
     }
     let (mut at, mut shown) = (0, String::new());
     for letter in text.chars() {

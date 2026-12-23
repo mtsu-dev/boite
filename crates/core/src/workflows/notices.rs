@@ -14,9 +14,8 @@ use serde_json::{Value, json};
 /// What an agent that has no workflow yet is told of them.
 pub const GUIDE: &str = "- Workflow (steps with dependencies): boite workflow help, then boite workflow check \
     plan.json and boite workflow run plan.json. \"forEach\" runs a step per item, \"when\" skips one, \"repeat\" \
-    reruns steps until a condition holds, boite workflow extend <run-id> <steps> adds steps. Steps run on the owner's \
-    default model, else yours, unless they set \"model\"/\"effort\". Report the run ID; results return in one \
-    message.\n";
+    reruns steps until a condition holds, boite workflow extend <run-id> <steps> adds steps. Steps run on your model, \
+    unless they set \"model\"/\"effort\". Report the run ID; results return in one message.\n";
 
 /// What all the results in a notice share, in characters, and the least that each has.
 const SHARED: usize = 10_000;

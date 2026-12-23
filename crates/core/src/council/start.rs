@@ -42,13 +42,22 @@ pub struct Asked {
 
 impl Asked {
     /// The name of a member in a refusal.
-    pub fn what(&self, at: usize) -> String {
+    fn what(&self, at: usize) -> String {
         if self.named { format!("models[{at}]") } else { format!("default member {}", self.models[at]) }
     }
 
     pub fn never(&self, at: usize, why: &str) -> Error {
         let hint = if self.named { "A council member is never replaced" } else { "Name the members with --models" };
-        Error::Invalid(format!("{}: {why}. {hint}.", self.what(at)))
+        self.unfit(at, &format!("{why}. {hint}."), None)
+    }
+
+    /// The members are one value of whoever asks: the refusal names them all as its field, and the member in its sentence.
+    pub fn unfit(&self, at: usize, why: &str, expected: Option<&[String]>) -> Error {
+        let mut data = json!({ "field": "models", "model": self.models[at] });
+        if let Some(expected) = expected {
+            data["expected"] = expected.join(", ").into();
+        }
+        Error::Unfit(format!("{}: {why}", self.what(at)), data)
     }
 }
 
