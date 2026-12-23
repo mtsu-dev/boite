@@ -67,6 +67,9 @@ pub struct Run {
     pub seen: Time,
     /// The turn it works on.
     pub turn: Option<TurnId>,
+    /// The number of what its person had chosen when that turn began. What is chosen after it can reach the turn.
+    #[serde(default)]
+    pub chosen: u64,
     pub interrupted: bool,
     /// What it left running, which keeps it open.
     #[serde(default)]
@@ -138,6 +141,7 @@ impl Run {
             unsure: String::new(),
             seen: Time::now(),
             turn: None,
+            chosen: 0,
             between: None,
             interrupted: false,
             background: vec![],
@@ -273,6 +277,7 @@ impl Run {
     /// It has a prompt to work on.
     pub fn takes_up(&mut self, tx: &mut Tx, turn: Option<&Turn>) -> Result<()> {
         self.turn = turn.map(|turn| turn.id);
+        self.chosen = tx.get::<Thread>(self.thread)?.selection_version;
         self.account = turn.map(|turn| turn.execution.account_id).or(self.account);
         let Early { session, model } = take(&mut self.early);
         let session = session.map(|id| Event::Session { id, resume_at: None });

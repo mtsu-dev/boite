@@ -32,10 +32,13 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
         usual = provider.default_model();
         turns::review(tx, thread.id);
     }
-    let seen = thread.selection_version;
-    let thread = tx.edit(thread.id, |thread: &mut Thread| choose(thread, asked, account, usual))?;
-    if thread.selection_version != seen {
+    let before = thread;
+    let thread = tx.edit(before.id, |thread: &mut Thread| choose(thread, asked, account, usual))?;
+    if (thread.account_id, &thread.model) != (before.account_id, &before.model) {
         turns::moved(tx, &thread)?;
+    }
+    if thread.selection_version != before.selection_version {
+        turns::chosen(tx, &before, &thread)?;
     }
     let thread = tx.get::<Thread>(thread.id)?;
     row(tx, &thread)
@@ -44,8 +47,9 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
 /// Makes the choices of a person those of the conversation. They have another number once one of them is what runs it.
 /// `usual` is the model of another agent's conversations that name none.
 fn choose(thread: &mut Thread, asked: UpdateParams, account: Option<Account>, usual: Option<String>) {
-    let selection =
-        |thread: &Thread| (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone());
+    let selection = |Thread { account_id, model, effort, speed, permission_mode, .. }: &Thread| {
+        (*account_id, model.clone(), effort.clone(), speed.clone(), *permission_mode)
+    };
     let before = selection(thread);
     if let Some(title) = asked.title {
         thread.title = title;

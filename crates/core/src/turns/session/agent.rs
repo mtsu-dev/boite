@@ -14,7 +14,7 @@ use crate::{
         active,
         alone::slip_letters,
         ends::{Again, End},
-        pause, review_loss,
+        live, pause, review_loss,
         run::Run,
     },
     words,
@@ -206,6 +206,12 @@ impl Agent {
                 && let Some(letters) = slip_letters(tx, &thread, turn)?
             {
                 codec.command(letters, &mut out);
+            }
+            if let Some(turn) = run.turn.filter(|_| !full && !run.interrupted)
+                && live::follow(tx, run, codec, turn, &mut out)?
+            {
+                codec.command(Command::Interrupt, &mut out);
+                run.interrupted = true;
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {

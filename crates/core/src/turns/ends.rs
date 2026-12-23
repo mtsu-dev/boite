@@ -2,7 +2,8 @@
 //!
 //! Its agent [says](End::Said) how it went, or [goes away](End::Cut) without a word. The turn closes, and the
 //! conversation is free for the next one. Two failures leave it running: an agent with no room is waited for, and one
-//! that lost the conversation is told it again. So does a [pause].
+//! that lost the conversation is told it again. So do a [pause] and other permissions, which some agents [come back](live)
+//! with.
 //!
 //! What can go on later is told to [`resume`].
 
@@ -10,7 +11,7 @@ use super::{
     active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
-    compact, has_running, limited, new_turn, pause, pump, resume,
+    compact, has_running, limited, live, new_turn, pause, pump, resume,
 };
 use crate::{
     accounts::{set_status, signed_out},
@@ -76,6 +77,10 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             leave_open(tx, &turn)?;
             pause::stand(tx, &turn)
         }
+        End::Said(Outcome::Stopped) if live::forget(tx, turn.id)? => {
+            leave_open(tx, &turn)?;
+            live::go_on(tx, &turn)
+        }
         End::Said(Outcome::Stopped) => {
             resume::forget(tx, turn.thread_id)?;
             close(tx, turn, TurnStatus::Stopped, None)
@@ -127,6 +132,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     let (now, thread) = (tx.now, turn.thread_id);
     secrets::turn_over(tx, &turn)?;
     pause::forget(tx, turn.id)?;
+    live::forget(tx, turn.id)?;
     background::turn_over(tx, &turn, status == TurnStatus::Done)?;
     if turn.started_at.is_some() {
         asks::withdraw(tx, thread, None)?;

@@ -44,6 +44,13 @@ pub trait Codec: Send {
         false
     }
 
+    /// The same in the middle of a turn, for its effort, its speed and its permissions. Gives what the rest of the turn is
+    /// on: `from`, with as much of `to` as the agent takes on the way.
+    fn adapt_now(&mut self, from: &Session, to: &Session, out: &mut Out) -> Session {
+        let _ = (to, out);
+        from.clone()
+    }
+
     /// Whether the agent hears a [`Command::Interrupt`] now. One that does not is ended instead.
     fn hears(&self) -> bool {
         true

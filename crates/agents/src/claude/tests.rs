@@ -231,6 +231,31 @@ fn a_conversation_it_does_not_have_is_not_waited_for() {
 }
 
 #[test]
+fn a_turn_takes_another_effort_and_other_permissions_on_the_way() {
+    let on = |effort: &str, speed: Option<&str>, permission_mode| Session {
+        effort: Some(effort.into()),
+        speed: speed.map(Into::into),
+        permission_mode,
+        ..Session::default()
+    };
+    let (low, wanted) =
+        (on("low", None, PermissionMode::Default), on("high", Some("fast"), PermissionMode::BypassPermissions));
+    let mut talk = Talk::new(&low);
+    talk.prompt("one");
+    let mut now = low.clone();
+    let (_, sent) = talk.does(|codec, out| now = codec.adapt_now(&low, &wanted, out));
+    assert_eq!(now, Session { speed: None, ..wanted }, "the fast mode is for the next turn");
+    let asked = sent.iter().map(|sent| sent["request"].clone()).collect::<Vec<_>>();
+    let settings = json!({ "effortLevel": "high", "fastMode": false });
+    let mode = json!({ "subtype": "set_permission_mode", "mode": "bypassPermissions" });
+    assert_eq!(asked, [json!({ "subtype": "apply_flag_settings", "settings": settings }), mode]);
+
+    let word = Session { effort: Some("ultrathink".into()), ..now.clone() };
+    let (_, sent) = talk.does(|codec, out| assert_eq!(codec.adapt_now(&now, &word, out), now));
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
+#[test]
 fn an_answer_goes_back_as_it_was_asked() {
     let session = Session::default();
     let mut talk = Talk::new(&session);

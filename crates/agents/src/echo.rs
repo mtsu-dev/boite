@@ -330,6 +330,14 @@ impl Codec for Echo {
         Session { permission_mode, effort, speed, ..from.clone() } == *to
     }
 
+    fn adapt_now(&mut self, from: &Session, to: &Session, _: &mut Out) -> Session {
+        if !self.hears {
+            return from.clone();
+        }
+        self.trusted = trusts(to);
+        to.clone()
+    }
+
     fn steers(&self) -> bool {
         self.hears
     }

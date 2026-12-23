@@ -10,6 +10,7 @@ mod begin;
 mod compact;
 mod ends;
 mod limited;
+mod live;
 mod now;
 mod pause;
 mod requests;
@@ -27,6 +28,7 @@ pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_let
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
 pub use limited::{forget_limits, freed, moved};
+pub use live::chosen;
 pub use now::{
     active, has_running, is_free, is_quiet, last, last_begun, last_work, programs, running, schedule, shown_last,
     working,
@@ -255,6 +257,7 @@ pub fn execution(thread: &Thread) -> Execution {
         effective_model: None,
         operation: None,
         automatic: None,
+        started_on: None,
     }
 }
 
