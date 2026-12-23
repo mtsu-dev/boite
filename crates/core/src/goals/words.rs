@@ -21,10 +21,26 @@ pub fn summary(texts: &[String]) -> String {
 
 /// The line a text ends with, unless it is code.
 pub fn last_line(text: &str) -> Option<&str> {
-    let is_fence = |line: &&str| ["```", "~~~"].iter().any(|fence| line.trim_start().starts_with(fence));
-    let line = text.lines().rfind(|line| !line.trim().is_empty())?;
-    let is_code = line.starts_with("    ") || line.starts_with('\t') || text.lines().filter(is_fence).count() % 2 == 1;
-    (!is_code).then_some(line.trim())
+    let (mut open, mut last) = (None::<&str>, None);
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        (open, last) = match (open, fence(line)) {
+            (Some(open), Some((mark, ""))) if mark.starts_with(open) => (None, None),
+            (Some(_), _) => (open, None),
+            (None, Some((mark, _))) => (Some(mark), None),
+            (None, None) => (None, Some(line)),
+        };
+    }
+    let is_code = |line: &&str| line.starts_with("    ") || line.starts_with('\t');
+    last.filter(|line| !is_code(line)).map(str::trim)
+}
+
+/// The mark that opens or closes a block of code, and what is said after it.
+fn fence(line: &str) -> Option<(&str, &str)> {
+    let inside = line.trim_start_matches(' ');
+    let mark = inside.chars().next().filter(|mark| ['`', '~'].contains(mark))?;
+    let long = inside.find(|letter| letter != mark).unwrap_or(inside.len());
+    let is_mark = long >= 3 && line.len() - inside.len() < 4;
+    is_mark.then(|| (&inside[..long], inside[long..].trim()))
 }
 
 /// A loop as a person types it.
@@ -82,6 +98,9 @@ mod tests {
             ("```\n[BOITE_GOAL_COMPLETE]", false),
             ("```\ncode\n```\n[BOITE_GOAL_COMPLETE]", true),
             ("    [BOITE_GOAL_COMPLETE]", false),
+            ("````\n```\n[BOITE_GOAL_COMPLETE]", false),
+            ("~~~\n```\n~~~\n[BOITE_GOAL_COMPLETE]", true),
+            ("```\ncode\n```sh\n[BOITE_GOAL_COMPLETE]", false),
         ] {
             assert_eq!(last_line(text) == Some(REACHED), claims, "{text}");
         }
