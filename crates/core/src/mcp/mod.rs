@@ -35,6 +35,7 @@ use crate::{
     secrets::check_link,
     shared::Shared,
     store::{Db, Document, Row, Tx},
+    turns::prepared,
 };
 use api::{
     ById, MochiId, ProjectId, Removed, ThreadId,
@@ -182,7 +183,7 @@ fn whose(db: &Db, thread: &Thread) -> Result<Option<MochiId>> {
 /// its sign-in, and that is what its agent is told.
 fn has(app: &'static App, thread: ThreadId, server: &str, edition: u64, asked: bool) -> bool {
     let has = app.read(|view| {
-        let thread = view.get::<Thread>(thread)?;
+        let thread = prepared::conversation(app, view, thread)?;
         let servers = if asked { within_reach(view, &thread) } else { of(app, view, &thread) }?;
         Ok(servers.iter().any(|known| known.id == server) && Kept::of(view, server.into())?.edition == edition)
     });

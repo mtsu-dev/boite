@@ -122,8 +122,10 @@ impl Agent {
             tokio::spawn(prepared.discard());
         }
         let Some((run, begun)) = started? else { return Ok(None) };
-        // Its servers are there before it asks for them.
-        app.mcp.begin(run.thread, begun.env);
+        // Its servers are there before it asks for them. One that was prepared may have them open.
+        if begun.child.is_err() {
+            app.mcp.begin(run.thread, begun.env);
+        }
         let child = begun.child.unwrap_or_else(|spec| app.host.spawn(run.child, spec));
         let mut agent = Self::new(app, run, child, begun.token, Err(begun.program), begun.codec);
         (agent.unread, agent.line) = (begun.said, begun.line);
