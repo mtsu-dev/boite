@@ -2,7 +2,8 @@
 //! where `c-api.h` has them, and hears how long a recording is instead of what is said in it.
 //!
 //! Beside the words of a model, `loads` gets the number of the process, once for each time it reads them. A model of
-//! the word `broken` ends the process, as the real one does. One of the word `slow` takes its time.
+//! the word `broken` ends the process, as the real one does. At one of the word `large` the machine ends it. One of the
+//! word `slow` takes its time.
 
 #![allow(clippy::missing_safety_doc, clippy::not_unsafe_ptr_arg_deref)]
 
@@ -11,7 +12,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::Path,
-    process,
+    process::{self, Command},
     ptr::null,
     thread::sleep,
     time::Duration,
@@ -45,6 +46,11 @@ unsafe fn load(settings: *const Word, encoders: &[usize], words: usize, processo
     writeln!(loads, "{}", process::id()).unwrap();
     match &*fs::read_to_string(words).unwrap() {
         "broken" => process::exit(255),
+        "large" if cfg!(windows) => process::exit(0xC000_0017_u32.cast_signed()),
+        "large" => {
+            Command::new("kill").args(["-KILL", &process::id().to_string()]).status().unwrap();
+            null()
+        }
         kind => {
             let is_slow = kind == "slow";
             sleep(Duration::from_millis(if is_slow { 600 } else { 0 }));

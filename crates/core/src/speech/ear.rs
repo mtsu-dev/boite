@@ -5,7 +5,7 @@ use crate::{
     error::{Result, refuse},
 };
 use host::{
-    Child, Output, Spec,
+    Child, Exit, Output, Spec,
     speech::{Answer, Ask, Voice, What, frame},
 };
 use std::path::Path;
@@ -59,10 +59,19 @@ pub async fn load(child: &mut Child) -> Result<(), String> {
                 child.ack(at + bytes.len() as u64);
                 return Ok(());
             }
-            Output::Exited(_) => return Err("its engine does not take the files; install it again".into()),
+            Output::Exited(exit) => return Err(why(exit).into()),
             Output::Lost(why) => return Err(why),
             Output::Started { .. } | Output::Errors(_) => {}
         }
+    }
+}
+
+/// The engine ends the process by itself over files that it cannot read. Any other end was forced on it, and bringing
+/// gigabytes once more would not help.
+fn why(Exit { code, signal }: Exit) -> &'static str {
+    match (code, signal) {
+        (Some(0..=255), None) => "its engine does not take the files; install it again",
+        _ => "the machine ended it, often for want of memory; close other programs or take a smaller model",
     }
 }
 
@@ -109,7 +118,9 @@ impl Line {
             Ok(None) => {
                 refuse!("The model failed on this recording. If it goes on, install it again in the Voice settings.")
             }
-            Err(_) => refuse!("The model ended before it was done. Try again."),
+            Err(_) => {
+                refuse!("The model ended before it was done. Try again, or take a smaller one if memory is short.")
+            }
         }
     }
 
