@@ -1,11 +1,11 @@
-//! The conversations of the other machines of the group: who is found there, and what an agent reads of them. The
+//! The conversations of the other machines, of the group or linked: who is found there, and what an agent reads of them. The
 //! letters that go between are in [`mail`](super::mail).
 
 use super::{config, directory, name_us, reach, read};
 use crate::{
     App, contacts,
-    error::{Result, refuse},
-    group::{self, Member, ask},
+    error::{Error, Result, refuse},
+    group::{self, Member, ask, links},
     router::Ctx,
     store::{Db, View},
     words::start,
@@ -46,7 +46,7 @@ pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'stati
         Some("recipient is unavailable or coordination is disabled")
     } else if !config.remote {
         Some("recipient has not enabled cross-machine coordination")
-    } else if group::member(db, machine).is_err() && !contacts::knows(db, machine)? {
+    } else if links::machine(db, machine).is_err() && !contacts::knows(db, machine)? {
         Some(REVOKED)
     } else {
         None
@@ -68,7 +68,7 @@ pub fn held(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static s
 fn reached(db: &View, thread: ThreadId) -> Result<Vec<Member>> {
     let thread = db.get::<Thread>(thread)?;
     let mut open = vec![];
-    for other in group::others(db, db.app)? {
+    for other in links::machines(db, db.app)? {
         if held(db, &thread, &other.card.core_id)?.is_none() {
             open.push(other);
         }
@@ -182,8 +182,11 @@ pub async fn read(Ctx { app, .. }: Ctx, asked: ReadParams) -> Result<Transcript>
     if app.read(|view| contacts::knows(view, &target.core_id))? {
         return contacts::look(app, thread_id, &target.core_id, asked).await;
     }
-    let machine = app.read(|view| group::member(view, &target.core_id))?;
-    let found = ask::ask::<ask::Read>(app, &machine, &asked).await?;
+    let machine = app.read(|view| links::machine(view, &target.core_id))?;
+    let found = ask::ask::<ask::Read>(app, &machine, &asked).await.map_err(|error| match error {
+        Error::Unavailable(why) => Error::Refused(format!("{} did not answer the read: {why}", machine.card.name)),
+        error => error,
+    })?;
     app.read(|view| allowed(view))?;
     Ok(Transcript { contact: theirs(&machine, found.contact), ..found })
 }
@@ -211,7 +214,7 @@ pub async fn searched(app: &'static App, from: Member, Words { words }: Words) -
     let words = directory::words(&words.join(" "))?;
     let found = app.read(|view| {
         let mut found = directory::find(view, open(view)?, &words, &directory::Chat::Open)?;
-        if !group::may_read(view, app, &from.card.core_id)? {
+        if !links::may_read(view, app, &from.card.core_id)? {
             found.retain(|one| !one.matched.iter().any(|field| field == "chat"));
         }
         Ok(found)
@@ -222,8 +225,11 @@ pub async fn searched(app: &'static App, from: Member, Words { words }: Words) -
 pub async fn shown(app: &'static App, from: Member, asked: read::Query) -> Result<Transcript> {
     read::check(&asked.page, false)?;
     app.read(|view| {
-        if !group::may_read(view, app, &from.card.core_id)? {
-            refuse!("Agents on this machine are not allowed to read conversations. Allow it on the other one.");
+        if !links::may_read(view, app, &from.card.core_id)? {
+            refuse!(
+                "agents on this machine are not allowed to read conversations; enable their access in Machines on the \
+                 destination"
+            );
         }
         let thread = asked.thread_id.thread().map(|id| view.find::<Thread>(id)).transpose()?.flatten();
         let thread = thread.map(|thread| Thread { archived: false, ..thread });

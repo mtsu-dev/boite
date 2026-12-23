@@ -5,7 +5,7 @@ use crate::{
     core::{Core, Folder},
     devices::Phone,
 };
-use api::{AccountId, Empty, Time, accounts, core::Principal, devices, group, mcp, projects, settings};
+use api::{AccountId, Empty, Time, accounts, core::Principal, devices, group, mcp, projects, settings, talk};
 use client::Client;
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -77,7 +77,7 @@ async fn the_machine_itself_comes_when_that_is_asked() {
     let folders = [Folder::new(), Folder::new(), Folder::new()];
     let before = Before::new(&folders[0]);
     // The key as the old core writes it: 32 bytes, without the public half that goes with them.
-    let own = Phone::new();
+    let (own, other) = (Phone::new(), Phone::new());
     std::fs::write(before.folder.join("coordination-key.pem"), own.pem()).unwrap();
     let from = before.folder.to_string_lossy().into_owned();
     let home = || group::NameParams { name: "Home".into() };
@@ -96,12 +96,23 @@ async fn the_machine_itself_comes_when_that_is_asked() {
     core.stop().await;
     let list = "SELECT data FROM documents WHERE id = 'group'";
     let list = folders[1].journal().query_row(list, [], |row| row.get::<_, String>(0)).unwrap();
-    before.keep("group", &serde_json::from_str(&list).unwrap());
+    let list = serde_json::from_str::<Value>(&list).unwrap();
+    before.keep("group", &list);
+    let link = json!({ "coreId": other.core_id(), "name": "Shed", "url": "https://shed.example", "readThreads": true,
+        "publicKey": other.public_pem() });
+    before.keep(
+        "coordination:peers",
+        &json!([link, { "coreId": own.core_id(), "name": "Forged", "url": "https://a.example",
+        "publicKey": other.public_pem() }]),
+    );
 
     let core = Core::start_as(&folders[2], &["--import", &from, "--take-identity"], []).await;
     let (_, welcome, _) = Client::open(&core.url, &phone.proof(&own.core_id(), Time::now())).await.unwrap();
     assert_eq!(welcome.principal, Principal::Session, "it is the machine that the phone knows");
     assert_eq!(core.call::<group::Get>(Empty {}).await.unwrap().id, first.id);
+    let links = core.call::<talk::Peers>(Empty {}).await;
+    assert_eq!(links.len(), 1, "{links:?}");
+    assert_eq!((&links[0].core_id, links[0].read_threads), (&other.core_id(), Some(true)));
     core.stop().await;
 }
 

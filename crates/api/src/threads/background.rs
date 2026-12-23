@@ -43,10 +43,23 @@ pub enum BackgroundWait {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Interruption {
+    Error,
     Cancelled,
     NoLongerReported,
     SessionEnded,
     CoreRestarted,
+}
+
+impl Interruption {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Error => "the task failed",
+            Self::Cancelled => "the task was cancelled",
+            Self::NoLongerReported => "its agent stopped reporting the task (its process ended)",
+            Self::SessionEnded => "its agent process was ended",
+            Self::CoreRestarted => "Boite or the PC restarted",
+        }
+    }
 }
 
 /// One of them as it was last seen, running or not.
@@ -70,14 +83,17 @@ pub struct BackgroundRecord {
 #[serde(rename_all = "camelCase")]
 pub enum BackgroundState {
     Running,
+    Completed,
+    Error,
+    Cancelled,
     /// Its agent no longer tells of it, and did not say how it went.
     Ended,
-    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BackgroundEnd {
+    ProviderReported,
     NoLongerReported,
     SessionEnded,
     CoreRestarted,

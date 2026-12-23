@@ -51,16 +51,16 @@ const AWAY: &str = "
     SELECT each.value FROM settings, json_each(settings.value) AS each WHERE settings.key = 'remote-delegates:' || ?1";
 
 /// The letters of a team, and those of a conversation to and from others. Nobody can say whether an uncertain one was
-/// read, so it is not read again. One that was still on its way arrives here, unless `?2` says why not. This machine
-/// has the name `?3` in those from others.
+/// read, so it is not read again. One that was still on its way arrives here, unless `?2` says why not, or goes on to
+/// its machine. This one has the name `?3` in those from others.
 macro_rules! letters {
     ($from:literal) => {
         concat!(
             "SELECT json_set(replace(data, ?3, '\"local\"'),
                '$.error', iif(status IN ('queued', 'received') AND ?2 IS NOT NULL, ?2, data ->> 'error'),
-               '$.status', CASE WHEN status = 'uncertain' THEN 'delivered'
-                 WHEN status NOT IN ('queued', 'received') THEN status
-                 WHEN ?2 IS NULL THEN 'queued' ELSE 'expired' END)
+               '$.status', CASE WHEN status NOT IN ('queued', 'received') THEN status
+                 WHEN ?2 IS NOT NULL THEN 'expired'
+                 WHEN data ->> '$.to.coreId' IN ('local', trim(?3, '\"')) THEN 'received' ELSE 'queued' END)
              FROM ",
             $from,
             " ORDER BY created_at, rowid"

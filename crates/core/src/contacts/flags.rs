@@ -227,7 +227,7 @@ pub fn cut(tx: &mut Tx, contact: &str) -> Result<()> {
     let cut = decide(tx, Verdict::Cut, |flag| flag.core_id == contact)?;
     let owner = face(tx)?.unwrap_or_else(group::own_name);
     for id in cut.into_iter().filter_map(|flag| flag.letter_id) {
-        if let Some(letter) = letters::find(tx, &id)?.filter(|letter| letter.status == LetterStatus::Queued) {
+        if let Some(letter) = letters::find(tx, &id)?.filter(|letter| letter.status == LetterStatus::Received) {
             letters::reject(tx, &letter, &format!("Access cut by {owner}'s Operator"))?;
         }
     }

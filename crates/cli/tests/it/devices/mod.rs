@@ -119,9 +119,14 @@ impl Phone {
     }
 
     pub fn core_id(&self) -> String {
+        hex(self.public_pem().as_bytes())
+    }
+
+    /// The half of that key that the core gives to others.
+    pub fn public_pem(&self) -> String {
         let head = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];
         let public = BASE64.encode([&head, self.key.public_key().as_ref()].concat());
-        hex(format!("-----BEGIN PUBLIC KEY-----\n{public}\n-----END PUBLIC KEY-----\n").as_bytes())
+        format!("-----BEGIN PUBLIC KEY-----\n{public}\n-----END PUBLIC KEY-----\n")
     }
 
     pub fn proof(&self, core: &str, at: Time) -> Hello {
