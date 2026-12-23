@@ -32,7 +32,7 @@ async fn an_agent_plans_and_changes_its_plan_from_a_terminal() {
     for expected in [
         "plan: valid\ncolumn 1: look\ncolumn 2: build\ncolumn 3: clean\n",
         &format!(
-            "run: {id}\nname: Ship\nstatus: running\nexecutions: 1/24\n[>] look running\n[ ] build waiting\n[ ] clean waiting\nThe results arrive as one message"
+            "run: {id}\nname: Ship\nstatus: running\nexecutions: 1/24\n[>] look running echo/echo\n[ ] build waiting\n[ ] clean waiting\nThe results arrive as one message"
         ),
         &format!("\n{id} running \"Ship\" 0/3 steps\n"),
     ] {
@@ -58,11 +58,11 @@ async fn an_agent_plans_and_changes_its_plan_from_a_terminal() {
     )
     .await;
     for expected in [
-        "[x] look done checkpoint: waiting for boite workflow continue\n    look done thread=thr_",
+        "[x] look done checkpoint: waiting for boite workflow continue echo/echo\n    look done thread=thr_",
         "\n[-] clean skipped error=\"Skipped on request\"\n",
         "\n[ ] end waiting\n",
         "error: step look is done; only a step that has not started changes\n",
-        "\n[>] build running\n",
+        "\n[>] build running echo/echo\n",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
