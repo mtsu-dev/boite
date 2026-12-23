@@ -12,7 +12,7 @@ import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
 import { Inside, coreOf, type Far } from './tests-answers.ts';
-import { play, setDriver } from './tests-driver.ts';
+import { play, putBack, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
 
 const PROGRAM = process.env.BOITE_TEST_CORE as string;
@@ -176,6 +176,7 @@ let up = 0;
 let isAsked = false;
 bun.beforeEach(() => { isAsked = up > 0; });
 bun.afterEach(() => {
+  putBack();
   if (!isAsked) console.error('inside: this test starts no core');
 });
 

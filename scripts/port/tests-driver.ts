@@ -42,6 +42,12 @@ export function setDriver(protocol: Driver['protocol'], driver: Driver): () => v
   };
 }
 
+/** A test that stopped before it could put the usual driver back leaves nothing to the next one. */
+export function putBack(): void {
+  playing = undefined;
+  trulySet('echo', usual);
+}
+
 /** Has a core that starts in this folder take the agent of the test for the test agent. Gives what makes it forget. */
 export function play(dataDir: string, program: string, find: (thread: string) => Known | undefined): () => void {
   const folder = mkdtempSync(join(tmpdir(), 'agent-'));
