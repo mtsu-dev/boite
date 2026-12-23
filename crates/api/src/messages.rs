@@ -195,8 +195,9 @@ pub struct Thinking {
     pub text: String,
     #[serde(default, skip_serializing_if = "none")]
     pub started_at: Option<Time>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub finished_at: Option<Time>,
+    /// `null` while it goes on.
+    #[serde(default, deserialize_with = "crate::rules::some", skip_serializing_if = "none")]
+    pub finished_at: Option<Option<Time>>,
     #[serde(default, skip_serializing_if = "none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
@@ -212,9 +213,9 @@ pub struct Tool {
     pub tool_id: String,
     pub name: String,
     pub input: Value,
-    /// The input as it streams in, before it parses.
-    #[serde(default, skip_serializing_if = "none")]
-    pub input_text: Option<String>,
+    /// The input as it streams in, before it parses: `null` once it has.
+    #[serde(default, deserialize_with = "crate::rules::some", skip_serializing_if = "none")]
+    pub input_text: Option<Option<String>>,
     pub output: Option<String>,
     pub status: ToolStatus,
     #[serde(default, skip_serializing_if = "none")]

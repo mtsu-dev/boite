@@ -48,7 +48,9 @@ async fn leaves_with_its_key(core: Core, folder: &Folder, bot: Outsider, old: &s
     let holds = || fs::read_to_string(&file).unwrap().contains(access);
     assert!(!holds());
     core.stop().await;
-    let journal = fs::read(folder.data().join("boite.db")).unwrap();
+    // What was written last may still be in its log.
+    let journal =
+        ["boite.db", "boite.db-wal"].map(|name| fs::read(folder.data().join(name)).unwrap_or_default()).concat();
     let shows = |secret: &str| journal.windows(secret.len()).any(|part| part == secret.as_bytes());
     assert!(shows("Is there ink?") && ![KEY, old, &bot.token].into_iter().any(shows));
     // As if that core had ended before it erased the key.

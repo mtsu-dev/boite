@@ -54,7 +54,7 @@ async fn a_guess_is_refined_once_and_across_a_restart() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    core.prompt(thread.id, &format!("fix this\n{}", answer("A guess", true))).await;
+    core.prompt(thread.id, &format!("fix this\n/pause 500\n{}", answer("A guess", true))).await;
     assert_eq!(named(&mut core, 3).await.title_state.map(|state| state.needs_refinement), Some(false));
 
     // A core that ended before it had a name to give.

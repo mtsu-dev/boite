@@ -1,33 +1,38 @@
 //! An agent that repeats what it is told, for the tests: no account, no network, the same machinery as the others.
 //!
-//! It runs as `boite echo`, one JSON object a line. A prompt can carry directives, each on its own line:
-//! `/tool <output>` makes a call, `/ask <question>` waits for an answer, `/allow <command>` for a permission,
-//! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done,
-//! the first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
-//! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, `/shout <text>` says
-//! it in capitals, `/told <text>` says what it was started with before the text, and `/run <command>` says what that
-//! command prints. With `/say <text>` the rest is not repeated: the last such text is the answer. `/hear` waits for
-//! something to be added to its turn, and repeats it. With `/deaf` it takes something too, and gives it back.
+//! It runs as `boite echo`, one JSON object a line, and says a prompt back to the letter. A prompt can carry
+//! directives, each on its own line, which is then no part of what it says: `/tool <output>` makes a call,
+//! `/ask <question>` waits for an answer, `/allow <command>` for a permission, `/slow <ms>` goes word by word with that
+//! pause between two, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the first of it
+//! done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is, `/used <percent>`
+//! how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, `/told <text>` says what it was started
+//! with before the text, `/run <command>` says what that command prints, and `/shell <line>` what a shell makes of that
+//! line. With `/say <text>` the rest is not repeated: the last such text is the answer. A prompt that begins with
+//! `/shout ` is said in capitals.
+//!
+//! It takes what is added to its turn, and repeats it once it is done with what it does. `/hear` waits for that. With
+//! `/deaf` it takes it too, and gives it back. With `/alone` it takes nothing.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
 //! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
 //! keeps something running for that long, then says the text in a turn of its own, and `/linger <ms>` takes that long
 //! to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE`
-//! between words when nobody says `/slow`, 15 ms without it.
+//! between words when nobody says `/slow`.
 //!
 //! A prompt that quotes `"/pass <text>"` as JSON, as those of a pass over the memory of a mochi quote what was said, is
 //! answered with that text. A `~` in it is left out of the answer, which may so quote words that nobody said.
 //!
-//! The end-to-end suite speaks to it as to the test agent of the TypeScript core, with words in brackets anywhere in
-//! a line. `BRACKETS` in `prompt.rs` says which directive each one is. A prompt that has any also takes what is added
-//! to its turn.
+//! The tests of the TypeScript core and the end-to-end suite speak to it as to the test agent of that core, with words
+//! in brackets anywhere in a prompt. `BRACKETS` in `prompt.rs` says which directive each one is.
 //!
 //! In a [bare](Session::bare) session it says what follows `/aside` in the prompt, which nothing else hears. Without
 //! any, it makes a title of the first words, or an answer of the question.
 
 mod agent;
+mod calls;
 mod prompt;
 mod shapes;
+mod speech;
 
 pub use agent::run;
 
@@ -48,11 +53,17 @@ use std::path::Path;
 const BARE: &str = "BOITE_ECHO_BARE";
 /// The instructions it is started with.
 const TOLD: &str = "BOITE_ECHO_TOLD";
+/// The name of the conversation it goes on with.
+const SESSION: &str = "BOITE_ECHO_SESSION";
+/// Set for a mochi, whose first prompts are long: it says a text in fewer pieces.
+const MOCHI: &str = "BOITE_ECHO_MOCHI";
 
 /// What the core writes to it.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Input {
+    /// The line it says of the images of the next prompt.
+    See(String),
     Prompt(String),
     /// More for the turn that runs, and the message it is from.
     Add {
@@ -101,9 +112,13 @@ enum Output {
     /// How much of its plan is used, in percent.
     Used(f64),
     Notice(String),
+    /// Nothing after when it will only know with its next request.
     Compacted {
         before: Option<u64>,
-        after: u64,
+        after: Option<u64>,
+        /// Whether the person asked for it.
+        #[serde(default)]
+        asked: bool,
     },
     /// What runs beside its turns.
     Left(Option<String>),
@@ -111,6 +126,8 @@ enum Output {
     Begin(String),
     /// This message came after its turn.
     Untold(i64),
+    /// The words it said in a turn that does not reach its end.
+    Spent(u64),
     Failed(String),
     Busy(String),
     Limit(i64),
@@ -123,12 +140,21 @@ enum Output {
 }
 
 pub fn launch(session: &Session) -> Launch {
-    let bare = session.bare.then(|| (BARE.into(), Some("1".into())));
-    let told = (TOLD.into(), Some(session.instructions.clone()));
+    // From a point in it on, it goes on with a copy, which has a name of its own.
+    let name = session.resume.as_ref().map(|name| match &session.resume_at {
+        Some(point) => format!("{name}~{point}"),
+        None => name.clone(),
+    });
+    let set = [
+        (TOLD, Some(session.instructions.clone())),
+        (SESSION, name),
+        (BARE, session.bare.then(|| "1".into())),
+        (MOCHI, session.mochi.then(|| "1".into())),
+    ];
     Launch {
         program: session.program.clone(),
         args: vec!["echo".into()],
-        env: bare.into_iter().chain([told]).collect(),
+        env: set.into_iter().filter(|(_, value)| value.is_some()).map(|(key, value)| (key.into(), value)).collect(),
     }
 }
 
@@ -139,23 +165,15 @@ pub struct Echo {
     /// Its name for the conversation, and how many turns that has.
     session: String,
     turns: u64,
-    /// Whether its prompt has it take an addition, and whether it then gives that back.
+    /// Whether a turn runs that takes an addition, and whether it then gives that back.
     hears: bool,
     deaf: bool,
     /// It does what it wants without asking.
     #[serde(default)]
     trusted: bool,
-    /// The letters of its instructions and of its prompt, which stand for how full its window is, and whether this
-    /// turn said that by itself.
-    #[serde(default)]
-    told: u64,
-    #[serde(default)]
-    written: u64,
-    #[serde(default)]
-    measured: bool,
 }
 
-const WINDOW: Option<u64> = Some(1000);
+const WINDOW: Option<u64> = Some(2000);
 
 /// Whether nothing is to be asked in this mode.
 fn trusts(session: &Session) -> bool {
@@ -164,7 +182,11 @@ fn trusts(session: &Session) -> bool {
 
 impl Echo {
     pub fn open(session: &Session, _: &mut Out) -> Self {
-        Self { trusted: trusts(session), told: session.instructions.len() as u64, ..Self::default() }
+        Self { trusted: trusts(session), ..Self::default() }
+    }
+
+    fn usage(&self, words: u64) -> Event {
+        Event::Usage(Usage { input_tokens: self.prompt, output_tokens: words, ..Usage::default() })
     }
 }
 
@@ -193,10 +215,7 @@ impl Codec for Echo {
             }
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
-            Output::Context(tokens) => {
-                self.measured = true;
-                Event::Context { tokens, window: WINDOW }
-            }
+            Output::Context(tokens) => Event::Context { tokens, window: WINDOW },
             Output::Used(used_percent) => {
                 let window = Window {
                     id: "session".into(),
@@ -209,13 +228,12 @@ impl Codec for Echo {
                 Event::Limits(Limits { windows: vec![window], ..Limits::default() })
             }
             Output::Notice(message) => Event::part(Part::Error { message }),
-            Output::Compacted { before, after } => {
-                self.measured = true;
-                out.event(Event::Context { tokens: after, window: WINDOW });
-                // It says how much there was when it compacts by itself.
-                let trigger = if before.is_some() { Trigger::Auto } else { Trigger::Manual };
-                let part = Part::Compaction { trigger, pre_tokens: before, post_tokens: Some(after), summary: None };
-                Event::part(part)
+            Output::Compacted { before, after, asked } => {
+                if let Some(tokens) = after {
+                    out.event(Event::Context { tokens, window: WINDOW });
+                }
+                let trigger = if asked { Trigger::Manual } else { Trigger::Auto };
+                Event::part(Part::Compaction { trigger, pre_tokens: before, post_tokens: after, summary: None })
             }
             Output::Left(work) => Event::Background(
                 work.into_iter()
@@ -229,6 +247,7 @@ impl Codec for Echo {
             ),
             Output::Begin(text) => Event::Begin { text, label: None },
             Output::Untold(message) => Event::Untold(message),
+            Output::Spent(words) => self.usage(words),
             Output::Failed(message) => failed(Failure::Other, &message),
             Output::Busy(message) => failed(Failure::Busy, &message),
             Output::Limit(resets_at) => {
@@ -238,33 +257,36 @@ impl Codec for Echo {
             Output::SignedOut => failed(Failure::SignedOut, "401"),
             Output::Stopped => Event::Done(Outcome::Stopped),
             Output::Done { words } => {
-                (self.turns, self.hears) = (self.turns + 1, false);
-                if !self.measured {
-                    out.event(Event::Context { tokens: self.told + self.written, window: WINDOW });
-                }
+                self.turns += 1;
                 out.event(Event::Session { id: self.session.clone(), resume_at: Some(format!("turn-{}", self.turns)) });
-                out.event(Event::Usage(Usage { input_tokens: self.prompt, output_tokens: words, ..Usage::default() }));
+                out.event(self.usage(words));
                 Event::Done(Outcome::Done)
             }
         };
+        self.hears &= !matches!(event, Event::Done(_));
         out.event(event);
     }
 
     fn command(&mut self, command: Command, out: &mut Out) {
-        out.send(&match command {
+        let input = match command {
             Command::Steer(prompt) if self.deaf => {
                 // The core would give it again and again.
                 self.hears = false;
                 return out.untold(&prompt);
             }
-            Command::Steer(prompt) => Input::Add { message: prompt.added, text: prompt.split().0 },
+            Command::Steer(prompt) => {
+                let seen: String = prompt.attachments.iter().filter_map(|file| seen(file, false)).collect();
+                Input::Add { message: prompt.added, text: seen + &prompt.split().0 }
+            }
             Command::Prompt(prompt) => {
-                let seen: String = prompt.attachments.iter().filter_map(seen).collect();
+                let seen: String = prompt.attachments.iter().filter_map(|file| seen(file, true)).collect();
+                if !seen.is_empty() {
+                    out.send(&Input::See(seen));
+                }
                 let (text, _) = prompt.split();
                 (self.deaf, self.hears) = prompt::hears(&text);
                 self.prompt = text.split_whitespace().count() as u64;
-                (self.written, self.measured) = (text.len() as u64, false);
-                Input::Prompt(seen + &text)
+                Input::Prompt(text)
             }
             Command::Interrupt => Input::Interrupt,
             Command::Compact => Input::Compact,
@@ -272,20 +294,22 @@ impl Codec for Echo {
                 Reply::Allow { .. } => Some("allowed".into()),
                 Reply::Deny => Some("denied".into()),
                 Reply::Answered(answer) => {
-                    Some(answer.option_ids.into_iter().chain(answer.text).collect::<Vec<_>>().join(" "))
+                    let said = answer.option_ids.into_iter().chain(answer.text).filter(|said| !said.is_empty());
+                    Some(said.collect::<Vec<_>>().join(" "))
                 }
                 Reply::Skipped => None,
             }),
-        });
+        };
+        out.send(&input);
     }
 
-    /// It repeats whatever it may do, so only its permissions can change on the way.
+    /// Neither its effort nor its speed changes what it says, and it asks before its calls or not as it is told last.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
         self.trusted = trusts(to);
-        Session { permission_mode: to.permission_mode, ..from.clone() } == *to
+        let Session { permission_mode, effort, speed, .. } = to.clone();
+        Session { permission_mode, effort, speed, ..from.clone() } == *to
     }
 
-    /// What is added to the others waits for the next turn, as it does with an agent that takes nothing more.
     fn steers(&self) -> bool {
         self.hears
     }
@@ -295,14 +319,15 @@ impl Codec for Echo {
     }
 }
 
-/// The line it says of an image it was given.
-fn seen(file: &Attachment) -> Option<String> {
+/// What it says of an image it was given, with its name or without.
+fn seen(file: &Attachment, is_named: bool) -> Option<String> {
     let Attachment::Image { mime_type, path, data } = file else { return None };
     let bytes = data.trim_end_matches('=').len() * 3 / 4;
     let name = Path::new(path).file_name()?.to_string_lossy();
     // The core puts this before the name of a file it keeps.
     let name = name.strip_prefix("file-").unwrap_or(&name);
-    Some(format!("[image {mime_type}, {bytes} bytes, {name}]\n"))
+    let name = if is_named { format!(", {name}") } else { String::new() };
+    Some(format!("[image {mime_type}, {bytes} bytes{name}] "))
 }
 
 fn failed(why: Failure, message: &str) -> Event {
@@ -324,8 +349,7 @@ mod tests {
         echo.line(r#"{"done":{"words":2}}"#, &mut out);
         let usage = Usage { input_tokens: 2, output_tokens: 2, ..Usage::default() };
         let point = Event::Session { id: String::new(), resume_at: Some("turn-1".into()) };
-        let full = Event::Context { tokens: 7, window: WINDOW };
-        let said = [Event::Text("one ".into()), full, point, Event::Usage(usage), Event::Done(Outcome::Done)];
+        let said = [Event::Text("one ".into()), point, Event::Usage(usage), Event::Done(Outcome::Done)];
         assert_eq!(out.events, said);
     }
 }
