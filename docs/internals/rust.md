@@ -442,9 +442,13 @@ as it is here.
   the notes of its nights, what it merged and can undo, what its person said.
   Of contacts (`contacts.rs`): settings, requests, messages, cards, the mentions
   that wait for the Operator, and that who works for a contact has no tools of the
-  owner. What cannot be read stays there alone, with a line in the log that names
-  it, and the last line says how many these were. [What nobody
-  reads](taking-over.md) is a list with reasons.
+  owner. Of the projects that belong together with theirs (`shared.rs`): what is
+  open on both sides, whose agents may be taken, files lent, what a contact did
+  and was found to do, the jobs, and what it is yet to hear. A job that was at
+  work here is not tried twice: whoever asked for it decides. What cannot be read
+  stays there alone, with a line in the log that names it, and the last line says
+  how many these were. [What nobody reads](taking-over.md) is a list with
+  reasons.
 - An agent is told what it lost: the background work it had, as after any end of
   a core, and what was said before when no session of it is left. The sessions
   that a conversation has at other accounts go on too (`agents.rs`, `left.rs`). A

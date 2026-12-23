@@ -32,6 +32,7 @@ mod older;
 mod plugins;
 mod rows;
 mod servers;
+mod shared;
 mod starting;
 mod stays;
 mod trash;
@@ -151,6 +152,7 @@ impl Old {
         if mode != Mode::Trial {
             old.group()?;
             old.contacts()?;
+            old.shared()?;
         }
         old.servers()?;
         speech::take_over(app, &old.folder)?;
@@ -192,10 +194,21 @@ impl Old {
 
     /// The rows that go with something larger, `what` for the log. It comes in without those that cannot be read.
     fn beside<T: DeserializeOwned>(&self, what: impl Display, sql: &str, params: impl Params) -> Result<Vec<T>> {
+        self.read(what, sql, params, |text| self.ours(text))
+    }
+
+    /// The same, `with` something done to the text of each before it is read.
+    fn read<T: DeserializeOwned>(
+        &self,
+        what: impl Display,
+        sql: &str,
+        params: impl Params,
+        with: impl Fn(String) -> String,
+    ) -> Result<Vec<T>> {
         let mut rows = self.db.prepare_cached(sql)?;
         let mut found = vec![];
         for text in rows.query_map(params, |row| row.get::<_, String>(0))? {
-            match text.map_err(Into::into).and_then(|text| Ok(serde_json::from_str(&self.ours(text))?)) {
+            match text.map_err(Into::into).and_then(|text| Ok(serde_json::from_str(&with(text))?)) {
                 Ok(row) => found.push(row),
                 Err(error) => self.stays(&what, error)?,
             }

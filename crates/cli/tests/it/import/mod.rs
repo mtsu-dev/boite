@@ -14,6 +14,7 @@ mod next;
 mod people;
 mod person;
 mod plugins;
+mod shared;
 mod trash;
 mod work;
 

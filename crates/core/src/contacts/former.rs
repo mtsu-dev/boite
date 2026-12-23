@@ -6,7 +6,9 @@ use super::{
     handing, handover,
     held::Read,
     invite::{self, Open},
-    mailboxes, operator, reach, relations, requests, taken,
+    mailboxes, operator, reach, relations, requests,
+    shared::Side,
+    taken,
 };
 use crate::{
     error::Result,
@@ -17,6 +19,7 @@ use api::{
     ThreadId, Time,
     contacts::{Flag, Relation, Settings},
     letters::{End, Letter, LetterStatus, Origin},
+    shared::{Actor, ThreadRef},
 };
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
@@ -97,9 +100,33 @@ pub struct Heard {
     /// The letters that were let in and that nobody read yet, each by a hash of its words.
     trusted: Option<Vec<String>>,
     tools_held: Option<bool>,
+    /// Whose letters it read by an association, and works for since.
+    #[serde(default)]
+    bindings: Vec<Binding>,
     /// A contact asked for what it does, so it has no tools of the owner whatever it read.
     #[serde(skip)]
     pub works_for_one: bool,
+    /// The contacts whose card of a board its goal was. That board is gone, and nothing goes on with the goal before the
+    /// owner says so.
+    #[serde(skip)]
+    pub boards: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Binding {
+    job: Bond,
+    actor: Option<Actor>,
+    #[serde(default)]
+    additional: Vec<Self>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Bond {
+    /// That of a job says whose work it is by itself.
+    id: Option<String>,
+    shared_project_id: String,
+    source: ThreadRef,
 }
 
 impl Heard {
@@ -121,8 +148,18 @@ impl Heard {
         };
         let read_some = || self.trusted_at.map_or(!self.peers.is_empty(), read_since);
         let any = self.works_for_one || self.tools_held.unwrap_or_else(read_some);
-        let from = if self.legacy { self.holders.unwrap_or(self.peers) } else { vec![] };
-        if any || !from.is_empty() { Read { any, from, ..Read::default() }.put(tx, thread) } else { Ok(()) }
+        let mut from = if self.legacy { self.holders.unwrap_or(self.peers) } else { vec![] };
+        let any = any || !self.boards.is_empty();
+        from.extend(self.boards);
+        let (mut shared, mut bindings) = (vec![], self.bindings);
+        while let Some(Binding { job, actor, additional }) = bindings.pop() {
+            bindings.extend(additional);
+            if job.id.is_none() {
+                shared.push(Side::of_former(job.shared_project_id, job.source, actor));
+            }
+        }
+        let is_plain = !any && from.is_empty() && shared.is_empty();
+        if is_plain { Ok(()) } else { Read { any, from, shared }.put(tx, thread) }
     }
 }
 

@@ -86,8 +86,9 @@ pub use relations::left;
 pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
 pub use shared::{
-    base, bound, caught, check_files, check_offer, drop_job, end_job, ended as work_ended, job, refuse_pieces,
-    refuse_turn as refuse_work, take_job, team_changed,
+    Former as FormerShared, FormerWork, base, bound, caught, check_files, check_offer, drop_job, end_job,
+    ended as work_ended, job, refuse_pieces, refuse_turn as refuse_work, take_job, take_over as take_over_shared,
+    team_changed,
 };
 pub use shares::KEY;
 use state::{own, port, shown, state};

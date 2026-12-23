@@ -47,6 +47,13 @@ const FOR_CONTACT: &str = "
         WHERE started.key = 'spawns:' || (settings.value -> 'origin' ->> 'threadId')
           AND one.value ->> 'threadId' = ?1 AND one.value ->> 'requestId' LIKE 'contacts-%'))";
 
+/// Whose card of a board the goal of a conversation was, or that of the one it works for.
+const BOARDS: &str = "
+    SELECT json_quote(coalesce(scope ->> '$.actor.project.ownerCoreId', 'unknown')) FROM (
+      SELECT (SELECT value FROM settings WHERE key = 'shared-file-board:' || ?1) AS scope
+        FROM settings WHERE key = 'activity:shared:' || ?1
+      UNION ALL SELECT value -> '$.scope' FROM settings WHERE key = 'shared-file-descendant:' || ?1)";
+
 impl Old {
     pub(super) fn contacts(&self) -> Result<()> {
         let former = contacts::Former {
@@ -109,6 +116,7 @@ impl Old {
             None => contacts::Heard::unseen(self.beside(name, READ, [id])?),
         };
         heard.works_for_one = !self.beside::<bool>(format!("whom {id} works for"), FOR_CONTACT, [id])?.is_empty();
+        heard.boards = self.beside(format!("the board of {id}"), BOARDS, [id])?;
         Ok(heard)
     }
 }
