@@ -303,6 +303,48 @@ test('the owner stops a top-level restart continuation whose dispatch failed by 
   } finally { interrupted.mockRestore(); await server?.stop(); if (!first.journal.isClosed()) await first.close(); await next?.stop(); await h.stop().catch(() => undefined); }
 });
 
+// Before, no Stop and no restart took up the queued turn of a resume after an error whose dispatch failed: its receipt was not among those they read.
+test.each(['a Stop', 'a restart'] as const)('%s takes the resume after an error whose dispatch failed, by its exact ID', async by => {
+  AUTO_CONTINUE.startDelayMs = 0;
+  AUTO_CONTINUE.delaysMs = [30, 30];
+  const h = await startTestCore();
+  let result: TurnResult = { status: 'error', sessionId: 'native', usage: null, error: 'API Error: 503 upstream connect error' };
+  const asked: string[] = [];
+  const restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    asked.push(ctx.turn.id);
+    return { stop() {}, async steer() { return true; }, done: Promise.resolve(result) };
+  } });
+  const enqueue = h.core.scheduler.enqueue.bind(h.core.scheduler);
+  const dispatch = spyOn(h.core.scheduler, 'enqueue').mockImplementation((turn, accountId) => {
+    if (turn.execution?.operation === 'resume') throw new Error('synthetic failure after durable admission');
+    enqueue(turn, accountId);
+  });
+  let next: Next | undefined;
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const source = await client.call('turns.start', { threadId, prompt: 'index the docs' });
+    const receipt = () => h.core.journal.turnRequest(threadId, `auto-continue_${source.id}`);
+    await waitFor(() => receipt() !== null);
+    const admitted = receipt()!.turn_id;
+    expect({ status: h.core.journal.getTurn(admitted)?.status, scheduled: h.core.scheduler.stopTarget(threadId) }).toEqual({ status: 'queued', scheduled: undefined });
+    dispatch.mockRestore();
+    result = { status: 'done', sessionId: 'native', usage: null };
+    const stopped = by === 'a Stop' && (await client.call('turns.stop', { threadId, expectedTurnId: admitted })).stopped;
+    await h.core.threads.handoff.begin(0);
+    const carried = h.core.threads.handoff.carries(admitted);
+    client.close();
+    await exit(h);
+    next = startNext(h);
+    await waitFor(() => next!.core.journal.getTurn(admitted)?.status !== 'queued', 3_000);
+    await waitFor(() => next!.core.journal.runningTurn(threadId) === null, 3_000);
+    expect({ stopped, carried, turns: next.core.journal.listTurns(threadId).map(turn => [turn.id, turn.status]), asked })
+      .toEqual(by === 'a Stop'
+        ? { stopped: true, carried: false, turns: [[source.id, 'error'], [admitted, 'stopped']], asked: [source.id] }
+        : { stopped: false, carried: true, turns: [[source.id, 'error'], [admitted, 'done']], asked: [source.id, admitted] });
+  } finally { dispatch.mockRestore(); restore(); if (next) await next.stop(); else await h.stop().catch(() => undefined); }
+});
+
 // Before, a Stop whose handoff clearing failed left the continuation it named unmarked in the queue, which then ran it.
 test('a Stop naming a queued restart continuation holds when clearing the handoff fails', async () => {
   const { h, turns } = await stoppedHandoff();
