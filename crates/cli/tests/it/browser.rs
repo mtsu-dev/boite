@@ -276,6 +276,11 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     let typed_in = typed.say(&["fill", &code, "1234"]).await;
     assert!(typed_in.starts_with("✓ Done"), "{typed_in}");
     assert!(typed.say(&["snapshot"]).await.contains("Typed 1234"));
+    // A frame that comes to a page of the same site leaves the process it had.
+    let back = "new Promise(done => { inner.onload = () => done('back'); inner.src = '/second' })";
+    assert_eq!(typed.say(&["eval", back]).await, "back");
+    let page = typed.say(&["snapshot"]).await;
+    assert!(page.contains("heading \"Second\""), "{page}");
 
     typed.say(&["dialog", "accept", "Grace"]).await;
     let asked = typed.say(&["click", "-q", "text=Ask"]).await;

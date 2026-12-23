@@ -114,6 +114,16 @@ impl Tab {
                 self.apart.lock().insert(target_info["targetId"].as_str().unwrap_or_default().into(), session);
                 tokio::spawn(self.clone().follow(events));
             }
+            "Target.detachedFromTarget" => {
+                // It is gone, or its page is of this site now and is read with it.
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Detached {
+                    session_id: String,
+                }
+                let Detached { session_id } = event.read()?;
+                self.apart.lock().retain(|_, session| session.id != session_id);
+            }
             "Log.entryAdded" | "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" => {
                 let complaint = complaint(event)?;
                 self.page.send_modify(|page| page.complain(complaint));
