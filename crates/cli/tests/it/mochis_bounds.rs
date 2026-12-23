@@ -9,9 +9,12 @@ use api::{
     accounts, code,
     mochis::{Configure, Ensure, GetBrain, NewSession, PassStatus, Profile, Save, SetLimits, Snapshot, Tell},
     notebooks::{Read, Write},
-    projects, routines, triggers,
+    projects,
+    residents::Act,
+    routines, triggers,
 };
 use serde_json::{Value, json};
+use std::fs;
 
 #[tokio::test]
 async fn a_long_event_from_outside_is_cut_and_one_too_many_is_refused() {
@@ -192,5 +195,26 @@ async fn a_routine_that_ran_counts_again_once_it_has_another_date() {
     assert_eq!(why.message, full);
     core.ask::<routines::Remove>(json!({ "routineId": last })).await;
     assert!(core.ask::<routines::Save>(again).await.next_at.is_some());
+    core.stop().await;
+}
+
+/// A wrong guess would have a conversation go on among the files of another project.
+#[tokio::test]
+async fn a_project_is_not_guessed_from_a_name_that_two_have() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let target = core.thread(&folder).await.id;
+    let mut last = None;
+    for place in ["one", "two"] {
+        let path = folder.path().join(place).join("site");
+        fs::create_dir_all(&path).unwrap();
+        last = Some(core.ask::<projects::Add>(json!({ "path": path })).await);
+    }
+    let last = last.unwrap();
+    let to = |project: &str| json!({ "threadId": thread, "target": target, "action": "move", "project": project });
+    let why = core.refused::<Act>(to("Site")).await;
+    assert!(why.message.contains("2 projects are named Site"), "{}", why.message);
+    assert_eq!(core.ask::<Act>(to(&last.path)).await.thread.project_id, Some(last.id));
     core.stop().await;
 }
