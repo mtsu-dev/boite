@@ -898,6 +898,8 @@ async function updateFixture() {
     expect(statSync(join(data, 'agent-workspaces')).ino).toBe(workspaceInode);
   };
   return { root, install, data, id, operation, backup: join(root, `.boite-backup-${id}`), file, plan, state, controls, platform, lock, result, expectPrevious,
+    /** A data folder for a test core whose update the worker checks: it refuses the default one on macOS, where the temporary folder is a link. */
+    coreData: () => { const path = join(root, 'core'); mkdirSync(path); return path; },
     stop: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -971,7 +973,7 @@ test('an update the disk has no room for is refused before the server cuts any t
   const { disk } = lowDisk(f.root, { root: 1024 ** 2 });
   const platform: ServerUpdatePlatform = { ...f.platform, inspect: async () => f.plan.installation, mainPid: async () => process.pid,
     launch: async (_run, _executable, plan) => { operation = dirname(plan); worker = applyServerUpdate(plan, platform, { pollMs: 5, disk }); worker.catch(() => undefined); } };
-  const h = await startTestCore({ onShutdown: () => { stops++; }, serverUpdates: { platform, pollMs: 5,
+  const h = await startTestCore({ dataDir: f.coreData(), onShutdown: () => { stops++; }, serverUpdates: { platform, pollMs: 5,
     findOffer: async () => ({ version: '2.1.0', publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' }),
     prepare: async (_offer, directory) => {
       writeFileSync(join(directory, 'payload.zip'), payload);
@@ -1006,7 +1008,7 @@ test('a worker that ends before it is ready is reported at once, and the server 
   const platform: ServerUpdatePlatform = { ...f.platform, inspect: async () => f.plan.installation, mainPid: async () => process.pid,
     // Killed while it adds up the data: only its unit's recovery runs.
     launch: async (_run, _executable, plan) => { await recoverServerUpdate(plan, platform); } };
-  const h = await startTestCore({ onShutdown: () => { stops++; }, serverUpdates: { platform, pollMs: 5,
+  const h = await startTestCore({ dataDir: f.coreData(), onShutdown: () => { stops++; }, serverUpdates: { platform, pollMs: 5,
     findOffer: async () => ({ version: '2.1.0', publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' }),
     prepare: async () => f.plan.archiveHash } });
   try {
