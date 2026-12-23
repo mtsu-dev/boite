@@ -64,18 +64,18 @@ async fn a_link_leads_nowhere_out_of_the_folder_of_a_mochi() {
     core.ask::<Write>(write("It is blue.")).await;
     let brain = std::path::PathBuf::from(core.ask::<GetBrain>(json!({ "agentId": id })).await.path);
     let away = folder.path().join("away");
-    std::fs::rename(&brain, &away).unwrap();
+    fs::rename(&brain, &away).unwrap();
     std::os::unix::fs::symlink(&away, &brain).unwrap();
     let link = format!("its folder {} is a symbolic link", brain.display());
     let read = core.refused::<Read>(json!({ "threadId": thread, "name": "printer" })).await;
     let written = core.refused::<Write>(write("It is red.")).await;
     assert!(read.message.contains(&link) && written.message.contains(&link), "{read:?} {written:?}");
-    assert!(!std::fs::read_to_string(away.join("notebooks/printer.md")).unwrap().contains("red"));
+    assert!(!fs::read_to_string(away.join("notebooks/printer.md")).unwrap().contains("red"));
 
-    std::fs::remove_file(&brain).unwrap();
-    std::fs::rename(&away, &brain).unwrap();
+    fs::remove_file(&brain).unwrap();
+    fs::rename(&away, &brain).unwrap();
     let memory = brain.join("MEMORY.md");
-    std::fs::remove_file(&memory).unwrap();
+    fs::remove_file(&memory).unwrap();
     assert!(std::process::Command::new("mkfifo").arg(&memory).status().unwrap().success());
     let pipe = core.refused::<GetBrain>(json!({ "agentId": id })).await;
     assert!(pipe.message.contains("it is not a regular file"), "nobody waits for it: {}", pipe.message);

@@ -256,7 +256,7 @@ fn outside(tx: &mut Tx, asked: TellParams) -> Result<(Option<Told>, String)> {
     );
     let key = format!("external:{key}");
     let is_told = is_told(tx, mochi.profile.id, Fact { key: key.clone(), text, ..Fact::default() })?;
-    let told = is_told.then(|| Told { agent_id: mochi.profile.id, key });
+    let told = is_told.then_some(Told { agent_id: mochi.profile.id, key });
     Ok((told, mochi.name().into()))
 }
 
