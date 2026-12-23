@@ -2,7 +2,7 @@
 //! twice for one word.
 
 use super::{Machine, claude, codex, look, of, used, write};
-use crate::core::{Core, script};
+use crate::core::{Core, script, soon};
 use api::{
     accounts::{self, QuotaStatus, ResetOutcome, ResetQuotaParams},
     installs,
@@ -124,6 +124,11 @@ async fn what_claude_answers_to_a_reset_is_what_its_owner_is_told() {
     let [first, second, third, unsure, last] = names[..] else { panic!("{names:?}") };
     assert!(first != second && second != third && third != unsure, "each that has an end is over: {names:?}");
     assert_eq!(unsure, last, "nobody knew the end of that one");
+
+    // That failure does not keep anybody from seeing how far the plan is after the next one.
+    machine.web.give(USAGE, 200, plan(0.0, &[("grant-only", "2098-06-01T00:00:00Z")]));
+    let reset = core.call::<accounts::ResetQuota>(params).await;
+    assert_eq!((reset.quota.status, used(&reset.quota)[1]), (QuotaStatus::Ready, ("Weekly", 0.0)));
     core.stop().await;
 }
 
@@ -170,5 +175,29 @@ async fn an_agent_that_does_not_answer_keeps_nobody_waiting() {
     let quotas = asking.await.unwrap();
     assert_eq!(of(&quotas, "codex").status, QuotaStatus::Unavailable, "it ended without a word");
     assert_eq!(of(&look(&core).await, "claude").status, QuotaStatus::Ready);
+    core.stop().await;
+}
+
+/// What was asked before a reset does not say how far the account is after it.
+#[tokio::test]
+async fn a_reset_is_followed_by_a_reading_of_its_own() {
+    let machine = Machine::new().await;
+    let home = machine.folder.path().join("home/.codex");
+    write(&home.join("limits.json"), &codex(1));
+    fs::write(home.join("hold"), "").unwrap();
+    let core = machine.core().await;
+    let params = ResetQuotaParams { account_id: core.account("codex").await.unwrap().id, confirmed: true };
+    let resets = async {
+        soon("the plan is asked for", async || home.join("held").exists()).await;
+        core.call::<accounts::ResetQuota>(params).await
+    };
+    let goes_on = async {
+        soon("it is spent", async || home.join("spent").exists()).await;
+        let window = json!({ "usedPercent": 1, "windowDurationMins": 300, "resetsAt": 4_070_908_800_i64 });
+        write(&home.join("limits.json"), &json!({ "rateLimits": { "primary": window } }));
+        fs::remove_file(home.join("held")).unwrap();
+    };
+    let (_, reset, ()) = tokio::join!(look(&core), resets, goes_on);
+    assert_eq!((reset.outcome, used(&reset.quota)), (ResetOutcome::Reset, vec![("5 hours", 1.0)]));
     core.stop().await;
 }
