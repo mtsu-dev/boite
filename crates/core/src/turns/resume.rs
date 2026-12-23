@@ -176,7 +176,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let (lead, label) = match retry.kind {
         RetryKind::Capacity => {
             if let Err(error) = can_run(tx, turn.id) {
-                return end(tx, turn.id, End::Cut { why: error.problem().message, again: Again::IfAsked }, None);
+                return ends::end(tx, turn.id, End::Cut { why: error.problem().message, again: Again::IfAsked }, None);
             }
             run::progress(tx, thread.id, turn.id, Phase::Starting, None, tx.now);
             let command = if messages::answered(tx, turn.id)? {

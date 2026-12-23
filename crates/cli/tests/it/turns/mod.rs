@@ -3,6 +3,7 @@
 mod compact;
 mod requests;
 mod resume;
+mod stopped;
 
 use crate::core::{Core, Folder, shown, words};
 use api::{

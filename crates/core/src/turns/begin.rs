@@ -133,8 +133,7 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     }
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
-    // A command of the agent has to come first.
-    let guide = if said.starts_with('/') { String::new() } else { guide::before_prompt(tx, turn)? };
+    let guide = if messages::is_command(&said) { String::new() } else { guide::before_prompt(tx, turn)? };
     let text = guide + &mochis::before_prompt(tx, turn)? + &said;
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
 }

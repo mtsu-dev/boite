@@ -6,9 +6,11 @@ mod history;
 mod light;
 mod moves;
 pub mod pages;
+mod stopped;
 
 pub use history::{excerpt, so_far};
 pub use moves::{copy_through, move_from, remove_all};
+pub use stopped::is_command;
 
 use crate::{
     attachments, brain,
@@ -292,18 +294,20 @@ pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
 /// What an agent is told for a turn: the prompt, after what was said before when it knows nothing of it.
 pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     let message = opening(tx, turn)?;
-    let ((mut text, attachments), head) = (said(tx, message)?, head(tx, message)?);
+    let ((mut text, mut attachments), head) = (said(tx, message)?, head(tx, message)?);
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
     let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
     text = brain::expand(tx, head.thread_id, text)?;
-    // A command of the agent has to come first.
-    if !text.starts_with('/') {
+    let is_command = is_command(&text);
+    if !is_command {
         text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
     }
     if is_new {
         text = history::tell(tx, head.thread_id, message, text)?;
+    } else if !is_command {
+        (text, attachments) = stopped::recall(tx, head.thread_id, message, text, attachments)?;
     }
     Ok((text, attachments))
 }

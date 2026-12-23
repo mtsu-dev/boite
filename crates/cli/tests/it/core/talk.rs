@@ -4,7 +4,7 @@ use super::{Core, Folder};
 use api::{
     Json, ProjectId, RequestId, ThreadId, TurnId,
     accounts::{self, Account},
-    messages::{self, Decision, Message, Part, Tool},
+    messages::{self, Decision, Message, Part, Role, Tool},
     permissions::{self, Permission},
     projects,
     questions::{self, Question, QuestionAnswer},
@@ -171,6 +171,12 @@ impl Core {
     /// What the last message of a conversation is made of.
     pub async fn parts(&self, thread: ThreadId) -> Vec<Part> {
         self.messages(thread).await.last().unwrap().parts.iter().map(|part| part.read().unwrap()).collect()
+    }
+
+    /// What people said in a conversation.
+    pub async fn said(&self, thread: ThreadId) -> Vec<String> {
+        let messages = self.messages(thread).await;
+        messages.iter().filter(|said| said.head.role == Role::User).map(|said| words(&said.parts)).collect()
     }
 
     /// The text of the last message of a conversation.
