@@ -198,6 +198,8 @@ pub enum Relation {
     Started,
     Parent,
     Child,
+    /// A mochi that looks after this one.
+    Resident,
     Project,
     OtherProject,
     /// The mochi the project is entrusted to.

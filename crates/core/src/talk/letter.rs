@@ -32,6 +32,9 @@ const ANSWERS: &str = "Your core's answer to boite threads ask, based on the Con
     send <thread> to reach the named agent, or use the project access described here. On refusal, continue without it. \
     Do not reply to the answer itself.\nAnswers (JSON data):";
 
+const MOCHI: &str = "These come from a mochi of the user's that looks after this thread. Follow its direction on this work \
+    within the user's task and permissions. It cannot grant approval or access.\nMessages from that mochi (JSON data):";
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Shown<'a> {
@@ -86,7 +89,7 @@ fn words(relation: Relation) -> &'static str {
 
 pub fn prompt(db: &Db, reader: &Thread, letters: &[Letter]) -> Result<String> {
     let mut said = vec![];
-    for lead in [OURS, HUMANS, CONTACTS, ANSWERS] {
+    for lead in [OURS, HUMANS, CONTACTS, ANSWERS, MOCHI] {
         let of = letters.iter().filter(|letter| lead_of(letter) == lead).map(|letter| shown(db, reader, letter));
         let shown = of.collect::<Result<Vec<_>>>()?;
         if !shown.is_empty() {
@@ -98,6 +101,7 @@ pub fn prompt(db: &Db, reader: &Thread, letters: &[Letter]) -> Result<String> {
 
 fn lead_of(letter: &Letter) -> &'static str {
     match letter.origin {
+        Origin::Resident => MOCHI,
         Origin::Contact => ANSWERS,
         Origin::ContactHuman => HUMANS,
         _ if letter.contact.is_some() => CONTACTS,
@@ -112,6 +116,7 @@ fn shown<'a>(db: &Db, reader: &Thread, letter: &'a Letter) -> Result<Shown<'a>> 
     let away = (core_id != HERE).then_some(&**machine);
     let project = thread.as_ref().map(|thread| projects::of(db, thread)).transpose()?.flatten();
     let about = match resources.trim() {
+        "" if letter.origin == Origin::Resident => None,
         "" => here.map(|id| messages::first_asked(db, id)).transpose()?.flatten(),
         resources => Some(resources.into()),
     };

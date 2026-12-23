@@ -7,13 +7,15 @@
 mod control;
 mod words;
 
-pub use control::{controls, set};
+pub use control::{control, controls, set};
 pub use words::{task, told};
 
 use crate::{
     attachments, background, council,
     error::Result,
-    messages, moves,
+    messages,
+    mochis::{self, End},
+    moves,
     router::Routes,
     store::{Db, Tx},
     tasks::{activity, are_done, save},
@@ -31,9 +33,9 @@ use api::{
     threads::{BackgroundKind, Thread},
     turns::{Operation, Turn, TurnStatus},
 };
-use control::{control, is_over};
+use control::is_over;
 use std::time::Duration;
-use words::{BLOCKED, REACHED, last_line, summary, typed};
+use words::{BLOCKED, REACHED, last_line, summary, typed, without_claims};
 
 /// After a turn, the prompt a person has ready comes first.
 const PAUSE: Duration = Duration::from_millis(250);
@@ -106,6 +108,7 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
         || council::has_round(tx, id)?
         || background::running(tx, id)?.iter().any(|record| others.contains(&record.task.kind));
     match next(&now, tx.now, free, waits) {
+        Next::Turn(_) if mochis::holds(tx, id, mochis::Source::Goal)? => Ok(()),
         Next::Turn(kind) => start(tx, &thread, now, kind),
         Next::At(at) => timers::set(tx, &Timer::Activity(id), at),
         Next::Nothing => Ok(()),
@@ -269,20 +272,26 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     });
     let texts = counts.map_or(Ok(vec![]), |_| messages::texts(tx, turn.id))?;
     let goes_on = turns::was_accident(tx, &tx.get(id)?)?;
+    let mut end = None;
     match (counts.map(|own| own.kind), &mut now) {
         (Some(ActivityKind::Loop), Activity { r#loop: Some(it), .. }) => ran(it, turn, &texts, goes_on, tx.now),
         (Some(ActivityKind::Goal), Activity { goal: Some(goal), .. })
             if turn.status == TurnStatus::Done && goal.course.status == CourseStatus::Active =>
         {
-            judge(tx, id, goal, &texts)?;
+            end = judge(tx, id, goal, &texts)?;
         }
         _ => {}
     }
+    let was_at_work = |now: &Activity| now.goal.as_ref().is_some_and(|goal| goal.course.status == CourseStatus::Active);
     let upkeep = matches!(turn.execution.operation, Some(Operation::Compact | Operation::Background));
     if turn.status != TurnStatus::Done && !goes_on && !upkeep && own.is_some() == counts.is_some() {
+        end = end.or(was_at_work(&now).then_some(End::Stopped));
         hold(&mut now, Some(turn.error.as_deref().unwrap_or(STOPPED)));
     }
     save(tx, id, now)?;
+    if let Some(end) = end {
+        mochis::goal_over(tx, id, end, &without_claims(&texts))?;
+    }
     look(tx, id)
 }
 
@@ -305,22 +314,22 @@ fn ran(it: &mut Loop, turn: &Turn, texts: &[String], goes_on: bool, now: Time) {
 }
 
 /// Whether an agent that worked on a goal says that it is there, or cannot go on.
-fn judge(tx: &mut Tx, id: ThreadId, goal: &mut Goal, texts: &[String]) -> Result<()> {
+fn judge(tx: &mut Tx, id: ThreadId, goal: &mut Goal, texts: &[String]) -> Result<Option<End>> {
     let claims = |what: &str| texts.iter().any(|text| last_line(text) == Some(what));
     goal.blocked = claims(BLOCKED);
     let silent = goal.course.iterations.saturating_sub(tx.document(&since(id))?);
-    let (status, error) = if goal.blocked {
-        (CourseStatus::Paused, Some("The agent reported a blocker. Reply to resume.".into()))
+    let (status, error, end) = if goal.blocked {
+        (CourseStatus::Paused, Some("The agent reported a blocker. Reply to resume.".into()), End::Blocked)
     } else if claims(REACHED) {
-        (CourseStatus::Complete, None)
+        (CourseStatus::Complete, None, End::Reached)
     } else if silent >= SILENT {
         let why = format!("Paused after {SILENT} turns without a completion claim. Resume to continue.");
-        (CourseStatus::Paused, Some(why))
+        (CourseStatus::Paused, Some(why), End::Stopped)
     } else {
-        return Ok(());
+        return Ok(None);
     };
     (goal.course.status, goal.course.error) = (status, error);
-    Ok(())
+    Ok(Some(end))
 }
 
 /// A rewind takes back the turns that are now of the conversation `gone`. Gives what was there before and after.

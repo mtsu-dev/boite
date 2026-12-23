@@ -21,6 +21,7 @@ use std::time::Duration;
 
 /// How long a letter waits for its reader.
 pub const FRESH: Duration = Duration::from_secs(15 * 60);
+const FROM_A_MOCHI: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Writes a letter and has it read, as soon as its reader can or its machine answers.
 pub fn post(tx: &mut Tx, letter: Letter) -> Result<()> {
@@ -78,13 +79,18 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
                 refuse!("{why}");
             }
             mochis::reached(tx, from.id, to, api_mochis::Origin::Touched)?;
-            named(tx, letters::new(tx, letters::name(), Origin::Agent, &from, to, text), &from, to)?
+            let origin = if mochis::leads(tx, from.id, to)? { Origin::Resident } else { Origin::Agent };
+            named(tx, letters::new(tx, letters::name(), origin, &from, to, text), &from, to)?
         }
         None if contacts::knows(tx, &to.core_id)? => contacts::letter(tx, &from, to, text, origin)?,
         None => mail::letter(tx, &from, to, text)?,
     };
-    // A contact that is several machines has longer.
-    let expires_at = if letter.contact.is_some() { letter.expires_at } else { tx.now + FRESH };
+    let expires_at = match letter.origin {
+        // A contact that is several machines has longer.
+        _ if letter.contact.is_some() => letter.expires_at,
+        Origin::Resident => tx.now + FROM_A_MOCHI,
+        _ => tx.now + FRESH,
+    };
     let letter = Letter { reply_to, expires_at, ..letter };
     let id = letter.id.clone();
     turns::remember(tx, Some(&key), &id)?;

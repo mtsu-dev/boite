@@ -9,7 +9,7 @@ use super::{
     guests::runs_on,
     offer::History,
     parcel::{Answer, Files, Held, Parcel, Piece, Receipt},
-    scratch,
+    plain, scratch,
 };
 use crate::{
     App, disk,
@@ -101,7 +101,9 @@ pub async fn hear(app: &'static App, from: Member, parcel: Parcel) -> Result<Ans
 async fn answer(app: &'static App, from: Member, mut parcel: Parcel) -> Result<Answer> {
     let id = key(&from, &parcel.request_id);
     let _alone = app.repositories.lock(scratch(app, &id)).await;
-    let checked = parcel.check(&from.card.core_id);
+    let folder = scratch(app, &id);
+    let unfolded = if parcel.v == 1 { plain::unfold(&mut parcel, &folder) } else { Ok(()) };
+    let checked = unfolded.and_then(|()| parcel.check(&from.card.core_id));
     if checked.is_ok() {
         wear(app, &mut parcel).await;
     }
@@ -147,9 +149,6 @@ fn listed(folder: &Path, parcel: &Parcel, known: &Manifest) -> Result<Result<Man
 }
 
 async fn arrive(app: &'static App, id: &str, from: &Member, parcel: Parcel) -> Result<Answer> {
-    if let Some(kind) = &parcel.profile.builtin {
-        refuse!("{} is the {kind} mochi that comes with Boite, and this version has none", parcel.profile.name);
-    }
     let folder = scratch(app, id);
     let list = match listed(&folder, &parcel, &Manifest::default())? {
         Ok(list) => list,
@@ -157,7 +156,13 @@ async fn arrive(app: &'static App, id: &str, from: &Member, parcel: Parcel) -> R
     };
     let (made, brain, selection) = app.write(|tx| {
         let wanted = &parcel.profile.selection;
-        let Thread { provider_id, account_id, model, effort, .. } = runs_on(tx, app, wanted)?;
+        let Some(Thread { provider_id, account_id, model, effort, .. }) = runs_on(tx, app, wanted)? else {
+            let (here, name) = (group::own_name(), &parcel.profile.name);
+            refuse!(
+                { "field": "machine", "expected": "a signed-in account" },
+                "agents.move: {here} has no signed-in account to run {name}; sign in there first"
+            );
+        };
         let selection = Selection { provider_id, account_id, model, effort, permission_mode: wanted.permission_mode };
         let brain = away::place(tx, &parcel.profile)?;
         let name = brain.file_name().unwrap_or_default().to_string_lossy();
@@ -189,11 +194,11 @@ async fn arrive(app: &'static App, id: &str, from: &Member, parcel: Parcel) -> R
 
 /// What its agent has to know of the way it came, and of what did not.
 fn notice(app: &App, from: &Member, parcel: &Parcel, thread: &Thread, brain: Contents) -> Notice {
-    let (project_id, name) = (from.card.core_id.clone(), from.card.name.clone());
+    let (project_id, name, os) = (from.card.core_id.clone(), from.card.name.clone(), from.card.os.as_deref());
     let from = End { project_id, name, cwd: String::new() };
     let to = End { project_id: app.keys.id.clone(), name: group::own_name(), cwd: thread.cwd.clone() };
     let at = Time::now();
-    let note = mochis::moved::note(parcel, &from.name, &to.name, at, brain);
+    let note = mochis::moved::note(parcel, (&from.name, os), &to.name, at, brain);
     Notice { from, to, note, at, by: None }
 }
 

@@ -198,7 +198,8 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     // One line without an end, which `tail` has to keep whole. What an agent starts first counts as itself.
     let hog = "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1";
     let line = runs(&folder, "hog", hog, "");
-    let turn = core.prompt(thread.id, &format!("/alone\n{line}")).await;
+    // It has said something by then, so that the note has a place in its answer.
+    let turn = core.prompt(thread.id, &format!("/alone\n/tool Ready\n{line}")).await;
 
     let stopped = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure).await;
     let limit = trace::MemoryNews::Killed { reason: trace::Limit::ThreadQuota, limit_bytes: 100 << 20 };
@@ -207,6 +208,11 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let lines = core.ask::<api::logs::Read>(serde_json::json!({ "threadId": thread.id })).await;
     let line = lines.iter().find(|it| it.line.event == "memory.killed").expect("the log says so too");
     assert_eq!(line.line.source, "memory-guard");
+    let noted = core.hear::<trace::Noted>(|_| true).await.0;
+    let shown = core.open(thread.id).await;
+    let (kept, answer) = (&shown["memoryEvents"], shown["messages"].as_array().unwrap().last().unwrap());
+    assert_eq!((kept, &kept[0]["pid"]), (&serde_json::json!([noted]), &serde_json::json!(stopped.pid)));
+    assert_eq!(kept[0]["anchor"]["messageId"], answer["id"], "it has its place in the answer");
     let status = core.call::<resources::Memory>(api::Empty {}).await;
     assert_eq!(status.limits.thread_memory_cap_mb, 100);
     core.finished(turn.id).await;

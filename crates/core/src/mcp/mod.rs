@@ -262,6 +262,28 @@ fn is_missing(server: &Server, own: &Values) -> bool {
     matches!(&server.way, Way::Stdio { command, .. } if !launch::is_there(command, &[&server.env, own]))
 }
 
+/// Whether one of several mochis has a server when it is on.
+fn is_linked(server: &Server, mochis: &[MochiId]) -> bool {
+    let server = Server { enabled: true, ..server.clone() };
+    mochis.iter().any(|mochi| reaches(&server, None, Some(*mochi)))
+}
+
+pub fn linked(db: &Db, mochis: &[MochiId]) -> Result<Vec<String>> {
+    Ok(all(db)?.into_iter().filter(|server| is_linked(server, mochis)).map(|server| server.name).collect())
+}
+
+/// A mochi made of others has the servers that one of them had, and no other.
+pub fn gather(tx: &mut Tx, mochi: MochiId, from: &[MochiId]) -> Result<()> {
+    for mut server in all(tx)? {
+        let has = is_linked(&server, from);
+        if has != (server.scope == Scope::Global) {
+            server.agents.insert(mochi, has);
+            tx.put(&server)?;
+        }
+    }
+    Ok(())
+}
+
 async fn list(Ctx { app, client, .. }: Ctx, _: api::Empty) -> Result<Listed> {
     let servers = app.read(|view| all(view))?;
     let missing = servers.iter().filter(|server| is_missing(server, &app.mcp.safe.of(&server.id).env));

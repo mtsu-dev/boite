@@ -69,6 +69,11 @@ struct Call {
 }
 
 impl Run {
+    /// Where its answer stands: the message it writes, and how many parts that one has.
+    pub fn stands_at(&self) -> Option<(MessageId, usize)> {
+        self.writing.as_ref().map(|writing| (writing.id, writing.parts))
+    }
+
     /// The message of this turn, which starts here if the agent had not said anything yet.
     fn writing(&mut self, tx: &mut Tx) -> Result<&mut Writing> {
         if self.writing.is_none() {

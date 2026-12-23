@@ -9,7 +9,9 @@ use crate::{
     error::Result,
     goals, import,
     letters::{self, Mail},
-    messages, moves,
+    messages,
+    mochis::{self, Source},
+    moves, pulls,
     store::Tx,
     talk, threads,
     timers::{self, Timer},
@@ -19,6 +21,7 @@ use agents::{Command, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
+    letters::{Letter, Origin},
     messages::{Attachment, Head, MessageState, Part, Role, Text},
     threads::{Thread, Wake},
     turns::{Operation, Turn, TurnStatus},
@@ -126,9 +129,12 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         return Ok(());
     }
     let reader = tx.get::<Thread>(thread)?;
+    let is_result = |letter: &Letter| letter.origin == Origin::Result;
+    let from = if letters::waiting(tx, thread)?.iter().all(is_result) { Source::Team } else { Source::Letters };
     // One that waits to try again will read them after that.
     let is_new = clock::is_new(tx, &reader)?;
     if reader.retry.is_none()
+        && !mochis::holds(tx, thread, from)?
         && let Some(Mail { said, letters }) = letters::take(tx, &reader, true)?
     {
         let mut turn = new_turn(&reader, tx.now, Some(letters::operation(&letters)));
@@ -168,6 +174,16 @@ pub fn join_letters(tx: &mut Tx, turn: &Turn, prompt: &mut Prompt) -> Result<()>
     let message = say(tx, turn, Role::System, &[Part::Text(said)])?;
     letters::give(tx, &reader, &letters, message)?;
     letters::begun(tx, turn.id)
+}
+
+/// Begins what no turn could be begun for: a wake that is long due, letters, news of pull requests, a goal.
+pub fn take_up_rest(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if tx.get::<Thread>(thread)?.wake.is_some_and(|wake| wake.at <= tx.now) {
+        wake(tx, thread)?;
+    }
+    read_letters(tx, thread)?;
+    pulls::rested(tx, thread)?;
+    goals::look(tx, thread)
 }
 
 /// The letters that wait for an agent in the middle of a turn, as an addition to it.
@@ -217,6 +233,9 @@ pub fn wake(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let grace: Time = at + GRACE;
     if tx.find::<Run>(thread)?.is_some() && tx.now < grace {
         return timers::set(tx, &Timer::Wake(thread), grace);
+    }
+    if mochis::holds(tx, thread, Source::Background)? {
+        return Ok(());
     }
     // Its own word for "go on as you were".
     let text = if prompt.is_empty() || prompt.starts_with("<<autonomous-loop") {

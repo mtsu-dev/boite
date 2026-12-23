@@ -1,6 +1,6 @@
 //! What a mochi is up to.
 
-use crate::{MochiId, RoutineId, ThreadId, Time, moves::Leaving, none};
+use crate::{MochiId, RoutineId, ThreadId, Time, merges::Origins, moves::Leaving, none};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -23,6 +23,9 @@ pub struct Status {
     /// It goes to another machine.
     #[serde(default, skip_serializing_if = "none")]
     pub leaving: Option<Leaving>,
+    /// It was made of others.
+    #[serde(default, skip_serializing_if = "none")]
+    pub merged: Option<Origins>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
