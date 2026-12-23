@@ -35,6 +35,9 @@ pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Resul
     if team::is_child(tx, &thread)? {
         refuse!({ "field": "threadId", "expected": "a top-level thread" }, "a sub-thread is put away with its parent once its work is delivered");
     }
+    if thread.agent_session_id.is_some() {
+        refuse!({ "field": "threadId", "expected": "a conversation thread" }, "a mochi's thread stays open");
+    }
     if thread.archived {
         refuse!({ "field": "threadId", "expected": "a thread that is not archived" }, "this thread is already archived");
     }
