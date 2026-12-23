@@ -283,3 +283,20 @@ pub async fn read<H: DeserializeOwned>(from: &mut (impl AsyncRead + Unpin)) -> R
     let body = frame.split_off(head as usize);
     Ok(Some((serde_json::from_slice(&frame).context("a frame the other side should not have sent")?, body)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_length_nobody_writes_is_refused_before_it_is_read() {
+        let mut said = vec![];
+        write(&mut said, &"head", b"body").await.unwrap();
+        let mut from = &said[..];
+        assert_eq!(read(&mut from).await.unwrap(), Some(("head".to_owned(), Bytes::from_static(b"body"))));
+        assert!(read::<String>(&mut from).await.unwrap().is_none());
+        said[7] = 0xff;
+        let error = read::<String>(&mut &said[..]).await.unwrap_err();
+        assert!(error.to_string().ends_with("this is not a Boite host"), "{error}");
+    }
+}
