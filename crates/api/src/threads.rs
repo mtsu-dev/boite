@@ -14,8 +14,9 @@ use crate::{
     DEVICE, Done, Json, OWNER, ProjectId, ThreadId, Time,
     call::{events, methods},
     context::Asked,
+    messages::Channels,
     none,
-    rules::given,
+    rules::{SomeId, given, here},
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,7 @@ methods! {
     Stats = "threads.stats" (ThreadParams) -> StatsAnswer, DEVICE;
     /// A conversation and its first prompt, for a command line that knows a project and little else.
     CreateFromPrompt = "threads.createFromPrompt" (FromPromptParams) -> FromPrompt, OWNER;
-    Subscribe = "threads.subscribe" (ThreadParams) -> Done, DEVICE;
+    Subscribe = "threads.subscribe" (SubscribeParams) -> Done, DEVICE;
     Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE;
 }
 
@@ -75,6 +76,15 @@ methods! {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadParams {
     pub thread_id: ThreadId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribeParams {
+    pub thread_id: ThreadId,
+    /// What the client hears of the messages that are written there. Without it, everything.
+    #[serde(default, skip_serializing_if = "none")]
+    pub channels: Option<Channels>,
 }
 
 /// Of one conversation, or of all.
@@ -96,7 +106,7 @@ pub struct ListParams {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ChangesParams {
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "here")]
     pub since: Option<Cursor>,
     /// For a client that reads a long list in pages.
     #[serde(default, skip_serializing_if = "none")]
@@ -115,7 +125,7 @@ pub enum ListPage {
 /// A place in the history of the list. It is worth something only with the journal that gave it: `run` names that one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cursor {
-    pub run: String,
+    pub run: SomeId,
     pub seq: u64,
 }
 
@@ -254,6 +264,11 @@ pub struct FromPromptParams {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub speed: Option<String>,
+    /// In a new worktree of the project.
+    #[serde(default, skip_serializing_if = "none")]
+    pub worktree: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub context: Option<Asked>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -276,6 +291,7 @@ pub struct PinParams {
 #[serde(rename_all = "camelCase")]
 pub struct SnoozeParams {
     pub thread_id: ThreadId,
+    /// `null` brings it back now.
     pub until: Option<Time>,
 }
 

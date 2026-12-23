@@ -165,11 +165,12 @@ fn install(tx: &mut Tx, version: String) -> Result<Status> {
 
 async fn follow(Ctx { app, .. }: Ctx, FollowParams { channel, consent }: FollowParams) -> Result<Status> {
     policy::check(Rule::UpdatesServer)?;
+    if channel == Channel::Nightly && !consent {
+        let data = json!({ "field": "consent", "expected": true });
+        return Err(Error::Wrong("Nightly is a build of every day. Confirm that you want it.".into(), data));
+    }
     if app.update.source.is_none() {
         refuse!("Boite does not update itself on this machine, so it has no channel to choose.");
-    }
-    if channel == Channel::Nightly && !consent {
-        refuse!("Nightly is a build of every day. Confirm that you want it.");
     }
     app.write(|tx| {
         let kept: Kept = tx.document(KEPT)?;
@@ -198,7 +199,7 @@ fn built() -> Channel {
     if build(&VERSION) == Build::Nightly { Channel::Nightly } else { Channel::Stable }
 }
 
-fn status(db: &Db, app: &App) -> Result<Status> {
+pub fn status(db: &Db, app: &App) -> Result<Status> {
     let Kept { channel, checked_at } = db.document(KEPT)?;
     let Updates { state, source, .. } = &app.update;
     let state = state.borrow().clone();

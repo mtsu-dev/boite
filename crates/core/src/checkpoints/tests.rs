@@ -158,6 +158,18 @@ async fn a_file_takes_the_place_of_a_folder_and_back() {
     assert_eq!((place.read("src").as_deref(), place.read("lib/app.ts").as_deref()), (Some("before"), Some("before")));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_keeps_who_may_read_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new("rights");
+    place.run("printf one > secret; chmod 600 secret; printf one > run.sh; chmod 755 run.sh");
+    let (repository, noted) = place.turn("printf two > secret; printf two > run.sh; chmod 644 run.sh").await;
+    taken_back(&repository, &[noted]).await.unwrap();
+    let mode = |name: &str| fs::metadata(place.cwd.join(name)).unwrap().permissions().mode() & 0o777;
+    assert_eq!((place.read("secret").as_deref(), mode("secret"), mode("run.sh")), (Some("one"), 0o600, 0o755));
+}
+
 #[tokio::test]
 async fn a_file_without_a_copy_stays_and_so_do_those_beside_it() {
     let place = Place::new("large");

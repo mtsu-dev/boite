@@ -76,6 +76,7 @@ pub async fn create(
         let message = "A draft has no worktree: its folder is not a git repository.";
         return Err(Error::Because(message.into(), json!({ "projectId": project.id })));
     }
+    projects::refuse_gone(&project)?;
     let new = New { branch: worktree.branch.clone(), title: asked.title.clone(), start: None };
     worktrees::add(ctx, &project, new, |tx, made| add(tx, asked, made.path.clone(), Some(made))).await
 }
@@ -189,6 +190,7 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         context: None,
         open_questions: 0,
         unread: false,
+        first_unread_message_id: None,
         archived: false,
         pinned: false,
         done_at: None,
@@ -202,8 +204,10 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         pull_request_watches: vec![],
         incognito: false,
         incognito_parent: false,
+        parent_is_bot: false,
         activity_controls: None,
         background_wait: None,
+        interruption_read_at: None,
         subagent_questions: vec![],
         remote_subagents: None,
         machine_move: None,

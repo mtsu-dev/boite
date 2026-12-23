@@ -14,14 +14,22 @@ use serde_json::{Value, json};
 struct Offer<'a> {
     provider: &'a Provider,
     account: AccountId,
-    /// `None` until its agent says.
-    listed: Option<Vec<Model>>,
+    /// Those that its agent said, then those that its own file names.
+    models: Vec<Model>,
+    /// Whether its agent said any yet.
+    is_read: bool,
 }
 
 /// What `pick` is on this account, or why it is not possible. A model that `held` runs on already stays possible once
 /// nobody lists it any more.
 pub fn check(db: &Db, provider: &Provider, account: AccountId, pick: Pick, held: Option<&Thread>) -> Result<Pick> {
-    let offer = Offer { provider, account, listed: models::offered(db, provider, account)? };
+    let listed = models::offered(db, provider, account)?;
+    let is_read = listed.is_some();
+    let mut models = listed.unwrap_or_default();
+    let named = provider.models.iter().filter(|named| models.iter().all(|model| model.id != named.id));
+    let named = named.cloned().collect::<Vec<_>>();
+    models.extend(named);
+    let offer = Offer { provider, account, models, is_read };
     let Some(wanted) = &pick.model else {
         let none = |what: &Option<String>| what.is_none();
         return if none(&pick.effort) && none(&pick.speed) { Ok(pick) } else { offer.default(pick) };
@@ -41,17 +49,13 @@ pub fn check(db: &Db, provider: &Provider, account: AccountId, pick: Pick, held:
 }
 
 impl Offer<'_> {
-    fn models(&self) -> &[Model] {
-        self.listed.as_deref().unwrap_or_default()
-    }
-
     fn find(&self, id: &str) -> Option<&Model> {
-        self.models().iter().find(|model| model.id == id)
+        self.models.iter().find(|model| model.id == id)
     }
 
     /// A level or a speed without a model is one of the model that this account starts on.
     fn default(&self, pick: Pick) -> Result<Pick> {
-        match self.models().iter().find(|model| model.default).or(self.models().first()) {
+        match self.models.iter().find(|model| model.default).or(self.models.first()) {
             Some(model) => self.on(model, pick),
             None => Ok(pick),
         }
@@ -84,14 +88,14 @@ impl Offer<'_> {
     }
 
     fn no_model(&self, wanted: &str) -> Error {
-        let message = match self.listed {
-            Some(_) => format!("model: {} does not offer {wanted}.", self.provider.name),
-            None => {
-                format!("model: {} has not listed its models yet. Open the list of models first.", self.provider.name)
-            }
+        let name = &self.provider.name;
+        let message = if self.is_read {
+            format!("model: {name} does not offer {wanted}.")
+        } else {
+            format!("model: {name} has not listed its models yet. Open the list of models first.")
         };
         let pick = Pick { model: Some(wanted.into()), effort: None, speed: None };
-        let known = self.models().iter().map(|model| &*model.id).collect::<Vec<_>>();
+        let known = self.models.iter().map(|model| &*model.id).collect::<Vec<_>>();
         self.refusal(message, "model", &pick, json!(known))
     }
 

@@ -13,6 +13,7 @@ use api::{
     MessageId, Time,
     messages::{Part, Role},
     projects::Project,
+    rules::Whole,
     search::{Found, Match, Search as Messages, SearchParams},
     threads::Thread,
 };
@@ -21,7 +22,7 @@ use std::cmp::Reverse;
 /// How many are shown by their name.
 const NAMES: usize = 8;
 /// How many messages.
-const FOUND: usize = 20;
+const FOUND: Whole<1, 50> = Whole(20);
 /// How many places of one conversation.
 const PASSAGES: usize = 50;
 const OVER: Text = Text("Done", "Terminés");

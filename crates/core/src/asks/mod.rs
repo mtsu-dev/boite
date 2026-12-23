@@ -22,9 +22,13 @@ use api::{
     panel::Surface,
     permissions::{self, Permission, Requested, Resolved},
     questions::{self, Answered, Asked, Page, Question, QuestionAnswer, QuestionOption},
+    threads::PermissionMode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+/// The tool of a command that asks for the rights of the machine's owner.
+const ROOT_COMMAND: &str = "RootCommand";
 
 /// A request as the clients see it, and all it takes to answer the agent.
 #[derive(Serialize, Deserialize)]
@@ -62,12 +66,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<questions::List>(|view, asked| questions(view, asked.thread_id));
     routes.write::<permissions::Answer>(|tx, given| {
         let held = tx.get::<Held<Permission>>(given.request_id)?;
-        let reply = match given.decision {
-            Decision::Allow => Reply::Allow { always: given.always },
-            Decision::Deny => Reply::Deny,
-        };
-        turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
-        decide(tx, &held, given.decision, false)?;
+        grant(tx, &held, given.decision, given.always)?;
         threads::count_asks(tx, held.asked.thread_id)?;
         Ok(DONE)
     });
@@ -194,6 +193,31 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
         settle(tx, held, None)?;
     }
     Ok(())
+}
+
+/// The agent is told, and the conversation shows it.
+fn grant(tx: &mut Tx, held: &Held<Permission>, given: Decision, always: bool) -> Result<()> {
+    let reply = match given {
+        Decision::Allow => Reply::Allow { always },
+        Decision::Deny => Reply::Deny,
+    };
+    turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
+    decide(tx, held, given, false)
+}
+
+/// A conversation has another mode: what waits for a permission that this mode gives or refuses by itself no longer does.
+/// Its questions stay, and so does a command that asks for the rights of the machine's owner.
+pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Result<()> {
+    let given = match mode {
+        PermissionMode::BypassPermissions | PermissionMode::Yolo => Decision::Allow,
+        PermissionMode::Plan | PermissionMode::DontAsk => Decision::Deny,
+        PermissionMode::Default | PermissionMode::AcceptEdits => return Ok(()),
+    };
+    let waiting = tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?;
+    for held in waiting.iter().filter(|held| held.asked.tool_name != ROOT_COMMAND) {
+        grant(tx, held, given, false)?;
+    }
+    threads::count_asks(tx, thread)
 }
 
 fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) -> Result<()> {

@@ -123,7 +123,7 @@ fn page(url: String) -> Result<Page> {
 /// Puts a card in a message of its own, in the turn that runs or under the last one.
 pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> {
     if tx.get::<Thread>(thread_id)?.archived {
-        refuse!("This conversation is archived: nobody would see the question.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived: nobody would see the question.");
     }
     let Some(Turn { id: turn_id, .. }) = turns::shown_last(tx, thread_id)? else {
         refuse!("Nothing was said here yet.")

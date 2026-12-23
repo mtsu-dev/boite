@@ -23,7 +23,7 @@ use crate::{
 };
 use ::browser::Tab;
 use api::{
-    QuestionId, ThreadId,
+    Audience, QuestionId, ThreadId,
     browser::{self, Action, Changed, Command, CommandParams, Reply, Script, Status, Tabs},
     questions::OpenPage,
     threads::{Thread, ThreadParams},
@@ -135,8 +135,11 @@ impl App {
     }
 }
 
-async fn status(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Tabs> {
+async fn status(Ctx { app, client, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Tabs> {
     app.read(|view| view.get::<Thread>(thread_id).map(drop))?;
+    if !app.hub.lock().watches(client, Audience::Watchers(thread_id)) {
+        refuse!({ "field": "threadId" }, "Open the conversation first: its browser shows to those who look at it.");
+    }
     let (live, tabs) = app.tabs(thread_id);
     let reason = ::browser::find().err().map(|error| format!("{error:#}"));
     Ok(Tabs { live, tabs, available: reason.is_none(), reason })

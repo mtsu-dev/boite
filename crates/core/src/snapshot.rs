@@ -5,6 +5,7 @@
 //! nobody sees there. No filter runs: what one converts has no copy, only [a mark](Mark) that says whether it changed.
 
 use crate::{
+    disk,
     error::{Error, Result, refuse},
     git::{Git, records},
     token,
@@ -88,6 +89,16 @@ pub struct Repository {
     ours: bool,
 }
 
+/// Refuses to keep copies of a folder outside git that has more in it than the work of anybody.
+pub fn refuse_vast(folder: &Path, copies: &Path) -> Result<()> {
+    // Each copy would hold those before it, and the journal would go back with the files.
+    let is_around_us = copies.starts_with(folder);
+    if is_around_us || folder.parent().is_none() || env::home_dir().is_none_or(|home| home.starts_with(folder)) {
+        refuse!("{} holds too much to keep a copy.", folder.display());
+    }
+    Ok(())
+}
+
 /// All but [`open`](Self::open) is for who has the store [to itself](crate::App::repositories).
 impl Repository {
     pub async fn open(folder: &Path) -> Result<Self> {
@@ -101,11 +112,7 @@ impl Repository {
 
     /// One of ours, kept in `copies`, for a folder that is in none.
     pub async fn own(folder: &Path, copies: &Path) -> Result<Self> {
-        // Each copy would hold those before it, and the journal would go back with the files.
-        let is_around_us = copies.starts_with(folder);
-        if is_around_us || folder.parent().is_none() || env::home_dir().is_none_or(|home| home.starts_with(folder)) {
-            refuse!("{} holds too much to keep a copy.", folder.display());
-        }
+        refuse_vast(folder, copies)?;
         let store = copies.join(token::hash(&*folder.to_string_lossy()));
         let git = Git::at(folder).with_store(store.clone());
         if !fs::try_exists(store.join("HEAD")).await? {
@@ -151,17 +158,22 @@ impl Repository {
         let changed = ["ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"];
         let changed = self.git.run(changed).await?;
         let converted = self.converted(&changed).await?;
-        let (mut input, mut large, mut bytes) = (vec![], BTreeMap::new(), 0);
+        let (mut folders, mut files, mut large, mut bytes) = (vec![], vec![], BTreeMap::new(), 0);
         // A name with a slash at the end is another repository.
         for (count, path) in records(&changed).filter(|path| !path.ends_with(b"/")).enumerate() {
+            let mut input = &mut files;
             if let Ok(found) = fs::symlink_metadata(self.root.join(host::path_of(path))).await {
-                if found.len() > LARGE || converted.contains(path) {
+                if found.is_dir() {
+                    // It was a file, which git takes out only before it hears of what is in the folder.
+                    input = &mut folders;
+                } else if found.len() > LARGE || converted.contains(path) {
                     let written = found.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
                     let written = written.unwrap_or_default().as_millis() as u64;
                     large.insert(String::from_utf8_lossy(path).into(), (found.len(), written));
                     continue;
+                } else {
+                    bytes += found.len();
                 }
-                bytes += found.len();
             }
             if count == MOST_FILES || bytes > MOST_BYTES {
                 refuse!("Too much changed at once in {} to keep a copy.", self.root.display());
@@ -169,6 +181,7 @@ impl Repository {
             input.extend_from_slice(path);
             input.push(0);
         }
+        let input = [folders, files].concat();
         if !input.is_empty() {
             self.git.feed(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], &input).await?;
         }
@@ -183,8 +196,8 @@ impl Repository {
         let known = self.git.feed(["check-attr", "-z", "--stdin", "filter"], files).await?;
         // The path, the name of the attribute, its value.
         let known: Vec<_> = records(&known).collect();
-        let known = known.chunks_exact(3).filter(|known| !matches!(known[2], b"unspecified" | b"unset"));
-        Ok(known.map(|known| known[0].to_vec()).collect())
+        let known = known.as_chunks().0.iter().filter(|[_, _, value]| !matches!(*value, b"unspecified" | b"unset"));
+        Ok(known.map(|[path, ..]| path.to_vec()).collect())
     }
 
     /// Has a ref keep trees, and only these, from git's collection. No log shows a tree.
@@ -260,8 +273,14 @@ impl Repository {
                 }
             }
         }
-        if !written.is_empty() {
-            self.git.feed(["checkout-index", "--force", "-z", "--stdin"], &written).await?;
+        if written.is_empty() {
+            return Ok(());
+        }
+        let files: Vec<_> = records(&written).map(|path| self.root.join(host::path_of(path))).collect();
+        let rights: Vec<_> = files.iter().map(|file| disk::Rights::of(file)).collect();
+        self.git.feed(["checkout-index", "--force", "-z", "--stdin"], &written).await?;
+        for (file, rights) in files.iter().zip(rights) {
+            rights.give(file)?;
         }
         Ok(())
     }

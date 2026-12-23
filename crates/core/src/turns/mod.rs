@@ -8,6 +8,7 @@ mod begin;
 mod compact;
 mod ends;
 mod limited;
+mod live;
 mod now;
 mod pause;
 mod requests;
@@ -22,6 +23,7 @@ pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_let
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
 pub use limited::{forget_limits, freed, moved};
+pub use live::change;
 pub use now::{
     active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
 };
@@ -168,7 +170,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     // One that left is archived too, and nobody writes in it here if it is brought back.
     moves::refuse_locked(thread)?;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to write in it.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");

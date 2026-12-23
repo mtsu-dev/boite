@@ -103,6 +103,7 @@ pub fn kind(path: &str) -> Option<ProjectKind> {
 /// again by its day and the first words of its `title`.
 pub fn folder_of(project: &Project, title: &str) -> Result<String> {
     if project.kind != Some(ProjectKind::Drafts) {
+        refuse_gone(project)?;
         return Ok(project.path.clone());
     }
     fs::create_dir_all(&project.path)?;
@@ -117,6 +118,17 @@ pub fn folder_of(project: &Project, title: &str) -> Result<String> {
         }
     }
     unreachable!("some number is free")
+}
+
+/// Refuses to work in a project whose folder somebody deleted, moved or unplugged.
+pub fn refuse_gone(Project { id, name, path, .. }: &Project) -> Result<()> {
+    if !Path::new(path).is_dir() {
+        refuse!(
+            { "projectId": id, "path": path, "field": "projectId", "expected": "a project whose folder exists" },
+            "The folder of {name} is not there any more: {path}. Put it back, or choose another project."
+        );
+    }
+    Ok(())
 }
 
 /// The day first, so that they sort and that no title makes a name that Windows reserves, such as `CON`.

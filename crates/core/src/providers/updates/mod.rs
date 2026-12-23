@@ -263,7 +263,7 @@ pub fn tell(app: &'static App) -> Result<()> {
     })
 }
 
-fn rows(db: &Db, app: &App) -> Result<Vec<AgentUpdate>> {
+pub fn rows(db: &Db, app: &App) -> Result<Vec<AgentUpdate>> {
     let known: BTreeMap<String, Known> = db.document(KNOWN)?;
     let all = app.providers.all();
     let listed = all.iter().filter(|provider| route(provider).is_some());

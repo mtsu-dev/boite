@@ -4,7 +4,7 @@ use super::{Db, Row};
 use crate::{
     App, Caller,
     error::Result,
-    hub::{ClientId, Frame, Live, To},
+    hub::{ClientId, Frame, Live, Piece, To},
     mochis, projects,
     team::far,
     threads, turns,
@@ -17,6 +17,12 @@ use std::{
     mem::take,
     ops::Deref,
 };
+
+/// What clients hear of a change, in the order it was made.
+enum Told {
+    Frame(To, Frame),
+    Piece(Piece),
+}
 
 type Effect = Box<dyn FnOnce(&'static App) + Send>;
 type Change = Box<dyn FnOnce(&mut Live) + Send>;
@@ -35,7 +41,7 @@ pub struct Tx<'a> {
     db: &'a Db,
     /// Whether something was written.
     pub wrote: bool,
-    frames: Vec<(To, Frame)>,
+    told: Vec<Told>,
     live: Vec<Change>,
     effects: Vec<Effect>,
     /// The conversations whose row changed, with its last JSON.
@@ -93,7 +99,7 @@ impl App {
             now: Time::now(),
             db: &db,
             wrote: false,
-            frames: vec![],
+            told: vec![],
             live: vec![],
             effects: vec![],
             threads: BTreeMap::new(),
@@ -157,7 +163,12 @@ impl Tx<'_> {
 
     /// Tells the clients, once this is true.
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.frames.push((To::Audience(event.audience(), E::HEARERS), Frame::event(event)));
+        self.told.push(Told::Frame(To::Audience(event.audience(), E::HEARERS), Frame::event(event)));
+    }
+
+    /// The same of a message that is being written.
+    pub fn stream(&mut self, piece: Piece) {
+        self.told.push(Told::Piece(piece));
     }
 
     /// Changes what is known only while the core runs, at the very moment the rest becomes true.
@@ -212,8 +223,11 @@ impl Tx<'_> {
             self.app.store.wrote();
         }
         take(&mut self.live).into_iter().for_each(|change| change(hub.live_mut()));
-        for (to, frame) in take(&mut self.frames) {
-            hub.send(to, frame);
+        for told in take(&mut self.told) {
+            match told {
+                Told::Frame(to, frame) => hub.send(to, frame),
+                Told::Piece(piece) => hub.stream(&piece),
+            }
         }
         for (id, json) in take(&mut self.threads) {
             let updated = threads::updated(&json, hub.live().get(id));

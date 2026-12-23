@@ -188,7 +188,7 @@ pub struct App {
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
-    naming: Mutex<HashSet<ThreadId>>,
+    naming: Mutex<HashSet<(ThreadId, bool)>>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.

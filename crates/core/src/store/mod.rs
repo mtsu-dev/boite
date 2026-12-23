@@ -30,7 +30,7 @@ use std::{
 
 /// What makes a journal, in order: the first step from nothing, each other from the version before it. Once a person
 /// lives on this core, none of them changes any more: a new shape is one more file at the end.
-const STEPS: &[&str] = &[include_str!("schema.sql"), SHELVED];
+const STEPS: &[&str] = &[include_str!("schema.sql"), SHELVED, include_str!("names.sql")];
 /// The conversations of a project that was taken off the list, with those deleted from it: they have a `root`.
 const SHELVED: &str = "CREATE TABLE shelved (
     id      TEXT PRIMARY KEY,
@@ -237,8 +237,11 @@ mod tests {
     fn a_journal_goes_through_the_steps_it_lacks_and_back() {
         let folder = std::env::temp_dir().join(format!("boite-steps-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("journal");
-        let open = || Db::open(&path, "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;").unwrap();
+        let journal = |name: &str| {
+            let settings = "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;";
+            Db::open(&folder.join(name), settings).unwrap()
+        };
+        let open = || journal("theirs");
         let say = |db: &Db, word: &str| db.0.execute("INSERT INTO said VALUES (?1)", [word]).unwrap();
         let first = "CREATE TABLE said (word TEXT)";
         let second = "UPDATE said SET word = word || '!'";
@@ -255,15 +258,20 @@ mod tests {
         assert_eq!(told(&open()), (2, vec!["one!".into()]));
         assert!(migrate(&open(), &[first]).unwrap_err().to_string().contains("version 2, this build reads up to 1"));
 
-        // `STEPS` is one step long today: this is the program from before the second.
+        // A program one step ahead of this one did not stay.
+        let steps = [vec![first], vec!["SELECT 1"; VERSION - 1], vec![second]].concat();
+        let (path, open) = (folder.join("ours"), || journal("ours"));
+        migrate(&open(), &steps[..VERSION]).unwrap();
+        say(&open(), "one");
+        migrate(&open(), &steps).unwrap();
         say(&open(), "two");
-        const { assert!(VERSION == 1) };
+        assert_eq!(told(&open()), (VERSION + 1, vec!["one!".into(), "two".into()]));
         take_back(&path).unwrap();
-        assert_eq!(told(&open()), (1, vec!["one".into()]));
+        assert_eq!(told(&open()), (VERSION, vec!["one".into()]));
         // What a newer program said in the same shape is not lost.
         say(&open(), "three");
         take_back(&path).unwrap();
-        assert_eq!(told(&open()), (1, vec!["one".into(), "three".into()]));
+        assert_eq!(told(&open()), (VERSION, vec!["one".into(), "three".into()]));
         fs::remove_dir_all(folder).unwrap();
     }
 }

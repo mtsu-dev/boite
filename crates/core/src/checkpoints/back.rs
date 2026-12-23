@@ -1,10 +1,10 @@
 //! Taking the files of some turns back, all of them or none.
 
-use super::{Checkpoint, KEPT, after, changed, repository_of, working};
+use super::{Checkpoint, KEPT, after, changed, copies, heads::Head, repository_of, working};
 use crate::{
     App,
     error::{Error, Result, refuse},
-    snapshot::{CONFLICT, Change, LARGE, Repository, Snapshot, Undo, conflict},
+    snapshot::{CONFLICT, Change, LARGE, Repository, Snapshot, Undo, conflict, refuse_vast},
 };
 use api::{
     Problem, TurnId,
@@ -75,6 +75,9 @@ async fn take_back(app: &'static App, folder: &Path, turns: &[TurnId]) -> Result
     }
     let noted = app.read(|view| turns.iter().map(|turn| view.find::<Checkpoint>(*turn)).collect::<Result<Vec<_>>>())?;
     let Some(noted) = noted.into_iter().collect::<Option<Vec<_>>>() else {
+        if !matches!(Head::read(folder).await, Ok(Some(_))) {
+            refuse_vast(folder, &copies(app))?;
+        }
         refuse!("These turns have no copy of the files they started from: the last {KEPT} of a conversation keep one.");
     };
     let Some(first) = noted.first() else { return Ok((None, None)) };

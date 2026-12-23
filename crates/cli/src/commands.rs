@@ -6,7 +6,7 @@ use crate::{
     ask,
     boite::{Boite, Said},
     browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
-    settings, show, talk, threads, todos, view, window, workflow,
+    settings, show, state, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -200,7 +200,7 @@ const COMMANDS: &[Command] = commands! {
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
     "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
-    "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
+    "state" "[settings [page|key]|limits|machines|updates|inbox|tasks|version|route]" [] state::read, "what the user sees in Boite, read-only";
 };
 
 /// The families whose help is more than a line for each command.

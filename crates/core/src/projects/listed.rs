@@ -3,7 +3,7 @@
 use super::{
     LONGEST_NAME, edit, find_icon,
     folders::{drafts_folder, folder, look, unfit},
-    named, not_drafts,
+    named, not_drafts, one,
 };
 use crate::{
     error::{Result, log, refuse},
@@ -97,7 +97,8 @@ fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Re
     tx.emit(&Added(project.clone()));
     Gone::forget(tx, project.path.clone())?;
     threads::unshelve(tx, project.id, &open)?;
-    Ok(project)
+    // With its conversations counted.
+    Ok(one(tx, project.id)?.unwrap_or(project))
 }
 
 /// A project as it begins, before anybody chose more than where it is and its name.

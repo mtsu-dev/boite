@@ -322,6 +322,9 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
     if config.allowed_routes.len() > ROUTES {
         refuse!("allowedRoutes: expected at most {ROUTES} routes");
     }
+    if config.allowed_routes.iter().any(|route| route.name.trim().is_empty()) {
+        refuse!("allowedRoutes.name: expected a name");
+    }
     let ids: HashSet<_> = config.allowed_routes.iter().map(|route| &route.id).collect();
     if ids.len() != config.allowed_routes.len() {
         refuse!("allowedRoutes: route ids must be unique");

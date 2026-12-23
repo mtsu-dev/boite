@@ -12,8 +12,10 @@ use crate::{
 use api::{
     Empty, MessageId, Method, ProjectId, ThreadId, accounts, installs, keybindings,
     mcp::{Listed, ServerParams, Standing},
-    messages::{self, Part},
-    mochis, permissions, projects, providers, pulls, questions, settings,
+    messages::{self, Light, Part},
+    mochis, permissions, projects, providers, pulls, questions,
+    rules::SomeId,
+    settings,
     steps::{Steps, StepsParams},
     team,
     threads::{self, Open},
@@ -110,12 +112,12 @@ impl App {
     }
 
     pub(super) fn open(&self, thread_id: ThreadId, previous: Option<ThreadId>) {
+        let previous = previous.map(|thread| SomeId(thread.to_string()));
         let params = threads::GetParams {
-            thread_id,
-            around: None,
             limit: Some(PAGE),
             max_bytes: Some(PAGE_BYTES),
-            open: Some(Open { previous, mark_read: true }),
+            open: Some(Open { previous, mark_read: true, requests: None }),
+            ..threads::GetParams::page(thread_id)
         };
         self.link.try_ask::<threads::Get>(params, |answer| {
             News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot))))
@@ -143,9 +145,9 @@ impl App {
     }
 
     pub(super) fn older(&self, thread_id: ThreadId, before: MessageId) {
-        let (limit, max_bytes) = (Some(PAGE), Some(PAGE_BYTES));
+        let (limit, max_bytes, light) = (Some(PAGE), Some(PAGE_BYTES), Light::PAGE);
         let params =
-            messages::ListParams { thread_id, before: Some(before), after: None, from: None, limit, max_bytes };
+            messages::ListParams { thread_id, before: Some(before), after: None, from: None, limit, max_bytes, light };
         self.link
             .ask::<messages::List>(params, move |older| News::Older(thread_id, page(&older.messages), older.before));
     }
@@ -159,7 +161,8 @@ impl App {
             Part::Tool(call) => {
                 let light = [call.input_deferred, call.output_deferred, call.documents_deferred];
                 light.contains(&Some(true)).then_some(())?;
-                let params = messages::ToolParams { thread_id, message_id, tool_id: call.tool_id.clone() };
+                let tool_id = call.tool_id.clone();
+                let params = messages::ToolParams { thread_id, message_id, tool_id, diffs_only: false };
                 self.link.try_ask::<messages::ToolPart>(params, move |answer| {
                     News::read(answer.map(|answer| answer.part), whole)
                 });

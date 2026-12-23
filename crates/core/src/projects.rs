@@ -7,7 +7,7 @@ mod listed;
 pub use categories::{
     CATEGORIES, add_category, order_categories, remove_category, rename_category, same, set_category,
 };
-pub use folders::{folder, folder_of, kind};
+pub use folders::{folder, folder_of, kind, refuse_gone};
 pub use listed::{add, at, drafts};
 
 use crate::{
@@ -96,7 +96,9 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Drafts, _>(|ctx, _| async move { spawn_blocking(move || drafts(ctx)).await? });
     routes.read::<Icon>(|view, ProjectParams { project_id }| {
         let project = view.get::<Project>(project_id)?;
-        let Some(ProjectIcon::Image { version }) = project.icon else { refuse!("{} has no image.", project.name) };
+        let Some(ProjectIcon::Image { version }) = project.icon else {
+            refuse!({ "field": "projectId" }, "{} has no image.", project.name);
+        };
         Ok(IconImage { version, data_url: Image::of(view, project_id)?.0 })
     });
     routes.call::<RefreshIcon, _>(|ctx, ProjectParams { project_id }| async move {
@@ -176,7 +178,7 @@ pub fn edit(tx: &mut Tx, id: ProjectId, change: impl FnOnce(&mut Project)) -> Re
 fn named(name: &str, longest: usize) -> Result<String> {
     let name = name.trim();
     if name.is_empty() || name.encode_utf16().count() > longest {
-        refuse!("A name has 1 to {longest} letters.");
+        refuse!("name: expected 1 to {longest} characters");
     }
     Ok(name.into())
 }

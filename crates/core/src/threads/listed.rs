@@ -8,6 +8,7 @@ use crate::{
 };
 use api::{
     Json,
+    rules::SomeId,
     threads::{Changes, ChangesKind, ChangesParams, Cursor, ListPage},
 };
 use serde_json::json;
@@ -23,7 +24,7 @@ pub(super) fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
         return after(view, next);
     }
     let last = view.one::<i64>("SELECT coalesce(max(seq), 0) FROM changes", [])?.unwrap_or_default();
-    let cursor = Cursor { run: view.document("journal")?, seq: last as u64 };
+    let cursor = Cursor { run: SomeId(view.document("journal")?), seq: last as u64 };
     let Some(since) = asked.since.filter(|since| since.run == cursor.run && since.seq <= cursor.seq) else {
         if asked.page.is_some() {
             return first(view, last);
@@ -53,9 +54,7 @@ fn first(view: &View, last: i64) -> Result<Changes> {
 /// last row before. What moves while a client reads is told to it, as at any other time.
 fn after(view: &View, place: &str) -> Result<Changes> {
     let place: Vec<i64> = place.split('/').filter_map(|number| number.parse().ok()).collect();
-    let [last, updated, number] = place[..] else {
-        refuse!("There is no such page of the conversations. Ask for the first one.")
-    };
+    let [last, updated, number] = place[..] else { refuse!("page: expected true, or the next cursor of an answer") };
     let sql = "SELECT id, data, updated, rowid FROM threads WHERE NOT archived AND (updated, rowid) < (?1, ?2)
         ORDER BY updated DESC, rowid DESC LIMIT ?3";
     let mut found = view.all(sql, (updated, number, ROWS as i64), |row| {
@@ -72,7 +71,7 @@ fn after(view: &View, place: &str) -> Result<Changes> {
     found.truncate(fit);
     let is_last = read <= fit && read < ROWS;
     let next = found.last().filter(|_| !is_last).map(|(_, updated, number)| format!("{last}/{updated}/{number}"));
-    let cursor = Cursor { run: view.document("journal")?, seq: last as u64 };
+    let cursor = Cursor { run: SomeId(view.document("journal")?), seq: last as u64 };
     let threads = Json::list(found.iter().map(|(text, ..)| text));
     Ok(Changes { kind: ChangesKind::Full, cursor, threads, removed: None, next })
 }

@@ -52,6 +52,7 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     tx.put(&thread)?;
     if has_moved {
         turns::moved(tx, &thread)?;
+        turns::change(tx, &before, &thread)?;
     }
     let thread = tx.get::<Thread>(thread.id)?;
     row(tx, &thread)

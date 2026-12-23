@@ -156,6 +156,9 @@ impl Agent {
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+            if let Some(turn) = run.turn.filter(|_| !full && !run.interrupted) {
+                run.follow(tx, turn, codec, &mut out)?;
+            }
             for (seq, data) in waiting {
                 let mut command = serde_json::from_str(&data)?;
                 match &command {
@@ -174,7 +177,7 @@ impl Agent {
                         background::cancel(tx, run.thread, &mut run.background)?;
                         continue;
                     }
-                    Command::Interrupt => run.interrupted = true,
+                    Command::Interrupt => (run.interrupted, run.starts_over) = (true, false),
                     // It stays, for the turn or for the next.
                     Command::Steer(_) if run.turn.is_none() || !codec.steers() => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}

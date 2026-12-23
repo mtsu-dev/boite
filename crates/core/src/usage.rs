@@ -107,6 +107,9 @@ impl Spending<'_> {
     fn detail(&self, asked: &ThreadParams) -> Result<Detail> {
         let (from, until) = span(&asked.edges)?;
         let wanted = asked.provider_id.as_deref();
+        if wanted.is_some_and(|id| id.trim().is_empty()) {
+            return Err(Error::Invalid("providerId: expected the id of an agent".into()));
+        }
         let total = |id: ThreadId| -> Result<_> {
             let (mut models, mut sums) = (Models::default(), Sorted::new());
             over(self.db, "thread = ?1 AND finished >= ?2 AND finished < ?3", (id, from, until), |turn| {

@@ -70,7 +70,7 @@ fn question(tx: &mut Tx, AskAsideParams { thread_id, question, request_id }: Ask
     }
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to ask about it.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to ask about it.");
     }
     moves::refuse_locked(&thread)?;
     let provider = tx.app.providers.get(&thread.provider_id)?;
