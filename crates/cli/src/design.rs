@@ -10,8 +10,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::env;
 
-/// The kinds of what is imported, the one of an address first.
-const KINDS: [&str; 4] = [FIGMA, "figma-file", "claude-design", "html"];
+/// The kinds of what is imported.
+const KINDS: [&str; 4] = ["figma-file", "claude-design", FIGMA, "html"];
 const FIGMA: &str = "figma-api";
 const SLUG: &str = "the slug of a design: `boite design list` has them";
 
@@ -169,7 +169,7 @@ pub async fn remove_frame(boite: Boite) -> Result<Said> {
 
 pub async fn import(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let path = boite.word(0, "a local file path or a Figma URL")?;
+    let path = boite.word(0, "a local file path or Figma URL")?;
     let text = |option| boite.args.own(option);
     let (kind, token) = (text("--kind"), text("--token"));
     if let Some(kind) = kind.as_ref().filter(|kind| !KINDS.contains(&kind.as_str())) {

@@ -61,17 +61,8 @@ async fn act(boite: &Boite, on: Target, action: Action, more: impl FnOnce(&mut A
     Said::new([rows::line(&acted.thread)], &acted)
 }
 
-/// `--now` is of an agent that ends its own conversation, and of nothing else.
-fn not_now(boite: &Boite) -> Result<()> {
-    if boite.args.has("--now") {
-        usage!("thread done --now is for an agent's own thread: boite thread done --now");
-    }
-    Ok(())
-}
-
 pub async fn stop(boite: Boite) -> Result<Said> {
     let on = named(&boite)?;
-    not_now(&boite)?;
     if !boite.is_owner() {
         return act(&boite, on, Action::Stop, |_| {}).await;
     }
@@ -97,7 +88,9 @@ pub async fn done(boite: Boite) -> Result<Said> {
     if on.machine.is_none() && boite.agent == Some(on.id) {
         return finish(&boite).await;
     }
-    not_now(&boite)?;
+    if boite.args.has("--now") {
+        usage!("thread done --now is for an agent's own thread: boite thread done --now");
+    }
     if !boite.is_owner() {
         return act(&boite, on, Action::Done, |_| {}).await;
     }
@@ -124,7 +117,6 @@ async fn finish(boite: &Boite) -> Result<Said> {
 
 pub async fn archive(boite: Boite) -> Result<Said> {
     let on = named(&boite)?;
-    not_now(&boite)?;
     if boite.is_owner() { put(&boite, on.id, true).await } else { act(&boite, on, Action::Archive, |_| {}).await }
 }
 
@@ -138,7 +130,6 @@ async fn put(boite: &Boite, thread_id: ThreadId, archived: bool) -> Result<Said>
 
 pub async fn unarchive(boite: Boite) -> Result<Said> {
     let on = named(&boite)?;
-    not_now(&boite)?;
     if boite.is_owner() {
         return put(&boite, on.id, false).await;
     }
@@ -154,7 +145,6 @@ pub async fn unarchive(boite: Boite) -> Result<Said> {
 
 pub async fn remove(boite: Boite) -> Result<Said> {
     let on = named(&boite)?;
-    not_now(&boite)?;
     boite.owner_only("deleting a thread")?;
     let done = boite.call::<Remove>(ThreadParams { thread_id: on.id }).await?;
     Said::new([format!("removed: {}", on.id)], &done)

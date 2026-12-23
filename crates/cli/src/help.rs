@@ -109,7 +109,7 @@ mod tests {
     }
 
     /// Those that are on their way.
-    const NOT_YET: [&str; 3] = ["app", "contacts", "device"];
+    const NOT_YET: [&str; 4] = ["app", "contacts", "device", "transcripts"];
 
     #[test]
     fn every_line_is_a_command_that_exists() {

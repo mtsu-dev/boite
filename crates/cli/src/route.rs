@@ -5,7 +5,7 @@ use crate::{
     delegate::context,
     thread, usage,
 };
-use anyhow::{Result, bail};
+use anyhow::Result;
 use api::{
     ThreadId,
     agent::{Applies, ModelSet, Pick, SetModel, SpawnThread},
@@ -91,7 +91,7 @@ pub async fn model(boite: Boite) -> Result<Said> {
     if args.words.len() > 1 || ["--speed", "--model", "--machine"].iter().any(|option| args.has(option)) {
         usage!("thread model [provider/model] [--account <id>] [--effort <level>] [--thread <local-id>] [--now]");
     }
-    let Some(source) = boite.agent else { bail!("thread model is for an agent: the owner picks a model in the app") };
+    let source = boite.thread()?;
     let params = json!({
         "threadId": source, "target": args.text("--thread"), "model": args.words.first(),
         "account": args.text("--account"), "effort": args.text("--effort"), "now": args.has("--now").then_some(true),

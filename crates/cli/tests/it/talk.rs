@@ -284,11 +284,11 @@ async fn an_agent_asks_another_and_gets_one_answer() {
         &[
             // Its agent may have given it a title by then.
             &other.to_string(),
-            "I paint the shed\"  (project, idle (not working), echo",
+            "I paint the shed\"  (project, this machine, idle (not working), echo",
             "matched: ",
-            "user: I paint the shed",
-            &format!("{} from {one} ", question.id),
-            "(delivered): Which colour?",
+            " user:\n    I paint the shed\n",
+            &format!("-> to {other} "),
+            &format!("(id {})\n    Which colour?\n", question.id),
         ],
     );
     core.stop().await;
@@ -307,7 +307,7 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     let told = said(&mut core, one, &write(far)).await;
     holds(&told, &["error: the setting coordinationReach is \"project\" on this machine"]);
     core.ask::<settings::Set>(json!({ "coordinationReach": "machine" })).await;
-    holds(&said(&mut core, one, &write(far)).await, &["message: ", "status: "]);
+    holds(&said(&mut core, one, &write(far)).await, &["id: ", "status: "]);
     core.hear::<Finished>(|event| event.0.thread_id == far).await;
 
     // The address that the list gives, with the name of the machine in it, is one that a letter can have.

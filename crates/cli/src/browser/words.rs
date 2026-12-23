@@ -389,8 +389,8 @@ mod tests {
             ("eval", true),
             ("run", false),
             ("run -", true),
-            ("recipe save shop pay", false),
-            ("recipe save shop pay a.js", true),
+            ("recipe save shop", false),
+            ("recipe save shop pay.js", true),
             ("get text @e1", false),
         ] {
             assert_eq!(is_text(&typed(line)), is, "{line}");

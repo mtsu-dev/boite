@@ -2,7 +2,10 @@
 
 mod told;
 
-use crate::boite::{Boite, Said, word};
+use crate::{
+    boite::{Boite, Said, word},
+    usage,
+};
 use anyhow::{Context, Result, bail};
 use api::{
     threads::ThreadParams,
@@ -203,7 +206,7 @@ fn plan(boite: &Boite, from: usize, what: &str) -> Result<Value> {
     let typed = boite.args.words.get(from..).unwrap_or_default().join(" ");
     let typed = typed.trim();
     if typed.is_empty() {
-        bail!("{what}: pass a JSON file or inline JSON");
+        usage!("{what}: pass a JSON file or inline JSON");
     }
     let text = if typed.starts_with(['{', '[']) {
         typed.to_string()

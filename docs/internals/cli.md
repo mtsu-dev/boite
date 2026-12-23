@@ -9,8 +9,8 @@ including providers without an MCP client. The CLI also exposes a bounded set of
 
 The global flags (`--json`, `--thread`, `--data-dir`, `--core`, `--channel`)
 are read anywhere until a command's own text begins. `crates/cli/src/args.rs`
-lists the flags every command takes (`EVERYWHERE`), those of one family
-(`OF_A_FAMILY`), and says where a text starts (`is_in_text`): after `boite browser fill <target>`,
+lists the flags every command takes (`EVERYWHERE`), those of one family or of
+some of its commands (`OF_SOME`), and says where a text starts (`is_in_text`): after `boite browser fill <target>`,
 `browser run <script>` (`-` for stdin), `browser recipe run <name>`,
 `browser recipe save <name> <file|->`, `browser eval` or `secret ... --`,
 every word is the command's, so `boite browser fill '#q' --json` types

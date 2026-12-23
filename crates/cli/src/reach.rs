@@ -143,7 +143,10 @@ async fn open(url: &str, token: &str) -> Result<(Client, Principal)> {
         Client::over(web::connect(&url.parse()?, None).await?, url, &hello).await
     };
     let open = async { open.await.map(|(client, welcome, _)| (client, welcome.principal)) };
-    open.await.map_err(|error| anyhow!("no core answers at {url}: {error:#}"))
+    open.await.map_err(|error| {
+        let (told, why) = (format!("no core answers at {url}"), format!("{error:#}"));
+        if why.starts_with(&told) { error } else { anyhow!("{told}: {why}") }
+    })
 }
 
 /// The address of a core elsewhere. The token goes with the first message: in the clear only where the way is private.

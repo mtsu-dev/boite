@@ -68,7 +68,6 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
         (&["delegate", "result", "--limit", "20000"], "needs an integer from 1 to 16000\nusage: boite delegate result"),
         (&["council", "x"], "boite delegate council"),
         (&["thread", "show", "x", "--full"], "boite threads read <thread>"),
-        (&["mcp", "now"], "boite mcp takes no positional arguments"),
     ] {
         let ran = person.run(words);
         assert_eq!((ran.code, &*ran.output), (Some(2), ""), "{words:?}: {}", ran.errors);

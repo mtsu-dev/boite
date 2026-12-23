@@ -91,18 +91,22 @@ const EVERYWHERE: &[(&str, Takes)] = {
     ]
 };
 
-/// Those of one family: its first word, those that nothing follows, and those that a value does.
-const OF_A_FAMILY: &[(&str, &[&str], &[&str])] = &[
+/// Those of one family or of some of its commands, those that nothing follows, and those that a value does.
+const OF_SOME: &[(&str, &[&str], &[&str])] = &[
     ("answer", &[], &["--text"]),
-    ("thread", &["--now"], &[]),
-    ("threads", &["--new", "--share"], &["--tool", "--contact", "--to"]),
-    ("delegate", &["--details", "--send-changes"], &["--models", "--request-file", "--role"]),
-    ("workflow", &["--details"], &[]),
+    ("thread done|model", &["--now"], &[]),
+    ("threads", &[], &["--tool"]),
+    ("threads ask", &["--new", "--share"], &["--contact", "--to"]),
+    ("delegate list|status", &["--details"], &[]),
+    ("delegate council", &["--send-changes"], &["--models", "--request-file", "--role"]),
+    ("workflow show|status", &["--details"], &[]),
     ("report", &[], &["--body", "--priority", "--tag", "--fingerprint"]),
     ("incidents", &[], &["--body", "--priority", "--tag", "--fingerprint", "--status", "--query", "--note"]),
-    ("server", &["--yes"], &[]),
-    ("device", &["--shutdown"], &["--output", "--platform"]),
-    ("view", &[], &["--script", "--scheme"]),
+    ("server channel", &["--yes"], &[]),
+    ("device close", &["--shutdown"], &[]),
+    ("device screenshot", &[], &["--output"]),
+    ("device open", &[], &["--platform"]),
+    ("view check", &[], &["--script", "--scheme"]),
     ("secret", &["--allow-unignored"], &["--placeholder", "--env-file", "--key", "--as", "--check"]),
     ("plugin", &[], &["--ref", "--remove"]),
     ("app", &[], &["--mission", "--state", "--version", "--state-version"]),
@@ -119,7 +123,8 @@ const OF_A_FAMILY: &[(&str, &[&str], &[&str])] = &[
         &["--from-project", "--reopen"],
         &["--slug", "--frame", "--file", "--width", "--height", "--device", "--label", "--kind", "--token"],
     ),
-    ("mochi", &[], &["--key", "--access"]),
+    ("mochi", &[], &["--key"]),
+    ("mochi notice", &[], &["--access"]),
     ("settings", &[], &["--instructions"]),
 ];
 
@@ -211,7 +216,7 @@ impl Args {
             let message = "thread show has no --full; read the whole conversation with boite threads read <thread>";
             return Err(Usage { message: message.into(), is_whole: true }.into());
         }
-        let Some(takes) = takes(name, self.family()) else { usage!("unknown flag {word}") };
+        let Some(takes) = self.takes(name) else { usage!("unknown flag {word}") };
         let value = match takes {
             Takes::Nothing if given.is_some() => usage!("{name} takes no value"),
             Takes::Nothing => String::new(),
@@ -223,6 +228,20 @@ impl Args {
         self.check(name, takes, &value)?;
         self.options.push((name.into(), value));
         Ok(())
+    }
+
+    fn takes(&self, name: &str) -> Option<Takes> {
+        let everywhere = EVERYWHERE.iter().find(|(known, _)| *known == name).map(|(_, takes)| *takes);
+        let action = self.words.get(1).map_or("", String::as_str);
+        let is_of = |own: &str| match own.split_once(' ') {
+            Some((family, actions)) => family == self.family() && actions.split('|').any(|own| own == action),
+            None => own == self.family(),
+        };
+        let own = OF_SOME.iter().filter(|(own, ..)| is_of(own));
+        everywhere.or_else(|| {
+            own.flat_map(|(_, alone, valued)| [(alone, Takes::Nothing), (valued, Takes::Text)])
+                .find_map(|(names, takes)| names.contains(&name).then_some(takes))
+        })
     }
 
     fn check(&self, name: &str, takes: Takes, value: &str) -> Result<()> {
@@ -297,15 +316,6 @@ impl Args {
     }
 }
 
-fn takes(name: &str, family: &str) -> Option<Takes> {
-    let everywhere = EVERYWHERE.iter().find(|(known, _)| *known == name).map(|(_, takes)| *takes);
-    everywhere.or_else(|| {
-        let (_, alone, valued) = OF_A_FAMILY.iter().find(|(own, ..)| *own == family)?;
-        let is_alone = alone.contains(&name).then_some(Takes::Nothing);
-        is_alone.or_else(|| valued.contains(&name).then_some(Takes::Text))
-    })
-}
-
 /// The words of a command as it is called today, whichever of its names was typed.
 fn canonical(mut words: Vec<String>) -> Vec<String> {
     let own: Vec<_> = words.iter().take(2).map(String::as_str).collect();
@@ -348,6 +358,8 @@ mod tests {
         for (typed, told) in [
             ("where --no-such", "unknown flag --no-such"),
             ("task add --slug x", "unknown flag --slug"),
+            ("delegate spawn --role x", "unknown flag --role"),
+            ("thread stop --now", "unknown flag --now"),
             ("thread new --title", "--title needs a value"),
             ("thread new --title --json", "--title needs a value"),
             ("delegate wait --timeout -1", "--timeout needs a number, got -1"),

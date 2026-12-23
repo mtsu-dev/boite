@@ -221,7 +221,7 @@ const COMMANDS: &[Command] = commands! {
 /// The families whose second word is always one of their actions: what is said when it is missing, and when it is none.
 const ACTIONS: &[(&str, &str, &str)] = &[
     ("delegate", delegate::NEEDS, delegate::EXPECTS),
-    ("design", "", "design: unknown action {}"),
+    ("design", "", "design: unknown action {}. Run 'boite design help'."),
     ("incidents", "", "incidents: unknown action {}; list, show, take, release, resolve, reopen or note"),
     ("issue", ISSUE, ISSUE),
     ("logs", "", "logs expects list, problems, export or help, got {}"),
@@ -282,7 +282,7 @@ fn plain(error: Error) -> Error {
 
 fn told(Usage { message, is_whole }: &Usage, words: &[String]) -> String {
     let message = message.lines().next().map(|line| format!("{line}\n")).unwrap_or_default();
-    if *is_whole { message } else { message + &help::hint(words) }
+    if *is_whole || message.starts_with("usage: ") { message } else { message + &help::hint(words) }
 }
 
 fn answer(mut args: Args) -> Result<Said> {
@@ -340,9 +340,11 @@ pub fn is_plugins(word: &str) -> bool {
     !word.is_empty() && !word.starts_with('-') && !is_ours(word)
 }
 
+/// Whether it runs, tells of itself, or is the name of a whole family.
 #[cfg(test)]
 pub fn is_command(typed: &[String]) -> bool {
-    find(typed).is_ok() || Args::read(typed.to_vec()).0.help().is_some()
+    let is_family = |command: &Command| typed.len() == 1 && command.words.split(' ').next() == Some(&*typed[0]);
+    find(typed).is_ok() || Args::read(typed.to_vec()).0.help().is_some() || COMMANDS.iter().any(is_family)
 }
 
 #[cfg(test)]
