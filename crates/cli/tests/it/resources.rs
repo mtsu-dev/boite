@@ -70,6 +70,18 @@ async fn what_left_the_group_of_an_agent_ends_with_it() {
     host.stop().await;
 }
 
+/// Only how busy it is takes a moment to know.
+#[tokio::test]
+async fn an_agent_is_counted_as_soon_as_it_is_there() {
+    let folder = Folder::new();
+    let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
+    let mut agent = script(&host, &folder, "echo; exec sleep 1003");
+    printed(&mut agent, |text| text.ends_with('\n')).await;
+    let [measure] = &*host.measure(vec![]).await else { panic!("one agent") };
+    assert!(measure.load.processes >= 1 && measure.load.memory > 0, "{:?}", measure.load);
+    host.stop().await;
+}
+
 #[tokio::test]
 async fn a_host_works_in_a_folder_whose_path_no_socket_can_have() {
     let folder = Folder::new();

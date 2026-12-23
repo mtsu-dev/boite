@@ -59,13 +59,13 @@ impl Child {
 
     pub fn load(&mut self, Usage { processes, busy, memory }: Usage) -> Load {
         let (now, (then, before)) = (Instant::now(), self.measured);
+        (self.load.processes, self.load.memory) = (processes, memory);
         if now - then > MOMENT {
             let processors = available_parallelism().map_or(1, usize::from) as f32;
             // A process nobody waited for takes its time with it: the total can go down.
             let share = busy.saturating_sub(before).as_secs_f32() / (now - then).as_secs_f32() / processors;
             // One decimal is all a screen shows.
-            let cpu_percent = (share * 1000.0).round() / 10.0;
-            self.load = Load { processes, cpu_percent, memory };
+            self.load.cpu_percent = (share * 1000.0).round() / 10.0;
             self.measured = (now, busy);
         }
         self.load
