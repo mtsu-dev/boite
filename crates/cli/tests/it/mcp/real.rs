@@ -44,9 +44,12 @@ async fn codex_calls_a_tool() {
 
 #[tokio::test]
 async fn opencode_calls_a_tool() {
-    // A version that only runs tools from a program of the model's does so with this call too.
-    let read = Say::Call("boite-managed-notes_read_note", json!({ "title": "one" }));
-    let script = [vec![read], vec![Say::Text("It says 1789.")]];
+    // All the servers are behind one tool. Version 1 has it by its name, and version 2 calls it from a program: each
+    // refuses the other's call.
+    let read = json!({ "server": "notes", "tool": "read_note", "arguments": { "title": "one" } });
+    let program = json!({ "code": format!("return await tools.mcp.call({read})") });
+    let calls = [vec![Say::Call("mcp_call", read)], vec![Say::Call("execute", program)]];
+    let script = calls.into_iter().chain([vec![Say::Text("It says 1789.")]]);
     let Some(scene) = acp::Scene::open("opencode", script).await else { return };
     let mut core = scene.core().await;
     notes(&core, &scene.folder).await;

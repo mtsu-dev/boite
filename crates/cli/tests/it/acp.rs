@@ -19,7 +19,7 @@ use api::{
     ThreadId, brain,
     messages::{self, Decision, Document, Part, ToolStatus},
     permissions, threads,
-    turns::{self, TurnStatus},
+    turns::{self, Finished, TurnStatus},
 };
 use serde_json::json;
 use std::{fs, path::PathBuf, process::Command, time::Duration};
@@ -341,13 +341,22 @@ async fn takes_more_words(program: &str) {
     hear(&mut core, "one two").await;
     core.steer(&turn, "in French").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    let is_second = scene.provider == "opencode-v2";
+    if !is_second {
+        assert_eq!(core.hear::<Finished>(|_| true).await.0.status, TurnStatus::Done);
+    }
     let said: Vec<_> = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect();
-    assert_eq!(said, ["hello", "one two \n\nthree", "in French"]);
+    let all = if is_second {
+        vec!["hello", "one two \n\nthree", "in French"]
+    } else {
+        vec!["hello", "one two ", "in French", "three"]
+    };
+    assert_eq!(said, all);
     assert!(scene.stage.asked()[1]["messages"].to_string().contains("in French"));
     core.stop().await;
 }
 
-/// They wait for the end of the prompt, and are the next one.
+/// They wait for the end of the turn, and are the next one.
 #[tokio::test]
 async fn words_added_to_an_answer_come_after_it() {
     takes_more_words("opencode").await;
