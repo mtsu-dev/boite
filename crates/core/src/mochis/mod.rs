@@ -195,7 +195,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Note>(folder::note);
     routes.call::<PutOnDesk, _>(desk::watch);
     routes.write::<Entrust>(given::entrust);
-    routes.write::<Tell>(facts::from_outside);
+    routes.call::<Tell, _>(facts::from_outside);
     remote::routes(routes);
     merge::routes(routes);
     routes.read::<api::domains::List>(domains::list);

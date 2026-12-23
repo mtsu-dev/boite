@@ -222,7 +222,7 @@ async fn it_hears_of_a_turn_that_says_nothing_and_not_of_everything() {
 
     // One that comes again takes the place of the first. The others are counted.
     for key in (0..75).chain(0..5) {
-        core.ask::<Tell>(tell(key)).await;
+        drop(core.attempt::<Tell>(tell(key)).await);
     }
     let external = count(&folder, "SELECT count(*) FROM facts WHERE key LIKE 'external:%'");
     assert!((57..=60).contains(&external), "{external}");
