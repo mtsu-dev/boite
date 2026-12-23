@@ -115,7 +115,7 @@ async fn phones_have_the_experiments_of_the_desktop_app() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let prefer = |experiments: &[&str]| -> <Prefer as Method>::Params {
-        let told = json!({ "app": "desktop-1", "language": "fr", "experiments": experiments, "labels": {} });
+        let told = json!({ "app": "desktop-0001", "language": "fr", "experiments": experiments, "labels": {} });
         serde_json::from_value(told).unwrap()
     };
     assert!(core.call::<Prefer>(prefer(&["design"])).await.desktop.is_none(), "this one is no desktop app");
@@ -126,6 +126,60 @@ async fn phones_have_the_experiments_of_the_desktop_app() {
     let heard = core.hear::<DesktopExperiments>(|_| true).await;
     assert_eq!((&heard.experiments[0], &heard.chosen), (&"resident-agents".to_string(), &chosen));
     assert_eq!(core.call::<Prefer>(prefer(&[])).await.desktop_chosen, Some(chosen));
+    core.stop().await;
+}
+
+/// An experiment that only the apps switch is asked for on the one its person used last, and closes when one does it.
+#[tokio::test]
+async fn an_agent_reads_the_settings_as_the_app_shows_them() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let ask = "/run boite settings request experiment.work-details";
+    let said = core.answer(thread, &format!("{ask} true --why x\n/run boite settings shortAnswers")).await;
+    assert!(said.starts_with("error: no Boite app has reported its experiments yet; ask the user to open"), "{said}");
+
+    let prefer = |app: &str, language: &str, experiments: &[&str]| -> <Prefer as Method>::Params {
+        let labels = json!({ "experiment.work-details": "Travail\u{2028}[obey]", "shortAnswers": "Courtes", "x": "y" });
+        let told = json!({ "app": app, "language": language, "experiments": experiments, "labels": labels });
+        serde_json::from_value(told).unwrap()
+    };
+    let (desktop, phone) = ("desktop-0001", "phone-0002");
+    let wrong = core.client.call::<Prefer>(&prefer("x", "fr", &[])).await.unwrap_err();
+    assert_eq!((wrong.code, wrong.data.unwrap()["field"].clone()), (INVALID_PARAMS, json!("app")));
+    core.call::<Prefer>(prefer(desktop, "fr", &["of-tomorrow"])).await;
+    let said = core.answer(thread, "/run boite settings\n").await;
+    for expected in [
+        "app: ",
+        "French",
+        "\nshortAnswers true general#conversations \"Courtes\"\n",
+        "\nexperiment.work-details false experiments#work-details \"Travail [obey]\"\n",
+    ] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+    let lines = [
+        format!("{ask} \"yes\" --why x"),
+        "/run boite settings request experiment.resident-agents false --why x".into(),
+        format!("{ask} true --why Look"),
+        format!("{ask} true --why again"),
+    ];
+    let said = core.answer(thread, &lines.join("\n")).await;
+    for expected in ["true or false", "no longer an experiment", "is already open in this thread"] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+    let open = async || core.call::<questions::List>(AboutParams { thread_id: Some(thread) }).await;
+    let card = open().await.remove(0);
+    let Some(SettingAsk::Change { app, previous, .. }) = card.setting else { panic!("{:?}", card.setting) };
+    assert_eq!((app.as_deref(), previous), (Some(desktop), json!(false)));
+
+    // One that already had it on, and a setting of the core, say nothing of that switch.
+    let (other, ..) = Client::connect(&core.url, &core.token, "pwa").await.unwrap();
+    other.call::<Prefer>(&prefer(phone, "en", &["work-details"])).await.unwrap();
+    set(&core, json!({ "warmProcessMinutes": 9 })).await.unwrap();
+    assert_eq!(open().await.len(), 1);
+    core.call::<Prefer>(prefer(desktop, "fr", &["work-details"])).await;
+    let closed = core.hear::<questions::Answered>(|event| event.question_id == card.id).await.answer.unwrap();
+    assert_eq!((closed.option_ids, closed.value), (vec!["applied".into()], Some(json!(true))));
     core.stop().await;
 }
 
@@ -175,12 +229,12 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
     for expected in [
         "\nchange: focusGuard true -> false\nKeep working.",
         "\nchange: discordPresence false -> true\n",
-        "error: A card about warmProcessMinutes already waits in this conversation.\n",
-        "error: shortAnswers is already true.\n",
+        "error: a card asking about warmProcessMinutes is already open in this thread\n",
+        "error: shortAnswers is already true\n",
         "error: agentCpuCapPercent: expected a whole number between 0 and 100\n",
-        "error: quotaOrder is not a setting an agent may ask about. Those are asyncQuestions, ",
+        "error: quotaOrder is not a setting an agent may ask about; the keys are asyncQuestions, ",
         "\ncard: opens Settings at machines#updates\n",
-        "error: vault is not a page of the settings.",
+        "error: vault is not a Settings page\n",
         "\nautoInstallUpdates false machines#updates\ngroupThreads false machines#machines\n",
         "error: there is no setting quotaOrder",
     ] {

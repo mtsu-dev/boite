@@ -1,0 +1,181 @@
+//! Which core a command speaks to, and for whom.
+
+use crate::args::Args;
+use anyhow::{Context, Result, anyhow, bail};
+use api::{
+    PROTOCOL, ThreadId,
+    agent::env as names,
+    core::{Hello, Named, Principal},
+};
+use boite_core::web;
+use client::Client;
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    env, fs,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::Path,
+};
+
+/// The token of a core on another machine. It is not an option: a list of processes shows those.
+const TOKEN: &str = "BOITE_TOKEN";
+
+/// The core that is spoken to, and the conversation that is spoken for.
+pub struct Reach {
+    pub client: Client,
+    /// Who the core takes this for, whatever it was given.
+    pub principal: Principal,
+    /// Whether an agent runs the command, for its own conversation and no other.
+    pub is_agent: bool,
+    pub thread: Option<ThreadId>,
+}
+
+/// Whether what runs this gave it the core, the token and the conversation of an agent.
+pub fn is_agent() -> bool {
+    [names::URL, names::TOKEN, names::THREAD].iter().all(|name| given(name).is_some())
+}
+
+fn given(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// What only one of the two may run is refused before any core is looked for.
+fn may_run(called: &str) -> Result<()> {
+    let is_inside = [names::URL, names::TOKEN].iter().any(|name| given(name).is_some());
+    match called {
+        "mcp" if !is_agent() => {
+            bail!("boite mcp requires the thread-bound agent environment; owner credential fallback is disabled")
+        }
+        "journal-check" if is_inside || given(names::THREAD).is_some() => {
+            bail!("boite journal-check is owner-only outside the agent environment")
+        }
+        // The script of a wake may still have the conversation of its job, which alone makes no agent.
+        "threads job-wake" if is_inside => {
+            bail!("boite threads job-wake is owner-only outside the agent environment: BoiteOS runs it as the owner")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Another connection for the same agent, which its end can close while the first goes on.
+pub async fn again() -> Result<Client> {
+    let url = given(names::URL).context("no core")?;
+    Ok(open(&url, &given(names::TOKEN).context("no token")?).await?.0)
+}
+
+pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
+    may_run(called)?;
+    let own = given(names::THREAD);
+    let asked = args.own("--thread");
+    let read = |id: String| id.parse().map_err(anyhow::Error::msg);
+    if let (Some(url), Some(token), Some(own)) = (given(names::URL), given(names::TOKEN), own.clone()) {
+        // Here the option names the one whose model changes. The one that asks is still this one.
+        let is_target = called == "thread model";
+        if let Some(asked) = asked.filter(|asked| *asked != own && !is_target) {
+            bail!("this CLI speaks for thread {own}, not thread {asked}");
+        }
+        if args.has("--core") {
+            bail!("this CLI speaks for thread {own} on its own core; --core is for a terminal");
+        }
+        let (client, principal) = open(&url, &token).await?;
+        return Ok(Reach { client, principal, is_agent: true, thread: Some(read(own)?) });
+    }
+    let thread = asked.or(own).map(read).transpose()?;
+    let (url, token) = match args.text("--core") {
+        Some(core) => (far(core)?, given(TOKEN).context("--core needs the token in BOITE_TOKEN")?),
+        None => near(args)?,
+    };
+    let (client, principal) = open(&url, &token).await?;
+    Ok(Reach { client, principal, is_agent: false, thread })
+}
+
+async fn open(url: &str, token: &str) -> Result<(Client, Principal)> {
+    let named = Named { name: "cli".into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
+    let hello = Hello {
+        token: Some(token.into()),
+        grant: None,
+        nonce: None,
+        device: None,
+        ticket: None,
+        protocol_version: PROTOCOL,
+        client: named,
+    };
+    let open = async {
+        if url.starts_with("http://") {
+            return Client::open(url, &hello).await;
+        }
+        Client::over(web::connect(&url.parse()?, None).await?, url, &hello).await
+    };
+    let open = async { open.await.map(|(client, welcome, _)| (client, welcome.principal)) };
+    open.await.map_err(|error| anyhow!("no core answers at {url}: {error:#}"))
+}
+
+/// The address of a core elsewhere. The token goes with the first message: in the clear only where the way is private.
+fn far(core: &str) -> Result<String> {
+    let expected = || format!("--core: expected a URL such as https://host:3773, got {core}");
+    let (scheme, rest) = core.split_once("://").with_context(expected)?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if host.is_empty() {
+        bail!("{}", expected());
+    }
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.parse::<u16>().is_ok() => name,
+        _ => host,
+    };
+    if scheme != "https" && !(scheme == "http" && is_private(name)) {
+        bail!("--core: expected https://, or http:// on loopback or a Tailscale address, got {core}");
+    }
+    Ok(format!("{scheme}://{host}"))
+}
+
+/// This machine, and the addresses that Tailscale gives, whose links are encrypted.
+fn is_private(host: &str) -> bool {
+    match host.trim_matches(['[', ']']).parse() {
+        Ok(IpAddr::V4(at)) => at.is_loopback() || (at.octets()[0] == 100 && at.octets()[1] & 0xc0 == 64),
+        Ok(IpAddr::V6(at)) => at == Ipv6Addr::LOCALHOST || at.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        Err(_) => host.eq_ignore_ascii_case("localhost"),
+    }
+}
+
+/// The core of a data folder, and what lets its owner in.
+fn near(args: &Args) -> Result<(String, String)> {
+    #[derive(Deserialize)]
+    struct Record {
+        #[serde(default)]
+        host: String,
+        port: u16,
+        token: String,
+    }
+    let folder = client::folder::data(args.text("--data-dir").map(Path::new), args.text("--channel") == Some("dev"))?;
+    let file = folder.join("core.json");
+    let missing = || format!("no core has run on {}: {} does not exist", folder.display(), file.display());
+    let record = fs::read(&file).ok().with_context(missing)?;
+    let record: Value =
+        serde_json::from_slice(&record).ok().with_context(|| format!("{} is not JSON", file.display()))?;
+    let record = serde_json::from_value(record).ok().filter(|record: &Record| !record.token.is_empty());
+    let Record { host, port, token } = record.with_context(|| format!("{} has no port or no token", file.display()))?;
+    // One that listens on every address does so on this one.
+    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
+    Ok((format!("http://{}", SocketAddr::new(host, port)), token))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::far;
+
+    #[test]
+    fn a_token_goes_in_the_clear_only_where_the_way_is_private() {
+        for (core, url) in [
+            ("https://host.example:3773/x", "https://host.example:3773"),
+            ("http://localhost:3773", "http://localhost:3773"),
+            ("http://100.101.1.2:3773", "http://100.101.1.2:3773"),
+            ("http://[fd7a:115c:a1e0::1]:3773", "http://[fd7a:115c:a1e0::1]:3773"),
+        ] {
+            assert_eq!(far(core).unwrap(), url);
+        }
+        for core in ["http://192.0.2.10:3773", "http://100.128.0.1:1", "http://host.example", "ftp://localhost", "host"]
+        {
+            assert!(far(core).unwrap_err().to_string().starts_with("--core: expected"), "{core}");
+        }
+    }
+}

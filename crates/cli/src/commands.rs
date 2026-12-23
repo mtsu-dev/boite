@@ -1,225 +1,261 @@
-//! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
-//! [`COMMANDS`], which also is the help.
+//! The commands an agent and its owner type. A new one is a function in the file of its family, its line in
+//! [`COMMANDS`], and what there is to say of it in `help/usage.txt`.
 
 use crate::{
-    args::Args,
+    args::{Args, Usage, wrong},
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
-    settings, show, talk, threads, todos, view, window, workflow,
+    browser, council, delegate, design, desktop, help, logs, mcp, mochi, pending, place, projects, pulls,
+    reach::{Reach, reach},
+    report, route, secrets, send, server, settings, show, state, talk, thread, threads, todos, view, window, workflow,
 };
-use anyhow::{Context, Result, anyhow, bail};
-use api::{ThreadId, agent::env as names};
-use client::Client;
+use anyhow::{Error, Result, anyhow};
 use futures_util::future::BoxFuture;
-use serde::Deserialize;
+use serde_json::json;
 use std::{
-    env, fs,
     io::{self, Write},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::Path,
     process::ExitCode,
 };
 
-pub struct Command {
+struct Command {
     /// The words that call it. `a|b` is either.
     words: &'static str,
-    /// What follows them, and what it does.
-    takes: &'static str,
-    does: &'static str,
-    options: &'static [&'static str],
     run: fn(Boite) -> BoxFuture<'static, Result<Said>>,
 }
 
 macro_rules! commands {
-    ($($words:literal $takes:literal [$($option:literal)*] $run:path, $does:literal;)+) => {
-        &[$(Command { words: $words, takes: $takes, does: $does, options: &[$($option),*], run: |boite| Box::pin($run(boite)) }),+]
+    ($($words:literal $run:path;)+) => {
+        &[$(Command { words: $words, run: |boite| Box::pin($run(boite)) }),+]
     };
 }
 
 const COMMANDS: &[Command] = commands! {
-    "where" "" [] place::here, "this thread: project, folder, branch, agent";
-    "projects" "" [] projects::list, "the projects of the user";
-    "projects add" "<folder> [--name <n>]" ["--name"] projects::add, "make a folder a project";
-    "projects categories" "" [] projects::categories, "how the user groups the projects";
-    "projects category add" "<name>" [] projects::add_category, "make a category";
-    "projects category rename" "<category> <name>" [] projects::rename_category, "give one another name";
-    "projects category remove" "<category>" [] projects::remove_category, "drop one; its projects stay, in none";
-    "projects category order" "<category>..." [] projects::order_categories, "put these first, in this order";
-    "projects category set" "<project> <category>" [] projects::set_category, "put a project in a category";
-    "projects category clear" "<project>" [] projects::clear_category, "take a project out of its category";
-    "threads" "[list] [--project <p>] [--machine <m>] [--archived]" ["--project" "--machine" "--archived"] threads::list, "the threads you can reach, the last to move first; --archived lists those put away";
-    "threads read" "<id> [--last <n>] [--before <ms>] [--entry <id> [--offset <n>] [--tool <id>]]" ["--last" "--before" "--entry" "--offset" "--tool"] threads::read, "what was said in a thread, or the rest of one entry";
-    "threads find|search" "<words> [--machine <m>]" ["--machine"] talk::find, "the threads that have these words in their title, their project or what was said";
-    "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
-    "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
-    "threads job-wake" "<thread-id> <job-id>" [] threads::job_wake, "tell a thread that a BoiteOS job it started ended, with what it says on standard input (owner only)";
-    "thread new" "<project> <prompt> [--title <t>] [--worktree] [--machine <name>] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
-        ["--title" "--worktree" "--machine" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
-        threads::new, "start an independent thread; its first answer comes back to you as a message";
-    "thread show" "<id>" [] threads::show, "state, questions, permissions and last answer; for an agent, of a thread its mochi leads";
-    "thread send" "<id> <text> [--request-id <id>]" ["--request-id"] threads::send, "say something in a thread, after what waits there";
-    "thread rename|title" "<id> <title>" [] threads::rename, "give a thread another title; for an agent, one its mochi leads";
-    "thread done" "[<id>] [--now]" ["--now"] threads::done, "put a thread that is not at work in Done; yours when this turn ends and the user has read the answer";
-    "thread unarchive" "<id>" [] talk::unarchive, "reopen a thread that was put away, without a message to it";
-    "thread archive" "<id>" [] resident::archive, "put a thread away, for a mochi that leads it";
-    "thread stop" "<id>" [] resident::stop, "stop what goes on in a thread, for a mochi that leads it";
-    "thread recover" "<id> check|worktree|folder <project>" [] resident::recover, "give a thread whose folder is gone another one, for a mochi that leads it";
-    "answer" "<thread-id> <question-id> <option or text ...> [--skip]" ["--skip"] resident::answer, "answer a question of a thread its mochi leads, or skip it";
-    "thread model" "[<provider/model>] [--effort <level>] [--account <id>] [--thread <id>] [--now]" ["--effort" "--account" "--now"] talk::model, "what a thread runs on, or a switch from its next turn; --now for a subagent";
-    "thread move" "<project>" [] talk::go, "go on with this thread in another project once this turn is over (name, id or folder)";
-    "thread propose-move" "<reason>" [] talk::propose_move, "ask to go on with this thread on another machine; the user chooses which";
-    "delegate models" "[--machine <name>] [--refresh]" ["--machine" "--refresh"] delegate::models, "the models, reasoning levels and speeds a subagent can use";
-    "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--machine <name> [--project <name>]] [--request-id <id>]"
-        ["--machine" "--project" "--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]
-        delegate::spawn, "give a subagent a bounded job and get its result as a message";
-    "delegate council" "<request>|--request-file <path> [--models <provider/model>[:<effort>],...] [--effort <level>] [--role <member>=<text>]... [--timeout <minutes>] [--request-id <id>]"
-        ["--request-file" "--models" "--effort" "--role" "--timeout" "--request-id"]
-        council::start, "several models review one request alone and read-only, each with a score";
-    "delegate council again" "<council-id> [what changed] [--send-changes] [--request-file <path>] [--request-id <id>]"
-        ["--send-changes" "--request-file" "--request-id"] council::again, "one more round of the same members, from zero";
-    "delegate council table" "<council-id>" [] council::table, "the scores of its rounds, as Markdown";
-    "delegate list|status" "[--details]" ["--details"] delegate::list, "every subagent, workflow and council: state, model, time";
-    "delegate send" "<thread-id> <text> [--request-id <id>]" ["--request-id"] delegate::send, "write to a subagent or to your parent";
-    "delegate stop" "[thread-id|council-id]" [] delegate::stop, "stop one subagent or council, or all of them and pause the team";
-    "delegate resume" "[thread-id]" [] delegate::resume, "continue stopped subagents, or one";
-    "delegate wait" "[thread-id] [--timeout <seconds>]" ["--timeout"] delegate::wait, "block until subagents finish or one asks something";
-    "delegate result" "<thread-id> <turn> [offset] [--limit <characters>]" ["--limit"] delegate::result, "a page of what a subagent answered";
-    "delegate profiles" "" [] delegate::profiles, "the owner's named routes";
-    "workflow" "[help]" [] workflow::help, "the plan format, with an example";
-    "workflow check" "<plan>" [] workflow::check, "validate a JSON plan (file or inline)";
-    "workflow run" "<plan> [--request-id <id>]" ["--request-id"] workflow::run, "start a JSON plan (file or inline)";
-    "workflow templates" "" [] workflow::templates, "the plans kept for this project";
-    "workflow save" "<name> <plan>" [] workflow::save, "keep a JSON plan for this project (file or inline)";
-    "workflow start" "<template> [--request-id <id>]" ["--request-id"] workflow::start, "run a plan that was kept, by its name or id";
-    "workflow list" "" [] workflow::list, "runs of this thread";
-    "workflow show|status" "<run-id> [<step-or-execution>|--details]" ["--details"] workflow::show, "each step's state, or one result, or everything";
-    "workflow extend" "<run-id> <steps> [--request-id <id>]" ["--request-id"] workflow::extend, "add steps to a run that is not over";
-    "workflow edit" "<run-id> <step> [--request-id <id>]" ["--request-id"] workflow::edit, "change a step that has not started";
-    "workflow skip" "<run-id> <step>" [] workflow::skip, "leave out a step that has not started";
-    "workflow continue" "<run-id> [step]" [] workflow::go_on, "let the steps after a checkpoint start";
-    "workflow pause" "<run-id>" [] workflow::pause, "start no more steps; those at work finish";
-    "workflow resume" "<run-id>" [] workflow::resume, "go on after a pause";
-    "workflow stop" "<run-id>" [] workflow::stop, "end a run and all its steps";
-    "workflow retry" "<run-id> [step]" [] workflow::retry, "run again what failed, of one step or of all";
-    "workflow output" "<json>" [] workflow::output, "a step's structured result, checked on the spot";
-    "send" "<to> <text> [--wait] [--timeout <seconds>] [--request-id <id>]" ["--wait" "--timeout" "--request-id"] delegate::send, "write to a thread you can reach, to a subagent, to your parent, or to whoever wrote a message";
-    "ask" "<question> [option ...] [--multiple] [--open <url>], or for a mochi <title> <line> ... --decide --not-done <text> [--review diff[:<path>]|<file>[:line]|<url>]"
-        ["--multiple" "--open" "--decide" "--not-done" "--review"] ask::ask, "ask while you work: the answer arrives as a message; --open adds a button for a sign-in in your browser; --decide shows exactly what goes, and waits for a Go";
-    "ask list" "" [] ask::list, "the questions of this thread that wait";
-    "show" "<file>[:line]" [] show::file, "open a file in the panel, at a line";
-    "diff" "[file]" [] show::diff, "open the changes, or one file's diff";
-    "browse" "<url>" [] show::browse, "open a url in a new tab of this conversation's browser";
-    "open" "trace|tasks|files|workflow|design [folder|run-id|slug]" [] show::open, "open another page of the panel";
-    "attach" "<file>" [] show::attach, "publish a file in chat, up to 512 MB";
-    "proof" "<output-line> <unchecked> [capture]" [] show::proof, "publish the newest command output holding that line";
-    "view" "<file.html> [--title <t>]" ["--title"] view::view, "draw a page in your answer; `boite view help` first";
-    "view check" "<file.html> [--script <file.js>] [--scheme dark|light]" ["--script" "--scheme"] view::check, "load a page unseen: its errors, and pictures of it";
-    "view help" "" [] view::help, "how to write a page";
-    "view example" "" [] view::example, "a page to start from";
-    "preview" "<file.html>" [] view::preview, "open a page of the project, with the files beside it, in the panel";
-    "preview-close" "<file.html>" [] view::close, "close that page";
-    "design" "[help]" [] design::help, "these lines, and where the files are";
-    "design list" "" [] design::list, "the designs of this project";
-    "design create" "<title> [--slug <s>] [--from-project]" ["--slug" "--from-project"] design::create, "start one, with the colors and sizes of the project if you say so";
-    "design open" "[slug] [--frame <id>]" ["--frame"] design::open, "open the canvas in the panel";
-    "design inspect" "<slug>" [] design::inspect, "its frames, its controls and the pins that wait";
-    "design frame add" "<slug> <id> [title] [--file <page.html>] [--width <n>] [--height <n>] [--device desktop|tablet|mobile|none]" ["--title" "--file" "--width" "--height" "--device"] design::add_frame, "add a page to the canvas, or change one";
-    "design frame link" "<slug> <from> <to> [--label <text>]" ["--label"] design::link, "draw an arrow between two pages";
-    "design frame remove" "<slug> <id>" [] design::remove_frame, "take a page away";
-    "design import" "<file> [--slug <s>] [--title <t>]" ["--slug" "--title"] design::import, "make one of an HTML page, an SVG or a picture";
-    "design extract" "[slug] [--slug <s>]" ["--slug"] design::extract, "read the CSS variables of the project, into a design if you name it";
-    "design resolve" "<slug> <pin> [--reopen]" ["--reopen"] design::resolve, "settle what was said of a page";
-    "design delete" "<slug>" [] design::delete, "remove one with its files (owner only)";
-    "browser" "<command>" [] browser::browser, "the web browser of this thread: boite browser help says how";
-    "desktop" "<command>" [] desktop::desktop, "a screen of its own for GUI apps: boite desktop help says how";
-    "window" "[list]" [] window::list, "the windows open on this machine; titles only of apps this project allows";
-    "window screenshot" "--id|--process|--title <which> [--output <file.png>] [--max <px>] [--crop <x,y,w,h>]" ["--id" "--process" "--title" "--output" "--max" "--crop"] window::screenshot, "a picture of one, once the user allows its app: boite window help says how";
-    "window clip" "--id|--process|--title <which> --seconds <s> [--fps <n>] [--output <file.png>] [--max <px>]" ["--id" "--process" "--title" "--seconds" "--fps" "--output" "--max"] window::clip, "several pictures over a few seconds, on one sheet";
-    "window watch" "--id|--process|--title <which>" ["--id" "--process" "--title"] window::watch, "show one live in the Window panel";
-    "window close" "" [] window::close, "empty the Window panel";
-    "pr" "[list|refresh]" [] pulls::list, "the linked pull requests of this thread, read again with refresh";
-    "pr link" "<url>" [] pulls::link, "attach a pull request; does not change GitHub";
-    "pr unlink" "<url>" [] pulls::unlink, "detach one; does not change GitHub";
-    "pr watch" "[url|number]" [] pulls::watch, "wake on checks, reviews, comments, conflicts or queue removal; end your turn";
-    "pr unwatch" "[url|number]" [] pulls::unwatch, "stop one watch, or all of this thread";
-    "pr review" "<url>" [] pulls::review, "checks, comments and reviews of a linked one (owner only)";
-    "secret list" "" [] secrets::list, "the keys this thread holds: reference, name, how long";
-    "secret ask" "<NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]" ["--why" "--placeholder" "--timeout"] secrets::ask, "ask the user for a key on a card and wait: saved <ref>, declined, cancelled or timed_out";
-    "secret write" "<ref> --env-file <path> --key <VAR> [--allow-unignored]" ["--env-file" "--key" "--allow-unignored"] secrets::write, "put VAR=<value> in a file of this thread that git ignores";
-    "secret run" "<ref> --as <VAR> -- <command> [args...]" ["--as"] secrets::run, "run a command with the value in the variable VAR; what it prints is masked";
-    "secret pipe" "<ref> [--check <arg>] -- <command> [args...]" ["--check"] secrets::pipe, "run a command that reads the value; --check runs it with <arg> and nothing to read first";
-    "secret revoke" "<ref>" [] secrets::revoke, "erase a key once you no longer need it";
-    "task" "[list]" [] todos::tasks, "your task list";
-    "task add" "<text>" [] todos::add_task, "add a task (id t1, t2, ...)";
-    "task start" "<id>" [] todos::start, "you work on it now";
-    "task done" "<id>" [] todos::done, "it is done";
-    "task remove" "<id>" [] todos::remove, "drop a task";
-    "task clear" "" [] todos::clear, "drop every task";
-    "todo" "[list]" [] todos::list, "the cards of this project";
-    "todo add" "<text>" [] todos::add, "add a card for the user";
-    "todo claim" "<id>" [] todos::claim, "mark a card finished, awaiting the user";
-    "settings" "[key|page]" [] settings::list, "the settings of Boite and their values: for an agent, those it may ask about";
-    "settings request" "<key> <value> --why <reason> [--machine <name>]" ["--why" "--machine"] settings::request, "ask the user to change one on a card: the outcome arrives as a message";
-    "settings open" "<page>[#card] --why <reason>" ["--why"] settings::open, "point the user at a page of the settings";
-    "settings mochi" "[key] [--mochi <name>]" ["--mochi"] mochi::settings, "the settings of a mochi, yours without --mochi";
-    "settings mochi request" "<key> <value> --why <reason> [--mochi <name>]" ["--why" "--mochi"] mochi::request, "ask the user to change one on a card: the outcome arrives as a message";
-    "settings mochi picture" "<image> [--mochi <name>]" ["--mochi"] mochi::picture, "give a mochi a face, at once";
-    "doctor" "" [] logs::doctor, "how this computer stands: its agents, their versions, and whether it is kept awake (owner only)";
-    "logs" "[list] [--min-level <l>] [--since <30m|2h|1d>] [--search <text>] [--origin core|shell|ui] [--limit <n>] [--mine] [--level <l>] [--turn <id>] [--anonymize]" ["--min-level" "--since" "--search" "--origin" "--limit" "--mine" "--level" "--turn" "--anonymize"] logs::list, "what Boite says of itself, the oldest first; --mine is for an agent, --level, --turn and --anonymize for the owner";
-    "logs problems" "[--since <1d>]" ["--since"] logs::problems, "warnings and errors, one line for each kind, and the threads they are about";
-    "logs export" "[--out <file>] [--since <1d>] [--focus <thread>]" ["--out" "--since" "--focus"] logs::export, "one file a developer can read, without what is personal";
-    "issue draft" "--title <t> --description <text>|--description-file <file> [--no-logs]" ["--title" "--description" "--description-file" "--no-logs"] logs::draft, "an issue about Boite, not sent";
-    "issue submit" "--title <t> --description <text>|--description-file <file> [--no-logs]" ["--title" "--description" "--description-file" "--no-logs"] logs::submit, "make it on GitHub (owner only)";
-    "report" "<title> [--body <text>] [--priority P0..P3] [--tag <a,b>] [--fingerprint <key>] [--project <id>]" ["--body" "--priority" "--tag" "--fingerprint" "--project"] report::report, "write down what broke in this project; the same title or fingerprint again adds to it";
-    "incidents" "[list] [--status open,in_progress,resolved] [--query <words>] [--tag <a,b>] [--project <id>]" ["--status" "--query" "--tag" "--project"] report::list, "what went wrong in this project";
-    "incidents show" "<n>" ["--project"] report::show, "one of them, and all that happened to it";
-    "incidents take" "<n>" ["--project"] report::take, "you work on it now";
-    "incidents release" "<n>" ["--project"] report::release, "you do not any more";
-    "incidents resolve" "<n> --why <text>" ["--why" "--project"] report::resolve, "it is over: what was done or found";
-    "incidents reopen" "<n> --why <text>" ["--why" "--project"] report::reopen, "it is not over: why";
-    "incidents note" "<n> --why <text>" ["--why" "--project"] report::note, "add a note";
-    "mochi memory" "[--domain <notebook>]" ["--domain"] mochi::memory, "your memory and the names of your notebooks, or one of them";
-    "mochi remember" "<fact> [--domain <notebook>] [--about <subject>] [--section <title>] [--replace <start of a line>]"
-        ["--domain" "--about" "--section" "--replace"] mochi::remember, "note a fact in your memory, or in a notebook";
-    "mochi recall" "<words> [--limit <n>]" ["--limit"] mochi::recall, "find words in your notebooks, older notes, earlier conversations and desk";
-    "mochi open" "[--waiting]" ["--waiting"] mochi::open, "what is in progress or waits, or only what waits for the user";
-    "mochi open add" "<text> [--waits user|other] [--due <day>] [--blocked <by what>] [--see <pointer>]"
-        ["--waits" "--due" "--blocked" "--see"] mochi::add_item, "put an item on your open list";
-    "mochi open update" "<id> [text] [--waits user|other|none] [--due <day>|none] [--blocked <by what>|none] [--see <pointer>|none]"
-        ["--waits" "--due" "--blocked" "--see"] mochi::update_item, "change an item";
-    "mochi open close" "<id> [how]" [] mochi::close_item, "an item is done: it moves to memories-archive.md";
-    "mochi routines" "" [] mochi::routines, "your routines";
-    "mochi schedule" "<json>" [] mochi::schedule, "make a routine, or change the fields given of the one whose id is given";
-    "mochi unschedule" "<routine-id>" [] mochi::unschedule, "remove a routine";
-    "mochi triggers" "" [] mochi::triggers::list, "what wakes you from outside: files, pull requests, incidents, mail, webhooks";
-    "mochi trigger" "<json>" [] mochi::triggers::save, "make a trigger (name, prompt, source, enabled, cooldownSeconds), or change the fields given of the one whose id is given";
-    "mochi untrigger" "<trigger-id>" [] mochi::triggers::remove, "remove a trigger";
-    "mochi trigger-test" "<trigger-id>" [] mochi::triggers::test, "wake you once with a sample event";
-    "mochi checkpoints" "[routine-id]" [] mochi::checkpoints, "what your routines run apart left at their last run, or one of them";
-    "mochi tidy" "" [] mochi::tidy, "what the last nights did to your memory";
-    "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
-    "mochi watch" "<thread-id>" [] mochi::watch, "put a thread on your desk";
-    "mochi unwatch" "<thread-id>" [] mochi::unwatch, "take a thread off your desk";
-    "mochi notice" "<text> [--access <name>]" ["--access"] mochi::notice, "leave a note for the outside agents that reach you, and wake them";
-    "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
-    "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
-        ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
-    "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
+    "where" place::here;
+    "status" place::status;
+    "state" state::state;
+    "projects" projects::list;
+    "projects add" projects::add;
+    "projects archive" projects::archive;
+    "projects unarchive" projects::unarchive;
+    "projects remove" projects::remove;
+    "projects recoveries" projects::recoveries;
+    "projects cleanup" projects::cleanup;
+    "projects categories|category" projects::categories;
+    "projects category add" projects::add_category;
+    "projects category rename" projects::rename_category;
+    "projects category remove" projects::remove_category;
+    "projects category order" projects::order_categories;
+    "projects category set" projects::set_category;
+    "projects category clear" projects::clear_category;
+    "threads" threads::list;
+    "threads list" threads::list;
+    "threads send" talk::send;
+    "threads reply" talk::reply;
+    "threads inbox" talk::inbox;
+    "threads contacts" talk::contacts;
+    "threads ask" talk::ask;
+    "threads read" threads::read;
+    "threads find|search" talk::find;
+    "threads log" talk::log;
+    "threads wait" talk::wait;
+    "threads job-wake" threads::job_wake;
+    "thread new" route::new;
+    "thread model" route::model;
+    "thread move" route::go;
+    "thread propose-move" route::propose_move;
+    "thread show" threads::show;
+    "thread send" thread::send;
+    "thread stop" thread::stop;
+    "thread done" thread::done;
+    "thread archive" thread::archive;
+    "thread unarchive" thread::unarchive;
+    "thread remove" thread::remove;
+    "thread rename|title" thread::rename;
+    "thread deleted" thread::deleted;
+    "thread restore" thread::restore;
+    "thread recover" thread::recover;
+    "questions" pending::questions;
+    "answer" pending::answer;
+    "permissions" pending::permissions;
+    "allow" pending::allow;
+    "deny" pending::deny;
+    "delegate models" delegate::models;
+    "delegate spawn" delegate::spawn;
+    "delegate council" council::start;
+    "delegate council again" council::again;
+    "delegate council table" council::table;
+    "delegate debate" delegate::debate;
+    "delegate list|status" delegate::list;
+    "delegate send" delegate::send;
+    "delegate stop" delegate::stop;
+    "delegate resume" delegate::resume;
+    "delegate wait" delegate::wait;
+    "delegate result" delegate::result;
+    "delegate profiles" delegate::profiles;
+    "workflow check" workflow::check;
+    "workflow run" workflow::run;
+    "workflow templates" workflow::templates;
+    "workflow save" workflow::save;
+    "workflow start" workflow::start;
+    "workflow list" workflow::list;
+    "workflow show|status" workflow::show;
+    "workflow extend" workflow::extend;
+    "workflow edit" workflow::edit;
+    "workflow skip" workflow::skip;
+    "workflow continue" workflow::go_on;
+    "workflow pause" workflow::pause;
+    "workflow resume" workflow::resume;
+    "workflow stop" workflow::stop;
+    "workflow retry" workflow::retry;
+    "workflow output" workflow::output;
+    "send" send::send;
+    "ask" ask::ask;
+    "ask list" ask::list;
+    "show" show::file;
+    "diff" show::diff;
+    "browse" show::browse;
+    "open" show::open;
+    "attach" show::attach;
+    "proof" show::proof;
+    "view" view::view;
+    "view check" view::check;
+    "view example" view::example;
+    "preview" view::preview;
+    "preview-close" view::close;
+    "design list" design::list;
+    "design create" design::create;
+    "design open" design::open;
+    "design inspect" design::inspect;
+    "design frame add" design::add_frame;
+    "design frame link" design::link;
+    "design frame remove" design::remove_frame;
+    "design import" design::import;
+    "design extract" design::extract;
+    "design resolve" design::resolve;
+    "design delete" design::delete;
+    "browser" browser::browser;
+    "desktop" desktop::desktop;
+    "window" window::list;
+    "window list" window::list;
+    "window screenshot" window::screenshot;
+    "window clip" window::clip;
+    "window watch" window::watch;
+    "window close" window::close;
+    "pr" pulls::list;
+    "pr list" pulls::list;
+    "pr refresh" pulls::refresh;
+    "pr link" pulls::link;
+    "pr unlink" pulls::unlink;
+    "pr watch" pulls::watch;
+    "pr unwatch" pulls::unwatch;
+    "pr review" pulls::review;
+    "secret list" secrets::list;
+    "secret ask" secrets::ask;
+    "secret write" secrets::write;
+    "secret run" secrets::run;
+    "secret pipe" secrets::pipe;
+    "secret revoke" secrets::revoke;
+    "task list" todos::tasks;
+    "task add" todos::add_task;
+    "task start" todos::start;
+    "task done" todos::done;
+    "task remove" todos::remove;
+    "task clear" todos::clear;
+    "todo list" todos::list;
+    "todo add" todos::add;
+    "todo claim" todos::claim;
+    "settings" settings::list;
+    "settings request" settings::request;
+    "settings open" settings::open;
+    "settings mochi" settings::mochi;
+    "settings mochi request" settings::request_mochi;
+    "settings mochi picture" settings::picture;
+    "doctor" logs::doctor;
+    "logs" logs::list;
+    "logs list" logs::list;
+    "logs problems" logs::problems;
+    "logs export" logs::export;
+    "issue draft" logs::draft;
+    "issue submit" logs::submit;
+    "report" report::report;
+    "incidents" report::list;
+    "incidents list" report::list;
+    "incidents show" report::show;
+    "incidents take" report::take;
+    "incidents release" report::release;
+    "incidents resolve" report::resolve;
+    "incidents reopen" report::reopen;
+    "incidents note" report::note;
+    "mochi memory" mochi::memory;
+    "mochi remember" mochi::remember;
+    "mochi recall" mochi::recall;
+    "mochi open" mochi::open::list;
+    "mochi open add" mochi::open::add;
+    "mochi open update" mochi::open::update;
+    "mochi open close" mochi::open::close;
+    "mochi routines" mochi::routines;
+    "mochi schedule" mochi::schedule;
+    "mochi unschedule" mochi::unschedule;
+    "mochi triggers" mochi::triggers::list;
+    "mochi trigger" mochi::triggers::save;
+    "mochi untrigger" mochi::triggers::remove;
+    "mochi trigger-test" mochi::triggers::test;
+    "mochi checkpoints" mochi::checkpoints;
+    "mochi tidy" mochi::open::tidy;
+    "mochi tidy undo" mochi::open::undo;
+    "mochi watch" mochi::watch;
+    "mochi unwatch" mochi::unwatch;
+    "mochi notice" mochi::notice;
+    "mochi new-session" mochi::new_session;
+    "settings mochi create" settings::create;
+    "mochi event" mochi::event;
+    "server" server::check;
+    "server check" server::check;
+    "server update" server::update;
+    "server cancel" server::cancel;
+    "server channel" server::channel;
+    "journal-check" server::journal;
+    "mcp" mcp::run;
 };
 
-/// The families whose help is more than a line for each command.
-const HELPS: &[(&str, &str)] = &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
+/// The families whose second word is always one of their actions: what is said when it is missing, and when it is none.
+const ACTIONS: &[(&str, &str, &str)] = &[
+    ("delegate", delegate::NEEDS, delegate::EXPECTS),
+    ("design", "", "design: unknown action {}"),
+    ("incidents", "", "incidents: unknown action {}; list, show, take, release, resolve, reopen or note"),
+    ("issue", ISSUE, ISSUE),
+    ("logs", "", "logs expects list, problems, export or help, got {}"),
+    ("mochi", "", MOCHI),
+    ("pr", "", "pr expects list, refresh, link <url>, unlink <url>, watch [<url|number>] or unwatch [<url|number>]"),
+    ("projects", "", "projects: unknown action {}"),
+    ("secret", "", "boite secret: unknown action {}; expected list, ask, write, run, pipe or revoke"),
+    ("server", "", "server expects check, update, cancel or channel"),
+    ("task", "task needs list, add, start, done, remove or clear", "task: unknown action {}"),
+    ("thread", "thread needs model, move, propose-move or new", "thread: unknown action {}"),
+    ("threads", "", "threads expects list, find, read, send, reply, log, wait, inbox, contacts or ask"),
+    ("todo", "todo needs list, add or claim", "todo: unknown action {}"),
+    ("window", "", "unknown window command {}"),
+    ("workflow", "", "workflow: unknown action {}"),
+];
+const ISSUE: &str = "issue expects draft or submit; boite logs help shows the flags";
+const MOCHI: &str = "mochi expects memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, \
+                     untrigger, trigger-test, mail, notice, schedule, unschedule, watch, unwatch or new-session; boite \
+                     mochi help lists them";
+
+/// The first words that are Boite's and no line of the table: other names of some, and those that are on their way.
+/// Every other word is the command of a plugin.
+const OTHERS: &[&str] = &["help", "bot", "agent", "agents", "app", "contacts", "device", "plugin", "transcripts"];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
-    let answered = Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
-        let json = args.has("--json");
-        Ok((answer(args)?, json))
-    });
-    let (output, errors, code) = match answered {
-        Ok((Said { value, code, .. }, true)) => (format!("{value}\n"), String::new(), code),
-        Ok((Said { output, errors, code, .. }, false)) => (output, errors, code),
-        Err(error) => (String::new(), format!("error: {error:#}\n"), 1),
+    let (args, read) = Args::read(typed);
+    let (words, is_json) = (args.words.clone(), args.has("--json"));
+    let (output, errors, code) = match read.and_then(|()| answer(args).map_err(|error| of_its_family(error, &words))) {
+        Ok(Said { value, code, .. }) if is_json => (format!("{value}\n"), String::new(), code),
+        Ok(Said { output, errors, code, .. }) => (output, errors, code),
+        Err(error) => match error.downcast_ref::<Usage>() {
+            Some(usage) => (String::new(), told(usage, &words), 2),
+            None => (String::new(), format!("error: {error:#}\n"), 1),
+        },
     };
     // Whoever reads may have had enough, as `head` does.
     let _ = io::stdout().write_all(output.as_bytes());
@@ -228,89 +264,84 @@ pub fn run(typed: Vec<String>) -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
+/// These two read their words themselves: one that is wrong is an ordinary error, without how the command is written.
+fn of_its_family(error: Error, words: &[String]) -> Error {
+    let is_theirs = match words {
+        [family, ..] if family == "design" => true,
+        [family, action, ..] => family == "mochi" && action != "event",
+        _ => false,
+    };
+    if is_theirs && error.is::<Usage>() { anyhow!("{error}") } else { error }
+}
+
+fn told(Usage { message, is_whole }: &Usage, words: &[String]) -> String {
+    let message = message.lines().next().map(|line| format!("{line}\n")).unwrap_or_default();
+    if *is_whole { message } else { message + &help::hint(words) }
+}
+
 fn answer(mut args: Args) -> Result<Said> {
-    if args.words.first().is_none_or(|word| word == "help") {
-        let text = help(args.words.get(1).map(String::as_str))?;
-        return Said::new([text.clone()], &serde_json::json!({ "help": text }));
+    if let Some(words) = args.help() {
+        let text = help::about(&words)?;
+        let said = Said::new([text.clone()], &json!({ "help": text }))?;
+        // All of it is no answer to anything: a script that forgot its command must not take it for one.
+        let is_all = words.is_empty();
+        return Ok(if is_all { Said { errors: said.output, output: String::new(), ..said } } else { said });
     }
-    if let [family, word] = &args.words[..]
-        && word == "help"
-        && let Some((_, text)) = HELPS.iter().find(|(name, _)| name == family)
-    {
-        return Said::new([(*text).into()], &serde_json::json!({ "help": text }));
+    if args.words.is_empty() {
+        return Err(wrong(""));
     }
     let (command, length) = find(&args.words)?;
-    let usage = || format!("usage: boite {} {}", command.words, command.takes);
-    args.only(command.options).with_context(usage)?;
-    args.words.drain(..length);
+    let called = args.take_words(length);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
-        let (client, agent) = connect(&args).await?;
-        (command.run)(Boite { args, client, agent }).await
+        let Reach { client, principal, is_agent, thread } = reach(&args, &called).await?;
+        let agent = thread.filter(|_| is_agent);
+        (command.run)(Boite { args, client, called, principal, agent, thread }).await
     })
 }
 
 /// The command whose words come first, the longest that does, and how many they are.
 fn find(typed: &[String]) -> Result<(&'static Command, usize)> {
     let is_typed = |command: &&Command| {
-        command
-            .words
-            .split(' ')
-            .enumerate()
-            .all(|(at, word)| typed.get(at).is_some_and(|typed| word.split('|').any(|word| word == typed)))
+        let mut words = command.words.split(' ').enumerate();
+        words.all(|(at, word)| typed.get(at).is_some_and(|typed| word.split('|').any(|word| word == typed)))
     };
-    let length = |command: &&Command| command.words.split(' ').count();
-    let found = COMMANDS.iter().filter(is_typed).max_by_key(length);
-    found.map(|command| (command, length(&command))).with_context(|| match help(Some(&typed[0])) {
-        Ok(family) => format!("unknown command {}\n{family}", typed.join(" ")),
-        Err(error) => format!("{error}: boite help lists them"),
-    })
+    let length = |command: &Command| command.words.split(' ').count();
+    let found = COMMANDS.iter().filter(is_typed).max_by_key(|command| length(command));
+    let (family, action) = (typed[0].as_str(), typed.get(1));
+    let actions = ACTIONS.iter().find(|(name, ..)| *name == family);
+    match (found, actions, action) {
+        (Some(command), Some((_, _, unknown)), Some(action)) if length(command) == 1 => Err(no_such(unknown, action)),
+        (Some(command), ..) => Ok((command, length(command))),
+        (None, Some((_, _, unknown)), Some(action)) => Err(no_such(unknown, action)),
+        (None, Some((_, missing, _)), None) => Err(wrong(*missing)),
+        (None, None, _) => Err(help::unknown(family)),
+    }
 }
 
-/// All commands, or those that begin with a word.
-pub fn help(family: Option<&str>) -> Result<String> {
-    let shown =
-        COMMANDS.iter().filter(|command| family.is_none_or(|word| command.words.split(' ').next() == Some(word)));
-    let lines: Vec<_> = shown
-        .map(|Command { words, takes, does, .. }| format!("  {}\n      {does}", format!("{words} {takes}").trim_end()))
-        .collect();
-    if lines.is_empty() {
-        bail!("unknown command {}", family.unwrap_or_default());
-    }
-    let options = "  --json             the raw answer\n  --thread <id>      the thread an owner speaks about\n  --data-dir <dir>   the core of that folder";
-    Ok(format!("Usage: boite <command>\n\n{}\n\n{options}", lines.join("\n")))
+fn no_such(told: &str, action: &str) -> Error {
+    wrong(told.replace("{}", action))
 }
 
-/// The core this process belongs to when an agent runs it, else the one of the data folder, as its owner.
-async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
-    let given = |name| env::var(name).ok().filter(|value| !value.is_empty());
-    if let (Some(url), Some(token), Some(thread)) = (given(names::URL), given(names::TOKEN), given(names::THREAD)) {
-        if args.has("--data-dir") {
-            bail!("an agent speaks to its own core: --data-dir is for the owner");
-        }
-        let (client, ..) = Client::connect(&url, &token, "cli").await?;
-        return Ok((client, Some(thread.parse().map_err(|error| anyhow!("{}: {error}", names::THREAD))?)));
-    }
-    #[derive(Deserialize)]
-    struct Record {
-        #[serde(default)]
-        host: String,
-        port: u16,
-        token: String,
-    }
-    let file = client::folder::data(args.text("--data-dir").map(Path::new), false)?.join("core.json");
-    let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
-    let Record { host, port, token } =
-        serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;
-    // One that listens on every address does so on this one.
-    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
-    let (client, ..) = Client::connect(&format!("http://{}", SocketAddr::new(host, port)), &token, "cli").await?;
-    Ok((client, None))
+/// Whether a first word is Boite's own.
+pub fn is_ours(word: &str) -> bool {
+    let is_first = |command: &Command| command.words.split(' ').next().is_some_and(|first| first == word);
+    OTHERS.contains(&word) || COMMANDS.iter().any(is_first)
+}
+
+/// Whether it is the command of a plugin, which reads all that follows it.
+pub fn is_plugins(word: &str) -> bool {
+    !word.is_empty() && !word.starts_with('-') && !is_ours(word)
+}
+
+#[cfg(test)]
+pub fn is_command(typed: &[String]) -> bool {
+    find(typed).is_ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::find;
+    use super::is_command;
     use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OF_MOCHI, OWN, TALK};
 
     #[test]
@@ -323,7 +354,7 @@ mod tests {
             // A line may tell of two commands: `mochi watch|unwatch <thread-id>`.
             let nth = |nth| told.split(' ').map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
             let two: [Vec<String>; 2] = [nth(0), nth(1)];
-            assert!(told == "help" || two.iter().all(|words| find(words).is_ok()), "boite {told}");
+            assert!(told == "help" || two.iter().all(|words| is_command(words)), "boite {told}");
         }
     }
 }

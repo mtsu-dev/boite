@@ -1,86 +1,183 @@
-//! `boite mochi`: what the agent of a mochi does with its memory, its open list, its routines and its desk.
+//! `boite mochi`: what the agent of a mochi does with its memory, its routines and its desk. Each command answers with
+//! one line of JSON, which that agent reads whole.
 
+pub mod open;
 pub mod triggers;
 
 use crate::{
-    boite::{Boite, Said, word},
-    settings::{NEXT, reason, typed},
+    boite::{Boite, Said},
+    thread, usage,
 };
 use anyhow::{Context, Result, bail};
 use api::{
-    Time,
-    mochi_settings::{self, Reading, RequestParams, Setting},
+    MochiId,
     mochis::{
-        self, Create, CreateParams, GetParams, NewSession, NewSessionParams, PutOnDesk, PutPicture, PutPictureParams,
-        SetAvatar, SetAvatarParams, WatchParams, When, Who,
+        self, GetParams, NewSession, NewSessionParams, PutOnDesk, Snapshot, Tell, TellParams, WatchParams, When, Who,
     },
     notebooks::{
-        AddItem, AddItemParams, CloseItem, CloseItemParams, Hit, Item, ItemState, List, ListItems, ListItemsParams,
-        ListTidies, Note, NoteParams, Placement, Read, ReadParams, Recall, RecallParams, Source, Speaker, TidyStatus,
-        UndoParams, UndoTidy, UpdateItem, UpdateItemParams, Waits, Write, WriteParams,
+        Hit, List, Note, NoteParams, Notebook, Placement, Read, ReadParams, Recall, RecallParams, Source, Speaker,
+        Write, WriteParams,
     },
     remote::{Leave, LeaveParams},
-    routines::{self, Checkpoints, CheckpointsParams, Noticed, Remove, Routine, RoutineParams},
+    routines::{self, Checkpoints, CheckpointsParams, Remove, RoutineParams, Schedule},
 };
-use base64::prelude::{BASE64_STANDARD, Engine};
-use serde::Serialize;
-use serde_json::{Map, Value, json};
-use std::{fs, path::Path};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+const EVENT: &str = "mochi event needs a mochi and the text: boite mochi event <mochi> [--key <key>] <text>";
+const WAKES: &str =
+    "It wakes the mochi once its thread is free; a later event with the same key replaces it until then.";
+const ROUTINE: &str = "a routine id (boite mochi routines lists them)";
 
 fn who(boite: &Boite) -> Result<Who> {
     Ok(Who { thread_id: Some(boite.thread()?), agent_id: None })
 }
 
+/// The mochi that asks, and what is known of it alone.
+async fn own(boite: &Boite) -> Result<(MochiId, Snapshot)> {
+    let asked = GetParams { thread_id: Some(boite.thread()?), ..GetParams::default() };
+    let snapshot = boite.call::<mochis::Get>(asked).await?;
+    let id = snapshot.profiles.first().context("this thread is not a mochi's")?.id;
+    Ok((id, snapshot))
+}
+
+fn whole(value: &impl Serialize) -> Result<Said> {
+    Said::new([serde_json::to_string(value)?], value)
+}
+
+/// The same, without the fields that have nothing to tell.
+fn told(mut value: Value) -> Result<Said> {
+    if let Some(fields) = value.as_object_mut() {
+        fields.retain(|_, field| !field.is_null());
+    }
+    whole(&value)
+}
+
+/// What a command that reads its own options was given: these, and the words left of them, which are its text.
+struct Typed {
+    options: BTreeMap<&'static str, String>,
+    words: Vec<String>,
+}
+
+impl Typed {
+    /// `valued` are the options that a value follows, with what that is, and `alone` those that nothing does.
+    fn read(boite: &Boite, from: usize, valued: &[(&'static str, &str)], alone: &[&'static str]) -> Result<Self> {
+        let (called, mut typed) = (&boite.called, boite.args.words.iter().skip(from).peekable());
+        let (mut options, mut words) = (BTreeMap::new(), vec![]);
+        while let Some(word) = typed.next() {
+            if let Some(option) = alone.iter().find(|option| *option == word) {
+                options.insert(*option, String::new());
+            } else if let Some((option, what)) = valued.iter().find(|(option, _)| option == word) {
+                let value = typed.next_if(|value| !value.starts_with("--") && !value.trim().is_empty());
+                options
+                    .insert(*option, value.with_context(|| format!("{called} {word} needs a value: {what}"))?.clone());
+            } else {
+                words.push(word.clone());
+            }
+        }
+        Ok(Self { options, words })
+    }
+
+    fn has(&self, option: &str) -> bool {
+        self.options.contains_key(option)
+    }
+
+    fn take(&mut self, option: &str) -> Option<String> {
+        self.options.remove(option)
+    }
+
+    fn text(&self) -> String {
+        self.words.join(" ").trim().into()
+    }
+}
+
 /// The memory with the names of the notebooks, or one of these.
 pub async fn memory(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
-    let who = who(&boite)?;
-    if let Some(name) = boite.args.value("--domain")? {
-        let read = boite.call::<Read>(ReadParams { who, name }).await?;
-        return Said::new([read.notebook.path.clone(), read.text.clone()], &read);
+    let mut typed = Typed::read(&boite, 0, &[("--domain", "the name of a notebook")], &[])?;
+    if !typed.words.is_empty() {
+        bail!("mochi memory takes only --domain <name>, not {}", json!(typed.text()));
     }
-    let brain = boite.call::<mochis::GetBrain>(who).await?;
-    let shelf = boite.call::<List>(who).await?;
-    let about = |about: &str| if about.is_empty() { String::new() } else { format!(": {about}") };
-    let notebooks = shelf
-        .notebooks
-        .iter()
-        .map(|one| format!("notebook {}, {} characters{}", one.name, one.characters, about(&one.about)));
-    let lines: Vec<_> =
-        [format!("{}/MEMORY.md", brain.path), brain.memory.clone()].into_iter().chain(notebooks).collect();
-    let value = json!({ "path": brain.path, "text": brain.memory, "notebooks": shelf.notebooks });
-    Said::new(lines, &value)
+    let who = who(&boite)?;
+    if let Some(name) = typed.take("--domain") {
+        let read = boite.call::<Read>(ReadParams { who, name }).await?;
+        let Notebook { path, characters, .. } = read.notebook;
+        return whole(&json!({ "notebook": path, "characters": characters, "text": read.text }));
+    }
+    let agent_id = Some(own(&boite).await?.0);
+    let brain = boite.call::<mochis::GetBrain>(Who { agent_id, ..who }).await?;
+    let shelf = boite.call::<List>(who).await?.notebooks;
+    let line = |Notebook { name, characters, about, .. }: &Notebook| {
+        let about = if about.is_empty() { String::new() } else { format!(": {about}") };
+        format!("{name}, {characters} characters{about}")
+    };
+    let notebooks = Some(shelf.iter().map(line).collect::<Vec<_>>()).filter(|all| !all.is_empty());
+    let memory = format!("{}/MEMORY.md", brain.path);
+    told(json!({ "memory": memory, "text": brain.memory, "notebooks": notebooks }))
 }
 
 pub async fn remember(boite: Boite) -> Result<Said> {
-    let (who, text) = (who(&boite)?, boite.rest(0, "the fact to note")?);
-    let place = Placement { replace: boite.args.value("--replace")?, section: boite.args.value("--section")? };
-    let about = boite.args.value("--about")?;
-    if let Some(name) = boite.args.value("--domain")? {
-        let noted = boite.call::<Write>(WriteParams { who, name, text, place, about }).await?;
-        let new = if noted.created { "a new notebook, " } else { "" };
-        let line = format!("noted in {new}{}, {} characters", noted.text.notebook.path, noted.text.notebook.characters);
-        return Said::new([line], &noted);
+    let takes = [
+        ("--domain", "the name of a notebook"),
+        ("--about", "what a new notebook covers"),
+        ("--replace", "the start of the line to replace"),
+        ("--section", "the title of a heading"),
+    ];
+    let mut typed = Typed::read(&boite, 0, &takes, &[])?;
+    let (who, text) = (who(&boite)?, typed.text());
+    if text.is_empty() {
+        bail!("mochi remember needs the fact to note");
+    }
+    let (replace, section, about) = (typed.take("--replace"), typed.take("--section"), typed.take("--about"));
+    let place = Placement { replace: replace.clone(), section: section.clone() };
+    let asked = text.clone();
+    if let Some(name) = typed.take("--domain") {
+        let noted = boite.call::<Write>(WriteParams { who, name, text: asked, place, about }).await?;
+        let Notebook { path, characters, .. } = noted.text.notebook;
+        return told(json!({
+            "noted": text, "notebook": path, "created": noted.created.then_some(true), "replaced": replace,
+            "section": section, "characters": characters,
+        }));
     }
     if about.is_some() {
-        bail!("--about says what a new notebook covers: name it with --domain");
+        bail!("mochi remember --about says what a new notebook covers: name it with --domain");
     }
-    let brain = boite.call::<Note>(NoteParams { who, text, place }).await?;
-    Said::new([format!("noted in {}/MEMORY.md, {} characters", brain.path, brain.memory.chars().count())], &brain)
+    let brain = boite.call::<Note>(NoteParams { who, text: asked, place }).await?;
+    // The core puts the fact at the end when the file has no such heading.
+    let section = section.map(|section| match has_heading(&brain.memory, &section) {
+        true => section,
+        false => format!("no heading {}: noted at the end", json!(section)),
+    });
+    told(json!({
+        "noted": text, "replaced": replace, "section": section, "memory": format!("{}/MEMORY.md", brain.path),
+        "characters": brain.memory.encode_utf16().count(),
+    }))
+}
+
+fn has_heading(memory: &str, title: &str) -> bool {
+    let own = |line: &str| line.trim_matches(|it: char| it == '#' || it.is_whitespace()).to_lowercase();
+    let is_heading = |line: &&str| {
+        let marks = line.len() - line.trim_start_matches('#').len();
+        (1..=6).contains(&marks) && line[marks..].starts_with(char::is_whitespace)
+    };
+    memory.lines().filter(is_heading).any(|line| own(line) == own(title))
 }
 
 pub async fn recall(boite: Boite) -> Result<Said> {
-    let query = boite.rest(0, "words to look for")?;
-    let found =
-        boite.call::<Recall>(RecallParams { who: who(&boite)?, query, limit: boite.args.value("--limit")? }).await?;
-    let mut lines: Vec<_> = found.hits.iter().map(hit).collect();
-    if lines.is_empty() {
-        lines.push("nothing found, which proves nothing: try another word".into());
+    let mut typed = Typed::read(&boite, 0, &[("--limit", "how many excerpts")], &[])?;
+    let query = typed.text();
+    if query.is_empty() {
+        bail!("mochi recall needs words to look for");
     }
-    if found.more > 0 {
-        lines.push(format!("{} more: --limit or more words", found.more));
-    }
-    Said::new(lines, &found)
+    let limit = typed.take("--limit").map(|limit| limit.parse().ok().filter(|limit| *limit > 0));
+    let limit = limit.map(|limit| limit.context("mochi recall --limit needs a whole number")).transpose()?;
+    let found = boite.call::<Recall>(RecallParams { who: who(&boite)?, query, limit }).await?;
+    told(json!({
+        "query": found.query,
+        "hits": found.hits.iter().map(hit).collect::<Vec<_>>(),
+        "more": (found.more > 0).then(|| format!("{} more: --limit or more words", found.more)),
+        "none": found.hits.is_empty().then_some("nothing found, which proves nothing: try another word"),
+    }))
 }
 
 fn hit(Hit { source, r#where, title, role, at, snippet, .. }: &Hit) -> String {
@@ -89,176 +186,101 @@ fn hit(Hit { source, r#where, title, role, at, snippet, .. }: &Hit) -> String {
         Source::Archive => "older notes".into(),
         Source::Conversation if *role == Some(Speaker::User) => "earlier conversation (asked)".into(),
         Source::Conversation => "earlier conversation (you answered)".into(),
-        Source::Desk => format!("desk thread {where} {}", json!(title), where = r#where),
+        Source::Desk => {
+            let title = title.iter().filter(|title| !title.is_empty());
+            let title = title.map(|title| format!(" {}", json!(title.chars().take(60).collect::<String>())));
+            format!("desk thread {where}{}", title.collect::<String>(), where = r#where)
+        }
     };
     format!("{} {place}: {snippet}", at.map_or("undated".into(), |at| at.iso()[..10].to_string()))
 }
 
-pub async fn open(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
-    let waiting = boite.args.has("--waiting").then_some(true);
-    let list = boite.call::<ListItems>(ListItemsParams { who: who(&boite)?, waiting }).await?;
-    let mut lines = vec![list.path.clone()];
-    lines.extend(list.items.iter().map(item));
-    if list.items.is_empty() {
-        lines.push(match (list.exists, waiting) {
-            (false, _) => "no list yet: boite mochi open add <text> starts it".into(),
-            (true, Some(_)) => "nothing waits for the user".into(),
-            (true, None) => "the list is empty".into(),
-        });
-    }
-    Said::new(lines, &list)
-}
-
-fn item(item: &Item) -> String {
-    let Item { id, state, text, changed, due, blocked_by, see, stale, .. } = item;
-    let state = match state {
-        ItemState::Doing => "doing",
-        ItemState::WaitsUser => "waits user",
-        ItemState::WaitsOther => "waits other",
-    };
-    let mut line = format!("[{id}] {state}: {text} | changed {changed}");
-    for (name, field) in [("due", due), ("blocked by", blocked_by), ("see", see)] {
-        line += &field.as_ref().map(|field| format!(" | {name} {field}")).unwrap_or_default();
-    }
-    line + if stale.is_some() { " | stale" } else { "" }
-}
-
-pub async fn add_item(boite: Boite) -> Result<Said> {
-    let text = boite.rest(0, "the text of the item")?;
-    let waits = given(&boite, "--waits")?.map(|waits| waits.context("--waits takes user or other")).transpose()?;
-    let asked = AddItemParams {
-        who: who(&boite)?,
-        text,
-        waits: waits.map(|waits| person(&waits)).transpose()?,
-        due: boite.args.value("--due")?,
-        blocked_by: boite.args.value("--blocked")?,
-        see: boite.args.value("--see")?,
-    };
-    let added = boite.call::<AddItem>(asked).await?;
-    Said::new([format!("{}, {} items", item(&added.item), added.count)], &added)
-}
-
-/// `none` empties a field.
-fn given(boite: &Boite, option: &str) -> Result<Option<Option<String>>> {
-    Ok(boite.args.value::<String>(option)?.map(|value| Some(value).filter(|value| value != "none")))
-}
-
-fn person(waits: &str) -> Result<Waits> {
-    match waits {
-        "user" => Ok(Waits::User),
-        "other" => Ok(Waits::Other),
-        _ => bail!("--waits takes user, other or none, not {waits:?}"),
-    }
-}
-
-pub async fn update_item(boite: Boite) -> Result<Said> {
-    let id = boite.word(0, "an item id (boite mochi open lists them)")?.into();
-    let waits = given(&boite, "--waits")?.map(|waits| waits.map(|waits| person(&waits)).transpose()).transpose()?;
-    let asked = UpdateItemParams {
-        who: who(&boite)?,
-        id,
-        text: boite.args.words.get(1).map(|_| boite.args.words[1..].join(" ")),
-        waits,
-        due: given(&boite, "--due")?,
-        blocked_by: given(&boite, "--blocked")?,
-        see: given(&boite, "--see")?,
-    };
-    let updated = boite.call::<UpdateItem>(asked).await?;
-    Said::new([item(&updated.item)], &updated)
-}
-
-pub async fn close_item(boite: Boite) -> Result<Said> {
-    let id = boite.word(0, "an item id (boite mochi open lists them)")?.into();
-    let reason = boite.args.words.get(1).map(|_| boite.args.words[1..].join(" "));
-    let closed = boite.call::<CloseItem>(CloseItemParams { who: who(&boite)?, id, reason }).await?;
-    Said::new([format!("closed [{}], now in {}, {} left", closed.item.id, closed.archive, closed.count)], &closed)
-}
-
-async fn all(boite: &Boite) -> Result<Vec<Routine>> {
-    let asked = GetParams { thread_id: Some(boite.thread()?), ..GetParams::default() };
-    Ok(boite.call::<mochis::Get>(asked).await?.routines)
-}
-
 pub async fn routines(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
-    let routines = all(&boite).await?;
-    let lines = routines.iter().map(serde_json::to_string).collect::<Result<Vec<_>, _>>()?;
-    Said::new(if lines.is_empty() { vec!["no routine".into()] } else { lines }, &routines)
+    whole(&own(&boite).await?.1.routines)
 }
 
-/// What the last run of each routine apart left, or the last ones of one routine.
+/// What the last run of each routine apart left, or the last ones of one routine, by its id or its name.
 pub async fn checkpoints(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let routine_id = boite.args.words.first().map(|word| word.parse()).transpose();
-    let routine_id = routine_id.ok().context("this is no routine id (boite mochi routines lists them)")?;
-    let found = boite.call::<Checkpoints>(CheckpointsParams { who: who(&boite)?, routine_id }).await?;
-    let lines = found.iter().map(|one| match &one.text {
-        Some(text) => format!("{}\n{text}", one.path),
-        None => {
-            let outcome = if one.outcome == Noticed::Quiet { "quiet" } else { "finding" };
-            let name = one.routine_name.as_deref().unwrap_or("a routine that is gone");
-            format!("{}  {name}  {}  {outcome}  {}", one.routine_id, one.at.iso(), one.path)
-        }
-    });
-    Said::new(if found.is_empty() { vec!["no checkpoint".into()] } else { lines.collect() }, &found)
-}
-
-/// What the last nights did to the memory.
-pub async fn tidy(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
-    let nights = boite.call::<ListTidies>(who(&boite)?).await?;
-    let state = match (nights.running, nights.enabled) {
-        (true, _) => "a tidy runs now",
-        (false, true) => "the nightly tidy is on",
-        (false, false) => "the nightly tidy is off",
-    };
-    let mut lines = vec![state.to_string()];
-    for night in &nights.notes {
-        let how = match (night.undone_at, night.status) {
-            (Some(at), _) => format!("undone on {}", at.iso()),
-            (None, TidyStatus::Done) => format!("wrote {}", night.files.join(", ")),
-            (None, TidyStatus::Unchanged) => "changed nothing".into(),
-            (None, TidyStatus::Error) => "failed".into(),
-        };
-        lines.push(format!("{} ({}), {how}\n{}", night.at.0, night.at.iso(), night.note));
-    }
-    Said::new(lines, &nights)
-}
-
-pub async fn undo_tidy(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let at = boite.args.words.first().map(|at| at.parse().map(Time)).transpose();
-    let at = at.context("this is no time of a tidy (boite mochi tidy lists them)")?;
-    let force = boite.args.has("--force").then_some(true);
-    let undone = boite.call::<UndoTidy>(UndoParams { who: who(&boite)?, at, force }).await?;
-    Said::new([format!("put back: {}", undone.restored.join(", "))], &undone)
-}
-
-/// Makes a routine, or changes the fields of one that are given.
-pub async fn schedule(boite: Boite) -> Result<Said> {
-    let typed = boite.rest(0, "a JSON object")?;
-    let mut value: Map<String, Value> = serde_json::from_str(&typed).context("this needs a JSON object")?;
-    let id = value.remove("id").map(serde_json::from_value).transpose().context("id: expected the id of a routine")?;
-    let seen = value.remove("expectedRevision").and_then(|seen| seen.as_u64());
-    let known = match id {
-        Some(id) => {
-            let mut routines = all(&boite).await?.into_iter();
-            let known = routines.find(|routine| routine.id == id);
-            Some(known.with_context(|| format!("no routine {id}; boite mochi routines lists yours"))?.revision)
+    let named = boite.args.words.join(" ");
+    let named = Some(named.trim()).filter(|named| !named.is_empty());
+    let routine_id = match named {
+        Some(named) => {
+            let routines = own(&boite).await?.1.routines;
+            let is_it = |one: &&routines::Routine| one.name.to_lowercase() == named.to_lowercase();
+            let found = routines.iter().find(|one| one.id.to_string() == named).or_else(|| routines.iter().find(is_it));
+            let id = found.map(|one| one.id).or_else(|| named.parse().ok());
+            Some(id.with_context(|| format!("no routine {named}; boite mochi routines lists yours"))?)
         }
         None => None,
     };
-    let asked = routines::SaveParams { id, expected_revision: seen.or(known), thread_id: Some(boite.thread()?), value };
+    whole(&boite.call::<Checkpoints>(CheckpointsParams { who: who(&boite)?, routine_id }).await?)
+}
+
+/// What a routine is made of. An edit keeps what it leaves out.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Planned {
+    id: Option<String>,
+    expected_revision: Option<u64>,
+    name: Option<String>,
+    prompt: Option<String>,
+    schedule: Option<Value>,
+    enabled: Option<bool>,
+    #[serde(default, deserialize_with = "api::rules::given")]
+    check: Option<Option<String>>,
+    apart: Option<bool>,
+}
+
+pub async fn schedule(boite: Boite) -> Result<Said> {
+    let typed: Planned = json_of(&boite)?;
+    let (agent_id, snapshot) = own(&boite).await?;
+    let known = match &typed.id {
+        Some(id) => {
+            let found = snapshot.routines.into_iter().find(|routine| routine.id.to_string() == *id);
+            Some(found.with_context(|| format!("mochi schedule: no routine {id}; boite mochi routines lists yours"))?)
+        }
+        None => None,
+    };
+    // One that ran its only time was switched off by that: a new time is what it needs to run again.
+    let is_spent = known.as_ref().is_some_and(|known| {
+        let is_once = matches!(known.schedule, Schedule::Once { .. });
+        is_once && known.next_at.is_none() && known.last_scheduled_at.is_some()
+    });
+    let is_rearmed = is_spent && typed.schedule.is_some();
+    let known_schedule = known.as_ref().map(|known| json!(known.schedule));
+    let of = |field: fn(&routines::Routine) -> &String| known.as_ref().map(|known| field(known).clone());
+    let value = json!({
+        "agentId": agent_id,
+        "name": typed.name.or_else(|| of(|known| &known.name)),
+        "prompt": typed.prompt.or_else(|| of(|known| &known.prompt)),
+        "schedule": typed.schedule.or(known_schedule),
+        "enabled": typed.enabled.unwrap_or(is_rearmed || known.as_ref().is_none_or(|known| known.enabled)),
+        "nextAt": null, "lastTurnId": null, "lastScheduledAt": null,
+        "check": typed.check.unwrap_or_else(|| known.as_ref().and_then(|known| known.check.clone())),
+        "apart": typed.apart.unwrap_or_else(|| known.as_ref().is_some_and(|known| known.apart == Some(true))),
+    });
+    let asked = routines::SaveParams {
+        id: known.as_ref().map(|known| known.id),
+        expected_revision: known.map(|known| typed.expected_revision.unwrap_or(known.revision)),
+        thread_id: Some(boite.thread()?),
+        value: serde_json::from_value(value)?,
+    };
     whole(&boite.call::<routines::Save>(asked).await?)
 }
 
+/// The object that was typed after a command, with or without quotes around it.
+fn json_of<T: for<'de> Deserialize<'de>>(boite: &Boite) -> Result<T> {
+    let called = &boite.called;
+    let typed: Value = serde_json::from_str(&boite.args.words.join(" "))
+        .ok()
+        .with_context(|| format!("{called} needs a JSON object"))?;
+    serde_json::from_value(typed).with_context(|| called.clone())
+}
+
 pub async fn unschedule(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let routine_id = boite.word(0, "a routine id (boite mochi routines lists them)")?.parse();
-    let routine_id = routine_id.ok().context("this is no routine id (boite mochi routines lists them)")?;
-    let removed = boite.call::<Remove>(RoutineParams { routine_id, thread_id: Some(boite.thread()?) }).await?;
-    Said::new([if removed.removed { "removed" } else { "there was none" }.into()], &removed)
+    let id = boite.word(0, ROUTINE)?;
+    let routine_id = id.parse().ok().with_context(|| format!("no routine {id}; boite mochi routines lists yours"))?;
+    whole(&boite.call::<Remove>(RoutineParams { routine_id, thread_id: Some(boite.thread()?) }).await?)
 }
 
 pub async fn watch(boite: Boite) -> Result<Said> {
@@ -270,96 +292,66 @@ pub async fn unwatch(boite: Boite) -> Result<Said> {
 }
 
 async fn put_on_desk(boite: Boite, watched: bool) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let watch_thread_id = boite.word(0, "a thread id")?.parse().ok().context("this is no thread id")?;
-    match boite.call::<PutOnDesk>(WatchParams { who: who(&boite)?, watch_thread_id, watched, machine: None }).await? {
+    let typed = boite.word(0, "a thread id")?;
+    let thread::Target { id, machine } = thread::target(&boite, typed)?;
+    let asked = WatchParams { who: who(&boite)?, watch_thread_id: id, watched, machine };
+    match boite.call::<PutOnDesk>(asked).await? {
         Some(watch) => whole(&watch),
-        None => Said::new([format!("{watch_thread_id} is no longer on your desk")], &Value::Null),
+        None => whole(&json!({ "unwatched": typed })),
     }
 }
 
 pub async fn notice(boite: Boite) -> Result<Said> {
-    let (text, access) = (boite.rest(0, "the note")?, boite.args.value("--access")?);
-    let left = boite.call::<Leave>(LeaveParams { thread_id: boite.thread()?, text, access }).await?;
-    Said::new(left.notices.iter().map(|note| format!("left for {}", note.name)), &left)
+    let (text, access) = (boite.args.words.join(" "), boite.args.own("--access"));
+    if text.trim().is_empty() {
+        bail!("mochi notice needs the text to send");
+    }
+    whole(&boite.call::<Leave>(LeaveParams { thread_id: boite.thread()?, text: text.trim().into(), access }).await?)
 }
 
 pub async fn new_session(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
-    let begun =
-        boite.call::<NewSession>(NewSessionParams { who: who(&boite)?, note: boite.args.value("--note")? }).await?;
-    let when = match begun.when {
-        When::Done => "the next turn opens a fresh session",
-        When::TurnEnd => "once this turn ends, the next one opens a fresh session",
-    };
-    Said::new([format!("{when}; memory, routines, desk, settings and the thread's history are kept")], &begun)
+    let mut words = boite.args.words.split(|word| word == "--note");
+    let stray = words.next().unwrap_or_default();
+    if !stray.is_empty() {
+        bail!("mochi new-session takes only --note <text>, not {}", json!(stray.join(" ")));
+    }
+    let note = words.next().map(|_| boite.args.words[1..].join(" ").trim().to_string());
+    if note.as_ref().is_some_and(String::is_empty) {
+        bail!("mochi new-session --note needs the handoff note");
+    }
+    let length = note.as_ref().map(|note| note.encode_utf16().count());
+    let begun = boite.call::<NewSession>(NewSessionParams { who: who(&boite)?, note }).await?;
+    told(json!({
+        "newConversation": match begun.when {
+            When::Done => "started: the next turn opens a fresh session",
+            When::TurnEnd => "once this turn ends: the next turn opens a fresh session",
+        },
+        "handoffNote": length.map(|length| format!("{length} characters, read once by the first turn")),
+        "kept": "memory, routines, desk, settings and the thread's history",
+    }))
 }
 
-pub async fn create(boite: Boite) -> Result<Said> {
-    let asked = CreateParams {
-        thread_id: boite.thread()?,
-        name: boite.rest(0, "a name")?,
-        domain: boite.args.value("--domain")?,
-        instructions: boite.args.value("--instructions")?,
-        model: boite.args.value("--model")?,
-        effort: boite.args.value("--effort")?,
-        projects: None,
-    };
-    let asked = boite.call::<Create>(asked).await?;
-    Said::new(["asked: the user sees a card, and their answer arrives as a message".into()], &asked)
+/// Something outside Boite tells a mochi something, through whoever runs this.
+pub async fn event(boite: Boite) -> Result<Said> {
+    let [agent, text @ ..] = &boite.args.words[..] else { usage!("{EVENT}") };
+    if text.is_empty() {
+        usage!("{EVENT}");
+    }
+    let asked = TellParams { agent: agent.clone(), key: boite.args.own("--key"), text: text.join(" ") };
+    let told = boite.call::<Tell>(asked).await?;
+    let first = format!("event: {} for {}", told.key, told.agent_id);
+    Said::new([first, WAKES.into()], &told)
 }
 
-/// Its own, or those of the one that `--mochi` names.
-fn about(boite: &Boite) -> Result<mochi_settings::ReadParams> {
-    Ok(mochi_settings::ReadParams { thread_id: boite.thread()?, agent: boite.args.value("--mochi")? })
-}
+#[cfg(test)]
+mod tests {
+    use super::has_heading;
 
-pub async fn settings(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let mut reading = boite.call::<mochi_settings::Read>(about(&boite)?).await?;
-    if let Some(key) = boite.args.words.first() {
-        reading.settings.retain(|setting| json!(setting.key) == **key);
-        if reading.settings.is_empty() {
-            bail!("a mochi has no setting {key}: boite settings mochi lists them");
+    #[test]
+    fn a_heading_is_found_by_its_title() {
+        let memory = "# Memory\n## People ##\n- # no heading\n#none";
+        for (title, is_there) in [("people", true), ("## People", true), ("no heading", false), ("none", false)] {
+            assert_eq!(has_heading(memory, title), is_there, "{title}");
         }
     }
-    let line = |Setting { key, value, choices }: &Setting| {
-        let choices = choices
-            .iter()
-            .flatten()
-            .map(|one| if one.id == one.label { one.id.clone() } else { format!("{} ({})", one.label, one.id) });
-        let choices = choices.collect::<Vec<_>>().join(", ");
-        let choices = if choices.is_empty() { choices } else { format!(" | one of: {choices}") };
-        format!("{} {value}{choices}", word(key))
-    };
-    let Reading { agent_id, agent_name, settings } = &reading;
-    let lines = [format!("{agent_name} ({agent_id})")].into_iter().chain(settings.iter().map(line));
-    Said::new(lines, &reading)
-}
-
-pub async fn request(boite: Boite) -> Result<Said> {
-    let key = boite.word(0, "a setting: boite settings mochi lists them")?;
-    let key = serde_json::from_value(json!(key)).with_context(|| format!("a mochi has no setting {key}"))?;
-    let (value, reason) = (typed(&boite)?, reason(&boite)?);
-    let asked = RequestParams { about: about(&boite)?, key, value, reason };
-    let answer = boite.call::<mochi_settings::Request>(asked).await?;
-    let mochi_settings::Ask { agent_name, key, value, previous, .. } = &answer.setting;
-    let card = format!("change: {agent_name}'s {} {previous} -> {value}", word(key));
-    Said::new([format!("requested: {}", answer.question_id), card, NEXT.into()], &answer)
-}
-
-pub async fn picture(boite: Boite) -> Result<Said> {
-    let file = boite.rest(0, "an image file")?;
-    let extension = Path::new(&file).extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    let kind = if extension == "jpg" { "jpeg" } else { &extension };
-    let bytes = fs::read(&file).with_context(|| format!("cannot read {file}"))?;
-    let data_url = format!("data:image/{kind};base64,{}", BASE64_STANDARD.encode(bytes));
-    let mochi_settings::ReadParams { thread_id, agent } = about(&boite)?;
-    let picture = boite.call::<PutPicture>(PutPictureParams { data_url, thread_id: Some(thread_id) }).await?;
-    let worn = boite.call::<SetAvatar>(SetAvatarParams { thread_id, agent, avatar: picture.avatar }).await?;
-    Said::new([format!("{} wears {}", worn.own.name, worn.own.avatar)], &worn)
-}
-
-fn whole(value: &impl Serialize) -> Result<Said> {
-    Said::new([serde_json::to_string(value)?], value)
 }

@@ -1,21 +1,23 @@
 //! `boite pr`: the pull requests of a conversation. Nothing here writes to GitHub.
 
 use crate::boite::{Boite, Said};
-use anyhow::{Result, bail};
+use anyhow::Result;
 use api::pulls::{
     Link, LinkParams, Linked, LinkedPullRequest, LookParams, PauseReason, PullRequestWatch, ReadReview, Unlink,
     Unwatch, Watch, WatchParams,
 };
 
 pub async fn list(boite: Boite) -> Result<Said> {
-    let refresh = match boite.args.words.first().map(String::as_str) {
-        None | Some("list") => false,
-        Some("refresh") => true,
-        Some(action) => bail!("pr: unknown action {action}"),
-    };
-    boite.no_more_than(1)?;
-    let links = boite.call::<Linked>(LookParams { thread_id: boite.thread()?, refresh }).await?;
-    shown(&links)
+    look(&boite, false).await
+}
+
+pub async fn refresh(boite: Boite) -> Result<Said> {
+    look(&boite, true).await
+}
+
+async fn look(boite: &Boite, refresh: bool) -> Result<Said> {
+    boite.no_more_than(0)?;
+    shown(&boite.call::<Linked>(LookParams { thread_id: boite.thread()?, refresh }).await?)
 }
 
 pub async fn link(boite: Boite) -> Result<Said> {

@@ -2,10 +2,9 @@
 
 use crate::{
     boite::{Boite, Said},
-    commands,
     show::{from_here, panel},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use api::{designs::*, panel::Surface, threads::ThreadParams};
 use serde_json::json;
 
@@ -15,19 +14,6 @@ impl Boite {
     async fn design(&self, slug: &str) -> Result<Bundle> {
         self.call::<Get>(DesignParams { thread_id: self.thread()?, slug: slug.into() }).await
     }
-}
-
-/// Its lines of the table, and where the files are.
-pub async fn help(boite: Boite) -> Result<Said> {
-    let help = commands::help(Some("design"))?;
-    if let Some(word) = boite.args.words.first().filter(|word| *word != "help") {
-        bail!("unknown command design {word}\n{help}");
-    }
-    let help = format!(
-        "{help}\n\nFiles live in {ROOT}/<slug>/ (design.json, tokens.css, frames/*.html, assets/*).\n\
-         Edit tokens.css or frames/*.html directly: the canvas follows. Use boite design for design.json."
-    );
-    Said::new([help.clone()], &json!({ "help": help }))
 }
 
 pub async fn list(boite: Boite) -> Result<Said> {

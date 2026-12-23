@@ -27,8 +27,9 @@ pub fn choice(it: &ModelChoice) -> String {
     };
     let speeds = it.speeds.iter().map(tier).collect::<Vec<_>>().join("|");
     let speeds = if speeds.is_empty() { speeds } else { format!(" speed={speeds}") };
+    let media = if it.media.is_empty() { String::new() } else { format!(" reads={}", it.media.join("|")) };
     let current = if it.current { " [this conversation]" } else { "" };
-    format!("{}/{} {}{efforts}{speeds}{current}", it.provider_id, it.model, json!(it.name))
+    format!("{}/{} {}{efforts}{speeds}{media}{current}", it.provider_id, it.model, json!(it.name))
 }
 
 pub fn summary(team: &Team, children: &[Row], runs: &[Run], owner: bool) -> String {

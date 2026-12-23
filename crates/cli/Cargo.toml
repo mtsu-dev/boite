@@ -19,6 +19,7 @@ boite_core.workspace = true
 client.workspace = true
 futures-util.workspace = true
 host.workspace = true
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

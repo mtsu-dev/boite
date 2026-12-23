@@ -7,8 +7,9 @@ use api::browser::{
 use serde::de::{DeserializeOwned, IntoDeserializer, value::Error as Unknown};
 use std::str::FromStr;
 
-/// The commands whose last words are a text, taken as typed: an option comes before their target.
-const TEXTS: [&str; 7] = ["fill", "type", "select", "eval", "evaluate", "dialog", "run"];
+/// The commands whose last words are a text, taken as typed, and how many words come before it.
+const TEXTS: [(&str, usize); 7] =
+    [("fill", 1), ("type", 1), ("select", 1), ("dialog", 1), ("run", 1), ("eval", 0), ("evaluate", 0)];
 
 pub struct Asked {
     pub action: Action,
@@ -19,33 +20,24 @@ pub struct Asked {
     pub quiet: bool,
 }
 
-/// Puts the options that every command of `boite` takes before the words of this one, which have options of their own.
-pub fn sort(typed: Vec<String>) -> Vec<String> {
-    if typed.first().is_none_or(|word| word != "browser") {
-        return typed;
-    }
-    // Not known before the command itself, which options can precede.
-    let mut is_text = None;
-    let (mut ours, mut its, mut typed) = (vec![], vec![], typed.into_iter().skip(1));
+/// Whether the text of the command has begun: what comes next is a part of it, even when it looks like an option.
+pub fn is_text(typed: &[String]) -> bool {
+    let mut words = vec![];
+    let mut typed = typed.iter().map(String::as_str);
     while let Some(word) = typed.next() {
-        match word.as_str() {
-            "--json" => ours.push(word),
-            "--thread" | "--data-dir" => ours.extend([Some(word), typed.next()].into_iter().flatten()),
-            "--tab" => its.extend([Some(word), typed.next()].into_iter().flatten()),
-            // From its target on, a text is a text.
-            _ if is_text == Some(true) && !word.starts_with('-') => {
-                its.push(word);
-                break;
-            }
-            _ => {
-                if !word.starts_with('-') {
-                    is_text.get_or_insert(TEXTS.contains(&word.as_str()));
-                }
-                its.push(word);
-            }
+        match word {
+            "--tab" | "--about" | "--usage" => _ = typed.next(),
+            word if word.starts_with('-') && word.len() > 1 => {}
+            word => words.push(word),
         }
     }
-    ["browser".into()].into_iter().chain(ours).chain(["--".into()]).chain(its).chain(typed).collect()
+    let before = match words[..] {
+        ["recipe", "run", ..] => Some(3),
+        ["recipe", "save", ..] => Some(4),
+        [first, ..] => TEXTS.iter().find(|(name, _)| *name == first).map(|(_, before)| before + 1),
+        [] => None,
+    };
+    before.is_some_and(|before| words.len() >= before)
 }
 
 /// Words that are taken one after the other.
@@ -108,6 +100,10 @@ impl Words {
     }
 }
 
+fn ends_with_text(command: &str) -> bool {
+    TEXTS.iter().any(|(name, _)| *name == command)
+}
+
 fn one<T: DeserializeOwned>(word: &str) -> Option<T> {
     T::deserialize(IntoDeserializer::<Unknown>::into_deserializer(word)).ok()
 }
@@ -116,7 +112,7 @@ pub fn read(typed: &[String]) -> Result<Asked> {
     let (command, rest) = typed.split_first().map_or(("status", typed), |(command, rest)| (command.as_str(), rest));
     let mut words = Words::new(command, rest);
     let mut tab = words.tab()?;
-    let quiet = if TEXTS.contains(&words.command.as_str()) {
+    let quiet = if ends_with_text(&words.command) {
         words.rest.first().is_some_and(|word| word == "-q" || word == "--quiet") && words.next().is_some()
     } else {
         words.has(&["-q", "--quiet"])
@@ -150,7 +146,7 @@ pub fn read(typed: &[String]) -> Result<Asked> {
 impl Words {
     /// The tab it is about. In a command that ends with a text, it comes before the target.
     pub fn tab(&mut self) -> Result<Option<String>> {
-        if !TEXTS.contains(&self.command.as_str()) {
+        if !ends_with_text(&self.command) {
             return self.option(&["--tab"]);
         }
         let options = self.rest.iter().position(|word| !word.starts_with('-')).unwrap_or(self.rest.len());
@@ -385,12 +381,19 @@ mod tests {
     }
 
     #[test]
-    fn the_options_of_every_command_come_first() {
-        let sorted = |line: &str| sort(typed(line)).join(" ");
-        assert_eq!(sorted("browser get text @e1 --json"), "browser --json -- get text @e1");
-        assert_eq!(sorted("browser fill --json @e1 --json"), "browser --json -- fill @e1 --json");
-        assert_eq!(sorted("browser --thread t fill @e1 a --json"), "browser --thread t -- fill @e1 a --json");
-        assert_eq!(sorted("browser run --tab browser:x a.js --json"), "browser -- run --tab browser:x a.js --json");
-        assert_eq!(sorted("ask --json x"), "ask --json x");
+    fn a_text_begins_after_its_target() {
+        for (line, is) in [
+            ("fill", false),
+            ("fill -q --tab browser:x", false),
+            ("fill --tab browser:x @e1", true),
+            ("eval", true),
+            ("run", false),
+            ("run -", true),
+            ("recipe save shop pay", false),
+            ("recipe save shop pay a.js", true),
+            ("get text @e1", false),
+        ] {
+            assert_eq!(is_text(&typed(line)), is, "{line}");
+        }
     }
 }

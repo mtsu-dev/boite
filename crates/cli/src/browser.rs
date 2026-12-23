@@ -5,7 +5,7 @@ mod run;
 mod told;
 mod words;
 
-pub use words::sort;
+pub use words::is_text;
 
 use crate::boite::{Boite, Said};
 use anyhow::{Context, Result};

@@ -316,7 +316,8 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     assert!(refused.contains("changed since that tidy: MEMORY.md"), "{refused}");
     core.turn(thread, "/run boite mochi tidy undo --force\n/run boite mochi tidy").await;
     let said = core.last_words(thread).await;
-    assert!(said.contains("put back: MEMORY.md, OPEN.md, memories-archive.md") && said.contains("undone on"), "{said}");
+    let restored = r#""restored":["MEMORY.md","OPEN.md","memories-archive.md"]"#;
+    assert!(said.contains(restored) && said.contains("\"undone\":\"20"), "{said}");
     assert_eq!(memory(&path), "# Printer\n- It is grey.\n- The ink is low.\n");
     assert_eq!((fs::read_to_string(format!("{path}/OPEN.md")).unwrap(), archive()), (old.into(), String::new()));
     core.stop().await;
