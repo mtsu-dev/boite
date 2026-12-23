@@ -117,7 +117,7 @@ const OF_A_FAMILY: &[(&str, &[&str], &[&str])] = &[
     (
         "design",
         &["--from-project", "--reopen"],
-        &["--slug", "--frame", "--file", "--width", "--height", "--device", "--label"],
+        &["--slug", "--frame", "--file", "--width", "--height", "--device", "--label", "--kind", "--token"],
     ),
     ("mochi", &[], &["--key", "--access"]),
     ("settings", &[], &["--instructions"]),
@@ -171,6 +171,8 @@ impl Args {
         match self.family() {
             "browser" => browser::is_text(&self.words[1..]),
             "desktop" => !self.asks_help && desktop::is_text(&self.words[1..]),
+            // It is gone: whatever is asked of it, the answer is what took its place.
+            "delegate" => self.words.get(1).is_some_and(|action| action == "debate"),
             family => is_plugins(family),
         }
     }

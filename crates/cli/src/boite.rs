@@ -63,11 +63,7 @@ impl Boite {
 
     /// The conversation a command is about when it names none.
     pub fn thread(&self) -> Result<ThreadId> {
-        let family = self.called.split(' ').next().unwrap_or_default();
-        self.thread.with_context(|| match self.args.has("--core") {
-            true => format!("pass --thread <id> with --core for {family}"),
-            false => "not inside a Boite thread (BOITE_THREAD_ID is not set); pass --thread <id>".into(),
-        })
+        self.thread.with_context(|| no_thread(&self.args, &self.called))
     }
 
     pub fn owner_only(&self, what: &str) -> Result<()> {
@@ -113,6 +109,17 @@ impl Boite {
             None => Ok(()),
         }
     }
+}
+
+pub fn no_thread(args: &Args, called: &str) -> String {
+    match args.has("--core") {
+        true => format!("pass --thread <id> with --core for {}", family(called)),
+        false => "not inside a Boite thread (BOITE_THREAD_ID is not set); pass --thread <id>".into(),
+    }
+}
+
+pub fn family(called: &str) -> &str {
+    called.split(' ').next().unwrap_or_default()
 }
 
 /// The word that a value of a few is on the wire.

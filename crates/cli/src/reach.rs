@@ -1,6 +1,9 @@
 //! Which core a command speaks to, and for whom.
 
-use crate::args::Args;
+use crate::{
+    args::Args,
+    boite::{family, no_thread},
+};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{
     PROTOCOL, ThreadId,
@@ -19,6 +22,32 @@ use std::{
 
 /// The token of a core on another machine. It is not an option: a list of processes shows those.
 const TOKEN: &str = "BOITE_TOKEN";
+
+/// The families that speak for a conversation. Without one, that is said before any core is looked for.
+const OF_A_CONVERSATION: &[&str] = &[
+    "where",
+    "status",
+    "delegate",
+    "workflow",
+    "ask",
+    "show",
+    "diff",
+    "browse",
+    "open",
+    "attach",
+    "proof",
+    "view",
+    "preview",
+    "preview-close",
+    "design",
+    "browser",
+    "desktop",
+    "pr",
+    "secret",
+    "task",
+    "todo",
+    "report",
+];
 
 /// The core that is spoken to, and the conversation that is spoken for.
 pub struct Reach {
@@ -81,10 +110,17 @@ pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
         return Ok(Reach { client, principal, is_agent: true, thread: Some(read(own)?) });
     }
     let thread = asked.or(own).map(read).transpose()?;
-    let (url, token) = match args.text("--core") {
-        Some(core) => (far(core)?, given(TOKEN).context("--core needs the token in BOITE_TOKEN")?),
-        None => near(args)?,
+    let elsewhere = match args.text("--core") {
+        Some(core) => {
+            let token = given(TOKEN).context("--core needs the token in BOITE_TOKEN")?;
+            Some((far(core)?, token))
+        }
+        None => None,
     };
+    if thread.is_none() && OF_A_CONVERSATION.contains(&family(called)) {
+        bail!("{}", no_thread(args, called));
+    }
+    let (url, token) = elsewhere.map_or_else(|| near(args), Ok)?;
     let (client, principal) = open(&url, &token).await?;
     Ok(Reach { client, principal, is_agent: false, thread })
 }

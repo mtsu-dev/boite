@@ -2,7 +2,7 @@
 
 use crate::core::{Core, Folder, words};
 use api::{
-    Empty, Method,
+    Empty, Method, code,
     messages::Role,
     questions::{self, Question, QuestionAnswer},
     settings::{self, DesktopExperiments, Follow, Get, Instruct, Prefer, Set, SettingAsk, Settings, Updated},
@@ -146,7 +146,7 @@ async fn an_agent_reads_the_settings_as_the_app_shows_them() {
     };
     let (desktop, phone) = ("desktop-0001", "phone-0002");
     let wrong = core.client.call::<Prefer>(&prefer("x", "fr", &[])).await.unwrap_err();
-    assert_eq!((wrong.code, wrong.data.unwrap()["field"].clone()), (INVALID_PARAMS, json!("app")));
+    assert_eq!((wrong.code, wrong.data.unwrap()["field"].clone()), (code::INVALID_PARAMS, json!("app")));
     core.call::<Prefer>(prefer(desktop, "fr", &["of-tomorrow"])).await;
     let said = core.answer(thread, "/run boite settings\n").await;
     for expected in [
@@ -163,7 +163,10 @@ async fn an_agent_reads_the_settings_as_the_app_shows_them() {
         format!("{ask} true --why Look"),
         format!("{ask} true --why again"),
     ];
-    let said = core.answer(thread, &lines.join("\n")).await;
+    let turn = core.turn(thread, &lines.join("\n")).await.id;
+    // The card is a message of its own, and may be the last.
+    let said = core.messages(thread).await;
+    let said: String = said.iter().filter(|one| one.head.turn_id == turn).map(|one| words(&one.parts)).collect();
     for expected in ["true or false", "no longer an experiment", "is already open in this thread"] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
@@ -227,7 +230,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
     let messages = core.messages(thread).await;
     let said: String = messages.iter().map(|message| words(&message.parts)).collect();
     for expected in [
-        "\nchange: focusGuard true -> false\nKeep working.",
+        "\nchange: focusGuard true -> false\ncard: the switch itself, in the chat\nKeep working.",
         "\nchange: discordPresence false -> true\n",
         "error: a card asking about warmProcessMinutes is already open in this thread\n",
         "error: shortAnswers is already true\n",
@@ -236,7 +239,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
         "\ncard: opens Settings at machines#updates\n",
         "error: vault is not a Settings page\n",
         "\nautoInstallUpdates false machines#updates\ngroupThreads false machines#machines\n",
-        "error: there is no setting quotaOrder",
+        "settings: unknown key or page quotaOrder; pages: general, ",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }

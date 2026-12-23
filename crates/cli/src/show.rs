@@ -99,16 +99,17 @@ pub fn hint(title: &str, path: &str) -> String {
 
 /// The line of an answer that shows a file where it stands. The page reads `%20` back.
 fn place(title: &str, path: &str) -> String {
-    let title = title.replace(['[', ']', '\r', '\n'], " ");
-    let mut path = path.chars().fold(String::new(), |path, letter| match letter {
+    let mut title = title.split(|letter: char| letter.is_whitespace() || "[]".contains(letter)).collect::<Vec<_>>();
+    title.retain(|word| !word.is_empty());
+    let path = path.chars().fold(String::new(), |path, letter| match letter {
         '%' | '<' | '>' | ':' | '\r' | '\n' | '\t' => path + &format!("%{:02X}", letter as u32),
         _ => path + &letter.to_string(),
     });
-    if path.trim() != path {
-        path = path.replace(' ', "%20");
-    }
+    let (start, end) = (path.len() - path.trim_start_matches(' ').len(), path.trim_end_matches(' ').len());
+    let edge = |spaces: &str| "%20".repeat(spaces.len());
+    let path = edge(&path[..start]) + path.trim_matches(' ') + &edge(&path[end.max(start)..]);
     let apart = path.contains(|letter: char| letter.is_whitespace() || "()".contains(letter));
-    format!("![{}]({})", title.trim(), if apart { format!("<{path}>") } else { path })
+    format!("![{}]({})", title.join(" "), if apart { format!("<{path}>") } else { path })
 }
 
 /// The older form names the message first. Three words are either form: only the core knows whether the first is a

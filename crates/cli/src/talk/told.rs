@@ -36,14 +36,15 @@ pub fn is_inactive(one: &Contact) -> bool {
 /// One conversation, for a core that has this id. A list warns once, under all of them.
 pub fn contact(one: &Contact, own: &str) -> String {
     let fact = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
+    let never = if one.active_at.is_some() { "no completed turn" } else { "last completion unknown" };
     let facts = [
         one.project.clone(),
         fact(if one.core_id == own { "this machine" } else { &one.machine }),
         Some(format!("{} ({})", word(&one.status), if is_active(one.status) { "working" } else { "not working" })),
         fact(&one.agent),
         one.branch.clone(),
-        Some(format!("active {}", ago(one.active_at))),
-        Some(one.last_completed_at.map_or("no completed turn".into(), |at| format!("last completed {}", ago(at)))),
+        one.active_at.map(|at| format!("active {}", ago(at))),
+        Some(one.last_completed_at.map_or(never.into(), |at| format!("last completed {}", ago(at)))),
         one.paused.then(|| "coordination paused".into()),
         one.project_archived.then(|| "project archived; delivery will restore it".into()),
     ];

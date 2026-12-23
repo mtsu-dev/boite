@@ -72,6 +72,7 @@ usage: boite <command> [args] [--json]
   pr watch [<url|number>]        wake on checks, reviews, comments, conflicts
                                  or queue removal without merge. End the turn.
   pr unwatch [<url|number>]      stop one watch, or all of this thread's
+  pr review <url>                its checks, owner only
   view <file.html>               draw HTML at ![title](file.html) in your answer
                                  (--title <text>). See view help for rules and
                                  style, view example for a full page
@@ -88,6 +89,7 @@ usage: boite <command> [args] [--json]
                                  pending update; no thread needed as owner
   server channel [stable|nightly] its channel; nightly needs --yes
   journal-check [table rowid]     bounded read-only journal diagnostics, owner only
+  doctor                         this computer (owner)
   logs [--min-level warn] [--since 2h]
                                  Boite diagnostics. Use logs help for filters,
                                  logs problems for groups, logs export for a

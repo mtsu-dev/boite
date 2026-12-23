@@ -80,7 +80,7 @@ fn is_no_relative(problem: &Problem, target: ThreadId) -> bool {
         problem.data.as_ref().and_then(|data| data[field].as_str()).is_some_and(|told| told == value)
     };
     match problem.code {
-        code::REFUSED => names("field", "toThreadId") || problem.message.starts_with("toThreadId"),
+        code::REFUSED => names("field", "toThreadId"),
         code::NOT_FOUND => names("threadId", target.as_str()),
         _ => false,
     }

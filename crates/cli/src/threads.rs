@@ -22,7 +22,7 @@ use api::{
         List as Rows, ListParams as RowsParams, Read as ReadRow, ReadParams as ReadRowParams, Row, View, Ward,
     },
     talk::{ListArchived, ReadParams},
-    threads::{AboutParams, List, ListParams, Thread, ThreadParams},
+    threads::{AboutParams, Get, GetParams, List, ListParams, Thread, ThreadParams},
     wakes::{JobWake, JobWakeParams, Outcome},
 };
 use futures_util::future::{join_all, try_join, try_join3};
@@ -226,9 +226,9 @@ async fn shown(boite: &Boite, id: ThreadId) -> Result<Said> {
     Said::new(lines, &detail)
 }
 
-async fn said(boite: &Boite, thread_id: ThreadId, limit: u32) -> Result<Vec<Message>> {
-    let params = json!({ "threadId": thread_id, "limit": limit });
-    let page = boite.call::<api::messages::List>(serde_json::from_value(params)?).await?;
+async fn said(boite: &Boite, thread_id: ThreadId, limit: usize) -> Result<Vec<Message>> {
+    let params = GetParams { thread_id, around: None, limit: Some(limit), max_bytes: None, open: None };
+    let page = boite.call::<Get>(params).await?.read()?.shown;
     Ok(page.messages.iter().map(|message| message.read()).collect::<Result<_, _>>()?)
 }
 

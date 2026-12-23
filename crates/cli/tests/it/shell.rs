@@ -2,7 +2,12 @@
 //! was sent twice, and the tools it gives over MCP.
 
 use crate::core::{Core, Folder, soon, write};
-use api::{ThreadId, agent::env, threads::Archive};
+use api::{
+    ThreadId,
+    agent::env,
+    questions::Asked,
+    turns::{Stop, StopParams},
+};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -25,7 +30,9 @@ impl<'a> Agent<'a> {
     /// That of a conversation, whose agent writes its token down for the test.
     async fn of(core: &mut Core, folder: &'a Folder, thread: ThreadId) -> Self {
         write(folder.path(), "project/tell", "printf %s \"$BOITE_AGENT_TOKEN\" > token");
-        core.turn(thread, "/run sh tell").await;
+        // The token is good for as long as the agent is at work.
+        core.prompt(thread, "/run sh tell\n/ask go on?").await;
+        core.hear::<Asked>(|asked| asked.0.thread_id == thread).await;
         let token = std::fs::read_to_string(folder.path().join("project/token")).unwrap();
         let has = vec![(env::URL, core.url.clone()), (env::TOKEN, token), (env::THREAD, thread.to_string())];
         Self { folder, has }
@@ -57,20 +64,22 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
     let folder = Folder::new();
     let person = Agent { folder: &folder, has: vec![] };
     for (words, told) in [
-        (&["where", "--no-such"][..], "error: unknown flag --no-such\n"),
+        (&["where", "--no-such"][..], "unknown flag --no-such\nusage: boite where\n"),
         (&["delegate", "result", "--limit", "20000"], "needs an integer from 1 to 16000\nusage: boite delegate result"),
-        (&["thread", "send"], "error: thread send needs "),
+        (&["thread", "send"], "thread send needs "),
         (&["council", "x"], "boite delegate council"),
         (&["thread", "show", "x", "--full"], "boite threads read <thread>"),
-        (&["mcp", "now"], "error: boite mcp takes no positional arguments"),
+        (&["mcp", "now"], "boite mcp takes no positional arguments"),
     ] {
         let ran = person.run(words);
         assert_eq!((ran.code, &*ran.output), (Some(2), ""), "{words:?}: {}", ran.errors);
         assert!(ran.errors.contains(told), "{words:?}: {}", ran.errors);
     }
 
+    // A script that forgot its command takes no page of help for an answer.
     let whole = person.run(&["help"]);
-    assert_eq!((whole.code, &*whole.errors), (Some(0), ""));
+    assert_eq!((whole.code, &*whole.output), (Some(0), ""));
+    assert!(whole.errors.contains("boite where"), "{}", whole.errors);
     for family in ["task", "delegate", "browser", "design", "workflow", "secret", "logs", "window"] {
         let told = person.run(&["help", family]).output;
         assert!(told.contains(&format!("boite {family}")) || told.contains(&format!("\n  {family}")), "{told}");
@@ -81,7 +90,10 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
     // It was typed right, and nobody is there to answer it.
     let alone = person.run(&["projects"]);
     assert_eq!((alone.code, &*alone.output), (Some(1), ""));
-    assert!(alone.errors.starts_with("error: "), "{}", alone.errors);
+    assert!(alone.errors.starts_with("error: no core has run on "), "{}", alone.errors);
+    let nowhere = person.run(&["where"]);
+    assert_eq!(nowhere.code, Some(1));
+    assert!(nowhere.errors.contains("BOITE_THREAD_ID is not set"), "{}", nowhere.errors);
 }
 
 #[tokio::test]
@@ -100,8 +112,8 @@ async fn a_request_that_is_sent_again_is_done_once() {
     let another = agent.run(&["threads", "--thread", first["threadId"].as_str().unwrap()]);
     assert!(another.code == Some(1) && another.errors.contains("this"), "{}", another.errors);
 
-    // What it may do ends with its conversation.
-    core.ask::<Archive>(json!({ "threadId": thread })).await;
+    // What it may do ends with its work.
+    core.call::<Stop>(StopParams { thread_id: thread, expected_turn_id: None }).await;
     soon("the token no longer opens anything", async || agent.run(&["where"]).code == Some(1)).await;
     core.stop().await;
 }

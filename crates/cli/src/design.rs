@@ -4,10 +4,15 @@ use crate::{
     boite::{Boite, Said},
     show::{from_here, panel},
 };
-use anyhow::{Context, Result, ensure};
-use api::{designs::*, panel::Surface, threads::ThreadParams};
+use anyhow::{Context, Result, bail, ensure};
+use api::{Method, designs::*, panel::Surface, threads::ThreadParams};
+use serde::Deserialize;
 use serde_json::json;
+use std::env;
 
+/// The kinds of what is imported, the one of an address first.
+const KINDS: [&str; 4] = [FIGMA, "figma-file", "claude-design", "html"];
+const FIGMA: &str = "figma-api";
 const SLUG: &str = "the slug of a design: `boite design list` has them";
 
 impl Boite {
@@ -164,23 +169,52 @@ pub async fn remove_frame(boite: Boite) -> Result<Said> {
 
 pub async fn import(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let path = boite.word(0, "an HTML page, an SVG or a picture")?;
-    let source = if path.starts_with("https://") {
-        ImportSource::FigmaApi {}
+    let path = boite.word(0, "a local file path or a Figma URL")?;
+    let text = |option| boite.args.own(option);
+    let (kind, token) = (text("--kind"), text("--token"));
+    if let Some(kind) = kind.as_ref().filter(|kind| !KINDS.contains(&kind.as_str())) {
+        bail!("design import: unknown --kind {kind:?} (expected: {})", KINDS.join(", "));
+    }
+    let is_typed = token.is_some();
+    let mut source = json!({ "kind": kind.unwrap_or_else(|| kind_of(path).into()) });
+    if source["kind"] == FIGMA {
+        source["url"] = path.into();
+        if let Some(token) = token.or_else(|| env::var("FIGMA_TOKEN").ok().filter(|token| !token.is_empty())) {
+            source["token"] = token.into();
+        }
     } else {
-        ImportSource::Html { path: Some(from_here(path)?), html: None, title: None, width: None, height: None }
-    };
-    let text = |option| boite.args.text(option).map(String::from);
-    let asked = ImportParams { thread_id: boite.thread()?, source, slug: text("--slug"), title: text("--title") };
-    let made = boite.call::<Import>(asked).await?;
-    let Imported { document: Document { slug, title, .. }, frames_imported, tokens_extracted, assets_imported, .. } =
-        &made;
+        source["path"] = from_here(path)?.into();
+    }
+    let asked = json!({ "threadId": boite.thread()?, "source": source });
+    let asked =
+        [("slug", text("--slug")), ("title", text("--title"))].into_iter().fold(asked, |mut asked, (name, value)| {
+            value.into_iter().for_each(|value| asked[name] = value.into());
+            asked
+        });
+    let made = Imported::deserialize(boite.raw(Import::NAME, asked).await?)?;
+    let Document { slug, title, .. } = &made.document;
+    let Imported { frames_imported, tokens_extracted, assets_imported, .. } = &made;
+    let seen = "Passing --token on the command line may expose it in process listings; prefer the FIGMA_TOKEN \
+        environment variable.";
+    let warnings = is_typed.then(|| seen.to_string()).into_iter().chain(made.warnings.clone());
     let lines = [
         format!("imported: {slug} ({title})"),
         format!("frames: {frames_imported}, tokens: {tokens_extracted}, assets: {assets_imported}"),
         format!("dir: {ROOT}/{slug}"),
     ];
-    Said::new(lines, &made)
+    Said::new(lines.into_iter().chain(warnings.map(|warning| format!("warning: {warning}"))), &made)
+}
+
+/// What a file or an address is imported as, when nobody says.
+fn kind_of(path: &str) -> &'static str {
+    let low = path.to_ascii_lowercase();
+    let host =
+        low.strip_prefix("https://").or_else(|| low.strip_prefix("http://")).and_then(|rest| rest.split_once('/'));
+    match host {
+        Some((host, _)) if host == "figma.com" || host.ends_with(".figma.com") => FIGMA,
+        _ if low.ends_with(".fig") => "figma-file",
+        _ => "claude-design",
+    }
 }
 
 pub async fn extract(boite: Boite) -> Result<Said> {

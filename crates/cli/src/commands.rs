@@ -249,8 +249,10 @@ const OTHERS: &[&str] = &["help", "bot", "agent", "agents", "app", "contacts", "
 pub fn run(typed: Vec<String>) -> ExitCode {
     let (args, read) = Args::read(typed);
     let (words, is_json) = (args.words.clone(), args.has("--json"));
+    let read =
+        read.map_err(|error| if words.first().is_some_and(|word| word == "design") { plain(error) } else { error });
     let (output, errors, code) = match read.and_then(|()| answer(args).map_err(|error| of_its_family(error, &words))) {
-        Ok(Said { value, code, .. }) if is_json => (format!("{value}\n"), String::new(), code),
+        Ok(Said { value, errors, code, .. }) if is_json => (format!("{value}\n"), errors, code),
         Ok(Said { output, errors, code, .. }) => (output, errors, code),
         Err(error) => match error.downcast_ref::<Usage>() {
             Some(usage) => (String::new(), told(usage, &words), 2),
@@ -271,7 +273,11 @@ fn of_its_family(error: Error, words: &[String]) -> Error {
         [family, action, ..] => family == "mochi" && action != "event",
         _ => false,
     };
-    if is_theirs && error.is::<Usage>() { anyhow!("{error}") } else { error }
+    if is_theirs { plain(error) } else { error }
+}
+
+fn plain(error: Error) -> Error {
+    if error.is::<Usage>() { anyhow!("{error}") } else { error }
 }
 
 fn told(Usage { message, is_whole }: &Usage, words: &[String]) -> String {
@@ -284,7 +290,7 @@ fn answer(mut args: Args) -> Result<Said> {
         let text = help::about(&words)?;
         let said = Said::new([text.clone()], &json!({ "help": text }))?;
         // All of it is no answer to anything: a script that forgot its command must not take it for one.
-        let is_all = words.is_empty();
+        let is_all = words.is_empty() && !args.has("--json");
         return Ok(if is_all { Said { errors: said.output, output: String::new(), ..said } } else { said });
     }
     if args.words.is_empty() {
@@ -336,7 +342,7 @@ pub fn is_plugins(word: &str) -> bool {
 
 #[cfg(test)]
 pub fn is_command(typed: &[String]) -> bool {
-    find(typed).is_ok()
+    find(typed).is_ok() || Args::read(typed.to_vec()).0.help().is_some()
 }
 
 #[cfg(test)]
@@ -344,13 +350,20 @@ mod tests {
     use super::is_command;
     use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OF_MOCHI, OWN, TALK};
 
+    /// The skills that come with Boite.
+    const SKILLS: &str = include_str!("../../../packages/core/src/builtin-skills.ts");
+
     #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {
         // Those of others are named before they are there.
         let own = |told: &&str| told.starts_with("mochi ") || told.starts_with("settings mochi ");
-        let named = |guide: &'static str| guide.split('`').filter_map(|told| told.strip_prefix("boite "));
+        let is_there = |told: &&str| !told.starts_with("mochi mail");
+        let named = |text: &'static str| {
+            let pieces = text.split(['`', '\n']).filter_map(|told| told.strip_prefix("boite "));
+            pieces.map(|told| told.trim_end_matches('\\'))
+        };
         let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].into_iter().flat_map(named);
-        for told in all.chain(named(OF_MOCHI).filter(own)) {
+        for told in all.chain(named(OF_MOCHI).filter(own)).chain(named(SKILLS).filter(is_there)) {
             // A line may tell of two commands: `mochi watch|unwatch <thread-id>`.
             let nth = |nth| told.split(' ').map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
             let two: [Vec<String>; 2] = [nth(0), nth(1)];

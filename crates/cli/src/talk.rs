@@ -254,7 +254,7 @@ pub async fn send(boite: Boite) -> Result<Said> {
 
 /// To a conversation by its address.
 pub async fn write(boite: &Boite, typed: &str, text: String) -> Result<Said> {
-    let around = around(boite, None).await?;
+    let around = around(boite, Some(typed).filter(|typed| typed.contains('/'))).await?;
     let to = resolve(typed, &around)?;
     deliver(boite, &around, to, text, None).await
 }

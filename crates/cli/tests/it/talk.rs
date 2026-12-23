@@ -307,6 +307,13 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     holds(&said(&mut core, one, &write(far)).await, &["message: ", "status: "]);
     core.hear::<Finished>(|event| event.0.thread_id == far).await;
 
+    // The address that the list gives, with the name of the machine in it, is one that a letter can have.
+    let own = core.ask::<talk::Get>(json!({ "threadId": one })).await.own.core_id;
+    let lines = ["threads --json", &format!("threads send {own}/{far} Is it dry? --json")];
+    let told = said(&mut core, one, &commands(lines)).await;
+    assert_eq!(told.matches(&format!("\"coreId\":\"{own}\"")).count(), 4, "two are listed, and two ends:\n{told}");
+    core.hear::<Finished>(|event| event.0.thread_id == far).await;
+
     let allow = |thread: ThreadId, mode: &str, paused: bool| json!({ "threadId": thread, "config": { "mode": mode, "resources": "", "remote": true, "paused": paused } });
     core.ask::<talk::Configure>(allow(near, "off", false)).await;
     let told = said(&mut core, one, &write(near)).await;

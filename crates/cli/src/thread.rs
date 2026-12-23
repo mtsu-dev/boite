@@ -10,7 +10,7 @@ use api::{
     agent::{Finish, FinishParams, Leaves},
     code,
     composer::{Enqueue, EnqueueParams, Enqueued, Standing},
-    letters::{Address, Letter, Origin},
+    letters::Address,
     moves::{Move, MoveParams},
     projects::List as Projects,
     residents::{Act, ActParams, Action, ReadParams, View},
@@ -20,7 +20,6 @@ use api::{
     turns::{Start, Stop, StopParams},
     worktrees::{FolderAction, RecoverFolder, RecoverParams},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 const WHICH: &str = "a thread id (boite threads lists them)";
@@ -283,29 +282,28 @@ async fn say(boite: &Boite, thread_id: ThreadId, prompt: String) -> Result<Said>
 /// As an agent: a letter, which is a direction where a mochi writes to one of its projects.
 pub async fn write(boite: &Boite, Target { id, machine }: Target, text: String) -> Result<Said> {
     let (thread_id, request_id) = (boite.thread()?, boite.request_id());
-    let letter = match machine {
+    let letter = match &machine {
         Some(machine) => {
             let params = json!({
                 "threadId": thread_id, "machine": machine, "target": id, "text": text, "requestId": request_id,
             });
-            // That machine checks that it is one of the projects of the mochi.
-            let sent = Letter::deserialize(boite.raw("resident.send", params).await?)?;
-            Letter { origin: Origin::Resident, ..sent }
+            // That machine checks that it is one of the projects of the mochi, and tells no more than what became of it.
+            boite.raw("resident.send", params).await?
         }
         None => {
             let own = boite.call::<Talk>(ThreadParams { thread_id }).await?.own;
             let to = Address { core_id: own.core_id, thread_id: id };
-            boite.call::<Send>(SendParams { thread_id, to, text, reply_to: None, request_id }).await?
+            json!(boite.call::<Send>(SendParams { thread_id, to, text, reply_to: None, request_id }).await?)
         }
     };
-    let [who, then] = if letter.origin == Origin::Resident {
+    let [who, then] = if machine.is_some() || letter["origin"] == "resident" {
         ["a personal mochi", "Only a started, entrusted or watched thread wakes you. Do not poll."]
     } else {
         ["agent", "Its answer comes back as an agent message; do not poll."]
     };
     let lines = [
-        format!("message: {}", letter.id),
-        format!("status: {}", word(&letter.status)),
+        format!("message: {}", letter["id"].as_str().unwrap_or_default()),
+        format!("status: {}", letter["status"].as_str().unwrap_or_default()),
         format!("as: {who}"),
         then.into(),
     ];

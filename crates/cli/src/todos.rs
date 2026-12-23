@@ -1,12 +1,14 @@
 //! `boite todo` and `boite task`: what there is to do in a project, and what an agent does now.
 
 use crate::boite::{Boite, Said};
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use api::{
-    activity::{Change, ChangeParams, TasksChange, TasksGet},
+    activity::{Change, ChangeParams, TasksChange, TasksGet, TasksParams, TasksSet},
+    code,
     threads::{Task, TaskStatus, ThreadParams},
     todos::{Add, AddParams, List, Todo, TodoStatus, Update, UpdateParams},
 };
+use boite_core::tasks::changed;
 use serde::Serialize;
 
 pub async fn list(boite: Boite) -> Result<Said> {
@@ -69,7 +71,18 @@ fn one(boite: &Boite) -> Result<String> {
 }
 
 async fn change(boite: Boite, change: Change) -> Result<Said> {
-    shown(&boite.call::<TasksChange>(ChangeParams { thread_id: boite.thread()?, change }).await?.tasks)
+    let thread_id = boite.thread()?;
+    let asked = ChangeParams { thread_id, change };
+    let now = match boite.ask::<TasksChange>(&asked).await {
+        // An older core only takes the whole list.
+        Err(problem) if problem.code == code::UNKNOWN_METHOD => {
+            let tasks = changed(boite.call::<TasksGet>(ThreadParams { thread_id }).await?, asked.change);
+            let tasks = tasks.map_err(|refused| refused.into_anyhow())?;
+            boite.call::<TasksSet>(TasksParams { thread_id, tasks }).await?
+        }
+        now => now.map_err(|problem| anyhow!(problem.message))?,
+    };
+    shown(&now.tasks)
 }
 
 fn shown(tasks: &[Task]) -> Result<Said> {
