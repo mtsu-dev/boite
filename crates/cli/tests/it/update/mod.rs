@@ -6,8 +6,8 @@ mod phone;
 mod window;
 
 use crate::{
-    core::{Core, Folder, soon},
-    installs::{FILE, PROGRAM, zip},
+    core::{Core, Folder, soon, zip},
+    installs::{FILE, PROGRAM},
     internet::Internet,
 };
 use api::{
