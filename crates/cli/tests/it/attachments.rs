@@ -4,9 +4,9 @@ mod refused;
 
 use crate::core::{Core, Folder, PIXEL, soon};
 use api::{
-    MessageId, ThreadId,
+    ById, MessageId, ThreadId,
     attachments::{
-        Append, AppendParams, Appended, Begin, BeginParams, Images, ImagesParams, Read, Upload, UploadParams,
+        Append, AppendParams, Appended, Begin, BeginParams, Cancel, Images, ImagesParams, Read, Upload, UploadParams,
     },
     branches::{self, ForkParams, PointParams},
     messages::{Attachment, Image, Kind, Part, PartParams, Role},
@@ -135,6 +135,8 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
         append(&core.client, &id, 2, b"c").await.unwrap_err(),
         "id: expected an active upload on this connection"
     );
+    let foreign = core.refusal::<Cancel>(ById { id }).await;
+    assert_eq!(foreign, "id: expected an active upload on this connection");
     assert_eq!(inside(&incoming).len(), 1);
     drop((other, events));
     emptied(&incoming).await;

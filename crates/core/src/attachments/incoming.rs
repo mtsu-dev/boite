@@ -138,9 +138,10 @@ pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
 /// One that is complete stays a while, as any that no prompt names.
 pub async fn cancel(ctx: Ctx, ById { id }: ById) -> Result<Done> {
     let mut incoming = ctx.app.incoming.lock();
-    if incoming.get(&id).is_some_and(|item| item.client == ctx.client) {
-        incoming.remove(&id);
+    if incoming.get(&id).is_some_and(|item| item.client != ctx.client) {
+        refuse!("id: expected an active upload on this connection");
     }
+    incoming.remove(&id);
     Ok(DONE)
 }
 
