@@ -1,8 +1,14 @@
 //! The plans whose provider is asked with the login that another agent keeps.
 
 use super::{Machine, look, of, used, write};
-use crate::{accounts::add, core::script};
-use api::{accounts::QuotaStatus, gateway, installs};
+use crate::{
+    accounts::add,
+    core::{script, soon},
+};
+use api::{
+    accounts::{self, QuotaStatus},
+    gateway, installs,
+};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -130,5 +136,37 @@ async fn a_gateway_that_gives_no_quotas_says_why() {
     // The key goes to no other address than the one its owner gave.
     machine.web.give("/moved/v1/quotas", 302, json!({}));
     assert_eq!(said("http://gateway.example/moved").await, "Douane quotas could not reach the configured API URL.");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_is_read_of_somebody_who_left_is_nobodys() {
+    let machine = Machine::new().await;
+    let home = machine.folder.path().join("home/.codex");
+    let is = |email: &str| write(&home.join("who.json"), &json!({ "account": { "email": email } }));
+    is("one@example.com");
+    let core = machine.core().await;
+    let id = core.account("codex").await.unwrap().id;
+    let check = async || core.ask::<accounts::Check>(json!({ "accountId": id })).await;
+    let first = check().await;
+
+    // Another person signs in with the agent itself while the plan of the one before is read.
+    fs::write(home.join("hold"), "").unwrap();
+    let client = core.client.clone();
+    let meanwhile = async {
+        soon("the plan is asked for", async || home.join("held").exists()).await;
+        is("two@example.com");
+        let window = json!({ "usedPercent": 7, "windowDurationMins": 300, "resetsAt": 4_070_908_800_i64 });
+        write(&home.join("limits.json"), &json!({ "rateLimits": { "primary": window } }));
+        let second = check().await;
+        fs::remove_file(home.join("hold")).unwrap();
+        second
+    };
+    let params = accounts::QuotasParams::default();
+    let (quotas, second) = tokio::join!(client.call::<accounts::Quotas>(&params), meanwhile);
+    assert_eq!(second.identity.as_deref(), Some("two@example.com"));
+    assert_ne!(first.login_revision, second.login_revision);
+    assert!(used(of(&quotas.unwrap(), "codex")).is_empty(), "nothing is known yet of the new one");
+    assert_eq!(used(of(&look(&core).await, "codex")), [("5 hours", 7.0)]);
     core.stop().await;
 }

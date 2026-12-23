@@ -22,7 +22,12 @@ const CODEX: &str = r#"
 while read -r line; do
   id=$(printf %s "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
   case "$line" in
-    *rateLimits/read*) echo "{\"id\":$id,\"result\":$(cat "$CODEX_HOME/limits.json")}" ;;
+    *rateLimits/read*)
+      limits=$(cat "$CODEX_HOME/limits.json")
+      while [ -e "$CODEX_HOME/hold" ]; do touch "$CODEX_HOME/held"; sleep 0.05; done
+      echo "{\"id\":$id,\"result\":$limits}" ;;
+    *account/read*)
+      if [ -e "$CODEX_HOME/who.json" ]; then echo "{\"id\":$id,\"result\":$(cat "$CODEX_HOME/who.json")}"; fi ;;
     *consume*)
       echo "$line" >> "$CODEX_HOME/spent"
       if [ -e "$CODEX_HOME/slow" ]; then sleep 0.5; fi
