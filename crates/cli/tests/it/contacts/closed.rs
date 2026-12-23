@@ -378,9 +378,11 @@ async fn what_a_model_is_sure_of_closes_the_project() {
 
     // Bob asks in vain, and Ada opens it again.
     let offer = json!({ "coreId": ada.id, "projectId": bob.project, "remote": ada.place(), "requestId": "in vain" });
-    bob.core().refused::<Offer>(offer).await;
+    bob.core().ask::<AsItIs<Offer>>(offer).await;
+    bob.finds(|one| one["shared"]["state"] == "declined").await;
     ada.open(&bob, false).await;
     bob.until(|state| state["contacts"][0]["offers"] != json!([])).await;
+    ada.starts_anew().await;
     let id = agree((bob.place(), &mut bob), (ada.place(), &mut ada), "again").await;
 
     // Her Operator cuts all that Bob has here, and with it both doubts are settled.

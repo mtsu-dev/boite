@@ -128,6 +128,8 @@ async fn what_was_read_of_a_shared_project_stays_its_own() {
             ada.person = ada.person.away(async {}).await;
         }
         for thread in [ada.thread, child] {
+            // The one it works for hears what became of it.
+            ada.core().rests(thread).await;
             let told = said(&mut ada.person.core, thread, &commands(["browser status"])).await;
             holds(&told, &["shared file policy: this tool has no enforceable shared execution boundary"]);
         }
