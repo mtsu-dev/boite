@@ -1,7 +1,7 @@
 //! Files the core writes for others to read.
 
 use std::{
-    fs::{self, File},
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -17,11 +17,10 @@ pub fn write_whole(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
 /// The same in a folder that is there, for a file that only this user can read.
 pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     let part = part(path);
-    let mut options = File::options();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(&part)?.write_all(content)?;
+    let mut file = host::private_file(&part)?;
+    file.set_len(0)?;
+    file.write_all(content)?;
+    drop(file);
     fs::rename(part, path)
 }
 

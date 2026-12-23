@@ -86,11 +86,11 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
         refuse!("This version of Boite knows no other machine: leave it out.");
     }
     spawn_blocking(move || {
-        let folder = projects::folder(&path)?.to_string_lossy().into_owned();
+        let path = projects::listed(ctx.app, &projects::folder(&path)?)?;
         // What is there already is told whatever this agent may do, and stays as it is.
         let found = ctx.app.read(|view| {
             let (thread, mochi) = caller(view, thread_id, "add projects")?;
-            let Some(project) = projects::at(view, &folder)? else { return Ok(None) };
+            let Some(project) = projects::at(view, &path)? else { return Ok(None) };
             refuse_closed(mochi.as_ref(), &project)?;
             Ok(Some(AddedProject { project: known(view, &thread, project)?, added: false }))
         })?;

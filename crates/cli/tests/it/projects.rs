@@ -69,6 +69,9 @@ async fn an_agent_adds_no_project_that_its_user_does_not_let_it() {
     let thread = core.thread(&folder).await;
     fs::create_dir_all(folder.path().join("project/lib")).unwrap();
     let add = "/run boite projects add lib";
+    // Where it is, by a path that has a link in it.
+    let linked = folder.path().join("linked");
+    host::link_folder(&folder.path().join("project"), &linked).unwrap();
 
     // A subagent, whatever it is allowed.
     let child = spawn(&core, thread.id, &format!("{add}\n/run boite projects category add Mine")).await;
@@ -83,7 +86,7 @@ async fn an_agent_adds_no_project_that_its_user_does_not_let_it() {
         (json!({ "mode": "brief", "resources": "", "remote": false, "paused": false }), "only reach its own project"),
     ] {
         core.ask::<talk::Configure>(json!({ "threadId": thread.id, "config": config })).await;
-        core.turn(thread.id, &format!("{add}\n/run boite projects add .")).await;
+        core.turn(thread.id, &format!("{add}\n/run boite projects add {}", linked.display())).await;
         let said = core.last_words(thread.id).await;
         assert!(said.contains(why), "{why}: {said}");
         assert!(said.contains("Already a project"), "one that is there is told all the same: {said}");

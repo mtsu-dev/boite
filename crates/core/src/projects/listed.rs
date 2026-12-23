@@ -6,6 +6,7 @@ use super::{
     named, not_drafts,
 };
 use crate::{
+    App,
     error::{Result, log, refuse},
     files,
     mochis::triggers,
@@ -42,6 +43,17 @@ struct Away {
 /// The project of a folder.
 pub fn at(db: &Db, folder: &str) -> Result<Option<Project>> {
     Ok(db.rows("WHERE data ->> 'path' = ?1", [folder])?.pop())
+}
+
+/// The path of a folder as the list has it, when that leads there through a link. An agent asks with the one that has
+/// none, for this is what the system says of where it is.
+pub fn listed(app: &'static App, folder: &Path) -> Result<String> {
+    let given = folder.to_string_lossy().into_owned();
+    let mut projects = app.read(|view| view.rows::<Project>("", []))?;
+    let Ok(real) = host::real(folder) else { return Ok(given) };
+    projects.retain(|project| project.path == given || host::real(Path::new(&project.path)).is_ok_and(|it| it == real));
+    let is_given = projects.iter().any(|project| project.path == given);
+    Ok(projects.pop().filter(|_| !is_given).map_or(given, |project| project.path))
 }
 
 /// A folder is one project however many times it is added. `also` is what goes with it, or nothing is added.
