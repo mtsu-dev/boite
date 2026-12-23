@@ -69,9 +69,12 @@ impl From<Operator> for contacts::Mochi {
     }
 }
 
-/// The one that is not put away.
+/// The one that is not put away, nor its conversation.
 pub fn living(db: &Db) -> Result<Option<Operator>> {
-    Ok(mochis::operator(db)?.map(|mochi| Operator { mochi: mochi.profile.id, thread: mochi.thread() }))
+    let Some(mochi) = mochis::operator(db)? else { return Ok(None) };
+    let (mochi, thread) = (mochi.profile.id, mochi.thread());
+    let is_open = db.find::<Thread>(thread)?.is_some_and(|thread| !thread.archived);
+    Ok(is_open.then_some(Operator { mochi, thread }))
 }
 
 /// Whether a conversation is its own.
