@@ -1,6 +1,7 @@
 //! How much of a plan is left: the programs are scripts, and the whole internet is a [`Stage`].
 
 mod others;
+mod resets;
 
 use crate::{
     core::{Core, Folder, script},
@@ -24,6 +25,7 @@ while read -r line; do
     *rateLimits/read*) echo "{\"id\":$id,\"result\":$(cat "$CODEX_HOME/limits.json")}" ;;
     *consume*)
       echo "$line" >> "$CODEX_HOME/spent"
+      if [ -e "$CODEX_HOME/slow" ]; then sleep 0.5; fi
       if [ -e "$CODEX_HOME/broken" ]; then rm "$CODEX_HOME/broken"; exit 1; fi
       echo "{\"id\":$id,\"result\":{\"outcome\":\"reset\"}}" ;;
     *initialize\"*) echo "{\"id\":$id,\"result\":{}}" ;;

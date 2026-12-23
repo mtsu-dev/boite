@@ -79,6 +79,8 @@ struct Play {
 pub struct Call {
     /// The method and the path, with what is asked of it.
     pub what: String,
+    /// What it brought, if that was JSON.
+    pub body: Value,
     headers: HeaderMap,
 }
 
@@ -200,21 +202,22 @@ impl Drop for Stage {
 type Body = Either<Full<Bytes>, StreamBody<BoxStream<'static, Result<Frame<Bytes>, Infallible>>>>;
 
 async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Response<Body>, Infallible> {
-    let (path, call) = (request.uri().path(), format!("{} {}", request.method(), request.uri()));
+    let (head, body) = request.into_parts();
+    let body = body.collect().await.map(|body| body.to_bytes()).unwrap_or_default();
+    let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    let (path, what) = (head.uri.path(), format!("{} {}", head.method, head.uri));
     let given = {
         let mut play = play.lock().unwrap();
-        play.calls.push(Call { what: call, headers: request.headers().clone() });
-        let alone = play.given.get(&*format!("{} {path}", request.method()));
-        let read = || play.given.get(path).filter(|_| request.method() == Method::GET || dialect(path).is_none());
+        play.calls.push(Call { what, body: request.clone(), headers: head.headers });
+        let alone = play.given.get(&*format!("{} {path}", head.method));
+        let read = || play.given.get(path).filter(|_| head.method == Method::GET || dialect(path).is_none());
         alone.or_else(read).cloned()
     };
     if let Some((status, answer)) = given {
         return Ok(whole(status, answer.to_string()));
     }
-    let known = dialect(path).filter(|_| request.method() == Method::POST);
+    let known = dialect(path).filter(|_| head.method == Method::POST);
     let Some(Dialect { answer, refusal, limit, aside }) = known else { return Ok(whole(404, "{}".into())) };
-    let body = request.into_body().collect().await.map(|body| body.to_bytes()).unwrap_or_default();
-    let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
     if let Some(aside) = aside.filter(|_| request["stream"] != true) {
         return Ok(whole(200, aside(&request).to_string()));
     }
