@@ -111,15 +111,21 @@ async fn a_switch_at_once_leaves_a_subagent_at_rest_where_it_is() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
+    use crate::core::soon;
     let folder = Folder::new();
     let mut core = with_two_models(&folder, "lister").await;
     let id = core.thread_with(&folder, "lister").await.id;
     let gate = |name: &str| folder.path().join(name);
     let waits = |name: &str| format!("/shell while [ ! -e '{}' ]; do sleep 0.05; done\n", gate(name).display());
+    // It stands still, so it hears that it is stopped only once it may go. It has some seconds before it is killed.
+    let holds_on = format!(
+        "/shell kill -STOP $PPID; touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; kill -CONT $PPID\n",
+        gate("held").display(),
+        gate("go").display()
+    );
     for (number, by_owner) in [(1, true), (2, false)] {
-        let child = spawn(&core, id, &format!("{}task {number}", waits("go"))).await;
-        core.hear::<Started>(|event| event.0.thread_id == child).await;
-        // Its second wish is said by the turn of the first: a stopped turn has only seconds before it is killed.
+        let child = spawn(&core, id, &format!("{holds_on}task {number}")).await;
+        soon("the subagent stands still", async || gate("held").exists()).await;
         let wish = |model: &str| commands([&format!("thread model lister/{model} --thread {child}")]);
         let more = if by_owner { String::new() } else { waits("decided") + &wish("small") };
         let turn = core.prompt(id, &(wish("large --now") + &more)).await.id;
@@ -137,7 +143,7 @@ async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
         core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await;
         holds(&core.last_words(child).await, &[told, "Continue your task from where it stopped"]);
         assert_eq!(row(&core, child).await["model"], "small");
-        ["go", "decided"].map(|name| std::fs::remove_file(gate(name)).unwrap());
+        ["held", "go", "decided"].map(|name| std::fs::remove_file(gate(name)).unwrap());
         core.hear::<Finished>(|event| event.0.thread_id == id).await;
     }
     core.stop().await;
