@@ -122,6 +122,11 @@ impl Apart {
         self.codec.command(command, &mut self.out);
     }
 
+    /// Lets it go, and waits until nothing of it writes any more.
+    pub async fn over(self) {
+        self.agent.over().await;
+    }
+
     fn lacks_model(&self, why: &Error) -> bool {
         self.protocol.lacks_model(&self.session, &why.problem().message)
     }

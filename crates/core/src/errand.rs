@@ -41,6 +41,7 @@ pub struct Errand {
     leaves: Option<watch::Receiver<bool>>,
     /// How long it may take to end by itself.
     patience: Option<Duration>,
+    is_over: bool,
 }
 
 /// The accounts that errands work with. Each has whether it has to go.
@@ -93,7 +94,8 @@ pub enum Said {
 impl Errand {
     pub fn start(app: &App, spec: Spec) -> Result<Self> {
         let child = app.host.spawn(Host::new_child()?, spec);
-        Ok(Self { child: Some(child), said: VecDeque::new(), open: [vec![], vec![]], leaves: None, patience: None })
+        let (said, open) = (VecDeque::new(), [vec![], vec![]]);
+        Ok(Self { child: Some(child), said, open, leaves: None, patience: None, is_over: false })
     }
 
     /// The same with the login of an account. It ends by itself when that one has to go.
@@ -108,6 +110,15 @@ impl Errand {
     /// write down a login that was just renewed, of which the old one is worth nothing any more.
     pub fn may_finish(&mut self, patience: Option<Duration>) {
         self.patience = patience;
+    }
+
+    /// Ends it as its drop does, and waits until it is gone.
+    pub async fn over(mut self) {
+        if !self.is_over
+            && let Some(child) = self.child.take()
+        {
+            finish(child, self.leaves.take(), self.patience.unwrap_or_default()).await;
+        }
     }
 
     pub fn id(&self) -> ChildId {
@@ -152,7 +163,7 @@ impl Errand {
 
     /// What it was still writing is a line as well.
     fn end(&mut self, code: Option<i32>) {
-        self.patience = None;
+        (self.patience, self.is_over) = (None, true);
         for stream in [0, 1] {
             let rest = std::mem::take(&mut self.open[stream]);
             self.said.extend(String::from_utf8_lossy(&rest).lines().map(|line| said(stream, line)));
@@ -191,21 +202,26 @@ fn end(child: Child) {
 /// Lets a program end by itself, unless it takes too long or its account has to go.
 async fn finish(mut child: Child, mut leaves: Option<watch::Receiver<bool>>, patience: Duration) {
     child.close_input();
-    let is_over = async {
-        loop {
-            match child.next().await {
-                Output::Wrote { at, bytes, .. } => child.ack(at + bytes.len() as u64),
-                Output::Exited(_) | Output::Lost(_) => return,
-                Output::Started { .. } | Output::Errors(_) => {}
-            }
-        }
+    let is_over = select! {
+        () = over(&mut child) => true,
+        () = has_left(&mut leaves) => false,
+        () = sleep(patience) => false,
     };
-    select! {
-        () = is_over => {}
-        () = has_left(&mut leaves) => {}
-        () = sleep(patience) => {}
+    if !is_over {
+        child.kill(Duration::ZERO);
+        over(&mut child).await;
     }
-    end(child);
+    child.forget();
+}
+
+async fn over(child: &mut Child) {
+    loop {
+        match child.next().await {
+            Output::Wrote { at, bytes, .. } => child.ack(at + bytes.len() as u64),
+            Output::Exited(_) | Output::Lost(_) => return,
+            Output::Started { .. } | Output::Errors(_) => {}
+        }
+    }
 }
 
 /// The account that it works with has to go.
