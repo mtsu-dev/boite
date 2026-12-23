@@ -295,3 +295,52 @@ async fn old_folders_in_a_scratch_folder_go_when_nothing_is_at_stake() {
     }
     core.stop().await;
 }
+
+/// A folder with nothing but what is elsewhere too goes, and one that somebody is in stays.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_scratch_folder_whose_work_is_elsewhere_too_goes() {
+    let folder = Folder::new();
+    let origin = repository(&folder);
+    let core = Core::start(&folder).await;
+    let scratch = folder.path().join("scratch");
+    let at = |name: &str| scratch.join(name).to_string_lossy().into_owned();
+    for name in ["pushed", "stashed"] {
+        git(folder.path(), &["clone", "-q", &origin.to_string_lossy(), &at(name)]);
+    }
+    write(&scratch.join("stashed"), "src/main.rs", "edited\n");
+    git(&scratch.join("stashed"), &["stash", "-q"]);
+    git(&origin, &["worktree", "add", "-q", "-b", "side", &at("linked")]);
+    git(&origin, &["worktree", "add", "-q", "--detach", &at("detached")]);
+    git(&scratch.join("detached"), &["commit", "-q", "--allow-empty", "-m", "only here"]);
+    write(&scratch.join("busy"), "note.txt", "busy");
+    write(&scratch.join("talk"), "note.txt", "talk");
+    untouched(&scratch, 9);
+    // One of the conversations of a project around them all, by another name.
+    let around = add_project(&core, folder.path()).await;
+    std::os::unix::fs::symlink(&scratch, folder.path().join("by another name")).unwrap();
+    let talk = json!({ "title": "Talk", "cwd": folder.path().join("by another name/talk") });
+    let talk = converse(&core, &around, talk).await.unwrap();
+    let mut program = std::process::Command::new("sleep").arg("60").current_dir(scratch.join("busy")).spawn().unwrap();
+
+    core.set(json!({ "storageCleanup": { "scratchFolders": [scratch], "scratchAfterDays": 7 } })).await;
+    let items = core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await.items;
+    program.kill().unwrap();
+    program.wait().unwrap();
+    let why = |name: &str| {
+        let item = items.iter().find(|item| Path::new(&item.path).ends_with(name)).unwrap();
+        (item.action == Action::Keep).then_some(&*item.reason)
+    };
+    assert_eq!((why("pushed"), why("linked")), (None, None));
+    assert_eq!(why("stashed"), Some("commits not pushed in ."));
+    assert_eq!(why("detached"), Some("a detached head in . with commits no branch has"));
+    assert_eq!(why("talk"), Some(&*format!("the conversation \"Talk\" ({}) works in it", talk.id)));
+    // Only Linux says where a program works.
+    if cfg!(target_os = "linux") {
+        assert!(why("busy").unwrap().starts_with("a process works in "));
+    }
+    assert!(items.iter().all(|item| Path::new(&item.path).exists() == (item.action == Action::Keep)));
+    let left = git(&origin, &["worktree", "list", "--porcelain"]);
+    assert!(!left.contains("linked") && git(&origin, &["branch", "--list", "side"]).contains("side"), "{left}");
+    core.stop().await;
+}
