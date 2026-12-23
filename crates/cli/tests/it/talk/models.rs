@@ -112,7 +112,7 @@ async fn a_switch_at_once_leaves_a_subagent_at_rest_where_it_is() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
-    use crate::core::soon;
+    use crate::{core::soon, team::spawn_with};
     let folder = Folder::new();
     let mut core = with_two_models(&folder, "lister").await;
     let id = core.thread_with(&folder, "lister").await.id;
@@ -125,7 +125,8 @@ async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
         gate("go").display()
     );
     for (number, by_owner) in [(1, true), (2, false)] {
-        let child = spawn(&core, id, &format!("{holds_on}task {number}")).await;
+        let named = json!({ "requestId": format!("round {number}") });
+        let child = spawn_with(&core, id, &holds_on, named).await;
         soon("the subagent stands still", async || gate("held").exists()).await;
         let wish = |model: &str| commands([&format!("thread model lister/{model} --thread {child}")]);
         let more = if by_owner { String::new() } else { waits("decided") + &wish("small") };
