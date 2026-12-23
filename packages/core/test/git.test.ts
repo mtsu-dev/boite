@@ -164,8 +164,8 @@ await Bun.sleep(20000);`;
   test('at most eight short reads run at once, and the wait for a slot does not count against a deadline', async () => {
     const path = await fixture();
     const threadId = await threadIn(path, 'repo');
-    // The stand-in gits are not processes: starting eight at once took a loaded Mac past its deadline.
-    // `slot-test` marks them, since the core may run a git of its own meanwhile.
+    // The stand-in gits are not processes: with eight real ones a loaded Mac runner missed the deadline
+    // before any read had waited. `slot-test` marks them, since the core may run a git of its own meanwhile.
     let live = 0;
     let most = 0;
     let started = 0;
