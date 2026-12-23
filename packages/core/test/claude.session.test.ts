@@ -7,6 +7,7 @@ import { connect } from '../src/client.ts';
 import { restoredCost } from '../src/drivers/claude/mapping.ts';
 import { priceUsage } from '../src/pricing/index.ts';
 import { startTurn, waitFor } from './harness.ts';
+import { thrown } from './settle.ts';
 import {
   answerEach,
   assistant,
@@ -978,6 +979,63 @@ test('Claude discovery reports only its model capabilities, caches and refreshes
   expect(calls.at(-1)?.prompts).toEqual(['fast turn', 'standard turn', 'fast again', 'still fast']);
   expect(settingsAtPrompt).toEqual([[], ['fastMode false'], ['fastMode false', 'fastMode true'], ['fastMode false', 'fastMode true']]);
   expect((await client.call('threads.get', { threadId: id })).sessionId).toBe('native-speeds');
+});
+
+/** A conversation on Opus 5.5, on an account whose next list read no longer has it. */
+async function formerModel(answer: Parameters<typeof scripted>[1]) {
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+  const row = (id: string, displayName: string) => ({ value: id, resolvedModel: id, displayName, description: '', supportsEffort: true, supportedEffortLevels: [...levels] });
+  let listed = [row('claude-opus-5-6', 'Opus 5.6'), row('claude-opus-5-5', 'Opus 5.5')];
+  // Claude Code 2.1.355: launched on a model its list lacks, it adds that model's own row.
+  scripted(fake => {
+    const model = calls.at(-1)?.options.model;
+    fake.modelsAnswer = model === undefined || listed.some(entry => entry.value === model) ? listed : [...listed, row(model, 'Opus 5.5')];
+  }, answer);
+  harness.core.providers.require('claude').models = [];
+  const client = await harness.connect();
+  const threadId = await claudeThread(client);
+  const { accountId } = await client.call('threads.get', { threadId });
+  await client.call('threads.update', { threadId, model: 'claude-opus-5-5', effort: 'high' });
+  listed = listed.slice(0, 1);
+  const read = async () => (await client.call('providers.probe', { providerId: 'claude', accountId, refresh: true })).models.map(model => [model.id, model.legacy === true]);
+  return { client, threadId, read };
+}
+
+test('a conversation on a model Claude Code no longer lists keeps it and still changes its level', async () => {
+  const { client, threadId, read } = await formerModel(answerEach('former-model'));
+  expect(await read()).toEqual([['claude-opus-5-6', false]]);
+  expect(await client.call('threads.update', { threadId, effort: 'low' })).toMatchObject({ model: 'claude-opus-5-5', effort: 'low' });
+  expect(await thrown(client.call('threads.update', { threadId, effort: 'ultra' }))).toThrow('does not offer this reasoning effort');
+
+  // The model stays in the list, among the older ones, through later reads: one launch told its levels.
+  const launched = () => calls.filter(call => call.options.model !== undefined).length;
+  expect(launched()).toBe(1);
+  expect(await read()).toEqual([['claude-opus-5-6', false], ['claude-opus-5-5', true]]);
+  expect(await client.call('threads.update', { threadId, effort: 'max' })).toMatchObject({ model: 'claude-opus-5-5', effort: 'max' });
+  expect(launched()).toBe(1);
+  // A model nobody was on is not looked up: the list decides what a pick may name.
+  expect(await thrown(client.call('threads.update', { threadId, model: 'claude-opus-9-9' }))).toThrow('does not offer this model');
+  expect(launched()).toBe(1);
+  expect(calls.every(call => call.prompts.length === 0)).toBe(true);
+});
+
+test('a model listed without its levels is read for the conversation on it', async () => {
+  const { client, threadId, read } = await formerModel(() => undefined);
+  await read();
+  // As a gateway that names its models alone does.
+  harness.core.providers.require('claude').models = [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }];
+  expect(await client.call('threads.update', { threadId, effort: 'low' })).toMatchObject({ model: 'claude-opus-5-5', effort: 'low' });
+});
+
+test('an agent on a model Claude Code no longer lists changes its own level', async () => {
+  const { client, threadId, read } = await formerModel(fake => fake.emit(init('former-agent')));
+  const turn = await client.call('turns.start', { threadId, prompt: 'Keep working' });
+  await waitFor(() => calls.at(-1)?.prompts.length === 1);
+  const running = queries.at(-1)!;
+  expect(await read()).toEqual([['claude-opus-5-6', false]]);
+  expect(await client.call('agent.model', { threadId, effort: 'low' })).toMatchObject({ when: 'turn-end', model: 'claude-opus-5-5', effort: 'low' });
+  running.emit(success('former-agent'));
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
 });
 
 test('a new Claude session learns `boite ask` once, and the setting turns it off', async () => {

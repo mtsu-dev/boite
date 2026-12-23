@@ -593,7 +593,9 @@ export interface ProvidersRpcMethods {
      * `model` also asks for that model's own reasoning efforts. OpenCode names an
      * effort scale per model and only once the session is on it, so the list a
      * plain probe reads carries none; the picker names the model it landed on
-     * and the answer comes back with that model's `effort` filled in.
+     * and the answer comes back with that model's `effort` filled in. Claude
+     * Code runs models its list dropped: naming the one a conversation is on
+     * adds it, marked `legacy`, with the levels it takes.
      * `revalidate` returns the cached list while a new read runs in the background.
      * `refresh` waits for that read, even when the cache can answer.
      */

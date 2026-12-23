@@ -193,8 +193,8 @@ export function hasNamedModel(choices: DelegationModelChoice[], wanted: string):
   return Boolean(byName(choices, id, true) ?? byName(choices, id, false));
 }
 
-/** Qualified ID, bare ID, exact alias, then a unique part of an ID or name. */
-function pick(choices: DelegationModelChoice[], parent: Pick<ThreadSummary, 'providerId'>, wanted: string, list = 'boite delegate models') {
+/** Qualified ID, bare ID, exact alias, then a unique part of an ID or name, among the `legacy` choices only when no other has it. */
+function pick(choices: DelegationModelChoice[], parent: Pick<ThreadSummary, 'providerId'>, wanted: string, list = 'boite delegate models', legacy: DelegationModelChoice[] = []) {
   const query = wanted.trim().toLowerCase();
   const qualified = choices.find(choice => label(choice).toLowerCase() === query);
   if (qualified) return { row: qualified };
@@ -203,7 +203,9 @@ function pick(choices: DelegationModelChoice[], parent: Pick<ThreadSummary, 'pro
   if (alias) return alias;
   const aliases = exact.length ? [] : choices.filter(choice => byName([choice], query, false));
   const exactMatches = exact.length ? exact : aliases;
-  const partial = exactMatches.length ? exactMatches : choices.filter(c => c.model.toLowerCase().includes(query) || c.name.toLowerCase().includes(query) || label(c).toLowerCase().includes(query));
+  const parts = exactMatches.length ? exactMatches : choices.filter(c => c.model.toLowerCase().includes(query) || c.name.toLowerCase().includes(query) || label(c).toLowerCase().includes(query));
+  const current = parts.filter(c => !legacy.includes(c));
+  const partial = exactMatches.length || !current.length ? parts : current;
   const own = partial.filter(c => c.providerId === parent.providerId);
   const selected = partial.length === 1 ? partial[0] : exactMatches.length && own.length === 1 ? own[0] : undefined;
   if (selected) return byName([selected], query, false) ?? { row: selected };
@@ -237,10 +239,10 @@ export interface ModelPick { providerId: ProviderId; accountId: string; model: s
  * on the caller's own model the caller's level and tier stay unless named,
  * on another the model's default level and no tier.
  */
-export function chooseModel(choices: DelegationModelChoice[], caller: Pick<ThreadSummary, 'providerId' | 'model' | 'effort' | 'speed'>, request: Omit<RouteRequest, 'profileId'>, list: string): ModelPick {
+export function chooseModel(choices: DelegationModelChoice[], caller: Pick<ThreadSummary, 'providerId' | 'model' | 'effort' | 'speed'>, request: Omit<RouteRequest, 'profileId'>, list: string, legacy: DelegationModelChoice[] = []): ModelPick {
   const wanted = request.model ?? (caller.model === null ? null : `${caller.providerId}/${caller.model}`);
   if (wanted === null) throw invalidParams(request.speed === undefined ? 'effort: this thread runs on the provider\'s default model; name a model with --model to choose its reasoning' : SPEED_NEEDS_MODEL, { field: 'model' });
-  const { row: choice, alias } = pick(choices, caller, wanted, list);
+  const { row: choice, alias } = pick(choices, caller, wanted, list, legacy);
   const name = label(choice);
   const own = sameModel(choice, caller);
   const inherit = request.model === undefined && own && choice.efforts.includes(caller.effort ?? '');
@@ -269,8 +271,9 @@ export function resolveRoute(core: Core, parent: ThreadSummary, config: Delegati
   let route: ChildRoute;
   let choices: DelegationModelChoice[] | undefined;
   if (request.model !== undefined) {
-    ({ choices } = catalog(core, parent, true));
-    const { row: choice, alias } = pick(choices, parent, request.model);
+    const listed = catalog(core, parent, true);
+    choices = listed.choices;
+    const { row: choice, alias } = pick(choices, parent, request.model, undefined, listed.legacy);
     route = {
       id: label(choice), name: choice.name, providerId: choice.providerId, accountId: choice.accountId, model: choice.model,
       effort: alias?.effort ?? (defaultNamedEffort === 'automatic' ? null : pickedEffort(choice, parent, sameModel(choice, parent), undefined)),

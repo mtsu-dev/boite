@@ -13,17 +13,25 @@ const LOW_TO_XHIGH = [level('low', 'Low'), level('medium', 'Medium'), level('hig
  * the catalog's own entry replaces it as soon as it arrives.
  */
 export const BUILT_IN_MODELS: Readonly<Record<string, ModelInfo>> = {
-  claude: { id: 'claude-opus-5-5', name: 'Opus 5.5', effort: { default: 'high', levels: [...LOW_TO_XHIGH, level('max', 'Max'),
+  claude: { id: 'claude-opus-5-6', name: 'Opus 5.6', effort: { default: 'medium', levels: [...LOW_TO_XHIGH, level('max', 'Max'),
     { ...level('ultrathink', 'Ultrathink'), description: 'Extended thinking, asked for in the prompt' }] } },
   codex: { id: 'gpt-6.3-astra', name: 'GPT 6.3 Astra', effort: { default: 'medium', levels: [...LOW_TO_XHIGH, level('max', 'Max'), level('ultra', 'Ultra'), level('persistent', 'Persistent')] } },
   grok: { id: 'grok-4.7', name: 'Grok 4.7', effort: { default: 'high', levels: LOW_TO_XHIGH } },
   // Its one model, the same before and after a probe: DeepSeek through Douane's OpenCode Go route.
   [DSH_PROVIDER_ID]: dshModels()[0]!
 };
+/**
+ * Earlier built-in models, on which a device may have saved its choice. Such a
+ * choice keeps its model and level while the account lists that model, and
+ * moves like the built-in one once it does not.
+ */
+export const FORMER_BUILT_IN_MODELS: Readonly<Record<string, readonly ModelInfo[]>> = {
+  claude: [{ ...BUILT_IN_MODELS.claude!, id: 'claude-opus-5-5', name: 'Opus 5.5' }]
+};
 export const INITIAL_MODEL_DEFAULTS: ModelDefaults = Object.fromEntries(Object.entries(BUILT_IN_MODELS)
   .map(([providerId, model]) => [providerId, { model: model.id, effort: model.effort?.default ?? null }]));
 export const DEFAULT_MODEL_NAMES: Record<string, string> = {
-  ...Object.fromEntries(Object.values(BUILT_IN_MODELS).map((model) => [model.id, model.name])),
+  ...Object.fromEntries([...Object.values(BUILT_IN_MODELS), ...Object.values(FORMER_BUILT_IN_MODELS).flat()].map((model) => [model.id, model.name])),
   // The names the small title models fall back on before a probe (`TITLE_MODEL_DEFAULTS`).
   'haiku': 'Haiku',
   'claude-haiku-5-5': 'Haiku 5.5',
@@ -51,18 +59,19 @@ export function resolveModelDefault(providerId: string, models: ModelInfo[]): Mo
 }
 
 /**
- * What replaces a built-in default the account's catalog does not list: a
- * later revision of the same model (`claude-opus-5-5` to
- * `claude-opus-5-5-20261101`), else the catalog's own default, its first
- * current model, its first model.
+ * What replaces a built-in default the account's catalog does not list, `saved`
+ * naming the earlier one a choice still holds: a later revision of the same
+ * model (`claude-opus-5-6` to `claude-opus-5-6-20270101`), else the catalog's
+ * own default, its first current model, its first model. Claude's catalog names
+ * the level each model starts on; the others start on the built-in one.
  */
-export function fallbackModelDefault(providerId: string, models: ModelInfo[]): ModelDefault | null {
+export function fallbackModelDefault(providerId: string, models: ModelInfo[], saved?: string | null): ModelDefault | null {
   const named = models.filter(isNamedModel);
   const builtIn = INITIAL_MODEL_DEFAULTS[providerId];
-  const model = named.find((m) => m.id === builtIn?.model) ??
-    named.find((m) => builtIn && m.id.startsWith(`${builtIn.model}-`)) ??
+  const listed = (id: string | null | undefined) => id ? named.find((m) => m.id === id) ?? named.find((m) => m.id.startsWith(`${id}-`)) : undefined;
+  const model = listed(saved) ?? listed(builtIn?.model) ??
     named.find((m) => m.default) ?? named.find((m) => !m.legacy) ?? named[0];
   if (!model) return null;
-  return { model: model.id, effort: model.effort?.levels.some((level) => level.id === builtIn?.effort)
-    ? builtIn!.effort : model.effort?.default ?? null };
+  const preferred = providerId === 'claude' ? model.effort?.default : builtIn?.effort;
+  return { model: model.id, effort: defaultEffortFor(model, preferred) };
 }

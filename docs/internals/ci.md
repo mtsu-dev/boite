@@ -299,11 +299,20 @@ before it has no `DISPLAY` and skips that file. The same step installs
 desktop` starts a real virtual desktop of its own, runs programs on it and
 stops it. Linux desktop packages build on Ubuntu 22.04,
 setting a glibc 2.35 floor. Both Linux apt steps, these packages and the X11
-capture tools, run `scripts/ci/ubuntu-apt.sh`: it reads only Ubuntu's sources
-and, when a mirror's name does not resolve, as no `ubuntu.com` name did for hours
-on 2026-11-11, tries Ubuntu mirrors on other domains (kernel.org, MIT, dotsrc)
-before Ubuntu's own archive. apt still checks each index against Ubuntu's key,
-and a missing index or a bad signature fails the step.
+capture tools, run `scripts/ci/ubuntu-apt.sh`: it reads only Ubuntu's sources,
+downloads the packages, then installs them. Each apt call has a time limit, and
+the whole script takes at most 195 seconds in the X11 step and 545 in the desktop
+jobs, which set `BOITE_APT_SECONDS`. On 2026-12-22 the logs of the desktop jobs showed
+the image's mirror sending files at a trickle, which apt's own timeout never ends. The
+same slowness likely explains the X11 step that outlasted its job, where `-qq` hid the
+downloads. A stalled download gets a second attempt at the same mirror. If that stalls
+too, or when a mirror's name does not resolve, as no `ubuntu.com` name did for hours on
+2026-11-11, the script tries Ubuntu's own archive, then slower mirrors on other
+domains (kernel.org, MIT, dotsrc) with more time for each download, and moves past
+one that fails. On arm64 Ubuntu's server comes last, since the image already reads it.
+apt checks each index against Ubuntu's key at every mirror. A missing index or a bad
+signature in the image's own sources fails the step, as do an unknown package and an
+installation that exceeds its limit, which is never repeated.
 Portable jobs run Rust tests and installed smoke checks against Debian, extracted AppImage and macOS application bundles.
 These verify startup, UI serving, authenticated RPC and a fixture echo turn
 outside the checkout. Native WebView2 E2E remains Windows-only.
@@ -570,7 +579,10 @@ fresh Bun processes, four at once by default; `BOITE_TEST_WORKERS` accepts 1 to
 core has a fresh data directory and port. Full per-file output and nonzero
 exit failures are retained. A file still running after five minutes, its event
 loop blocked where no test timeout can fire, is ended and reported with what it
-printed (`BOITE_TEST_FILE_DEADLINE_MS`).
+printed (`BOITE_TEST_FILE_DEADLINE_MS`). The echo agent types 16 characters
+every 5 ms, except in a mochi's own thread, where a text comes in at most 100
+pieces: its first prompt, echoed whole, took 4 s in every test that creates one
+on the echo agent (2026-12-22).
 
 ### Core and UI shards
 
@@ -584,7 +596,9 @@ that platform and architecture
 the lightest shard as for the E2E shards. Each shard starts its longest files
 first, so a slow file does not end a run alone, and a file with no record runs
 last. The runner prints each file's seconds (`=== jobs.test.ts (exit 0, 3.21 s)
-===`); refresh the record from green runs:
+===`); refresh the record from green runs, and when a slow file is added:
+`agents-group-mochi.test.ts`, with no record, ran alone for the last two minutes
+of the Intel Mac's shard 2/3, cut at its 15 (run 51191240827, 2026-12-22).
 
 ```sh
 bun scripts/ci/core-shards.ts refresh <run id> [<run id> ...]
@@ -657,6 +671,15 @@ finish and observe the page's completion request before reading its title.
 Network-diagnostic assertions wait for the asynchronous response event, which
 DOM readiness does not include. Desktop-host fixtures close Chromium and remove
 their profiles when setup fails, and register cleanup before returning a host.
+They refuse downloads: with one still running, Chrome on macOS answers
+`Browser.close`, then waits in a native dialog and ignores SIGTERM. A Chromium
+still up after 10 s gets SIGKILL.
+The one a test stops with SIGSTOP leads a session of its own: on a Mac runner
+the tests share a process group with GitHub's agent, and Git's background
+maintenance, started by a fixture's commit, leaves that group with `setsid`. The
+first time, macOS sees the group orphaned and, if a member is stopped, sends
+SIGHUP to all of it. The runner is gone, and its job stays open with no log
+until 5 minutes past its limit (six Intel jobs of `main`, 2026-12-22).
 The command/dialog scenario prints a bounded, content-free CDP timing trace only
 on failure, retaining the original error and restoring its observers afterward.
 Fold-reveal coverage includes lazy rows arriving after the opening animation;

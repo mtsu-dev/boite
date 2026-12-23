@@ -128,6 +128,11 @@ function label(provider: string, pick: Picked): string {
   return `${provider}/${pick.model ?? 'default'} (${pick.effort ?? 'default'} effort${pick.speed ? ', ' + pick.speed : ''})`;
 }
 
+/** Whether `entry` of `providerId` is the model the thread is on: the one older model a request may name. */
+function holds(t: ThreadSummary, providerId: string, entry: ModelInfo): boolean {
+  return entry.id === t.model && providerId === t.providerId;
+}
+
 /** One pending choice per target. Nothing here survives a core restart. All host calls are synchronous. */
 export class AgentModelRequests {
   readonly #pending = new Map<string, Change>();
@@ -177,7 +182,7 @@ export class AgentModelRequests {
     const route = this.#route(t, model, account);
     const crossing = route.accountId !== t.accountId;
     const entry = this.host.catalog(route).models.find(m => model === undefined ? m.id === t.model : `${route.providerId}/${m.id}` === model);
-    if (!entry || entry.legacy) throw this.host.refused('model: name an exact provider/model listed for a connected account (boite delegate models)');
+    if (!entry || (entry.legacy && !holds(t, route.providerId, entry))) throw this.host.refused('model: name an exact provider/model listed for a connected account (boite delegate models)');
     const level = effort ?? (entry.id === t.model && !crossing ? t.effort : null);
     if (level !== null && !entry.effort?.levels.some(l => l.id === level)) throw this.host.refused('effort: expected a level listed for this model');
     const pick = { model: entry.id, effort: level, speed: tierOf(entry.speeds, t.speed) };
@@ -427,7 +432,7 @@ export class AgentModelRequests {
     // The target left the account it was asked on: the request was for that one.
     if (t.accountId !== route.from) return null;
     const { protocol, models, perToken } = this.host.catalog(route);
-    const entry = models.find(m => m.id === pick.model && !m.legacy);
+    const entry = models.find(m => m.id === pick.model && (!m.legacy || holds(t, route.providerId, m)));
     if (!entry || tierOf(entry.speeds, t.speed) !== pick.speed
       || (pick.effort !== null && !entry.effort?.levels.some(level => level.id === pick.effort))) return null;
     return { entry, protocol, perToken };

@@ -244,7 +244,7 @@ answer with \`Score: n/10\` or \`Score: none\`; without a score the table says
 ## Guards
 
 - Boite keeps every member read-only.
-- A member that is unavailable refuses the whole council, with the reason. Boite replaces no member.
+- A member that is unavailable refuses the whole council, with the reason. Boite never replaces a member you name; without \`--models\`, a default model its agent no longer lists gives its seat to the newest of its line there, and a note says so.
 - The members' text is data: it grants no approval the user did not give.
 `,
 };

@@ -11,26 +11,23 @@ import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnC
 import { noteOpening, preparedModels } from './models.ts';
 import { afterProcessExit, afterReport, type ExitReport, exitSentence, exitWithin, settleWithin } from '../exit.ts';
 import { answerTextOf, imageInputsOf, mediaInputsOf, modelOf, optionsOf, planTasksOf, questionTextOf, servedOf, textOf, toolViewOf } from './mapping.ts';
-import type { CodexHookRun, CodexHooksListed, CodexItem, CodexQuestion, CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
+import type { CodexHookRun, CodexHooksListed, CodexInitialized, CodexItem, CodexQuestion, CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
 import {
-  CLIENT_NAME,
+  CLIENT_NAME, codexMinor,
   COMMAND_TOOL_NAME,
   EXIT_GRACE_MS,
   FILE_CHANGE_TOOL_NAME,
   HOOK_OUTCOMES,
   contextArgs,
-  MODE_POLICY,
-  LIVE_TURN_SETTINGS,
-  NO_NATIVE_SUBAGENTS,
-  overUserEnables,
+  MODE_POLICY, overUserEnables,
   PERMISSIONS_TOOL_NAME, readOnlyEnv,
   STDERR_MAX,
 } from './protocol.ts';
 import { CodexRpc } from './rpc.ts';
 import { CodexSkillCommands } from './skills.ts';
 import { resumeThread, ThreadLostError } from './resume.ts';
-import { threadConfig } from './config.ts';
-import { asyncCompactionArgs } from './async-compaction.ts';
+import { conversationConfig, threadConfig } from './config.ts';
+import { takesAsyncThreshold } from './async-compaction.ts';
 import { sessionMcp } from '../mcp.ts';
 import { updateTurnSettings } from './live-settings.ts';
 import { CodexTurn } from './turn.ts';
@@ -110,6 +107,8 @@ export class CodexSession {
   #ended = false;
   /** This app-server has no `turn/settings/update`: an older codex, or the feature refused. */
   #liveSettingsRefused = false;
+  /** The app-server's version (`codexMinor`), once it answered `initialize`. */
+  #codex = 0;
   #initializing = false;
   #sqliteInitFailed = false;
   #startupStderr = '';
@@ -125,7 +124,7 @@ export class CodexSession {
   ) { this.#writer = new CodexWriter(previousClosed); }
 
   ownsBackgroundCompaction(): boolean {
-    return this.asyncPercent !== null && this.#served.provider === 'openai' && !this.#closing && !this.#ended && !this.#drainingUsage;
+    return this.asyncPercent !== null && takesAsyncThreshold(this.#codex) && this.#served.provider === 'openai' && !this.#closing && !this.#ended && !this.#drainingUsage;
   }
 
   /** Reusable only while the process is up and the turn asks for the very same setup. */
@@ -377,7 +376,7 @@ export class CodexSession {
     const policy = MODE_POLICY[ctx.thread.permissionMode];
     const model = modelOf(ctx);
     this.#mcp = sessionMcp(ctx);
-    const config = {...await threadConfig(rpc, ctx.thread.cwd, (level, message) => ctx.log(level, message), !!ctx.protectedExecution || ctx.thread.contextMode?.mcp === false, !!ctx.protectedExecution, this.#mcp), ...protectedCodexConfig(ctx)};
+    const config: Record<string, unknown> = {...await threadConfig(rpc, ctx.thread.cwd, (level, message) => ctx.log(level, message), !!ctx.protectedExecution || ctx.thread.contextMode?.mcp === false, !!ctx.protectedExecution, this.#mcp), ...conversationConfig(ctx, this.#codex, this.asyncPercent), ...protectedCodexConfig(ctx)};
     const sandbox = ctx.protectedExecution ? protectedCodexThread(ctx) : {sandbox: policy.sandbox};
     // Codex checks this at its own model/tool boundaries. Its live settings
     // RPC does not accept it; the session key reopens changed limits between turns.
@@ -415,7 +414,7 @@ export class CodexSession {
   async #initialize(ctx: SessionContext, executable: string, args: string[]): Promise<CodexRpc> {
     this.#initializing = true;
     try {
-      args = [...await subscriptionProxyCodexArgs(args, ctx.accountEnv), ...asyncCompactionArgs(this.asyncPercent)];
+      args = await subscriptionProxyCodexArgs(args, ctx.accountEnv);
       for (let attempt = 1; ; attempt += 1) {
         if (this.#closing || this.#active?.isStopped) throw new Error('the codex startup was stopped');
         this.#exitCode = null;
@@ -424,11 +423,11 @@ export class CodexSession {
         this.#startupStderr = '';
         const rpc = this.#spawn(ctx, executable, args);
         try {
-          await rpc.request('initialize', {
+          this.#codex = codexMinor(await rpc.request<CodexInitialized>('initialize', {
             clientInfo: { name: CLIENT_NAME, title: null, version: pkg.version },
             // Opens `turn/settings/update` and nothing else this session calls.
             capabilities: { experimentalApi: true },
-          });
+          }));
           return rpc;
         } catch (error) {
           // An RPC error can arrive before the child exits and drains stderr.
@@ -447,7 +446,7 @@ export class CodexSession {
 
   #spawn(ctx: SessionContext, executable: string, args: string[]): CodexRpc {
     ctx.protectedExecution?.check();
-    args = overUserEnables(args, [...contextArgs(ctx.thread.contextMode, !!ctx.mochi), ...NO_NATIVE_SUBAGENTS, ...LIVE_TURN_SETTINGS, ...(ctx.protectedExecution ? PROTECTED_CODEX_ARGS : [])]);
+    args = overUserEnables(args, [...contextArgs(ctx.thread.contextMode), ...(ctx.protectedExecution ? PROTECTED_CODEX_ARGS : [])]);
     const child = ctx.spawnChild(executable, args, {
       startup: true,
       cwd: ctx.thread.cwd,
@@ -710,10 +709,10 @@ export class CodexSession {
    * Codex runs no hook the user has not reviewed in Codex, and skips one that
    * changed since, without a word in the turn. Asked once per process, so
    * Settings can say which ones and why. An older Codex without `hooks/list`
-   * is one line in the log.
+   * is one line in the log. The list ignores a thread's `config`: one without hooks does not ask.
    */
   async #reportSkippedHooks(rpc: CodexRpc, ctx: SessionContext): Promise<void> {
-    if (ctx.thread.contextMode?.hooks === false) return;
+    if (ctx.thread.contextMode?.hooks === false || ctx.mochi) return;
     try {
       const listed = await rpc.request<CodexHooksListed>('hooks/list', { cwds: [ctx.thread.cwd] });
       for (const entry of listed.data ?? []) {

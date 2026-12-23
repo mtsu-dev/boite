@@ -338,8 +338,11 @@ real('the desktop app on this machine hosts the agent tabs: the core drives them
 
 // Windows has no signal that freezes a process.
 (process.platform === 'win32' ? test.skip : real)('a desktop host whose browser answers nothing, not even SIGTERM, still closes', async () => {
-  const host = await fakeHost();
+  const host = await fakeHost('shell', [], undefined, true);
   try {
+    // Stopped in the group of the CI runner, it can take the whole runner down on macOS (docs/internals/ci.md): it leads its own.
+    const group = Bun.spawnSync(['ps', '-o', 'pgid=', '-p', String(host.process.pid)]).stdout.toString().trim();
+    expect(group).toBe(String(host.process.pid));
     host.process.kill('SIGSTOP');
     await host.close();
     expect(host.process.signalCode).toBe('SIGKILL');

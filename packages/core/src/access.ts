@@ -7,8 +7,9 @@
  * working trees (never writing a file, except appending its own review pins to
  * `.boite/designs/<slug>/design.json` via `design.annotate`, without editing or
  * removing existing pins), answers what an agent asks and sends prompts. The
- * one route it changes is the owner's saved subscription gateway, which it may
- * turn on or off and never reconfigure.
+ * one route it changes on its own is the owner's saved subscription gateway,
+ * which it may turn on or off and never reconfigure. It may also apply a
+ * change a mochi's setting card proposes, as proposed.
  *
  * An agent holds the per-thread token the core put in the environment of a
  * process its thread launched. It is the narrowest of the three: it reaches
@@ -45,6 +46,10 @@
  * minutes, the cadence the core keeps whoever set it.
  * subscriptionProxy.setEnabled lets a phone turn the owner's configured gateway
  * on or off; its kind, URLs and key stay owner-only (subscriptionProxy.configure).
+ * agents.settings.apply lets any paired device, a script's included, apply an
+ * open mochi setting card exactly as drawn. It names no value of its own, but
+ * a device that prompts a thread can have its agent draw the card it applies:
+ * what a card may change (agent-setting-requests.ts) is within its reach.
  * push.kinds lets a paired device choose which kinds of notification its own
  * subscription receives; it reaches no other device's destination.
  * secrets.answer and secrets.protect accept values only over an encrypted link

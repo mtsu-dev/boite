@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { resolveContextFor, TOOL_FREE_CONTEXT, type ThreadContextMode } from '@boite/contracts';
 import { openCodeContext } from '../src/drivers/acp/opencode-context.ts';
 import { antigravitySessionMeta } from '../src/drivers/antigravity.ts';
-import { contextArgs as codexArgs, overUserEnables } from '../src/drivers/codex/protocol.ts';
+import { contextArgs as codexArgs, contextConfig as codexConfig, NO_PLUGINS, overUserEnables } from '../src/drivers/codex/protocol.ts';
 import { contextArgs as piArgs } from '../src/drivers/pi/mapping.ts';
 
 const pi = { protocol: 'pi', name: 'pi' };
@@ -28,26 +28,25 @@ test('pi: light keeps its hooks and drops MCP apart, neutral drops every extensi
 });
 
 test('codex: light adds the skills and optional-tool switches, neutral turns hooks off and keeps the tools', () => {
+  // Its shell and hooks stay: only protected execution turns the shell off.
+  expect(codexConfig(mode(codex, 'light'))).toEqual({ project_doc_max_bytes: 0, 'skills.include_instructions': false, 'features.skip_host_skill_discovery': true,
+    web_search: 'disabled', 'features.browser_use': false, 'features.browser_use_external': false, 'features.computer_use': false, 'features.in_app_browser': false,
+    'features.image_generation': false, 'features.view_image': false, 'features.memories': false });
+  expect(codexConfig(mode(codex, 'neutral'))).toEqual({ 'features.hooks': false, project_doc_max_bytes: 0, 'skills.include_instructions': false, 'features.skip_host_skill_discovery': true });
+  expect(codexConfig(mode(codex, { drop: ['hooks'] }))).toEqual({ 'features.hooks': false });
+  // The app-server reads these two outside any thread, so they stay on its command line.
   const light = codexArgs(mode(codex, 'light'));
-  for (const flag of ['features.plugins=false', 'project_doc_max_bytes=0', 'skills.include_instructions=false', 'skills.bundled.enabled=false',
-    'features.skip_host_skill_discovery=true', 'web_search="disabled"', 'features.browser_use=false', 'features.image_generation=false', 'features.memories=false']) expect(light).toContain(flag);
-  expect(light).not.toContain('features.hooks=false');
-  // Its shell stays: only protected execution turns it off.
-  expect(light).not.toContain('features.shell_tool=false');
-  const neutral = codexArgs(mode(codex, 'neutral'));
-  expect(neutral).toContain('features.hooks=false');
-  expect(neutral).toContain('skills.include_instructions=false');
-  expect(neutral).not.toContain('features.browser_use=false');
-  expect(codexArgs(mode(codex, { drop: ['hooks'] }))).toEqual(['--config', 'features.hooks=false']);
+  expect(light).toEqual([...NO_PLUGINS, '--config', 'skills.bundled.enabled=false']);
+  expect(codexArgs(mode(codex, { drop: ['hooks'] }))).toEqual([]);
   // codex 0.174.0 applies --enable after every --config whatever their order; only --disable beats it.
   expect(overUserEnables(['--enable', 'image_generation', '--enable=plugins', '--enable', 'goals', 'app-server'], light)).toEqual(
-    ['--enable', 'image_generation', '--enable=plugins', '--enable', 'goals', 'app-server', ...light, '--disable', 'image_generation', '--disable', 'plugins']);
+    ['--enable', 'image_generation', '--enable=plugins', '--enable', 'goals', 'app-server', ...light, '--disable', 'plugins']);
   expect(overUserEnables(['app-server'], light)).toEqual(['app-server', ...light]);
   // The user's own `features.goals=false` beside `--enable goals` is theirs to settle: Boite does not turn goals off.
   const own = ['--config', 'features.goals=false', '--enable', 'goals', 'app-server'];
   expect(overUserEnables(own, [])).toEqual(own);
   // A mochi keeps its skills, as before.
-  expect(codexArgs(null, true)).toEqual(['--config', 'features.hooks=false', '--config', 'project_doc_max_bytes=0']);
+  expect(codexConfig(null, true)).toEqual({ 'features.hooks': false, project_doc_max_bytes: 0 });
 });
 
 test('antigravity: a tool list goes as enabledTools beside the workflow switch', () => {

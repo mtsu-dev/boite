@@ -19,7 +19,7 @@ import {
   T0
 } from './shared.ts';
 
-/** Native Claude catalog for tests only; discovery supplies it separately from the descriptor. */
+/** Native Claude catalog for tests only; discovery supplies it separately from the descriptor. Each starts at the level the core gives it. */
 export const CLAUDE_MODELS: ModelInfo[] = [
   {
     id: 'claude-fable-5-1', name: 'Fable 5.1', badge: 'new', effort: {
@@ -35,6 +35,19 @@ export const CLAUDE_MODELS: ModelInfo[] = [
     }
   },
   {
+    id: 'claude-opus-5-6', name: 'Opus 5.6', speeds: [{ id: 'fast', label: 'Fast' }], effort: {
+      levels: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' },
+        { id: 'xhigh', label: 'Extra high' },
+        { id: 'max', label: 'Max' },
+        { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
+      ],
+      default: 'medium'
+    }
+  },
+  {
     id: 'claude-opus-5-5', name: 'Opus 5.5', speeds: [{ id: 'fast', label: 'Fast' }], effort: {
       levels: [
         { id: 'low', label: 'Low' },
@@ -44,7 +57,7 @@ export const CLAUDE_MODELS: ModelInfo[] = [
         { id: 'max', label: 'Max' },
         { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
       ],
-      default: 'high'
+      default: 'medium'
     }
   },
   {
@@ -57,7 +70,7 @@ export const CLAUDE_MODELS: ModelInfo[] = [
         { id: 'max', label: 'Max' },
         { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
       ],
-      default: 'high'
+      default: 'medium'
     }
   },
   {

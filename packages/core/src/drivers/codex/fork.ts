@@ -6,8 +6,9 @@ import type { ForkedSession, SessionContext } from '../types.ts';
 import { exitWithin } from '../exit.ts';
 import { NativeForkUnsupported } from '../native-fork.ts';
 import { modelOf } from './mapping.ts';
-import { CLIENT_NAME, MODE_POLICY, NO_NATIVE_SUBAGENTS, NO_PLUGINS, overUserEnables } from './protocol.ts';
+import { CLIENT_NAME, codexMinor, MODE_POLICY, NO_PLUGINS, noNativeSubagents, overUserEnables } from './protocol.ts';
 import { threadConfig } from './config.ts';
+import type { CodexInitialized } from './protocol.ts';
 import { CodexRpc, CodexRpcError } from './rpc.ts';
 
 const FORK_TIMEOUT_MS = 30_000;
@@ -19,7 +20,7 @@ export async function forkSession(ctx: SessionContext, checkpoint: { sessionId: 
   if (executable === null) throw unavailable(`no ${ctx.provider.id} executable on this machine`, { providerId: ctx.provider.id });
   // The fork's rollout records the provider of this process, and Codex resumes it only under that one.
   const launch = await subscriptionProxyCodexArgs(profile?.launch?.args ?? [], ctx.accountEnv);
-  const args = overUserEnables(launch, [...(ctx.thread.contextMode?.hooks === false ? ['--config', 'features.hooks=false'] : []), ...NO_NATIVE_SUBAGENTS, ...NO_PLUGINS]);
+  const args = overUserEnables(launch, NO_PLUGINS);
   const child = ctx.spawnChild(executable, args, { startup: true, cwd: ctx.thread.cwd, env: { ...process.env, ...ctx.accountEnv } });
   const exited = new Promise<number | null>(resolve => { child.once('exit', resolve); child.once('error', () => resolve(null)); });
   const rpc = new CodexRpc(child, {
@@ -41,12 +42,13 @@ export async function forkSession(ctx: SessionContext, checkpoint: { sessionId: 
     if (exit === undefined) throw new Error('native fork setup process exit was not confirmed');
   };
   try {
-    await rpc.request('initialize', { clientInfo: { name: CLIENT_NAME, title: null, version: pkg.version }, capabilities: null }, { timeoutMs: FORK_TIMEOUT_MS });
+    const initialized = await rpc.request<CodexInitialized>('initialize', { clientInfo: { name: CLIENT_NAME, title: null, version: pkg.version }, capabilities: null }, { timeoutMs: FORK_TIMEOUT_MS });
     rpc.notify('initialized', {});
     const policy = MODE_POLICY[ctx.thread.permissionMode];
     const model = modelOf(ctx);
     // Only this setup process skips the MCP servers: the fork resumes later in its own app-server.
-    const config = await threadConfig(rpc, ctx.thread.cwd, (level, message) => ctx.log(level, message), true);
+    const config = {...await threadConfig(rpc, ctx.thread.cwd, (level, message) => ctx.log(level, message), true),
+      ...(ctx.thread.contextMode?.hooks === false ? { 'features.hooks': false } : {}), ...noNativeSubagents(codexMinor(initialized))};
     const answer = await rpc.request<{ thread: { id: string } }>('thread/fork', {
       threadId: checkpoint.sessionId,
       lastTurnId: checkpoint.entry,

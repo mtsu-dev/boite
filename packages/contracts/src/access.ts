@@ -34,11 +34,13 @@ export const DEVICE_SECRET_FILE =
  * What a paired device reaches. Read this as the phone's screen: the sidebar,
  * a thread, the composer, the cards an agent raises, and the settings it only
  * displays. Model discovery may start the configured agent without a prompt.
- * Nothing here changes what the core trusts, with one routing exception: it
- * may turn the owner's saved subscription gateway on or off, never its kind,
- * URLs or key. The paths a device names are read-only, inside a thread's
- * working tree, except in the Add a project form: the folders it browses to
- * and the one it adds, a project the owner sees appear and can remove.
+ * Nothing here changes what the core trusts, with two exceptions: it may turn
+ * the owner's saved subscription gateway on or off, never its kind, URLs or
+ * key, and apply a mochi's setting card as it was proposed, whatever that card
+ * changes (instructions, model, rights). The paths a device names are
+ * read-only, inside a thread's working tree, except in the Add a project
+ * form: the folders it browses to and the one it adds, a project the owner
+ * sees appear and can remove.
  * Reserved shared-project methods stay owner-only until their handlers and
  * association scope checks are installed; see docs/internals/contacts.md for permissions.
  */
@@ -60,6 +62,9 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'agents.open.list', 'agents.tidy.notes', // Its open list and the notes of its nightly tidies, files and notes of the same memory, read only.
   // A bot's imported picture, drawn on its rows: bounded image bytes the owner stored, named by their hash; no path.
   'agents.picture.get',
+  // The card a mochi's setting waits on, answered from the phone as its decision cards are: applied as proposed, never
+  // with a value of the device's own (deviceParamsRefusal). The settings page behind it stays the owner's.
+  'agents.settings.apply',
   'agents.event', // A paired script wakes a bot with an outside event, quoted as data; pair one device per service to revoke it alone.
   // Follow and steer an owner-enabled team from the phone, without changing routes or limits.
   // Bounded child results and event-driven waits expose the same family read scope as delegation.get.
@@ -546,7 +551,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agent.settings', 'the settings it may ask the user about, with their values and pages; credentials, accounts and browser profiles are not among them'],
   ['settings.request', 'a settings card on its own thread proposing a change or pointing at a page; only the owner applies it, through settings.set'],
   ['agents.settings.read', 'the settings of one of the owner\'s agents a card may propose to change (name, domain, instructions, avatar, status, projects, model, effort, memory pass, event wakes, adding projects, subagents, daily budget), so it reads before it proposes; never their brains or conversations'],
-  ['agents.settings.request', 'a card on its own thread proposing a change to one agent setting; only the owner applies it, through agents.settings.apply'],
+  ['agents.settings.request', 'a card on its own thread proposing a change to one agent setting; only the owner, or a device they paired, applies it, through agents.settings.apply'],
   ['agents.create', 'asking for the mochi the user asked its thread for: with the machine setting agentBotCreation on ask (a new install) it only draws a card the owner approves through the owner-only agents.create.approve; on free (the owner\'s choice, kept on installs older than the setting) it creates the mochi at once, as the Mochis page would'],
   ['agents.picture.put', 'storing an image file for a mochi to wear, bounded to 512 KB of PNG, JPEG, WebP or GIF whose bytes match their type; it changes no mochi, and unworn pictures are swept (agents/pictures.ts)'],
   ['agents.avatar.set', 'changing the face of a mochi of this machine, its own or another\'s, without a card: the owner asked that agents may dress mochis themselves (2026-11-01); only the avatar changes, to a picture this machine holds or a robot, never a name, instructions or access'],
@@ -684,7 +689,8 @@ export interface AccessRefusal {
  * Why `caller` may not call `method`, or null when it may. The params are read
  * for little: an agent speaks for its own thread, so a call naming another one
  * is refused, and a device reads only the last quota reading and the working
- * tree's diff. A method in neither list is the owner's.
+ * tree's diff, and applies a mochi's card only as proposed. A method in
+ * neither list is the owner's.
  */
 export function accessRefusal(method: RpcMethodName, caller: Caller, params?: unknown): AccessRefusal | null {
   if (caller.principal === 'owner') return null;
@@ -724,11 +730,12 @@ export function accessRefusal(method: RpcMethodName, caller: Caller, params?: un
 
 /** What a paired device, and a plugin after it, may not ask of a method it reaches. */
 function deviceParamsRefusal(method: RpcMethodName, params: unknown, who: string): string | null {
-  const read = params as { ref?: unknown; refresh?: unknown } | null | undefined;
+  const read = params as { ref?: unknown; refresh?: unknown; value?: unknown } | null | undefined;
   if (method === 'git.diff' && !deviceDiffRef(read?.ref)) return `git.diff: ${who} compare the working tree with HEAD only`;
   if ((method === 'quotas.list' || method === 'subscriptionProxy.quotas') && read?.refresh === true) {
     return `${method}: ${who} read the last reading; refresh must be false or absent`;
   }
+  if (method === 'agents.settings.apply' && read?.value !== undefined) return `agents.settings.apply: ${who} apply a card as it was proposed; value must be absent`;
   return null;
 }
 

@@ -9,7 +9,7 @@ const PHASES: ReadonlySet<DesktopUpdateStatus['phase']> = new Set(['idle', 'chec
 const STARTABLE: ReadonlySet<DesktopUpdateStatus['phase']> = new Set(['available', 'downloading', 'ready', 'error']);
 /** Phases where the window is already installing: asking again changes nothing. */
 const UNDER_WAY: ReadonlySet<DesktopUpdateStatus['phase']> = new Set(['waiting', 'installing']);
-/** How often the wait for agent updates looks again; they last seconds to minutes. */
+/** How often the wait for agent updaters looks again; they last seconds to minutes. */
 const AGENT_POLL_MS = 250;
 
 /**
@@ -133,11 +133,12 @@ export class DesktopUpdates {
   }
 
   /**
-   * Waits for `agents` to finish updating, then hands the release over: the
-   * install restarts the core, which would cut an agent's updater off.
+   * Waits for the updaters of `agents` that run, then hands the release over:
+   * the install restarts the core, which would cut one off. An update that
+   * still waits for a turn goes to the next core instead, as it can wait for hours.
    */
   async requestAfter(agents: readonly ProviderId[], version: string): Promise<void> {
-    while (!this.closed && agents.some((id) => this.core.updates.updating(id))) await Bun.sleep(AGENT_POLL_MS);
+    while (!this.closed && agents.some((id) => this.core.updates.holds(id))) await Bun.sleep(AGENT_POLL_MS);
     if (this.closed) return;
     const problem = this.request(version);
     if (problem !== null) {

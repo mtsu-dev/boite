@@ -51,7 +51,7 @@ export function orderedEffort<Level extends { id: string }>(levels: Level[]): Le
   return [...levels].sort((a, b) => EFFORT_ORDER.indexOf(a.id) - EFFORT_ORDER.indexOf(b.id));
 }
 
-function normalizeEffort(row: Row, scale: unknown, declared: Row | undefined, adaptive: unknown, preferred: string | undefined): ModelInfo['effort'] {
+function normalizeEffort(row: Row, scale: unknown, declared: Row | undefined, adaptive: unknown, preferred: readonly string[]): ModelInfo['effort'] {
   const metadata = choices(row.reasoning_efforts, 'id');
   const primary = choices(scale ?? [...metadata.keys()], 'reasoningEffort');
   primary.delete('ultrathink');
@@ -64,7 +64,7 @@ function normalizeEffort(row: Row, scale: unknown, declared: Row | undefined, ad
   });
   if (!levels.length) return undefined;
   const marked = [...metadata.values(), ...primary.values()].find(level => level.markedDefault && primary.has(level.id));
-  const defaultEffort = [row.defaultReasoningEffort, row.default_reasoning_effort, declared?.default, marked?.id, preferred]
+  const defaultEffort = [row.defaultReasoningEffort, row.default_reasoning_effort, declared?.default, marked?.id, ...preferred]
     .find(candidate => typeof candidate === 'string' && primary.has(candidate));
   return { levels, default: typeof defaultEffort === 'string' ? defaultEffort : levels[0]!.id };
 }
@@ -117,6 +117,28 @@ function mediaOf(row: Row): MediaInput[] | undefined {
   return media.length ? media : undefined;
 }
 
+/** The first version of each family Claude Code starts at `medium`; the ones before start at `high`. */
+const CLAUDE_MEDIUM_SINCE: Readonly<Record<string, readonly [number, number]>> = { opus: [5, 5], sonnet: [5, 5], fable: [5, 2], haiku: [5, 5] };
+
+/**
+ * The levels a Claude model starts on when its row announces none, best first.
+ * Claude Code's list never does, so this is what Claude Code 2.1.355 applied
+ * with no setting (`applied.effort` of `get_settings`, 2026-12-22). Opus 4.7
+ * alone started at `xhigh` there and stays at `high` here.
+ */
+function claudeStartLevels(id: unknown): string[] {
+  const [, family, major, minor] = /(opus|sonnet|fable|haiku)-(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/i.exec(String(id)) ?? [];
+  const since = CLAUDE_MEDIUM_SINCE[family?.toLowerCase() ?? ''];
+  const before = since !== undefined && (Number(major) - since[0] || Number(minor ?? 0) - since[1]) < 0;
+  return before ? ['high', 'medium'] : ['medium', 'high'];
+}
+
+/** Whether a Claude row's default is the one Boite supplies for its levels: it says nothing the row announced, or no more than that. */
+function startsAssumed({ id, effort }: ModelInfo): boolean {
+  const offers = (start: string) => effort?.levels.some(level => level.id === start);
+  return effort !== undefined && effort.default === (claudeStartLevels(id).find(offers) ?? effort.levels[0]?.id);
+}
+
 /** Parse native and gateway catalog fields into the same explicit controls. */
 export function modelCapabilities(row: Row, options: { claude?: boolean } = {}): Partial<DiscoveredModel> {
   const caps = object(row.capabilities);
@@ -127,7 +149,7 @@ export function modelCapabilities(row: Row, options: { claude?: boolean } = {}):
   const declaredEfforts = scale ?? row.reasoning_efforts;
   const effortRefused = row.supportsEffort === false || caps?.effort === false
     || (Array.isArray(declaredEfforts) && declaredEfforts.length === 0);
-  const effort = normalizeEffort(row, effortRefused ? [] : scale, declared, adaptive, options.claude ? 'high' : undefined);
+  const effort = normalizeEffort(row, effortRefused ? [] : scale, declared, adaptive, options.claude ? claudeStartLevels(row.id) : []);
   const refusal: CapabilityRefusals = {
     ...(effortRefused ? { effort: true } : {}),
     ...(speeds === null ? { speeds: true } : {}),
@@ -142,7 +164,7 @@ export function modelCapabilities(row: Row, options: { claude?: boolean } = {}):
   };
 }
 
-function fillEffort(native: DiscoveredModel, proxy: DiscoveredModel): ModelInfo['effort'] {
+function fillEffort(native: DiscoveredModel, proxy: DiscoveredModel, claude: boolean): ModelInfo['effort'] {
   const refusal = native.capabilityRefusals;
   const effort = native.effort ?? (refusal?.effort ? undefined : proxy.effort);
   if (!effort) return undefined;
@@ -153,11 +175,14 @@ function fillEffort(native: DiscoveredModel, proxy: DiscoveredModel): ModelInfo[
   if (!levels.length) return undefined;
   // A scale with no default is the agent's to start: no level is made up for it.
   if (effort.default === undefined) return { levels };
-  return { levels, default: levels.some(level => level.id === effort.default) ? effort.default : levels[0]!.id };
+  const offered = (start: string | undefined) => levels.some(level => level.id === start);
+  // The CLI announces no default for Claude: one the gateway announces replaces the one Boite supplied.
+  const announced = claude && startsAssumed(native) && !startsAssumed(proxy) ? proxy.effort?.default : undefined;
+  return { levels, default: [announced, effort.default].find(offered) ?? levels[0]!.id };
 }
 
-export function fillModelCapabilities(native: DiscoveredModel, proxy: DiscoveredModel): DiscoveredModel {
-  const effort = fillEffort(native, proxy);
+export function fillModelCapabilities(native: DiscoveredModel, proxy: DiscoveredModel, claude = false): DiscoveredModel {
+  const effort = fillEffort(native, proxy, claude);
   const speeds = native.speeds ?? (native.capabilityRefusals?.speeds ? undefined : proxy.speeds);
   const aliases = new Map([...(proxy.aliases ?? []), ...(native.aliases ?? [])].map(alias => [alias.id, alias]));
   const media = native.media ?? proxy.media;

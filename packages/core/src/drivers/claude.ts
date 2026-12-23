@@ -1,8 +1,10 @@
-import type { ThreadId } from '@boite/contracts';
+import { resolveModelSelection } from '@boite/contracts';
+import type { ModelInfo, ThreadId } from '@boite/contracts';
 import { claudePrecomputes } from './claude/precompute.ts';
 import { spliceClaudeTail } from './claude/splice.ts';
-import { readClaudeModels } from './claude/models.ts';
+import { readClaudeModel, readClaudeModels } from './claude/models.ts';
 export { readClaudeQuota } from './claude/quota.ts';
+import { claudeModelId } from './claude/config.ts';
 import { sessionKey } from './claude/query.ts';
 import type { ClaudeDeps } from './claude/query.ts';
 import { ClaudeSession } from './claude/session.ts';
@@ -18,6 +20,26 @@ const MINUTE_MS = 60_000;
 /** A `PostToolBatch` hook is the step boundary, and a swap goes on in the same turn (`claude/step.ts`). */
 const CLAUDE_CAPABILITIES: DriverCapabilities = { stepSwap: true, ownBackgroundCompaction: claudePrecomputes, spliceTail: spliceClaudeTail };
 
+/** What one account's CLI listed. */
+interface ModelList {
+  providerId: string;
+  accountId: string;
+  pending?: Promise<ProbeResult>;
+  result?: ProbeResult;
+  /**
+   * Models a conversation holds that the CLI's list lacks, each read by one
+   * launch on it: the CLI still runs them, and then adds their own row. They
+   * outlive a refresh, whose plain read misses them too.
+   */
+  former: Map<string, ModelInfo>;
+}
+
+/** The CLI's list, then the models it only names when launched on them, among the older ones. */
+function withFormer(list: ModelList, result: ProbeResult): ProbeResult {
+  const missing = [...list.former.values()].filter(row => !result.models.some(model => model.id === row.id));
+  return missing.length === 0 ? result : { ...result, models: [...result.models, ...missing.map(row => ({ ...row, legacy: true }))] };
+}
+
 /**
  * One session per thread. `warmProcessMinutes` at zero keeps the old rule, one
  * `query()` per turn and the CLI gone with it; above zero the next turn of the
@@ -25,7 +47,7 @@ const CLAUDE_CAPABILITIES: DriverCapabilities = { stepSwap: true, ownBackgroundC
  */
 export function createClaudeDriver(deps: ClaudeDeps): Driver {
   const sessions = new ThreadSessions<ClaudeSession>();
-  const probes = new Map<string, { providerId: string; accountId: string; result?: ProbeResult; pending: Promise<ProbeResult> }>();
+  const probes = new Map<string, ModelList>();
 
   /** The thread's session, started if it has none and replaced if it cannot serve this turn. */
   function acquire(ctx: SessionContext): ClaudeSession {
@@ -75,18 +97,33 @@ export function createClaudeDriver(deps: ClaudeDeps): Driver {
     prepare: (ctx, options) => acquire(ctx).prepare(options?.forTurn),
     setViewed: sessions.setViewed,
     exiting: threadId => sessions.exiting(threadId),
-    probe(ctx: ProbeContext): Promise<ProbeResult> {
+    async probe({ model: asked, ...ctx }: ProbeContext): Promise<ProbeResult> {
+      const model = asked === undefined ? undefined : claudeModelId(asked);
       const key = ctx.provider.id + '::' + ctx.accountId;
-      const previous = probes.get(key);
-      if (previous) return previous.pending;
-      const entry = { providerId: ctx.provider.id, accountId: ctx.accountId, pending: Promise.resolve(null as unknown as ProbeResult), result: undefined as ProbeResult | undefined };
-      entry.pending = readClaudeModels(ctx, deps).then(result => { if (probes.get(key) === entry) entry.result = result; return result; }).catch(error => { if (probes.get(key) === entry) probes.delete(key); throw error; });
-      probes.set(key, entry);
-      return entry.pending;
+      const list: ModelList = probes.get(key) ?? { providerId: ctx.provider.id, accountId: ctx.accountId, former: new Map() };
+      probes.set(key, list);
+      if (list.pending === undefined) {
+        const pending: Promise<ProbeResult> = readClaudeModels(ctx, deps).then(result => { if (list.pending === pending) list.result = result; return result; })
+          .catch(error => { if (list.pending === pending) list.pending = undefined; throw error; });
+        list.pending = pending;
+      }
+      const result = await list.pending;
+      if (model !== undefined && !list.former.has(model) && resolveModelSelection(result.models, model) === undefined) {
+        const row = await readClaudeModel(ctx, deps, model);
+        if (row !== undefined) list.former.set(model, row);
+      }
+      return withFormer(list, result);
     },
-    probedModels(providerId, accountId) { return probes.get(providerId + '::' + accountId)?.result?.models ?? null; },
+    probedModels(providerId, accountId) {
+      const list = probes.get(providerId + '::' + accountId);
+      return list?.result ? withFormer(list, list.result).models : null;
+    },
     forgetProbes(filter = {}) {
-      for (const [key, entry] of probes) if ((!filter.providerId || filter.providerId === entry.providerId) && (!filter.accountId || filter.accountId === entry.accountId)) probes.delete(key);
+      for (const [key, list] of probes) {
+        if ((filter.providerId && filter.providerId !== list.providerId) || (filter.accountId && filter.accountId !== list.accountId)) continue;
+        if (filter.refresh) list.pending = list.result = undefined;
+        else probes.delete(key);
+      }
     },
 
     startTurn(ctx: TurnContext): TurnHandle {

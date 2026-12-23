@@ -55,7 +55,8 @@ export function mergeProxyModels(native: ModelInfo[], proxy: ModelInfo[], protoc
     const id = protocol === 'codex-appserver' || protocol === undefined ? nativeModelId(row.id) : row.id;
     const key = models.has(row.id) ? row.id : id;
     const listed = models.get(key);
-    if (listed) models.set(key, fillModelCapabilities(listed, row));
+    // A Claude row is `legacy` for being gone from the CLI's list: one the gateway lists is on offer.
+    if (listed) models.set(key, { ...fillModelCapabilities(listed, row, claude), ...(claude ? { legacy: row.legacy } : {}) });
     else models.set(row.id, native.length ? { ...row, default: false } : row);
   }
   return [...models.values()].map(publicModel);

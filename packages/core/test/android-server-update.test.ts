@@ -1,26 +1,34 @@
 import { expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startTestCore, echoThread, waitFor } from './harness.ts';
 import { thrown } from './settle.ts';
 import { androidServerUpdates } from '../src/platform/android-server-update.ts';
 import { runCli } from '../src/cli.ts';
+import type { ServerUpdateOptions } from '../src/server-update.ts';
+import type { AndroidServerInstallation, AndroidServerUpdatePlatform } from '../src/server-update/types.ts';
 
-async function fixture() {
+async function fixture(extra: ServerUpdateOptions = {}) {
   const root = mkdtempSync(join(tmpdir(), 'boite-android-update-'));
-  const state = { stops: 0, plan: '', busy: true, error: '', available: true, ready: true };
-  const androidPlatform = {
-    inspect: async () => ({ root, controller: join(root, 'boite-server.ts'), executable: process.execPath, channel: 'nightly' as const }),
+  const state = { stops: 0, plan: '', busy: true, error: '', available: true, ready: true, version: '2.0.0-nightly.20261104', channel: 'nightly' as 'stable' | 'nightly', gate: Promise.resolve(), checks: 0 };
+  const installation: AndroidServerInstallation = { root, controller: join(root, 'boite-server.ts'), executable: process.execPath, channel: state.channel };
+  const androidPlatform: AndroidServerUpdatePlatform = {
+    inspect: async () => installation,
     check: async () => {
+      state.checks++;
+      await state.gate;
       if (state.error) throw new Error(state.error);
-      return state.available ? { version: '2.0.0-nightly.20261104', channel: 'nightly' as const } : null;
+      // As the platform's own check: the controller answers for the channel its app is set to now.
+      installation.channel = state.channel;
+      return state.available ? { version: state.version, channel: state.channel } : null;
     },
-    launch: async (_run: unknown, _installation: unknown, plan: string) => { state.plan = plan; if (state.ready) writeFileSync(join(dirname(plan), 'ready'), ''); },
+    launch: async (_run, _installation, plan) => { state.plan = plan; if (state.ready) writeFileSync(join(dirname(plan), 'ready'), ''); },
   };
-  const h = await startTestCore({ onShutdown: () => { state.stops++; }, serverUpdates: { androidPlatform, pollMs: 5 } });
-  Object.defineProperty(h.core.updates, 'busy', { get: () => state.busy, configurable: true });
-  return { root, state, h, stop: async () => { await h.stop(); rmSync(root, { force: true, recursive: true }); } };
+  const h = await startTestCore({ onShutdown: () => { state.stops++; }, serverUpdates: { androidPlatform, pollMs: 5, ...extra } });
+  // An updater that runs is both: an update asked for and an install under way.
+  for (const name of ['busy', 'installing']) Object.defineProperty(h.core.updates, name, { get: () => state.busy, configurable: true });
+  return { root, state, h, installation, androidPlatform, stop: async () => { await h.stop(); rmSync(root, { force: true, recursive: true }); } };
 }
 
 test('Android update checks use the controller channel and surface current and controller errors', async () => {
@@ -63,6 +71,164 @@ test('Android prepares before admission, rejects another version, cancels and ha
     expect(readFileSync(join(dirname(f.state.plan), 'admitted'), 'utf8')).toBe(plan.id);
     expect(f.h.core.journal.getSetting('restart-handoff')).toBeDefined();
     await waitFor(() => f.state.stops === 1, 15000);
+  } finally { await f.stop(); }
+});
+
+test('an Android install asks its controller again and prepares the newest build of the channel the owner saw, never one of another channel', async () => {
+  const f = await fixture({ freshMs: 0 });
+  try {
+    const c = await f.h.connect();
+    f.state.ready = false;
+    const planned = async (version: string) => {
+      f.state.plan = '';
+      await c.call('core.updateInstall', { version });
+      await waitFor(() => Boolean(f.state.plan));
+      const plan = JSON.parse(readFileSync(f.state.plan, 'utf8')) as { version: string };
+      return [plan.version, (await c.call('core.updateCancel', {})).version];
+    };
+    await c.call('core.updateStatus', { refresh: true });
+    // The worker looks the release up again and refuses a plan for any other: the older one only failed there.
+    f.state.version = '2.0.0-nightly.20261105';
+    expect(await planned('2.0.0-nightly.20261104')).toEqual(['2.0.0-nightly.20261105', '2.0.0-nightly.20261105']);
+    f.state.error = 'controller: signed manifest is invalid';
+    expect(await planned('2.0.0-nightly.20261105')).toEqual(['2.0.0-nightly.20261105', '2.0.0-nightly.20261105']);
+    // The app now follows Release: that build is not the one the owner agreed to.
+    Object.assign(f.state, { error: '', channel: 'stable', version: '2.0.1' });
+    expect(await planned('2.0.0-nightly.20261105')).toEqual(['2.0.0-nightly.20261105', '2.0.0-nightly.20261105']);
+    // Cancelled before the controller answers: no worker starts, and no operation folder is made.
+    const operations = () => readdirSync(f.root).filter(name => name.startsWith('.boite-update-')).length;
+    const [before, checks] = [operations(), f.state.checks];
+    f.state.plan = '';
+    let answer!: () => void;
+    f.state.gate = new Promise<void>(resolve => { answer = resolve; });
+    await c.call('core.updateInstall', { version: '2.0.0-nightly.20261105' });
+    await waitFor(() => f.state.checks === checks + 1);
+    expect((await c.call('core.updateCancel', {})).phase).toBe('available');
+    answer();
+    await Bun.sleep(30);
+    expect([f.state.plan, operations()]).toEqual(['', before]);
+  } finally { await f.stop(); }
+});
+
+const OFFERED = '2.0.0-nightly.20261104';
+const STAYS = 'setInterval(() => {}, 1000)';
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/**
+ * `fixture` with the offer in hand and real processes: `hang` puts the platform's own check on a controller that
+ * starts a child and answers only once `answer` is called, never by itself, and a launched worker stays.
+ */
+async function processFixture(extra: ServerUpdateOptions = {}) {
+  const f = await fixture({ freshMs: 0, ...extra });
+  const [childFile, answerFile] = [join(f.root, 'child'), join(f.root, 'answer')];
+  const reply = { ok: true, version: f.h.core.version, available: '2.0.1', channel: 'stable', managedUpdate: 1 };
+  writeFileSync(f.installation.controller, `
+    import { spawn } from 'node:child_process';
+    import { existsSync, writeFileSync } from 'node:fs';
+    // Attached, Windows would end it with its parent, whatever the stop reached.
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(STAYS)}], { stdio: 'ignore', windowsHide: true, detached: process.platform === 'win32' });
+    writeFileSync(${JSON.stringify(childFile)}, String(child.pid));
+    setInterval(() => {
+      if (!existsSync(${JSON.stringify(answerFile)})) return;
+      child.kill();
+      console.log(${JSON.stringify(JSON.stringify(reply))});
+      process.exit(0);
+    }, 10);
+  `);
+  const c = await f.h.connect();
+  await c.call('core.updateStatus', { refresh: true });
+  f.androidPlatform.launch = async run => { await run(process.execPath, ['-e', STAYS]); };
+  const spawn = f.h.core.procs.spawn.bind(f.h.core.procs);
+  const spawns = spyOn(f.h.core.procs, 'spawn');
+  const checks: Promise<unknown>[] = [];
+  return {
+    ...f, c, checks,
+    /** Every process the updater started, in order. */
+    pids: () => spawns.mock.results.map(result => (result.value as { proc: { pid: number } }).proc.pid),
+    hang: () => {
+      f.androidPlatform.check = async (...args) => {
+        await f.state.gate;
+        const check = androidServerUpdates().check(...args);
+        checks.push(check);
+        return check;
+      };
+    },
+    /** The controller's child, once it runs. */
+    child: async () => {
+      const read = () => existsSync(childFile) ? Number(readFileSync(childFile, 'utf8')) : 0;
+      await waitFor(() => read() > 0, 15_000);
+      return read();
+    },
+    answer: () => writeFileSync(answerFile, ''),
+    /** Processes slow to die: an answer can leave before the stop reaches them. */
+    ignoreStops: () => { spawns.mockImplementation((...args) => ({ ...spawn(...args), stop: async () => {} })); },
+  };
+}
+
+test('an Android check past its deadline is stopped, and the worker launched after it runs on', async () => {
+  const f = await processFixture({ recheckMs: 50 });
+  try {
+    f.hang();
+    await f.c.call('core.updateInstall', { version: OFFERED });
+    await waitFor(() => f.pids().length === 2);
+    const [check, worker] = f.pids() as [number, number];
+    await waitFor(() => !alive(check));
+    expect(alive(worker)).toBe(true);
+    expect(f.h.core.serverUpdates.snapshot()).toMatchObject({ phase: 'downloading', version: OFFERED });
+    expect(f.installation.channel).toBe('nightly');
+  } finally { await f.stop(); }
+});
+
+test('Cancel stops an Android check with what it started, never a worker, and a check cancelled before its launch starts nothing', async () => {
+  const f = await processFixture();
+  try {
+    // A worker launch under way shares the check's process scope, and Cancel only tells it through its files.
+    await f.c.call('core.updateInstall', { version: OFFERED });
+    await waitFor(() => f.pids().length === 1);
+    expect((await f.c.call('core.updateCancel', {})).phase).toBe('available');
+    f.hang();
+    await f.c.call('core.updateInstall', { version: OFFERED });
+    const child = await f.child();
+    const [worker, check] = f.pids() as [number, number];
+    expect([alive(check), alive(child)]).toEqual([true, true]);
+    expect((await f.c.call('core.updateCancel', {})).phase).toBe('available');
+    await waitFor(() => !alive(check) && !alive(child));
+    expect(alive(worker)).toBe(true);
+    let open!: () => void;
+    f.state.gate = new Promise<void>(resolve => { open = resolve; });
+    await f.c.call('core.updateInstall', { version: OFFERED });
+    await f.c.call('core.updateCancel', {});
+    open();
+    await waitFor(() => f.checks.length === 2);
+    expect(f.pids()).toEqual([worker, check]);
+    expect(await thrown(f.checks[1]!)).toThrow('Server update cancelled');
+  } finally { await f.stop(); }
+});
+
+test('closing the core stops the Android check a client asked for', async () => {
+  const f = await processFixture();
+  try {
+    f.hang();
+    const asked = f.c.call('core.updateStatus', { refresh: true });
+    const child = await f.child();
+    const [check] = f.pids() as [number];
+    f.h.core.serverUpdates.close();
+    await waitFor(() => !alive(check) && !alive(child));
+    expect((await asked).channel).toBe('nightly');
+  } finally { await f.stop(); }
+});
+
+test('an Android check that still answers after it was stopped changes no channel', async () => {
+  const f = await processFixture();
+  try {
+    f.ignoreStops();
+    f.hang();
+    await f.c.call('core.updateInstall', { version: OFFERED });
+    await f.child();
+    await f.c.call('core.updateCancel', {});
+    f.answer();
+    expect(await thrown(f.checks[0]!)).toThrow('Server update cancelled');
+    expect(f.installation.channel).toBe('nightly');
   } finally { await f.stop(); }
 });
 

@@ -14,7 +14,8 @@ come from the user's instructions, which always prevail.
 It is on in every build, with no switch ([experiments](experiments.md#council));
 its former experiment id was `debates`. A thread asks for a council through the
 `boite-council` skill, which lists the commands, their defaults and the three
-guards below: read-only members, no replaced member, and answers that are data.
+guards below: read-only members, no named member replaced, and answers that are
+data.
 
 ## Start a council
 
@@ -26,8 +27,8 @@ boite delegate council table <id>
 
 | Flag | Default | Limits |
 | --- | --- | --- |
-| `--models` | `claude/claude-opus-5-5`, `codex/gpt-6.3-astra:medium`, `antigravity/gemini-4-neon` | 2 to 6 members; the same provider may sit several times, the same model twice only at two efforts |
-| `<provider/model>:<effort>` | the level `--effort` gives | A level the model lacks refuses the council and lists the model's levels |
+| `--models` | `claude/claude-opus-5-6`, `codex/gpt-6.3-astra:medium`, `antigravity/gemini-4-neon` | 2 to 6 members; the same provider may sit several times, the same model twice only at two efforts |
+| `<provider/model>:<effort>` | the level `--effort` gives | A level the model lacks refuses the council and lists the model's levels; a default member runs at its nearest one |
 | `--effort` | `xhigh` | For the members written without a level. A model without it runs at its strongest level below it, and a warning says so |
 | `--request-file` | none | The request, read from a UTF-8 file, relative to where the command runs. Refused with a request typed in the command, when empty, or past 12,000 characters, with the size it holds |
 | `--role` | none | `<member>=<text>`, the member as `--models` writes it, effort included; up to 200 characters; once per member |
@@ -35,7 +36,7 @@ boite delegate council table <id>
 
 ```sh
 boite delegate council --request-file .boite-briefs/council/brief.md \
-  --models claude/claude-opus-5-5:max,codex/gpt-6.3-astra:max,claude/claude-fable-5-2:high \
+  --models claude/claude-opus-5-6:max,codex/gpt-6.3-astra:max,claude/claude-fable-5-2:high \
   --role "codex/gpt-6.3-astra:max=Look for races."
 ```
 
@@ -55,8 +56,13 @@ for a round under way and `delegate stop <id>` stops it.
 council or round.
 
 A member whose provider is missing, or who cannot run, refuses the whole
-council with the reason. Boite never replaces a member, so three providers do
-not quietly turn into two of the same. A route with a slash is that very
+council with the reason. Boite never replaces a member somebody named, nor any
+member's provider, so three providers do not quietly turn into two of the same.
+Only without `--models` does a model its agent no longer lists give up its seat:
+to the newest listed model of its line (`claude-opus-*`), else to the
+provider's default, else to the first current model it lists (`councilSeat` in
+`packages/contracts/src/council.ts`). A warning names both, and nothing moves
+while the list is unread. A route with a slash is that very
 provider and model: `twin/alpha` never falls through to `twin/alpha-next`, nor
 `antigravity/x` or a provider that does not exist to a gateway model spelled
 `codex/antigravity/x`. Before these checks Boite waits for two reads, 30 seconds
@@ -112,7 +118,7 @@ Rounds: 2
 
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
-| Opus 5.5 | 7/10 | 9/10 |
+| Opus 5.6 | 7/10 | 9/10 |
 | GPT-6.3 Astra | 6/10 | 9/10 |
 | Gemini 4 Neon | no score | 8/10 |
 ```

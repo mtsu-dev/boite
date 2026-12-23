@@ -15,7 +15,9 @@
    * A card asking the user to change one setting of a persistent agent
    * (`agents.settings.request`). Apply goes through `agents.settings.apply`;
    * the core settles the card once the agent's setting moved, from here or
-   * from its settings page. A card drawn before its key was retired
+   * from its settings page. A paired device applies the card as it stands,
+   * once that machine's core says so (`deviceAgentSettings`); an older core
+   * leaves it Refuse alone. A card drawn before its key was retired
    * (`projects`, `eventWakes`) grants nothing: it offers Refuse alone.
    */
   let {
@@ -55,6 +57,8 @@
   const heading = $derived(fill(words.heading, { name: setting.agentName }));
   /** A key that is no setting any more: Apply would be refused, so the card offers none. */
   const retired = $derived(!(AGENT_SETTING_KEYS as readonly string[]).includes(setting.key));
+  /** The machine that holds the thread takes this client's Apply: always the owner's, a paired device's once its core allows one. */
+  const applies = $derived(store.owner || store.core?.features?.deviceAgentSettings === true);
   const canShow = $derived(store.owner && experimentOn('resident-agents'));
 
   /** An answer's value always names the provider; a card's own values only once it says so (`modelRefs`). */
@@ -64,7 +68,7 @@
 
   async function apply(): Promise<void> {
     const client = store.client;
-    if (busy || !client || retired) return;
+    if (busy || !client || retired || !applies) return;
     busy = true;
     try {
       await client.call('agents.settings.apply', { threadId, questionId });
@@ -146,7 +150,7 @@
         </div>
       {/if}
     {/if}
-    {#if !store.owner}
+    {#if !applies}
       <p class="hint" data-testid="agent-setting-guest-hint">{words.guestHint}</p>
     {/if}
 
@@ -156,7 +160,7 @@
       {#if canShow}
         <button type="button" class="secondary" data-testid="agent-setting-show" onmousedown={keepFocus} onclick={show}><span class="ui-label">{words.show}</span></button>
       {/if}
-      {#if store.owner && !retired}
+      {#if applies && !retired}
         <button type="button" class="primary" data-testid="agent-setting-apply" disabled={busy} onmousedown={keepFocus} onclick={apply}><span class="ui-label">{words.apply}</span></button>
       {/if}
     </DecisionActions>

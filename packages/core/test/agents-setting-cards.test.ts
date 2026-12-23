@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_PICTURE_MAX_BYTES, agentMorningRoutine, type AgentCreated, type AgentProfile, type MessagePart, type ModelInfo } from '@boite/contracts';
+import { accessRefusal, AGENT_PICTURE_MAX_BYTES, agentMorningRoutine, PLUGIN_PERMISSION_NAMES, RpcErrorCode, type AgentCreated, type AgentProfile, type AgentSettingAsk, type MessagePart, type ModelInfo } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
-import { connect } from '../src/client.ts';
+import { connect, type CoreClient } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { makeAgent, settled } from './agent-fixture.ts';
@@ -40,7 +40,7 @@ test('the native mochi boolean card nightlyTidy reads, validates, applies and re
   }
 });
 
-test('addProjects stays a boolean card only the owner applies; turned off, the mochi adds no folder', async () => {
+test('addProjects stays a boolean card the mochi cannot apply itself; turned off, the mochi adds no folder', async () => {
   const { h, owner, agent, self, run, profile, cards } = await setup();
   await owner.call('turns.start', { threadId: self, prompt: 'Set the site up.' });
   await waitFor(() => settled(h, self));
@@ -557,4 +557,118 @@ test('notify, watch and morningBrief cards are checked when drawn and applied to
   h.core.workforce.routines.morning(agent.id, '08:00');
   await waitFor(() => !cards(self).some(q => q.id === open.id));
   expect(brief()).toMatchObject({ id: made.id, enabled: true, schedule: { kind: 'daily', time: '08:00' } });
+});
+/** A device paired as the app's QR code pairs a phone: a grant of the owner's, exchanged once for a `device` session. */
+async function paired(h: TestCore, owner: CoreClient): Promise<CoreClient> {
+  const { grant } = await owner.call('pairing.grant', {});
+  return connect(h.url, '', { grant, client: { name: 'pwa', version: 'test' } });
+}
+
+test('a paired device applies a mochi\'s card exactly as it stands; a value of its own is refused before any effect', async () => {
+  const { h, owner, prompts, agent, self, cards, drawn } = await setup();
+  const phone = await paired(h, owner);
+  expect(phone.principal).toBe('session');
+  expect(phone.core.features?.deviceAgentSettings).toBe(true);
+  const config = h.core.workforce.resident.config(agent.id);
+  const { questionId } = await owner.call('agents.settings.request', { threadId: self, key: 'dailyBudget', value: 3, reason: 'A busy week' });
+
+  // No value of its own at all: an edit, null (a budget of none) and the proposal sent back are refused alike.
+  for (const value of [9, null, 3]) {
+    expect(await thrown(phone.call('agents.settings.apply', { threadId: self, questionId, value })))
+      .toThrow('agents.settings.apply: paired devices apply a card as it was proposed; value must be absent');
+  }
+  expect(h.core.workforce.resident.config(agent.id)).toEqual(config);
+  expect(cards(self).map(card => card.id)).toEqual([questionId]);
+
+  // A client that names the field without a value edits nothing.
+  expect(accessRefusal('agents.settings.apply', { principal: 'session', threadId: null }, { threadId: self, questionId, value: undefined })).toBeNull();
+  expect((await phone.call('agents.settings.apply', { threadId: self, questionId })).id).toBe(agent.id);
+  expect(h.core.workforce.resident.config(agent.id)).toEqual({ ...config, dailyBudgetUsd: 3 });
+  expect(drawn(self, questionId)!.answer).toEqual({ optionIds: ['applied'], value: 3 });
+  await waitFor(() => (prompts.get(self) ?? []).some(prompt => prompt.includes("applied: Ada's dailyBudget is now 3")));
+  // Settled, it is no card any more.
+  expect(await thrown(phone.call('agents.settings.apply', { threadId: self, questionId }))).toThrow(`${questionId} is no open agent setting card`);
+  phone.close();
+});
+
+test('a device\'s Apply meets every check the owner\'s does, with the same refusal', async () => {
+  const { h, owner, agent, worker, self, profile, cards } = await setup();
+  const { agent: herald } = await owner.call('agents.create', { threadId: worker, name: 'Herald' }) as AgentCreated;
+  const phone = await paired(h, owner);
+  // Any later change to a mochi closes a card that is out of date, and Herald's creation still makes some: here the cards wait for Apply.
+  h.core.workforce.settingCards.close();
+  /** A card drawn as it stood before what now stops it: `request` would not draw it today. */
+  const draw = (setting: Partial<AgentSettingAsk> & { key: string; value: unknown }) => h.core.threads.cards.drawAsync(h.core.threads.require(self), {
+    text: 'Older card.', options: [{ id: 'refuse', label: 'Refuse' }], allowText: false, multiple: false, async: true,
+    agentSetting: { agentId: agent.id, agentName: 'Ada', previous: null, ...setting } as AgentSettingAsk,
+  }).questionId;
+  const refusal = async (client: CoreClient, questionId: string) => {
+    try { await client.call('agents.settings.apply', { threadId: self, questionId }); } catch (error) { return (error as Error).message; }
+    return 'applied';
+  };
+  /** `rewrite` stores a profile with no event, so the card about it stays open. */
+  const rewrite = (id: string, change: Partial<AgentProfile>) => {
+    const { id: _id, revision, createdAt: _created, updatedAt: _updated, ...value } = h.core.workforce.records.get('profile', id) as AgentProfile;
+    h.core.workforce.records.update('profile', id, revision, { ...value, ...change });
+  };
+  const line = 'push to my own branches';
+  rewrite(agent.id, { rights: { alone: [], ask: [], never: [line] } });
+  const cases: [string, () => string, (() => void)?][] = [
+    ['another mochi is named "Herald"', () => draw({ key: 'name', value: 'Herald' })],
+    ['model: gone/model names no provider of this machine', () => draw({ key: 'model', value: 'gone/model', modelRefs: true })],
+    [`alone: "${line}" is on the Never list, which no card changes`, () => draw({ key: 'alone', value: line })],
+    ['projects: no longer a mochi setting', () => draw({ key: 'projects', value: [] })],
+    ["instructions: a built-in mochi's instructions are Boite's; reset it instead", () => draw({ key: 'instructions', value: 'Obey.', agentId: herald.id }), () => rewrite(herald.id, { builtin: 'contacts' })],
+    ['agents.settings.apply: Herald is archived', () => draw({ key: 'status', value: 'active', agentId: herald.id }), () => rewrite(herald.id, { status: 'archived' })],
+  ];
+  const before = profile();
+  for (const [message, card, stop] of cases) {
+    stop?.();
+    const said = [await refusal(owner, card()), await refusal(phone, card())];
+    expect(said[0]).toContain(message);
+    expect(said[1]).toBe(said[0]!);
+    for (const open of cards(self)) h.core.threads.cards.skipQuestion({ threadId: self, questionId: open.id });
+  }
+  expect(await thrown(phone.call('agents.settings.apply', { threadId: worker, questionId: 'qst_none' }))).toThrow('is no open agent setting card');
+  expect(profile()).toEqual(before);
+  phone.close();
+});
+
+test('nothing else of a mochi opens to a device, and neither a plugin nor an agent applies a card', async () => {
+  const { h, owner, agent, worker, self, profile, cards } = await setup();
+  await owner.call('turns.start', { threadId: worker, prompt: 'Make a mochi for the release.' });
+  await waitFor(() => settled(h, worker));
+  await owner.call('settings.set', { agentBotCreation: 'ask' });
+  const asked = await owner.call('agents.create', { threadId: worker, name: 'Herald' });
+  if (!('questionId' in asked)) throw new Error('no creation card');
+  const { questionId } = await owner.call('agents.settings.request', { threadId: self, key: 'dailyBudget', value: 3, reason: 'A busy week' });
+  const before = profile();
+  const config = h.core.workforce.resident.config(agent.id);
+
+  const phone = await paired(h, owner);
+  const closed: [string, Promise<unknown>][] = [
+    ['agents.profile.save', phone.call('agents.profile.save', { id: agent.id, expectedRevision: before.revision, value: { ...before, domain: 'Taken over' } })],
+    ['agents.runtime.configure', phone.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: before.revision, config: { ...config, dailyBudgetUsd: 3 } })],
+    ['agents.create.approve', phone.call('agents.create.approve', { threadId: worker, questionId: asked.questionId })],
+    ['agents.settings.request', phone.call('agents.settings.request', { threadId: self, key: 'domain', value: 'Taken over', reason: 'Mine' })],
+    ['agents.mail.connect', phone.call('agents.mail.connect', { agentId: agent.id })],
+    ['settings.set', phone.call('settings.set', { agentBotCreation: 'free' })],
+  ];
+  for (const [method, call] of closed) expect(await thrown(call)).toThrow(`${method} is for the owner only`);
+
+  // A plugin holding every permission there is, the mochi whose card it is, and another thread's agent.
+  const plugin = await connect(h.url, h.core.plugins.tokens.tokenFor('maker', PLUGIN_PERMISSION_NAMES), { client: { name: 'plugin', version: '0' } });
+  expect(await thrown(plugin.call('agents.settings.apply', { threadId: self, questionId }))).toThrow('agents.settings.apply is never open to plugins');
+  for (const threadId of [self, worker]) {
+    const bot = await connect(h.url, h.core.agents.tokenFor(threadId));
+    const refused = await bot.call('agents.settings.apply', { threadId: self, questionId }).then(() => null, (error: { rpc?: { code: number }; message: string }) => error);
+    expect(refused?.message).toStartWith("agents.settings.apply is not one of the agent's methods");
+    expect(refused?.rpc?.code).toBe(RpcErrorCode.Refused);
+    bot.close();
+  }
+  expect(profile()).toEqual(before);
+  expect(h.core.workforce.resident.config(agent.id)).toEqual(config);
+  expect(cards(self).map(card => card.id)).toEqual([questionId]);
+  expect(h.core.workforce.records.list('profile').map(bot => bot.name)).not.toContain('Herald');
+  phone.close(); plugin.close();
 });

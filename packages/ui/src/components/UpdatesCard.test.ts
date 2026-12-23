@@ -186,6 +186,24 @@ test('a downloaded release restarts on a confirmed click, and waiting offers a c
   expect(one<HTMLButtonElement>('app-update-nightly')!.disabled).toBe(false);
 });
 
+test('a downloaded release can restart while an agent of this computer waits for a conversation, not while its updater runs', async () => {
+  const { updater } = await app(nightly('ready', '2.0.0-nightly.20261022.2'));
+  const { store } = await machine('local', false);
+  const claude = (waitingFor?: number) => [{ providerId: 'claude', name: 'Claude', route: 'self', current: '1.0.0', latest: '1.1.0',
+    pending: false, skipped: null, state: 'updating', message: null, checkedAt: null, waitingFor }] as never;
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  // A conversation can hold an agent update for hours; the next core picks that update up.
+  store.harnessUpdates = claude(4);
+  flushSync();
+  expect(one<HTMLButtonElement>('updates-run-all')?.textContent).toContain(strings.updateAll.restart);
+  expect(one<HTMLButtonElement>('updates-run-all')!.disabled).toBe(false);
+  for (const running of [0, undefined]) {
+    store.harnessUpdates = claude(running);
+    flushSync();
+    expect(one('updates-run-all')).toBeNull();
+  }
+});
+
 test("another machine's update is listed under the app's, starts with the same button, and can be cancelled while it waits", async () => {
   const { updater } = await app(nightly('current'));
   const server = await machine('builder', true);

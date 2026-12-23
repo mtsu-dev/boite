@@ -67,14 +67,15 @@ export const TOOL_TIMEOUT_SEC = 900;
 const STDERR_KEPT = 16_384;
 
 /**
- * `codex app-server --stdio` with every model, network and tool feature off
- * and one MCP server, the signed client. The provider points at a closed
- * local port, so even a turn started by mistake could reach no model.
+ * The `config.toml` of the app-server's private CODEX_HOME: every model,
+ * network and tool feature off and one MCP server, the signed client. The
+ * provider points at a closed local port, so even a turn started by mistake
+ * could reach no model.
  */
-export function appServerArgs(workDir: string, clientPath: string, codexPath: string): string[] {
+export function appServerConfig(workDir: string, clientPath: string, codexPath: string): string {
   const mcp = `{"computer-use" = { command = ${JSON.stringify(clientPath)}, args = ["mcp"], cwd = ${JSON.stringify(workDir)}, enabled = true, startup_timeout_sec = 30, tool_timeout_sec = ${TOOL_TIMEOUT_SEC}, env = { CODEX_CLI_PATH = ${JSON.stringify(codexPath)} } }}`;
   const provider = '{ name = "Direct dispatch disabled provider", base_url = "http://127.0.0.1:9/v1", wire_api = "responses", request_max_retries = 0, stream_max_retries = 0, supports_websockets = false, requires_openai_auth = false }';
-  const settings = [
+  return [
     'model_provider="direct_disabled"',
     'model="direct-disabled"',
     `model_providers.direct_disabled=${provider}`,
@@ -94,8 +95,8 @@ export function appServerArgs(workDir: string, clientPath: string, codexPath: st
     'history.persistence="none"',
     `mcp_servers=${mcp}`,
     'plugins={}',
-  ];
-  return [...settings.flatMap(setting => ['-c', setting]), 'app-server', '--stdio'];
+    '',
+  ].join('\n');
 }
 
 /** The app-server's whole environment: a private HOME and CODEX_HOME, a system PATH, and the locale. */

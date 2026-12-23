@@ -10,7 +10,8 @@ import { RETRY_CATALOG_MS, STALE_CATALOG_MS } from '../src/providers/probe.ts';
 import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import type { CoreClient } from '../src/client.ts';
 import { activeSubscriptionProxy } from '../src/subscription-proxy.ts';
-import { startTestCore } from './harness.ts';
+import { agentValue } from './agent-fixture.ts';
+import { scriptedClaude, startTestCore } from './harness.ts';
 
 const before: ModelInfo[] = [{ id: 'saved', name: 'Saved', default: true, effort: { levels: [{ id: 'high', label: 'High' }], default: 'high' } }];
 const after: ModelInfo[] = [{ id: 'fresh', name: 'Fresh', default: true }];
@@ -36,14 +37,14 @@ test.each(['claude/claude-fable-5-2', 'claude-fable-5-2'])('a saved Claude catal
 test('another protocol\'s saved list keeps the key it was saved under before pi\'s folder joined it', async () => {
   const core = await startTestCore();
   try {
-    const account = await (await core.connect()).call('accounts.add', { providerId: 'claude', label: 'Saved before the folder' });
-    const provider = core.core.providers.require('claude');
+    const account = await (await core.connect()).call('accounts.add', { providerId: 'muse', label: 'Saved before the folder' });
+    const provider = core.core.providers.require('muse');
     const stored = core.core.journal.getAccount(account.id)!;
-    const executable = core.core.providers.list().loaded.find(summary => summary.id === 'claude')?.executable ?? null;
+    const executable = core.core.providers.list().loaded.find(summary => summary.id === 'muse')?.executable ?? null;
     const login = { status: stored.status, identity: stored.identity, isolationDir: stored.isolationDir };
     const context = createHash('sha256').update(JSON.stringify([provider, executable, activeSubscriptionProxy(core.core, provider), login])).digest('base64url');
-    core.core.journal.setSetting(`model-catalog:${JSON.stringify(['claude', account.id])}`, { context, models: before, probedAt: 1 });
-    expect(readSavedCatalog(core.core, 'claude', account.id)?.models).toEqual(before);
+    core.core.journal.setSetting(`model-catalog:${JSON.stringify(['muse', account.id])}`, { context, models: before, probedAt: 1 });
+    expect(readSavedCatalog(core.core, 'muse', account.id)?.models).toEqual(before);
   } finally {
     await core.stop();
   }
@@ -104,12 +105,12 @@ async function restarted(run: (ctx: { client: CoreClient; accountId: string; rea
   }
 }
 
-test('a Codex or ACP list saved under the older reading of speeds and effort scales is read again', async () => {
+test('a Claude, Codex or ACP list saved under the older reading of speeds and effort scales is read again', async () => {
   const core = await startTestCore();
   try {
     const client = await core.connect();
     await client.call('providers.setEnabled', { providerId: 'opencode-v2', enabled: true });
-    for (const providerId of ['codex', 'opencode-v2']) {
+    for (const providerId of ['claude', 'codex', 'opencode-v2']) {
       const account = await client.call('accounts.add', { providerId, label: 'Saved before the scales' });
       const provider = core.core.providers.require(providerId);
       const stored = core.core.journal.getAccount(account.id)!;
@@ -121,6 +122,57 @@ test('a Codex or ACP list saved under the older reading of speeds and effort sca
     }
   } finally {
     await core.stop();
+  }
+});
+
+test('Claude moving its start level to medium changes no stored choice: thread, subagent profile, mochi and its routine; what named no level follows', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'boite-core-'));
+  const claude = (level: string): ModelInfo[] => [{ id: 'claude-opus-5-5', name: 'Opus 5.5', default: true, effort: { levels: ['low', 'medium', 'high'].map(id => ({ id, label: id })), default: level } }];
+  let listed = claude('high');
+  const restore = setDriver('claude-sdk', { ...getDriver('claude-sdk'), probe: async () => ({ models: listed, probedAt: 1 }), probedModels: () => listed, forgetProbes: () => undefined });
+  const picked = { model: 'claude-opus-5-5', effort: 'high' };
+  try {
+    const first = await startTestCore({ dataDir });
+    const ids = await (async () => {
+      const client = await first.connect();
+      scriptedClaude(first);
+      first.core.providers.require('claude').models = [];
+      const account = await client.call('accounts.add', { providerId: 'claude', label: 'Saved choices' });
+      first.core.journal.putAccount({ ...account, status: 'ok' });
+      const project = await client.call('projects.add', { path: dataDir, name: 'saved' });
+      const route = { providerId: 'claude', accountId: account.id, ...picked };
+      const thread = await client.call('threads.create', { projectId: project.id, title: 'Saved', ...route });
+      const unset = await client.call('threads.create', { projectId: project.id, title: 'Unset', ...route, effort: null });
+      await client.call('delegation.configure', { threadId: thread.id, config: { ...first.core.delegation.config(thread.id), profiles: [{ id: 'reviewer', name: 'Reviewer', ...route }] } });
+      first.core.workforce.setLimits({ paused: true });
+      const agent = await client.call('agents.profile.save', { value: agentValue(account.id, { selection: { ...route, permissionMode: 'default' } }) });
+      const routine = await client.call('agents.routine.save', { value: { agentId: agent.id, name: 'Watch CI', prompt: 'Look at main.', schedule: { kind: 'interval', everyMinutes: 60 }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
+      return { thread: thread.id, unset: unset.id, agent: agent.id, routine: routine.id };
+    })().finally(() => first.stop());
+
+    listed = claude('medium');
+    const second = await startTestCore({ dataDir });
+    try {
+      const { core } = second;
+      const client = await second.connect();
+      scriptedClaude(second);
+      core.providers.require('claude').models = [];
+      const thread = core.threads.require(ids.thread);
+      await client.call('providers.probe', { providerId: 'claude', accountId: thread.accountId, refresh: true });
+      expect(core.threads.require(ids.thread)).toMatchObject(picked);
+      expect(core.threads.require(ids.unset)).toMatchObject({ model: picked.model, effort: null });
+      expect(core.delegation.config(ids.thread).profiles).toMatchObject([picked]);
+      expect(core.delegation.resolve(ids.thread, { profileId: 'reviewer' })).toMatchObject(picked);
+      const session = core.workforce.sessionOf(ids.agent)!.threadId;
+      expect(core.workforce.records.get('profile', ids.agent).selection).toMatchObject(picked);
+      expect(core.threads.require(session)).toMatchObject(picked);
+      expect(core.workforce.records.get('routine', ids.routine)).toMatchObject({ agentId: ids.agent, enabled: true });
+      // A subagent whose request names a model and no level starts on the new one.
+      expect(core.delegation.resolve(ids.unset, { profileId: null, model: 'claude/claude-opus-5-5' })).toMatchObject({ model: picked.model, effort: 'medium' });
+    } finally { await second.stop(); }
+  } finally {
+    restore();
+    await removeDir(dataDir);
   }
 });
 
