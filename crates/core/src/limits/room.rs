@@ -6,6 +6,7 @@ use crate::{
     error::Result,
     gateway::{self, quotas},
     store::{Db, Document},
+    turns,
 };
 use api::{
     Time,
@@ -36,15 +37,24 @@ pub async fn ask(app: &'static App, thread: &Thread) -> Result<Room> {
 /// The accounts of a gateway pay for it, rather than its own.
 fn is_pooled(db: &Db, app: &App, thread: &Thread) -> Result<bool> {
     let served = gateway::of(db, &*app.providers.get(&thread.provider_id)?)?;
-    Ok(served.is_some_and(|gateway| gateway.pays() || model(thread).starts_with("douane/")))
+    let is_douane = thread.model.as_deref().is_some_and(|model| model.starts_with("douane/"));
+    Ok(served.is_some_and(|gateway| gateway.pays() || is_douane))
 }
 
-fn model(thread: &Thread) -> &str {
-    thread.model.as_deref().unwrap_or_default()
+/// The model that would answer. Where nobody chose one, Codex takes the one of its own settings, and said which it was.
+fn model(db: &Db, thread: &Thread, speaks: &str) -> Result<String> {
+    let chosen = thread.model.clone().unwrap_or_default();
+    if speaks != "codex-appserver" || !matches!(&*chosen, "" | "default") {
+        return Ok(chosen);
+    }
+    let ran = turns::last(db, thread.id)?.map(|turn| turn.execution);
+    let ran = ran.filter(|ran| ran.provider_id == thread.provider_id && ran.model == thread.model);
+    Ok(ran.and_then(|ran| ran.effective_model).unwrap_or(chosen))
 }
 
 pub fn known(db: &Db, app: &App, thread: &Thread) -> Result<Room> {
-    let (provider, model) = (app.providers.get(&thread.provider_id)?, model(thread));
+    let provider = app.providers.get(&thread.provider_id)?;
+    let model = &*model(db, thread, &provider.speaks)?;
     if is_pooled(db, app, thread)? {
         let pools = quotas::kept(db)?.providers;
         let Some(pool) = pool_of(&pools, &provider.id, &provider.speaks, model) else { return Ok(Room::Unknown) };
@@ -76,7 +86,8 @@ pub fn first_back(db: &Db, app: &App, thread: &Thread) -> Result<Option<Time>> {
     if !is_pooled(db, app, thread)? {
         return Ok(None);
     }
-    let (provider, model) = (app.providers.get(&thread.provider_id)?, model(thread));
+    let provider = app.providers.get(&thread.provider_id)?;
+    let model = &*model(db, thread, &provider.speaks)?;
     let pools = quotas::kept(db)?.providers;
     Ok(pool_of(&pools, &provider.id, &provider.speaks, model).and_then(|pool| pool_room(pool, model, Time::now()).1))
 }

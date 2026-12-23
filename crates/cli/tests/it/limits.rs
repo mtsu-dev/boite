@@ -2,6 +2,7 @@
 
 mod others;
 mod resets;
+mod spark;
 
 use crate::{
     core::{Core, Folder, script, soon},
