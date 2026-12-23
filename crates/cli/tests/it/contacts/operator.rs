@@ -131,9 +131,12 @@ pub async fn operated(host: Person, mut guest: Person) -> (Side, Side) {
     let (host, [host_id, guest_id]) = meet(host, &mut guest).await;
     let mut ada = Side::new(host, &host_id, "I paint the shed").await;
     let mut bob = Side::new(guest, &guest_id, "I buy the paint").await;
-    let (of_ada, of_bob) = (json!(ada.operator), json!(bob.operator));
-    ada.until(|state| state["contacts"][0]["bot"]["threadId"] == of_bob).await;
-    bob.until(|state| state["contacts"][0]["bot"]["threadId"] == of_ada).await;
+    let knows = |state: &Value, of: ThreadId| {
+        state["contacts"].as_array().unwrap().iter().any(|one| one["bot"]["threadId"] == json!(of))
+    };
+    let (of_ada, of_bob) = (ada.operator, bob.operator);
+    ada.until(|state| knows(state, of_bob)).await;
+    bob.until(|state| knows(state, of_ada)).await;
     (ada, bob)
 }
 
