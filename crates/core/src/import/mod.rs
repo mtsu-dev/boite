@@ -11,6 +11,7 @@
 //!
 //! What cannot be read is told, and stays there.
 
+mod afar;
 mod agents;
 mod archive;
 mod beside;

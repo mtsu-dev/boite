@@ -40,11 +40,11 @@ pub struct Place {
     pub origin: Origin,
     pub since: Time,
     /// Since when it is archived, or when its machine last said something else of it.
-    seen: Time,
-    revision: i64,
+    pub seen: Time,
+    pub revision: i64,
     pub row: Row,
-    gone: Option<i64>,
-    quiet: u32,
+    pub gone: Option<i64>,
+    pub quiet: u32,
 }
 
 fn all(db: &Db, which: &str, mochi: MochiId, id: &str) -> Result<Vec<Place>> {
@@ -68,7 +68,7 @@ fn find(db: &Db, mochi: MochiId, machine: &str, thread: ThreadId) -> Result<Opti
     Ok(all.into_iter().find(|place| place.machine == machine))
 }
 
-fn put(tx: &mut Tx, mochi: MochiId, place: &Place) -> Result<()> {
+pub fn put(tx: &mut Tx, mochi: MochiId, place: &Place) -> Result<()> {
     let Place { machine, origin, since, seen, revision, row, gone, quiet } = place;
     let sql = "INSERT OR REPLACE INTO desk_there
         (mochi, machine, thread, origin, since, seen, revision, row, gone, quiet)
@@ -84,7 +84,7 @@ fn put(tx: &mut Tx, mochi: MochiId, place: &Place) -> Result<()> {
 }
 
 /// What a machine says of a conversation, no longer than it has to be.
-fn fit(row: Row) -> Row {
+pub fn fit(row: Row) -> Row {
     let short = |text: String, most| short(&text, most);
     let (title, project) = (short(row.title, 300), row.project.map(|name| short(name, 200)));
     Row { title, project, branch: row.branch.map(|name| short(name, 300)), machine: None, ..row }

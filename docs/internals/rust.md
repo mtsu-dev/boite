@@ -454,9 +454,11 @@ as it is here.
   that a conversation has at other accounts go on too (`agents.rs`, `left.rs`). A
   job of BoiteOS that ended meanwhile wakes it.
 - The other machines of the group hear what they had yet to hear (`group.rs`):
-  stops of subagents, and how those stand that work here. A mochi that waited to
-  go to one goes. A pass that a mochi had going is over, and the mochi gets back
-  what that one was told.
+  stops of subagents, and how those stand that work here. A mochi of another
+  machine still hears of the conversations that it started here, and one of this
+  machine still follows those that it has there (`afar.rs`). A mochi that waited
+  to go to one goes. A pass that a mochi had going is over, and the mochi gets
+  back what that one was told.
 - A key of the old Boite that is there and cannot be read stops the first start,
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.
