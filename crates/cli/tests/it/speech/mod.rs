@@ -185,6 +185,26 @@ async fn a_service_hears_a_dictation_and_its_key_stays_in_one_file() {
 }
 
 #[tokio::test]
+async fn a_dictation_ends_with_its_own_connection_only() {
+    let folder = Folder::new();
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let core = Core::start_with(&folder, [("BOITE_WEB", service.local_addr().unwrap().to_string())]).await;
+    let status = configure(&core, json!({ "engine": "api", "groqKey": KEY })).await.unwrap();
+    let (other, events) = core.another().await;
+    let speaks = dictation(&status, "one");
+    let asks = tokio::spawn(async move { other.call::<Transcribe>(&speaks).await.map(|heard| heard.text) });
+    let (_, _, mut to) = asked(&service).await;
+    // The same name on another connection is another dictation.
+    core.call::<Cancel>(CancelParams { request_id: "one".into() }).await;
+    let waits = tokio::time::timeout(std::time::Duration::from_millis(200), to.read(&mut [0])).await;
+    assert!(waits.is_err(), "it is still wanted");
+    asks.abort();
+    drop(events);
+    assert_eq!(to.read(&mut [0]).await.unwrap(), 0, "nobody waits for it any more");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_choice_that_makes_no_sense_waits_for_another_one() {
     let folder = Folder::new();
     let file = folder.data().join("speech.json");
