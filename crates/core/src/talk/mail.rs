@@ -66,10 +66,11 @@ pub struct Sent {
 
 /// A letter from here to a conversation of another machine, which has no title before that one answered.
 pub fn letter(tx: &Tx, from: &Thread, to: Address, text: String) -> Result<Letter> {
-    let machine = links::machine(tx, &to.core_id)?.card.name;
-    if let Some(why) = held(tx, from, &to.core_id)? {
+    // What the owner allows comes first, then whether the machine is known at all, which has its own words.
+    if let Some(why) = held(tx, from, &to.core_id)?.filter(|why| *why != REVOKED) {
         refuse!("{why}");
     }
+    let machine = links::machine(tx, &to.core_id)?.card.name;
     let to_title = to.thread_id.to_string();
     let letter = letters::new(tx, letters::name(), Origin::Agent, from, from, text);
     Ok(Letter { to, to_title, to_machine: machine, status: LetterStatus::Queued, ..letter })
@@ -240,6 +241,7 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
         let kept = Letter {
             origin: Origin::Agent,
             checkpoint: None,
+            quiet: None,
             from: Correspondent { machine: from.card.name.clone(), ..letter.from },
             to: Address { core_id: HERE.into(), thread_id: to.id.into() },
             to_title: to.title,

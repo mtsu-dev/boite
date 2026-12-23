@@ -3,7 +3,7 @@
 
 use crate::{
     AGENT,
-    Audience::Everyone,
+    Audience::Members,
     DEVICE, ProjectId, ThreadId, Time,
     call::{events, methods},
     none,
@@ -22,7 +22,7 @@ methods! {
 }
 
 events! {
-    Changed = "incidents.changed", |_| Everyone, DEVICE | AGENT;
+    Changed = "incidents.changed", |told| Members(told.project_id), DEVICE | AGENT;
 }
 
 /// Characters of each text, tags of one incident, changes it remembers, open ones an agent may leave, and how many an

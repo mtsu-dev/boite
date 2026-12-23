@@ -306,7 +306,7 @@ async fn a_model_changes_between_two_prompts() {
     let gone = json!({ "threadId": thread, "model": "stage/none" });
     let refused = core.refused::<threads::Update>(gone).await;
     assert!(refused.message.contains("does not offer stage/none"), "{refused:?}");
-    scene.folder.choose(thread, "stage/none");
+    scene.folder.is_on(thread, "stage/none", "high");
     let error = core.turn(thread, "and now").await.error.unwrap();
     assert!(error.contains("stage/none"), "{error}");
     core.stop().await;

@@ -70,6 +70,7 @@ pub fn control(tx: &mut Tx, asked: &ControlParams) -> Result<()> {
                 refuse!("the run finished; start it again instead");
             }
             step.map(|step| place(&run, step, "stepId")).transpose()?;
+            refuse_held(tx, &run)?;
             if !advance::retry(&mut run, step) {
                 refuse!("there is no failed or stopped execution to retry");
             }

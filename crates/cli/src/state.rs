@@ -1,10 +1,10 @@
-//! `boite state`: what the user sees in the app, one page at a time, or the most of each.
+//! `boite state`: what the user sees in the app, for an agent that is asked about it.
 
 use crate::{
-    boite::{Boite, Said},
-    settings,
+    boite::{Boite, Said, word},
+    settings, usage,
 };
-use anyhow::{Result, bail};
+use anyhow::Result;
 use api::{
     Time,
     agent::{
@@ -12,191 +12,199 @@ use api::{
         Task, Updates, Version, Way,
     },
 };
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::json;
 
 const USAGE: &str =
     "usage: boite state [settings [page|key]|limits|machines|updates|inbox|tasks|version|route] [--json]";
 
-pub async fn read(mut boite: Boite) -> Result<Said> {
-    let wanted = boite.args.words.first().cloned().unwrap_or("summary".into());
-    if wanted == "settings" {
-        boite.args.words.remove(0);
-        return settings::list(boite).await;
+pub async fn state(boite: Boite) -> Result<Said> {
+    let words = &boite.args.words;
+    let wanted = words.first().map_or("summary", String::as_str);
+    if wanted == "settings" && words.len() <= 2 {
+        return settings::explained(&boite, words.get(1).map(String::as_str)).await;
     }
-    let Ok(domain) = serde_json::from_value::<Domain>(json!(wanted)) else { bail!(USAGE) };
-    if boite.args.words.len() > 1 {
-        bail!(USAGE);
-    }
-    let reading = boite.call::<State>(StateParams { thread_id: boite.thread().ok(), domain }).await?;
+    let Some(domain) = Domain::deserialize(json!(wanted)).ok().filter(|_| words.len() <= 1) else {
+        usage!("{USAGE}");
+    };
+    let reading = boite.call::<State>(StateParams { thread_id: boite.thread, domain }).await?;
     let mut value = json!(reading);
     match &reading {
-        // It is about this machine only, which its name does not say.
-        Reading::Inbox { .. } => value["scope"] = "local".into(),
-        Reading::Summary { summary: Summary { machines, .. } } => {
-            value["summary"]["inbox"]["scope"] = "local".into();
+        Reading::Inbox { .. } => value["scope"] = json!("local"),
+        Reading::Summary { summary } => {
+            let others = summary.machines;
             value["summary"]["machines"] = json!({
-                "answeredSinceStart": machines.online - 1,
-                "totalPeers": machines.total - 1,
-                "devices": machines.devices,
+                "answeredSinceStart": others.online - 1, "totalPeers": others.total - 1, "devices": others.devices,
             });
+            value["summary"]["inbox"]["scope"] = json!("local");
         }
-        _ => {}
+        Reading::Limits { .. }
+        | Reading::Machines { .. }
+        | Reading::Updates { .. }
+        | Reading::Tasks { .. }
+        | Reading::Version { .. }
+        | Reading::Route { .. } => {}
     }
     Said::new(lines(&reading), &value)
 }
 
 fn lines(reading: &Reading) -> Vec<String> {
-    fn all<T>(rows: &[T], none: &str, line: fn(&T) -> String) -> Vec<String> {
-        if rows.is_empty() { vec![none.into()] } else { rows.iter().map(line).collect() }
-    }
+    let or = |lines: Vec<String>, none: &str| if lines.is_empty() { vec![none.into()] } else { lines };
     match reading {
-        Reading::Summary { summary } => sum(summary),
-        Reading::Limits { limits } => all(limits, "limits: no account reports a quota", limit),
+        Reading::Version { version } => version_lines(version),
+        Reading::Limits { limits } => or(limits.iter().map(limit).collect(), "limits: no account reports a quota"),
         Reading::Machines { machines } => machines.iter().map(machine).collect(),
-        Reading::Updates { updates } => about_updates(updates),
+        Reading::Updates { updates } => update_lines(updates),
         Reading::Inbox { inbox } if inbox.is_empty() => vec!["inbox on this machine: nothing needs the user".into()],
         Reading::Inbox { inbox } => {
-            ["inbox on this machine:".into()].into_iter().chain(inbox.iter().map(row)).collect()
+            ["inbox on this machine:".into()].into_iter().chain(inbox.iter().map(event)).collect()
         }
-        Reading::Tasks { tasks } => all(tasks, "tasks: no agent process runs", task),
-        Reading::Version { version } => about_version(version),
-        Reading::Route { route } => way(route),
-    }
-}
-
-/// The word that a value is on the wire.
-fn word(value: impl serde::Serialize) -> String {
-    match json!(value) {
-        Value::String(word) => word,
-        other => other.to_string(),
+        Reading::Tasks { tasks } => or(tasks.iter().map(task).collect(), "tasks: no agent process runs"),
+        Reading::Route { route } => route_lines(route),
+        Reading::Summary { summary } => summary_lines(summary),
     }
 }
 
 fn when(at: Option<Time>) -> String {
-    at.map_or("never".into(), Time::iso)
+    let Some(at) = at else { return "never".into() };
+    let text = at.iso();
+    text.split_once('.').map_or(text.clone(), |(seconds, _)| format!("{seconds}Z"))
 }
 
 fn memory(bytes: u64) -> String {
-    format!("{} MB", (bytes + (1 << 19)) >> 20)
+    format!("{} MB", (bytes as f64 / f64::from(1 << 20)).round())
 }
 
-/// What may be missing, between what comes before it and after it.
-fn maybe(before: &str, text: Option<impl AsRef<str>>, after: &str) -> String {
-    let text = text.as_ref().map(AsRef::as_ref).filter(|text| !text.is_empty());
-    text.map(|text| format!("{before}{text}{after}")).unwrap_or_default()
+/// What follows only when there is something.
+fn after(before: &str, text: Option<&String>, end: &str) -> String {
+    text.filter(|text| !text.is_empty()).map(|text| format!("{before}{text}{end}")).unwrap_or_default()
 }
 
-fn about_version(version: &Version) -> Vec<String> {
-    let track = maybe(" (updates: ", version.track.map(word), ")");
+fn version_lines(Version { version, channel, track, platform, arch, build, bun }: &Version) -> Vec<String> {
     vec![
-        format!("version: {}", version.version),
-        format!("channel: {}{track}", version.channel),
-        format!("platform: {} {}", version.platform, version.arch),
-        format!("build: {}{}", version.build, maybe(", Bun ", version.bun.as_ref(), "")),
+        format!("version: {version}"),
+        format!("channel: {channel}{}", after(" (updates: ", track.as_ref().map(word).as_ref(), ")")),
+        format!("platform: {platform} {arch}"),
+        format!("build: {build}{}", after(", Bun ", bun.as_ref(), "")),
     ]
 }
 
 fn limit(limit: &Limit) -> String {
-    let window = |window: &api::agent::Window| {
-        let resets = maybe(" resets ", window.resets_at.map(Time::iso), "");
-        format!("{} {:.0}%{resets}", window.label, window.used_percent)
-    };
-    let windows = limit.windows.iter().map(window).collect::<Vec<_>>().join("; ");
+    let bars = limit.windows.iter().map(|bar| {
+        let resets = bar.resets_at.map(|at| format!(" resets {}", when(Some(at)))).unwrap_or_default();
+        format!("{} {}%{resets}", bar.label, bar.used_percent.round())
+    });
+    let bars = bars.collect::<Vec<_>>().join("; ");
     format!(
-        "{} {:?}: {}{}{}{} (read {})",
+        "{} {}: {}{}{}{} (read {})",
         limit.provider,
-        limit.account,
-        word(limit.status),
+        json!(limit.account),
+        word(&limit.status),
         if limit.gateway { " via gateway" } else { "" },
-        maybe(", ", Some(windows), ""),
-        maybe(" [", limit.error.as_ref(), "]"),
+        after(", ", Some(&bars), ""),
+        after(" [", limit.error.as_ref(), "]"),
         when(limit.checked_at),
     )
 }
 
-fn machine(machine: &Machine) -> String {
-    let version = maybe(", ", machine.version.as_ref(), "");
-    match machine.kind {
-        Kind::Device if machine.current == Some(true) => format!("device {:?}: connected now{version}", machine.name),
-        Kind::Device => format!("device {:?}: last seen {}{version}", machine.name, when(machine.last_seen_at)),
-        Kind::Machine => {
-            let stands = match machine.reached {
-                _ if machine.own => "this machine, online",
-                Some(true) => "answered since this core started",
-                _ => "has not answered since this core started",
-            };
-            format!("machine {:?}: {stands}{}{version}", machine.name, maybe(", ", machine.os.as_ref(), ""))
-        }
+fn machine(it: &Machine) -> String {
+    let (name, version) = (json!(it.name), after(", ", it.version.as_ref(), ""));
+    if it.kind == Kind::Device {
+        let is_here = it.current == Some(true);
+        let seen = if is_here { "connected now".into() } else { format!("last seen {}", when(it.last_seen_at)) };
+        return format!("device {name}: {seen}{version}");
     }
+    let stands = match (it.own, it.reached) {
+        (true, _) => "this machine, online",
+        (false, Some(true)) => "answered since this core started",
+        (false, _) => "has not answered since this core started",
+    };
+    format!("machine {name}: {stands}{}{version}", after(", ", it.os.as_ref(), ""))
 }
 
-fn about_updates(updates: &Updates) -> Vec<String> {
-    let app = |name: &str, update: &AppUpdate| {
-        let version = maybe(" ", update.version.as_ref(), "");
-        format!("{name}: {}{version}{}", word(update.phase), maybe(" [", update.error.as_ref(), "]"))
+fn update_lines(Updates { version, channel, server, desktop, agents }: &Updates) -> Vec<String> {
+    let app = |name: &str, update: &Option<AppUpdate>| {
+        update.as_ref().map(|AppUpdate { phase, version, error }| {
+            format!("{name}: {}{}{}", word(phase), after(" ", version.as_ref(), ""), after(" [", error.as_ref(), "]"))
+        })
     };
-    let agent = |agent: &AgentStands| {
-        let offered = maybe(" -> ", agent.available.as_ref().filter(|_| agent.offered), " available");
-        let (state, route) = (word(agent.state), word(agent.route));
-        let installed = agent.installed.as_deref().unwrap_or("unknown");
-        let error = maybe(" [", agent.error.as_ref(), "]");
-        format!("{}: {installed}{offered}, {state} ({route}){error}", agent.provider)
-    };
-    let mut lines = vec![format!("version: {} ({})", updates.version, updates.channel)];
-    lines.extend(updates.server.as_ref().map(|update| app("server update", update)));
-    lines.extend(updates.desktop.as_ref().map(|update| app("desktop update", update)));
-    if updates.agents.is_empty() {
+    let mut lines = vec![format!("version: {version} ({channel})")];
+    lines.extend(app("server update", server));
+    lines.extend(app("desktop update", desktop));
+    if agents.is_empty() {
         lines.push("agents: none installed".into());
     }
-    lines.extend(updates.agents.iter().map(agent));
+    lines.extend(agents.iter().map(
+        |AgentStands { provider, route, installed, available, offered, state, error, .. }| {
+            let offer = if *offered { after(" -> ", available.as_ref(), " available") } else { String::new() };
+            let installed = installed.as_deref().unwrap_or("unknown");
+            format!(
+                "{provider}: {installed}{offer}, {} ({}){}",
+                word(state),
+                word(route),
+                after(" [", error.as_ref(), "]")
+            )
+        },
+    ));
     lines
 }
 
-fn row(row: &InboxRow) -> String {
-    let nested = if row.nested { "  under the row above: " } else { "" };
-    let section = if row.section == Section::Needs { "needs you" } else { "update" };
-    let project = maybe(" in ", row.project.as_ref(), "");
-    let (id, kind, title, at) = (row.thread_id, word(row.kind), &row.title, row.at.iso());
-    format!("{nested}{id} {section}: {kind}, {title:?}{project} ({at})")
+fn event(row: &InboxRow) -> String {
+    format!(
+        "{}{} {}: {}, {}{} ({})",
+        if row.nested { "  under the row above: " } else { "" },
+        row.thread_id,
+        if row.section == Section::Needs { "needs you" } else { "update" },
+        word(&row.kind),
+        json!(row.title),
+        after(" in ", row.project.as_ref(), ""),
+        when(Some(row.at)),
+    )
 }
 
 fn task(task: &Task) -> String {
-    let Task { thread_id, title, processes, cpu_percent, .. } = task;
-    let (memory, status) = (memory(task.memory_bytes), word(task.status));
-    format!("{thread_id} {title:?}: {processes} processes, {memory}, {cpu_percent:.0}% CPU ({status})")
+    format!(
+        "{} {}: {} processes, {}, {}% CPU ({})",
+        task.thread_id,
+        json!(task.title),
+        task.processes,
+        memory(task.memory_bytes),
+        task.cpu_percent.round(),
+        word(&task.status),
+    )
 }
 
-fn way(route: &Way) -> Vec<String> {
-    let gateway = match &route.gateway {
-        None => "route: no subscription gateway; every agent reaches its provider directly".into(),
-        Some(gateway) => {
-            let state = if gateway.enabled { "in use" } else { "configured, off" };
-            format!("route: {} {state} ({}, {})", gateway.name, word(gateway.mode), gateway.origin)
-        }
-    };
-    let served: Vec<_> = route.providers.iter().filter(|it| it.via_gateway).map(|it| &*it.id).collect();
-    vec![gateway, format!("through it: {}", if served.is_empty() { "none".into() } else { served.join(", ") })]
+fn route_lines(Way { gateway, providers }: &Way) -> Vec<String> {
+    let way = gateway.as_ref().map_or_else(
+        || "route: no subscription gateway; every agent reaches its provider directly".into(),
+        |it| {
+            let state = if it.enabled { "in use" } else { "configured, off" };
+            format!("route: {} {state} ({}, {})", it.name, word(&it.mode), it.origin)
+        },
+    );
+    let served: Vec<_> = providers.iter().filter(|it| it.via_gateway).map(|it| &*it.id).collect();
+    vec![way, format!("through it: {}", if served.is_empty() { "none".into() } else { served.join(", ") })]
 }
 
-fn sum(sum: &Summary) -> Vec<String> {
-    let Summary { version, route, machines, updates, inbox, limits, tasks } = sum;
-    let gateway = route.gateway.as_ref().map(|name| format!("{name} for {} providers", route.providers));
+fn summary_lines(summary: &Summary) -> Vec<String> {
+    let Summary { version, route, machines, updates, inbox, limits, tasks } = summary;
+    let way = route.gateway.as_ref().map(|name| format!("{name} for {} providers", route.providers));
     let highest = limits
         .highest
         .as_ref()
-        .map(|it| format!(", highest {} {:?} {} {:.0}%", it.provider, it.account, it.label, it.used_percent));
+        .map(|top| format!("{} {} {} {}%", top.provider, json!(top.account), top.label, top.used_percent.round()));
     vec![
         format!("version: {} ({}, {})", version.version, version.channel, version.platform),
-        format!("route: {}", gateway.unwrap_or("direct, no gateway".into())),
+        format!("route: {}", way.unwrap_or_else(|| "direct, no gateway".into())),
         format!(
             "machines: this machine online, {}/{} other machines answered since this core started, {} paired devices",
             machines.online - 1,
             machines.total - 1,
-            machines.devices
+            machines.devices,
         ),
         format!("updates: {} failing, {} available", updates.failing, updates.available),
         format!("inbox on this machine: {} need the user, {} updates", inbox.needs, inbox.updates),
-        format!("limits: {} accounts{}", limits.accounts, highest.unwrap_or_default()),
+        format!("limits: {} accounts{}", limits.accounts, after(", highest ", highest.as_ref(), "")),
         format!("tasks: {} processes, {}", tasks.processes, memory(tasks.memory_bytes)),
     ]
 }

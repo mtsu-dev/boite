@@ -1,27 +1,28 @@
 //! `boite plugin`: the card on which an agent asks for one, and the folder that its author works in. And `boite <name>
 //! ...` for a name that a plugin brings.
 
-use crate::boite::{Boite, Said, word};
-use crate::settings::{self, NEXT};
+use crate::{
+    boite::{Boite, Said, word},
+    help,
+    settings::{self, NEXT},
+    usage,
+};
 use anyhow::{Context, Result, anyhow, bail};
-use api::plugins::{AppKind, BUILT_IN, Dev, DevParams, InspectParams, Plugin, Run, RunParams, Uninstall};
-use api::settings::{Request, RequestParams, SettingAsk};
-use api::{ById, ThreadId};
-use client::Client;
+use api::{
+    ById,
+    plugins::{AppKind, Dev, DevParams, InspectParams, Plugin, Run, RunParams, Uninstall},
+    settings::{Request, RequestParams, SettingAsk},
+};
 use std::{env, path};
 
-/// Whether `boite <word> ...` can only be a command of a plugin.
-pub fn is_name(word: &str) -> bool {
-    !word.is_empty() && !word.starts_with('-') && !BUILT_IN.contains(&word)
-}
-
 /// Runs it with its words as they were typed, and answers as it did.
-pub async fn run(client: Client, agent: Option<ThreadId>, name: String, args: Vec<String>) -> Result<Said> {
-    let cwd = env::current_dir()?.to_string_lossy().into_owned();
-    let asked = RunParams { thread_id: agent, name: name.clone(), args, cwd };
-    let mut ran = client.call::<Run>(&asked).await.map_err(|problem| match &*name {
-        "council" => anyhow!("unknown command council: it is boite delegate council <request>"),
-        _ => anyhow!(problem.message),
+pub async fn run(boite: Boite) -> Result<Said> {
+    let (name, cwd) = (boite.called.clone(), env::current_dir()?.to_string_lossy().into_owned());
+    let asked = RunParams { thread_id: boite.thread, name: name.clone(), args: boite.args.words.clone(), cwd };
+    let mut ran = boite.ask::<Run>(&asked).await.map_err(|problem| {
+        // No plugin has it, so it is a word like any other that means nothing.
+        let is_unknown = problem.data.as_ref().is_some_and(|data| data["field"] == "name");
+        if is_unknown { help::unknown(&name, &problem.message) } else { anyhow!(problem.message) }
     })?;
     if ran.truncated {
         ran.stderr += &format!("boite: {name}'s output was cut at 1 MB per stream\n");
@@ -35,8 +36,8 @@ pub async fn add(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
     let url = boite.word(0, "the repository: a URL, its page or owner/repo")?.to_string();
     let reason = settings::reason(&boite)?;
-    let Some(thread_id) = boite.agent else {
-        bail!("plugin add puts a card in an agent's thread: from a terminal, paste the URL in Settings > Plugins");
+    let Some(thread_id) = boite.thread else {
+        usage!("plugin add puts a card in an agent's thread; from a terminal, paste the URL in Settings > Plugins");
     };
     let plugin = Some(InspectParams { url, at: boite.args.text("--ref").map(Into::into) });
     let page = Some("plugins".into());
@@ -55,7 +56,7 @@ pub async fn dev(boite: Boite) -> Result<Said> {
         return Said::new([format!("removed {id}; its folder and data stay")], &plugin);
     }
     boite.no_more_than(1)?;
-    let folder = boite.word(0, "one folder that holds boite-plugin.json, or --remove <id>")?;
+    let folder = boite.word(0, "one folder holding boite-plugin.json, or --remove <id>")?;
     let path = path::absolute(folder)?.to_str().context("the folder has no name in UTF-8")?.to_string();
     let plugin = boite.call::<Dev>(DevParams { path: path.clone() }).await?;
     Said::new(brought(&plugin, &path), &plugin)

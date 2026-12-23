@@ -3,7 +3,7 @@
 use crate::{
     core::{Core, Folder, commands, sh, words},
     devices::Phone,
-    mochis::{born, count, missed, routine, snapshot, until, woken},
+    mochis::{born, count, missed, routine, snapshot, until},
     pulls::{GitHub, link, pull},
     team::alone,
 };
@@ -13,15 +13,15 @@ use api::{
     messages::{Part, PartChanged},
     mochi_settings::{Apply, ApplyParams, Key, Read, Request},
     mochis::{
-        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetGrants, SetLimits, SetRoot, Tell,
-        Who,
+        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetAvatar, SetGrants, SetLimits,
+        SetRoot, Tell, Who,
     },
     panel::Requested,
     questions::{Answer, Asked, OpenPage, Question},
     residents::{Act, View},
     routines,
     threads::Snooze,
-    turns::{Finished, Operation},
+    turns::Finished,
 };
 use client::Client;
 use serde_json::{Value, json};
@@ -62,6 +62,7 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
         ("projects", json!(["project"]), "reaches every active project"),
         ("eventWakes", json!(true), "no longer a mochi setting"),
         ("alone", json!("push"), "only after the user answered Go"),
+        ("avatar", json!("a robot"), "one or two characters"),
     ] {
         let told = core.refused::<Request>(about(key, value)).await.message;
         assert!(told.contains(why), "{key}: {told}");
@@ -132,8 +133,9 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
         }
         let told = next(&mut core, thread).await;
         assert!(told.contains(outcome), "{told}");
-        let again = core.refused::<Request>(about("alone", line)).await.message;
-        assert!(again.contains(if option == "refuse" { "never proposed again" } else { "once per Go" }), "{again}");
+        let again = core.refused::<Request>(about("alone", line)).await;
+        let (field, why) = if option == "refuse" { ("value", "never proposed again") } else { ("key", "once per Go") };
+        assert!(again.message.contains(why) && again.data.as_ref().unwrap()["field"] == field, "{again:?}");
     }
     core.stop().await;
 }
@@ -155,7 +157,7 @@ async fn it_does_in_the_projects_what_its_person_would() {
 
     let lines = ["threads".into(), format!("thread show {one}"), format!("thread rename {one} The ink")];
     let said = core.answer(thread, &commands(lines)).await;
-    for expected in ["questions=1", "last answer: ", "renamed: ", "\"The ink\" project=\"project\""] {
+    for expected in ["questions=1", "last answer: ", " idle \"The ink\" project=\"project\""] {
         assert!(said.contains(expected), "{expected}: {said}");
     }
     assert!(said.contains(&two.to_string()) && !said.contains(&format!("\n{thread}")), "{said}");
@@ -164,7 +166,8 @@ async fn it_does_in_the_projects_what_its_person_would() {
     core.hear::<Finished>(|ended| ended.0.thread_id == one).await;
     let lines = [format!("thread done {one}"), "threads --archived".into(), format!("thread unarchive {one}")];
     let said = core.answer(thread, &commands(lines)).await;
-    assert!(said.contains(&format!("done: {one} idle,done \"The ink\"")) && said.contains("reopened: "), "{said}");
+    assert!(said.contains(&format!("{one} idle,done \"The ink\"")), "{said}");
+    assert!(said.contains(&format!("{one} idle \"The ink\"")), "{said}");
     let read = core.messages(one).await.iter().map(|message| words(&message.parts)).collect::<Vec<_>>().join("\n");
     for expected in [
         "> Which?\n\nBlue",
@@ -181,7 +184,7 @@ async fn it_does_in_the_projects_what_its_person_would() {
     let act = |action: &str| json!({ "threadId": thread, "target": two, "action": action, "project": "project" });
     core.ask::<Act>(act("stop")).await;
     core.hear::<Finished>(|ended| ended.0.thread_id == two).await;
-    assert!(core.refused::<Act>(act("move")).await.message.contains("stays in its project"));
+    assert!(core.refused::<Act>(act("move")).await.message.contains("is already in project project"));
     core.stop().await;
 }
 
@@ -237,8 +240,8 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     let other = core.thread(&folder).await;
     let given = json!({ "threadId": other.id, "agentId": id, "objective": "Print it." });
     assert_eq!(core.ask::<Entrust>(given).await.unwrap().objective, "Print it.");
-    let (_, told) = woken(&mut core, thread, Operation::Event).await;
-    assert!(told.contains("entrusted thread") && told.contains("with this objective: \"Print it.\""), "{told}");
+    let read = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect::<String>();
+    assert!(read.contains("The user entrusted ") && read.contains(") to you: Print it."), "{read}");
     assert_eq!(snapshot(&core).await.watches[0].origin, api::mochis::Origin::Entrusted);
     assert!(core.ask::<Entrust>(json!({ "threadId": other.id, "agentId": null })).await.is_none());
 
@@ -249,6 +252,9 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     let revision = snapshot(&core).await.profiles[0].revision;
     let asked = json!({ "agentId": id, "expectedRevision": revision, "config": config });
     assert!(core.refused::<Configure>(asked.clone()).await.message.contains("not granted"));
+    let mut blank = asked.clone();
+    blank["config"]["allowedRoutes"][0]["name"] = json!("  ");
+    assert_eq!(core.refused::<Configure>(blank).await.data.unwrap()["field"], "route.name");
     core.ask::<SetGrants>(json!({ "grants": [{ "accountId": other.account_id, "agentIds": [id] }] })).await;
     core.ask::<Configure>(asked).await;
 
@@ -265,8 +271,23 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     fs::write(&text, "text").unwrap();
     let wear = |file: &std::path::Path| format!("settings mochi picture {}", file.display());
     let said = core.answer(thread, &commands([wear(&text), wear(&face)])).await;
-    assert!(said.contains("the bytes are not a image/png image") && said.contains("Pixel wears img:"), "{said}");
+    assert!(said.contains("is not a PNG, JPEG, WebP or GIF image") && said.contains("now wears img:"), "{said}");
     assert!(snapshot(&core).await.profiles[0].own.avatar.starts_with("img:"));
+    for (avatar, is_worn) in [("abc", false), ("bot:e.1.2.3.4", false), ("bot:d.1.2.3.4.1.1.0", true), ("AB", true)] {
+        let asked = json!({ "threadId": thread, "avatar": avatar });
+        if is_worn {
+            assert_eq!(core.ask::<SetAvatar>(asked).await.own.avatar, avatar);
+        } else {
+            let why = core.refused::<SetAvatar>(asked).await.message;
+            assert!(
+                why.starts_with("avatar: expected one or two characters (an emoji, letters), a robot code"),
+                "{why}"
+            );
+        }
+    }
+    let other = json!({ "threadId": core.thread(&folder).await.id });
+    let why = core.refused::<Read>(other).await.message;
+    assert_eq!(why, "agent: this thread is no mochi's conversation; name one: Pixel");
     core.stop().await;
 }
 
@@ -342,8 +363,10 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
     }
     let said = core.answer(other, &commands([publish])).await;
     assert!(said.contains("a decision card is a mochi's"), "{said}");
-    let words = json!({ "threadId": thread, "questionId": card.id, "optionIds": [], "text": "Go" });
-    assert!(core.refused::<Answer>(words).await.message.contains("takes no free text"));
+    for (options, text) in [(json!([]), "Go"), (json!(["go"]), "and merge")] {
+        let words = json!({ "threadId": thread, "questionId": card.id, "optionIds": options, "text": text });
+        assert!(core.refused::<Answer>(words).await.message.contains("takes no free text"));
+    }
 
     // The same waits for a day after a Not yet. What changed may be asked, and a Go lets it propose to do it alone.
     choose(&core, thread, card.id, "later").await;
@@ -357,6 +380,13 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
     choose(&core, thread, card.id, "go").await;
     let told = next(&mut core, thread).await;
     assert!(told.contains("once, for exactly the lines of this card"), "{told}");
+    let mut never = alone.clone();
+    never["value"] = json!("force-push");
+    assert_eq!(
+        core.refused::<Request>(never).await.data.unwrap()["field"],
+        "value",
+        "no card changes what it never does"
+    );
     core.ask::<Request>(alone).await;
     core.stop().await;
 }

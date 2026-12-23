@@ -38,7 +38,7 @@ use std::mem::discriminant;
 use waiting::Held;
 
 /// How many one mochi has.
-const MOST: usize = 50;
+pub const MOST: usize = 50;
 const PATTERNS: usize = 20;
 
 impl Row for Trigger {
@@ -275,6 +275,13 @@ pub fn forget(tx: &mut Tx, trigger: &Trigger) -> Result<()> {
     tx.then(files::follow);
     // Last: while its secret cannot be erased, the trigger stays, and its person hears of it.
     if trigger.has_secret { Safe::change(tx.app, |held| held.triggers.remove(&id)).map(drop) } else { Ok(()) }
+}
+
+/// Another mochi has the trigger now, with its address and its secret.
+pub fn give(tx: &mut Tx, trigger: Trigger, agent_id: MochiId, enabled: bool) -> Result<()> {
+    let revision = trigger.revision + 1;
+    let own = Draft { agent_id, enabled, ..trigger.own };
+    tx.put(&Trigger { own, revision, config_revision: Some(revision), updated_at: tx.now, ..trigger })
 }
 
 /// What waits for a trigger in its mailbox, which may be nothing any more.

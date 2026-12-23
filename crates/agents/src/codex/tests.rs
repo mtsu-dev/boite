@@ -1,7 +1,8 @@
 mod asks;
+mod inside;
 
 use super::*;
-use crate::{About, Ask, Background, Failure, PartEvent, Reply};
+use crate::{About, Ask, Background, Failure, PartEvent, Reply, Server};
 use api::{
     hooks::{Outcome as Came, Ran},
     messages::{Part, Tool, ToolStatus},
@@ -210,6 +211,10 @@ fn a_conversation_opens_with_the_settings_its_codex_takes() {
     }
     let mochi = config(&Session { mochi: true, ..plain.clone() }, "boite/0.179.0 (Linux)");
     assert_eq!((&mochi["features.hooks"], &mochi["project_doc_max_bytes"]), (&json!(false), &json!(0)));
+    let server = Server { name: "boite-managed-notes".into(), url: "http://127.0.0.1:9/mcp/notes".into(), edition: 1 };
+    let served = config(&Session { servers: vec![server.clone()], ..plain.clone() }, "boite/0.179.0 (Linux)");
+    let entry = json!({ "url": server.url, "bearer_token_env_var": api::agent::env::TOKEN });
+    assert_eq!(served["mcp_servers.boite-managed-notes"], entry, "the token is in no setting");
     let config = config(&bare, "boite/0.179.0 (Linux)");
     assert_eq!((&config["features.shell_tool"], &config["features.hooks"]), (&json!(false), &json!(false)));
     assert_eq!((&config["mcp_servers"]["own"]["enabled"], &config["web_search"]), (&json!(false), &json!("disabled")));

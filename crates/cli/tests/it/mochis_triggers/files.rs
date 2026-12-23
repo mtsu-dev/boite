@@ -8,7 +8,7 @@ use crate::{
 };
 use api::triggers::{Outcome, Save, Unwatched};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{fs, mem::replace, path::Path};
 
 #[tokio::test]
 async fn files_that_change_together_are_told_together() {
@@ -58,17 +58,18 @@ async fn files_that_change_together_are_told_together() {
     let off = core.ask::<Save>(changed(&trigger, trigger.revision, json!({ "enabled": false }))).await.trigger;
     write(&at, "src/unseen.rs", "x");
     core.ask::<Save>(changed(&off, off.revision, json!({ "enabled": true }))).await;
-    soon("it listens again", async || {
-        write(&at, "src/back.rs", "x");
-        the(&snapshot(&core).await, &trigger).last_fired_at > off.last_fired_at
-    })
-    .await;
-    // macOS tells late of what its own turn wrote, which may come first.
-    let mut paths = vec![];
+    // macOS tells late of what its own turn wrote. That may wake it first, and what is written meanwhile is its own.
+    let (mut last, mut paths) = (off.last_fired_at, vec![]);
     while !paths.contains(&json!("src/back.rs")) {
-        paths.extend(told(&mut core, thread).await.1["paths"].as_array().unwrap().clone());
+        soon("it listens again", async || {
+            write(&at, "src/back.rs", "x");
+            let fired = the(&snapshot(&core).await, &trigger).last_fired_at;
+            fired > replace(&mut last, fired)
+        })
+        .await;
+        paths = told(&mut core, thread).await.1["paths"].as_array().unwrap().clone();
+        assert!(paths == ["src/back.rs"] || paths == ["src/own.rs"], "{paths:?}");
     }
-    assert!(!paths.contains(&json!("src/unseen.rs")), "{paths:?}");
     core.stop().await;
 }
 
@@ -98,14 +99,14 @@ async fn a_folder_that_was_away_is_watched_again_and_a_link_in_its_place_is_not(
     assert_eq!(told(&mut core, thread).await.1["paths"], json!(["seen.md"]));
 
     // What waits of a folder is let go with it. The one that takes its place is watched next.
-    let busy = core.prompt(thread, "/ask Ready?").await;
-    core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await;
+    core.prompt(thread, "/ask Ready?").await;
+    let asked = core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await.0;
     write(&at, "late.md", "x");
     came_to(&mut core, &trigger, Outcome::Queued).await;
     moved(&at, &away).await;
     fs::create_dir(&at).unwrap();
     came_to(&mut core, &trigger, Outcome::Skipped).await;
-    core.stop_turn(&busy).await;
+    core.ask::<api::questions::Skip>(json!({ "threadId": thread, "questionId": asked.id })).await;
     until(&mut core, |shown| !the(shown, &trigger).watch_unavailable).await;
     write(&away, "old.md", "x");
     write(&at, "new.md", "x");

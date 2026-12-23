@@ -42,6 +42,8 @@ const STEPS: &[&str] = &[
     include_str!("letters.sql"),
     include_str!("requests.sql"),
     include_str!("doors.sql"),
+    include_str!("native.sql"),
+    include_str!("desk.sql"),
 ];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();

@@ -1,7 +1,7 @@
 //! The process of the test agent: it does what its prompts say, one step after the other.
 
 use super::{
-    BARE, Input, Output, SESSION, TOLD,
+    BARE, Input, LEFT, Output, SESSION, TOLD,
     prompt::{Step, aside, passed, spoken, steps},
     shapes::{call, commands, shown, tasks},
     speech::{PACE, Said},
@@ -11,6 +11,7 @@ use api::{
     messages::{Tool, ToolStatus},
     providers::Model,
     questions::QuestionOption,
+    threads::BackgroundState,
 };
 use serde_json::{Value, json};
 use std::{
@@ -28,6 +29,8 @@ use std::{
 const FLOOR: u64 = 100;
 pub const CALL: u64 = 25;
 const COMPACTED: (Option<u64>, u64) = (Some(1800), 300);
+/// How long it takes to go on once what it left running is over.
+const LOOKS: Duration = Duration::from_millis(60);
 
 /// The agent itself: `boite echo`.
 pub fn run() {
@@ -60,7 +63,8 @@ pub fn run() {
     if !bare {
         say(&Output::Commands(commands()));
     }
-    while let Ok(input) = agent.inputs.recv() {
+    let mut next = None;
+    while let Some(input) = next.take().or_else(|| agent.inputs.recv().ok()) {
         match input {
             Input::See(images) => agent.seen = images,
             Input::Prompt(prompt) => match passed(&prompt) {
@@ -84,20 +88,36 @@ pub fn run() {
         if agent.quits {
             return;
         }
-        if let Some((time, text)) = agent.leave.take() {
+        if let Some((time, left)) = agent.leave.take() {
             sleep(time);
-            let Some(text) = text else {
-                say(&Output::Dropped);
-                say(&Output::Left(None));
-                continue;
+            let text = match left {
+                Left::Says(text) => text,
+                Left::Ends(state) => {
+                    say(&Output::Over { id: LEFT.into(), state });
+                    say(&Output::Left(None));
+                    continue;
+                }
             };
             say(&Output::Left(None));
+            // It takes a moment to look at what that gave, and is gone if its input was closed meanwhile.
+            match agent.inputs.recv_timeout(LOOKS) {
+                Err(RecvTimeoutError::Disconnected) => break,
+                came => next = came.ok(),
+            }
             say(&Output::Begin("It is over.".into()));
             say(&Output::Text(text));
             say(&Output::Done { words: 1 });
         }
     }
     sleep(agent.linger);
+}
+
+/// What comes of what it left running.
+enum Left {
+    /// It says so in a turn of its own.
+    Says(String),
+    /// Nothing is said of it, however it ended.
+    Ends(BackgroundState),
 }
 
 pub struct Agent {
@@ -116,8 +136,8 @@ pub struct Agent {
     answers: VecDeque<Option<String>>,
     /// How many of its turns there was no room for.
     crowded: u32,
-    /// What it leaves running once it has answered, and what it says when that is over.
-    leave: Option<(Duration, Option<String>)>,
+    /// What it leaves running once it has answered, for how long, and what comes of it.
+    leave: Option<(Duration, Left)>,
     /// It ends once it has answered.
     quits: bool,
     linger: Duration,
@@ -179,11 +199,15 @@ impl Agent {
             "/slow" => self.pace = Some(millis(100)),
             "/pause" => self.pause(millis(0))?,
             "/linger" => self.linger = millis(100),
-            "/leave" | "/drop" => {
+            "/leave" | "/drop" | "/forget" => {
                 let (time, text) = rest.split_once(' ').unwrap_or((rest, ""));
                 say(&Output::Left(Some(text.into())));
-                let text = (directive == "/leave").then(|| text.into());
-                self.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text));
+                let left = match directive {
+                    "/leave" => Left::Says(text.into()),
+                    "/drop" => Left::Ends(BackgroundState::Error),
+                    _ => Left::Ends(BackgroundState::Completed),
+                };
+                self.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), left));
             }
             "/quit" => self.quits = true,
             "/fail" => return Err(Output::Failed(rest.into())),

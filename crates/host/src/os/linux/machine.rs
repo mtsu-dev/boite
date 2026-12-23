@@ -1,20 +1,29 @@
 //! The machine as a whole.
 
+pub use super::work::{gpus, held};
 use super::{super::unix::disk, kilobytes, line};
-use crate::{
-    command::{command, locate},
-    machine::{Disk, Gpu, Gpus, Memory, Times},
-};
+use crate::machine::{Disk, Memory, Times};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 /// What the system calls itself.
 pub fn label() -> Option<String> {
     Some(line(&fs::read_to_string("/etc/os-release").ok()?, "PRETTY_NAME=")?.trim_matches('"').into())
+}
+
+/// Its name and its version, in the words that a distribution cannot choose freely. One that has no versions says none.
+pub fn release() -> Option<String> {
+    let text = ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|file| fs::read_to_string(file).ok())?;
+    let is_plain = |word: &&str| {
+        let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte);
+        (1..=24).contains(&word.len()) && word.bytes().all(is_plain)
+    };
+    let word = |name| line(&text, name).map(|word| word.trim_matches(['"', '\''])).filter(is_plain);
+    let Some(name) = word("ID=") else { return Some("linux".into()) };
+    Some(word("VERSION_ID=").map_or_else(|| name.into(), |version| format!("{name} {version}")))
 }
 
 /// Where an administrator writes what they decide for everyone.
@@ -37,49 +46,6 @@ pub fn times() -> Option<Times> {
 pub fn memory() -> Option<Memory> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     Some(Memory { total: kilobytes(&text, "MemTotal:")?, available: kilobytes(&text, "MemAvailable:") })
-}
-
-/// The cards as their drivers show them. That of NVIDIA says nothing itself, and has a program for it. How much a
-/// process takes of one is not known.
-pub async fn gpus(_processes: &[u32]) -> Option<Gpus> {
-    let mut cards = nvidia().await;
-    let mut found: Vec<_> = fs::read_dir("/sys/class/drm").into_iter().flatten().flatten().collect();
-    found.sort_by_key(fs::DirEntry::file_name);
-    let is_card = |name: &str| name.strip_prefix("card").is_some_and(|rest| rest.parse::<u32>().is_ok());
-    for card in found.iter().filter(|card| card.file_name().to_str().is_some_and(is_card)) {
-        let says = |name| Some(fs::read_to_string(card.path().join("device").join(name)).ok()?.trim().to_string());
-        let maker = match says("vendor").as_deref() {
-            Some("0x1002") => "AMD",
-            Some("0x8086") => "Intel",
-            Some("0x10de") if cards.is_empty() => "NVIDIA",
-            _ => continue,
-        };
-        let bytes = |name| says(name)?.parse().ok();
-        cards.push(Gpu {
-            name: says("product_name").filter(|name| !name.is_empty()).unwrap_or_else(|| format!("{maker} GPU")),
-            percent: says("gpu_busy_percent").and_then(|percent| percent.parse().ok()),
-            used: bytes("mem_info_vram_used"),
-            total: bytes("mem_info_vram_total"),
-        });
-    }
-    Some(Gpus { cards, shares: None })
-}
-
-async fn nvidia() -> Vec<Gpu> {
-    let asked = ["--query-gpu=name,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"];
-    let Some(program) = locate("nvidia-smi") else { return vec![] };
-    let said = command(Path::new("/"), &program.to_string_lossy(), &asked, Duration::from_secs(2)).await;
-    said.ok().filter(|said| said.ok).map_or(vec![], |said| listed(&said.stdout))
-}
-
-/// `NVIDIA T4, 12, 2048, 15360`, with the memory in megabytes. What a card does not know is `[N/A]`.
-fn listed(said: &str) -> Vec<Gpu> {
-    let card = |line: &str| {
-        let [name, percent, used, total] = line.split(',').map(str::trim).collect::<Vec<_>>()[..] else { return None };
-        let bytes = |megabytes: &str| Some(megabytes.parse::<u64>().ok()? << 20);
-        Some(Gpu { name: name.into(), percent: percent.parse().ok(), used: bytes(used), total: bytes(total) })
-    };
-    said.lines().filter_map(card).collect()
 }
 
 /// The least memory that the groups this process is in were given. A container only sees its own.
@@ -114,17 +80,4 @@ pub fn disks() -> Vec<Disk> {
     let mut disks: Vec<_> = places.into_values().filter_map(disk).collect();
     disks.sort_by(|a, b| a.name.cmp(&b.name));
     disks
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_card_that_does_not_know_all_says_the_rest() {
-        let cards = listed("NVIDIA GeForce RTX 4070, 12, 2048, 12282\nNVIDIA T4, [N/A], 10, 15360\n");
-        let known = cards.iter().map(|card| (card.percent, card.used, card.total)).collect::<Vec<_>>();
-        assert_eq!(known, [(Some(12.0), Some(2 << 30), Some(12282 << 20)), (None, Some(10 << 20), Some(15360 << 20))]);
-        assert_eq!(cards[1].name, "NVIDIA T4");
-    }
 }

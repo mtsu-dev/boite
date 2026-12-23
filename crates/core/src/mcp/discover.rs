@@ -1,15 +1,28 @@
 //! Where one signs in at an MCP server, which it says when it refuses, or in a document at an address everybody knows.
 
-use super::check::is_sealed;
+use super::{
+    check::is_sealed,
+    link::{
+        VERSIONS,
+        address::{SESSION, VERSION},
+    },
+};
 use crate::{
     error::{Result, refuse},
     update, web,
 };
+use bytes::Bytes;
 use hyper::{
-    HeaderMap, Request, Uri,
-    header::{ACCEPT, CONTENT_TYPE, WWW_AUTHENTICATE},
+    HeaderMap, Request, Response, StatusCode, Uri,
+    header::{ACCEPT, CONTENT_TYPE, LOCATION, WWW_AUTHENTICATE},
 };
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::timeout;
+
+/// How long an answer may take, and how much it may weigh. One that has a part in a sign-in is small.
+const LIMIT: Duration = Duration::from_secs(15);
+const LARGEST: usize = 256 << 10;
 
 /// Where to sign in, and for what.
 #[derive(Clone, Debug)]
@@ -46,19 +59,11 @@ pub struct Challenge {
 
 /// Asks a server where one signs in: it says so when it refuses, else in a document at an address everybody knows.
 pub async fn discover(url: &str) -> Result<Found> {
-    let target = sealed(url, "The address of the server")?;
-    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-        "protocolVersion": super::link::VERSIONS[0], "capabilities": {},
-        "clientInfo": { "name": "Boite", "version": *update::VERSION } } });
-    let hello = Request::post(url)
-        .header(ACCEPT, "application/json, text/event-stream")
-        .header(CONTENT_TYPE, "application/json")
-        .body(hello.to_string().into_bytes())?;
-    let answer = web::send(hello).await?;
-    let refused = if answer.status() == 401 { challenge(answer.headers()) } else { Challenge::default() };
+    let target = sealed(url, "MCP server")?;
+    let refused = refusal(url, &target).await?;
     let mut described = None;
-    for address in refused.metadata.into_iter().chain(well_known(&target, "oauth-protected-resource")) {
-        sealed(&address, "The address of what describes the server")?;
+    let announced = refused.metadata.map(|address| sealed(&address, "resource metadata address").map(|_| address));
+    for address in announced.transpose()?.into_iter().chain(well_known(&target, "oauth-protected-resource")) {
         if let Some(document) = document(&address).await? {
             described = Some(resource(&target, &document)?);
             break;
@@ -71,8 +76,8 @@ pub async fn discover(url: &str) -> Result<Found> {
         let bare = target.path() == "/" && target.query().is_none();
         (if bare { origin.clone() } else { url.to_string() }, origin, None)
     });
-    let host = sealed(&issuer, "The address where one signs in")?;
-    for address in desks(&host) {
+    let at = sealed(&issuer, "authorization server")?;
+    for address in desks(&at) {
         if let Some(document) = document(&address).await? {
             return Ok(Found {
                 resource: name,
@@ -81,27 +86,73 @@ pub async fn discover(url: &str) -> Result<Found> {
             });
         }
     }
-    refuse!("{} does not say how one signs in there.", host.authority().map_or("", |host| host.as_str()))
+    refuse!("{} publishes no authorization server metadata", host(&at))
 }
 
-/// The JSON at an address, if there is some.
+/// What the server says to a client that it does not know.
+async fn refusal(url: &str, target: &Uri) -> Result<Challenge> {
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": VERSIONS[0], "capabilities": {},
+        "clientInfo": { "name": "Boite", "version": *update::VERSION } } });
+    let hello = Request::post(url)
+        .header(ACCEPT, "application/json, text/event-stream")
+        .header(CONTENT_TYPE, "application/json")
+        .header(VERSION, VERSIONS[0])
+        .header("mcp-method", "initialize")
+        .body(hello.to_string().into_bytes())?;
+    // Its headers say it all, and what follows them may have no end.
+    let answer = match timeout(LIMIT, web::open(hello)).await {
+        Ok(Ok(answer)) if !answer.status().is_redirection() => answer,
+        _ => refuse!("Could not reach the MCP server at {}", host(target)),
+    };
+    if let Some(session) = answer.headers().get(SESSION).cloned() {
+        let leave = Request::delete(url).header(SESSION, session).body(vec![])?;
+        tokio::spawn(async move { timeout(Duration::from_secs(1), web::open(leave)).await });
+    }
+    Ok(if answer.status() == StatusCode::UNAUTHORIZED { challenge(answer.headers()) } else { Challenge::default() })
+}
+
+/// What a server answers that has a part in a sign-in. `whom` is said when it cannot be reached.
+pub async fn ask(request: Request<Vec<u8>>, whom: &str) -> Result<Response<Bytes>> {
+    match web::whole(web::open(request), LIMIT, LARGEST).await {
+        Ok(answer) => Ok(answer),
+        Err(error) if error.to_string().contains("length limit") => {
+            refuse!("The authorization server sent an oversized answer")
+        }
+        Err(_) => refuse!("Could not reach {whom}"),
+    }
+}
+
+/// The JSON at an address, if there is some, or where that leads.
 async fn document(address: &str) -> Result<Option<Value>> {
-    let answer = web::send(Request::get(address).header(ACCEPT, "application/json").body(vec![])?).await?;
-    let found = answer.status().is_success().then(|| serde_json::from_slice::<Value>(answer.body()).ok());
-    Ok(found.flatten().filter(Value::is_object))
+    let mut at = address.parse::<Uri>()?;
+    for _ in 0..5 {
+        let request = Request::get(&at).header(ACCEPT, "application/json").header(VERSION, VERSIONS[0]);
+        let answer = ask(request.body(vec![])?, host(&at)).await?;
+        let next = answer.headers().get(LOCATION).filter(|_| answer.status().is_redirection());
+        let Some(next) = next.and_then(|next| next.to_str().ok()?.parse().ok()) else {
+            let found = answer.status().is_success().then(|| serde_json::from_slice::<Value>(answer.body()).ok());
+            return Ok(found.flatten().filter(Value::is_object));
+        };
+        at = web::onward(at, next)?;
+    }
+    refuse!("Could not reach {}", host(&at))
+}
+
+fn host(uri: &Uri) -> &str {
+    uri.authority().map_or("", |host| host.as_str())
 }
 
 /// An address that nobody can listen to.
 pub fn sealed(address: &str, what: &str) -> Result<Uri> {
     match address.parse::<Uri>() {
-        Ok(uri) if is_sealed(address) && !uri.authority().is_some_and(|host| host.as_str().contains('@')) => Ok(uri),
-        _ => refuse!("{what} is not an HTTPS address."),
+        Ok(uri) if is_sealed(address) && !host(&uri).contains('@') && !address.contains('#') => Ok(uri),
+        _ => refuse!("The {what} must be an HTTPS address"),
     }
 }
 
 fn origin(uri: &Uri) -> String {
-    let host = uri.authority().map_or("", |host| host.as_str());
-    format!("{}://{host}", uri.scheme_str().unwrap_or("https"))
+    format!("{}://{}", uri.scheme_str().unwrap_or("https"), host(uri))
 }
 
 /// Where a document about an address is: for its path, then for all of its host.
@@ -167,14 +218,18 @@ pub fn challenge(headers: &HeaderMap) -> Challenge {
 /// What a server says of itself: its name, where one signs in for it, and what to ask for.
 fn resource(target: &Uri, document: &Value) -> Result<(String, String, Option<String>)> {
     let name = document["resource"].as_str().unwrap_or_default();
-    let uri = sealed(name, "What the server calls itself")?;
+    let uri = sealed(name, "protected resource")?;
     let base = uri.path().trim_end_matches('/');
     let within = target.path().strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     if origin(&uri) != origin(target) || !within {
-        refuse!("The server describes {name}, which is another one.");
+        refuse!("The server's metadata describe {name}, not {target}");
     }
-    let Some(issuer) = strings(&document["authorization_servers"]).into_iter().flatten().next() else {
-        refuse!("The server does not say where one signs in.");
+    let issuers = strings(&document["authorization_servers"]).unwrap_or_default();
+    for issuer in &issuers {
+        sealed(issuer, "authorization server")?;
+    }
+    let Some(issuer) = issuers.into_iter().next() else {
+        refuse!("The server's metadata name no authorization server");
     };
     let scopes = strings(&document["scopes_supported"]).map(|scopes| scopes.join(" "));
     Ok((name.into(), issuer, scopes.filter(|scopes| !scopes.is_empty())))
@@ -192,14 +247,15 @@ pub fn desk(issuer: &str, is_old: bool, document: &Value) -> Result<Desk> {
     let is_near =
         (is_old || bare(issuer) && bare(named)) && named.trim_end_matches('/') == issuer.trim_end_matches('/');
     if named != issuer && !is_near {
-        refuse!("Where one signs in is not {issuer}, whatever the server says.");
+        refuse!("The authorization server's metadata name another issuer than {issuer}");
     }
     if !strings(&document["code_challenge_methods_supported"]).is_some_and(|all| all.iter().any(|one| one == "S256")) {
-        refuse!("{issuer} does not protect a sign-in with PKCE (S256), which Boite wants.");
+        let at = issuer.parse::<Uri>()?;
+        refuse!("{} does not offer PKCE with S256, which an MCP sign-in requires", host(&at));
     }
     let address = |field: &str| -> Result<String> {
         let address = document[field].as_str().unwrap_or_default();
-        sealed(address, &format!("The {field} of {issuer}")).map(|_| address.into())
+        sealed(address, &field.replace('_', " ")).map(|_| address.into())
     };
     let maybe = |field: &str| document.get(field).map(|_| address(field)).transpose();
     Ok(Desk {

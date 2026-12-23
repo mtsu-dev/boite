@@ -1,8 +1,31 @@
 //! The machine as a whole: what it is, and how much of it is taken.
 
 use crate::os::machine::limit;
-pub use crate::os::machine::{disks, gpus, label, memory, policy, processor, times};
-use std::collections::HashMap;
+pub use crate::os::machine::{disks, gpus, held, label, memory, policy, processor, release, times};
+use std::{collections::HashMap, time::Duration};
+
+/// A graphics card, with what its driver says of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Card {
+    pub name: String,
+    /// How busy the busiest of its parts is.
+    pub percent: Option<f64>,
+    /// Bytes of its own memory.
+    pub used: Option<u64>,
+    pub total: Option<u64>,
+}
+
+/// A group of processes with a limit that slows them down before they fail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub group: String,
+    /// In bytes, that limit and what it holds now.
+    pub most: u64,
+    pub used: u64,
+    /// How often it came to its limit, and how long one of its processes waited for memory.
+    pub times: u64,
+    pub waited: Duration,
+}
 
 /// How long the processors did nothing, and how long that could have been. Two readings make a percentage.
 #[derive(Clone, Copy, Debug)]
@@ -25,19 +48,9 @@ pub struct Disk {
     pub free: u64,
 }
 
-/// A graphics card, as far as its driver says.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Gpu {
-    pub name: String,
-    /// How busy the busiest of its parts is.
-    pub percent: Option<f64>,
-    pub used: Option<u64>,
-    pub total: Option<u64>,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Gpus {
-    pub cards: Vec<Gpu>,
+    pub cards: Vec<Card>,
     /// How much of the busiest part of one each process that was asked about takes, where the system says.
     pub shares: Option<HashMap<u32, f64>>,
 }

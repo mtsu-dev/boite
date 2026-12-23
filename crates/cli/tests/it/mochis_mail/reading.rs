@@ -269,7 +269,8 @@ async fn an_agent_with_the_server_of_gmail_only_reads() {
     it.core.ask::<mcp::Toggle>(json!({ "id": id, "enabled": true })).await;
     let thread = it.core.thread(&folder).await.id;
     let agent = Agent::new(&mut it.core, thread).await;
-    let refused = agent.call(&id, "send_message").await.unwrap_err();
+    // The error of the tool, which the model reads.
+    let refused = agent.call(&id, "send_message").await.unwrap();
     assert!(refused.starts_with("Gmail is read-only in Boite (gmail.readonly): sending"), "{refused}");
     let standing = it.core.call::<mcp::Standing>(ById { id: id.clone() }).await;
     assert_eq!(standing.insufficient_scope, None, "nobody is asked for more");

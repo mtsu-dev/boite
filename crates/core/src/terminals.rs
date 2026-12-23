@@ -19,7 +19,7 @@ use crate::{
     store::{Db, Row, Tx, View},
 };
 use api::{
-    Audience, DONE, Done, ThreadId,
+    AccountId, Audience, DONE, Done, ThreadId,
     accounts::SignInTerminalParams,
     terminals::{
         Close, Exited, History, HistoryAnswer, List, Open, OpenParams, Resize, Shell, Terminal, TerminalId,
@@ -126,6 +126,15 @@ impl Terminals {
 
 fn gone(id: TerminalId) -> Error {
     Error::Gone(format!("no terminal is running as {id}"), json!({ "id": id }))
+}
+
+/// The shells in which a person signs an account in.
+pub fn signing_in(view: &View) -> Result<Vec<(ChildId, AccountId)>> {
+    let account = |saved: Saved| match saved.terminal.id {
+        TerminalId::SignIn(account) => Some((saved.child, account)),
+        TerminalId::Beside(..) => None,
+    };
+    Ok(view.rows::<Saved>("", [])?.into_iter().filter_map(account).collect())
 }
 
 fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Terminal>> {

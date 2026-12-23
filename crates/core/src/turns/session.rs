@@ -4,12 +4,12 @@
 //! same the other way with what the agent writes. The journal hears of everything first: whatever moment the core
 //! stops at, the [next one](super::restart) goes on from there.
 
-mod agent;
+pub(super) mod agent;
 mod due;
 mod over;
 
 use super::{
-    Turn, active,
+    Turn, active, compact,
     ends::{Again, End, end},
     execution, left, opening, pause,
     resume::lose_session,
@@ -21,7 +21,9 @@ use crate::{
     error::{Error, Result, log},
     guide, mcp, mochis,
     server::Ending,
+    settings::settings,
     store::{Db, Tx},
+    team, worktrees,
 };
 use agent::Agent;
 use agents::{Env, Protocol, Session};
@@ -34,7 +36,7 @@ use api::{
 };
 use futures_util::FutureExt;
 use host::Status;
-use std::{collections::HashMap, env::var_os, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{collections::HashMap, env::var_os, panic::AssertUnwindSafe, path::Path, sync::Arc, time::Duration};
 use tokio::{sync::Notify, task::AbortHandle, time::sleep_until};
 
 /// What an agent writes within this is one change: a screen shows no more.
@@ -92,6 +94,7 @@ pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.then(move |app| {
         if let Some(followed) = app.sessions.lock().remove(&thread) {
             followed.leave();
+            app.mcp.leave(thread);
         }
     });
     lost(tx, thread, "This conversation was deleted.", Again::IfAsked)?;
@@ -114,6 +117,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
             }
             app.write(|tx| lost(tx, thread, &why, Again::AfterError))
         });
+        app.mcp.leave(thread);
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
         let waits = closed.and_then(|()| app.read(|view| is_waiting(view, thread)));
@@ -137,7 +141,7 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
             let child = run.child;
             tx.then(move |app| app.host.discard(child));
             let left = background::names(&run.background);
-            background::lose(tx, thread, &mut run.background, BackgroundEnd::CoreRestarted)?;
+            run.lose_work(tx, BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
@@ -173,6 +177,12 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
+    let settings = settings(db)?;
+    // A person goes on with it, and neither another agent nor a routine.
+    let is_led = !team::is_child(db, &thread)? && thread.agent_session_id.is_none();
+    let attaches = is_led && !private && guide::tells_of_pictures(db, &thread)?;
+    let repeated = worktrees::repeated(Path::new(&thread.cwd));
+    let (rule, summary_focus) = compact::rules(db, &thread)?;
     let session = Session {
         cwd: thread.cwd,
         model: execution.model,
@@ -186,14 +196,23 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
         context: thread.context_mode,
         mochi,
         servers,
+        title: thread.title.trim().into(),
+        repeated,
+        suggests: settings.prompt_suggestions && is_led,
+        sums_up: settings.tool_summaries,
+        attaches,
+        is_brief: settings.short_answers,
+        compact_at: rule.and_then(|rule| rule.tokens).map(|limit| u64::from(limit.0)),
+        summary_focus,
         ..Session::default()
     };
-    let (protocol, session, mut env) = accounts::outfit(app, db, &account, session)?;
+    let (protocol, mut session, mut env) = accounts::outfit(app, db, &account, session)?;
     if protocol == Protocol::Codex && session.permission_mode == PermissionMode::Plan {
         let set = env.iter().rev().find(|(name, _)| name == "PATH").and_then(|(_, path)| path.clone().map(Into::into));
         let path = set.or_else(|| var_os("PATH")).unwrap_or_default();
         env.extend(host::sandbox_path(&path).map(|path| ("PATH".into(), Some(path))));
     }
+    session.servers.extend(mcp::own::entries(app, protocol, &session));
     Ok((protocol, session, env))
 }
 

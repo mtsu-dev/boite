@@ -254,14 +254,14 @@ impl Core {
     }
 
     pub async fn allow(&self, request_id: RequestId) {
-        let answer = permissions::AnswerParams { request_id, decision: Decision::Allow, always: false };
+        let answer = permissions::AnswerParams { request_id, decision: Decision::Allow, always: false, scope: None };
         self.call::<permissions::Answer>(answer).await;
     }
 
     /// Answers the next permission, and gives what it was for.
     pub async fn decide(&mut self, decision: Decision) -> Permission {
         let asked = self.hear::<permissions::Requested>(|_| true).await.0;
-        let answer = permissions::AnswerParams { request_id: asked.id, decision, always: false };
+        let answer = permissions::AnswerParams { request_id: asked.id, decision, always: false, scope: None };
         self.call::<permissions::Answer>(answer).await;
         asked
     }

@@ -28,7 +28,7 @@ pub mod speech;
 pub mod windows;
 
 pub use client::{Child, Host, Output};
-pub use command::{Captured, Finished, capture, command, locate, locate_program, run};
+pub use command::{Captured, Finished, capture, command, locate, locate_on, locate_program, run};
 pub use frame::{
     Bounds, ChildId, Ended, Exit, Load, Measure, News, Process, Size, Spec, Status, Traffic, VERSION as PROTOCOL,
 };
@@ -38,8 +38,8 @@ pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, Firewall, METERS, Tree, browsers, can_write, chat_apps, compared, conpty, dial,
     drive, git, graphics, hold, identity, is_at, is_only_name, keepers, launcher, link_file, link_folder, make_program,
-    path_of, private_file, private_folder, real, room, sandbox_path, share_memory, shell, start_key, told_to_end,
-    trade, turn_into,
+    name_locale, path_of, private_file, private_folder, real, room, sandbox_path, share_memory, shell, start_key,
+    told_to_end, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

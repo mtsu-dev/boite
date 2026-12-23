@@ -17,29 +17,17 @@ const SAID: [&str; 9] =
     ["token", "secret", "password", "apikey", "api_key", "api-key", "authorization", "grant", "cookie"];
 const REDACTED: &str = "[redacted]";
 /// Names that say which service was away, and nothing of the person.
-const PUBLIC: [&str; 16] = [
-    "anthropic.com",
-    "claude.ai",
-    "claude.com",
-    "openai.com",
-    "chatgpt.com",
-    "x.ai",
-    "google.com",
-    "googleapis.com",
-    "github.com",
-    "githubusercontent.com",
-    "npmjs.org",
-    "models.dev",
-    "mistral.ai",
-    "opencode.ai",
-    "openrouter.ai",
-    "deepseek.com",
-];
-/// Names a project or a person can have that are words of Boite too.
-const COMMON: [&str; 16] = [
-    "boite", "app", "apps", "core", "server", "client", "test", "tests", "main", "docs", "home", "user", "root",
-    "code", "data", "agent",
-];
+const PUBLIC: &str = "\
+    anthropic.com claude.ai claude.com openai.com chatgpt.com x.ai grok.com googleapis.com google.com \
+    gstatic.com github.com githubusercontent.com githubassets.com npmjs.org npmjs.com bun.sh nodejs.org \
+    posthog.com cloudflare.com microsoft.com microsoftonline.com windows.net windowsupdate.com apple.com \
+    mozilla.org opencode.ai deepseek.com mistral.ai openrouter.ai models.dev tauri.app rust-lang.org crates.io \
+    pypi.org python.org sentry.io tailscale.com astral.sh docker.com docker.io";
+/// Names a project or a person can have that are words of Boite too, those of the placeholders among them.
+const COMMON: &str = "\
+    boite brain app apps web test tests core server client shell main demo docs home user users root admin dev \
+    src data code work project projects default public local localhost claude codex agent agents thread threads \
+    turn turns window windows linux host email owner repo private path ip6 mac none redacted";
 
 /// Changes the words of a text and keeps all that is between them.
 fn words(text: &str, mut change: impl FnMut(&str) -> Option<String>) -> String {
@@ -190,7 +178,7 @@ impl Veil {
 
     /// A name in a sentence: a short one or a common one would take words that are not about it.
     fn word(&mut self, name: &str, called: String) {
-        if name.chars().count() > 2 && !COMMON.contains(&&*name.to_lowercase()) {
+        if name.chars().count() > 2 && !COMMON.split(' ').any(|common| common == name.to_lowercase()) {
             self.add(name, called);
         }
     }
@@ -243,7 +231,7 @@ impl Veil {
         if let Some((scheme, rest)) = word.split_once("://") {
             let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
             let name = host.split(':').next()?;
-            let is_public = PUBLIC.iter().any(|public| {
+            let is_public = PUBLIC.split(' ').any(|public| {
                 name.strip_suffix(public).is_some_and(|before| before.is_empty() || before.ends_with('.'))
             });
             return match name {

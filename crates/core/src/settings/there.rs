@@ -12,7 +12,7 @@ use crate::{
     store::Tx,
     team::far,
 };
-use api::team::Machine;
+use api::{settings::SettingAsk, team::Machine};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -50,7 +50,12 @@ pub async fn heard(app: &'static App, from: Member, now: Stand) -> Result<Value>
 }
 
 fn settle(tx: &mut Tx, there: &Member, now: &Stand) -> Result<()> {
-    asked::close(tx, Some(&there.card.core_id), |key| (key == now.key).then(|| json!(now.value)))
+    asked::close(tx, |setting| match setting {
+        SettingAsk::Change { key, machine: Some(machine), .. } => {
+            (machine.core_id == there.card.core_id && *key == now.key).then(|| json!(now.value))
+        }
+        _ => None,
+    })
 }
 
 /// They changed here. A machine that is off does not hear it.

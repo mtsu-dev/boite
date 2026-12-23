@@ -270,7 +270,7 @@ async fn a_refused_key_says_where_to_change_it() {
     );
 
     let thread = core.thread_with(&set.folder, "codex").await;
-    set.folder.choose(thread.id, "gpt-stage");
+    set.folder.is_on(thread.id, "gpt-stage", "low");
     let error = core.turn(thread.id, "Hello").await.error.unwrap();
     assert!(error.contains("Douane requires a valid client API key (HTTP 401)"), "{error}");
     assert_eq!(core.account("codex").await.unwrap().status, AccountStatus::Ok);

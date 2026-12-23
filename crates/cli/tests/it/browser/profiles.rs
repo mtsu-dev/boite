@@ -2,7 +2,7 @@
 
 use super::{Typed, pages::serve, start};
 use crate::core::Folder;
-use api::settings;
+use api::{browser::Command as Act, settings};
 use serde_json::json;
 
 #[tokio::test]
@@ -42,6 +42,30 @@ async fn a_tab_opens_in_the_profile_it_names() {
     typed.say(&["profiles", "add", "Second", "account"]).await;
     let again = typed.say(&["profiles", "add", "second account"]).await;
     assert!(again.contains("Already listed: browser profile Second account (p-"), "{again}");
+    core.stop().await;
+}
+
+/// A sign-in that is not kept on the disk is one until the browser ends, though no tab of it is open any more.
+#[tokio::test]
+async fn a_sign_in_stays_when_the_last_tab_leaves_its_profile() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, thread) = (serve(), core.thread(&folder).await.id);
+    let typed = Typed { folder: &folder, thread };
+    let work = json!({ "browserProfiles": [{ "id": "p-work", "name": "Work" }] });
+    core.ask::<settings::Set>(work).await;
+    typed.say(&["open", "-q", &format!("{site}/second")]).await;
+    let signed_in = async || typed.say(&["eval", "document.cookie"]).await;
+    typed.say(&["eval", "document.cookie = 'who=Ada'"]).await;
+    for (profile, cookie) in [("Work", ""), ("default", "who=Ada")] {
+        let moves = json!({ "threadId": thread, "action": { "kind": "profile-switch", "profile": profile } });
+        let moved = core.ask::<Act>(moves).await;
+        assert_eq!(moved.title.as_deref(), Some("Second"));
+        assert_eq!(signed_in().await, cookie, "{profile}");
+    }
+    typed.say(&["close"]).await;
+    typed.say(&["open", "-q", &format!("{site}/second")]).await;
+    assert_eq!(signed_in().await, "who=Ada");
     core.stop().await;
 }
 

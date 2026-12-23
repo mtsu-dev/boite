@@ -5,6 +5,7 @@ mod about;
 mod answers;
 mod assets;
 mod lock;
+mod proxies;
 mod reach;
 mod relay;
 mod sealed;
@@ -42,7 +43,7 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, HeaderValue, ORIGIN, RETRY_AFTER},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER},
     server::conn::http1,
     service::service_fn,
 };
@@ -216,7 +217,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
         let _ = incognito::sweep(app).await;
     }
     // Every connection holds on to this until it said goodbye.
-    let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;
+    let _ = tokio::join!(timeout(Duration::from_secs(1), app.ending.closed()), app.telemetry.close());
     drop(here);
     if ending != Ending::All {
         // The host goes on with the agents. A voice model is of no use to anybody, and holds gigabytes and our file.
@@ -281,20 +282,22 @@ impl Server {
                     .flatten()
                     .unwrap_or_else(|| reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." })))
             }
-            (&Method::GET, "/health") => reply(
-                StatusCode::OK,
-                &json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null }),
-            ),
+            (_, "/health") => {
+                // Whoever asks from elsewhere is only told that it is there.
+                let near = self.origin(request.headers(), from).is_none();
+                let info =
+                    json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null });
+                reply(StatusCode::OK, &if near { info } else { json!({ "ok": true }) })
+            }
             (method, "/shutdown" | "/shutdown-for-update" | IF_IDLE) if method != Method::POST => {
-                let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path takes a POST." }));
+                let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "POST only" }));
                 answer.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
                 answer
             }
             (_, "/shutdown" | "/shutdown-for-update" | IF_IDLE) => self.end(&request, from),
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::POST, contacts::JOIN) | (&Method::GET, contacts::LINK) => self.contact(request, from, door).await,
-            (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
-            (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
+            (_, path) if path.starts_with(mochis::remote::ROUTE) => self.outsider(request, from).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
@@ -316,10 +319,15 @@ impl Server {
         }
     }
 
+    /// Who speaks at a door that is open to anybody, through a proxy of the owner or not. None is this machine.
+    fn sender(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
+        proxies::behind(self.app, headers, from).or_else(|| self.origin(headers, from))
+    }
+
     /// A service outside says what happened. One that is wrong too often is heard no more, from however many addresses
     /// of its network it comes.
     async fn webhook(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let distant = self.origin(request.headers(), from);
+        let distant = self.sender(request.headers(), from);
         if distant.is_some_and(|distant| self.strangers.knock(distant).is_none()) {
             return too_many();
         }
@@ -355,6 +363,20 @@ impl Server {
             knock.refused().await;
         }
         refusal
+    }
+
+    /// An agent outside Boite speaks to a mochi.
+    async fn outsider(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let Some(from) = self.sender(request.headers(), from) else {
+            return mochis::remote::answer(self.app, request).await;
+        };
+        let Some(knock) = self.strangers.knock(from) else { return too_many() };
+        let answer = mochis::remote::answer(self.app, request).await;
+        let wrong = [StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED];
+        if wrong.contains(&answer.status()) {
+            knock.refused().await;
+        }
+        answer
     }
 
     /// The machine of somebody else speaks: a contact, or one that comes with an invitation.
@@ -407,7 +429,7 @@ impl Server {
         let is_now = path == "/shutdown";
         let pid = request.uri().query().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("pid=")));
         if !is_now && pid != Some(&self.info.pid.to_string()) {
-            return no(StatusCode::PRECONDITION_FAILED, "pid must name the process of this core.");
+            return no(StatusCode::PRECONDITION_FAILED, "pid must name this core process");
         }
         if path == IF_IDLE && (ending == Some(Ending::All) || ending.is_none() && self.is_busy()) {
             return no(StatusCode::CONFLICT, "Agents are at work. Try again once they are done.");

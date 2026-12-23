@@ -61,7 +61,7 @@ pub struct Profile {
     pub status: Standing,
     /// One that every Boite had of its own.
     #[serde(default, skip_serializing_if = "api::none")]
-    pub builtin: Option<String>,
+    pub builtin: Option<api::mochis::Builtin>,
     #[serde(default, skip_serializing_if = "api::none")]
     pub pinned: Option<bool>,
     #[serde(default, skip_serializing_if = "api::none")]

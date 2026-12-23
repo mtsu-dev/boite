@@ -91,3 +91,11 @@ pub fn list(lines: &[String], room: usize, more: &str) -> String {
 pub fn joined(parts: impl IntoIterator<Item = Option<String>>, between: &str) -> String {
     parts.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(between)
 }
+
+/// Names as a person says them: `A, B and C`.
+pub fn and(names: &[&str]) -> String {
+    match names {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        names => names.concat(),
+    }
+}

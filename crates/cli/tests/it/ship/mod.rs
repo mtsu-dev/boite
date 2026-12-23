@@ -101,7 +101,7 @@ async fn it_says_why_it_does_not_start() {
     assert_eq!(start(&["--port", "no"]), (false, told.into()));
     assert!(!start(&["--host", "nowhere.invalid"]).0);
     let url = start(&["--port", "0", "--public-url", "http://plain.example"]);
-    assert!(!url.0 && url.1.starts_with("boite-core: "), "{url:?}");
+    assert!(!url.0 && url.1.ends_with("publicUrl: expected an https address with nothing after its host"), "{url:?}");
 }
 
 #[cfg_attr(target_os = "macos", ignore = "a Mac has no second address of its own")]

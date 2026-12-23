@@ -136,7 +136,7 @@ impl Acp {
             About::Question { text: title.unwrap_or_default(), options, allow_text: false, multiple: false }
         } else {
             let tool = string(&call["name"]).or(title.clone()).unwrap_or(name);
-            About::Permission { tool, input: call["rawInput"].clone(), description: title }
+            About::Permission { tool, input: call["rawInput"].clone(), description: title, path: None }
         };
         self.release(out);
         let ask = id.to_string();

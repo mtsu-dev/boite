@@ -122,7 +122,8 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     let project = repository(&folder);
     fs::create_dir(folder.path().join("beside")).unwrap();
     host::link_folder(&folder.path().join("beside"), &project.join("beside")).unwrap();
-    let mut core = Core::start(&folder).await;
+    // The one of whoever runs this may greet a new home with questions.
+    let mut core = Core::start_with(&folder, [("SHELL", "/bin/sh".into())]).await;
     let thread = core.thread(&folder).await.id;
     let (witness, mut heard) = core.another().await;
     witness.call::<Subscribe>(&SubscribeParams { thread_id: thread, channels: None }).await.unwrap();
@@ -162,7 +163,12 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     let params = OpenParams { thread_id: thread, cols: 200, rows: 24, terminal_id: None };
     let shell = core.call::<terminals::Open>(params.clone()).await.id;
     witness.call::<terminals::Open>(&params).await.unwrap();
-    core.call::<terminals::Write>(terminals::WriteParams { id: shell, data: "cat .env; echo en'd'\r".into() }).await;
+    let (typed, long) = match cfg!(windows) {
+        // Without a terminal, PowerShell writes in an old code page, where a letter of the key is another byte.
+        true => ("cat .env; echo en$('')d\r", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cat .env; 1..99"),
+        false => ("cat .env; echo en''d\r", "cat .env; seq 99"),
+    };
+    core.call::<terminals::Write>(terminals::WriteParams { id: shell, data: typed.into() }).await;
     let mut screen = String::new();
     core.hear::<Printed>(|event| {
         screen += &event.data;
@@ -171,8 +177,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     .await;
     assert!(screen.contains(&format!("API_KEY=\"{COVERED}\"\r\n")), "{screen:?}");
     // So long that the journal compresses it.
-    let command = if cfg!(windows) { "cat .env; 1..99" } else { "cat .env; seq 99" }.into();
-    let ran = core.call::<terminals::Run>(RunParams { thread_id: thread, command }).await;
+    let ran = core.call::<terminals::Run>(RunParams { thread_id: thread, command: long.into() }).await;
     core.hear::<Completed>(|event| event.message_id == ran.message_id).await;
 
     core.open(thread).await;

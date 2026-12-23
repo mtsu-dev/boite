@@ -16,6 +16,7 @@ use crate::{
     accounts, background,
     error::{Error, Result, log, refuse},
     goals, messages,
+    mochis::{self, Source},
     providers::models,
     store::{Db, Document, Tx},
     team,
@@ -186,6 +187,9 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         return Ok(());
     }
     give_up(tx, thread.id)?;
+    if retry.kind != RetryKind::Capacity && mochis::holds(tx, thread.id, Source::Resume)? {
+        return left(tx, &turn);
+    }
     let (lead, label) = match retry.kind {
         RetryKind::Capacity => {
             if let Err(error) = can_run(tx, turn.id) {
@@ -249,6 +253,7 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     say(tx, &turn, Role::System, &parts)?;
     tx.put(&turn)?;
     remember(tx, Some(&key), turn.id)?;
+    mochis::taken_up(tx, cut.id, turn.id)?;
     tx.edit(thread.id, |thread: &mut Thread| {
         (thread.retry, thread.recovery) = (None, None);
         if matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error) {
@@ -343,13 +348,19 @@ pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<C
     give_up(tx, thread_id)?;
     if retry.kind != RetryKind::Capacity {
         let turn = tx.get(retry.turn_id)?;
-        team::ended(tx, &turn)?;
-        read_letters(tx, thread_id)?;
-        pump(tx, thread_id)?;
+        left(tx, &turn)?;
     } else {
         let message = Trouble::of(tx, thread_id)?.refusal;
         ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
     }
     goals::stopped(tx, thread_id)?;
     Ok(Cancelled { cancelled: true })
+}
+
+/// A turn does not go on after all: whoever waited for its end hears of it.
+fn left(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    team::ended(tx, turn)?;
+    read_letters(tx, turn.thread_id)?;
+    pump(tx, turn.thread_id)?;
+    mochis::rested(tx, turn)
 }

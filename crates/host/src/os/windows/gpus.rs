@@ -1,7 +1,7 @@
 //! The graphics cards, as the task manager of the system counts them: a card is as busy as the busiest of its engines.
 
 use super::wide;
-use crate::machine::{Gpu, Gpus};
+use crate::machine::{Card, Gpus};
 use anyhow::{Result, ensure};
 use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library};
 use std::{
@@ -33,7 +33,7 @@ pub async fn gpus(processes: &[u32]) -> Option<Gpus> {
             let used = |pid: &u32| busiest(engines.iter().filter(|engine| engine.pid == *pid));
             asked.iter().map(|pid| (*pid, used(pid).unwrap_or(0.0))).collect()
         });
-        let with = |(card, mut gpu): (String, Gpu)| {
+        let with = |(card, mut gpu): (String, Card)| {
             let engines = figures.engines.iter().flatten();
             gpu.percent = busiest(engines.filter(|engine| engine.card == card));
             gpu.used = figures.memory.get(&card).copied();
@@ -63,7 +63,7 @@ fn busiest<'a>(engines: impl Iterator<Item = &'a Engine>) -> Option<f64> {
 }
 
 /// The cards by the name the counters have for them. A driver that only computes is none.
-fn cards() -> Result<Vec<(String, Gpu)>> {
+fn cards() -> Result<Vec<(String, Card)>> {
     type Create = unsafe extern "system" fn(*const GUID, *mut *mut c_void) -> HRESULT;
     let mut cards = vec![];
     // SAFETY: the library is the system's own, the function has this shape, and all it gave is let go before it.
@@ -79,7 +79,7 @@ fn cards() -> Result<Vec<(String, Gpu)>> {
                 let total = (about.DedicatedVideoMemory > 0).then_some(about.DedicatedVideoMemory as u64);
                 let name = String::from_utf16_lossy(&about.Description).trim_matches(['\0', ' ']).to_string();
                 let card = format!("0x{:08x}_0x{:08x}", luid.HighPart, luid.LowPart);
-                cards.push((card, Gpu { name, total, ..Gpu::default() }));
+                cards.push((card, Card { name, total, ..Card::default() }));
             }
         }
     }

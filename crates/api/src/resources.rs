@@ -25,6 +25,14 @@ pub struct ThreadResources {
     pub status: ThreadStatus,
     pub live: Vec<ProcessRecord>,
     pub load: Load,
+    pub load_available: Known,
+}
+
+/// Which numbers of a load were measured. The others are zero because nobody knows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Known {
+    pub cpu: bool,
+    pub memory: bool,
 }
 
 /// A process, of which the contract has more than is measured here: the rest is null.
@@ -45,7 +53,11 @@ pub struct ProcessRecord {
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-pub struct UsageParams {}
+pub struct UsageParams {
+    /// Asked again and again by whoever shows it: what the agents read and write is counted meanwhile.
+    #[serde(default)]
+    pub watch: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,7 +69,8 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsage {
-    pub thread_id: ThreadId,
+    /// The conversation, or `login:<provider>` for a sign-in.
+    pub thread_id: String,
     pub title: String,
     pub provider_id: String,
     pub model: Option<String>,
@@ -65,12 +78,13 @@ pub struct AgentUsage {
     pub project_id: Option<ProjectId>,
     pub parent_thread_id: Option<ThreadId>,
     pub load: Load,
+    pub load_available: Known,
     pub disk: Bytes,
     pub network: Bytes,
 }
 
-/// What an agent read and wrote since somebody began to look, as far as the system counts it.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// What an agent read and wrote since somebody watches.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bytes {
     pub read_bytes: Option<u64>,
@@ -82,6 +96,23 @@ pub struct Bytes {
     pub coverage: String,
     pub source: String,
     pub note: String,
+}
+
+impl Bytes {
+    /// Nobody counted, and `note` says what.
+    pub fn unknown(note: &str) -> Self {
+        Self {
+            read_bytes: None,
+            write_bytes: None,
+            read_bytes_per_second: None,
+            write_bytes_per_second: None,
+            sampled_at: None,
+            since: None,
+            coverage: "unavailable".into(),
+            source: "unavailable".into(),
+            note: note.into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

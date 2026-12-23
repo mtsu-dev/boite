@@ -2,10 +2,10 @@
 
 use super::{Held, answer, raise, settle};
 use crate::{
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     messages::{self, Place},
     mochis, panel,
-    store::Tx,
+    store::{Db, Tx},
     team, threads, turns,
 };
 use api::{
@@ -19,7 +19,7 @@ use api::{
     turns::Turn,
 };
 use rusqlite::Row;
-use serde_json::to_value;
+use serde_json::{Value, json, to_value};
 
 /// What a question has, whoever asks it.
 #[derive(Default)]
@@ -129,10 +129,11 @@ fn page(url: String) -> Result<Page> {
 /// Puts a card in a message of its own, in the turn that runs or under the last one.
 pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> {
     if tx.get::<Thread>(thread_id)?.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived: nobody would see the question.");
+        return Err(Error::Because("cannot ask on an archived thread".into(), json!({ "threadId": thread_id })));
     }
     let Some(Turn { id: turn_id, .. }) = turns::shown_last(tx, thread_id)? else {
-        refuse!("Nothing was said here yet.")
+        let why = "the thread has no turn to ask in yet";
+        return Err(Error::Because(why.into(), json!({ "threadId": thread_id })));
     };
     let created_at = tx.now;
     let asked = Question { r#async: Some(true), ..card.question(thread_id, turn_id, created_at) };
@@ -146,7 +147,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
         created_at,
     };
     let place = Place { message: messages::add(tx, head, &[part(&asked, None, None)?])?, index: 0 };
-    raise(tx, Held { asked, ask: String::new(), place })?;
+    raise(tx, Held { asked, ask: String::new(), place, path: None, is_root: false })?;
     threads::count_asks(tx, thread_id)?;
     Ok(id)
 }
@@ -165,7 +166,7 @@ pub fn take_over(tx: &mut Tx, asked: Question) -> Result<()> {
     })?;
     let thread = asked.thread_id;
     tx.emit(&Asked(asked.clone()));
-    tx.put(&Held { asked, ask: String::new(), place })?;
+    tx.put(&Held { asked, ask: String::new(), place, path: None, is_root: false })?;
     threads::count_asks(tx, thread)
 }
 
@@ -176,14 +177,18 @@ pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
     threads::count_asks(tx, held.asked.thread_id)
 }
 
-/// The person agreed with what an open card of this conversation proposes: doing it, and telling the agent, is for the
-/// caller.
-pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId) -> Result<Option<SettingAsk>> {
-    let held = tx.find::<Held<Question>>(question)?.filter(|held| held.asked.thread_id == thread);
-    let Some(held) = held else { return Ok(None) };
-    settle(tx, &held, Some(QuestionAnswer { option_ids: vec!["applied".into()], ..QuestionAnswer::default() }))?;
-    threads::count_asks(tx, thread)?;
-    Ok(held.asked.setting)
+/// The person agreed with what a card of this conversation proposes: doing it, and telling the agent, is for the caller.
+pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId, made: Value) -> Result<()> {
+    let held = tx.get::<Held<Question>>(question)?;
+    let answer = QuestionAnswer { option_ids: vec!["applied".into()], value: Some(made), ..QuestionAnswer::default() };
+    settle(tx, &held, Some(answer))?;
+    threads::count_asks(tx, thread)
+}
+
+/// What a card that waits in this conversation asks for.
+pub fn asked(db: &Db, thread: ThreadId, question: QuestionId) -> Result<Option<SettingAsk>> {
+    let held = db.find::<Held<Question>>(question)?.filter(|held| held.asked.thread_id == thread);
+    Ok(held.and_then(|held| held.asked.setting))
 }
 
 /// The core answers for the person, who did what the question is about. A conversation that takes no prompt now is not

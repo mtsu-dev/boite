@@ -61,6 +61,7 @@ pub fn run(typed: &[&str]) -> Result<()> {
     let (folder, start) = read(typed)?;
     update::begin(&folder, typed)?;
     host::share_memory();
+    host::name_locale();
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let program = env::current_exe()?;
     let work = server::run(&folder, &program, start);

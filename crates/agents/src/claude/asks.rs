@@ -3,7 +3,7 @@
 use super::Claude;
 use crate::{
     About, Ask, Event, Out, Reply,
-    read::{list, string},
+    read::{list, string, words},
 };
 use api::{
     questions::{QuestionAnswer, QuestionOption},
@@ -20,8 +20,6 @@ const QUESTIONS: &str = "AskUserQuestion";
 pub struct Asked {
     tool: String,
     input: Value,
-    /// The rules it offers to go by from now on.
-    rules: Vec<Value>,
     /// The answers to its questions so far. They are asked one at a time.
     answers: Vec<String>,
 }
@@ -29,22 +27,33 @@ pub struct Asked {
 impl Claude {
     pub(super) fn asked(&mut self, line: &Value, out: &mut Out) {
         let (Some(id), request) = (line["request_id"].as_str(), &line["request"]) else { return };
+        if request["subtype"] == "hook_callback" {
+            let answer = self.hooked(words(&request["callback_id"]), &request["input"], out);
+            return decide(id, &answer, out);
+        }
         if request["subtype"] != "can_use_tool" {
             let error = json!({ "subtype": "error", "request_id": id, "error": "Boite does not do this" });
             return out.send(&json!({ "type": "control_response", "response": error }));
         }
         let (tool, input) = (request["tool_name"].as_str().unwrap_or_default().to_string(), request["input"].clone());
         if tool == QUESTIONS {
-            let asked = Asked { tool, input, rules: vec![], answers: vec![] };
+            let asked = Asked { tool, input, answers: vec![] };
             asked.next(id, out);
             self.asks.insert(id.into(), asked);
             return;
         }
-        if self.mode == PermissionMode::Yolo || self.always.iter().any(|(name, same)| *name == tool && *same == input) {
-            return allow(id, input, vec![], out);
+        if self.turn.as_ref().is_none_or(|turn| turn.interrupted) {
+            return deny(id, DENIED, out);
         }
-        if self.mode == PermissionMode::BypassPermissions && request["decision_reason_type"] == "safetyCheck" {
-            let reason = request["decision_reason"].as_str().unwrap_or("a Claude Code safety check");
+        if self.mode == PermissionMode::Yolo {
+            return allow(id, input, out);
+        }
+        // A check of its own, which no rule may cover. The hooks and the rules of the person ask as anywhere.
+        let is_checked = request["suppress_always_allow_rule"] == true;
+        if self.mode == PermissionMode::BypassPermissions && is_checked && request["matched_ask_rule"].is_null() {
+            let reason = plain(words(&request["decision_reason"]));
+            let reason = Some(reason.trim()).filter(|reason| !reason.is_empty());
+            let reason = reason.unwrap_or("a Claude Code safety check");
             let message = format!(
                 "Not run: Claude Code asks for approval here ({reason}), and this thread runs in Auto, where nobody \
                  is asked. Do the same thing in a form that needs no approval."
@@ -53,34 +62,25 @@ impl Claude {
         }
         let said = |field: &str| string(&request[field]);
         let description = said("title").or_else(|| said("description"));
-        let about = About::Permission { tool: tool.clone(), input: input.clone(), description };
+        let path = file(&tool, &input).filter(|_| !is_checked);
+        let about = About::Permission { tool: tool.clone(), input: input.clone(), description, path };
         out.event(Event::Ask(Box::new(Ask { id: id.into(), about })));
-        // Its other offers change the mode of the whole thread, which is the person's to choose.
-        let offers = list(&request["permission_suggestions"]);
-        let rules = offers.filter(|offer| offer["type"] == "addRules").cloned().map(|mut rule| {
-            // It would write them in the person's project.
-            rule["destination"] = "session".into();
-            rule
-        });
-        self.asks.insert(id.into(), Asked { tool, input, rules: rules.collect(), answers: vec![] });
+        self.asks.insert(id.into(), Asked { tool, input, answers: vec![] });
     }
 
     pub(super) fn answer(&mut self, ask: &str, reply: Reply, out: &mut Out) {
         let id = ask.split_once('/').map_or(ask, |(id, _)| id);
         let Some(mut asked) = self.asks.remove(id) else { return };
         match reply {
-            Reply::Allow { always: false } => allow(id, asked.input, vec![], out),
-            Reply::Allow { always: true } => {
-                self.always.push((asked.tool, asked.input.clone()));
-                allow(id, asked.input, asked.rules, out);
-            }
+            // The core remembers what is always allowed, and asks no more.
+            Reply::Allow { .. } => allow(id, asked.input, out),
             Reply::Deny | Reply::Skipped => deny(id, DENIED, out),
             Reply::Answered(answer) => {
                 asked.take(answer);
                 if asked.next(id, out) {
                     self.asks.insert(id.into(), asked);
                 } else {
-                    allow(id, asked.answered(), vec![], out);
+                    allow(id, asked.answered(), out);
                 }
             }
         }
@@ -91,6 +91,25 @@ impl Claude {
             out.event(Event::Withdraw(asked.name(id)));
         }
     }
+}
+
+/// The one file that a call reaches.
+fn file(tool: &str, input: &Value) -> Option<String> {
+    match tool {
+        "Read" | "Write" | "Edit" | "MultiEdit" => string(&input["file_path"]),
+        "NotebookEdit" => string(&input["notebook_path"]),
+        _ => None,
+    }
+}
+
+/// Without what colours it in a terminal.
+fn plain(text: &str) -> String {
+    let mut pieces = text.split("\u{1b}[");
+    let first = pieces.next().unwrap_or_default().to_string();
+    pieces.fold(first, |told, piece| {
+        let rest = piece.trim_start_matches(|letter: char| letter.is_ascii_digit() || letter == ';');
+        told + rest.strip_prefix(|letter: char| letter.is_ascii_alphabetic()).unwrap_or(rest)
+    })
 }
 
 impl Asked {
@@ -142,8 +161,8 @@ impl Asked {
     }
 }
 
-fn allow(id: &str, input: Value, rules: Vec<Value>, out: &mut Out) {
-    decide(id, &json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": rules }), out);
+fn allow(id: &str, input: Value, out: &mut Out) {
+    decide(id, &json!({ "behavior": "allow", "updatedInput": input }), out);
 }
 
 fn deny(id: &str, message: &str, out: &mut Out) {

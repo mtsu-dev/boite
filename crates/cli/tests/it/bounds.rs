@@ -133,6 +133,9 @@ async fn an_agent_hears_why_it_was_refused_memory() {
     core.finished(turn.id).await;
     core.turn(thread.id, "and now?").await;
     let said = core.last_words(thread.id).await;
-    assert!(said.contains("[Boite memory guard] Memory was refused") && said.trim().ends_with("and now?"), "{said}");
+    assert!(
+        said.contains("[Boite memory guard] An allocation was refused") && said.trim().ends_with("and now?"),
+        "{said}"
+    );
     core.stop().await;
 }

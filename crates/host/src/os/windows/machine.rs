@@ -2,7 +2,7 @@
 
 pub use super::gpus::gpus;
 use super::{checked, conpty, wide};
-use crate::machine::{Disk, Memory, Times};
+use crate::machine::{Disk, Held, Memory, Times};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -40,6 +40,30 @@ fn said(key: &str, name: &str) -> Option<String> {
     (failed == 0).then(|| text.trim_matches(['\0', ' ']).to_string()).filter(|text| !text.is_empty())
 }
 
+/// Its edition and its build. The registry goes on calling Windows 11 by the name of the one before.
+pub fn release() -> Option<String> {
+    let key = wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let mut name = [0_u16; 64];
+    let mut size = size_of_val(&name) as u32;
+    // SAFETY: both texts end with a zero, and the place is as large as `size` says.
+    let failed = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            wide("ProductName").as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            name.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    let name: Vec<_> = name.into_iter().take_while(|letter| *letter != 0).collect();
+    let name = Some(String::from_utf16_lossy(&name)).filter(|name| failed == 0 && name.starts_with("Windows "));
+    let (name, build) = (name.unwrap_or_else(|| "Windows".into()), conpty()?);
+    let name = if build >= 22000 { name.replacen("Windows 10", "Windows 11", 1) } else { name };
+    Some(format!("{name} {build}"))
+}
+
 /// Where an administrator writes what they decide for everyone.
 pub fn policy() -> PathBuf {
     let usual = PathBuf::from(r"C:\ProgramData\Boite\policy.json");
@@ -68,6 +92,11 @@ pub fn memory() -> Option<Memory> {
     // SAFETY: the structure says its own size.
     checked(unsafe { GlobalMemoryStatusEx(&raw mut status) }).ok()?;
     Some(Memory { total: status.ullTotalPhys, available: Some(status.ullAvailPhys) })
+}
+
+/// Nothing slows a group of processes down: more is refused to it.
+pub fn held(_pid: u32) -> Option<Held> {
+    None
 }
 
 /// What a container was given it already sees as all there is.

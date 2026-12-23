@@ -1,12 +1,16 @@
 //! What an agent puts before a person: something in the panel of its conversation, a file or a proof in the chat.
 
-use crate::boite::{Boite, Said};
-use anyhow::{Context, Result, bail};
+use crate::{
+    boite::{Boite, Said},
+    usage, view,
+};
+use anyhow::{Result, anyhow};
 use api::{
+    MessageId,
     artifacts::{Prove, ProveParams, Publish},
     files::FileParams,
     messages::Part,
-    panel::{Open, OpenParams, Surface},
+    panel::{Open, OpenParams, Shown, Surface},
 };
 use std::path;
 
@@ -15,15 +19,20 @@ pub fn from_here(path: &str) -> Result<String> {
     Ok(path::absolute(path)?.to_string_lossy().into_owned())
 }
 
+pub async fn reveal(boite: &Boite, surface: Surface) -> Result<Shown> {
+    boite.call::<Open>(OpenParams { thread_id: boite.thread()?, surface }).await
+}
+
 pub async fn panel(boite: &Boite, surface: Surface) -> Result<Said> {
-    let shown = boite.call::<Open>(OpenParams { thread_id: boite.thread()?, surface }).await?;
-    let line = if shown.shown { "shown: yes" } else { "shown: no, nobody has this thread open" };
+    let shown = reveal(boite, surface).await?;
+    let line =
+        if shown.shown { "shown: yes" } else { "shown: no, nobody is watching this thread; it is queued on its panel" };
     Said::new([line.into()], &shown)
 }
 
 pub async fn file(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let (path, line) = at_line(boite.word(0, "a file, or file:line")?);
+    let (path, line) = at_line(boite.word(0, "a file")?);
     panel(&boite, Surface::File { path: from_here(path)?, line }).await
 }
 
@@ -43,21 +52,27 @@ pub async fn diff(boite: Boite) -> Result<Said> {
 
 pub async fn browse(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let url = boite.word(0, "the address of a page")?.into();
+    let target = boite.word(0, "a url or an HTML file")?;
+    let low = target.to_ascii_lowercase();
+    let is_file = !low.starts_with("http:") && !low.starts_with("https:");
+    if is_file && (low.ends_with(".htm") || low.ends_with(".html")) {
+        return view::preview(boite).await;
+    }
+    let url = target.into();
     panel(&boite, Surface::Browser { url, artifact: None }).await
 }
 
 pub async fn open(boite: Boite) -> Result<Said> {
     boite.no_more_than(2)?;
     let which = boite.args.words.get(1).cloned();
-    let surface = match boite.word(0, "a page of the panel")? {
+    let surface = match boite.word(0, "trace, tasks, changes, files, workflow or design")? {
         "files" => Surface::Files { path: which.map(|path| from_here(&path)).transpose()? },
         "workflow" => Surface::Workflow { run_id: which },
         "design" => Surface::Design { slug: which, frame_id: None },
-        _ if which.is_some() => bail!("what is {:?} for?", which.unwrap_or_default()),
         "trace" => Surface::Trace,
         "tasks" => Surface::Tasks,
-        page => bail!("the panel has no page {page}"),
+        "changes" => Surface::Diff { path: None },
+        page => usage!("open: unknown surface {page}"),
     };
     panel(&boite, surface).await
 }
@@ -71,42 +86,62 @@ pub async fn attach(boite: Boite) -> Result<Said> {
         Part::Artifact(artifact) => artifact.source,
         _ => None,
     });
-    let source = source.context("the message has no file")?;
-    let place = format!(
+    let typed = &boite.args.words[0];
+    let place = source.map(|source| hint("", &source));
+    let lines = [format!("attached: {typed}"), format!("message: {}", message.head.id)];
+    Said::new(lines.into_iter().chain(place), &message)
+}
+
+/// How to have a file shown where the answer speaks of it.
+pub fn hint(title: &str, path: &str) -> String {
+    format!(
         "place: {} alone on a line of your answer, right after the paragraph it explains; text between the brackets \
          shows as its caption. Without that line it is drawn under your final text when this turn ends.",
-        place("", &source)
-    );
-    Said::new([format!("attached: {source}"), format!("message: {}", message.head.id), place], &message)
+        place(title, path)
+    )
 }
 
 /// The line of an answer that shows a file where it stands. The page reads `%20` back.
-pub fn place(title: &str, path: &str) -> String {
-    let title = title.replace(['[', ']', '\r', '\n'], " ");
-    let mut path = path.chars().fold(String::new(), |path, letter| match letter {
+fn place(title: &str, path: &str) -> String {
+    let mut title = title.split(|letter: char| letter.is_whitespace() || "[]".contains(letter)).collect::<Vec<_>>();
+    title.retain(|word| !word.is_empty());
+    let path = path.chars().fold(String::new(), |path, letter| match letter {
         '%' | '<' | '>' | ':' | '\r' | '\n' | '\t' => path + &format!("%{:02X}", letter as u32),
         _ => path + &letter.to_string(),
     });
-    if path.trim() != path {
-        path = path.replace(' ', "%20");
-    }
+    let (start, end) = (path.len() - path.trim_start_matches(' ').len(), path.trim_end_matches(' ').len());
+    let edge = |spaces: &str| "%20".repeat(spaces.len());
+    let path = edge(&path[..start]) + path.trim_matches(' ') + &edge(&path[end.max(start)..]);
     let apart = path.contains(|letter: char| letter.is_whitespace() || "()".contains(letter));
-    format!("![{}]({})", title.trim(), if apart { format!("<{path}>") } else { path })
+    format!("![{}]({})", title.join(" "), if apart { format!("<{path}>") } else { path })
 }
 
+/// The older form names the message first. Three words are either form: only the core knows whether the first is a
+/// message of this conversation.
 pub async fn proof(boite: Boite) -> Result<Said> {
-    let named = boite.args.words.first().and_then(|word| word.parse().ok());
-    let first = usize::from(named.is_some());
-    boite.no_more_than(first + 3)?;
-    let message = boite
-        .call::<Prove>(ProveParams {
-            thread_id: boite.thread()?,
-            message_id: named,
-            line: boite.word(first, "the line a command printed, then what it does not prove")?.into(),
-            unchecked: boite.word(first + 1, "what remains unchecked")?.into(),
-            path: boite.args.words.get(first + 2).map(|path| from_here(path)).transpose()?,
-        })
-        .await?;
+    let words: Vec<_> = boite.args.words.iter().map(String::as_str).collect();
+    let named = words.first().and_then(|word| word.parse::<MessageId>().ok());
+    let (thread_id, usage) = (boite.thread()?, "boite proof <output-line> <unchecked> [capture]");
+    let asked = |message_id, line: &str, unchecked: &str, capture: Option<&str>| {
+        let path = capture.map(from_here).transpose()?;
+        anyhow::Ok(ProveParams { thread_id, message_id, line: line.into(), unchecked: unchecked.into(), path })
+    };
+    let message = match words[..] {
+        [line, unchecked] => boite.call::<Prove>(asked(None, line, unchecked, None)?).await?,
+        [first, second, third] if named.is_some() => {
+            match boite.ask::<Prove>(&asked(named, second, third, None)?).await {
+                Err(problem) if problem.data.as_ref().is_some_and(|data| data["messageId"] == *first) => {
+                    boite.call::<Prove>(asked(None, first, second, Some(third))?).await?
+                }
+                proven => proven.map_err(|problem| anyhow!(problem.message))?,
+            }
+        }
+        [line, unchecked, capture] => boite.call::<Prove>(asked(None, line, unchecked, Some(capture))?).await?,
+        [_, line, unchecked, capture] if named.is_some() => {
+            boite.call::<Prove>(asked(named, line, unchecked, Some(capture))?).await?
+        }
+        _ => usage!("{usage}"),
+    };
     Said::new([format!("proof: {}", message.head.id)], &message)
 }
 

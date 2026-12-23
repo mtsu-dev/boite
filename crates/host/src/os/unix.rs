@@ -50,6 +50,17 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+/// Names a locale where nobody did: what starts from a dock or a launcher may get none, and its agents and terminals
+/// would then show accented names as `?` and break the editing of a line. For the first lines of a program.
+pub fn name_locale() {
+    let given = |name: &&str| env::var_os(name).is_some_and(|value| !value.is_empty());
+    if !["LANG", "LC_ALL", "LC_CTYPE"].iter().any(given) {
+        let usual = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
+        // SAFETY: a program calls it before it starts any thread, so nobody reads the environment meanwhile.
+        unsafe { env::set_var("LANG", usual) };
+    }
+}
+
 pub type Stream = UnixStream;
 
 pub const NO_BROWSER: &str = "true";

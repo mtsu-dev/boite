@@ -238,7 +238,10 @@ async fn what_is_packed_is_read_line_by_line() {
     assert!(said.contains(&format!("2026-09-10T08:00:03Z  {id} one:4  tool Bash: No such folder")), "{said}");
     let words = id.to_string();
     let said = boite(&folder, &["transcripts", "read", &words, "--session", "one", "--after", "8"]).unwrap();
-    assert!(said.starts_with("9\t{") && said.ends_with("\nend of session one; --session journal is another"), "{said}");
+    assert!(
+        said.starts_with("9\t{") && said.ends_with("\nend of session one; other sessions: --session journal"),
+        "{said}"
+    );
     let agent = core.thread(&folder).await;
     let read = format!("transcripts read {id} --session one --limit 1");
     core.turn(agent.id, &commands([&*read])).await;

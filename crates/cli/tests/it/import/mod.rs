@@ -303,7 +303,11 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
         "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null, "lastScheduledAt": null,
         "check": null });
     before.entity("routine", &routine, ink);
-    let runtime = json!({ "defaultRoute": route, "allowedRoutes": [], "dailyBudgetUsd": 2.5,
+    let mut allowed = route.clone();
+    for (key, value) in [("id", "default"), ("name", "Default"), ("model", "")] {
+        allowed[key] = json!(value);
+    }
+    let runtime = json!({ "defaultRoute": route, "allowedRoutes": [allowed], "dailyBudgetUsd": 2.5,
         "subagents": { "enabled": false, "paused": false, "profiles": [] } });
     before.keep(&format!("agents:runtime:{id}"), &runtime);
     let remote = "agt_remote_00000000000000000001";

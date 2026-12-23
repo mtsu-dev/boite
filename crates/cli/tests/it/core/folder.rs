@@ -35,6 +35,11 @@ impl Folder {
         self.0.join("data")
     }
 
+    /// The home folder of whoever its core works for.
+    pub fn home(&self) -> PathBuf {
+        self.0.join("home")
+    }
+
     /// The `PATH` of its core: its own `bin`, then what this machine has but for the agents. A core asks those it finds
     /// for their models, and twenty tests at once would start each of them twenty times.
     pub fn programs(&self) -> String {
@@ -114,10 +119,10 @@ impl Folder {
         look(self.path(), words).into_iter().filter(|file| !file.starts_with(self.data())).collect()
     }
 
-    /// Has a conversation be on a model that was on offer once.
-    pub fn choose(&self, thread: ThreadId, model: &str) {
-        let sql = "UPDATE threads SET data = json_set(data, '$.model', ?2) WHERE id = ?1";
-        assert_eq!(self.journal().execute(sql, (thread, model)), Ok(1));
+    /// Has a conversation be on a model that its account listed when it was chosen.
+    pub fn is_on(&self, thread: ThreadId, model: &str, effort: &str) {
+        let sql = "UPDATE threads SET data = json_set(data, '$.model', ?2, '$.effort', ?3) WHERE id = ?1";
+        assert_eq!(self.journal().execute(sql, [&*thread.to_string(), model, effort]).unwrap(), 1);
     }
 
     /// Has every conversation be one its agent never heard of, by the name of `session`.
