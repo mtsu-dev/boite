@@ -160,6 +160,11 @@ async fn a_plan_is_read_when_someone_looks_and_no_more_often() {
     let quotas = core.call::<accounts::ConfigureQuota>(off).await;
     let row = of(&quotas, "claude");
     assert_eq!((row.status, row.enabled, used(row).len()), (QuotaStatus::Disabled, false, 0));
+    let silent = &quotas.iter().find(|row| row.status == QuotaStatus::Unsupported).unwrap().provider_id;
+    let off = accounts::ConfigureQuotaParams { account_id: core.account(silent).await.unwrap().id, enabled: false };
+    let quotas = core.call::<accounts::ConfigureQuota>(off).await;
+    let row = of(&quotas, silent);
+    assert_eq!((row.status, row.enabled), (QuotaStatus::Unsupported, false), "{silent} never tells");
     look(&core).await;
     assert_eq!(machine.asked("usage"), 0, "nobody wants to know");
     core.stop().await;

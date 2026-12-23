@@ -320,10 +320,7 @@ pub fn tell(tx: &mut Tx) -> Result<()> {
 }
 
 fn configure(tx: &mut Tx, ConfigureQuotaParams { account_id, enabled }: ConfigureQuotaParams) -> Result<Vec<Quota>> {
-    let account = tx.get::<Account>(account_id)?;
-    if Source::of(&*tx.app.providers.get(&account.provider_id)?, &account).is_none() {
-        refuse!("{} does not say how much of its plan is used.", account.label);
-    }
+    tx.get::<Account>(account_id)?;
     let mut off: BTreeSet<AccountId> = tx.document(OFF)?;
     let is_new = if enabled { off.remove(&account_id) } else { off.insert(account_id) };
     if is_new {
