@@ -97,6 +97,7 @@ fn look(app: &'static App) -> Result<Policy> {
         providers::reload(app)?;
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
+            contacts::catch_up(tx)?;
             tx.then(contacts::switched);
             settings::ruled(tx, &before, &now)?;
             mochis::mail::look_again(tx)

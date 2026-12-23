@@ -5,7 +5,7 @@
 //! A letter waits for the owner unless the contact is trusted, the two conversations were put in touch, or the owner let
 //! that one in. An agent that has no tools at all reads it all the same, and nobody goes on in that conversation then.
 
-use super::{changed, find, flags, get, list, mail, relations, requests};
+use super::{changed, find, flags, get, list, mail, notice, operator};
 use crate::{
     error::{Error, Result, refuse},
     letters,
@@ -116,9 +116,9 @@ fn is_cleared(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
         return Ok(true);
     }
     if letter.origin == Origin::Contact {
-        return requests::made(db, letter);
+        return notice::made(db, letter);
     }
-    Ok(relations::between(db, &from.core_id, &to.id.into(), &from.thread_id)?.is_some())
+    operator::joins(db, &from.core_id, &to.id.into(), &from.thread_id)
 }
 
 /// Whether a letter waits for the owner.
@@ -209,7 +209,7 @@ pub fn letters(db: &Db) -> Result<Vec<HeldLetter>> {
     for letter in waiting(db, "?1 = ''", String::new())? {
         let Some(thread) = reader(db, &letter)?.filter(|thread| !thread.archived) else { continue };
         let Some(contact) = letter.contact.clone() else { continue };
-        if !waits(db, &letter, &thread)? {
+        if !waits(db, &letter, &thread)? || flags::is_judged(db, &letter.id)? {
             continue;
         }
         let known = find(db, &contact.core_id)?;

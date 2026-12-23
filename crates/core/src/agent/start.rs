@@ -54,6 +54,15 @@ pub fn started_by(db: &Db, thread: ThreadId) -> Result<Option<ThreadId>> {
 }
 
 pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
+    start_with(ctx, asked, |_, _| Ok(())).await
+}
+
+/// The same, with what else becomes true at the moment the new conversation is there. It is not when that fails.
+pub async fn start_with(
+    ctx: Ctx,
+    asked: SpawnThreadParams,
+    also: impl FnOnce(&mut Tx, ThreadId) -> Result<()> + Send,
+) -> Result<Spawned> {
     let app = ctx.app;
     let SpawnThreadParams { thread_id: source, request_id, title, .. } = &asked;
     let (source, key) = (*source, format!("{source}:{request_id}"));
@@ -100,7 +109,8 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
         }
         let from = may_start(tx, source, Some(project.id))?;
         turns::remember(tx, Some(&key), id)?;
-        open(tx, &from, id, &project, prompt)
+        open(tx, &from, id, &project, prompt)?;
+        also(tx, id)
     })
     .await?;
     let id = made.read()?.id;

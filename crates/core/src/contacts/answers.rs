@@ -6,7 +6,7 @@ use super::{
     Known, face, get, mail,
     notice::tell_asker,
     operations::{Answer as Answers, Ask as Asks, Cancel, Relation as Ends},
-    relations, remote, repository,
+    operator, relations, remote, repository,
     requests::{self, Kept, MOST, all, edit, keep},
     sync::Heard,
     tier,
@@ -20,7 +20,7 @@ use crate::{
 };
 use api::{
     Time,
-    contacts::{Decider, Direction, Near, Outcome, Project, Request, Target, Want},
+    contacts::{Decider, Direction, Near, Outcome, Project, Request, Stage, Target, Want},
     is_false,
     letters::{Correspondent, End, Mode},
     none,
@@ -242,16 +242,22 @@ pub async fn asked(app: &'static App, from: Known, ask: Ask) -> Result<Named> {
             refuse!("at most {MOST} of your requests may wait here; wait for the owner to answer");
         }
         let git_remote = git_remote.map(|remote| repository::checked(&remote, "ask.gitRemote")).transpose()?;
-        // Only a mochi puts two conversations in touch, and this Boite has none that does. With one, a request has
-        // `Stage::Bot` here and waits for it.
-        if matches!(want, Some(Want::Talk | Want::Thread)) {
+        // Only a mochi puts two conversations in touch.
+        let has_mochi = operator::living(tx)?.is_some();
+        if !has_mochi && matches!(want, Some(Want::Talk | Want::Thread)) {
             let own = face(tx)?.unwrap_or_else(group::own_name);
             refuse!("{own} has no Operator to put threads in touch; its owner opens Contacts in the app to create it");
         }
         let text = words::text("ask.text", &text, LONGEST, true)?;
-        let shown = Request { want, target, git_remote, ..requests::new(tx, Direction::In, &known, card, text) };
-        requests.push(Kept { pending_send: false, remote_id: Some(id.clone()), ..Kept::new(shown) });
+        let new = requests::new(tx, Direction::In, Some(&known), card, text);
+        let (stage, approved) = (has_mochi.then_some(Stage::Bot), (has_mochi && !known.trusted).then_some(false));
+        let shown = Request { want, target, stage, approved, git_remote, ..new };
+        let kept = Kept { pending_send: false, remote_id: Some(id.clone()), ..Kept::new(shown) };
+        requests.push(kept.clone());
         keep(tx, requests)?;
+        if has_mochi && let Some(aimed) = operator::route(tx, &kept.shown.id)? {
+            operator::asked(tx, &known, &kept.shown, &aimed)?;
+        }
         Ok(Named { id })
     })
 }
@@ -272,6 +278,7 @@ pub async fn cancelled(app: &'static App, from: Known, Named { id }: Named) -> R
             (request.shown.status, request.shown.decided_at) = (Outcome::Cancelled, Some(now));
             (request.shown.stage, request.shown.plan) = (None, None);
         })?;
+        operator::withdraw(tx, &request.shown.id)?;
         Ok(Over { ok: true, cancelled: true })
     })
 }

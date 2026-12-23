@@ -1,9 +1,19 @@
 //! What the conversation of an agent hears of what it asked a contact.
 
-use super::{answers::bare, dashed, find, requests::Kept};
-use crate::{error::Result, letters, projects, store::Tx, talk, words};
+use super::{
+    Known,
+    answers::bare,
+    dashed, find, operator, relations,
+    requests::{self, Kept},
+};
+use crate::{
+    error::Result,
+    letters, projects,
+    store::{Db, Tx},
+    talk, words,
+};
 use api::{
-    contacts::{Decider, Outcome, Outside, Request},
+    contacts::{Decider, Direction, Outcome, Outside, Request},
     letters::{Correspondent, Letter, Origin},
     talk::{Contact, LONGEST},
     threads::{Thread, ThreadStatus},
@@ -25,17 +35,38 @@ pub fn tell_asker(tx: &mut Tx, request: &Kept, threads: &[Contact]) -> Result<()
         return Ok(());
     }
     let name = find(tx, &shown.core_id)?.map_or_else(|| shown.contact.clone(), |known| known.name.clone());
-    let title = words::start(&format!("Answer to your request to {name}"), 200);
-    let end = shown.id.parse().map_err(anyhow::Error::msg::<String>)?;
-    let from = Correspondent { machine: name.clone(), ..bare(shown.core_id.clone(), end, title) };
-    let said = words::start(&body(shown, &name, threads)?, LONGEST);
-    let project = projects::of(tx, &asker)?.map(|project| project.name);
-    let letter = letters::new(tx, letters::name(), Origin::Contact, &asker, &asker, said);
-    let contact = (!request.own_end).then(|| Outside { core_id: shown.core_id.clone(), name });
-    talk::post(tx, Letter { from, contact, to_project: project, expires_at: tx.now + FRESH, ..letter })
+    let title = format!("Answer to your request to {name}");
+    // Where the Operator stands between it and the contact, it sees none of what was opened.
+    let is_kept_out = operator::hides(tx, asker.id)?;
+    let said = body(shown, &name, threads, is_kept_out)?;
+    let contact = Outside { core_id: shown.core_id.clone(), name };
+    post(tx, (&shown.id, contact), request.own_end, title, &asker, said)
 }
 
-fn body(shown: &Request, name: &str, threads: &[Contact]) -> Result<String> {
+/// A conversation here reads of a request of a contact, in words of this core.
+pub fn about(tx: &mut Tx, known: &Known, request: &str, title: String, to: &Thread, text: String) -> Result<()> {
+    let contact = Outside { core_id: known.core_id.clone(), name: known.name.clone() };
+    post(tx, (request, contact), false, title, to, text)
+}
+
+fn post(
+    tx: &mut Tx,
+    (request, contact): (&str, Outside),
+    is_own_word: bool,
+    title: String,
+    to: &Thread,
+    text: String,
+) -> Result<()> {
+    let end = request.parse().map_err(anyhow::Error::msg::<String>)?;
+    let bare = bare(contact.core_id.clone(), end, words::start(&title, 200));
+    let from = Correspondent { machine: contact.name.clone(), ..bare };
+    let to_project = projects::of(tx, to)?.map(|project| project.name);
+    let letter = letters::new(tx, letters::name(), Origin::Contact, to, to, words::start(&text, LONGEST));
+    let contact = (!is_own_word).then_some(contact);
+    talk::post(tx, Letter { from, contact, to_project, expires_at: tx.now + FRESH, ..letter })
+}
+
+fn body(shown: &Request, name: &str, threads: &[Contact], is_kept_out: bool) -> Result<String> {
     let who = match shown.decided_by {
         Some(Decider::Owner) => name.to_string(),
         Some(Decider::Bot) => format!("{name}'s Operator"),
@@ -62,12 +93,45 @@ fn body(shown: &Request, name: &str, threads: &[Contact]) -> Result<String> {
     } else {
         format!("Its threads: {}.", named.join("; "))
     };
-    Ok(format!(
-        "{who} opened its project {project} to you. {list} Write to one with boite send <contact>/<thread-id> <text>; \
-         boite threads shows them."
-    ))
+    let how = if is_kept_out {
+        format!(
+            "To write to one, ask for it: boite threads ask --to {}/<thread-id> <what you need>; the Contacts mochis put \
+             you in touch.",
+            dashed(name)
+        )
+    } else {
+        "Write to one with boite send <contact>/<thread-id> <text>; boite threads shows them.".into()
+    };
+    Ok(format!("{who} opened its project {project} to you. {list} {how}"))
 }
 
 fn word(status: ThreadStatus) -> Result<String> {
     Ok(serde_json::to_value(status)?.as_str().unwrap_or_default().into())
+}
+
+/// The request that a letter of this core is about.
+fn of_letter(db: &Db, letter: &Letter) -> Result<Option<Kept>> {
+    let id = letter.from.thread_id.as_str();
+    Ok(requests::all(db)?
+        .into_iter()
+        .find(|request| request.shown.id == id && request.shown.core_id == letter.from.core_id))
+}
+
+/// Whether what it says still holds for the conversation that it is for.
+pub fn told(db: &Db, letter: &Letter) -> Result<bool> {
+    let to = &letter.to.thread_id;
+    // Whoever asked reads the answer, and whoever was put in touch with it here what it asked.
+    let is_to = |request: &Kept| match request.shown.direction {
+        Direction::Out => request.shown.status != Outcome::Pending && request.shown.from.thread_id == *to,
+        Direction::In => request.shown.relation.as_ref().is_some_and(|relation| relation.local.thread_id == *to),
+    };
+    let request = of_letter(db, letter)?.filter(is_to);
+    // Without a name on it, it says that these are words of this core alone.
+    Ok(request.is_some_and(|request| letter.contact.is_some() || request.own_end))
+}
+
+/// Whether it put the conversation that the letter is for in touch with another, which it still is.
+pub fn made(db: &Db, letter: &Letter) -> Result<bool> {
+    let Some(made) = of_letter(db, letter)?.and_then(|request| request.shown.relation) else { return Ok(false) };
+    Ok(relations::all(db)?.iter().any(|one| one.id == made.id && one.local.thread_id == letter.to.thread_id))
 }

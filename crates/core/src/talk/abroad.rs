@@ -55,7 +55,7 @@ pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'stati
 
 /// The same for what goes from here, which the owner of this machine allows or not.
 pub fn held(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static str>> {
-    if reach(db)? != Reach::Group {
+    if reach(db, thread.id)? != Reach::Group {
         return Ok(Some(
             "the setting coordinationReach keeps the threads of this machine from those of the others; ask the owner \
              to open it with: boite settings request coordinationReach group --why \"<reason>\"",

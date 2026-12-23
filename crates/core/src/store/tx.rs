@@ -2,7 +2,7 @@
 
 use super::{Db, Row};
 use crate::{
-    App, Caller,
+    App, Caller, contacts,
     error::Result,
     hub::{ClientId, Frame, Live, Piece, To},
     mochis, projects,
@@ -208,6 +208,9 @@ impl Tx<'_> {
     fn commit(&mut self) -> Result<Vec<Effect>> {
         for id in self.threads.keys().copied().collect::<Vec<_>>() {
             far::stir(self, id)?;
+        }
+        if self.mochis {
+            contacts::mochi_moved(self)?;
         }
         if !self.threads.is_empty() || !self.projects.is_empty() {
             self.then(|app| app.panel_apps.stir());

@@ -90,10 +90,10 @@ enum Says {
 }
 
 /// Ends those that `is_one` says. A letter that only came by one of them goes back, with `why`.
-fn end(tx: &mut Tx, why: &str, says: Says, is_one: impl Fn(&Relation) -> bool) -> Result<bool> {
+fn end(tx: &mut Tx, why: &str, says: Says, is_one: impl Fn(&Relation) -> bool) -> Result<usize> {
     let (ended, left): (Vec<_>, Vec<_>) = all(tx)?.into_iter().partition(is_one);
     if ended.is_empty() {
-        return Ok(false);
+        return Ok(0);
     }
     keep(tx, left)?;
     for relation in ended.iter().filter(|_| says == Says::So) {
@@ -102,7 +102,12 @@ fn end(tx: &mut Tx, why: &str, says: Says, is_one: impl Fn(&Relation) -> bool) -
     for contact in ended.iter().map(|relation| &relation.core_id).collect::<HashSet<_>>() {
         reach::shut(tx, contact, why)?;
     }
-    Ok(true)
+    Ok(ended.len())
+}
+
+/// The mochi of the contacts ends some. Gives how many.
+pub fn cut_off(tx: &mut Tx, why: &str, is_one: impl Fn(&Relation) -> bool) -> Result<usize> {
+    end(tx, why, Says::So, is_one)
 }
 
 /// The contact is to hear that one ended, whether or not it ever began here.
@@ -134,7 +139,7 @@ pub fn told(tx: &mut Tx, contact: &str, id: &str) -> Result<()> {
 /// The owner ends one.
 pub fn cut(tx: &mut Tx, IdParams { id }: IdParams) -> Result<Done> {
     let own = face(tx)?.unwrap_or_else(group::own_name);
-    if end(tx, &format!("Relation ended by {own}"), Says::So, |one| one.id == id)? {
+    if end(tx, &format!("Relation ended by {own}"), Says::So, |one| one.id == id)? > 0 {
         return Ok(DONE);
     }
     Err(Error::Invalid("id: expected a relation; see the Contacts page".into()))

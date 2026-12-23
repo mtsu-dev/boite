@@ -8,7 +8,7 @@ use super::{
     words::{cut, text},
 };
 use crate::{
-    asks,
+    asks, contacts,
     error::{Result, refuse},
     messages, pulls,
     router::Ctx,
@@ -221,6 +221,9 @@ pub fn answer(tx: &mut Tx, asked: AnswerParams) -> Result<Done> {
     let Some(question) = question.filter(|question| !question.is_for_owner()) else {
         refuse!("resident.answer.questionId: {} is not a pending question of {}", asked.question_id, thread.id);
     };
+    if contacts::is_card(tx, question.id)? {
+        refuse!({ "questionId": question.id }, "only the owner answers this card");
+    }
     let is_skipped = asked.skip == Some(true);
     let given = QuestionAnswer { option_ids: asked.option_ids, text: asked.text, ..QuestionAnswer::default() };
     let done = asks::answer(tx, question.id, (!is_skipped).then_some(given))?;

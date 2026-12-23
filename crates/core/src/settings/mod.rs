@@ -166,6 +166,7 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     tx.emit(&Updated(settings.clone()));
     tx.then(|app| app.reach.asked.notify_one());
     if settings.contacts != before.contacts {
+        contacts::catch_up(tx)?;
         tx.then(contacts::switched);
     }
     asked::changed(tx)?;

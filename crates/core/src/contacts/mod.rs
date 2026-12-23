@@ -7,7 +7,8 @@
 //!
 //! What a contact [reaches](reach) is a project that was opened to it, or a conversation that one of its own was put in
 //! [touch](relations) with. The rest it [asks](requests) for. Its [letters](mail) wait for the owner, and what an agent
-//! read of them [holds](held) the tools of the owner back.
+//! read of them [holds](held) the tools of the owner back. What they ask is settled by a [mochi](operator), when there is
+//! one.
 
 mod answers;
 mod ask;
@@ -27,6 +28,7 @@ mod mail;
 mod messages;
 mod notice;
 mod operations;
+mod operator;
 mod public;
 mod reach;
 mod relations;
@@ -47,6 +49,7 @@ pub use join::{ROUTE as JOIN, welcome};
 pub use lan::{doors, is_awaited as is_awaited_near, lets_in};
 pub use link::ROUTE as LINK;
 pub use mail::{is_open, is_outside, kept_out, letter};
+pub use operator::{catch_up, closed as card_closed, hides, is_card, is_it as is_operator, moved as mochi_moved};
 pub use reach::closed;
 pub use relations::left;
 pub use remote::{directory, look, search};
@@ -179,7 +182,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<CancelMessage>(messages::cancel);
     routes.write::<OpenProject>(reach::open);
     routes.write::<CloseProject>(reach::close);
-    routes.write::<Decide>(decide::decide);
+    routes.call::<Decide, _>(decide::decide);
     routes.write::<DecideMail>(held::decide);
     routes.write::<CancelRequest>(decide::cancel);
     routes.write::<CutRelation>(relations::cut);
@@ -188,12 +191,14 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<TrustContactHistory>(held::trust);
     routes.read::<People>(remote::people);
     routes.call::<Ask, _>(requests::ask);
+    operator::routes(routes);
 }
 
 /// The core starts: the contacts are called again, and find it where they did.
 pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| {
         due(tx)?;
+        operator::resume(tx)?;
         tx.then(link::settle);
         tx.then(funnel::settle);
         Ok(())
@@ -373,7 +378,7 @@ async fn state(app: &'static App) -> Result<State> {
             internet: true,
             funnel: funnel::shown(app),
             lan: lan::state(app),
-            bot: None,
+            bot: operator::living(view)?.map(Into::into),
             relations: relations::all(view)?,
             flags: flags::shown(view)?,
             mail: held::letters(view)?,

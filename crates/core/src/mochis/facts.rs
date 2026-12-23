@@ -119,6 +119,18 @@ fn has_room(tx: &mut Tx, id: MochiId, fact: &Fact) -> Result<bool> {
     Ok(false)
 }
 
+/// The same of one that would not be dropped but wait elsewhere, for who asks first.
+pub fn hears(tx: &Tx, id: MochiId) -> Result<bool> {
+    let heard = Heard::of(tx, tx.get::<Mochi>(id)?.thread())?;
+    Ok(heard.hour != tx.now.0 / 3_600_000 || heard.told < HOURLY)
+}
+
+/// The key of an event that a mochi is to hear of yet, by how it begins.
+pub fn untold(db: &Db, id: MochiId, begins: &str) -> Result<Option<String>> {
+    let sql = "SELECT key FROM facts WHERE mochi = ?1 AND substr(key, 1, length(?2)) = ?2 AND turn IS NULL";
+    db.one(sql, (id, begins))
+}
+
 /// The first line of an event.
 fn about(text: &str) -> String {
     cut(text.trim().lines().next().unwrap_or_default().trim(), 237)

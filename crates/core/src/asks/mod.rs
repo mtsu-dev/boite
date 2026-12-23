@@ -6,7 +6,7 @@ mod given;
 pub use cards::{Draw, agreed, answer_alone, draw, take_back, take_over};
 
 use crate::{
-    agent,
+    agent, contacts,
     error::{Result, refuse},
     messages::{self, Place},
     mochis, push,
@@ -292,6 +292,7 @@ fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> 
     tx.remove::<Held<Question>>(question_id)?;
     team::closed(tx, thread_id, question_id)?;
     mochis::answered(tx, &question_id.to_string())?;
+    contacts::card_closed(tx, question_id, given.as_ref())?;
     let now = tx.now;
     messages::edit(tx, held.place, |part| {
         if let Part::Question { answer, started_at, finished_at, .. } = part {

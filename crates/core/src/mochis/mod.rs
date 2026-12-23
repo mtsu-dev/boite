@@ -51,7 +51,7 @@ pub use alone::said_go;
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
-pub use facts::Fact;
+pub use facts::{Fact, hears, tell, untold};
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
 pub use profile::{check_pick, may_run, revoke, set_limits, uses};
@@ -70,9 +70,9 @@ use crate::{
 use api::{
     MochiId, ThreadId, Time, mochi_settings as setting,
     mochis::{
-        Approve, Changed, Config, Configure, Create, Ensure, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant,
-        Limits, NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Root, Save, SaveBrain, Selection, Session,
-        SetAvatar, SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
+        Approve, Builtin, Changed, Config, Configure, Create, Ensure, Entrust, Get, GetBrain, GetConfig, GetPicture,
+        Grant, Limits, NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Root, Save, SaveBrain, Selection,
+        Session, SetAvatar, SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
     },
     notebooks::{self as notebook, Note},
     residents,
@@ -246,6 +246,11 @@ pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
     of_thread(db, from)?.map_or(Ok(false), |mochi| resident::leads(db, &mochi, to))
 }
 
+/// The one that speaks with other people for its person.
+pub fn operator(db: &Db) -> Result<Option<Mochi>> {
+    builtin::living(db, Builtin::Contacts)
+}
+
 /// The mochi that lives in a conversation.
 pub fn of_thread(db: &Db, thread: ThreadId) -> Result<Option<Mochi>> {
     Ok(db.rows("WHERE thread = ?1", [thread])?.pop())
@@ -376,7 +381,7 @@ pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
         tx.put(&routine)?;
         next_at.map_or(Ok(()), |_| routines::arm(tx, &routine))?;
     }
-    if goes_on { facts.into_iter().try_for_each(|fact| facts::tell(tx, id, fact)) } else { Ok(()) }
+    if goes_on { facts.into_iter().try_for_each(|fact| tell(tx, id, fact)) } else { Ok(()) }
 }
 
 /// What a change tells the clients, once however many mochis it touched.
