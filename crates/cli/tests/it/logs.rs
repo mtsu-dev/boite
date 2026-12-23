@@ -32,15 +32,11 @@ fn boite(folder: &Folder, words: &[&str]) -> String {
 
 /// A core whose `gh` is signed in nowhere, and a conversation whose turn failed.
 async fn failed(folder: &Folder) -> (Core, Thread) {
-    let bin = folder.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let gh = bin.join(if cfg!(windows) { "gh.cmd" } else { "gh" });
+    let gh = folder.path().join("bin").join(if cfg!(windows) { "gh.cmd" } else { "gh" });
     std::fs::write(&gh, if cfg!(windows) { "@exit /b 1" } else { "#!/bin/sh\nexit 1\n" }).unwrap();
     #[cfg(unix)]
     std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let paths = [bin].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())).collect::<Vec<_>>();
-    let path = std::env::join_paths(paths).unwrap().into_string().unwrap();
-    let mut core = Core::start_with(folder, [("PATH", path)]).await;
+    let mut core = Core::start(folder).await;
     let thread = core.thread(folder).await;
     // A person named it: no agent is asked for a title, which would be one more line.
     let title = serde_json::from_value(json!({ "threadId": thread.id, "title": "Broken" })).unwrap();

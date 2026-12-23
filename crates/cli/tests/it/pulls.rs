@@ -9,7 +9,7 @@ use api::{
     turns::{self, Finished, Operation},
 };
 use serde_json::{Value, json};
-use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 
 /// Answers with the file named after the question, and keeps count of the questions.
 const GH: &str = r#"#!/bin/sh
@@ -33,7 +33,6 @@ pub struct GitHub(PathBuf);
 impl GitHub {
     pub fn new(folder: &Folder) -> Self {
         let bin = folder.path().join("bin");
-        fs::create_dir(&bin).unwrap();
         fs::write(bin.join("gh"), GH).unwrap();
         fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
         let github = Self(bin);
@@ -44,8 +43,7 @@ impl GitHub {
     }
 
     pub async fn core(&self, folder: &Folder) -> Core {
-        let path = format!("{}:{}", self.0.display(), env::var("PATH").unwrap());
-        Core::start_with(folder, [("PATH", path), ("GH_HOST", String::new())]).await
+        Core::start_with(folder, [("GH_HOST", String::new())]).await
     }
 
     /// Whole at once, for a script that may be reading.
