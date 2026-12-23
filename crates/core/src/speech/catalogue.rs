@@ -84,7 +84,7 @@ pub static CATALOGUE: [Entry; 7] = [
         backend: Some(Backend::Whistle),
         is_old: false,
         folder: "",
-        from: NEEDLE,
+        from: "https://huggingface.co/Cactus-Compute/whistle/resolve/b358ddadd89b7a713b5aa131f23032d3cca1b251/",
         files: &[("whistle.cact", 16_919_407, "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb")],
     },
     whisper(
@@ -111,6 +111,7 @@ pub static CATALOGUE: [Entry; 7] = [
     ),
 ];
 
+/// The program that hears with Whistle: its model is elsewhere.
 const NEEDLE: &str = "https://huggingface.co/Cactus-Compute/needle3/resolve/c7c415a3d1b3d929014bc6e866d51ebb971f7089/";
 
 const fn whisper(id: &'static str, name: &'static str, tier: Tier, files: &'static [Pinned]) -> Entry {
