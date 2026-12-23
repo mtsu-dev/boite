@@ -64,6 +64,8 @@ pub struct Reach {
     pub asked: Notify,
     /// The addresses that are open now, the likeliest to be the home's network first.
     open: Mutex<Vec<Ipv4Addr>>,
+    /// Every address of this machine but the loopback, open or not.
+    pub own: Mutex<Vec<IpAddr>>,
 }
 
 impl Reach {
@@ -172,6 +174,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
         if now != told {
             let (addresses, open) = now.as_ref().expect("it was just read");
             app.reach.open.lock().clone_from(open);
+            *app.reach.own.lock() = addresses.iter().copied().collect();
             let addresses = addresses.iter().map(ToString::to_string).collect();
             app.hub.lock().emit(&NetworkChanged { addresses });
             told = now;
@@ -188,7 +191,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
 }
 
 /// Whether only the machines of the owner's tailnet reach it. Those of a group find each other there, wherever they are.
-fn is_tailnet(address: Ipv4Addr) -> bool {
+pub fn is_tailnet(address: Ipv4Addr) -> bool {
     matches!(address.octets(), [100, 64..=127, ..])
 }
 
