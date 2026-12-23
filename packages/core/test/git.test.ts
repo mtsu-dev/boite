@@ -164,24 +164,37 @@ await Bun.sleep(20000);`;
   test('at most eight short reads run at once, and the wait for a slot does not count against a deadline', async () => {
     const path = await fixture();
     const threadId = await threadIn(path, 'repo');
+    // The stand-in gits are not processes: starting eight at once took a loaded Mac past its deadline.
+    // `slot-test` marks them, since the core may run a git of its own meanwhile.
     let live = 0;
     let most = 0;
+    let started = 0;
+    const held = Promise.withResolvers<void>();
     const spawn = harness.core.procs.spawn.bind(harness.core.procs);
-    // Each stand-in git sleeps 1 s; the deadline of 1.7 s is shorter than two in a row and leaves a
-    // loaded runner 700 ms to start each one (a Windows runner missed the old 300 ms margin).
-    const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, _command, _args, options) => {
+    const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) => {
+      if (args.at(-1) !== 'slot-test') return spawn(scope, command, args, options);
       live += 1;
+      started += 1;
       most = Math.max(most, live);
-      const spawned = spawn(scope, process.execPath, ['-e', 'await Bun.sleep(1000)'], options);
-      void spawned.exited.then(() => { live -= 1; });
-      return spawned;
+      const exited = held.promise.then(() => { live -= 1; return 0; });
+      const proc = { stdout: new Response('').body!, stderr: new Response('').body! };
+      return { proc, exited, stop: async () => {} } as unknown as ReturnType<typeof spawn>;
     });
     try {
-      const reads = Array.from({ length: GIT_READ_SLOTS + 4 }, () => readGit(harness.core, threadId, path, ['status'], 1700));
-      const answers = await Promise.all(reads);
-      expect(answers.every((answer) => answer.code === 0)).toBe(true);
+      const read = (timeoutMs?: number) => readGit(harness.core, threadId, path, ['status', 'slot-test'], timeoutMs);
+      const holders = Array.from({ length: GIT_READ_SLOTS }, () => read());
+      const waiters = Array.from({ length: 4 }, () => read(500));
+      const settled = Promise.allSettled([...holders, ...waiters]);
+      // Twice the waiters' deadline, all of it spent waiting for a slot.
+      await Bun.sleep(1000);
+      expect(started).toBe(GIT_READ_SLOTS);
+      held.resolve();
+      const answers = (await settled).map((read) => (read.status === 'fulfilled' ? read.value.code : String(read.reason)));
+      expect(answers).toEqual(Array(GIT_READ_SLOTS + 4).fill(0));
+      expect(started).toBe(GIT_READ_SLOTS + 4);
       expect(most).toBe(GIT_READ_SLOTS);
     } finally {
+      held.resolve();
       spy.mockRestore();
     }
   });
