@@ -5,6 +5,7 @@ import type { Journal } from '../journal.ts';
 import { isNativeAgentPart } from './native-agent-parts.ts';
 import { copyStreamMessageSearch, refreshStreamMessageSearch } from './message-search.ts';
 import { runWrite } from './statements.ts';
+import { journalLocked } from '../errors.ts';
 import { copyBlobs, hydratePart, storePart, storeParts } from './part-blobs.ts';
 
 function searchable(part: MessagePart | undefined): boolean {
@@ -100,13 +101,13 @@ export class StreamBuffer {
   #hook: CommitHook | null = null;
 
   readonly #db: Database;
-  readonly #journal: Pick<Journal, 'isClosed' | 'markNativeAgents'> & { readonly checkpoints?: Journal['checkpoints'] };
+  readonly #journal: Pick<Journal, 'isClosed' | 'markNativeAgents' | 'unattended'> & { readonly checkpoints?: Journal['checkpoints'] };
   readonly #onError: (message: string) => void;
   /** Told what a pass over the open rows took. */
   readonly #timed: (label: string, ms: number) => void;
   constructor(
     db: Database,
-    journal: Pick<Journal, 'isClosed' | 'markNativeAgents'> & { readonly checkpoints?: Journal['checkpoints'] },
+    journal: Pick<Journal, 'isClosed' | 'markNativeAgents' | 'unattended'> & { readonly checkpoints?: Journal['checkpoints'] },
     onError: (message: string) => void,
     timed: (label: string, ms: number) => void = () => {},
   ) {
@@ -149,7 +150,7 @@ export class StreamBuffer {
         for (const item of stored) this.#appendToPart(item.messageId, item.partIndex, item.text);
       })();
     } catch (error) {
-      this.#requeue(stored);
+      this.#requeue(stored, journalLocked(error));
       throw error;
     }
   }
@@ -435,21 +436,27 @@ export class StreamBuffer {
     this.#deltaTimer = setTimeout(() => {
       this.#deltaTimer = null;
       // No caller to throw to: an error thrown from a timer ends the whole process.
-      try {
-        this.flushDeltas();
-      } catch (error) {
-        this.#onError(`journal delta flush: ${messageOfError(error)}`);
-      }
+      this.#journal.unattended.once('streamed text', () => {
+        try {
+          this.flushDeltas();
+        } catch (error) {
+          if (journalLocked(error)) throw error;
+          this.#onError(`journal delta flush: ${messageOfError(error)}`);
+        }
+      });
     }, DELTA_WINDOW_MS);
   }
 
   /**
    * Puts back the text of a failed flush, ahead of anything newer for the same
    * part. The next flush, from the next delta, event or close, tries it again.
+   * A held lock says nothing against the text: it is kept however long that
+   * lasts, and the timer tries it again on its own.
    */
-  #requeue(items: PendingDelta[]): void {
+  #requeue(items: PendingDelta[], locked: boolean): void {
+    if (locked) this.#armDeltaTimer();
     for (const item of items) {
-      const attempts = (item.attempts ?? 0) + 1;
+      const attempts = (item.attempts ?? 0) + (locked ? 0 : 1);
       if (attempts >= DELTA_ATTEMPTS) {
         this.#onError(`journal dropped ${item.text.length} characters of message ${item.messageId} part ${item.partIndex} after ${attempts} failed writes`);
         continue;

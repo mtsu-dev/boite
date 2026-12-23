@@ -288,7 +288,7 @@ export function historyRows(db: Database, edges: readonly number[], projectId?: 
       hidden: new Set((db.query(HIDDEN_THREADS).all() as { id: string }[]).map(row => row.id)),
       removed: projectId == null ? removedUsage(db, from, to) : [],
     };
-  })();
+  }).deferred();
 }
 
 export type HistoryRows = ReturnType<typeof historyRows>;

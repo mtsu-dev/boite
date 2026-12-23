@@ -49,10 +49,12 @@ export class ContactMailboxes {
     this.#off = core.bus.onAny(name => {
       if (name === 'contacts.updated' || name === 'group.updated') {
         this.#onWork?.();
-        queueMicrotask(() => this.tick());
+        this.#soon();
       }
     });
   }
+
+  #soon(): void { queueMicrotask(() => this.#core.journal.unattended.once('contact mailboxes', () => this.tick())); }
 
   #isAdmitted(box: Mailbox): boolean {
     try { this.#admitted(box); return true; } catch { return false; }
@@ -353,7 +355,7 @@ export class ContactMailboxes {
     const wire: AgentLetter = { id: randomUUID(), origin: 'contact', from: { coreId: box.coreId, threadId: request.id, title: `Answer to your request to ${name}`.slice(0, 200), machine: name, resources: '', status: 'idle', mode: 'brief' }, to: { coreId: this.#self(), threadId: box.id }, toTitle: box.source.title, text: body, replyTo: null, createdAt: now, expiresAt: now + RESIDENT_LETTER_TTL_MS, status: 'received', error: null, contact: { coreId: box.coreId, name } };
     this.#store(box.id, 'in', wire, { ...wire, to: { coreId: box.source.coreId, threadId: box.source.threadId } });
     this.#onWork?.();
-    queueMicrotask(() => this.tick());
+    this.#soon();
     return true;
   }
   receive(letter: AgentLetter, peer: CoordinationPeer): AgentLetter | null {
@@ -374,7 +376,7 @@ export class ContactMailboxes {
     const canonical = { ...accepted, to: { coreId: box.source.coreId, threadId: box.source.threadId }, toTitle: box.source.title, toProject: box.source.project, toMachine: box.source.machine };
     const stored = this.#store(box.id, 'in', accepted, canonical);
     this.#onWork?.();
-    queueMicrotask(() => this.tick());
+    this.#soon();
     return stored.wire;
   }
   received(id: string): AgentLetter | null { return this.#rows("id = ? AND direction = 'in'", id)[0]?.wire ?? null; }

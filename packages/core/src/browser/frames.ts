@@ -3,6 +3,7 @@ import { refused } from '../errors.ts';
 import { errorDocument } from './page-events.ts';
 import { PAGE_INFO_SCRIPT } from './scripts.ts';
 import { jpegSize } from './shrink.ts';
+import type { Tab } from './types.ts';
 
 /** What a viewer's frame says about the page it shows; input aimed at it is checked against the page now. */
 export interface PageInfo { width: number; height: number; title: string; href: string; origin: number; dpr: number }
@@ -236,4 +237,16 @@ export function takeTurn<T>(turns: ScreenTurns, strict: boolean, run: () => Prom
   turns.idle = Promise.all([turns.idle, ended]).then(() => {});
   turns.start = strict ? ended : Promise.race([ended, Bun.sleep(lateMs)]);
   return next;
+}
+
+/**
+ * An agent's capture, with the tab brought to the front first: Chromium can
+ * hold a capture of a page behind another for 30 s, awake or not. A page the
+ * desktop app hosts is not raised (`SleepState.front`).
+ */
+export function raised<T>(tab: Pick<Tab, 'engine' | 'sessionId' | 'sleep'>, run: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    if (tab.sleep.front) await tab.engine.cdp.send('Page.bringToFront', {}, tab.sessionId);
+    return run();
+  };
 }

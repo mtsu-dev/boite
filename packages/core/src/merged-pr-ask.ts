@@ -321,12 +321,14 @@ export class MergedPrAsk {
       if (this.#core.pullRequestWatches.holdsClose(thread.id) || !this.#fresh(latest, settled.urls)) return false;
       const { text, label } = doneQuestion(settled);
       try {
-        this.#core.threads.startTurn(thread.id, { prompt: text, display: label }, { kind: 'pull-request' });
+        this.#core.threads.startTurn(thread.id, { prompt: text, display: label }, { kind: 'pull-request' }, { persistAdmission: () => {
+          this.asked(thread.id, settled.urls);
+          return () => {};
+        } });
       } catch (error) {
         this.#core.log('warn', `thread ${thread.id}: the Done question waits, no turn could open: ${messageOf(error)}`, { source: 'merged-pr-ask', threadId: thread.id });
         return false;
       }
-      this.asked(thread.id, settled.urls);
       this.#negative.delete(thread.id);
       this.#detectedNegative.delete(thread.id);
       return true;
