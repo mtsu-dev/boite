@@ -12,7 +12,7 @@ use crate::{
 use api::{
     ThreadId, TurnId,
     letters::Origin,
-    threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread},
+    threads::{BackgroundEnd, BackgroundRecord, BackgroundState, BackgroundWait, Interruption, Thread},
     turns::{Operation, Turn, TurnStatus},
 };
 use std::time::Duration;
@@ -175,22 +175,45 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     post(tx, &letter)
 }
 
-/// Something that a child had left running is over. If that was to wake it, somebody has to see that it does.
-pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Option<BackgroundEnd>) -> Result<()> {
+/// Something that a child had left running is over, and this still runs. If that was to wake it, somebody has to see that
+/// it does.
+pub fn work_ended(
+    tx: &mut Tx,
+    id: ThreadId,
+    gone: &[BackgroundRecord],
+    why: Option<BackgroundEnd>,
+    left: &[BackgroundRecord],
+) -> Result<()> {
     let child = tx.get::<Thread>(id)?;
-    let (Some(BackgroundWait::Waiting { .. }), Some(parent)) = (&child.background_wait, Parent::of(tx, &child)?) else {
-        return Ok(());
-    };
-    let (reason, words) = match why {
-        Some(BackgroundEnd::NoLongerReported) => {
+    let Some(BackgroundWait::Waiting { r#for, since, .. }) = &child.background_wait else { return Ok(()) };
+    let reason = match why {
+        Some(BackgroundEnd::ProviderReported | BackgroundEnd::NoLongerReported) => {
             let at = tx.now + GRACE;
+            if left.is_empty() && Parent::of(tx, &child)?.is_some() {
+                let wait = BackgroundWait::Waiting { r#for: r#for.clone(), since: *since, until: Some(at) };
+                tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
+            }
             return timers::set(tx, &Timer::Woken(id), at);
         }
-        None => (Interruption::Cancelled, "the task was cancelled"),
-        Some(BackgroundEnd::SessionEnded) => (Interruption::SessionEnded, "its agent process was ended"),
-        Some(BackgroundEnd::CoreRestarted) => (Interruption::CoreRestarted, "Boite or the PC restarted"),
+        None => Interruption::Cancelled,
+        Some(BackgroundEnd::SessionEnded) => Interruption::SessionEnded,
+        Some(BackgroundEnd::CoreRestarted) => Interruption::CoreRestarted,
     };
-    let names = gone.iter().map(name).collect::<Vec<_>>().join(", ");
+    // Whoever cancelled it knows.
+    interrupted(tx, &child, &list(gone), reason, reason != Interruption::Cancelled)
+}
+
+fn list(records: &[BackgroundRecord]) -> String {
+    let mut names: Vec<_> = records.iter().map(name).collect();
+    names.dedup();
+    names.join(", ")
+}
+
+/// What a child waited for will not wake it: its last answer is all it says, until somebody tells it more.
+fn interrupted(tx: &mut Tx, child: &Thread, names: &str, reason: Interruption, tells: bool) -> Result<()> {
+    let id = child.id;
+    let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
+    let (names, words) = (names.to_string(), reason.words());
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
     let Some(turn) = turns::last(tx, id)? else { return Ok(()) };
@@ -203,7 +226,7 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
             "It was waiting on its background work ({names}), which ended without waking it: {words}. Its last answer \
              was a checkpoint, not its result."
         );
-        let why = (reason != Interruption::Cancelled).then_some(why);
+        let why = tells.then_some(why);
         if workflows::lost(tx, &step, id, why)? {
             return Ok(());
         }
@@ -217,20 +240,33 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
          last message was a checkpoint, not its final result. {resume}boite send {id} \"<instruction>\" steers it.",
         child.title
     );
-    // Whoever cancelled it knows.
-    if reason != Interruption::Cancelled {
+    if tells {
         let letter = parent.letter(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, text);
         post(tx, &letter)?;
     }
     parent.sees(tx, id)
 }
 
-/// What a child left running ended a while ago, and it still has not said more: it is asked for its result.
+/// What a child left running ended a while ago, and it still has not said more. It is asked for its result, unless
+/// what it waited for failed.
 pub fn ask_final(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let Some(child) = tx.find::<Thread>(id)? else { return Ok(()) };
     let Some(BackgroundWait::Waiting { r#for: names, .. }) = &child.background_wait else { return Ok(()) };
     if child.background_work.is_some() || child.wake.is_some() || child.archived || is_held(tx, &child)? {
         return Ok(());
+    }
+    let since = turns::last(tx, id)?.and_then(|turn| turn.finished_at);
+    let mut failed = background::ended(tx, id)?;
+    failed.retain(|record| record.finished_at >= since && record.state != BackgroundState::Completed);
+    if let Some(first) = failed.first() {
+        let reason = match (first.reason, first.state) {
+            (Some(BackgroundEnd::NoLongerReported), _) => Interruption::NoLongerReported,
+            (Some(BackgroundEnd::SessionEnded), _) => Interruption::SessionEnded,
+            (Some(BackgroundEnd::CoreRestarted), _) => Interruption::CoreRestarted,
+            (_, BackgroundState::Cancelled) => Interruption::Cancelled,
+            _ => Interruption::Error,
+        };
+        return interrupted(tx, &child, &list(&failed), reason, true);
     }
     let text = format!(
         "Your background work ({names}) completed, but no turn of yours followed it, so your last answer is still a \

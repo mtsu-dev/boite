@@ -42,7 +42,7 @@ use api::{
     messages::{Part, Tool, Trigger},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, PermissionMode, Task},
+    threads::{self, BackgroundKind, BackgroundState, PermissionMode, Task},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,11 @@ enum Output {
         id: String,
         text: String,
         options: Vec<QuestionOption>,
+        /// Whether only its options answer it.
+        #[serde(default)]
+        closed: bool,
+        #[serde(default)]
+        multiple: bool,
     },
     Allow {
         id: String,
@@ -122,12 +127,23 @@ enum Output {
     },
     /// What runs beside its turns.
     Left(Option<String>),
+    /// The same, each with what it is.
+    Beside(Vec<Background>),
+    /// How one of them ended.
+    Over {
+        id: String,
+        state: BackgroundState,
+    },
     /// It starts a turn by itself.
     Begin(String),
     /// This message came after its turn.
     Untold(i64),
     /// The words it said in a turn that does not reach its end.
     Spent(u64),
+    /// What the turn used, where words do not stand for tokens.
+    Cost(Usage),
+    /// It takes what is added to this turn.
+    Hears,
     Failed(String),
     Busy(String),
     Limit(i64),
@@ -168,6 +184,9 @@ pub struct Echo {
     /// Whether a turn runs that takes an addition, and whether it then gives that back.
     hears: bool,
     deaf: bool,
+    /// Whether it said itself what its turn used.
+    #[serde(default)]
+    counted: bool,
     /// It does what it wants without asking.
     #[serde(default)]
     trusted: bool,
@@ -205,10 +224,10 @@ impl Codec for Echo {
             Output::Tool(tool) => Event::Tool(tool),
             Output::Typed { id: tool_id, text } => Event::Input { tool_id, text },
             Output::Printed { id: tool_id, text } => Event::Output { tool_id, text },
-            Output::Ask { id, text, options } => Event::Ask(Box::new(Ask {
-                id,
-                about: About::Question { text, options, allow_text: true, multiple: false },
-            })),
+            Output::Ask { id, text, options, closed, multiple } => {
+                let about = About::Question { text, options, allow_text: !closed, multiple };
+                Event::Ask(Box::new(Ask { id, about }))
+            }
             Output::Allow { .. } if self.trusted => return out.send(&Input::Answer(Some("allowed".into()))),
             Output::Allow { id, tool, input, description } => {
                 Event::Ask(Box::new(Ask { id, about: About::Permission { tool, input, description } }))
@@ -245,9 +264,19 @@ impl Codec for Echo {
                     })
                     .collect(),
             ),
+            Output::Beside(tasks) => Event::Background(tasks),
+            Output::Over { id, state } => Event::Over { id, state },
             Output::Begin(text) => Event::Begin { text, label: None },
             Output::Untold(message) => Event::Untold(message),
             Output::Spent(words) => self.usage(words),
+            Output::Cost(usage) => {
+                self.counted = true;
+                Event::Usage(usage)
+            }
+            Output::Hears => {
+                self.hears = true;
+                return;
+            }
             Output::Failed(message) => failed(Failure::Other, &message),
             Output::Busy(message) => failed(Failure::Busy, &message),
             Output::Limit(resets_at) => {
@@ -259,11 +288,15 @@ impl Codec for Echo {
             Output::Done { words } => {
                 self.turns += 1;
                 out.event(Event::Session { id: self.session.clone(), resume_at: Some(format!("turn-{}", self.turns)) });
-                out.event(self.usage(words));
+                if !self.counted {
+                    out.event(self.usage(words));
+                }
                 Event::Done(Outcome::Done)
             }
         };
-        self.hears &= !matches!(event, Event::Done(_));
+        if matches!(event, Event::Done(_)) {
+            (self.hears, self.counted) = (false, false);
+        }
         out.event(event);
     }
 
