@@ -7,7 +7,10 @@ use crate::{
     providers::Provider,
     store::Db,
 };
-use agents::{claude::start, dsh::ROUTE};
+use agents::{
+    claude::{canonical, start},
+    dsh::ROUTE,
+};
 use api::{providers::Model, settings::ProxyKind};
 use http_body_util::LengthLimitError;
 use hyper::{Method, StatusCode, header::CONTENT_TYPE};
@@ -220,6 +223,7 @@ impl Gateway {
                 if let Some(id) = model.id.strip_prefix("claude/").filter(|id| !id.contains('/')) {
                     model.id = id.into();
                 }
+                model = canonical(model);
                 if let Some(effort) = &mut model.effort {
                     effort.default = effort.default.take().or_else(|| start(&model.id, &effort.levels));
                 }

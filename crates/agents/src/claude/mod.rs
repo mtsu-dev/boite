@@ -33,7 +33,7 @@ use changes::{Awaited, Change};
 use choices::{mode, name};
 pub use launch::launch;
 use limit::Limit;
-pub use models::start;
+pub use models::{canonical, own_id, start};
 pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

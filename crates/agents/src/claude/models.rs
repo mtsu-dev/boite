@@ -2,7 +2,7 @@
 
 use super::ULTRATHINK;
 use crate::read::list;
-use api::providers::{Choice, Efforts, Model};
+use api::providers::{Alias, Choice, Efforts, Model};
 use serde_json::Value;
 
 const FAMILIES: [&str; 4] = ["Fable", "Haiku", "Opus", "Sonnet"];
@@ -17,10 +17,29 @@ pub fn listed(rows: &[Value]) -> Vec<Model> {
     for row in rows.iter().filter(|row| row["value"] != "default" && row["value"] != "auto") {
         let id = row["resolvedModel"].as_str().or(row["value"].as_str()).unwrap_or_default();
         if !id.is_empty() && models.iter().all(|model| model.id != id) {
-            models.push(model(id, row));
+            models.push(canonical(model(id, row)));
         }
     }
     models
+}
+
+/// A model of Claude's under its own id. It answers to `claude/<id>` too, what a gateway calls it and what an older
+/// Boite kept.
+pub fn canonical(mut model: Model) -> Model {
+    let id = own_id(&model.id).to_string();
+    if id.starts_with("claude-") && !id.contains('/') {
+        let other = format!("claude/{id}");
+        model.id = id;
+        if model.aliases.iter().all(|alias| alias.id != other) {
+            model.aliases.push(Alias { id: other, effort: None });
+        }
+    }
+    model
+}
+
+/// `claude-opus-5-6` of `claude/claude-opus-5-6`. Any other name stays as it is.
+pub fn own_id(id: &str) -> &str {
+    id.strip_prefix("claude/").filter(|own| own.starts_with("claude-") && !own.contains('/')).unwrap_or(id)
 }
 
 fn model(id: &str, row: &Value) -> Model {
@@ -90,10 +109,25 @@ mod tests {
         let models = listed(&rows);
         let names: Vec<_> = models.iter().map(|model| (&*model.id, &*model.name)).collect();
         assert_eq!(names, [("claude-opus-5-6", "Opus 5.6"), ("claude-opus-5-6[1m]", "Opus 5.6 (1M)")]);
+        let other = |model: &Model| model.aliases.iter().map(|alias| alias.id.clone()).collect::<Vec<_>>();
+        assert_eq!(other(&models[1]), ["claude/claude-opus-5-6[1m]"]);
         let effort = models[0].effort.as_ref().unwrap();
         let levels: Vec<_> = effort.levels.iter().map(|level| &*level.id).collect();
         assert_eq!((levels, effort.default.as_deref()), (vec!["low", "high", "ultrathink"], Some("high")));
         assert_eq!((models[0].speeds.len(), models[1].effort.is_none()), (1, true));
+    }
+
+    #[test]
+    fn a_model_of_claude_has_one_id_and_its_older_name() {
+        let named = |id: &str| {
+            let model = canonical(canonical(Model { id: id.into(), ..Model::default() }));
+            (model.id, model.aliases.into_iter().map(|alias| alias.id).collect::<Vec<_>>())
+        };
+        let own = ("claude-opus-5-6".to_string(), vec!["claude/claude-opus-5-6".to_string()]);
+        assert_eq!([named("claude-opus-5-6"), named("claude/claude-opus-5-6")], [own.clone(), own]);
+        for id in ["opus", "claude/opus", "claude/claude-x/y", "claude-x/y", "claude/"] {
+            assert_eq!(named(id), (id.into(), vec![]));
+        }
     }
 
     #[test]

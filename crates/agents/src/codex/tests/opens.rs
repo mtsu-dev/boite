@@ -122,6 +122,7 @@ fn a_conversation_opens_with_the_settings_its_codex_takes() {
         let config = Talk::settings(&plain, agent);
         assert_eq!((config["features.multi_agent"] == false, config["agents.enabled"] == false), (true, has_key));
         assert_eq!((&config["features.hooks"], &config["mcp_servers"]), (&Value::Null, &Value::Null), "the person's");
+        assert_eq!(config["features.step_model_switching"], json!(true), "the effort of a turn that runs can change");
     }
     let mochi = Talk::settings(&Session { mochi: true, ..plain.clone() }, "boite/0.179.0 (Linux)");
     assert_eq!((&mochi["features.hooks"], &mochi["project_doc_max_bytes"]), (&json!(false), &json!(0)));
