@@ -149,8 +149,8 @@ async fn a_design_never_leaves_its_folder() {
     let thread = core.thread(&folder).await.id;
     core.call::<Create>(params(thread, json!({ "title": "Shop" }))).await;
     let designs = project.join(".boite/designs");
-    fs::remove_dir_all(designs.join("shop/frames")).unwrap();
-    host::link_folder(&project.join("src"), &designs.join("shop/frames")).unwrap();
+    fs::remove_dir_all(designs.join("shop").join("frames")).unwrap();
+    host::link_folder(&project.join("src"), &designs.join("shop").join("frames")).unwrap();
     host::link_folder(&project.join("src"), &designs.join("linked")).unwrap();
 
     let frame = |id: &str, file: &str| {
