@@ -5,7 +5,13 @@ use crate::{
     App,
     error::{Error, Result, refuse},
     gateway,
-    providers::{Provider, find, find::Program, installs, newest::version_in, reload, remember},
+    providers::{
+        Provider, find,
+        find::{Program, behind},
+        installs,
+        newest::version_in,
+        reload, remember,
+    },
 };
 use host::{Spec, capture};
 use serde_json::Value;
@@ -98,8 +104,9 @@ pub async fn version(app: &'static App, id: &str) -> Result<String> {
         let Some((program, args)) = provider.asks().filter(|(program, _)| last.as_ref() != Some(program)) else {
             refuse!("{} is not on this machine any more", provider.name)
         };
-        let said =
-            Call::own(&provider, &program, &find::version_args(args)).hear(app, &provider.name, PATIENCE).await?;
+        let mut call = Call::own(&provider, &program, &find::version_args(args));
+        call.program = behind(&call.program);
+        let said = call.hear(app, &provider.name, PATIENCE).await?;
         let version = version_in(&said);
         remember(app, vec![find::said(&program, version.clone())]).await?;
         let Some(version) = version else { refuse!("{} printed no version", provider.name) };
