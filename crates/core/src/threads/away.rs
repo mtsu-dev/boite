@@ -5,7 +5,7 @@
 
 use super::{family, new::created, row, shown};
 use crate::{
-    agent,
+    agent::{self, door},
     artifacts::previews,
     asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
@@ -130,6 +130,7 @@ fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
 
 /// Closes what a conversation has open beside its turns.
 fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    door::close(tx, thread)?;
     secrets::conversation_over(tx, thread)?;
     terminals::close_all(tx, thread);
     previews::close_all(tx, thread);
