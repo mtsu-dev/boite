@@ -31,7 +31,7 @@ use agents::{Ask, Cached, Codec, Command, Env, Event, Out, Protocol, Reply, Sess
 use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
-    messages::{Part, ToolStatus},
+    messages::{Artifact, Part, ToolStatus},
     threads::{BackgroundRecord, Context, Phase, Thread},
     turns::{Turn, Usage},
 };
@@ -121,6 +121,12 @@ pub struct Run {
     /// It has started what nobody wants any more, or goes on as nobody wants it to: it is told to stop.
     #[serde(skip)]
     pub unwanted: bool,
+    /// The last call that ended between two steps of its turn, for what was written before that and comes after.
+    #[serde(default)]
+    pub last_call: Option<(TurnId, String)>,
+    /// What its answer shows, once it is about to end.
+    #[serde(skip)]
+    pub pictures: Vec<Artifact>,
 }
 
 fn hash(env: &Env) -> String {
@@ -165,6 +171,8 @@ impl Run {
             yields: false,
             is_kept: false,
             received: None,
+            last_call: None,
+            pictures: vec![],
             interrupted: false,
             starts_over: false,
             tuned: None,

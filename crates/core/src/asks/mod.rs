@@ -12,6 +12,7 @@ pub use own::allowed;
 use crate::{
     agent, contacts,
     error::{Error, Result, refuse},
+    hub::To,
     messages::{self, Place},
     mochis, push,
     router::Routes,
@@ -22,7 +23,7 @@ use crate::{
 use agents::{About, Ask, Command, Reply};
 use always::Grant;
 use api::{
-    Audience, DONE, Done, QuestionId, RequestId, ThreadId, TurnId,
+    Audience, DONE, Done, Event, QuestionId, RequestId, ThreadId, TurnId,
     messages::{Decision, Part},
     panel::Surface,
     permissions::{self, Permission, Requested, Resolved, Scope},
@@ -186,21 +187,22 @@ pub fn open(
 
 /// The windows that show what a conversation asks: where it is open, or its parent, which is where a person meets a
 /// subagent.
-fn hearers(db: &Db, id: ThreadId) -> Result<Audience> {
+fn hearers<E: Event>(db: &Db, id: ThreadId) -> Result<To> {
     let parent = db.find::<Thread>(id)?.and_then(|thread| thread.parent_thread_id);
-    Ok(parent.map_or(Audience::Watchers(id), |parent| Audience::Family(id, parent)))
+    let family = parent.map_or(Audience::Watchers(id), |parent| Audience::Family(id, parent));
+    Ok(To::Audience(family, E::HEARERS, E::NAME))
 }
 
 /// The same for a question. The page of a mochi shows those of its conversation, and does not open that.
-fn hearers_of_question(db: &Db, id: ThreadId) -> Result<Audience> {
+fn hearers_of_question<E: Event>(db: &Db, id: ThreadId) -> Result<To> {
     let is_mochi = db.find::<Thread>(id)?.is_some_and(|thread| thread.agent_session_id.is_some());
-    if is_mochi { Ok(Audience::Everyone) } else { hearers(db, id) }
+    if is_mochi { Ok(To::Audience(Audience::Everyone, E::HEARERS, E::NAME)) } else { hearers::<E>(db, id) }
 }
 
 /// Whoever may answer hears of it, and it waits from here on.
 fn request(tx: &mut Tx, held: Held<Permission>) -> Result<()> {
     let asked = &held.asked;
-    tx.emit_to(hearers(tx, asked.thread_id)?, &Requested(asked.clone()));
+    tx.emit_to(hearers::<Requested>(tx, asked.thread_id)?, &Requested(asked.clone()));
     push::permission(tx, asked)?;
     team::permission(tx, asked.thread_id, asked.id)?;
     mochis::wants_permission(tx, asked)?;
@@ -210,7 +212,7 @@ fn request(tx: &mut Tx, held: Held<Permission>) -> Result<()> {
 /// The same for a question.
 fn raise(tx: &mut Tx, held: Held<Question>) -> Result<()> {
     let asked = &held.asked;
-    tx.emit_to(hearers_of_question(tx, asked.thread_id)?, &Asked(asked.clone()));
+    tx.emit_to(hearers_of_question::<Asked>(tx, asked.thread_id)?, &Asked(asked.clone()));
     push::question(tx, asked)?;
     // Its parent cannot answer those.
     if !asked.is_for_owner() {
@@ -311,7 +313,7 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
         }
     })?;
     let done = Resolved { request_id, thread_id, decision: given, unanswered: alone.then_some(true) };
-    tx.emit_to(hearers(tx, thread_id)?, &done);
+    tx.emit_to(hearers::<Resolved>(tx, thread_id)?, &done);
     if own::is_own(held) {
         own::tell(tx, request_id, (!alone).then_some(given));
     }
@@ -351,7 +353,7 @@ fn told(
         }
         let prompt = format!("> {}\n\n{words}", held.asked.text);
         if let Some(turn) = turns::running(tx, thread_id)? {
-            turns::say_in_as(tx, &turn, prompt, &typed, vec![], None)?;
+            turns::say_in_as(tx, &turn, prompt, &typed, vec![], &[], None)?;
         } else {
             let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
             turns::start_with(tx, asked, &typed, None)?;
@@ -386,6 +388,7 @@ fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> 
             (*answer, *finished_at) = (Some(given.clone()), started_at.map(|_| now));
         }
     })?;
-    tx.emit_to(hearers_of_question(tx, thread_id)?, &Answered { question_id, thread_id, answer: given });
+    let to = hearers_of_question::<Answered>(tx, thread_id)?;
+    tx.emit_to(to, &Answered { question_id, thread_id, answer: given });
     Ok(())
 }

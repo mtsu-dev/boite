@@ -38,19 +38,21 @@ use std::fmt::Display;
 /// Why something is over, or waits: the old Boite may still be at it.
 const LEFT: &str = "This was under way in the Boite before this one, which may have gone on with it.";
 
-/// What a child was asked, for which step or council, what its worktree had that was new, and until when it stays though
-/// it is done, since a person brought it back.
+/// What a child was asked, for which step, council or other owner, what its worktree had that was new, and until when it
+/// stays though it is done, since a person brought it back. One that works for a contact is only among the jobs.
 const GIVEN: &str = "
-    SELECT json_object('task', task, 'profile_id', profile_id,
+    SELECT json_object('task', task, 'profile_id', profile_id, 'job', json(job),
       'step', json((SELECT json_object('run', run_id, 'key', step_key) FROM workflow_steps
-        WHERE workflow_steps.thread_id = delegated_agents.thread_id)),
+        WHERE workflow_steps.thread_id = asked.thread_id)),
       'left', json((SELECT json_object('commits', coalesce(value ->> 'commits', 0),
           'dirty', json(iif(value ->> 'dirty', 'true', 'false')), 'error', value ->> 'error')
         FROM settings WHERE key = 'delegation-worktree:' || thread_id)),
       'kept', (SELECT finished_at FROM settings JOIN turns ON turns.id = value ->> '$'
-        WHERE key = 'delegation-kept:' || delegated_agents.thread_id),
+        WHERE key = 'delegation-kept:' || asked.thread_id),
       'apart', json(iif(EXISTS (SELECT 1 FROM settings WHERE key = 'delegation-worktree:' || thread_id), 'true', 'false')))
-    FROM delegated_agents WHERE thread_id = ?1
+    FROM (SELECT thread_id, task, profile_id, 'false' AS job FROM delegated_agents WHERE thread_id = ?1
+      UNION ALL SELECT worker_id, data ->> '$.input.task', data ->> '$.job.profileId', 'true'
+        FROM shared_compute_jobs WHERE worker_id = ?1 AND role = 'host') AS asked
     UNION ALL SELECT json_object('task', '', 'profile_id', '', 'step', json_object('run', run_id, 'key', step_key))
     FROM workflow_steps WHERE thread_id = ?1 AND thread_id NOT IN (SELECT thread_id FROM delegated_agents)
     UNION ALL SELECT json_object('task', data ->> 'request', 'profile_id', '', 'council', debate_id)
@@ -162,8 +164,7 @@ impl Old {
         let (mut talk, mut watches) = (None, vec![]);
         if self.goes_on() {
             letters.extend(self.beside::<Letter>(format!("a letter of {id}"), MAILS, (id, unread, &own))?);
-            let is_paused = self.kept::<Value>("coordination-autopause", id)?;
-            talk = self.kept::<Option<talk::Config>>("coordination", id)?.map(|config| (config, !is_paused.is_null()));
+            talk = self.talk(id)?;
             let sql = "SELECT one.value FROM settings, json_each(settings.value) AS one WHERE settings.key = ?1";
             watches = self.beside(format!("a watch of {id}"), sql, [format!("pr-watches:{id}")])?;
         }
@@ -204,6 +205,12 @@ impl Old {
             heard: self.heard(id)?,
             agents: self.what_agents_left(id)?,
         })
+    }
+
+    /// What a conversation lets others write to it, and whether that was paused for it.
+    pub(super) fn talk(&self, id: ThreadId) -> Result<Option<(talk::Config, bool)>> {
+        let is_paused = self.kept::<Value>("coordination-autopause", id)?;
+        Ok(self.kept::<Option<talk::Config>>("coordination", id)?.map(|config| (config, !is_paused.is_null())))
     }
 
     /// Those that wait for the first turn of a goal or a loop.

@@ -13,7 +13,7 @@ use api::{
     ThreadId,
     letters::{Letter, Origin},
     messages::Attachment,
-    shared::{Action, Actor, Secret},
+    shared::{Action, Actor, Secret, ThreadRef},
     threads::Thread,
 };
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,14 @@ impl Side {
             }
         };
         Some(Self { shared, contact, who, job: None })
+    }
+
+    /// The writer of a letter that the conversation read in the Boite before this one.
+    pub fn of_former(shared: String, from: ThreadRef, who: Option<Actor>) -> Self {
+        let (contact, ThreadRef { project, thread_id, address }) = (from.project.owner_core_id.clone(), from);
+        let agent = String::new();
+        let who = who.unwrap_or(Actor::Agent { project, thread_id, address, agent });
+        Self { shared, contact, who, job: None }
     }
 
     pub fn of_job(shared: String, contact: String, who: Actor, job: String) -> Self {

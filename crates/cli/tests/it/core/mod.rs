@@ -3,10 +3,12 @@
 mod folder;
 mod script;
 mod talk;
+mod zip;
 
 pub use folder::{Folder, git, install, repository, write};
 pub use script::{program, script, sh};
 pub use talk::{PIXEL, commands, holds, shown, tools, words};
+pub use zip::zip;
 
 use api::{Event, Method, Problem, code, settings};
 use client::{Client, Events, Told};

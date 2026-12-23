@@ -82,6 +82,7 @@ mod projects;
 mod providers;
 mod pulls;
 mod reading;
+mod references;
 mod refusals;
 mod resources;
 mod restarts;

@@ -92,7 +92,7 @@ impl Old {
     pub(super) fn machine(&self) -> Result<()> {
         self.logins()?;
         let (chosen, mut held) = self.chosen()?;
-        // Connected and told to the agents, as there. The links in their profiles are still those of the old Boite.
+        // Connected and told to the agents, as there. Its links in their profiles are of whoever goes on in its place.
         let mut folder = self.setting::<Option<Config>>("brain")?;
         if let Some(config) = folder.as_mut().filter(|_| !self.goes_on()) {
             held.extend((config.global_instructions.take() == Some(true)).then_some("brain.globalInstructions"));
@@ -102,6 +102,8 @@ impl Old {
         if self.lives_on() {
             held.extend(["autoRemoveWorktrees", "mochis"]);
         }
+        let links = self.setting::<Vec<brain::Ours>>("brain.links")?;
+        let (last_sync, pull_error) = (self.setting("brain.lastSync")?, self.setting("brain.pullError")?);
         let switches = self.setting::<BTreeMap<String, bool>>("provider-switches")?;
         let asked = self.setting::<BTreeMap<AccountId, bool>>("quota-accounts")?;
         let unasked = asked.into_iter().filter(|(_, is_on)| !is_on).map(|(id, _)| id).collect::<Vec<_>>();
@@ -124,6 +126,9 @@ impl Old {
                 under(tx, providers::SWITCHES, json!(switches))?;
                 under(tx, limits::OFF, json!(unasked))?;
                 under(tx, brain::KEPT, json!(folder))?;
+                if self.goes_on() {
+                    brain::take_over(tx, links, last_sync, pull_error)?;
+                }
                 under(tx, gateway::KEY, key)?;
                 under(tx, gateway::TOKEN, token)?;
                 under(tx, linked::PROGRAM, json!(linked))?;

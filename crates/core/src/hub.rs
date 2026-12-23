@@ -43,6 +43,8 @@ pub struct State {
     passing: Vec<SessionId>,
     /// Rung when a client joins and when something live changes, for whoever has work only then.
     pub stirred: Arc<Notify>,
+    /// Rung when a client leaves, or closes a conversation: whoever works for those who look at it may be alone.
+    pub closed: watch::Sender<()>,
 }
 
 struct Client {
@@ -60,6 +62,8 @@ struct Client {
     origin: Option<SentFrom>,
     /// Nobody between it and this core can read what it says.
     is_sealed: bool,
+    /// The newer events it understands, as its hello names them.
+    accepts: Vec<String>,
     /// It hears of every conversation and opens none: that is what plugins were always told.
     is_plugin: bool,
     /// Goes with it, which tells whoever works for it.
@@ -71,6 +75,14 @@ pub enum To {
     /// Those an event is for, among those who may hear it.
     Audience(Audience, Callers, &'static str),
     Client(ClientId),
+    /// Everybody who may hear of it, but one who knows already, and only those that do or do not
+    /// [accept](api::core::Hello::accepts) this event.
+    Others {
+        but: Option<ClientId>,
+        accepts: Option<(&'static str, bool)>,
+        hearers: Callers,
+        event: &'static str,
+    },
     /// The programs of a plugin.
     Plugin(&'static str),
 }
@@ -120,6 +132,10 @@ impl State {
             let hears = match to {
                 To::Audience(audience, hearers, event) => client.hears(event, audience, hearers),
                 To::Client(one) => one == *id,
+                To::Others { but, accepts, hearers, event } => {
+                    let fits = |(newer, does)| client.accepts.iter().any(|name| name == newer) == does;
+                    but != Some(*id) && client.hears(event, Audience::Everyone, hearers) && accepts.is_none_or(fits)
+                }
                 To::Plugin(one) => matches!(client.caller, Caller::Plugin(plugin) if plugin.id == one),
             };
             !hears || client.outbox.push(frame.clone())
@@ -164,8 +180,9 @@ impl State {
         self.stirred.notify_one();
         let here = watch::Sender::new(());
         let is_plugin = matches!(caller, Caller::Plugin(_));
-        let (desktop, look, origin, ear) = (None, None, None, Ear::default());
-        let client = Client { caller, key, desktop, outbox, watched, ear, look, origin, is_sealed, is_plugin, here };
+        let (desktop, look, origin, ear, accepts) = (None, None, None, Ear::default(), vec![]);
+        let client =
+            Client { caller, key, desktop, outbox, watched, ear, look, origin, is_sealed, accepts, is_plugin, here };
         self.clients.insert(self.joined, client);
         (self.joined, outgoing)
     }
@@ -195,6 +212,12 @@ impl State {
         Some(&mut self.clients.get_mut(&client)?.origin)
     }
 
+    pub fn accepts(&mut self, client: ClientId, events: Vec<String>) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.accepts = events;
+        }
+    }
+
     pub fn is_sealed(&self, client: ClientId) -> bool {
         self.clients.get(&client).is_some_and(|client| client.is_sealed)
     }
@@ -211,6 +234,7 @@ impl State {
 
     pub fn leave(&mut self, client: ClientId) {
         self.clients.remove(&client);
+        self.closed.send_replace(());
     }
 
     /// Whether a client may still ask for something.
@@ -242,12 +266,19 @@ impl State {
             if let Audience::Watchers(thread) = what {
                 client.ear.forget(thread);
             }
+            self.closed.send_replace(());
         }
     }
 
     /// Whether one client hears of it.
     pub fn watches(&self, client: ClientId, what: Audience) -> bool {
         self.clients.get(&client).is_some_and(|client| client.watched.contains(&what))
+    }
+
+    /// The conversations whose agents are here.
+    pub fn agents(&self) -> HashSet<ThreadId> {
+        let own = |client: &Client| if let Caller::Agent(own) = client.caller { Some(own) } else { None };
+        self.clients.values().filter_map(own).collect()
     }
 
     /// Whether a person may have it before their eyes.

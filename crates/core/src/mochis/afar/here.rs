@@ -38,7 +38,7 @@ pub const MOST: usize = 200;
 /// How long a conversation that a mochi wrote to stays its own while its machine does not say so: as long as the letter.
 const KEPT: Duration = Duration::from_secs(6 * 60 * 60);
 /// It started that one, which it hears of whenever its machine asks.
-const FOR_GOOD: i64 = i64::MAX;
+pub const FOR_GOOD: i64 = i64::MAX;
 const PAGE: usize = 500;
 
 /// A mochi of another machine as it asks for something, by a version of what that one says of it.
@@ -70,7 +70,7 @@ fn lease_of(db: &Db, machine: &str, mochi: MochiId) -> Result<Option<Lease>> {
 }
 
 /// Keeps what a machine says of a mochi. What that one did here meanwhile stays on its desk until its machine lists it.
-fn hold(tx: &mut Tx, machine: &str, lease: &Lease) -> Result<()> {
+pub fn hold(tx: &mut Tx, machine: &str, lease: &Lease) -> Result<()> {
     let mochi = lease.agent_id;
     let known = "SELECT thread, until, version FROM stewards_desk WHERE machine = ?1 AND mochi = ?2";
     let known = tx.all(known, (machine, mochi), |row| {
@@ -92,6 +92,14 @@ fn hold(tx: &mut Tx, machine: &str, lease: &Lease) -> Result<()> {
     let lease = Lease { watched: vec![], touched: vec![], ..lease.clone() };
     let sql = "INSERT OR REPLACE INTO stewards (machine, mochi, data) VALUES (?1, ?2, ?3)";
     tx.execute(sql, (machine, mochi, serde_json::to_string(&lease)?)).map(drop)
+}
+
+/// Has a mochi follow a conversation for what it did here, `until` then. What it only wrote to stays that.
+pub fn keep(tx: &mut Tx, machine: &str, mochi: MochiId, thread: ThreadId, until: i64, version: i64) -> Result<()> {
+    let sql = "INSERT INTO stewards_desk (machine, mochi, thread, touched, until, version)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        ON CONFLICT DO UPDATE SET touched = min(touched, ?4), until = ?5, version = ?6";
+    tx.execute(sql, (machine, mochi, thread, until != FOR_GOOD, until, version)).map(drop)
 }
 
 fn check(lease: &Lease) -> Result<()> {

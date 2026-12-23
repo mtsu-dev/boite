@@ -10,7 +10,7 @@ use crate::{
     team::{self, far},
     threads, turns,
 };
-use api::{Audience, Event, ProjectId, ThreadId, Time};
+use api::{Event, ProjectId, ThreadId, Time};
 use rusqlite::Params;
 use serde::Serialize;
 use std::{
@@ -167,17 +167,24 @@ impl Tx<'_> {
 
     /// Tells the clients, once this is true.
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.emit_to(event.audience(), event);
-    }
-
-    /// The same to others than those it is for by what it says.
-    pub fn emit_to<E: Event>(&mut self, audience: Audience, event: &E) {
-        self.told.push(Told::Frame(To::Audience(audience, E::HEARERS, E::NAME), Frame::event(event)));
+        self.told.push(Told::Frame(To::hearers(event), Frame::event(event)));
     }
 
     /// The same of a message that is being written.
     pub fn stream(&mut self, piece: Piece) {
         self.told.push(Told::Piece(piece));
+    }
+
+    /// The same, for clients that are chosen in another way than by the event.
+    pub fn emit_to<E: Event>(&mut self, to: To, event: &E) {
+        self.told.push(Told::Frame(to, Frame::event(event)));
+    }
+
+    /// What was told last goes ahead of all that this change tells.
+    pub fn put_first(&mut self) {
+        if !self.told.is_empty() {
+            self.told.rotate_right(1);
+        }
     }
 
     /// Changes what is known only while the core runs, at the very moment the rest becomes true.

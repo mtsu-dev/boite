@@ -33,6 +33,9 @@ pub struct Hello {
     pub protocol_version: u32,
     #[serde(default)]
     pub client: Named,
+    /// The events this client understands that an older one does not. A name nobody knows says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepts: Vec<String>,
 }
 
 /// A device that has a key of its own, Ed25519, rather than a token: it signs, and nothing it sends is worth stealing.

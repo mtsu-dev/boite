@@ -8,14 +8,18 @@ use crate::{
 use api::{
     ThreadId, artifacts,
     attachments::{self, LARGEST},
-    messages::{Artifact, File, Message, Part, PartParams, Started},
+    messages::{Artifact, File, Message, Part, PartParams},
     panel::{self, Requested, Revealed, Surface},
+    turns::TurnStatus,
 };
+use flate2::read::GzDecoder;
 use image::DynamicImage;
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::{Read, Write},
     net::{TcpListener, TcpStream},
+    path::Path,
 };
 
 /// The messages with something published, and what that is.
@@ -55,8 +59,6 @@ async fn what_an_agent_publishes_stays_as_it_was() {
         "![](shots/home.png)",
     ];
     core.turn(thread, &lines.join("\n")).await;
-    let named = |started: &Started| matches!(started.0.parts[0].read(), Ok(Part::Artifact(found)) if found.answer_paths == ["shots/menu 1.png"]);
-    core.hear::<Started>(named).await;
     // It reads the same calls as a proof does.
     core.call::<api::files::ListChanged>(params(json!({ "threadId": thread }))).await;
     // On Windows the folder itself stays for as long as the agent works in it.
@@ -85,6 +87,7 @@ async fn what_an_agent_publishes_stays_as_it_was() {
         panic!("a film, a picture twice, and the one the answer names")
     };
     assert_eq!((data.as_str(), outline.width, menu.outline.width), ("", Some(2000), Some(40)));
+    assert_eq!(menu.answer_paths, ["shots/menu 1.png"]);
     let read = json!({ "threadId": thread, "messageId": film.head.id, "artifactId": id });
     let film = core.call::<artifacts::Read>(params(read.clone())).await;
     assert_eq!((film.bytes, &*film.mime_type, &*film.name), (LARGEST + 1, "video/mp4", "film.mp4"));
@@ -101,6 +104,44 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     let small = core.call::<attachments::Read>(params(small)).await;
     assert_eq!((small.mime_type.as_deref(), &*small.data), (Some("image/jpeg"), ""));
     assert!(small.url.is_some_and(|url| url.starts_with("/file/")) && small.bytes < outline.bytes);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_answer_ends_with_its_pictures() {
+    let folder = Folder::new();
+    let project = folder.path().join("project");
+    let photo = b"\0\0\0\x18ftypmif1\0\0\0\0mif1avif";
+    fs::write(project.join("photo.avif"), photo).unwrap();
+    fs::write(project.join("other.avif"), [b"\0\0\0\x14", &photo[4..]].concat()).unwrap();
+    fs::write(project.join("fake.png"), "words").unwrap();
+    for at in 0..18 {
+        DynamicImage::new_rgb8(2, 2).save(project.join(format!("{at}.png"))).unwrap();
+    }
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let named = |names: &[String]| names.iter().map(|name| format!("![]({name})\n")).collect::<String>();
+    let sources = async |core: &Core| {
+        let shown = published(core, thread).await.into_iter().map(|(_, part)| match part {
+            Part::Artifact(Artifact { source, .. }) => source.unwrap(),
+            other => panic!("{other:?}"),
+        });
+        shown.collect::<Vec<_>>()
+    };
+    let failed = core.prompt(thread, "![](0.png)\n\n/fail").await;
+    assert_eq!(core.finished(failed.id).await.status, TurnStatus::Error);
+    assert_eq!(sources(&core).await, [] as [&str; 0]);
+
+    core.turn(thread, &named(&["other.avif", "fake.png", "photo.avif"].map(String::from))).await;
+    assert_eq!(sources(&core).await, ["photo.avif"]);
+    let many: Vec<_> = (0..18).map(|at| format!("{at}.png")).collect();
+    core.turn(thread, &named(&many)).await;
+    assert_eq!(sources(&core).await[1..], many[..16]);
+
+    let secret = core.incognito("echo").await;
+    fs::copy(project.join("0.png"), Path::new(&secret.cwd).join("0.png")).unwrap();
+    core.turn(secret.id, "![](0.png)").await;
+    assert_eq!(published(&core, secret.id).await.len(), 0);
     core.stop().await;
 }
 
@@ -193,13 +234,57 @@ async fn an_agent_draws_a_page_in_its_answer() {
     assert!(whole.contains("var(--foreground)") && !whole.contains("app.css"), "its style came with it");
     let policy = head(&core.url, &shown.url, "content-security-policy");
     assert!(policy.starts_with("sandbox allow-scripts; default-src 'none'; "), "{policy}");
+    assert_eq!(packed(&core.url, &shown.url), whole);
 
     let block = core.call::<artifacts::Block>(params(json!({ "html": "<p>Drawn here</p>" }))).await;
     let again = core.call::<artifacts::Block>(params(json!({ "html": "<p>Drawn here</p>" }))).await;
     assert_eq!(block.url, again.url);
     assert!(fetch(&core.url, &block.url, "").1.contains("<p>Drawn here</p>"));
     assert_eq!(fetch(&core.url, "/view/none", "").0, "404");
+    let empty = core.refused::<artifacts::Block>(json!({ "html": " " })).await;
+    assert_eq!(
+        (empty.code, &*empty.message),
+        (api::code::REFUSED, "html: expected the page of a view block, at most 512 KB")
+    );
     core.stop().await;
+}
+
+/// What a browser that reads gzip is given, once it is read.
+fn packed(core: &str, path: &str) -> String {
+    let host = core.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(host).unwrap();
+    let asked =
+        format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept-Encoding: gzip, br\r\n\r\n");
+    stream.write_all(asked.as_bytes()).unwrap();
+    let mut answer = vec![];
+    stream.read_to_end(&mut answer).unwrap();
+    let body = answer.windows(4).position(|end| end == b"\r\n\r\n").unwrap() + 4;
+    let head = String::from_utf8_lossy(&answer[..body]);
+    assert!(head.contains("content-encoding: gzip") && head.contains("vary: accept-encoding"), "{head}");
+    let mut whole = String::new();
+    GzDecoder::new(&answer[body..]).read_to_string(&mut whole).unwrap();
+    whole
+}
+
+#[tokio::test]
+async fn a_page_that_is_cut_is_told_what_sticks_out() {
+    let folder = Folder::new();
+    let boxes = "<div class=\"flow  wide\" style=\"display:flex\">
+        <div style=\"flex:none;width:200px\">a</div><div style=\"flex:none;width:200px\">b</div></div>
+        <div style=\"overflow-x:auto\"><div style=\"width:2000px\">scrolls</div></div>";
+    fs::write(folder.path().join("project/wide.html"), boxes).unwrap();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/run boite view wide.html").await;
+    let said: String = core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect();
+    core.stop().await;
+    // It is shown untried where there is no browser.
+    if said.contains("checked: no, this machine has no browser") {
+        return eprintln!("skipped: no browser on this machine");
+    }
+    for expected in ["at 330px wide the page is cut on the right", "<div> inside <div class=\"flow wide\"> ends "] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
 }
 
 /// What it tries is seen by the browser that checks a page, where there is one.
@@ -278,10 +363,51 @@ async fn a_preview_serves_a_page_with_the_files_beside_it() {
     fs::write(folder.path().join("policy.json"), r#"{ "previews": { "remoteResources": false } }"#).unwrap();
     assert!(policy().contains("; default-src 'self' data: blob:; "), "{}", policy());
 
+    // Sixteen are open at once, and the ones somebody looks at stay.
+    let mut others = vec![];
+    for at in 0..16 {
+        fs::write(project.join(format!("site/{at}.html")), "").unwrap();
+        let page = json!({ "threadId": thread, "path": format!("site/{at}.html") });
+        others.push(core.call::<artifacts::Preview>(params(page)).await.url);
+        assert_eq!(core.call::<artifacts::Preview>(params(asked.clone())).await.url, opened.url);
+    }
+    let door = |url: &str| url["http://".len()..].split('/').next().unwrap().to_string();
+    soon("the first one made room", async || TcpStream::connect(door(&others[0])).is_err()).await;
+    TcpStream::connect(door(&others[1])).unwrap();
+
     let put_away = json!({ "threadId": thread });
     core.call::<api::threads::Archive>(params(put_away)).await;
     let port = origin.rsplit(':').next().unwrap();
     let door = format!("127.0.0.1:{port}");
     soon("nobody listens once it is put away", async || TcpStream::connect(&door).is_err()).await;
     core.stop().await;
+}
+
+/// A page is checked at the pace of whoever reads it: a video plays, and what a script throws is said.
+#[tokio::test]
+async fn a_check_waits_for_what_its_script_waits_for() {
+    let folder = Folder::new();
+    let project = folder.path().join("project");
+    let clip = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/view-kit/before.webm");
+    fs::copy(clip, project.join("clip.webm")).unwrap();
+    fs::write(project.join("clip.html"), "<video src=\"clip.webm\" muted></video>").unwrap();
+    let plays = "
+        const video = document.querySelector('video');
+        await video.play();
+        while (video.currentTime < 0.3) await new Promise(requestAnimationFrame);
+        return 'played';";
+    fs::write(project.join("plays.js"), plays).unwrap();
+    fs::write(project.join("throws.js"), "throw Error('nothing plays')").unwrap();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let lines = ["view check clip.html --script plays.js", "view check clip.html --script throws.js"];
+    core.turn(thread, &commands(lines)).await;
+    let said: String = core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect();
+    core.stop().await;
+    if said.contains("no available browser") {
+        return eprintln!("skipped: no browser on this machine");
+    }
+    for expected in [r#"result: 816px "played""#, r#"result: 330px "played""#, "check script: Error: nothing plays"] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
 }

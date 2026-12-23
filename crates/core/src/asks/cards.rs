@@ -118,7 +118,7 @@ pub fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
 /// A page that a card may open.
 fn page(url: String) -> Result<Page> {
     if !panel::is_web(&url) {
-        refuse!("open: expected an http:// or https:// address, got {url}");
+        refuse!("open: expected a page, http or https, got {url}");
     }
     let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next());
     if host.is_some_and(|host| host.contains('@')) {
@@ -170,7 +170,7 @@ pub fn take_over(tx: &mut Tx, asked: Question) -> Result<()> {
         }
     })?;
     let thread = asked.thread_id;
-    tx.emit_to(super::hearers_of_question(tx, thread)?, &Asked(asked.clone()));
+    tx.emit_to(super::hearers_of_question::<Asked>(tx, thread)?, &Asked(asked.clone()));
     tx.put(&Held { asked, ask: String::new(), place, path: None, is_root: false })?;
     threads::count_asks(tx, thread)
 }

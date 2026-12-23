@@ -71,6 +71,7 @@ impl Old {
             self.app.write(|tx| outlines.into_iter().try_for_each(|outline| outline.write(tx)))?;
         }
         self.desks()?;
+        self.afar()?;
         // It erases these when it ends, unless it had no time to.
         let private = "SELECT json_array(account_id, session_id) FROM threads
             WHERE coalesce(incognito, 0) AND session_id IS NOT NULL
