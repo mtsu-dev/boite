@@ -18,7 +18,7 @@ use api::{
     messages::Text,
     none,
     threads::Thread,
-    turns::{Turn, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 use rusqlite::Params;
 use serde::Serialize;
@@ -52,6 +52,11 @@ pub fn find(db: &Db, id: &str) -> Result<Option<Letter>> {
 /// Between a parent and its child. Such a letter never goes stale, unlike any other.
 pub fn is_family(letter: &Letter) -> bool {
     letter.expires_at == NEVER
+}
+
+/// What a turn does that opens on these: it works with its parent and its children, or hears from others.
+pub fn operation(letters: &[Letter]) -> Operation {
+    if letters.iter().any(is_family) { Operation::Delegation } else { Operation::Coordination }
 }
 
 pub fn name() -> String {
@@ -226,7 +231,7 @@ fn left(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
 }
 
 /// The letters that a turn was given.
-fn of_turn(db: &Db, turn: TurnId) -> Result<Vec<Letter>> {
+pub fn of_turn(db: &Db, turn: TurnId) -> Result<Vec<Letter>> {
     all(db, "WHERE message IN (SELECT seq FROM messages WHERE turn = ?1) AND status = 'uncertain' ORDER BY seq", [turn])
 }
 
