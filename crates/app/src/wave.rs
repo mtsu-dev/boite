@@ -280,7 +280,9 @@ pub fn settled(marks: &[Mark], most: f32, scale: Scale) -> Vec<Bar> {
 pub fn live(marks: &[Mark], grown: f32, most: f32, scale: Scale) -> Vec<Bar> {
     let mut bars = lay(share(marks, marks.len()), scale);
     let before = width(&bars[..bars.len().saturating_sub(1)]);
-    let Some(last) = bars.last_mut() else { return bars };
+    let Some(last) = bars.last_mut() else {
+        return bars;
+    };
     last.height = (last.height * grown).max(scale.gap);
     // It pushes the others by what it has of its own place.
     let all = lerp(before..=last.x + last.width, grown);

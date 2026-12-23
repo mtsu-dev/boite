@@ -7,7 +7,7 @@ use crate::{
     logo, menu,
     pages::Page,
     sheet::{Look, icon_button, press},
-    texts::CONNECT,
+    texts::{CANCEL, CONNECT_PROVIDER, EFFORT, Text},
     theme::{CONTROL_HEAD, Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -20,6 +20,30 @@ use egui::{
     TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
+const SWITCH_TO: Text = Text("Switch this conversation to {}?", "Passer cette conversation à {} ?");
+const SWITCH_KEEPS: Text = Text(
+    "{} starts a new session that receives about 20K tokens of this conversation: its last compaction summary, or \
+     excerpts of the opening, then the latest exchanges. The rest stays in the history, but {} does not read it. \
+     Nothing is compacted.",
+    "{} démarre une nouvelle session qui reçoit environ 20 000 jetons de cette conversation : son dernier résumé de \
+     compaction, ou des extraits du début, puis les derniers échanges. Le reste reste dans l'historique, mais {} ne le \
+     lit pas. Rien n'est compacté.",
+);
+const FAVORITES: Text = Text("Favorites", "Favoris");
+const FAVORITE: Text = Text("Add to favorites", "Ajouter aux favoris");
+const UNFAVORITE: Text = Text("Remove from favorites", "Retirer des favoris");
+const NO_FAVORITES: Text =
+    Text("Star a model to find it here.", "Mettez une étoile à un modèle pour le retrouver ici.");
+const SEARCH_MODELS: Text = Text("Search models", "Rechercher un modèle");
+const NO_MODELS: Text = Text("No model matches", "Aucun modèle ne correspond");
+const NO_MODELS_AT_ALL: Text = Text(
+    "The agent has not listed any models. Refresh to retry.",
+    "L'agent n'a renvoyé aucun modèle. Actualisez pour réessayer.",
+);
+const OLD_MODELS: Text = Text("Older models", "Anciens modèles");
+const REFRESH_MODELS: Text = Text("Refresh models", "Actualiser les modèles");
+const NO_LEVELS: Text = Text("This model has no effort levels", "Ce modèle n'a pas de niveaux d'effort");
+const SWITCH: Text = Text("Switch", "Changer d'agent");
 const SIZE: Vec2 = vec2(438.0, 358.0);
 const RAIL: f32 = 56.0;
 const TILE: f32 = 36.0;
@@ -70,7 +94,9 @@ impl Picker {
         let card = ui.allocate_response(SIZE, Sense::hover()).rect;
         let store = view.store;
         let agent = self.agent.as_deref().unwrap_or(&choice.provider_id);
-        let Some(agent) = store.provider(agent).or_else(|| store.providers.first()) else { return };
+        let Some(agent) = store.provider(agent).or_else(|| store.providers.first()) else {
+            return;
+        };
         let rail = card.with_max_x(card.left() + RAIL);
         self.rail(ui, view, rail, agent, orders);
         let column = card.with_min_x(rail.right() + 1.0);
@@ -109,7 +135,7 @@ impl Picker {
                         (place.center(), pressed.on_hover_text(name).clicked())
                     };
                     if self.starred || !view.store.favorites.is_empty() {
-                        let (center, clicked) = tile(ui, words.favorites, self.starred);
+                        let (center, clicked) = tile(ui, words.say(FAVORITES), self.starred);
                         let mark = set.icon(icon::STAR, 18.0, theme.muted);
                         ui.painter().galley(center - mark.size() / 2.0, mark, theme.muted);
                         self.starred |= clicked;
@@ -129,8 +155,8 @@ impl Picker {
             );
         });
         for (nth, mark, name, order) in [
-            (0.0, icon::REFRESH, words.refresh_models, Order::Models(agent.id.clone(), true)),
-            (1.0, icon::PLUS, words.say(CONNECT), Order::Setting(Page::Accounts, None)),
+            (0.0, icon::REFRESH, words.say(REFRESH_MODELS), Order::Models(agent.id.clone(), true)),
+            (1.0, icon::PLUS, words.say(CONNECT_PROVIDER), Order::Setting(Page::Accounts, None)),
         ] {
             let middle = rail.bottom() - 4.0 - TILE / 2.0 - nth * (TILE + 4.0);
             let foot = Rect::from_center_size(pos2(rail.center().x, middle), Vec2::splat(TILE));
@@ -146,7 +172,7 @@ impl Picker {
     /// The name of the agent, and the field that looks for a model. Says whether the first one found is chosen.
     fn head(&mut self, ui: &mut Ui, view: &View, head: Rect, agent: &Provider) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let name = if self.starred { words.favorites } else { &agent.name };
+        let name = if self.starred { words.say(FAVORITES) } else { &agent.name };
         let name = set.line(name, Theme::text(Face::Medium, TEXT_BODY, theme.foreground), 180.0);
         let left = head.left() + 12.0;
         ui.painter().galley(pos2(left, head.center().y - name.size().y / 2.0), name.clone(), theme.foreground);
@@ -163,7 +189,7 @@ impl Picker {
         let id = Id::unique("model search");
         let edit = TextEdit::singleline(&mut self.query)
             .id(id)
-            .hint_text(words.search_models)
+            .hint_text(words.say(SEARCH_MODELS))
             .frame(Frame::NONE)
             .margin(Margin::ZERO)
             .font(FontId::proportional(TEXT_META))
@@ -191,7 +217,9 @@ impl Picker {
         let used = choices::model(view.store, choice).map(|model| &model.id);
         if self.starred {
             for star in &view.store.favorites {
-                let Some(agent) = view.store.provider(&star.provider_id.0) else { continue };
+                let Some(agent) = view.store.provider(&star.provider_id.0) else {
+                    continue;
+                };
                 let model = agent.models.iter().find(|model| model.id == star.model.id.0);
                 let on = agent.id == choice.provider_id && Some(&star.model.id.0) == used;
                 self.entry(
@@ -203,7 +231,7 @@ impl Picker {
                 );
             }
             if view.store.favorites.is_empty() {
-                note(ui, view, words.no_favorites);
+                note(ui, view, words.say(NO_FAVORITES));
             }
             return;
         }
@@ -219,7 +247,7 @@ impl Picker {
         }
         self.accounts(ui, view, (agent, choice), orders);
         if new.is_empty() && old.is_empty() {
-            note(ui, view, if agent.models.is_empty() { words.no_models_at_all } else { words.no_models });
+            note(ui, view, if agent.models.is_empty() { words.say(NO_MODELS_AT_ALL) } else { words.say(NO_MODELS) });
         }
         let shown = if self.old || !query.is_empty() { old.len() } else { 0 };
         for model in &new {
@@ -272,7 +300,7 @@ impl Picker {
             }
             let marked = view.store.favorite(&entry.agent.id, entry.id);
             let (mark, does) =
-                if marked { (icon::STAR_FILLED, words.unfavorite) } else { (icon::STAR, words.favorite) };
+                if marked { (icon::STAR_FILLED, words.say(UNFAVORITE)) } else { (icon::STAR, words.say(FAVORITE)) };
             ui.push_id(id, |ui| {
                 if icon_button(ui, set, star, mark, 14.0, does, true) {
                     orders.push(Order::Star(entry.agent.id.clone(), entry.id.into(), entry.name.into()));
@@ -342,13 +370,16 @@ impl Picker {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let inside = column.shrink(16.0);
         let agent = view.store.agent(&asked.provider_id);
-        let title =
-            set.text(words.switch_to(agent), Theme::text(Face::Title, TEXT_BODY, theme.foreground), inside.width());
+        let title = set.text(
+            words.fill(SWITCH_TO, agent),
+            Theme::text(Face::Title, TEXT_BODY, theme.foreground),
+            inside.width(),
+        );
         let body =
-            set.text(words.switch_keeps(agent), Theme::text(Face::Text, TEXT_META, theme.subtle), inside.width());
+            set.text(words.fill(SWITCH_KEEPS, agent), Theme::text(Face::Text, TEXT_META, theme.subtle), inside.width());
         let below = inside.min + vec2(0.0, title.size().y + 8.0);
         let mut right = inside.right();
-        for (name, look) in [(words.switch, Look::Primary), (words.cancel, Look::Outline)] {
+        for (name, look) in [(words.say(SWITCH), Look::Primary), (words.say(CANCEL), Look::Outline)] {
             let ink = if look == Look::Primary { theme.accent_ink } else { theme.foreground };
             let said = set.line(name, Theme::text(Face::Medium, TEXT_BODY, ink), f32::INFINITY);
             let size = said.size() + vec2(26.0, 11.0);
@@ -371,12 +402,14 @@ impl Picker {
 /// The levels of effort of the model in use, each a small button.
 fn levels(ui: &mut Ui, view: &View, model: &Model, choice: &Choice, orders: &mut Vec<Order>) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let Some(levels) = Levels::of(model, choice) else { return note(ui, view, words.no_levels) };
+    let Some(levels) = Levels::of(model, choice) else {
+        return note(ui, view, words.say(NO_LEVELS));
+    };
     let line = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
     let middle = line.top() + 15.0;
     let zap = set.icon(icon::ZAP, 12.0, theme.muted);
     ui.painter().galley(pos2(line.left() + 30.0, middle - zap.size().y / 2.0), zap, theme.muted);
-    let of = set.line(words.effort, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
+    let of = set.line(words.say(EFFORT), Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
     let mut left = line.left() + 46.0 + of.size().x + 8.0;
     ui.painter().galley(pos2(line.left() + 46.0, middle - of.size().y / 2.0), of, theme.muted);
     for (at, level) in levels.all.iter().enumerate() {
@@ -397,7 +430,7 @@ fn levels(ui: &mut Ui, view: &View, model: &Model, choice: &Choice, orders: &mut
 
 /// The line that opens and closes the older models.
 fn older(ui: &mut Ui, view: &View, open: bool) -> bool {
-    let (set, theme, name) = (view.set, view.set.theme, view.set.words.old_models);
+    let (set, theme, name) = (view.set, view.set.theme, view.set.words.say(OLD_MODELS));
     let place = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
     let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
     let said = set.line(name, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);

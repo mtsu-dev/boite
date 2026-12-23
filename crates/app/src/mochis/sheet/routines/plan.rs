@@ -7,7 +7,7 @@ use crate::{
     form::{Field, Form, button, button_wide},
     mochis::sheet::{beside, head},
     sheet::{Look, press},
-    texts::Text,
+    texts::{CANCEL, SAVE, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme},
     times::local,
 };
@@ -50,8 +50,6 @@ const CHECK_HINT: Text = Text(
     "Boite lance cette commande dans le dossier du mochi à l'heure de la routine. Le mochi ne se réveille que si elle écrit autre chose que la fois d'avant, ou si elle échoue.",
 );
 const PLAN: Text = Text("Plan it", "Planifier");
-const SAVE: Text = Text("Save", "Enregistrer");
-const CANCEL: Text = Text("Cancel", "Annuler");
 const WRITTEN: &str = "%Y-%m-%d %H:%M";
 const PROMPT: usize = 60;
 

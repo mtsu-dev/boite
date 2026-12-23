@@ -91,7 +91,9 @@ impl Deck {
     /// Puts a shell after the one that has the keyboard.
     pub fn split(&mut self, shell: u8, stacked: bool) {
         let (front, at) = (self.front(), self.at);
-        let Some(tab) = self.tabs.get_mut(front) else { return self.add(shell) };
+        let Some(tab) = self.tabs.get_mut(front) else {
+            return self.add(shell);
+        };
         let after = tab.panes.iter().position(|(pane, _)| *pane == at).map_or(0, |at| at + 1);
         tab.panes.insert(after, (shell, 1.0));
         let share = 1.0 / tab.panes.len() as f32;
@@ -101,7 +103,9 @@ impl Deck {
 
     /// Takes a shell away. The one that comes in its place has the keyboard.
     pub fn remove(&mut self, shell: u8) {
-        let Some(front) = self.tabs.iter().position(|tab| tab.has(shell)) else { return };
+        let Some(front) = self.tabs.iter().position(|tab| tab.has(shell)) else {
+            return;
+        };
         let panes = &mut self.tabs[front].panes;
         let nth = panes.iter().position(|(pane, _)| *pane == shell).unwrap_or(0);
         let left = 1.0 - panes.remove(nth).1;

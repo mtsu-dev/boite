@@ -11,7 +11,8 @@ use serde_json::Value;
 /// The settings that go together, under a title.
 pub struct Card {
     pub page: Page,
-    pub title: Text,
+    /// None when the page has only this one.
+    pub title: Option<Text>,
     pub lines: &'static [Line],
 }
 
@@ -20,7 +21,7 @@ pub struct Line {
     pub key: &'static str,
     pub control: Control,
     pub name: Text,
-    pub about: Text,
+    pub about: Option<Text>,
     /// The key of another that must be on, or chosen, for this one to do anything.
     needs: Option<&'static str>,
 }
@@ -41,7 +42,7 @@ pub enum Control {
     Prose,
 }
 
-pub const fn line(key: &'static str, control: Control, name: Text, about: Text) -> Line {
+pub const fn line(key: &'static str, control: Control, name: Text, about: Option<Text>) -> Line {
     Line { key, control, name, about, needs: None }
 }
 
@@ -63,7 +64,7 @@ pub fn value<'a>(view: &View<'a>, key: &str) -> &'a Value {
 impl Card {
     /// Draws its lines, and brings into view the one a person came for.
     pub fn show(&self, form: &mut Form, goal: &mut Option<&'static str>) {
-        let title = form.view.set.words.say(self.title);
+        let title = self.title.map_or("", |title| form.view.set.words.say(title));
         form.card(title, |form| {
             for line in self.lines {
                 let top = form.ui.cursor();
@@ -83,12 +84,12 @@ impl Line {
 
     /// Whether what is looked for is in its words.
     pub fn says(&self, words: &crate::words::Words, sought: &str) -> bool {
-        [self.name, self.about].iter().any(|text| words.say(*text).to_lowercase().contains(sought))
+        [Some(self.name), self.about].into_iter().flatten().any(|text| words.say(text).to_lowercase().contains(sought))
     }
 
     fn show(&self, form: &mut Form) {
         let (words, at) = (form.view.set.words, value(&form.view, self.key));
-        let (name, about) = (words.say(self.name), words.say(self.about));
+        let (name, about) = (words.say(self.name), self.about.map_or("", |about| words.say(about)));
         let text = at.as_str().unwrap_or_default();
         let to = match self.control {
             Control::Switch => {
@@ -138,7 +139,7 @@ fn written(text: String) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use crate::{kept::Kept, pages::lines::CARDS, texts::NONE};
+    use crate::{kept::Kept, pages::lines::CARDS};
 
     /// Followed through what is there at first, a key that leads nowhere is one that was written wrong.
     #[test]
@@ -151,7 +152,6 @@ mod tests {
                 let found = key.split('.').try_fold(&all, |at, part| at.get(part));
                 assert!(found.is_some(), "{key} is no setting");
             }
-            assert!(line.name != NONE, "{} has no name", line.key);
         }
     }
 }

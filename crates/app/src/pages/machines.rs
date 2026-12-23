@@ -6,7 +6,7 @@ use crate::{
     app::Order,
     form::{Field, Form, button, button_wide, sure_button, sure_wide},
     sheet::Look,
-    texts::Text,
+    texts::{CLOSE, CONNECT, Text},
     times::local,
     words::Words,
 };
@@ -35,7 +35,6 @@ const LAST_ONLINE: Text = Text("Last online {}", "Dernière connexion le {}");
 const NEVER: Text = Text("No connection recorded", "Aucune connexion enregistrée");
 const LEGACY: Text =
     Text("Moves to the group key the next time it connects", "Passe à la clé du groupe à sa prochaine connexion");
-const CONNECT: Text = Text("Connect", "Connecter");
 const TO_GROUP: Text = Text(
     "Add a phone, a computer or a server to this group.",
     "Ajoutez un téléphone, un ordinateur ou un serveur à ce groupe.",
@@ -59,7 +58,6 @@ const EXPIRED: Text = Text(
     "Ce lien a expiré à {} et n'ajoute plus d'appareil. Créez-en un nouveau.",
 );
 const RENEW: Text = Text("New link", "Nouveau lien");
-const CLOSE: Text = Text("Close", "Fermer");
 const ONLY_HERE: Text = Text(
     "This link only works on this computer: Boite does not listen on the local network yet.",
     "Ce lien ne marche que sur cet ordinateur\u{a0}: Boite n'écoute pas encore sur le réseau local.",
@@ -237,7 +235,9 @@ fn invited(form: &mut Form, link: &DeviceLink, until: &str) {
 
 /// Black on white whatever the theme is, for the cameras that read nothing else.
 fn code(form: &mut Form, url: &str) {
-    let Ok(code) = QrCode::with_error_correction_level(url, EcLevel::M) else { return };
+    let Ok(code) = QrCode::with_error_correction_level(url, EcLevel::M) else {
+        return;
+    };
     let wide = code.width();
     let side = (wide + 2 * QUIET) as f32 * SQUARE;
     let room = form.room(side + 24.0);

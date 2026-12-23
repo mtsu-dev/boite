@@ -8,6 +8,7 @@ use crate::{
     steps::List,
     store::Message,
     team::Team,
+    texts::{STOPPED, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, Theme, icon},
     tool::{self, About},
     wave::{self, Bar, End, Kind, SIGN, TURN},
@@ -23,6 +24,12 @@ use egui::{
     WidgetInfo, lerp, pos2, text::LayoutJob, vec2,
 };
 use std::{sync::Arc, time::Duration};
+
+const ANSWERING: Text = Text("Answering", "Répond");
+const STEPS: Text = Text("Show the steps", "Voir les étapes");
+const UNFOLD_WAVE: Text = Text("Show the wave of this turn", "Voir l'onde de ce tour");
+const FOLD: Text = Text("Fold", "Replier");
+const WAVE: Text = Text("The work of this turn", "Le travail de ce tour");
 
 /// The widest a wave is.
 const WIDE: f32 = 520.0;
@@ -261,7 +268,7 @@ impl Strip {
         let step = self.pick.and_then(|step| self.abouts.get(step)).map(|about| about.name.clone());
         held.widget_info(|| WidgetInfo {
             current_text_value: step.clone(),
-            ..WidgetInfo::labeled(egui::Role::Slider, true, set.words.wave)
+            ..WidgetInfo::labeled(egui::Role::Slider, true, set.words.say(WAVE))
         });
         if held.hovered() {
             ui.set_cursor_icon(CursorIcon::PointingHand);
@@ -325,7 +332,7 @@ impl Strip {
         let (step, about) = (&self.work.steps[now], &self.abouts[now]);
         let thinks = step.kind == Kind::Think;
         let does = match turn.phase.filter(|_| about.name.is_empty()) {
-            _ if thinks && turn.answers() => set.words.answering,
+            _ if thinks && turn.answers() => set.words.say(ANSWERING),
             Some(phase) if thinks => phase,
             _ => set.words.verb(step.kind, about.deed, false),
         };
@@ -348,9 +355,9 @@ impl Strip {
     fn chip(&self, on: &Stage, at: Pos2, words: Arc<Galley>, whole: bool, orders: &mut Vec<Order>) {
         let Stage { ui, set, .. } = *on;
         let (next, name, icon) = match (self.open, whole) {
-            (Open::Folded, false) => (Open::Wave, set.words.unfold, icon::CHEVRON_DOWN),
-            (Open::Folded | Open::Wave, _) => (Open::Steps(None), set.words.steps, icon::CHEVRON_DOWN),
-            (Open::Steps(_), _) => (Open::Folded, set.words.fold, icon::CHEVRON_UP),
+            (Open::Folded, false) => (Open::Wave, set.words.say(UNFOLD_WAVE), icon::CHEVRON_DOWN),
+            (Open::Folded | Open::Wave, _) => (Open::Steps(None), set.words.say(STEPS), icon::CHEVRON_DOWN),
+            (Open::Steps(_), _) => (Open::Folded, set.words.say(FOLD), icon::CHEVRON_UP),
         };
         let chip = Rect::from_min_size(at, vec2(words.size().x + 40.0, LINE));
         let pressed =
@@ -386,7 +393,8 @@ impl Strip {
     fn moment(&self, set: &Setter, index: usize, most: f32) -> Sheet {
         let (theme, step, about) = (set.theme, &self.work.steps[index], &self.abouts[index]);
         let cut = step.end == End::Failed && self.work.from[index].is_none();
-        let verb = if cut { set.words.stopped } else { set.words.verb(step.kind, about.deed, step.end != End::Open) };
+        let verb =
+            if cut { set.words.say(STOPPED) } else { set.words.verb(step.kind, about.deed, step.end != End::Open) };
         let ink = if about.code { theme.suggestion } else { theme.foreground };
         let verb = set.line(verb, Theme::text(Face::Text, TEXT_BODY, ink), most);
         let right = match about.changed {

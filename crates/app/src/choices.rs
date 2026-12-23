@@ -7,6 +7,7 @@ use crate::{
     models::Picker,
     sheet::{Look, press},
     store::Store,
+    texts::{EFFORT, MODEL, PERMISSION, Text},
     theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -16,18 +17,50 @@ use api::{
 };
 use egui::{Color32, Pos2, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
+const PICKER: Text = Text("Provider and model", "Fournisseur et modèle");
+const EFFORT_HINT: Text = Text(
+    "How long the agent thinks before it answers: higher is slower and uses more quota.",
+    "Le temps de réflexion de l'agent avant sa réponse : plus haut, c'est plus lent et plus de quota consommé.",
+);
+const STANDARD_SPEED: Text = Text("Standard speed", "Vitesse normale");
+
 /// What a person can choose, the most open first. The others are only shown where they were chosen before.
 const MODES: [PermissionMode; 4] =
     [PermissionMode::Yolo, PermissionMode::BypassPermissions, PermissionMode::AcceptEdits, PermissionMode::Default];
 
-fn sign(mode: PermissionMode) -> char {
+/// Its sign, its name, and what an agent does in it.
+const fn told(mode: PermissionMode) -> (char, Text, Text) {
     match mode {
-        PermissionMode::Yolo => icon::LOCK_OPEN,
-        PermissionMode::BypassPermissions => icon::PLAY,
-        PermissionMode::AcceptEdits => icon::FILE_PEN,
-        PermissionMode::Default => icon::HAND,
-        PermissionMode::Plan => icon::LIST_CHECKS,
-        PermissionMode::DontAsk => icon::BAN,
+        PermissionMode::Yolo => (
+            icon::LOCK_OPEN,
+            Text("No limits", "Sans limite"),
+            Text("Approves every request, even the risky ones", "Approuve tout, même ce qui est risqué"),
+        ),
+        PermissionMode::BypassPermissions => (
+            icon::PLAY,
+            Text("Auto", "Auto"),
+            Text("Runs all but what the agent flags as risky", "Lance tout, sauf ce que l'agent juge risqué"),
+        ),
+        PermissionMode::AcceptEdits => (
+            icon::FILE_PEN,
+            Text("Edit freely", "Modifier librement"),
+            Text("Edits files freely, asks before commands", "Modifie librement, demande avant les commandes"),
+        ),
+        PermissionMode::Default => (
+            icon::HAND,
+            Text("Ask first", "Demander"),
+            Text("Reads freely, asks before edits and commands", "Lit librement, demande avant d'écrire ou d'exécuter"),
+        ),
+        PermissionMode::Plan => (
+            icon::LIST_CHECKS,
+            Text("Plan", "Plan"),
+            Text("Plans only, changes nothing", "Planifie seulement, ne change rien"),
+        ),
+        PermissionMode::DontAsk => (
+            icon::BAN,
+            Text("Auto-deny", "Tout refuser"),
+            Text("Refuses anything that needs asking", "Refuse tout ce qui demanderait une autorisation"),
+        ),
     }
 }
 
@@ -102,8 +135,8 @@ pub fn show(
         value: name,
         alone: Some(name),
         ink: theme.muted,
-        name: format!("{}: {name}", words.model),
-        hint: words.picker.into(),
+        name: format!("{}: {name}", words.say(MODEL)),
+        hint: words.say(PICKER).into(),
     }];
     let levels = known.and_then(|model| Levels::of(model, choice));
     let tier = known.and_then(|model| speed(model, choice));
@@ -111,33 +144,36 @@ pub fn show(
     let level = match (&levels, tier) {
         (Some(levels), _) => Some(levels.name(view, levels.at)),
         (None, Some((speed, true))) => Some(words.level(speed)),
-        (None, Some((_, false))) => Some(words.standard_speed),
+        (None, Some((_, false))) => Some(words.say(STANDARD_SPEED)),
         (None, None) => None,
     };
-    let said = level.map(|level| words.in_a_line(level)).unwrap_or_default();
+    // French writes it small after the name of what it sets.
+    let said = level.map(|level| if words.french { level.to_lowercase() } else { level.into() }).unwrap_or_default();
     if let Some(level) = level {
         let bolt = if fast { (icon::ZAP_FILLED, theme.accent_text) } else { (icon::ZAP, theme.muted) };
         chips.push(Chip {
             sign: Sign::Icon(bolt.0, bolt.1),
-            of: levels.is_some().then_some(words.effort),
+            of: levels.is_some().then_some(words.say(EFFORT)),
             value: if levels.is_some() { &said } else { level },
             alone: Some(level),
             ink: theme.muted,
-            name: format!("{}: {level}", words.effort),
-            hint: format!("{}: {level}. {}", words.effort, words.effort_hint),
+            name: format!("{}: {level}", words.say(EFFORT)),
+            hint: format!("{}: {level}. {}", words.say(EFFORT), words.say(EFFORT_HINT)),
         });
     }
     let mode = choice.permission_mode;
     let open = matches!(mode, PermissionMode::Yolo | PermissionMode::BypassPermissions);
     let ink = if open { theme.live } else { theme.muted };
+    let (sign, name, line) = told(mode);
+    let name = words.say(name);
     chips.push(Chip {
-        sign: Sign::Icon(sign(mode), ink),
+        sign: Sign::Icon(sign, ink),
         of: None,
-        value: words.mode(mode),
+        value: name,
         alone: None,
         ink,
-        name: format!("{}: {}", words.permission, words.mode(mode)),
-        hint: format!("{}: {}", words.mode(mode), words.mode_line(mode)),
+        name: format!("{}: {}", words.say(PERMISSION), name),
+        hint: format!("{}: {}", name, words.say(line)),
     });
     let pressed = chip::row(ui, set, &chips, at, room);
     picker.under(ui, view, &pressed[0], (top, choice), orders);
@@ -160,15 +196,17 @@ pub fn show(
 /// One way to answer what an agent asks, with what the agent then does.
 fn permission(ui: &mut Ui, view: &View, mode: PermissionMode, on: bool) -> bool {
     const WIDE: f32 = 388.0;
-    let (set, theme, name) = (view.set, view.set.theme, view.set.words.mode(mode));
-    let line = set.text(view.set.words.mode_line(mode), Theme::text(Face::Text, TEXT_META, theme.subtle), 300.0);
+    let (set, theme) = (view.set, view.set.theme);
+    let (sign, name, line) = told(mode);
+    let name = set.words.say(name);
+    let line = set.text(set.words.say(line), Theme::text(Face::Text, TEXT_META, theme.subtle), 300.0);
     let place = ui.allocate_response(vec2(WIDE, 43.0 + line.size().y), Sense::hover()).rect;
     if on {
         ui.painter().rect_filled(place, RADIUS_SM, theme.hover);
     }
     let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
     pressed.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
-    let icon = set.icon(sign(mode), 16.0, theme.muted);
+    let icon = set.icon(sign, 16.0, theme.muted);
     ui.painter().galley(pos2(place.left() + 12.0, place.center().y - 8.0), icon, Color32::PLACEHOLDER);
     let title = set.line(name, Theme::text(Face::Title, TEXT_BODY, theme.foreground), WIDE);
     ui.painter().galley(pos2(place.left() + 41.0, place.top() + 9.5), title, theme.foreground);

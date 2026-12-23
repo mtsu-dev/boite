@@ -5,7 +5,7 @@ use crate::{
     decision,
     sheet::{Look, Setter, Sheet, meta},
     store::Request,
-    texts::Text,
+    texts::{ALLOW_ONCE, ALWAYS_ALLOW, DENY, OPEN, SKIP, Text},
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     tool,
     words::Words,
@@ -20,6 +20,10 @@ use api::{
 };
 use egui::{Align2, Color32, CornerRadius, Rect, Vec2, pos2, vec2};
 
+const ALLOW_WHAT: Text = Text("Allow or deny: {}", "Autoriser ou refuser : {}");
+const ANSWER_WHAT: Text = Text("Answer: {}", "Répondre : {}");
+const WAITING_APPROVAL: Text = Text("Waiting for approval", "En attente d'approbation");
+
 /// The call an agent waits to make, in a line.
 pub fn call(asked: &Permission) -> String {
     tool::title(&Tool { name: asked.tool_name.clone(), input: asked.input.clone(), ..Tool::default() })
@@ -28,9 +32,9 @@ pub fn call(asked: &Permission) -> String {
 /// What a person is asked, in a line.
 pub fn about(words: &Words, asked: &Request) -> String {
     match asked {
-        Request::Question(asked) => words.answer_what(&asked.text),
-        Request::Permission(asked) => words.allow_what(&call(asked)),
-        Request::Window(_, asked) => words.allow_what(&asked.process),
+        Request::Question(asked) => words.fill(ANSWER_WHAT, &asked.text),
+        Request::Permission(asked) => words.fill(ALLOW_WHAT, &call(asked)),
+        Request::Window(_, asked) => words.fill(ALLOW_WHAT, &asked.process),
     }
 }
 
@@ -41,9 +45,9 @@ pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
         Order::tell::<permissions::Answer>(permissions::AnswerParams { request_id: asked.id, decision, always })
     };
     let answers = [
-        (set.words.allow_once, Look::Primary, answer(Decision::Allow, false)),
-        (set.words.always_allow, Look::Outline, answer(Decision::Allow, true)),
-        (set.words.deny, Look::Outline, answer(Decision::Deny, false)),
+        (set.words.say(ALLOW_ONCE), Look::Primary, answer(Decision::Allow, false)),
+        (set.words.say(ALWAYS_ALLOW), Look::Outline, answer(Decision::Allow, true)),
+        (set.words.say(DENY), Look::Outline, answer(Decision::Deny, false)),
     ];
     card(set, (icon::TERMINAL, &title, &call(asked)), answers, width)
 }
@@ -110,7 +114,7 @@ fn card<'a>(
     let tile = Rect::from_min_size(pos2(13.0, 8.0), Vec2::splat(26.0));
     sheet.fill(tile, RADIUS_SM, theme.live_soft, Color32::TRANSPARENT);
     sheet.mark(Align2::CENTER_CENTER, tile.center(), set.icon(sign, 15.0, theme.live));
-    let state = meta(set, set.words.waiting_approval, theme.muted);
+    let state = meta(set, set.words.say(WAITING_APPROVAL), theme.muted);
     let dot = pos2(width - 13.0 - state.size().x - 9.0, 20.5);
     sheet.fill(Rect::from_center_size(dot, Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
     sheet.mark(Align2::RIGHT_CENTER, pos2(width - 13.0, 20.5), state);
@@ -141,7 +145,7 @@ pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[S
         let by = Theme::text(Face::Text, TEXT_META, theme.muted);
         let by = set.line(set.words.fill(ASKED_BY, &of.title), by, width - 160.0);
         sheet.text(pos2(38.0, 20.0 - by.size().y / 2.0), by);
-        sheet.button(set, width - 8.0, 20.0, set.words.open, Look::Bare, Order::Show(Shown::Thread(of.id)));
+        sheet.button(set, width - 8.0, 20.0, set.words.say(OPEN), Look::Bare, Order::Show(Shown::Thread(of.id)));
     }
     let dot = Rect::from_center_size(pos2(22.0, top + 26.0), Vec2::splat(6.0));
     sheet.fill(dot, 3, theme.live, Color32::TRANSPARENT);
@@ -175,7 +179,7 @@ pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[S
         top = row.bottom();
     }
     let skip = Order::tell::<Skip>(SkipParams { thread_id: asked.thread_id, question_id: asked.id });
-    sheet.button(set, width - 14.0, top + 29.0, set.words.skip, Look::Outline, skip);
+    sheet.button(set, width - 14.0, top + 29.0, set.words.say(SKIP), Look::Outline, skip);
     let line = Rect::from_min_size(pos2(14.0, top + 60.0), vec2(width - 28.0, 1.0));
     sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
     sheet

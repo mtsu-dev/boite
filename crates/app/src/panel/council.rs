@@ -9,7 +9,7 @@ use crate::{
     app::{Order, Shown, View},
     order::State,
     sheet::{Act, Sign},
-    texts::Text,
+    texts::{STOP, Text},
     theme::icon,
 };
 use api::{
@@ -22,6 +22,9 @@ use api::{
 use client::Told;
 use egui::{Rect, Ui, UiBuilder, vec2};
 use std::collections::HashMap;
+
+const NO_COUNCIL: Text = Text("No council in this conversation", "Aucun conseil dans cette conversation");
+const CLOSE_ROUND: Text = Text("Close the round", "Clore le tour");
 
 #[derive(Default)]
 pub struct Councils {
@@ -72,7 +75,7 @@ impl Pane for Councils {
         let (list, foot) = ui.max_rect().split_top_bottom_at_y(ui.max_rect().bottom() - foot);
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             self.page.show(ui, view, self.revision, orders, |rows| match &self.known {
-                Some(Ok(known)) if known.is_empty() => rows.none(view.set.words.no_council()),
+                Some(Ok(known)) if known.is_empty() => rows.none(view.set.words.say(NO_COUNCIL)),
                 Some(Ok(known)) => known.iter().for_each(|council| {
                     one(rows, view, council);
                     let posts = self.posts.get(&council.id).into_iter().flatten();
@@ -126,8 +129,8 @@ fn one(rows: &mut Rows, view: &View, council: &Council) {
     let stop = Order::tell::<Stop>(OwnParams { council_id: council_id.to_string(), thread_id: Some(thread_id) });
     let close = Order::tell::<CloseRound>(CouncilParams { council_id: council_id.to_string() });
     let tools = [
-        (icon::CHECK, words.close_round().to_string(), Act::Does(close)),
-        (icon::SQUARE, words.stop().to_string(), Act::Does(stop)),
+        (icon::CHECK, words.say(CLOSE_ROUND).to_string(), Act::Does(close)),
+        (icon::SQUARE, words.say(STOP).to_string(), Act::Does(stop)),
     ];
     rows.row(Row {
         mark: Some(Mark::Icon(icon::COUNCIL, theme.muted)),

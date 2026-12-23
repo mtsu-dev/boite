@@ -37,6 +37,9 @@ use api::{
 use egui::Context;
 use serde_json::Value;
 
+const NO_AGENT: Text =
+    Text("No agent is ready: sign in to one first", "Aucun agent n'est prêt : connectez-vous d'abord à l'un d'eux");
+
 /// What a person asked for, wherever they did.
 #[derive(Clone, Debug)]
 pub enum Order {
@@ -130,12 +133,7 @@ impl App {
                 self.timeline.goal = Some(message);
             }
             Order::Run(id) => self.run(ctx, &id)?,
-            Order::Seek(sought) => {
-                self.search = Some(Search::of(sought));
-                // Those that were put away are found too.
-                let params = threads::ListParams { project_id: None, include_archived: true };
-                self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
-            }
+            Order::Seek(sought) => self.seek(sought),
             Order::Send(Shown::Draft(project), prompt, _) => self.begin(project, *prompt),
             // It has nowhere to go yet.
             Order::Send(Shown::Nothing, prompt, _) => {
@@ -160,18 +158,10 @@ impl App {
             Order::Dismiss => self.store.problem = None,
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
             Order::Attach(given) => self.composer.attach(&self.link, self.shown, given),
-            Order::TakeOut(number) => {
-                let written = self.composer.drafts.of(self.shown);
-                written.files.retain(|file| file.number != number);
-                written.typed(0.0);
-            }
+            Order::TakeOut(number) => self.composer.drafts.of(self.shown).take_out(number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),
-            Order::Stop => {
-                let turn = self.store.open.as_ref()?.running()?;
-                let params = turns::StopParams { thread_id: turn.thread_id, expected_turn_id: Some(turn.id) };
-                self.tell::<turns::Stop>(params);
-            }
+            Order::Stop => self.stop()?,
             Order::Back => self.back(),
             Order::Forward => self.forward(),
             Order::Pick(option) => {
@@ -233,6 +223,19 @@ impl App {
         Some(())
     }
 
+    fn seek(&mut self, sought: Sought) {
+        self.search = Some(Search::of(sought));
+        // Those that were put away are found too.
+        let params = threads::ListParams { project_id: None, include_archived: true };
+        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
+    }
+
+    fn stop(&self) -> Option<()> {
+        let turn = self.store.open.as_ref()?.running()?;
+        self.tell::<turns::Stop>(turns::StopParams { thread_id: turn.thread_id, expected_turn_id: Some(turn.id) });
+        Some(())
+    }
+
     /// Changes a setting where it is: in what the window keeps, or in the core, which takes the whole of what has a
     /// name and says all of them again.
     fn set(&mut self, ctx: &Context, key: &str, value: Value) -> Option<()> {
@@ -277,8 +280,12 @@ impl App {
 
     /// What the next prompt runs on: of the conversation in view, or of the one that begins here.
     fn choose(&mut self, choice: Choice) {
-        let Shown::Thread(id) = self.shown else { return self.composer.drafts.of(self.shown).choose(choice) };
-        let Some(thread) = self.store.threads.iter_mut().find(|thread| thread.id == id) else { return };
+        let Shown::Thread(id) = self.shown else {
+            return self.composer.drafts.of(self.shown).choose(choice);
+        };
+        let Some(thread) = self.store.threads.iter_mut().find(|thread| thread.id == id) else {
+            return;
+        };
         let was = choices::of(thread);
         let params = UpdateParams {
             account_id: (was.account_id != choice.account_id).then_some(choice.account_id),
@@ -324,7 +331,7 @@ impl App {
         let chosen = written.choice.take().or_else(|| choices::first(&self.store));
         let Some(Choice { provider_id, account_id, permission_mode, model, effort, speed }) = chosen else {
             self.composer.drafts.of(shown).back(prompt);
-            self.store.problem = Some(self.words.no_agent.into());
+            self.store.problem = Some(self.words.say(NO_AGENT).into());
             return;
         };
         let params = threads::CreateParams {

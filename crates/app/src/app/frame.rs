@@ -10,6 +10,7 @@ use crate::{
     pictures::{self, Picture},
     rail::WIDE,
     sheet::{Setter, icon_button},
+    texts::Text,
     theme::{COLUMN, FRAME_GAP, Face, RADIUS_LG, SIDEBAR, TEXT_META, TITLEBAR, Theme, icon},
     titlebar,
 };
@@ -18,6 +19,9 @@ use egui::{
     accesskit::{Live, Role},
     pos2, vec2,
 };
+
+const LOOKING: Text = Text("Looking for Boite", "Recherche de Boite");
+const DISMISS: Text = Text("Dismiss", "Fermer");
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
@@ -151,8 +155,10 @@ fn look(ui: &mut Ui, picture: Picture, name: &str, orders: &mut Vec<Order>) -> b
 /// What went wrong, until it is dismissed.
 fn problem(ui: &Ui, view: &View, page: Rect, orders: &mut Vec<Order>) {
     let (set, store) = (view.set, view.store);
-    let lost = (!store.connected).then_some(set.words.looking);
-    let Some(said) = store.problem.as_deref().or(lost) else { return };
+    let lost = (!store.connected).then_some(set.words.say(LOOKING));
+    let Some(said) = store.problem.as_deref().or(lost) else {
+        return;
+    };
     let galley = set.line(said, Theme::text(Face::Text, TEXT_META, set.theme.foreground), page.width() - 120.0);
     let size = galley.size() + vec2(58.0, 16.0);
     let rect = Rect::from_center_size(pos2(page.center().x, page.top() + 30.0), size);
@@ -163,7 +169,7 @@ fn problem(ui: &Ui, view: &View, page: Rect, orders: &mut Vec<Order>) {
     ui.painter().galley(rect.min + vec2(16.0, 8.0), galley, set.theme.foreground);
     if store.problem.is_some() {
         let close = pos2(rect.right() - 20.0, rect.center().y);
-        if icon_button(ui, set, close, icon::CLOSE, 14.0, set.words.dismiss, true) {
+        if icon_button(ui, set, close, icon::CLOSE, 14.0, set.words.say(DISMISS), true) {
             orders.push(Order::Dismiss);
         }
     }

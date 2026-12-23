@@ -6,7 +6,7 @@ use crate::{
     panel::{Surface, Wish},
     search::{HERE, Sought},
     sheet::{Look, Setter, press},
-    texts::Text,
+    texts::{ARCHIVE, COPY_PATH, CREW_OF, FORK_HERE, MARK_DONE, RENAME, RESTORE, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
     words::Words,
 };
@@ -24,6 +24,18 @@ use egui::{
     containers::menu::SubMenu, pos2, vec2,
 };
 
+const DELETE_NAMED: Text = Text("Delete \"{}\"", "Supprimer « {} »");
+const PIN: Text = Text("Pin", "Épingler");
+const UNPIN: Text = Text("Unpin", "Désépingler");
+const SNOOZE: Text = Text("Hide until later", "Masquer jusqu'à plus tard");
+const IN_AN_HOUR: Text = Text("In an hour", "Dans une heure");
+const THIS_EVENING: Text = Text("This evening", "Ce soir");
+const TOMORROW: Text = Text("Tomorrow morning", "Demain matin");
+const NEXT_WEEK: Text = Text("Next week", "La semaine prochaine");
+const COPY_BRANCH: Text = Text("Copy branch", "Copier la branche");
+const RETITLE: Text = Text("Regenerate title", "Régénérer le titre");
+const COPY_ID: Text = Text("Copy conversation ID", "Copier l'identifiant de la conversation");
+const DELETE: Text = Text("Delete", "Supprimer");
 const LINE: f32 = 34.0;
 
 /// Opens under what was pressed.
@@ -138,14 +150,14 @@ pub fn rule(ui: &mut Ui, set: &Setter) {
 /// What can be done with a conversation. Its last message is known when it is open: a copy goes on from there.
 pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, orders: &mut Vec<Order>) {
     let (set, words, thread_id) = (view.set, view.set.words, thread.id);
-    if item(ui, set, icon::PENCIL, words.rename) {
+    if item(ui, set, icon::PENCIL, words.say(RENAME)) {
         orders.push(Order::Name(named, thread.title.clone()));
     }
-    if item(ui, set, icon::SPARKLES, words.retitle) {
+    if item(ui, set, icon::SPARKLES, words.say(RETITLE)) {
         orders.push(Order::tell::<Retitle>(ThreadParams { thread_id }));
     }
     if thread.archived {
-        if item(ui, set, icon::ARCHIVE, words.restore) {
+        if item(ui, set, icon::ARCHIVE, words.say(RESTORE)) {
             orders.push(Order::tell::<Archive>(ArchiveParams {
                 thread_id,
                 archived: Some(false),
@@ -157,7 +169,7 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
     }
     let last = view.store.open.as_ref().filter(|open| open.thread == thread_id).and_then(|open| open.messages.last());
     if let Some(last) = last
-        && item(ui, set, icon::FORK, words.fork_whole)
+        && item(ui, set, icon::FORK, words.say(FORK_HERE))
     {
         let point = PointParams { thread_id, message_id: last.head.id };
         orders.push(Order::fork::<Fork>(ForkParams { point, worktree: false }));
@@ -166,7 +178,7 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
         orders.push(Order::Seek(Sought::Here));
     }
     let has_crew = view.store.threads.iter().any(|other| other.parent_thread_id == Some(thread_id));
-    if has_crew && item(ui, set, icon::BOT, words.crew_of()) {
+    if has_crew && item(ui, set, icon::BOT, words.say(CREW_OF)) {
         orders.push(Order::Show(Shown::Thread(thread_id)));
         orders.push(Order::Panel(Wish::Show(Surface::Agents)));
     }
@@ -177,9 +189,9 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
     // It goes for good once its time is over, and is asked for twice.
     let days = days(view, "threadDeletionRetentionDays", 30);
     let purged = words.after(days, PURGED, PURGED_DAY).unwrap_or_default();
-    let delete = grave(ui, set, words.delete, (days > 0).then_some(&*purged));
+    let delete = grave(ui, set, words.say(DELETE), (days > 0).then_some(&*purged));
     SubMenu::new().show(ui, &delete, |ui| {
-        if item(ui, set, icon::TRASH, &words.delete_named(&thread.title)) {
+        if item(ui, set, icon::TRASH, &words.fill(DELETE_NAMED, &thread.title)) {
             orders.push(Order::tell::<Remove>(ThreadParams { thread_id }));
         }
     });
@@ -188,10 +200,10 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
 /// The ways to have it out of the list, from the lightest.
 fn put_away(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
     let (set, words, thread_id) = (view.set, view.set.words, thread.id);
-    if item(ui, set, icon::PIN, if thread.pinned { words.unpin } else { words.pin }) {
+    if item(ui, set, icon::PIN, if thread.pinned { words.say(UNPIN) } else { words.say(PIN) }) {
         orders.push(Order::tell::<Pin>(PinParams { thread_id, pinned: Some(!thread.pinned) }));
     }
-    let later = line(ui, set, Some(icon::ALARM), words.snooze, Some(icon::CHEVRON_RIGHT));
+    let later = line(ui, set, Some(icon::ALARM), words.say(SNOOZE), Some(icon::CHEVRON_RIGHT));
     SubMenu::new().show(ui, &later, |ui| {
         for (name, until) in later_than(set, Local::now()) {
             if item(ui, set, icon::CLOCK, name) {
@@ -202,8 +214,8 @@ fn put_away(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) 
     let days = days(view, "threadDoneRetentionDays", 3);
     let kept = words.after(days, DONE, DONE_DAY).unwrap_or_else(|| words.say(DONE_FOR_GOOD).into());
     for (mark, name, about, only_if_idle) in [
-        (icon::CIRCLE_CHECK, words.mark_done, &*kept, true),
-        (icon::ARCHIVE, words.archive, words.say(ARCHIVED), false),
+        (icon::CIRCLE_CHECK, words.say(MARK_DONE), &*kept, true),
+        (icon::ARCHIVE, words.say(ARCHIVE), words.say(ARCHIVED), false),
     ] {
         if lines(ui, set, (Some(mark), None, set.theme.foreground), name, Some(about)).clicked() {
             ui.close();
@@ -254,14 +266,14 @@ fn move_to(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
 
 /// Where it works: its folder, its branch and its pull request, by their names.
 fn place(ui: &mut Ui, set: &Setter, thread: &Thread, pull: Option<&Badge>, orders: &mut Vec<Order>) {
-    if item(ui, set, icon::COPY, set.words.copy_id) {
+    if item(ui, set, icon::COPY, set.words.say(COPY_ID)) {
         orders.push(Order::Copy(thread.id.to_string()));
     }
-    if item(ui, set, icon::FOLDER, set.words.copy_path) {
+    if item(ui, set, icon::FOLDER, set.words.say(COPY_PATH)) {
         orders.push(Order::Copy(thread.cwd.clone()));
     }
     if let Some(branch) = &thread.branch
-        && item(ui, set, icon::BRANCH, &format!("{} {branch}", set.words.copy_branch))
+        && item(ui, set, icon::BRANCH, &format!("{} {branch}", set.words.say(COPY_BRANCH)))
     {
         orders.push(Order::Copy(branch.clone()));
     }
@@ -283,10 +295,10 @@ fn later_than(set: &Setter, now: DateTime<Local>) -> Vec<(&'static str, Time)> {
     let hour = Time(now.timestamp_millis() + 3_600_000);
     let monday = 7 - u64::from(now.weekday().days_since(Weekday::Mon));
     [
-        (words.in_an_hour, Some(hour)),
-        (words.this_evening, at(0, 18).filter(|evening| evening.0 > hour.0)),
-        (words.tomorrow, at(1, 9)),
-        (words.next_week, at(monday, 9)),
+        (words.say(IN_AN_HOUR), Some(hour)),
+        (words.say(THIS_EVENING), at(0, 18).filter(|evening| evening.0 > hour.0)),
+        (words.say(TOMORROW), at(1, 9)),
+        (words.say(NEXT_WEEK), at(monday, 9)),
     ]
     .into_iter()
     .filter_map(|(name, at)| Some((name, at?)))

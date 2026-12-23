@@ -11,12 +11,15 @@ use crate::{
     store::{Conversation, Message, Store},
     strip::{Open, Stage, Strip, Turn},
     team::{State, Team},
+    texts::Text,
     theme::{COLUMN, FRAME_GAP, Theme, icon},
     work::Course,
 };
 use api::{MessageId, ThreadId, TurnId, messages::Role, threads::Phase};
 use egui::{Color32, Id, Key, Mesh, Rect, Sense, StrokeKind, Ui, pos2, vec2};
 use std::collections::{HashMap, HashSet};
+
+const JUMP: Text = Text("Jump to newest", "Aller au plus récent");
 
 /// A message nobody has seen yet is taken for this high.
 const GUESS: f32 = 160.0;
@@ -261,7 +264,9 @@ impl Timeline {
                 None => strip.height(scene.set, &turn, scene.width),
             };
         }
-        let Some(message) = scene.open.messages.get(item) else { return height + shown.tail.size.y + BOTTOM };
+        let Some(message) = scene.open.messages.get(item) else {
+            return height + shown.tail.size.y + BOTTOM;
+        };
         let id = message.head.id;
         let laid = self.laid.entry(id).or_default();
         let of_turn = scene.open.messages.iter().filter(|other| other.head.turn_id == message.head.turn_id);
@@ -297,7 +302,9 @@ impl Timeline {
         let known = |message: &Message| self.laid.get(&message.head.id).map_or(GUESS, |laid| laid.height);
         let heights: Vec<f32> = open.messages.iter().map(known).chain([BOTTOM]).collect();
         let all: f32 = heights.iter().sum();
-        let Some((first, top)) = seen.first() else { return };
+        let Some((first, top)) = seen.first() else {
+            return;
+        };
         if all <= view.height() {
             return;
         }
@@ -338,7 +345,7 @@ impl Timeline {
         }
         (0..4).for_each(|corner| band.add_triangle(corner, corner + 1, corner + 2));
         ui.painter().add(band);
-        let name = meta(set, set.words.jump, set.theme.foreground);
+        let name = meta(set, set.words.say(JUMP), set.theme.foreground);
         let size = vec2(name.size().x + 43.0, 26.0);
         let rect = Rect::from_center_size(pos2(view.center().x, view.bottom() - 22.0), size);
         ui.painter().rect(rect, 13, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
@@ -353,7 +360,7 @@ impl Timeline {
             name,
             Color32::PLACEHOLDER,
         );
-        if press(ui, ui.scope_id().with("jump"), rect, set.words.jump, Look::Link, set.theme).clicked() {
+        if press(ui, ui.scope_id().with("jump"), rect, set.words.say(JUMP), Look::Link, set.theme).clicked() {
             self.go_to_end();
         }
     }

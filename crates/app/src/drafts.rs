@@ -105,7 +105,9 @@ impl Drafts {
         for (shown, written) in &mut self.boxes {
             if written.due.is_some_and(|due| due <= now) && written.sent.is_none() && written.asked {
                 written.due = None;
-                let Some(key) = key(*shown).filter(|_| written.changed()) else { continue };
+                let Some(key) = key(*shown).filter(|_| written.changed()) else {
+                    continue;
+                };
                 let expected_revision = written.base.as_ref().map_or(0, |record| record.revision);
                 let value = written.value(*shown);
                 written.sent = Some(value.as_ref().map(|value| value.input.clone()).unwrap_or_default());
@@ -173,6 +175,11 @@ impl Written {
         }
         self.leaving.push(item);
         self.due = Some(0.0);
+    }
+
+    pub fn take_out(&mut self, file: u64) {
+        self.files.retain(|one| one.number != file);
+        self.typed(0.0);
     }
 
     pub fn isolate(&mut self, on: bool) {

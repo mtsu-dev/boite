@@ -6,6 +6,7 @@ use crate::{
     said::Scene,
     sheet::{Look, Setter, Sheet, meta},
     store::Message,
+    texts::{DENIED, FAILED, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
     tool::{self, About},
     words::Words,
@@ -22,6 +23,10 @@ use std::{
     slice,
     sync::Arc,
 };
+
+const EXIT_CODE: Text = Text("Exit code {}", "Code de sortie {}");
+const THINKING: Text = Text("Thinking", "Réflexion");
+const GRANTED: Text = Text("Allowed", "Autorisé");
 
 pub const LINE: f32 = 30.0;
 pub const MIDDLE: f32 = LINE / 2.0;
@@ -94,7 +99,9 @@ fn steps<'a>(words: &Words, message: &'a Message, run: &[usize], goes: bool) -> 
     let parts = &message.parts;
     let mut asked = HashMap::new();
     for at in run {
-        let Part::Permission { tool_name, decision, .. } = &parts[*at] else { continue };
+        let Part::Permission { tool_name, decision, .. } = &parts[*at] else {
+            continue;
+        };
         let fits = |call: &&usize| {
             matches!(&parts[**call], Part::Tool(tool) if tool.name == *tool_name) && !asked.contains_key(*call)
         };
@@ -162,13 +169,15 @@ impl Step<'_> {
     fn says(&self, words: &Words) -> String {
         let name = &self.about.name;
         let Some(call) = self.call() else {
-            return if name.is_empty() { words.thinking } else { name.trim_end_matches('.') }.into();
+            return if name.is_empty() { words.say(THINKING) } else { name.trim_end_matches('.') }.into();
         };
         let deed = tool::deed(call);
         match (deed, tool::subject(call)) {
             (Deed::Command, _) => name.clone(),
             (Deed::Other, _) => tool::title(call),
-            (Deed::Read | Deed::Edit, Some(path)) => format!("{} {}", words.did(deed, !self.live), file(path)),
+            (Deed::Read | Deed::Edit, Some(path)) => {
+                format!("{} {}", words.did(deed, !self.live), file(path))
+            }
             (_, Some(subject)) => format!("{} {subject}", words.did(deed, !self.live)),
             (_, None) => words.deeds(deed, 1),
         }
@@ -197,9 +206,9 @@ impl Step<'_> {
         line.verdict(self.verdict);
         if let Some(call) = self.call().filter(|_| self.failed()) {
             let why = match (call.status, call.exit_code) {
-                (ToolStatus::Denied, _) => set.words.denied.into(),
-                (_, Some(code)) if code != 0 => set.words.exit(code),
-                _ => set.words.failed.into(),
+                (ToolStatus::Denied, _) => set.words.say(DENIED).into(),
+                (_, Some(code)) if code != 0 => set.words.fill(EXIT_CODE, code),
+                _ => set.words.say(FAILED).into(),
             };
             line.dot(theme.danger);
             line.add(6.0, meta(set, why, theme.muted));
@@ -257,8 +266,8 @@ impl<'a> Line<'a> {
     fn verdict(&mut self, verdict: Option<Decision>) {
         let (theme, words) = (self.set.theme, self.set.words);
         let (mark, name, ink) = match verdict {
-            Some(Decision::Allow) => (icon::ALLOWED, words.granted, theme.success),
-            Some(Decision::Deny) => (icon::DENIED, words.denied, theme.danger),
+            Some(Decision::Allow) => (icon::ALLOWED, words.say(GRANTED), theme.success),
+            Some(Decision::Deny) => (icon::DENIED, words.say(DENIED), theme.danger),
             None => return,
         };
         self.add(8.0, self.set.icon(mark, 13.0, ink));
@@ -395,7 +404,7 @@ fn label(words: &Words, steps: &[Step]) -> String {
     let thinks = steps.last().filter(|last| last.live);
     if thinks.is_some() || calls().next().is_none() {
         let said = steps.iter().rfind(|step| !step.about.name.is_empty());
-        return thinks.or(said).map_or_else(|| words.thinking.into(), |thought| thought.says(words));
+        return thinks.or(said).map_or_else(|| words.say(THINKING).into(), |thought| thought.says(words));
     }
     let mut said: Vec<&str> = Vec::new();
     for summary in calls().map(|(_, call)| call.summary.as_deref().unwrap_or_default().trim()) {

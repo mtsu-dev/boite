@@ -8,6 +8,7 @@ use crate::{
     pictures::Picture,
     portraits::Portrait,
     state,
+    texts::Text,
     theme::{self, Face, RADIUS_MD, TEXT_META, Theme},
     words::Words,
 };
@@ -20,6 +21,8 @@ use egui::{
     vec2,
 };
 use std::{sync::Arc, time::Duration};
+
+const IS_COPIED: Text = Text("Copied", "Copié");
 
 #[derive(Clone, Default)]
 pub struct Sheet {
@@ -371,7 +374,7 @@ fn tool(ui: &Ui, set: &Setter, id: Id, center: Pos2, (icon, name): (char, &str),
         Act::Tells => {}
     }
     let copied = ui.data(|data| data.get_temp::<f64>(id)).is_some_and(|since| now - since < COPIED);
-    let (icon, name) = if copied { (theme::icon::CHECK, set.words.copied()) } else { (icon, name) };
+    let (icon, name) = if copied { (theme::icon::CHECK, set.words.say(IS_COPIED)) } else { (icon, name) };
     let ink = if pressed.hovered() { set.theme.foreground } else { set.theme.suggestion };
     let mark = set.icon(icon, 14.0, ink);
     ui.painter().galley(center - mark.size() / 2.0, mark, ink);

@@ -9,12 +9,12 @@ use crate::{
     motion::glide,
     naming::Naming,
     order::{Card, Display, Listing, Row},
+    phrases::Counted,
     row,
     sheet::{Look, Setter, press},
     store::Store,
-    texts::Text,
+    texts::{ADD_PROJECT, DISPLAY, DONE_ONES, PROJECTS, RECENT, SHOW_MORE, Text, WORKING_WORD},
     theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
-    words::Counted,
 };
 use api::{ProjectId, ThreadId, projects::Project};
 use egui::{
@@ -22,6 +22,10 @@ use egui::{
 };
 use std::{collections::HashSet, hash::Hash};
 
+const GROUP_WORKING: Text = Text("Working conversations", "Conversations en cours");
+const GROUP_IDLE: Text = Text("Inactive projects", "Projets inactifs");
+const SHOW_DONE: Text = Text("Done conversations", "Conversations terminées");
+const ARCHIVED_GROUP: Text = Text("Archived", "Archivés");
 const HEAD: f32 = 46.0;
 const LINE: f32 = 38.0;
 /// Of a small line: one that opens a part of a card, or names it, and a subagent.
@@ -122,7 +126,7 @@ impl Sidebar {
         lines.extend((more > 0).then_some(Line::More(more)));
         let words = view.set.words;
         for (on, name, rows) in
-            [(open.done, words.done_group, &card.done), (open.archived, words.archived_group, &card.archived)]
+            [(open.done, words.say(DONE_ONES), &card.done), (open.archived, words.say(ARCHIVED_GROUP), &card.archived)]
         {
             if on && !rows.is_empty() {
                 lines.push(Line::Part(name));
@@ -167,7 +171,9 @@ impl Sidebar {
     pub fn shift(&mut self, project: ProjectId, up: bool) {
         let shown = self.listing.cards.iter().chain(&self.listing.idle).filter_map(|card| card.project);
         let mut order: Vec<_> = shown.collect();
-        let Some(from) = order.iter().position(|id| *id == project) else { return };
+        let Some(from) = order.iter().position(|id| *id == project) else {
+            return;
+        };
         let to = if up { from.saturating_sub(1) } else { (from + 1).min(order.len() - 1) };
         order.swap(from, to);
         (self.kept.order, self.kept.display.own_order, self.made) = (order, true, None);
@@ -274,7 +280,9 @@ impl Sidebar {
         drop(lines);
         self.naming = naming;
         unfolded.into_iter().for_each(|thread| toggle(&mut self.crews, thread));
-        let Some(project) = card.project.and_then(|id| view.store.project(id)) else { return };
+        let Some(project) = card.project.and_then(|id| view.store.project(id)) else {
+            return;
+        };
         if asked == Some(Pressed::Name) {
             self.whole.insert(project.id);
             asked = None;
@@ -289,7 +297,9 @@ impl Sidebar {
     /// Folds the project, or opens the part of it that a count tells of.
     fn press(&mut self, project: ProjectId, pressed: Pressed, orders: &mut Vec<Order>) {
         let folded = self.kept.folded.contains(&project);
-        let Pressed::Count(part) = pressed else { return toggle(&mut self.kept.folded, project) };
+        let Pressed::Count(part) = pressed else {
+            return toggle(&mut self.kept.folded, project);
+        };
         if folded {
             self.kept.folded.remove(&project);
         }
@@ -333,7 +343,7 @@ impl Sidebar {
             }
             Line::Works(count) => works(ui, view.set, (card, *count), place, self.open(card).working),
             Line::More(count) => {
-                fold(ui, view.set, Id::unique(("more", card.project)), place, true, &words.more(*count))
+                fold(ui, view.set, Id::unique(("more", card.project)), place, true, &words.fill(SHOW_MORE, *count))
             }
             Line::Part(name) => {
                 let name =
@@ -353,7 +363,7 @@ impl Sidebar {
         let (words, display) = (set.words, &mut self.kept.display);
         menu::under(button, |ui| {
             menu::head(ui, set, words.say(VIEW));
-            for (recent, name) in [(false, words.projects), (true, words.recent)] {
+            for (recent, name) in [(false, words.say(PROJECTS)), (true, words.say(RECENT))] {
                 if menu::choice(ui, set, display.recent == recent, name, None) {
                     display.recent = recent;
                 }
@@ -366,11 +376,11 @@ impl Sidebar {
                 }
             }
             menu::rule(ui, set);
-            menu::head(ui, set, words.display);
+            menu::head(ui, set, words.say(DISPLAY));
             for (on, name, about) in [
-                (&mut display.group_working, words.group_working, WORKING),
-                (&mut display.done, words.show_done, DONE),
-                (&mut display.group_idle, words.group_idle, IDLE),
+                (&mut display.group_working, words.say(GROUP_WORKING), WORKING),
+                (&mut display.done, words.say(SHOW_DONE), DONE),
+                (&mut display.group_idle, words.say(GROUP_IDLE), IDLE),
             ] {
                 if menu::choice(ui, set, *on, name, Some(words.say(about))) {
                     *on = !*on;
@@ -391,12 +401,12 @@ const IDLE: Text = Text("Folds the projects at rest", "Replie les projets au rep
 /// How many are at work, on a line of its own that shows them or not.
 fn works(ui: &Ui, set: &Setter, (card, count): (&Card, usize), place: Rect, open: bool) -> bool {
     let (theme, middle) = (set.theme, place.center().y);
-    let said = format!("{} {count}", set.words.working_word);
+    let said = format!("{} {count}", set.words.say(WORKING_WORD));
     let pressed = press(ui, Id::unique(("works", card.project)), place, &said, Look::Bare, theme);
     ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(open));
     let ink = if open { theme.foreground } else { theme.suggestion };
     card::ring(ui, theme, pos2(place.left() + 14.0, middle));
-    let [name, count] = [set.words.working_word.to_string(), count.to_string()]
+    let [name, count] = [set.words.say(WORKING_WORD).to_string(), count.to_string()]
         .map(|text| set.line(text, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY));
     ui.painter().galley(pos2(place.left() + 31.0, middle - name.size().y / 2.0), name, ink);
     ui.painter().galley(pos2(place.right() - 11.0 - count.size().x, middle - count.size().y / 2.0), count, ink);
@@ -420,10 +430,11 @@ fn fold(ui: &Ui, set: &Setter, id: Id, place: Rect, open: bool, name: &str) -> b
 fn first(ui: &mut Ui, set: &Setter, orders: &mut Vec<Order>) {
     let theme = set.theme;
     let place = ui.allocate_response(vec2(ui.available_width(), HEAD), Sense::hover()).rect;
-    let pressed = press(ui, Id::unique("first project"), place, set.words.add_project, Look::Drawn, theme);
+    let pressed = press(ui, Id::unique("first project"), place, set.words.say(ADD_PROJECT), Look::Drawn, theme);
     ui.painter().rect_filled(place, RADIUS_LG, if pressed.hovered() { theme.surface_2 } else { theme.card });
     let mark = set.icon(icon::FOLDER_PLUS, 16.0, theme.foreground);
-    let name = set.line(set.words.add_project, Theme::text(Face::Text, TEXT_BODY, theme.foreground), f32::INFINITY);
+    let name =
+        set.line(set.words.say(ADD_PROJECT), Theme::text(Face::Text, TEXT_BODY, theme.foreground), f32::INFINITY);
     ui.painter().galley(pos2(place.left() + 12.0, place.center().y - mark.size().y / 2.0), mark, theme.foreground);
     ui.painter().galley(pos2(place.left() + 38.0, place.center().y - name.size().y / 2.0), name, theme.foreground);
     if pressed.clicked() {

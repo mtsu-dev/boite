@@ -135,7 +135,9 @@ impl App {
     /// Asks what each of them did since they were given work.
     pub(super) fn works(&self, thread: ThreadId) {
         let team = self.store.open.as_ref().and_then(|open| open.team.as_ref());
-        let Some(team) = team.filter(|_| self.timeline.score.is_some()) else { return };
+        let Some(team) = team.filter(|_| self.timeline.score.is_some()) else {
+            return;
+        };
         let thread_ids = team.members.iter().map(|member| member.thread).collect();
         self.link.ask::<Steps>(StepsParams { thread_ids, since: Some(team.from) }, move |works| {
             News::Said(thread, Said::Worked(works.turns))
@@ -178,7 +180,9 @@ impl App {
     }
 
     pub(super) fn models(&mut self, provider_id: String, refresh: bool) {
-        let Some(account_id) = self.store.account(&provider_id).map(|account| account.id) else { return };
+        let Some(account_id) = self.store.account(&provider_id).map(|account| account.id) else {
+            return;
+        };
         if !self.store.asked.insert(provider_id.clone()) && !refresh {
             return;
         }

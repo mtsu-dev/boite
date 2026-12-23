@@ -110,7 +110,9 @@ impl Find {
         });
         if self.sought != self.written {
             self.sought = self.written.clone();
-            let sign = |letter: char| if letter.is_ascii_punctuation() { format!("\\{letter}") } else { letter.into() };
+            let sign = |letter: char| {
+                if letter.is_ascii_punctuation() { format!("\\{letter}") } else { letter.into() }
+            };
             let plain: String = self.sought.chars().map(sign).collect();
             self.search = if plain.is_empty() { None } else { RegexSearch::new(&plain).ok() };
             self.at = usize::MAX;
@@ -158,7 +160,9 @@ impl Recent {
         let size = vec2((place.width() - 36.0).min(520.0), (place.height() - 12.0).min(300.0));
         let mut taken = (put || run).then_some(self.at);
         card(ui, view.set, place, size, |ui| taken = taken.or(self.list(ui, view.set, &found, moved != 0)));
-        let Some(command) = taken.and_then(|taken| found.get(taken)) else { return !escape };
+        let Some(command) = taken.and_then(|taken| found.get(taken)) else {
+            return !escape;
+        };
         // What is written at the prompt goes first.
         let clear = match live.shell.as_ref().map(|shell| shell.kind) {
             Some(ShellKind::Cmd) => "\x1b",

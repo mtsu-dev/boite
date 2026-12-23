@@ -236,7 +236,9 @@ impl Listing {
         let place = |id: &Option<ProjectId>| places.iter().position(|known| known == id).unwrap_or(places.len());
         self.cards.sort_by_key(|card| place(&card.project));
         for card in &mut self.cards {
-            let Some(known) = before.cards.iter().find(|known| known.project == card.project) else { continue };
+            let Some(known) = before.cards.iter().find(|known| known.project == card.project) else {
+                continue;
+            };
             let place = |row: &Row| known.rows.iter().position(|old| old.thread == row.thread);
             card.rows.sort_by_key(|row| place(row).unwrap_or(known.rows.len()));
         }
@@ -249,7 +251,9 @@ fn crews(store: &Store) -> HashMap<ThreadId, Vec<Row>> {
     let known: HashMap<_, _> = store.threads.iter().map(|thread| (thread.id, thread)).collect();
     let mut crews = HashMap::<ThreadId, Vec<Row>>::new();
     for thread in store.threads.iter().filter(|thread| !thread.archived) {
-        let Some(parent) = thread.parent_thread_id.and_then(|parent| known.get(&parent)) else { continue };
+        let Some(parent) = thread.parent_thread_id.and_then(|parent| known.get(&parent)) else {
+            continue;
+        };
         let row = Row::of(thread, &[]);
         if row.state.is_busy() || row.state.needs() || thread.created_at >= spoken(parent) {
             crews.entry(parent.id).or_default().push(row);

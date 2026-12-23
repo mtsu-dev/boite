@@ -4,6 +4,7 @@ use crate::{
     app::{Order, View},
     chip,
     sheet::{Look, press},
+    texts::{EFFORT, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -16,6 +17,8 @@ use egui::{
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+const DEFAULT: Text = Text("Default", "Par défaut");
+const SPEED: Text = Text("Response speed", "Vitesse de réponse");
 const WIDE: f32 = 248.0;
 const TRACK: f32 = 34.0;
 const THUMB: f32 = 13.0;
@@ -36,7 +39,7 @@ impl<'a> Levels<'a> {
     }
 
     pub fn name(&self, view: &View, at: Option<usize>) -> &'a str {
-        at.map_or(view.set.words.default, |at| view.set.words.level(&self.all[at]))
+        at.map_or(view.set.words.say(DEFAULT), |at| view.set.words.level(&self.all[at]))
     }
 }
 
@@ -93,7 +96,7 @@ fn faster(ui: &Ui, view: &View, head: Rect, speed: &Choice, on: bool, pick: impl
     let zap = set.icon(if on { icon::ZAP_FILLED } else { icon::ZAP }, 14.0, ink);
     ui.painter().galley(pos2(place.left() + 7.0, place.center().y - 7.0), zap, ink);
     ui.painter().galley(pos2(place.left() + 26.0, place.center().y - said.size().y / 2.0), said, ink);
-    if pressed.on_hover_text(set.words.speed).clicked() {
+    if pressed.on_hover_text(set.words.say(SPEED)).clicked() {
         pick(Some((!on).then(|| speed.id.clone())));
     }
 }
@@ -105,7 +108,7 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     let lever = ui.interact(track, id, Sense::click_and_drag());
     let name = levels.name(view, levels.at);
     lever.widget_info(|| {
-        WidgetInfo::slider(true, levels.at.unwrap_or(0) as f64, format!("{}: {name}", set.words.effort))
+        WidgetInfo::slider(true, levels.at.unwrap_or(0) as f64, format!("{}: {name}", set.words.say(EFFORT)))
     });
     if lever.hovered() {
         ui.set_cursor_icon(CursorIcon::PointingHand);

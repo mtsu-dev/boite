@@ -11,7 +11,7 @@ use crate::{
     shown::file,
     store::{Conversation, Message, Request, Store},
     team::Team,
-    texts::Text,
+    texts::{COPY, EFFORT, FORK_HERE, RESUME, Text},
     theme::{Face, LEADING_READING, RADIUS_BUBBLE, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_READING, Theme, icon},
     tiles::{self, tiles},
     times::local,
@@ -31,6 +31,18 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
+
+const ERROR_TITLE: Text = Text("The agent couldn't continue", "L'agent n'a pas pu continuer");
+const EDIT: Text = Text("Edit and send again from here", "Modifier et renvoyer depuis ici");
+const AGAIN: Text = Text("Retry this answer", "Relancer cette réponse");
+const FORK: Text = Text("Fork from here", "Bifurquer depuis ici");
+const TAKEN: Text = Text("The rest of the conversation was taken back", "La suite de la conversation est retirée");
+const PUT_BACK: Text = Text("Put it back", "La remettre");
+const COMPACTED: Text =
+    Text("Older messages summarized to make room", "Anciens messages résumés pour faire de la place");
+const GIVEN_BY: Text = Text("Given by", "Confié par");
+const WORKING: Text = Text("Working for", "Travaille depuis");
+const FORK_WORKTREE: Text = Text("Fork into a new worktree", "Bifurquer dans un nouveau worktree");
 
 /// Over the first message.
 const TOP: f32 = 20.0;
@@ -86,7 +98,9 @@ pub fn lead(scene: &Scene, item: usize) -> Sheet {
     let mut sheet = Sheet::default();
     sheet.size.y = if item == 0 { TOP } else { 0.0 };
     let day = |message: &Message| local(message.head.created_at).date_naive();
-    let Some(message) = messages.get(item) else { return sheet };
+    let Some(message) = messages.get(item) else {
+        return sheet;
+    };
     let before = messages[..item].iter().map(day).max().or_else(|| Some(local(Time::now()).date_naive()));
     if before.is_some_and(|before| if item == 0 { before != day(message) } else { before < day(message) }) {
         let name = Theme::text(Face::Title, 12.0, set.theme.foreground);
@@ -139,7 +153,7 @@ fn entrusted(scene: &Scene, message: &Message, parent: &Thread) -> Sheet {
     let theme = set.theme;
     let mut sheet = Sheet::default();
     let text = |face, ink| Theme::text(face, TEXT_BODY, ink);
-    let from = set.line(set.words.given_by, text(Face::Text, theme.foreground), width);
+    let from = set.line(set.words.say(GIVEN_BY), text(Face::Text, theme.foreground), width);
     let name = set.line(&parent.title, text(Face::Title, theme.foreground), width - from.size().x - 120.0);
     let time = meta(set, set.words.moment(message.head.created_at), theme.suggestion);
     sheet.mark(Align2::CENTER_CENTER, pos2(8.0, 14.0), set.icon(icon::TEAM, 16.0, theme.suggestion));
@@ -192,8 +206,8 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     let time = meta(set, set.words.moment(message.head.created_at), theme.muted);
     let left = width - time.size().x - 6.0;
     tools.mark(Align2::LEFT_CENTER, pos2(left, middle), time);
-    let edit = (icon::PENCIL, set.words.edit, Order::Edit(message.head.id));
-    let copy = (icon::COPY, set.words.copy, Order::Copy(words));
+    let edit = (icon::PENCIL, set.words.say(EDIT), Order::Edit(message.head.id));
+    let copy = (icon::COPY, set.words.say(COPY), Order::Copy(words));
     // What a turn at work was asked cannot be taken back.
     let running = open.running().is_some_and(|turn| turn.id == message.head.turn_id);
     for (nth, (mark, name, order)) in [edit, copy].into_iter().skip(usize::from(running)).enumerate() {
@@ -288,7 +302,7 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
             let said = match (pre, post) {
                 (Some(pre), Some(post)) => set.words.fill(FROM_TO, pre).replace("{to}", &post),
                 (Some(pre), None) => set.words.fill(FROM, pre),
-                _ => set.words.compacted.into(),
+                _ => set.words.say(COMPACTED).into(),
             };
             divider(set, &said, width)
         }
@@ -319,7 +333,9 @@ fn name(scene: &Scene, message: &Message) -> Sheet {
     } else {
         let turn = open.turns.iter().find(|turn| turn.id == message.head.turn_id).map(|turn| &turn.execution);
         let provider = turn.map(|turn| &*turn.provider_id);
-        let Some(provider) = provider.or_else(|| Some(&*store.thread(open.thread)?.provider_id)) else { return sheet };
+        let Some(provider) = provider.or_else(|| Some(&*store.thread(open.thread)?.provider_id)) else {
+            return sheet;
+        };
         let agent = store.agent(provider);
         let models = store.provider(provider).map_or(&[][..], |provider| &provider.models);
         let model = model(store, provider, turn).filter(|_| models.len() > 1);
@@ -345,7 +361,7 @@ fn details(scene: &Scene, turn: &Turn) -> String {
     let runs = name.filter(|name| name != agent).map_or_else(|| agent.into(), |name| format!("{agent}, {name}"));
     let level = on.effort.as_ref().map(|effort| {
         let known = model.and_then(|model| model.effort.as_ref()?.levels.iter().find(|level| level.id == *effort));
-        words.set_to(words.effort, known.map_or(&**effort, |level| words.level(level)))
+        words.set_to(words.say(EFFORT), known.map_or(&**effort, |level| words.level(level)))
     });
     let times = turn.started_at.zip(turn.finished_at);
     let worked = times.map(|(from, to)| words.worked(turn.status, (to.0 - from.0) as f32 / 1000.0));
@@ -407,15 +423,15 @@ fn foot(scene: &Scene, message: &Message, turn: Option<&Turn>, at: Pos2, ends: b
     let words = words.collect::<Vec<_>>().join("\n\n");
     let said = !words.is_empty();
     let does = |mark, name: &str, act| Some((mark, name.to_string(), act));
-    let copy = does(icon::COPY, set.words.copy, Act::Does(Order::Copy(words))).filter(|_| said);
-    let again = does(icon::AGAIN, set.words.again, Act::Does(Order::Again(message.head.turn_id))).filter(|_| ends);
+    let copy = does(icon::COPY, set.words.say(COPY), Act::Does(Order::Copy(words))).filter(|_| said);
+    let again = does(icon::AGAIN, set.words.say(AGAIN), Act::Does(Order::Again(message.head.turn_id))).filter(|_| ends);
     let fork = |worktree| {
         let point = PointParams { thread_id: message.head.thread_id, message_id: message.head.id };
         Order::fork::<Fork>(ForkParams { point, worktree })
     };
     let ways =
-        [(icon::FORK, set.words.fork_here(), fork(false)), (icon::BRANCH, set.words.fork_worktree(), fork(true))];
-    let fork = does(icon::FORK, set.words.fork, Act::Offers(ways.into()));
+        [(icon::FORK, set.words.say(FORK_HERE), fork(false)), (icon::BRANCH, set.words.say(FORK_WORKTREE), fork(true))];
+    let fork = does(icon::FORK, set.words.say(FORK), Act::Offers(ways.into()));
     let tells = turn.and_then(|turn| does(icon::INFO, &details(scene, turn), Act::Tells));
     for (mark, name, act) in [copy, again, fork, tells].into_iter().flatten() {
         more.tool(set, pos2(left, at.y), mark, name, act);
@@ -467,7 +483,7 @@ fn wrong(scene: &Scene, message: &Message, why: &str) -> Sheet {
     let last = open.turns.iter().rfind(|turn| turn.started_at.is_some());
     let resumes = last.is_some_and(|turn| turn.id == message.head.turn_id && turn.status == TurnStatus::Error);
     let room = width - if resumes { 200.0 } else { 54.0 };
-    let title = set.line(set.words.error_title, Theme::text(Face::Title, TEXT_META, theme.foreground), room);
+    let title = set.line(set.words.say(ERROR_TITLE), Theme::text(Face::Title, TEXT_META, theme.foreground), room);
     let why = set.text(why, Theme::text(Face::Text, TEXT_META, theme.muted), room);
     let ground = Rect::from_min_size(Pos2::ZERO, vec2(width, why.size().y + 41.0));
     sheet.fill(ground, RADIUS_LG, theme.surface_2.lerp_to_gamma(theme.danger, 0.1), Color32::TRANSPARENT);
@@ -476,7 +492,7 @@ fn wrong(scene: &Scene, message: &Message, why: &str) -> Sheet {
     sheet.mark(Align2::LEFT_CENTER, pos2(38.0, 19.0), title);
     sheet.text(pos2(38.0, 30.0), why);
     if resumes {
-        let name = meta(set, set.words.resume, theme.muted);
+        let name = meta(set, set.words.say(RESUME), theme.muted);
         let button = Rect::from_min_size(pos2(right, 6.0), vec2(name.size().x + 42.0, 26.0));
         let resume = ResumeParams {
             thread_id: open.thread,
@@ -485,7 +501,7 @@ fn wrong(scene: &Scene, message: &Message, why: &str) -> Sheet {
             effort: None,
             expected_selection_version: None,
         };
-        sheet.press(button, set.words.resume, Look::Outline, Order::tell::<Resume>(resume));
+        sheet.press(button, set.words.say(RESUME), Look::Outline, Order::tell::<Resume>(resume));
         let mark = set.icon(icon::AGAIN, 13.0, theme.muted);
         sheet.mark(Align2::CENTER_CENTER, button.left_center() + vec2(18.0, 0.0), mark);
         sheet.mark(Align2::LEFT_CENTER, button.left_center() + vec2(31.0, 0.0), name);
@@ -511,7 +527,7 @@ pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
         && !open.messages.iter().any(|message| message.head.turn_id == turn.id && runs(message))
     {
         let middle = sheet.size.y + 10.0;
-        let said = meta(set, phase.unwrap_or(set.words.working), set.theme.muted);
+        let said = meta(set, phase.unwrap_or(set.words.say(WORKING)), set.theme.muted);
         let right = IN + said.size().x + 4.0;
         sheet.mark(Align2::LEFT_CENTER, pos2(IN, middle), said);
         sheet.clock(set, Align2::LEFT_CENTER, pos2(right, middle), from, false);
@@ -533,10 +549,10 @@ pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
     }
     if let Some(back) = open.taken {
         let middle = sheet.size.y + 16.0;
-        let said = set.line(set.words.taken, Theme::text(Face::Text, TEXT_BODY, set.theme.suggestion), width);
+        let said = set.line(set.words.say(TAKEN), Theme::text(Face::Text, TEXT_BODY, set.theme.suggestion), width);
         let right = said.size().x + 40.0 + 90.0;
         sheet.mark(Align2::LEFT_CENTER, pos2(0.0, middle), said);
-        sheet.button(set, right, middle, set.words.put_back, Look::Bare, Order::PutBack(back));
+        sheet.button(set, right, middle, set.words.say(PUT_BACK), Look::Bare, Order::PutBack(back));
         sheet.size.y += 16.0;
     }
     sheet

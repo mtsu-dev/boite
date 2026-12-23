@@ -18,6 +18,7 @@ use api::{
     messages::Attachment,
     projects::Project,
     threads::Thread,
+    turns::Turn,
 };
 use client::Told;
 use egui::Context;
@@ -41,20 +42,14 @@ impl App {
             }
             News::Begun(project) => self.begun(project),
             News::Joined(account) => {
-                let account_id = account.id;
+                self.tell::<SignIn>(Named { account_id: account.id });
                 self.store.apply(Change::Account(account));
-                self.tell::<SignIn>(Named { account_id });
             }
 
             News::Learned(fact) => self.learned(fact),
             // Something the page shows changed, and no event says what.
             News::Stale => self.ask_page(),
-            News::Sign(sign) => {
-                // The page of a sign-in opens where the person began it.
-                let page = sign.url.iter().filter(|url| sign.state == SignInState::Pending && url.starts_with("http"));
-                page.for_each(|url| ctx.open_url(egui::OpenUrl::new_tab(url)));
-                self.store.apply(Change::Sign(sign));
-            }
+            News::Sign(sign) => self.sign(ctx, sign),
 
             News::MochisChanged => self.mochis_changed(),
             News::Made(agent_id) => drop(self.obey(ctx, mochis::meet(agent_id))),
@@ -80,13 +75,7 @@ impl App {
                 }
                 self.store.said(thread, Said::Older(older, before));
             }
-            News::Turn(turn) => {
-                let over = turn.finished_at.is_some() && self.shown == Shown::Thread(turn.thread_id);
-                self.store.said(turn.thread_id, Said::Turn(turn));
-                if over {
-                    self.panel.again();
-                }
-            }
+            News::Turn(turn) => self.turned(turn),
             News::Turned(thread) if self.shown == Shown::Thread(thread) => self.open(thread, None),
             News::TakenBack(open, prompt, files) => self.taken_back(open, &prompt, files),
             News::Again(open, prompt, files) => {
@@ -167,6 +156,21 @@ impl App {
         }
         fact.read::<mcp::List>().into_iter().for_each(|all| self.signs(all));
         self.store.facts.keep(fact);
+    }
+
+    fn sign(&mut self, ctx: &Context, sign: mcp::SignIn) {
+        // The page of a sign-in opens where the person began it.
+        let page = sign.url.iter().filter(|url| sign.state == SignInState::Pending && url.starts_with("http"));
+        page.for_each(|url| ctx.open_url(egui::OpenUrl::new_tab(url)));
+        self.store.apply(Change::Sign(sign));
+    }
+
+    fn turned(&mut self, turn: Box<Turn>) {
+        let over = turn.finished_at.is_some() && self.shown == Shown::Thread(turn.thread_id);
+        self.store.said(turn.thread_id, Said::Turn(turn));
+        if over {
+            self.panel.again();
+        }
     }
 
     fn mochis_changed(&mut self) {

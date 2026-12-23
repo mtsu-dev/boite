@@ -12,7 +12,7 @@ use crate::{
     sheet::{Look, meta, press},
     sidebar::Sidebar,
     state,
-    texts::{SETTINGS, Text},
+    texts::{ACTIONS_OF, ARCHIVE, PAUSE, PAUSED, RENAME, RESTORE, RESUME, SETTINGS, SETTINGS_OF, Text},
     theme::{Face, RADIUS_MD, TEXT_META, TITLEBAR, Theme, icon},
     times::elapsed,
 };
@@ -28,7 +28,6 @@ const TEXT: f32 = 14.0;
 const FACE: f32 = 11.0;
 
 pub const BRAIN: Text = Text("Brain", "Cerveau");
-pub const PAUSED: Text = Text("Paused", "En pause");
 const NEW_SESSION: Text = Text("New session", "Nouvelle session");
 const SESSION: Text = Text(
     "It starts afresh, without rereading the earlier messages. Its memory, routines and settings stay.",
@@ -38,7 +37,6 @@ pub const ARCHIVED: Text = Text("Archived", "Archivé");
 const FAILED: Text = Text("Its last turn failed", "Son dernier tour a échoué");
 const WAITS: Text = Text("Waiting for you: {}", "Vous attend\u{a0}: {}");
 const RESTS: Text = Text("Idle", "Au repos");
-const OF: Text = Text("{}'s settings", "Réglages de {}");
 
 /// Some fields of a mochi are another value.
 pub fn put(here: &Here, value: Value) -> Order {
@@ -75,7 +73,7 @@ pub fn show(
         return;
     }
     let right = who(ui, view, here, (left, end), orders);
-    let words = view.set.words.actions_of(&here.profile.own.name);
+    let words = view.set.words.fill(ACTIONS_OF, &here.profile.own.name);
     let more = pos2(right + 16.0, MIDDLE);
     let more = menu::small(ui, view.set, Id::unique("mochi menu"), more, icon::CHEVRON_DOWN, &words);
     menu::under(&more, |ui| choices(ui, view, here, orders));
@@ -96,7 +94,7 @@ fn who(ui: &mut Ui, view: &View, here: &Here, (left, end): (f32, f32), orders: &
     let after = time.as_ref().map_or(0.0, |time| time.size().x + 6.0);
     let wide = live.size().x.min(end - from - after - 40.0).max(0.0);
     let ground = Rect::from_min_max(pos2(left - 6.0, MIDDLE - 16.0), pos2(from + wide + after + 6.0, MIDDLE + 16.0));
-    let settings = set.words.fill(OF, name);
+    let settings = set.words.fill(SETTINGS_OF, name);
     if press(ui, Id::unique("mochi settings"), ground, &settings, Look::Bare, theme).clicked() {
         orders.push(Order::Mochi(Some(What::Settings(here.profile.id))));
     }
@@ -135,7 +133,9 @@ fn live(view: &View, here: &Here, stands: State, since: Option<Time>) -> (String
             Some(asked) => words.fill(WAITS, asks::about(words, asked)),
             None => words.state(stands).unwrap_or_default().into(),
         },
-        State::Awaits(_) => return (words.state(stands).unwrap_or_default().into(), since.map(clock)),
+        State::Awaits(_) => {
+            return (words.state(stands).unwrap_or_default().into(), since.map(clock));
+        }
         State::Queued => words.state(stands).unwrap_or_default().into(),
         State::Failed | State::Stopped => words.say(FAILED).into(),
         State::New | State::Rests => match (own.status, here.status.and_then(|status| status.next_wake.as_ref())) {
@@ -189,27 +189,27 @@ fn choices(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
     if menu::item(ui, set, icon::BRAIN, words.say(BRAIN)) {
         orders.push(Order::Mochi(Some(What::Brain(profile.id))));
     }
-    if menu::item(ui, set, icon::PENCIL, words.rename) {
+    if menu::item(ui, set, icon::PENCIL, words.say(RENAME)) {
         orders.push(Order::Name(Named::Mochi(profile.id, profile.revision), profile.own.name.clone()));
     }
     menu::rule(ui, set);
     if profile.own.status == Standing::Archived {
-        if menu::item(ui, set, icon::ARCHIVE, words.restore) {
+        if menu::item(ui, set, icon::ARCHIVE, words.say(RESTORE)) {
             orders.push(put(here, json!({ "status": "active" })));
         }
         return;
     }
     afresh(ui, view, here, orders);
     let (mark, does, status) =
-        if here.is_up() { (icon::MOON, words.pause(), "paused") } else { (icon::PLAY, words.go_on(), "active") };
+        if here.is_up() { (icon::MOON, words.say(PAUSE), "paused") } else { (icon::PLAY, words.say(RESUME), "active") };
     if menu::item(ui, set, mark, does) {
         orders.push(put(here, json!({ "status": status })));
     }
     menu::rule(ui, set);
     // It stops all it does: it is asked for twice.
-    let away = menu::more(ui, set, icon::ARCHIVE, words.archive);
+    let away = menu::more(ui, set, icon::ARCHIVE, words.say(ARCHIVE));
     SubMenu::new().show(ui, &away, |ui| {
-        if menu::item(ui, set, icon::ARCHIVE, &format!("{} {}", words.archive, profile.own.name)) {
+        if menu::item(ui, set, icon::ARCHIVE, &format!("{} {}", words.say(ARCHIVE), profile.own.name)) {
             orders.push(put(here, json!({ "status": "archived" })));
         }
     });

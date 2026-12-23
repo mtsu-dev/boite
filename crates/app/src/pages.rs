@@ -14,7 +14,7 @@ use crate::{
     form::{self, Form, Written, named},
     limits,
     sheet::{Look, icon_button, press},
-    texts::{NONE, SETTINGS, Text},
+    texts::{SETTINGS, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use api::{Empty, accounts::QuotasParams, installs, resources, update};
@@ -48,12 +48,12 @@ pub enum Page {
 }
 
 /// The pages in the order they are listed, under the name of what they are about.
-const FAMILIES: [(Text, &[Page]); 5] = [
-    (NONE, &[Page::Home]),
-    (Text("App", "Application"), &[Page::General, Page::Keyboard, Page::Appearance]),
-    (Text("Agents", "Agents"), &[Page::Accounts, Page::Mcp, Page::Brain, Page::Limits, Page::Usage]),
-    (Text("Connections", "Connexions"), &[Page::Machines]),
-    (Text("Advanced", "Avancé"), &[Page::Advanced, Page::Resources, Page::Experiments, Page::Diagnostics]),
+const FAMILIES: [(Option<Text>, &[Page]); 5] = [
+    (None, &[Page::Home]),
+    (Some(Text("App", "Application")), &[Page::General, Page::Keyboard, Page::Appearance]),
+    (Some(Text("Agents", "Agents")), &[Page::Accounts, Page::Mcp, Page::Brain, Page::Limits, Page::Usage]),
+    (Some(Text("Connections", "Connexions")), &[Page::Machines]),
+    (Some(Text("Advanced", "Avancé")), &[Page::Advanced, Page::Resources, Page::Experiments, Page::Diagnostics]),
 ];
 
 impl Page {
@@ -230,7 +230,7 @@ impl Pages {
 fn tabs(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
     let (set, theme) = (view.set, view.set.theme);
     for (family, pages) in FAMILIES {
-        if family != NONE {
+        if let Some(family) = family {
             let head = set.line(set.words.say(family), Theme::text(Face::Title, TEXT_META, theme.subtle), 200.0);
             let room = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover()).0;
             ui.painter().galley(room.left_bottom() + vec2(10.0, -head.size().y - 4.0), head, theme.subtle);

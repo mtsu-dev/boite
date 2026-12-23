@@ -18,7 +18,7 @@ mod window;
 use crate::{
     link::Link,
     store::{News, Store},
-    texts::{ACTIVITY, Text},
+    texts::{ACTIVITY, COUNCIL, CREW_OF, TASKS, Text},
     theme::icon,
     words::Words,
 };
@@ -28,6 +28,11 @@ use egui::{Key, Ui};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 
+const BROWSER: Text = Text("Browser", "Navigateur");
+const CHANGED_FILES: Text = Text("Changes", "Modifications");
+const EXPLORER: Text = Text("Files", "Fichiers");
+const MESSAGES: Text = Text("Messages", "Messages");
+const TRACE: Text = Text("Processes", "Processus");
 const WIDE: f32 = 420.0;
 /// The narrowest it is, and the narrowest a conversation is beside it: with less, it goes over the conversation.
 const LEAST: f32 = 300.0;
@@ -72,16 +77,20 @@ impl Surface {
     /// Its icon, its name and the letter that opens it from the launcher.
     pub fn card(&self, words: &Words) -> (char, String, Option<Key>) {
         let (icon, name, key) = match self {
-            Self::Agents => (icon::BOT, words.crew_of(), Key::A),
-            Self::Changes => (icon::COMPARE, words.changed_files(), Key::C),
-            Self::Files => (icon::TREE, words.explorer(), Key::F),
-            Self::File(path) => return (icon::FILE, path.rsplit(['/', '\\']).next().unwrap_or(path).into(), None),
-            Self::Browser => (icon::GLOBE, words.browser(), Key::B),
-            Self::Tasks => (icon::CIRCLE_CHECK, words.tasks(), Key::K),
-            Self::Window => return (icon::MONITOR, words.say(Text("Window", "Fenêtre")).into(), None),
-            Self::Messages => (icon::LETTER, words.messages(), Key::M),
-            Self::Council => (icon::COUNCIL, words.council(), Key::O),
-            Self::Trace => (icon::CPU, words.trace(), Key::T),
+            Self::Agents => (icon::BOT, words.say(CREW_OF), Key::A),
+            Self::Changes => (icon::COMPARE, words.say(CHANGED_FILES), Key::C),
+            Self::Files => (icon::TREE, words.say(EXPLORER), Key::F),
+            Self::File(path) => {
+                return (icon::FILE, path.rsplit(['/', '\\']).next().unwrap_or(path).into(), None);
+            }
+            Self::Browser => (icon::GLOBE, words.say(BROWSER), Key::B),
+            Self::Tasks => (icon::CIRCLE_CHECK, words.say(TASKS), Key::K),
+            Self::Window => {
+                return (icon::MONITOR, words.say(Text("Window", "Fenêtre")).into(), None);
+            }
+            Self::Messages => (icon::LETTER, words.say(MESSAGES), Key::M),
+            Self::Council => (icon::COUNCIL, words.say(COUNCIL), Key::O),
+            Self::Trace => (icon::CPU, words.say(TRACE), Key::T),
             Self::Desk | Self::Card => {
                 let (icon, name) = self.door(words);
                 return (icon, name, None);
@@ -333,7 +342,9 @@ impl Panel {
     }
 
     fn front(&mut self, (link, store): (&Link, &Store), what: impl FnOnce(&mut dyn Pane, &Asks)) {
-        let (Some(front), Some(thread)) = (&self.asked, self.thread) else { return };
+        let (Some(front), Some(thread)) = (&self.asked, self.thread) else {
+            return;
+        };
         if let Some((of, pane)) = self.panes.iter_mut().find(|(surface, _)| surface == front) {
             what(&mut **pane, &Asks { link, store, thread, of });
         }

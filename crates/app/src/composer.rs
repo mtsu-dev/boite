@@ -13,7 +13,7 @@ use crate::{
     sheet::{Look, Setter, meta, press},
     store::{Conversation, Request},
     suggest::Suggest,
-    texts::Text,
+    texts::{ANSWER, COMMANDS, MENTION, STOP, TASKS, Text},
     theme::{Face, LEADING_READING, RADIUS_BUBBLE, TEXT_READING, Theme, icon},
     waiting::{self, Wish},
 };
@@ -31,6 +31,17 @@ use egui::{
     text_edit::TextEditState,
     vec2,
 };
+
+const DECLINE: Text = Text("Or decline, tell {} what to do", "Ou refusez, dites à {} quoi faire");
+const REPLY_TO: Text = Text("Reply to {}", "Répondre à {}");
+const MESSAGE_TO: Text = Text("Message {}", "Message à {}");
+const SEND: Text = Text("Send", "Envoyer");
+const TYPE_ANSWER: Text = Text("Type your answer", "Écrivez votre réponse");
+const OR_TYPE_ANSWER: Text = Text("Or type your own answer", "Ou écrivez votre propre réponse");
+const ATTACH: Text = Text("Attach files", "Joindre des fichiers");
+const ATTACH_FOLDER: Text = Text("Attach a folder", "Joindre un dossier");
+const ADD_TO_MESSAGE: Text = Text("Add to the message", "Ajouter au message");
+const DECLINE_SEND: Text = Text("Decline and send", "Refuser et envoyer");
 
 /// Under this width, what is left of the context is only a number.
 const SNUG: f32 = 620.0;
@@ -153,7 +164,8 @@ impl Composer {
         ui.painter().add(theme.shadow().as_shape(rect, RADIUS_BUBBLE));
         ui.painter().rect(rect, RADIUS_BUBBLE, theme.surface_2, Theme::hairline(edge), StrokeKind::Inside);
         let folds = folds.map(|folds| folds.translate(rect.min.to_vec2()));
-        if folds.is_some_and(|at| press(ui, field().with("tasks"), at, set.words.tasks(), Look::Bare, theme).clicked())
+        if folds
+            .is_some_and(|at| press(ui, field().with("tasks"), at, set.words.say(TASKS), Look::Bare, theme).clicked())
         {
             self.tasks = !self.tasks;
         }
@@ -190,7 +202,9 @@ impl Composer {
 
     /// What is on top of the box: what waits to be sent, then what stopped. Says how much room it takes.
     fn above(&mut self, ui: &mut Ui, view: &View, rect: Rect, orders: &mut Vec<Order>) -> f32 {
-        let Shown::Thread(id) = view.shown else { return 0.0 };
+        let Shown::Thread(id) = view.shown else {
+            return 0.0;
+        };
         let mut under = rect;
         if let Some(written) = self.drafts.get(view.shown) {
             under.min.y -= waiting::show(ui, view, written, under, orders);
@@ -301,7 +315,7 @@ impl Composer {
         {
             let words = written.text.trim();
             let ready = !words.is_empty() || !self.picked.1.is_empty();
-            let pressed = worded(ui, set, end, set.words.answer, ready.then_some(Look::Primary));
+            let pressed = worded(ui, set, end, set.words.say(ANSWER), ready.then_some(Look::Primary));
             if ready && (pressed || entered) {
                 let text = (!words.is_empty()).then(|| words.to_string());
                 orders.push(answer(asked, self.picked.1.clone(), text));
@@ -311,7 +325,7 @@ impl Composer {
         }
         let own = commands::read(view, &written.text, !written.queued.is_empty()).filter(|_| written.files.is_empty());
         if let Some(own) = own {
-            if round(ui, set, end, icon::ARROW_UP, set.words.send, true) || entered {
+            if round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), true) || entered {
                 if own.is_ok() {
                     written.leave();
                 }
@@ -320,7 +334,7 @@ impl Composer {
             return;
         }
         if store.open.as_ref().and_then(Conversation::running).is_some() && written.is_empty() {
-            if round(ui, set, end, icon::SQUARE, set.words.stop, false) {
+            if round(ui, set, end, icon::SQUARE, set.words.say(STOP), false) {
                 orders.push(Order::Stop);
             }
             return;
@@ -328,7 +342,7 @@ impl Composer {
         let ready = written.is_ready();
         if let Some(Request::Permission(asked)) = asked.filter(|_| ready) {
             // Refused, with what to do in its place.
-            if worded(ui, set, end, set.words.decline_send, Some(Look::Outline)) || entered {
+            if worded(ui, set, end, set.words.say(DECLINE_SEND), Some(Look::Outline)) || entered {
                 let (request_id, decision) = (asked.id, Decision::Deny);
                 orders.push(Order::tell::<permissions::Answer>(permissions::AnswerParams {
                     request_id,
@@ -339,7 +353,7 @@ impl Composer {
             }
             return;
         }
-        if (round(ui, set, end, icon::ARROW_UP, set.words.send, ready) || entered) && ready {
+        if (round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), ready) || entered) && ready {
             orders.push(Order::Send(shown, written.leave().into(), false));
         }
     }
@@ -368,11 +382,13 @@ fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>) -> String
         store.mochis.iter().find(|mochi| mochi.thread.is_some() && mochi.thread == thread.map(|thread| thread.id));
     let agent = mochi.map_or_else(|| store.agent(&agent), |mochi| &mochi.name);
     match asked {
-        Some(Request::Question(asked)) if asked.options.is_empty() => words.type_answer.into(),
-        Some(Request::Question(_)) => words.or_type_answer.into(),
-        Some(Request::Permission(_)) => words.decline(agent),
-        _ if thread.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => words.reply(agent),
-        _ => words.message(agent),
+        Some(Request::Question(asked)) if asked.options.is_empty() => words.say(TYPE_ANSWER).into(),
+        Some(Request::Question(_)) => words.say(OR_TYPE_ANSWER).into(),
+        Some(Request::Permission(_)) => words.fill(DECLINE, agent),
+        _ if thread.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => {
+            words.fill(REPLY_TO, agent)
+        }
+        _ => words.fill(MESSAGE_TO, agent),
     }
 }
 
@@ -386,19 +402,19 @@ fn more(
 ) -> Option<&'static str> {
     let (set, words) = (view.set, view.set.words);
     let place = Rect::from_center_size(center, Vec2::splat(30.0));
-    let button = press(ui, Id::unique("add"), place, words.add_to_message, Look::Bare, set.theme);
+    let button = press(ui, Id::unique("add"), place, words.say(ADD_TO_MESSAGE), Look::Bare, set.theme);
     let mark = set.icon(icon::PLUS, 16.0, set.theme.muted);
     ui.painter().galley(center - mark.size() / 2.0, mark, set.theme.muted);
     let mut sign = None;
     chip::card(ui, &button, top, 6, |ui| {
         for (mark, name, folder) in
-            [(icon::PAPERCLIP, words.attach, false), (icon::FOLDER_UP, words.attach_folder, true)]
+            [(icon::PAPERCLIP, words.say(ATTACH), false), (icon::FOLDER_UP, words.say(ATTACH_FOLDER), true)]
         {
             if menu::item(ui, set, mark, name) {
                 orders.push(Order::Files { folder });
             }
         }
-        for (mark, name, key) in [(icon::AT, words.mention, "@"), (icon::SLASH, words.commands, "/")] {
+        for (mark, name, key) in [(icon::AT, words.say(MENTION), "@"), (icon::SLASH, words.say(COMMANDS), "/")] {
             if menu::keyed(ui, set, mark, name, key) {
                 sign = Some(key);
             }
@@ -414,7 +430,7 @@ fn more(
             }
         }
     });
-    button.on_hover_text(words.add_to_message);
+    button.on_hover_text(words.say(ADD_TO_MESSAGE));
     sign
 }
 

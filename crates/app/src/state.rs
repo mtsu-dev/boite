@@ -84,7 +84,9 @@ pub fn show(ui: &Ui, view: &View, thread: &Thread, row: &Row, right: Pos2) -> f3
 /// What a card says of a conversation at length, and a reader of the screen.
 pub fn tell(set: &Setter, thread: &Thread, row: &Row) -> String {
     let mut told = match (set.words.state(row.state), row.since) {
-        (Some(state), Some(since)) => format!("{state}, {}", elapsed(set.words, since, Time::now())),
+        (Some(state), Some(since)) => {
+            format!("{state}, {}", elapsed(set.words, since, Time::now()))
+        }
         (Some(state), None) => state.into(),
         (None, _) => set.words.moment(spoken(thread)),
     };

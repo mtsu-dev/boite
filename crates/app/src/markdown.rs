@@ -4,6 +4,7 @@
 use crate::{
     app::Order,
     sheet::{Act, Look, Setter, Sheet, extent},
+    texts::COPY,
     theme::{Face, LEADING_READING, RADIUS_MD, RADIUS_SM, TEXT_META, TEXT_READING, Theme, icon},
 };
 use egui::{
@@ -12,7 +13,7 @@ use egui::{
     vec2,
 };
 use pulldown_cmark::{Alignment, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use std::{iter::Peekable, ops::Range, rc::Rc};
+use std::{iter::Peekable, ops::Range, rc::Rc, sync::Arc};
 
 const GAP: f32 = 12.0;
 const ITEM_GAP: f32 = 4.0;
@@ -81,6 +82,9 @@ fn outer(text: &str) -> Vec<(Range<usize>, bool)> {
     }
     blocks
 }
+
+/// Some letters of a text, counted from its first.
+type Letters = Range<usize>;
 
 struct Reader<'a, 'b, I: Iterator<Item = Event<'a>>> {
     set: &'b Setter<'b>,
@@ -158,7 +162,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         let theme = self.set.theme;
         let mut job = LayoutJob { wrap: TextWrapping::wrap_at_width(width), ..LayoutJob::default() };
         let (mut strong, mut leaning, mut struck) = (0, 0, 0);
-        let (mut links, mut codes) = (Vec::<(Range<usize>, String)>::new(), Vec::new());
+        let (mut links, mut codes) = (Vec::<(Letters, String)>::new(), Vec::<Letters>::new());
         let mut open: Option<(usize, String)> = None;
         let mut letters = 0;
         while let Some(event) = self.events.next_if(inline) {
@@ -233,9 +237,20 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             }
             job.append(text, 0.0, format);
         }
-        let galley = self.set.job(job);
+        self.written(&self.set.job(job), &codes, links, (width, size))
+    }
+
+    /// Words that are laid out, with the boxes of what is code in them and what opens the links.
+    fn written(
+        &self,
+        galley: &Arc<Galley>,
+        codes: &[Letters],
+        links: Vec<(Letters, String)>,
+        (width, size): (f32, f32),
+    ) -> Sheet {
+        let theme = self.set.theme;
         let mut sheet = Sheet::default();
-        for rect in codes.iter().flat_map(|letters| rects(&galley, letters)) {
+        for rect in codes.iter().flat_map(|letters| rects(galley, letters)) {
             // After its last letter, a line counts the room of the box already.
             let place = Rect::from_x_y_ranges(rect.left() - 6.0..=rect.right(), rect.y_range());
             sheet.fill(
@@ -246,10 +261,10 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             );
         }
         sheet.text(pos2(0.0, 0.0), galley.clone());
-        sheet.size = extent(&galley, width);
+        sheet.size = extent(galley, width);
         for (letters, url) in links {
             let name: String = galley.text().chars().skip(letters.start).take(letters.len()).collect();
-            for rect in rects(&galley, &letters) {
+            for rect in rects(galley, &letters) {
                 sheet.press(rect, name.clone(), Look::Link, Order::Visit(url.clone()));
             }
         }
@@ -316,7 +331,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         sheet.fill(ground, RADIUS_MD, set.theme.surface_2, set.theme.border);
         sheet.text(pos2(15.0, 13.0), galley);
         let mut copy = Sheet::default();
-        copy.tool(set, pos2(width - 22.0, 20.0), icon::COPY, set.words.copy, Act::Does(Order::Copy(code)));
+        copy.tool(set, pos2(width - 22.0, 20.0), icon::COPY, set.words.say(COPY), Act::Does(Order::Copy(code)));
         sheet.aside(ground, copy);
         sheet
     }
@@ -388,7 +403,7 @@ fn inline(event: &Event) -> bool {
 }
 
 /// Where letters of a text are: a box for each line they are on.
-fn rects(galley: &Galley, letters: &Range<usize>) -> Vec<Rect> {
+fn rects(galley: &Galley, letters: &Letters) -> Vec<Rect> {
     let mut rects: Vec<Rect> = Vec::new();
     for letter in letters.clone() {
         let from = galley.pos_from_cursor(CCursor::new(letter));

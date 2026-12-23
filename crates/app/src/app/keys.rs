@@ -10,6 +10,7 @@ use crate::{
     search::Sought,
     sheet::Setter,
     terminal::{self, Drawer},
+    texts::{EFFORT, MODEL, PERMISSION},
     theme::Theme,
 };
 use api::{
@@ -117,9 +118,9 @@ impl App {
     fn in_the_box(&mut self, ctx: &Context, id: &str) {
         match id {
             "stash" => self.composer.set_aside(ctx, self.shown),
-            "composer-model" => chip::open(ctx, self.words.model),
-            "composer-effort" => chip::open(ctx, self.words.effort),
-            "composer-mode" => chip::open(ctx, self.words.permission),
+            "composer-model" => chip::open(ctx, self.words.say(MODEL)),
+            "composer-effort" => chip::open(ctx, self.words.say(EFFORT)),
+            "composer-mode" => chip::open(ctx, self.words.say(PERMISSION)),
             _ => ctx.memory_mut(|memory| memory.request_focus(composer::field())),
         }
     }
@@ -164,9 +165,13 @@ impl App {
             Event::Text(text) => text.parse::<usize>().ok().filter(|digit| (1..10).contains(digit)),
             _ => None,
         };
-        let Some(typed) = ui.input(|input| input.events.iter().find_map(digit)) else { return };
+        let Some(typed) = ui.input(|input| input.events.iter().find_map(digit)) else {
+            return;
+        };
         let option = self.question().and_then(|asked| asked.options.get(typed - 1));
-        let Some(option) = option.filter(|_| self.composer.is_blank(self.shown)) else { return };
+        let Some(option) = option.filter(|_| self.composer.is_blank(self.shown)) else {
+            return;
+        };
         ui.input_mut(|input| input.events.retain(|event| digit(event).is_none()));
         orders.push(Order::Pick(option.id.clone()));
     }

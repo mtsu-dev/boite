@@ -8,6 +8,7 @@ use crate::{
     motion::glide,
     sheet::{Look, icon_button, press},
     terminal,
+    texts::Text,
     theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
 };
 use api::ThreadId;
@@ -16,6 +17,15 @@ use egui::{
     pos2, scroll_area::ScrollBarVisibility::AlwaysHidden, vec2,
 };
 
+const CLOSE_TAB: Text = Text("Close {}", "Fermer {}");
+const HIDE_PANEL: Text = Text("Hide the panel", "Masquer le panneau");
+const GROW_PANEL: Text = Text("Expand the panel", "Agrandir le panneau");
+const RESTORE_PANEL: Text = Text("Restore the panel", "Restaurer le panneau");
+const RESIZE_PANEL: Text = Text(
+    "Resize the panel. Double-click for the default width",
+    "Redimensionner le panneau. Double-clic pour la largeur par défaut",
+);
+const LAUNCHER: Text = Text("Open a panel", "Ouvrir un panneau");
 const STRIP: f32 = 44.0;
 const TAB: f32 = 32.0;
 const NAMED: f32 = 168.0;
@@ -87,7 +97,9 @@ impl Panel {
         place: &Place,
         orders: &mut Vec<Order>,
     ) -> bool {
-        let (Some((ground, wide)), Some(thread)) = (place.panel, self.thread) else { return false };
+        let (Some((ground, wide)), Some(thread)) = (place.panel, self.thread) else {
+            return false;
+        };
         let mut inside = |ui: &mut Ui| {
             let theme = view.set.theme;
             if place.over {
@@ -133,7 +145,9 @@ impl Panel {
         if !self.panes.iter().any(|(surface, _)| surface == of) {
             self.panes.push((of.clone(), of.pane()));
         }
-        let Some((_, pane)) = self.panes.iter_mut().find(|(surface, _)| surface == of) else { return };
+        let Some((_, pane)) = self.panes.iter_mut().find(|(surface, _)| surface == of) else {
+            return;
+        };
         if self.asked.as_ref() != Some(of) {
             self.asked = Some(of.clone());
             pane.ask(&Asks { link, store: view.store, thread, of });
@@ -146,7 +160,7 @@ impl Panel {
 fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place) -> bool {
     let grip =
         Rect::from_center_size(ground.left_center() - vec2(FRAME_GAP / 2.0, 0.0), vec2(FRAME_GAP, ground.height()));
-    let name = view.set.words.resize_panel();
+    let name = view.set.words.say(RESIZE_PANEL);
     let Pull { by, back, done } = pull(ui, view.set.theme, Id::unique("panel edge"), grip, name);
     if back {
         layout.wide = WIDE;
@@ -162,8 +176,8 @@ fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place
 fn strip(ui: &mut Ui, view: &View, place: Rect, (tabs, grown): (&Tabs, bool), orders: &mut Vec<Order>) {
     let (set, words) = (view.set, view.set.words);
     let middle = place.center().y;
-    let grow = if grown { (icon::SHRINK, words.restore_panel()) } else { (icon::LARGER, words.grow_panel()) };
-    let ends = [(icon::SIDE_CLOSE, words.hide_panel(), Wish::Toggle), (grow.0, grow.1, Wish::Grow)];
+    let grow = if grown { (icon::SHRINK, words.say(RESTORE_PANEL)) } else { (icon::LARGER, words.say(GROW_PANEL)) };
+    let ends = [(icon::SIDE_CLOSE, words.say(HIDE_PANEL), Wish::Toggle), (grow.0, grow.1, Wish::Grow)];
     for (nth, (mark, name, wish)) in ends.into_iter().enumerate() {
         if icon_button(ui, set, pos2(place.right() - 24.0 - nth as f32 * 34.0, middle), mark, 16.0, name, true) {
             orders.push(Order::Panel(wish));
@@ -180,7 +194,7 @@ fn strip(ui: &mut Ui, view: &View, place: Rect, (tabs, grown): (&Tabs, bool), or
                     tab(ui, view, surface, nth, nth == tabs.at, orders);
                 }
                 let (_, more) = ui.allocate_space(vec2(TAB, TAB));
-                if icon_button(ui, set, more.center(), icon::PLUS, 16.0, words.launcher(), true) {
+                if icon_button(ui, set, more.center(), icon::PLUS, 16.0, words.say(LAUNCHER), true) {
                     orders.push(Order::Panel(Wish::Launch));
                 }
             });
@@ -213,7 +227,7 @@ fn tab(ui: &mut Ui, view: &View, surface: &Surface, nth: usize, front: bool, ord
     if front {
         ui.painter().galley(pos2(place.left() + 30.0, place.center().y - label.size().y / 2.0), label, ink);
         let close = pos2(place.right() - 15.0, place.center().y);
-        let name = set.words.close_tab(&name);
+        let name = set.words.fill(CLOSE_TAB, &name);
         let closes =
             press(ui, id.with("close"), Rect::from_center_size(close, vec2(22.0, 22.0)), &name, Look::Bare, theme);
         let icon = set.icon(icon::CLOSE, 12.0, theme.muted);
@@ -233,9 +247,9 @@ fn launcher(ui: &mut Ui, view: &View, called: bool, orders: &mut Vec<Order>) {
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         let from = ui.max_rect().min + vec2(16.0, 14.0);
         let title =
-            set.line(set.words.launcher(), Theme::text(Face::Title, TEXT_TITLE, theme.foreground), f32::INFINITY);
+            set.line(set.words.say(LAUNCHER), Theme::text(Face::Title, TEXT_TITLE, theme.foreground), f32::INFINITY);
         let held = ui.interact(Rect::from_min_size(from, title.size()), id, Sense::focusable_noninteractive());
-        held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, set.words.launcher()));
+        held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, set.words.say(LAUNCHER)));
         if called {
             held.request_focus();
         }

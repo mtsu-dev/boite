@@ -6,6 +6,7 @@ use crate::{
     menu,
     sheet::{Look, Setter, press},
     store::{Conversation, Message},
+    texts::Text,
     theme::{Face, RADIUS_BUBBLE, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::messages::{Part, Role};
@@ -13,6 +14,12 @@ use egui::{
     Color32, CornerRadius, Id, LayerId, Order as Layer, Pos2, Rect, ScrollArea, StrokeKind, Ui, Vec2, pos2,
     text::TextWrapping, vec2,
 };
+
+const MESSAGES_BETWEEN: Text = Text("Browse {} messages", "Parcourir {} messages");
+const OLDER_MESSAGES: Text = Text("Load earlier messages", "Charger les messages précédents");
+const RAIL_BEFORE: Text = Text("Show earlier messages in the rail", "Afficher les messages précédents dans le rail");
+const RAIL_AFTER: Text = Text("Show later messages in the rail", "Afficher les messages suivants dans le rail");
+const PICTURE_SAID: Text = Text("Image sent with the prompt", "Image envoyée avec le message");
 
 /// The room it needs beside the column.
 pub const WIDE: f32 = 32.0;
@@ -40,7 +47,7 @@ fn said(set: &Setter, message: &Message) -> String {
     let text =
         message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(&*text.text) } else { None });
     let text = text.flat_map(str::split_whitespace).take(60).collect::<Vec<_>>().join(" ");
-    if text.is_empty() { set.words.picture_said().into() } else { text }
+    if text.is_empty() { set.words.say(PICTURE_SAID).into() } else { text }
 }
 
 impl Rail {
@@ -95,7 +102,7 @@ impl Rail {
             let (number, text) = (span.0 + 1, said(set, prompts[span.0].1));
             let many = span.1 > span.0;
             let name = if many {
-                set.words.messages_between(span.1 - span.0 + 1)
+                set.words.fill(MESSAGES_BETWEEN, span.1 - span.0 + 1)
             } else {
                 set.words.go_to_message(number, &text)
             };
@@ -138,9 +145,9 @@ impl Rail {
         ];
         for (at, mark, on, to) in ways {
             let name = match (mark, older) {
-                (icon::CHEVRON_UP, Some(_)) => set.words.older_messages(),
-                (icon::CHEVRON_UP, None) => set.words.rail_before(),
-                _ => set.words.rail_after(),
+                (icon::CHEVRON_UP, Some(_)) => set.words.say(OLDER_MESSAGES),
+                (icon::CHEVRON_UP, None) => set.words.say(RAIL_BEFORE),
+                _ => set.words.say(RAIL_AFTER),
             };
             let place = Rect::from_center_size(pos2(middle, at), vec2(28.0, CHEVRON));
             let ink = if on { set.theme.muted } else { set.theme.faint };

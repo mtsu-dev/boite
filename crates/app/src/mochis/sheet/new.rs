@@ -11,7 +11,7 @@ use crate::{
     robots::Robot,
     sheet::Look,
     store::News,
-    texts::Text,
+    texts::{RESTORE, Text},
 };
 use api::{
     MochiId,
@@ -150,7 +150,7 @@ fn archived(form: &mut Form) {
     }
     form.card(words.say(head::ARCHIVED), |form| {
         for one in all {
-            if form.does(&one.own.name, &one.own.domain, words.restore) {
+            if form.does(&one.own.name, &one.own.domain, words.say(RESTORE)) {
                 form.orders.push(head::change(one.id, one.revision, json!({ "status": "active" })));
             }
         }

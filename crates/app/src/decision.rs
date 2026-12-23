@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn a_command_is_said_by_its_act() {
-        let words = &crate::words::FRENCH;
+        let words = &Words::of("fr");
         for (line, says) in [
             ("npm run dev", "Lancer dev"),
             ("cd web && npm install", "Installer les dépendances"),

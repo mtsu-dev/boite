@@ -30,7 +30,9 @@ impl Store {
 
     /// Hands what was said to the conversation on screen, when it was said there.
     pub fn said(&mut self, thread: ThreadId, said: Said) {
-        let Some(open) = self.open.as_mut().filter(|open| open.thread == thread) else { return };
+        let Some(open) = self.open.as_mut().filter(|open| open.thread == thread) else {
+            return;
+        };
         let asks = matches!(said, Said::Message(_) | Said::Part(..));
         open.hear(said);
         if asks && self.looks() {

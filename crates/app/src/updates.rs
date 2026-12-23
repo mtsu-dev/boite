@@ -7,7 +7,7 @@ use crate::{
     logo,
     popover::Popover,
     sheet::{Look, press},
-    texts::Text,
+    texts::{FAILED, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -21,7 +21,6 @@ pub const TITLE: Text = Text("Updates", "Mises à jour");
 const TRIGGER: Text = Text("Updates available", "Mises à jour disponibles");
 const BUSY: Text = Text("Updating", "Mise à jour en cours");
 pub const ALL: Text = Text("Update all", "Tout mettre à jour");
-pub const FAILED: Text = Text("Failed", "Échec");
 const WAITS: Text = Text("Waits for work to finish", "Attend la fin du travail");
 const RESTARTS: Text = Text("Restarting", "Redémarrage");
 

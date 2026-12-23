@@ -8,7 +8,7 @@ use crate::{
     popover::meter,
     sheet::Look,
     store::Store,
-    texts::Text,
+    texts::{BACK, COPY, FORWARD, MEMORY, OPEN, Text},
     updates,
     words::Words,
 };
@@ -25,7 +25,6 @@ use egui::{Rect, vec2};
 use std::collections::BTreeMap;
 
 const DAY: i64 = 86_400_000;
-const OPEN: Text = Text("Open", "Ouvrir");
 const ONE_READY: Text = Text("{} ready", "{} prêt");
 const READY: Text = Text("{} ready", "{} prêts");
 const SPENT: Text = Text("Last 30 days", "30 derniers jours");
@@ -54,12 +53,10 @@ const BLOCKED: Text = Text(
 );
 const LIVE: Text = Text("Running now", "En cours");
 const IDLE: Text = Text("Nothing is running right now.", "Rien ne tourne en ce moment.");
-const MEMORY: Text = Text("Memory", "Mémoire");
 const PROCESSES: Text = Text("processes", "processus");
 const KILL: Text = Text("Kill tree", "Tuer l'arborescence");
 const LOG: Text = Text("Log", "Journal");
 const NO_LINE: Text = Text("The log is empty.", "Le journal est vide.");
-const COPY: Text = Text("Copy", "Copier");
 const COPY_LOG: Text = Text("Anonymized log", "Journal anonymisé");
 
 /// What stands over the settings of a page.
@@ -178,7 +175,7 @@ fn keys(form: &mut Form, chosen: &keybindings::Keybindings) {
         let keys = form.view.store.chords.label(command.id, words.french);
         form.fact(words.say(command.name), keys.as_deref().unwrap_or("-"));
     }
-    for (name, keys) in [(words.back, "Alt \u{2190}"), (words.forward, "Alt \u{2192}")] {
+    for (name, keys) in [(words.say(BACK), "Alt \u{2190}"), (words.say(FORWARD), "Alt \u{2192}")] {
         form.fact(name, keys);
     }
     chosen.errors.iter().for_each(|error| form.note(error, form.view.set.theme.danger));

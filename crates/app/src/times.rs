@@ -1,6 +1,6 @@
 //! How the window says when something was, and how long it took.
 
-use crate::words::Words;
+use crate::{texts::Text, words::Words};
 use api::turns::TurnStatus;
 use chrono::{DateTime, Datelike, Days, Local};
 
@@ -115,7 +115,7 @@ impl Words {
     pub fn ago(&self, at: api::Time) -> String {
         let minutes = (api::Time::now().0 - at.0) / 60_000;
         match minutes {
-            ..1 => self.now.into(),
+            ..1 => self.say(Text("now", "à l'instant")).into(),
             1..60 => self.either(format!("{minutes}m"), format!("{minutes} min")),
             60..1440 => self.either(format!("{}h", minutes / 60), format!("{} h", minutes / 60)),
             1440..2880 => self.either("1d".into(), "hier".into()),
