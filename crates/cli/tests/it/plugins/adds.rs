@@ -292,7 +292,7 @@ async fn a_refusal_names_what_is_wrong() {
 }
 
 /// A pool of two logins, kept in a file. `switch` makes another one the live one.
-const POOL: &str = r#"echo "$*${BOITE_TOKEN:+ with a token}" >> asked
+const POOL: &str = r#"echo "$*${BOITE_TOKEN:+ with a token}${BOITE_AGENT_TOKEN:+ of an agent}" >> asked
 case "$1" in
 list) printf '{"accounts":[{"email":"a@b.c","live":%s,"fiveHour":12.5},{"email":"d@e.f","live":%s}]}' \
     "$([ -e second ] && echo false || echo true)" "$([ -e second ] && echo true || echo false)" ;;
