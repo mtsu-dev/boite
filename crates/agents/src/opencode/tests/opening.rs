@@ -31,6 +31,13 @@ fn a_conversation_opens_once_its_agents_are_read() {
     scene.told("/api/model/default", json!({ "providerID": "go", "id": "pickle" }));
     assert!(scene.said().is_empty(), "it still waits for the commands");
     scene.told("/api/command", json!([{ "name": "review", "description": "Review it" }]));
+    // Its tools come later still.
+    let is = |status: &str| json!([{ "name": "docs", "status": { "status": status } }]);
+    scene.told("/api/mcp", json!([]));
+    scene.told("/api/mcp", is("pending"));
+    assert!(scene.said().is_empty(), "the model would not see the tools of the server");
+    assert_eq!(scene.call("/api/mcp").after, Duration::from_millis(250));
+    scene.does(|bridge, steps| bridge.told(To::Part(4, 0), Ok(json!({ "data": is("connected") })), steps));
 
     let said = scene.said();
     let names: Vec<_> = list(&said[0]["availableCommands"]).map(|command| words(&command["name"])).collect();

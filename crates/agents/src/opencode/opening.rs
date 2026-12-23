@@ -9,7 +9,7 @@ use crate::{
     read::{list, text, words},
     rpc::{Fault, answer},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 /// A server that begins has no agent and no model for a moment. What it waits before it asks for them again.
@@ -21,23 +21,24 @@ pub(super) struct Opening {
     /// The conversation to go on with.
     known: Option<String>,
     session: Value,
-    /// The models, the one it takes by itself, the agents and the commands.
-    parts: [Option<Value>; 4],
-    /// How often the models and the agents were asked for again.
-    tries: [usize; 2],
+    /// The models, the one it takes by itself, the agents, the commands and the servers of tools.
+    parts: [Option<Value>; 5],
+    /// How often the models, the agents and the servers were asked for again.
+    tries: [usize; 3],
 }
 
-const PARTS: [&str; 4] = ["model", "model/default", "agent", "command"];
+const PARTS: [&str; 5] = ["model", "model/default", "agent", "command", "mcp"];
 const MODELS: usize = 0;
 const PREFERRED: usize = 1;
 pub const AGENTS: usize = 2;
+const SERVERS: usize = 4;
 
 impl Bridge {
     pub(super) fn open(&mut self, request: Value, params: &Value, steps: &mut Steps) {
         let known = params["sessionId"].as_str().map(String::from);
         let guess = known.as_ref().and_then(|id| self.windows.get(id)).or_else(|| self.windows.get(&self.cwd));
         let buffer = buffer(self.limit, guess.copied());
-        self.opening = Some(Opening { request, known, session: Value::Null, parts: Default::default(), tries: [0; 2] });
+        self.opening = Some(Opening { request, known, session: Value::Null, parts: Default::default(), tries: [0; 3] });
         match self.server {
             Server::On => self.ask_session(steps),
             Server::Starting => {}
@@ -79,6 +80,10 @@ impl Bridge {
         }
     }
 
+    fn ask_parts(&self, steps: &mut Steps) {
+        (0..parts(&self.servers)).for_each(|part| self.ask_part(part, 0, steps));
+    }
+
     fn ask_part(&self, part: usize, wait: u64, steps: &mut Steps) {
         let path = format!("/api/{}?location%5Bdirectory%5D={}", PARTS[part], encode(&self.cwd));
         let after = Duration::from_millis(wait);
@@ -93,7 +98,7 @@ impl Bridge {
         self.reading += 1;
         if let Some(opening) = self.opening.as_mut().filter(|opening| !opening.session.is_null()) {
             opening.parts = Default::default();
-            (0..PARTS.len()).for_each(|part| self.ask_part(part, 0, steps));
+            self.ask_parts(steps);
         }
     }
 
@@ -105,6 +110,8 @@ impl Bridge {
         }
         let told = match result {
             Ok(mut told) => told["data"].take(),
+            // One that does not say how they are is not waited for.
+            Err(_) if part.is_some_and(|(part, _)| part == SERVERS) => Value::Null,
             Err(fault) => {
                 let request = opening.request.clone();
                 self.opening = None;
@@ -119,14 +126,16 @@ impl Bridge {
                 return;
             }
             opening.session = told;
-            return (0..PARTS.len()).for_each(|part| self.ask_part(part, 0, steps));
+            return self.ask_parts(steps);
         };
-        let [models, agents] = &mut opening.tries;
+        let [models, agents, servers] = &mut opening.tries;
         // There is always an agent, so none is one that it did not read yet. Without a model at first, those that come
-        // are its own, and those of the person after them: it says when it has them all.
+        // are its own, and those of the person after them: it says when it has them all. A model that is asked before the
+        // servers are there does not see their tools.
         let again = match part {
             MODELS if !self.is_read && (*models > 0 || list(&told).next().is_none()) => Some(models),
             AGENTS if primary(&told).is_empty() => Some(agents),
+            SERVERS if told.is_array() && !self.servers.keys().all(|name| is_there(&told, name)) => Some(servers),
             _ => None,
         };
         if let Some(tries) = again
@@ -140,7 +149,7 @@ impl Bridge {
             return self.ask_part(part, *wait, steps);
         }
         opening.parts[part] = Some(told);
-        if opening.parts.iter().all(Option::is_some) {
+        if opening.parts[..parts(&self.servers)].iter().all(Option::is_some) {
             self.opened(steps);
         }
     }
@@ -148,7 +157,7 @@ impl Bridge {
     fn opened(&mut self, steps: &mut Steps) {
         let Some(Opening { request, known, session, parts, .. }) = self.opening.take() else { return };
         self.is_read = true;
-        let [models, preferred, agents, commands] = parts.map(Option::unwrap_or_default);
+        let [models, preferred, agents, commands, _] = parts.map(Option::unwrap_or_default);
         let controls = Controls::new(&session, &models, &preferred, primary(&agents), &commands);
         let id = text(&session["id"]);
         let told = json!({ "sessionId": id, "configOptions": controls.options() });
@@ -171,6 +180,16 @@ impl Bridge {
             }
         }
     }
+}
+
+/// How many of the parts are asked for. Without a server of ours, nobody waits for those of the person.
+fn parts(servers: &Map<String, Value>) -> usize {
+    if servers.is_empty() { SERVERS } else { PARTS.len() }
+}
+
+/// Whether a server is connected, or never will be.
+fn is_there(servers: &Value, name: &str) -> bool {
+    list(servers).any(|server| server["name"] == name && server["status"]["status"] != "pending")
 }
 
 /// What has to stay free in the window for a conversation to be summed up at the limit. Without one, OpenCode decides.
