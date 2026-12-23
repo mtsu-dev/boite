@@ -146,7 +146,7 @@ async fn an_agent_is_told_where_a_prompt_comes_from() {
     core.prompt(thread, "Three").await;
     let turn = core.hear::<turns::Finished>(|_| true).await.0;
     let models = turn.switched.map(|switch| (switch.from.model, switch.to.model, switch.handover.is_some()));
-    assert_eq!(models, Some((None, Some("other".into()), false)));
+    assert_eq!(models, Some((Some("echo".into()), Some("other".into()), false)));
     core.stop().await;
 }
 
