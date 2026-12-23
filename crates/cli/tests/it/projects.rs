@@ -59,6 +59,14 @@ async fn an_agent_adds_a_project_and_groups_it() {
     assert_eq!(categories().unwrap(), [" \"Hammers\": no project"]);
     let refusal = boite(&folder, &["projects", "category", "set", "Library", "Nowhere"]).unwrap_err();
     assert!(refusal.contains("no category is named \"Nowhere\""), "{refusal}");
+
+    // One that comes back to the list is the same, under the name it is given.
+    boite(&folder, &["projects", "remove", "Library"]).unwrap();
+    let said = boite(&folder, &["projects", "add", "project/lib", "--name", "Books"]).unwrap();
+    assert!(said.starts_with(&format!("project: {}\nname: Books\n", project.id)), "{said}");
+    let known = core.call::<api::projects::List>(api::Empty {}).await;
+    let library = known.iter().find(|known| known.id == project.id).unwrap();
+    assert_eq!((library.name.as_str(), library.auto_remove_worktrees), ("Books", Some(true)));
     core.stop().await;
 }
 

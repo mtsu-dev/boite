@@ -225,7 +225,7 @@ async fn the_machine_is_the_one_that_it_was() {
     assert_eq!(json!([chosen.short_answers, chosen.quota_order]), json!([false, [ACCOUNT]]));
     assert_eq!(core.call::<accounts::List>(Empty {}).await[0].id.to_string(), ACCOUNT);
     let [project] = &core.call::<projects::List>(Empty {}).await[..] else { panic!("one project") };
-    assert_eq!(project.auto_remove_worktrees, None, "nothing is held back");
+    assert_eq!(project.auto_remove_worktrees, Some(true), "nothing is held back");
     assert!(core.call::<mochis::Get>(mochis::GetParams::default()).await.limits.paused, "as its person left them");
     let key = composer::Key { section: composer::Section::Drafts, id: "draft".into() };
     assert_eq!(core.call::<composer::Get>(key).await.value.unwrap().input.text, "half a thought");
