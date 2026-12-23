@@ -64,8 +64,11 @@ pub(crate) fn overlap(one: &Path, other: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::{Captured, capture};
-    use std::{fs, time::Duration};
+    use std::fs;
+    #[cfg(unix)]
+    use std::time::Duration;
 
     /// A room around a folder with one file, unless this machine cannot make one. It says so then: nothing was tried.
     async fn room(name: &str, change: impl FnOnce(&mut Room)) -> Option<Sandbox> {

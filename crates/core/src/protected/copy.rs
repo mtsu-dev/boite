@@ -95,10 +95,10 @@ impl Copy {
                 }
             } else if look.is_file() {
                 let fixed = self.is_lent(&own, &from, &look);
-                if (secret::path(&own).is_none() && look.links == 1) || fixed {
-                    if let Some((digest, look)) = copy_file(&from, &to, fixed)? {
-                        self.files.insert(own, Kept { look, digest, fixed });
-                    }
+                if ((secret::path(&own).is_none() && look.links == 1) || fixed)
+                    && let Some((digest, look)) = copy_file(&from, &to, fixed)?
+                {
+                    self.files.insert(own, Kept { look, digest, fixed });
                 }
             }
         }

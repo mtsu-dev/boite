@@ -85,6 +85,7 @@ mod tests {
     use std::{env, fs};
 
     /// A room around a project with these files, unless this machine closes none. It says so then: nothing was tried.
+    #[cfg(unix)]
     async fn room(files: &[(&str, &str)]) -> Option<(PathBuf, Room)> {
         let base = env::temp_dir().join(format!("boite-protected-{}", RequestId::new()));
         fs::create_dir_all(base.join("project")).unwrap();

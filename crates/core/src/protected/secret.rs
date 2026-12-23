@@ -50,14 +50,12 @@ fn of_name(name: &str) -> Option<Class> {
         return Some(Class::Environment);
     }
     let of_ssh = name.strip_suffix(".pub").unwrap_or(name).strip_prefix("id_");
-    if of_ssh.is_some_and(|kind| ["rsa", "dsa", "ecdsa", "ed25519"].contains(&kind))
-        || KEYS.iter().any(|end| ends(&end))
-    {
+    if of_ssh.is_some_and(|kind| ["rsa", "dsa", "ecdsa", "ed25519"].contains(&kind)) || KEYS.iter().any(ends) {
         return Some(Class::PrivateKey);
     }
     let is_named =
         ["credential", "credentials", "secret", "secrets"].iter().any(|known| is(known) || is(&format!(".{known}")));
-    (is_named || LOGINS.contains(&name) || STORES.iter().any(|end| ends(&end))).then_some(Class::Credential)
+    (is_named || LOGINS.contains(&name) || STORES.iter().any(ends)).then_some(Class::Credential)
 }
 
 /// What a text says of itself. A second look, for a secret that was copied into a file with a harmless name.
