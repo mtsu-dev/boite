@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use bytes::Bytes;
-use child::{Child, feed, follow};
+use child::{Child, MUTE, feed, follow, hear};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     env, fs, mem,
@@ -75,6 +75,7 @@ pub async fn run(dir: &Path) -> Result<()> {
                 Event::Wrote(child, bytes) => host.wrote(child, bytes),
                 Event::Errors(child, bytes, room) => host.send(News::Errors { child }, bytes, Some(room)),
                 Event::Measured(seen) => host.measured(seen),
+                Event::Hushed(child) => host.hushed(child),
                 Event::Exited(child, exit) => host.exited(child, exit),
             },
             () = sleep_until((host.last + alone).into()), if host.core.is_none() && !host.stopping => host.stop(),
@@ -92,6 +93,8 @@ enum Event {
     /// With the room it takes until the core has it.
     Errors(ChildId, Bytes, OwnedSemaphorePermit),
     Measured(Vec<Seen>),
+    /// It closed its output a while ago.
+    Hushed(ChildId),
     Exited(ChildId, Exit),
 }
 
@@ -275,12 +278,7 @@ impl Host {
         let (input, pending) = mpsc::unbounded_channel();
         tokio::spawn(feed(pipe, pending));
         let room = Arc::new(Semaphore::new(AHEAD));
-        let wrote = move |bytes, room: OwnedSemaphorePermit| {
-            // Given back by `Child::forget`.
-            room.forget();
-            Event::Wrote(id, bytes)
-        };
-        let output = tokio::spawn(follow(output, self.events.clone(), room.clone(), wrote));
+        let output = tokio::spawn(hear(output, self.events.clone(), room.clone(), id));
         let failed = move |bytes, room| Event::Errors(id, bytes, room);
         let aside = Arc::new(Semaphore::new(ASIDE));
         let errors = errors.map(|errors| tokio::spawn(follow(errors, self.events.clone(), aside, failed)));
@@ -377,6 +375,14 @@ impl Host {
         child.unread.push_back(bytes.clone());
         if child.followed {
             self.tell(News::Output { child: id, at, received }, bytes);
+        }
+    }
+
+    /// What waits for the word of an agent that has no output would wait for ever.
+    fn hushed(&self, id: ChildId) {
+        if let Some(child) = self.children.get(&id).filter(|child| child.is_mute()) {
+            self.tell(News::Errors { child: id }, Bytes::from_static(MUTE));
+            child.group.kill(GRACE);
         }
     }
 

@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 pub struct Talk {
     way: Way,
     rpc: Rpc<Step>,
+    /// What the agent answered when it was greeted.
+    pub hello: String,
 }
 
 enum Way {
@@ -39,7 +41,7 @@ impl Talk {
             Some(acp) => Way::Acp { method: acp.method_id.clone(), client: agents::acp::client(&provider.quirks) },
             None => return None,
         };
-        Some(Self { way, rpc: Rpc::default() })
+        Some(Self { way, rpc: Rpc::default(), hello: String::new() })
     }
 
     pub fn is_codex(&self) -> bool {
@@ -78,6 +80,7 @@ impl Talk {
                     let offers = offers.join(", ");
                     return Heard::Ended(Err(format!("the agent offers no {method} sign-in, only {offers}")));
                 }
+                self.hello = line.into();
                 self.rpc.ask(out, "authenticate", json!({ "methodId": method }), Step::SigningIn);
                 Heard::Nothing
             }

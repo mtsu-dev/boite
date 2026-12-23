@@ -63,6 +63,9 @@ pub struct Run {
     pub codec: Value,
     /// How much of its output the journal has.
     pub read: u64,
+    /// That is inside a line too long to be one, which goes as it comes.
+    #[serde(default)]
+    pub skips: bool,
     /// How much was ever written to it, and the end of that, which the host may not have.
     pub written: u64,
     pub unsure: String,
@@ -172,6 +175,7 @@ impl Run {
             env: hash(env),
             codec,
             read: 0,
+            skips: false,
             written: 0,
             unsure: String::new(),
             seen: Time::now(),

@@ -8,6 +8,7 @@ mod copies;
 mod gone;
 mod left;
 mod live;
+mod pipes;
 mod requests;
 mod resume;
 mod stopped;

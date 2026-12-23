@@ -1,8 +1,11 @@
 //! What an account of its own has from the person, and what it had before that.
 
 use super::{add, agent, list, read};
-use crate::{core::Folder, providers::alone};
-use api::{Empty, hooks};
+use crate::{
+    core::{Core, Folder},
+    providers::{alone, describe},
+};
+use api::{Empty, accounts::AccountStatus, hooks};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -78,4 +81,37 @@ async fn what_an_account_had_of_its_own_is_kept_beside_what_it_shares() {
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     assert!(!list(&core).await.is_empty());
     core.stop().await;
+}
+
+/// Pi reads the variable that names its folder in its own way. Where it is signed in, Boite says so, and what it has
+/// there is shared.
+#[tokio::test]
+async fn the_folder_of_an_agent_is_the_one_that_it_reads() {
+    let folder = Folder::new();
+    let pi = folder.home().join("my pi");
+    fs::create_dir_all(&pi).unwrap();
+    for name in ["auth.json", "settings.json"] {
+        fs::write(pi.join(name), "{}").unwrap();
+    }
+    let profile = json!({
+        "executable": [{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }],
+        "isolation": { "PI_CODING_AGENT_DIR": "{isolationDir}" },
+    });
+    let more = json!({
+        "auth": { "kind": "oauth-cli", "session": ["auth.json"] },
+        "shared": [{ "variable": "PI_CODING_AGENT_DIR", "paths": ["settings.json"] }],
+        "profiles": { std::env::consts::OS: profile },
+    });
+    describe(&folder, "signer", json!([]), more);
+    let root = if cfg!(windows) { "file:///" } else { "file://" };
+    let address = format!("{root}{}", pi.to_string_lossy().replace('\\', "/").replace(' ', "%20"));
+    // One that is not whole is in each folder that the agent works in, and this account may have a login there.
+    for (set, status) in [("~/my pi", AccountStatus::Ok), (&address, AccountStatus::Ok), ("pi", AccountStatus::Unknown)]
+    {
+        let core = Core::start_with(&folder, [("PI_CODING_AGENT_DIR", set.to_string())]).await;
+        assert_eq!(add(&core, "signer", false).await.status, status, "{set}");
+        let own = add(&core, "signer", true).await.isolation_dir.unwrap();
+        assert_eq!(Path::new(&own).join("settings.json").exists(), status == AccountStatus::Ok, "{set}");
+        core.stop().await;
+    }
 }

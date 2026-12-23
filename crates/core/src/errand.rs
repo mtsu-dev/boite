@@ -98,12 +98,18 @@ impl Errand {
         Ok(Self { child: Some(child), said, open, leaves: None, patience: None, is_over: false })
     }
 
-    /// The same with the login of an account. It ends by itself when that one has to go.
+    /// The same with the login of an account.
     pub fn with(app: &App, account: AccountId, spec: Spec) -> Result<Self> {
         let leaves = app.errands.work_with(account)?;
         let mut errand = Self::start(app, spec)?;
         errand.leaves = Some(leaves);
         Ok(errand)
+    }
+
+    /// From now on it works with the login of an account. It ends by itself when that one has to go.
+    pub fn works_with(&mut self, app: &App, account: AccountId) -> Result<()> {
+        self.leaves = Some(app.errands.work_with(account)?);
+        Ok(())
     }
 
     /// Once nobody needs it, it hears that nothing more comes and ends by itself, within a time. An agent may be about to

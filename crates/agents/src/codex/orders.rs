@@ -1,7 +1,7 @@
 //! What Codex is told, and when: a conversation, its turns, and what changes while one runs.
 
 use super::{Asked, Change, Codex, State, protected, settings};
-use crate::{Command, Out, Prompt, Session};
+use crate::{Command, Event, Out, Prompt, Session};
 use serde_json::{Value, json};
 use std::mem::{discriminant, take};
 
@@ -74,6 +74,9 @@ impl Codex {
                 // The turn they were for is over.
                 (Command::Steer(prompt), _) => out.untold(&prompt),
                 (Command::Interrupt | Command::Answer { .. }, _) => {}
+            }
+            if self.state == State::Starting && self.session.asked_model().is_none() {
+                out.events.extend(self.served.clone().map(Event::Model));
             }
         }
         self.tune(out);

@@ -256,7 +256,7 @@ fn outfit(
         acp::complete(app, db, &thread, &mut session)?;
     }
     let (protocol, mut session, mut env) = accounts::outfit(app, db, &account, session)?;
-    session.servers.extend(mcp::own::entries(app, protocol, &session));
+    session.servers.extend(mcp::own::entries(app, protocol, &session, &env));
     match protocol {
         Protocol::Claude => claude::complete(db, &thread, &mut session)?,
         Protocol::Codex => {

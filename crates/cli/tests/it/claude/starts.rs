@@ -76,6 +76,29 @@ async fn a_version_that_keeps_less_free_is_learned_before_the_prompt() {
     assert!(!log(&folder).contains("native compaction"));
 }
 
+/// What changes for the others is nothing to it, and to its process.
+#[tokio::test]
+async fn it_has_the_limit_of_its_kind_of_conversation() {
+    let (folder, mut core) = played("$((window - 33000))", ":").await;
+    core.keep_agents().await;
+    let thread = core.thread_with(&folder, "played").await.id;
+    let limit = |tokens: u64| json!({ "tokens": tokens, "moments": [] });
+    let of_its_kind = |limit: Value| json!({ "agent": { "autoCompact": limit, "backgroundCompaction": false } });
+    for change in [
+        json!({ "compactionByType": of_its_kind(limit(300_000)) }),
+        json!({ "autoCompact": limit(400_000) }),
+        json!({ "compactionByType": {} }),
+        json!({ "compactionByType": of_its_kind(Value::Null) }),
+    ] {
+        core.set(change).await;
+        let turn = core.turn(thread, "hello").await;
+        assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
+    }
+    let own = ["start 333000", "prompt 333000", "prompt 333000"];
+    assert_eq!(notes(&folder), [&own[..], &["start 433000", "prompt 433000", "prompt none"]].concat());
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_limit_that_no_window_has_is_left_to_the_program() {
     let (folder, mut core) = played("100000", ":").await;

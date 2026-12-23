@@ -15,11 +15,14 @@ use api::hooks::Missed;
 use mark::Mark;
 use std::{
     env,
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, is_separator},
 };
+use url::Url;
 
 /// What the variables begin with that move a folder of all programs.
 const SHARED: &str = "XDG_";
+/// The variable that says where pi keeps what it knows.
+pub const PI: &str = "PI_CODING_AGENT_DIR";
 
 /// Where an agent keeps what a variable moves, for someone who never set that variable. The first that exists.
 const HOMES: [(&str, &str); 14] = [
@@ -31,7 +34,7 @@ const HOMES: [(&str, &str); 14] = [
     ("GROK_HOME", ".grok"),
     ("HERMES_HOME", "AppData/Local/hermes"),
     ("HERMES_HOME", ".hermes"),
-    ("PI_CODING_AGENT_DIR", ".pi/agent"),
+    (PI, ".pi/agent"),
     ("VIBE_HOME", ".vibe"),
     ("XDG_CACHE_HOME", ".cache"),
     ("XDG_CONFIG_HOME", ".config"),
@@ -48,9 +51,10 @@ pub fn homes(provider: &Provider) -> Vec<PathBuf> {
     env::home_dir().map(|home| home.join(format!(".{}", provider.id))).into_iter().collect()
 }
 
-/// The person's own folder that a variable of the agent stands for.
+/// The person's own folder that a variable of the agent stands for. A relative one follows the folder it works in.
 pub fn home(provider: &Provider, variable: &str) -> Option<PathBuf> {
-    set(provider, None, variable).filter(|set| !set.is_empty()).map(Into::into).or_else(|| usual(variable))
+    let set = set(provider, None, variable).filter(|set| !set.is_empty());
+    set.map(|set| named(variable, set)).or_else(|| usual(variable))
 }
 
 /// What it stands for in an account of its own, whose folder is `folder`.
@@ -62,12 +66,35 @@ pub fn own(provider: &Provider, folder: &Path, variable: &str) -> Option<PathBuf
 /// The folder that a variable stands for on this machine.
 pub fn usual(variable: &str) -> Option<PathBuf> {
     if let Some(set) = env::var(variable).ok().filter(|set| !set.is_empty()) {
-        return Some(set.into());
+        return Some(named(variable, set));
     }
     let home = env::home_dir()?;
     let known: Vec<_> =
         HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| under(&home, inside)).collect();
     known.iter().find(|folder| folder.exists()).or(known.last()).cloned()
+}
+
+/// The folder that a variable is set to, as its agent reads it.
+fn named(variable: &str, set: String) -> PathBuf {
+    if variable == PI { read_by_pi(&set) } else { set.into() }
+}
+
+/// Pi takes a home written as `~`, the address of a file, and on Windows a drive as a shell writes it, which mean nothing
+/// to the system.
+pub fn read_by_pi(folder: &str) -> PathBuf {
+    let drive = folder.strip_prefix("/mnt/").or(folder.strip_prefix("/cygdrive/")).or(folder.strip_prefix('/'));
+    if let Some(drive) = drive.filter(|_| cfg!(windows) && !folder.contains('\\')) {
+        let (letter, inside) = drive.split_once('/').unwrap_or((drive, ""));
+        if letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic() {
+            return format!("{letter}:/{inside}").into();
+        }
+    }
+    let inside = folder.strip_prefix('~').filter(|inside| inside.is_empty() || inside.starts_with(is_separator));
+    if let Some((inside, home)) = inside.zip(env::home_dir()) {
+        return home.join(inside.trim_start_matches(is_separator));
+    }
+    let address = folder.starts_with("file://").then(|| Url::parse(folder).ok()?.to_file_path().ok()).flatten();
+    address.unwrap_or_else(|| folder.into())
 }
 
 /// Where the logins of an agent are, for the person's own account.
@@ -193,4 +220,28 @@ fn seed(provider: &Provider, folder: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_of_pi_is_where_pi_reads_it() {
+        let home = env::home_dir().unwrap();
+        for (written, read) in [
+            ("~/external", home.join("external")),
+            ("~", home.clone()),
+            ("file:///srv/pi", "/srv/pi".into()),
+            ("file:///srv/my%20pi", "/srv/my pi".into()),
+            ("file://localhost/srv/pi", "/srv/pi".into()),
+            ("/srv/pi", "/srv/pi".into()),
+            ("/c/pi", "/c/pi".into()),
+            ("~other/pi", "~other/pi".into()),
+            // It follows the folder that pi starts in.
+            ("relative/agent", "relative/agent".into()),
+        ] {
+            assert_eq!(read_by_pi(written), read);
+        }
+    }
 }
