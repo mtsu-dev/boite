@@ -9,6 +9,7 @@ mod hooks;
 #[cfg(unix)]
 mod late;
 mod lists;
+mod meters;
 mod sessions;
 mod starts;
 
