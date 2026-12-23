@@ -476,10 +476,10 @@ calls and reasons. Each call is bound to that authenticated thread; delegation
 and coordination additionally check relationships and authorized contacts.
 An owner-only method such as `files.write`, `trace.get` or `core.logs` is refused;
 the anonymized `diagnostics.*` view is the agent's ([diagnostics](#diagnostics)). The
-token ends with the process of the agent it was minted for, and so when the
-thread is archived or removed; a socket an agent already opened with it is
-closed at the same moment. The token is never written to disk: the journal
-keeps its hash.
+token lasts until the thread is archived or removed, so what an agent leaves
+running still reaches Boite; a socket opened with it is closed at the same
+moment. The token is never written to disk: the journal keeps its hash
+(`crates/core/src/agent/door.rs`).
 
 Events follow the same access boundary as calls. An agent can receive its own
 thread's activity and its project's task cards. Account login output, process
@@ -679,7 +679,8 @@ boite help
 Use `boite <command> help`, `boite <command> --help` or `boite help <command>`
 for help without a core connection. Add `--json` for a JSON object with a
 `help` field. Use `--` before a literal argument that looks like a flag or help.
-Two guesses agents make get the right command in a one-line error instead of
+A first word that is neither Boite's nor fit to name a plugin's command is
+refused without a core. Two guesses agents make get the right command in a one-line error instead of
 the generic one: `boite council`, when no plugin provides that command, names
 `boite delegate council` (`GUESSED`, `crates/cli/src/help.rs`),
 and `boite thread show --full` names `boite threads read <thread>`
