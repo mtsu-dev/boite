@@ -41,9 +41,9 @@ fn news(db: &Db, app: &App, machine: &str) -> Result<Option<(Told, String)>> {
     Ok(is_news.then_some((told, now)))
 }
 
-/// Whether there is something for a machine to hear.
+/// Whether there is something for a machine to hear. One that just said that it leaves hears nothing more.
 pub fn waits(tx: &Tx, machine: &str) -> Result<bool> {
-    Ok(news(tx, tx.app, machine)?.is_some())
+    Ok(group::member(tx, machine).is_ok() && news(tx, tx.app, machine)?.is_some())
 }
 
 /// Something may have changed: the machines that have to hear of it are visited.
