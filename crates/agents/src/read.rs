@@ -21,6 +21,16 @@ pub fn list(value: &Value) -> impl DoubleEndedIterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
+/// Whether a gateway that shares several plans out says that none has anything left, whichever agent repeats it.
+pub fn is_shared_out(said: &str, status: Option<u64>) -> bool {
+    let said = said.to_lowercase().replace('\u{2019}', "'");
+    // One that is down has no account either.
+    let is_too_many = status == Some(429) || said.contains("429") || said.contains("too many requests");
+    said.contains("no available subscription for this model")
+        || said.contains("client's share is used up")
+        || is_too_many && said.contains("all accounts for this provider are unavailable")
+}
+
 /// What an agent asks, after the word or two that it puts above it.
 pub fn question(asked: &Value) -> String {
     let [head, body] = ["header", "question"].map(|name| words(&asked[name]).trim());

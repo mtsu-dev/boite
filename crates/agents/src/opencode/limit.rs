@@ -1,16 +1,12 @@
 //! Whether an error of a provider says that a quota is spent, and for how long.
 
-use crate::read::words;
+use crate::read::{is_shared_out, words};
 use serde_json::{Value, json};
 
 /// What to tell of it: when it is back, as a moment or as milliseconds from now, when it says that.
 pub fn spent(error: &Value) -> Option<Value> {
     let said = words(&error["message"]).to_lowercase();
-    // A server that is down has no account either.
-    let is_busy = error["status"] == 429 || said.contains("429") || said.contains("too many requests");
-    let is_spent = said.contains("no available subscription for this model")
-        || ["client's share is used up", "client\u{2019}s share is used up"].iter().any(|words| said.contains(words))
-        || is_busy && said.contains("all accounts for this provider are unavailable")
+    let is_spent = is_shared_out(&said, error["status"].as_u64())
         || ["usage limit reached", "usage limit exceeded"].iter().any(|words| said.contains(words));
     let after = error["retryAfterMs"].as_i64().filter(|after| *after > 0);
     let at = said.split_whitespace().find_map(|word| moment(word.trim_matches(|it: char| !it.is_ascii_alphanumeric())));

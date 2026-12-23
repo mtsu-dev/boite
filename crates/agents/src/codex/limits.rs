@@ -3,7 +3,7 @@
 use super::Codex;
 use crate::{
     Event, Failure, Out, Outcome,
-    read::{list, text},
+    read::{is_shared_out, list, text},
 };
 use api::{
     Time,
@@ -145,7 +145,7 @@ fn failure(error: &Value, resets_at: Option<i64>) -> Outcome {
     // Of a key, a project, an organization or a gateway. Its message is not read for when that ends: whoever runs the
     // gateway writes it, and the others name no time.
     let is_limit = code == "usageLimitExceeded" || code.ends_with("SpendLimitExceeded");
-    let why = if is_limit || says("hit your usage limit") {
+    let why = if is_limit || says("hit your usage limit") || is_shared_out(&message, status) {
         Failure::Limit { resets_at }
     } else if code == "unauthorized" || status == Some(401) || says("401 Unauthorized") {
         Failure::SignedOut
