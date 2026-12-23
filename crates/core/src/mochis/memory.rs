@@ -12,7 +12,7 @@ use super::{
     quotes::{self, Said},
     rewrite::{self, Answer, TARGET},
     shelf::{self, Shelf},
-    task, wakes,
+    task,
     words::{joined, start},
 };
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
 };
 use api::{
     MochiId, ThreadId, Time, TurnId,
-    mochis::{Pass as Shown, PassStatus},
+    mochis::{Pass as Shown, PassStatus, Standing},
     turns::{Operation, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -73,10 +73,10 @@ pub fn after(tx: &mut Tx, mochi: &Mochi, turn: TurnId) -> Result<()> {
     resume(tx, mochi)
 }
 
-/// Reads what was said since the last pass, unless one runs.
+/// Reads what was said since the last pass, unless one runs. One that is paused still learns from who writes to it.
 pub fn resume(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     let (id, Unread(said)) = (mochi.profile.id, Unread::of(tx, mochi.thread())?);
-    if said.is_empty() || !wakes::is_awake(tx, mochi)? || pass::writes(tx, id)? {
+    if said.is_empty() || mochi.profile.own.status == Standing::Archived || pass::writes(tx, id)? {
         return Ok(());
     }
     Unread::forget(tx, mochi.thread())?;
