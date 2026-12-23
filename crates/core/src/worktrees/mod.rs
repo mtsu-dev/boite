@@ -23,6 +23,7 @@ use crate::{
     git::Git,
     router::{Ctx, Routes},
     settings::settings,
+    shared::Shared,
     snapshot::Repository,
     team::Left,
     turns,
@@ -33,7 +34,7 @@ use api::{
     settings::KeepWhen,
     threads::Thread,
     worktrees::{
-        Cleanup, CleanupParams, List, RecoverFolder, Recoveries, Recovery, Remove, RemoveParams, Removed, Report,
+        Cleanup, CleanupParams, List, RecoverFolder, Recoveries, Recovery, Remove, RemoveParams, Removed, Report, Start,
     },
 };
 use listed::{Listed, key};
@@ -60,6 +61,8 @@ pub struct State {
     kept: Mutex<HashMap<PathBuf, cleanup::Kept>>,
     pass: tokio::sync::Mutex<()>,
     scratch: tokio::sync::Mutex<()>,
+    /// What the remote of a repository is asked. Two that fetch the same branch at once would fail one another.
+    starts: Shared<PathBuf, Start>,
 }
 
 pub fn routes(routes: &mut Routes) {

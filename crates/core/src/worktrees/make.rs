@@ -83,7 +83,7 @@ async fn make(app: &'static App, project: &Project, New { branch, start }: New) 
     }
     let start = match start {
         Some(start) => start,
-        None => newest(&git, &project.path).await?,
+        None => from_remote(app, &git, project).await?,
     };
     let _alone = gate(app, &project.path).await;
     let root = app.read(|view| root(view, project))?;
@@ -108,6 +108,10 @@ async fn make(app: &'static App, project: &Project, New { branch, start }: New) 
         { "path": project.path, "branch": made.branch, "worktree": made.path },
         "git worktree add failed in {}: {why}", project.path
     )
+}
+
+async fn from_remote(app: &'static App, git: &Git, project: &Project) -> Result<Start> {
+    app.worktrees.starts.get(listed::key(&project.path), newest(git, &project.path)).await
 }
 
 /// The branch of a new worktree and its folder, which nobody has yet.
@@ -335,7 +339,7 @@ pub(super) async fn back(
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.
-        let head = start.insert(newest(&git, &project.path).await?.commit);
+        let head = start.insert(from_remote(app, &git, project).await?.commit);
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else {
         return Ok(None);
