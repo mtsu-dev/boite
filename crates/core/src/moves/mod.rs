@@ -28,7 +28,7 @@ pub use guests::hear;
 pub use mochis::{at_work, leaving_of as leaving, queue};
 pub use nests::{files, hear as hear_mochi};
 pub use offer::{Agent, Answer, Asked};
-pub use project::{relocate, to_project};
+pub use project::{relocate, since, to_project, unsay};
 pub use work::remote as repository;
 
 use crate::{
