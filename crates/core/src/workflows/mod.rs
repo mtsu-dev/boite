@@ -89,6 +89,15 @@ pub struct StepOf {
     pub key: String,
 }
 
+/// The commit that the worktree of a step was made from the last time it was tried.
+pub fn start_before(db: &Db, child: ThreadId) -> Result<Option<String>> {
+    let Some(StepOf { run, key }) = team::step(db, child)? else { return Ok(None) };
+    let Some(run) = db.find::<Run>(run)? else { return Ok(None) };
+    let before = executions(&run).find(|one| one.key == key).and_then(|one| one.previous_attempts.last());
+    let before = before.map(|before| db.find::<Thread>(before.thread_id)).transpose()?.flatten();
+    Ok(before.and_then(|before| before.worktree_start).map(|start| start.commit))
+}
+
 /// Writes a run after something happened to it, with all that follows from that.
 fn change(tx: &mut Tx, mut run: Run) -> Result<()> {
     if run.status == RunStatus::Running

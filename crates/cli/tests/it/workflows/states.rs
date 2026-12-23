@@ -1,7 +1,7 @@
 //! A run that waits for somebody, or has done all it may, and what can be done to it and around it then.
 
 use super::{asks, control, run, start, states, told, when};
-use crate::core::{Folder, commands, holds, shown, soon};
+use crate::core::{Folder, commands, git, holds, repository, shown, soon};
 use api::{
     threads::{BackgroundWait, Updated},
     turns,
@@ -111,4 +111,24 @@ async fn a_turn_that_failed_goes_on_once_a_run_has_something_to_say() {
     assert_eq!(told.len(), 1);
     holds(&told[0].1, &["build it"]);
     holds(&core.last_words(thread).await, &["Your previous turn ended on an error", "out of credit", &told[0].1]);
+}
+
+#[tokio::test]
+async fn a_step_tried_again_starts_from_the_same_commit() {
+    let folder = Folder::new();
+    let project = repository(&folder);
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let first = git(&project, &["rev-parse", "HEAD"]);
+    let run = run(&core, thread, json!([{ "id": "build", "task": "/fail out of wood", "worktree": true }])).await;
+    let mut tried = vec![];
+    for _ in 0..2 {
+        let over = when(&mut core, &run, |run| run.status == RunStatus::Failed).await;
+        let step = over.nodes[0].instances[0].thread_id.unwrap();
+        tried.push((step, core.row(step).await.worktree_start.unwrap().commit));
+        git(&project, &["commit", "-q", "--allow-empty", "-m", "the conversation went on"]);
+        control(&core, &run, "retry", None).await;
+    }
+    assert_ne!(tried[0].0, tried[1].0);
+    assert_eq!([&tried[0].1, &tried[1].1], [&first; 2]);
 }
