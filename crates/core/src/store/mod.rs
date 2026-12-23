@@ -35,21 +35,6 @@ use tokio::task::block_in_place;
 const STEPS: &[&str] = &[
     // One a line, which they also count on.
     include_str!("schema.sql"),
-    include_str!("wakers.sql"),
-    include_str!("shelved.sql"),
-    include_str!("names.sql"),
-    include_str!("panel_apps.sql"),
-    include_str!("contacts.sql"),
-    include_str!("letters.sql"),
-    include_str!("requests.sql"),
-    include_str!("doors.sql"),
-    include_str!("native.sql"),
-    include_str!("desk.sql"),
-    include_str!("mailboxes.sql"),
-    include_str!("chats.sql"),
-    include_str!("spent.sql"),
-    include_str!("afar.sql"),
-    include_str!("shared.sql"),
 ];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
