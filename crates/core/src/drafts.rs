@@ -168,10 +168,10 @@ pub fn files(value: &mut Value) -> impl Iterator<Item = &mut Vec<Named>> {
     std::iter::once(&mut value.input.attachments).chain(queued)
 }
 
-/// Takes over a record of the core before this one. What it would send by itself waits for a person.
-pub fn take_over(tx: &mut Tx, mut record: Record) -> Result<()> {
+/// Takes over a record of the core before this one. Unless it `goes_on`, what it would send by itself waits for a person.
+pub fn take_over(tx: &mut Tx, mut record: Record, goes_on: bool) -> Result<()> {
     if let Some(Value { input, .. }) = &mut record.value {
-        input.paused |= !input.queued.is_empty();
+        input.paused |= !goes_on && !input.queued.is_empty();
     }
     write(tx, &record)
 }

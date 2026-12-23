@@ -67,7 +67,7 @@ async fn look(app: &'static App, id: ProjectId) -> Result<Project> {
 }
 
 /// The projects that have none are looked at once a run, after somebody read the list.
-pub(super) fn sweep(app: &'static App) -> Result<()> {
+pub fn sweep(app: &'static App) -> Result<()> {
     if app.disks.swept.swap(true, Ordering::Relaxed) {
         return Ok(());
     }

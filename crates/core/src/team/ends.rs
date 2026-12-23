@@ -10,7 +10,7 @@ use crate::{
     turns, words, workflows, worktrees,
 };
 use api::{
-    ThreadId, TurnId,
+    ThreadId, Time, TurnId,
     letters::{LetterStatus, Origin},
     threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread, ThreadStatus},
     turns::{Operation, Turn, TurnStatus},
@@ -21,8 +21,6 @@ use std::time::Duration;
 pub const LONGEST: usize = 4000;
 /// How long looking at a worktree may take, before the next core or this one looks again.
 const LOOK: Duration = Duration::from_secs(60);
-/// How long an agent has to go on by itself once what it left running is over.
-const GRACE: Duration = Duration::from_secs(30);
 
 /// What the end of a turn is, for the parent of the child it was in.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,7 +47,8 @@ fn how(operation: Option<Operation>, status: TurnStatus, again: bool, leaves: bo
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
     let Some(parent) = Parent::of(tx, &thread)? else { return Ok(()) };
-    let mut left: Vec<_> = background::running(tx, thread.id)?.iter().map(name).collect();
+    let running = background::running(tx, thread.id)?;
+    let mut left: Vec<_> = (!running.is_empty()).then(|| background::names(&running)).into_iter().collect();
     if let Some(wake) = &thread.wake {
         left.push(wake.reason.clone().unwrap_or_else(|| "a scheduled wake".into()));
     }
@@ -83,10 +82,6 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         }
     }
     parent.hears(tx, thread.id)
-}
-
-fn name(record: &BackgroundRecord) -> String {
-    record.task.description.trim().into()
 }
 
 /// Looks at the worktree of a child whose turn is over, then tells its parent. The timer stays set until that is done.
@@ -206,22 +201,32 @@ pub fn unwatched(tx: &mut Tx, id: ThreadId) -> Result<()> {
     post(tx, &letter)
 }
 
-/// Something that a child had left running is over. If that was to wake it, somebody has to see that it does.
-pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Option<BackgroundEnd>) -> Result<()> {
+/// Something that a child had left running went with its agent.
+pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: BackgroundEnd, tells: bool) -> Result<()> {
     let child = tx.get::<Thread>(id)?;
-    let (Some(BackgroundWait::Waiting { .. }), Some(parent)) = (&child.background_wait, Parent::of(tx, &child)?) else {
+    if !awaits_its_work(&child) {
         return Ok(());
-    };
-    let (reason, words) = match why {
-        Some(BackgroundEnd::NoLongerReported) => {
-            let at = tx.now + GRACE;
-            return timers::set(tx, &Timer::Woken(id), at);
-        }
-        None => (Interruption::Cancelled, "the task was cancelled"),
-        Some(BackgroundEnd::SessionEnded) => (Interruption::SessionEnded, "its agent process was ended"),
-        Some(BackgroundEnd::CoreRestarted) => (Interruption::CoreRestarted, "Boite or the PC restarted"),
-    };
-    let names = gone.iter().map(name).collect::<Vec<_>>().join(", ");
+    }
+    let is_restart = why == BackgroundEnd::CoreRestarted;
+    let reason = if is_restart { Interruption::CoreRestarted } else { Interruption::SessionEnded };
+    interrupted(tx, &child, background::names(gone), reason, tells)
+}
+
+/// All that a child waited for is over: it has until then to go on by itself.
+pub fn wakes_by(tx: &mut Tx, id: ThreadId, at: Time) -> Result<()> {
+    let child = tx.get::<Thread>(id)?;
+    if let Some(BackgroundWait::Waiting { r#for, since, .. }) = child.background_wait {
+        let wait = BackgroundWait::Waiting { r#for, since, until: Some(at) };
+        tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
+    }
+    Ok(())
+}
+
+/// What a child waited for will not wake it: its last answer is all it says, until somebody tells it more.
+fn interrupted(tx: &mut Tx, child: &Thread, names: String, reason: Interruption, tells: bool) -> Result<()> {
+    let id = child.id;
+    let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
+    let words = reason.words();
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
     let Some(turn) = turns::last(tx, id)? else { return Ok(()) };
@@ -234,7 +239,7 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
             "It was waiting on its background work ({names}), which ended without waking it: {words}. Its last answer \
              was a checkpoint, not its result."
         );
-        let why = (reason != Interruption::Cancelled).then_some(why);
+        let why = tells.then_some(why);
         if workflows::lost(tx, &step, id, why)? {
             return Ok(());
         }
@@ -248,20 +253,23 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
          last message was a checkpoint, not its final result. {resume}boite send {id} \"<instruction>\" steers it.",
         child.title
     );
-    // Whoever cancelled it knows.
-    if reason != Interruption::Cancelled {
+    if tells {
         let letter = parent.letter(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, text);
         post(tx, &letter)?;
     }
     parent.sees(tx, id)
 }
 
-/// What a child left running ended a while ago, and it still has not said more: it is asked for its result.
-pub fn ask_final(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    let Some(child) = tx.find::<Thread>(id)? else { return Ok(()) };
+/// What a child left running ended a while ago, and it still has not said more: it is asked for its result, unless there
+/// will be none.
+pub fn not_woken(tx: &mut Tx, child: &Thread, left: Option<(String, Interruption)>) -> Result<()> {
+    let id = child.id;
     let Some(BackgroundWait::Waiting { r#for: names, .. }) = &child.background_wait else { return Ok(()) };
-    if child.background_work.is_some() || child.wake.is_some() || child.archived || is_held(tx, &child)? {
+    if is_held(tx, child)? {
         return Ok(());
+    }
+    if let Some((names, reason)) = left {
+        return interrupted(tx, child, names, reason, true);
     }
     let text = format!(
         "Your background work ({names}) completed, but no turn of yours followed it, so your last answer is still a \

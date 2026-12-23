@@ -20,6 +20,7 @@ use crate::{
     store::{Db, Document, Tx},
     team,
     timers::{self, Timer},
+    turns,
 };
 use api::{
     ThreadId,
@@ -162,8 +163,19 @@ pub fn leave(tx: &mut Tx, thread: ThreadId, which: impl Fn(&str) -> bool) -> Res
         return Ok(false);
     }
     pulls.put(tx, thread)?;
-    tx.edit(thread, |thread: &mut Thread| thread.pull_request_watches.retain(|watch| !which(&watch.url)))?;
+    tx.edit(thread, |thread: &mut Thread| {
+        thread.pull_request_watches.retain(|watch| !which(&watch.url));
+        turns::rest(thread);
+    })?;
     Ok(true)
+}
+
+/// Looks at everything a conversation watches that has just come to this core.
+pub fn back(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    for watch in tx.get::<Thread>(thread)?.pull_request_watches {
+        timers::hasten(tx, &Timer::Pull(watch.url), tx.now)?;
+    }
+    super::rested(tx, thread)
 }
 
 /// A pull request is to be read again, if somebody still watches it, or somebody can be told of its end.

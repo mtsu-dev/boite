@@ -272,11 +272,13 @@ mod tests {
         let known: Vec<_> =
             parse(output).into_iter().map(|one| (one.path, one.head, one.branch, one.locked, one.is_main)).collect();
         let some = |text: &str| Some(text.to_string());
+        // Git writes slashes everywhere, and nobody else on Windows does.
+        let at = |path: &str| path.replace('/', std::path::MAIN_SEPARATOR_STR);
         let expected = [
-            ("/srv/p".into(), None, None, None, true),
-            ("/srv/a\nb".into(), some("01ab"), some("x/y"), some("usb stick"), false),
-            ("/srv/c".into(), None, some("new"), None, false),
-            ("/srv/d".into(), some("02"), None, some(""), false),
+            (at("/srv/p"), None, None, None, true),
+            (at("/srv/a\nb"), some("01ab"), some("x/y"), some("usb stick"), false),
+            (at("/srv/c"), None, some("new"), None, false),
+            (at("/srv/d"), some("02"), None, some(""), false),
         ];
         assert_eq!(known, expected);
     }

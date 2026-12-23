@@ -1,20 +1,13 @@
 //! What this machine can run: agents of every kind, played by scripts in a folder of the test.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, script, sh};
 use api::{
     AccountId, Empty, code, messages,
     providers::{self, Listing, Probed, Provider},
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
-use std::{fs, path::Path};
-
-/// A program of the test, in shell.
-pub fn script(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
-    host::make_program(path).unwrap();
-}
+use std::fs;
 
 /// A file of the person's own, with what `more` says besides or instead.
 pub fn describe(folder: &Folder, id: &str, executable: Value, more: Value) {
@@ -24,7 +17,7 @@ pub fn describe(folder: &Folder, id: &str, executable: Value, more: Value) {
     let mut file = json!({
         "schemaVersion": 1, "id": id, "name": id, "shortName": id, "protocol": "echo",
         "models": [{ "id": "default", "name": "Default" }], "capabilities": can, "auth": { "kind": "none" },
-        "profiles": { std::env::consts::OS: { "executable": executable } },
+        "roots": ["{isolationDir}"], "profiles": { std::env::consts::OS: { "executable": executable } },
     });
     for (name, value) in more.as_object().unwrap() {
         file[name] = value.clone();
@@ -58,20 +51,24 @@ async fn an_agent_is_found_wherever_its_file_says() {
     script(&at("home/tools/placed"), "");
     script(&at("data/agents/kept/1.0.0/kept"), "");
     fs::write(at("data/agents/kept/.in-use"), r#"{ "version": "1.0.0", "installedAt": 1 }"#).unwrap();
-    script(&at("npm/lib/node_modules/@some/packed/run.js"), "");
+    fs::create_dir_all(at("npm/lib/node_modules/@some/packed")).unwrap();
+    fs::write(at("npm/lib/node_modules/@some/packed/run.js"), "").unwrap();
+    host::make_program(&at("npm/lib/node_modules/@some/packed/run.js")).unwrap();
     let package = json!({ "name": "@some/packed", "bin": { "packed": "./run.js" } });
     fs::write(at("npm/lib/node_modules/@some/packed/package.json"), package.to_string()).unwrap();
+    let placed_in = |program: &str| format!("{program}{}", std::env::consts::EXE_SUFFIX);
     // Two programs that go by the same name, one for each major version.
-    script(&at("bin/twin"), &format!("echo asked >> {}; echo twin 2.1.0", at("asked").display()));
+    script(&at("bin/twin"), &format!("echo asked >> '{}'; echo twin 2.1.0", sh(&at("asked"))));
     describe(
         &folder,
         "named",
         json!([{ "kind": "path", "value": "nowhere" }, { "kind": "path", "value": "named" }]),
         json!({}),
     );
-    describe(&folder, "placed", json!([{ "kind": "file", "value": "{home}/tools/placed" }]), json!({}));
-    describe(&folder, "kept", json!([{ "kind": "file", "value": "{agentsDir}/kept" }]), json!({}));
-    describe(&folder, "packed", json!([{ "kind": "npm", "value": "@some/packed#packed" }]), json!({}));
+    describe(&folder, "placed", json!([{ "kind": "file", "value": placed_in("{home}/tools/placed") }]), json!({}));
+    describe(&folder, "kept", json!([{ "kind": "file", "value": placed_in("{agentsDir}/kept") }]), json!({}));
+    let packed = json!([{ "kind": "npm", "value": "@some/packed#packed" }]);
+    describe(&folder, "packed", packed, json!({ "protocol": "acp" }));
     describe(&folder, "inside", json!([{ "kind": "file", "value": "{npmRoot}/@some/packed/run.js" }]), json!({}));
     describe(&folder, "first", json!([{ "kind": "path", "value": "twin", "major": 1 }]), json!({}));
     describe(&folder, "second", json!([{ "kind": "path", "value": "twin", "major": 2 }]), json!({}));
@@ -88,7 +85,10 @@ async fn an_agent_is_found_wherever_its_file_says() {
     let system = std::env::consts::OS;
     assert_eq!(
         refused,
-        [(&*format!("profiles.{system}.executable[0].major"), "u32"), ("id", "an id no other agent uses")]
+        [
+            (&*format!("profiles.{system}.executable[0].major"), "a positive whole number of bytes"),
+            ("id", "an id no shipped provider already uses")
+        ]
     );
 
     if !runs(&listing, "second") {
@@ -113,8 +113,7 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let turn = core.prompt(thread.id, "/slow 200\none two three four").await;
     core.hear::<messages::Delta>(|_| true).await;
 
-    script(&folder.path().join("mine"), "");
-    let mine = folder.path().join("mine").to_string_lossy().into_owned();
+    let mine = script(&folder.path().join("mine"), "").to_string_lossy().into_owned();
     let agent = providers::LocalAgent { name: "My agent".into(), command: mine, ..Default::default() };
     let added = core.call::<providers::AddLocal>(agent.clone()).await;
     assert_eq!(added.provider_id, "my-agent");
@@ -131,6 +130,8 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let start = json!({ "threadId": thread.id, "prompt": "again" });
     let refused = core.refused::<api::turns::Start>(start).await;
     assert!(refused.message.contains("turned off"), "{}", refused.message);
+    let can = core.ask::<api::capabilities::Get>(json!({ "threadId": thread.id })).await;
+    assert_eq!(can.images.reason, Some(api::capabilities::Reason::ProviderDisabled));
     core.call::<providers::SetEnabled>(switch(true)).await;
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
 

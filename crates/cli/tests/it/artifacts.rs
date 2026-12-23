@@ -59,8 +59,9 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     core.hear::<Started>(named).await;
     // It reads the same calls as a proof does.
     core.call::<api::files::ListChanged>(params(json!({ "threadId": thread }))).await;
-    fs::remove_dir_all(&project).unwrap();
-    fs::create_dir(&project).unwrap();
+    // On Windows the folder itself stays for as long as the agent works in it.
+    fs::remove_dir_all(project.join("shots")).unwrap();
+    fs::remove_file(project.join("film.mp4")).unwrap();
 
     let messages = core.messages(thread).await;
     let said: String = messages.iter().skip(1).map(|message| words(&message.parts)).collect();

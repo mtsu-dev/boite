@@ -1,16 +1,16 @@
 //! What changes in a folder and in all that are in it.
 
 use super::checked;
-use crate::os::Enters;
+use crate::os::{Enters, came::add};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io,
     mem::zeroed,
     os::windows::{
         fs::OpenOptionsExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
-    path::{Path, PathBuf},
+    path::Path,
     ptr::null,
     sync::Arc,
     thread,
@@ -19,33 +19,15 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use windows_sys::Win32::{
     Foundation::WAIT_OBJECT_0,
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ACTION_ADDED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
-        FILE_ACTION_RENAMED_OLD_NAME, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
-        FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-        FILE_NOTIFY_CHANGE_SIZE, GetFileInformationByHandle, ReadDirectoryChangesW,
+        FILE_ACTION_ADDED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME, FILE_ACTION_RENAMED_OLD_NAME,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
+        FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, ReadDirectoryChangesW,
     },
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
         Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
     },
 };
-
-/// What tells a folder from another that takes its place.
-pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
-    identity_of(&OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder)?)
-}
-
-/// What tells an open file from another that takes its place.
-pub fn identity_of(file: &File) -> io::Result<[u64; 2]> {
-    // SAFETY: zeros are a value of it, and the handle is open.
-    let found = unsafe {
-        let mut found: BY_HANDLE_FILE_INFORMATION = zeroed();
-        checked(GetFileInformationByHandle(file.as_raw_handle(), &mut found))?;
-        found
-    };
-    let index = u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow);
-    Ok([found.dwVolumeSerialNumber.into(), index])
-}
 
 /// Tells which files of a folder change, by their paths in it. A thread listens for as long as this lives.
 pub struct Tree {
@@ -137,13 +119,7 @@ fn listen(
         for (action, path) in entries(&space[..length.div_ceil(4)]) {
             let is_new = matches!(action, FILE_ACTION_ADDED | FILE_ACTION_RENAMED_NEW_NAME);
             let is_gone = matches!(action, FILE_ACTION_REMOVED | FILE_ACTION_RENAMED_OLD_NAME);
-            let kind = fs::symlink_metadata(root.join(&path)).map(|found| found.file_type());
-            match kind.is_ok_and(|kind| kind.is_dir()) {
-                true if is_new => walk(root, path, enters, &mut found),
-                // A folder is written whenever something in it is.
-                true if !is_gone => {}
-                _ => found.push(path),
-            }
+            add(root, path, is_new, is_gone, enters, &mut found);
         }
         if !found.is_empty() && tell.send(Ok(found)).is_err() {
             return Ok(());
@@ -164,17 +140,4 @@ fn entries(mut space: &[u32]) -> Vec<(u32, String)> {
         }
     }
     found
-}
-
-/// Adds the files of a folder that came with all that is in it.
-fn walk(root: &Path, first: String, enters: &Enters, found: &mut Vec<String>) {
-    let mut next = vec![first];
-    while let Some(folder) = next.pop() {
-        let at: PathBuf = root.join(&folder);
-        for entry in fs::read_dir(at).into_iter().flatten().flatten().filter(|_| enters(&folder)) {
-            let path = format!("{folder}/{}", entry.file_name().to_string_lossy());
-            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-            if is_folder { &mut next } else { &mut *found }.push(path);
-        }
-    }
 }

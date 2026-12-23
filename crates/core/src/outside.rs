@@ -30,9 +30,10 @@ use api::{
 use serde_json::Value;
 use std::{
     cmp::Reverse,
-    collections::{BTreeSet, HashMap},
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    iter,
     path::{Path, PathBuf},
 };
 
@@ -55,14 +56,14 @@ struct Folder {
 impl Folder {
     fn of(project: &Project) -> Self {
         let path = PathBuf::from(&project.path);
-        Self { real: path.canonicalize().unwrap_or_else(|_| path.clone()), path }
+        Self { real: host::real(&path).unwrap_or_else(|_| path.clone()), path }
     }
 
     /// Whether a conversation began here. One that does not say is where its file is.
     fn has(&self, past: &Past) -> bool {
         past.cwd.as_ref().is_none_or(|cwd| {
             let cwd = Path::new(cwd);
-            cwd == self.path || cwd.canonicalize().is_ok_and(|real| real == self.real)
+            cwd == self.path || host::real(cwd).is_ok_and(|real| real == self.real)
         })
     }
 }
@@ -74,13 +75,15 @@ pub struct Kept {
     pub session: String,
 }
 
-/// Those of an agent whose login folder is `home`, and which it had in one of `folders`, or anywhere. Codex keeps all of
-/// its in one place, whatever their folder.
+/// Those of an agent whose login folder is `home`, and which it had in one of `folders`, the first of them first, or
+/// anywhere. Codex keeps all of its in one place, whatever their folder.
 pub fn kept(protocol: Protocol, home: &Path, folders: Option<[&Path; 2]>) -> Vec<Kept> {
     let projects = home.join("projects");
     let files = match (protocol, folders) {
         (Protocol::Claude, Some(folders)) => {
-            BTreeSet::from(folders.map(claude_name)).iter().flat_map(|name| inside(&projects.join(name))).collect()
+            let [asked, real] = folders.map(claude_name);
+            let other = (real != asked).then_some(real);
+            iter::once(asked).chain(other).flat_map(|name| inside(&projects.join(name))).collect()
         }
         (Protocol::Claude, None) => inside(&projects).iter().flat_map(|folder| inside(folder)).collect(),
         (Protocol::Codex, _) => (0..3)
@@ -131,9 +134,17 @@ async fn list(ctx: Ctx, ProjectParams { project_id }: ProjectParams) -> Result<V
             let Some(protocol) = protocol(app, &account)? else { continue };
             let home = accounts::home(app, &account)?;
             let titles = codex_titles(&home);
+            // A folder with two names may have a conversation under both, which is one to its agent.
+            let mut sessions = HashSet::new();
             for kept in kept(protocol, &home, Some([&folder.path, &folder.real])) {
-                let file = kept.file.canonicalize().unwrap_or_else(|_| kept.file.clone());
+                let file = host::real(&kept.file).unwrap_or_else(|_| kept.file.clone());
+                if sessions.contains(&kept.session) {
+                    continue;
+                }
                 let known = found.entry(file).or_insert_with(|| glance(protocol, &kept, &folder, &titles, &account));
+                if known.is_some() {
+                    sessions.insert(kept.session);
+                }
                 if let Some(known) = known.as_mut().filter(|known| !known.account_ids.contains(&account.id)) {
                     known.account_ids.push(account.id);
                 }
@@ -213,13 +224,16 @@ async fn run(ctx: Ctx, asked: RunParams) -> Result<Json<Thread>> {
         };
         let (home, folder) = (accounts::home(app, &account)?, Folder::of(&project));
         let files = kept(protocol, &home, Some([&folder.path, &folder.real]));
-        let Some(Kept { file, session }) = files.into_iter().find(|kept| kept.session == asked.session_id) else {
+        let mut files = files.into_iter().filter(|kept| kept.session == asked.session_id).peekable();
+        if files.peek().is_none() {
             return Err(Error::missing("session", asked.session_id));
-        };
-        let past = read(protocol, File::open(&file)?, |_| false)?;
-        if !is_ours(&past, &folder) {
-            refuse!("transcript cwd: expected {}", project.path);
         }
+        let mut pasts = files.map(|kept| read(protocol, File::open(&kept.file)?, |_| false));
+        let Some(past) = pasts.find(|past| past.as_ref().map_or(true, |past| is_ours(past, &folder))).transpose()?
+        else {
+            refuse!("transcript cwd: expected {}", project.path);
+        };
+        let session = asked.session_id;
         let title = codex_titles(&home).remove(&session).or(past.title.clone());
         let Some(subject) = past.subject() else { refuse!("this transcript has no prompt to import") };
         let mut thread = threads::blank(Time::now(), &account, project.path.clone());
@@ -258,8 +272,17 @@ fn bring_in(tx: &mut Tx, mut thread: Thread, said: &[Elsewhere]) -> Result<Json<
     Ok(row)
 }
 
+/// A conversation that was deleted has it too, for as long as it can come back.
 fn already(db: &Db, session: &str) -> Result<Option<ThreadId>> {
-    db.one("SELECT id FROM threads WHERE data ->> 'sessionId' = ?1", [session])
+    let named = "SELECT id FROM threads WHERE data ->> 'sessionId' = ?1
+        UNION ALL SELECT id FROM trash WHERE data ->> 'sessionId' = ?1";
+    if let Some(thread) = db.one(named, [session])? {
+        return Ok(Some(thread));
+    }
+    // One of an account that its conversation left, and may come back to.
+    let left = "SELECT substr(documents.id, 6) FROM documents, json_each(data, '$.saved') AS saved
+                WHERE documents.id GLOB 'left/*' AND saved.value ->> 'session' = ?1";
+    db.one(left, [session])
 }
 
 fn free(db: &Db, session: &str) -> Result<()> {
@@ -276,6 +299,6 @@ fn allowed() -> Result<()> {
     Ok(())
 }
 
-fn moment(iso: &str) -> Time {
+pub fn moment(iso: &str) -> Time {
     iso.parse::<jiff::Timestamp>().map_or(Time::default(), |at| Time(at.as_millisecond()))
 }

@@ -9,7 +9,8 @@ pub use categories::{
     CATEGORIES, add_category, order_categories, remove_category, rename_category, same, set_category,
 };
 pub use folders::{Disks, folder, folder_of, kind, look_at, there_is};
-pub use listed::{add, at, drafts};
+pub use icon::sweep as find_icons;
+pub use listed::{add, at, drafts, take_over};
 
 use crate::{
     attachments::in_background,

@@ -1,43 +1,59 @@
-//! What an agent is told when a turn begins.
+//! What an agent is told for a turn.
 
-use super::{activity_of, head, history, missed, opening, said, so_far};
-use crate::{brain, error::Result, goals, moves, origin, store::Tx, threads};
+use super::{activity_of, head, history, is_command, opening, said, stopped};
+use crate::{brain, error::Result, goals, origin, plugins, store::Tx, turns};
 use api::{
     TurnId,
     messages::{Attachment, Role},
-    threads::Thread,
-    turns::Handover,
+    turns::{Given, Handover, Turn},
 };
 
-/// What an agent is told for a turn: the prompt, after what was said before when it knows nothing of it.
-pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
-    let message = opening(tx, turn)?;
+/// What a turn asks for, in the words of its agent and without what was said before.
+pub fn request(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
+    let row = tx.get::<Turn>(turn)?;
+    let is_new = turns::session_of(tx, &tx.get(row.thread_id)?, Some(&row))?.session.is_none();
+    asks(tx, opening(tx, turn)?, turn, is_new)
+}
+
+fn asks(tx: &Tx, message: i64, turn: TurnId, is_new: bool) -> Result<(String, Vec<Attachment>)> {
     let ((mut text, attachments), head) = (said(tx, message)?, head(tx, message)?);
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
-    let thread = tx.get::<Thread>(head.thread_id)?;
-    let is_new = thread.session_id.is_none();
     text = brain::expand(tx, head.thread_id, text)?;
-    // A command of the agent has to come first.
-    if !text.starts_with('/') {
-        text = moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
-    }
-    if is_new {
-        text = history::tell(tx, thread.id, message, text)?;
-    } else if let Some(known) = threads::missed_since(tx, &thread)? {
-        text = history::tell_missed(tx, thread.id, known, message, text)?;
+    text = plugins::expand(tx.app, tx, head.thread_id, text)?;
+    if !is_command(&text) {
+        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
     }
     Ok((text, attachments))
 }
 
-/// What a turn has an agent told that knows nothing of its conversation, or not all of it.
+/// The same after what was said before, when its agent knows nothing of it.
+pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
+    let (message, row) = (opening(tx, turn)?, tx.get::<Turn>(turn)?);
+    let its = turns::session_of(tx, &tx.get(row.thread_id)?, Some(&row))?;
+    let is_new = its.session.is_none();
+    let (mut text, mut attachments) = asks(tx, message, turn, is_new)?;
+    // Nothing goes before a command, or it would be none.
+    let is_command = is_command(&text);
+    if is_new || its.missed.is_some() && !is_command {
+        text = history::tell(tx, row.thread_id, its.missed, message, text)?;
+    } else if !is_command {
+        (text, attachments) = stopped::recall(tx, row.thread_id, message, text, attachments)?;
+    }
+    Ok((text, attachments))
+}
+
+/// What a turn on another account has its agent told, and whether it goes on where that account left.
 pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
     let message = opening(tx, turn)?;
-    let thread = tx.get::<Thread>(head(tx, message)?.thread_id)?;
-    if thread.session_id.is_none() {
-        return Ok(so_far(tx, thread.id, message)?.map(|(_, handover)| handover));
+    let turn = tx.get::<Turn>(turn)?;
+    let its = turns::session_of(tx, &tx.get(turn.thread_id)?, Some(&turn))?;
+    let session = if its.session.is_none() { Given::Fresh } else { Given::Resumed };
+    if session == Given::Resumed && its.missed.is_none() {
+        return Ok(None);
     }
-    let Some(known) = threads::missed_since(tx, &thread)? else { return Ok(None) };
-    Ok(missed(tx, thread.id, known, message)?.filter(|told| told.chars > 0))
+    let told = history::so_far(tx, turn.thread_id, its.missed, message)?;
+    let told = told.map(|(_, told)| told).or((session == Given::Resumed).then(Handover::default));
+    Ok(told.map(|told| Handover { session, ..told }))
 }

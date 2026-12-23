@@ -90,7 +90,7 @@ async fn within(
     is_kept: impl Fn(&str) -> bool,
     apply: bool,
 ) -> Result<Vec<Item>> {
-    let Ok(real) = host::canonical(folder) else { return Ok(vec![]) };
+    let Ok(real) = host::real(folder) else { return Ok(vec![]) };
     let is_home = || env::home_dir().is_some_and(|home| key(&home) == key(&real));
     if real.parent().is_none() || is_home() || real.join(".git").exists() {
         let why = "a disk, the home folder or a git checkout is not a scratch folder";

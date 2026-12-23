@@ -54,10 +54,10 @@ async fn a_prompt_that_waits_runs_under_the_permissions_of_its_moment() {
     let thread = core.thread(&folder).await.id;
     let first = core.prompt(thread, "[permission]").await;
     core.hear::<permissions::Requested>(|_| true).await;
-    let next = core.prompt(thread, "[permission] and then").await;
+    core.queue_up(thread, "[permission] and then").await;
     core.change(thread, json!({ "permissionMode": "yolo" })).await;
     assert_eq!(core.finished(first.id).await.status, TurnStatus::Done);
-    let next = core.finished(next.id).await;
+    let next = core.next_end(thread).await;
     assert_eq!((next.status, next.execution.permission_mode), (TurnStatus::Done, PermissionMode::Yolo));
     core.stop().await;
 }

@@ -4,7 +4,7 @@ use super::{UNTITLED, one, request::Request, row, selection};
 use crate::{
     App, context,
     error::{Error, Result},
-    incognito, projects,
+    incognito, plugins, projects,
     providers::Provider,
     router::Ctx,
     store::{Db, Tx, View},
@@ -107,11 +107,11 @@ fn within(project: &Project, cwd: &str) -> Result<String> {
         Error::Because(format!("cwd: {cwd} {why}."), data)
     };
     let folder = Path::new(&project.path).join(cwd);
-    let real = folder.canonicalize().map_err(|_| wrong("does not exist"))?;
+    let real = host::real(&folder).map_err(|_| wrong("does not exist"))?;
     if !real.is_dir() {
         return Err(wrong("is not a folder"));
     }
-    let root = Path::new(&project.path).canonicalize().map_err(|_| wrong("has no project any more"))?;
+    let root = host::real(&project.path).map_err(|_| wrong("has no project any more"))?;
     if real == root || !real.starts_with(root) {
         return Err(wrong("is not inside the project"));
     }
@@ -155,6 +155,7 @@ fn add(
         branch: own.map(|made| made.branch.clone()),
         branch_naming_pending: made_up,
         worktree_start: own.map(|made| made.start.clone()),
+        created_by: plugins::actor(tx),
         ..blank(tx.now, &account, cwd)
     };
     let row = open_new(tx, &thread)?;
@@ -195,12 +196,18 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         session_resume_at: None,
         status: ThreadStatus::Idle,
         running_since: None,
+        request_since: None,
+        waited: None,
+        waiting_since: None,
         context: None,
+        prompt_cache: None,
         open_questions: 0,
         unread: false,
         first_unread_message_id: None,
         archived: false,
         pinned: false,
+        archive_reason: None,
+        created_by: None,
         done_at: None,
         agent_done_at: None,
         archived_at: None,

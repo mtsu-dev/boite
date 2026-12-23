@@ -57,7 +57,7 @@ pub async fn of(ctx: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Ag
     let home = accounts::home(app, &account)?;
     in_background(move || {
         let cwd = Path::new(&thread.cwd);
-        let real = cwd.canonicalize().unwrap_or_else(|_| cwd.into());
+        let real = host::real(cwd).unwrap_or_else(|_| cwd.into());
         let file = kept(Protocol::Claude, &home, Some([cwd, &real])).into_iter().find(|kept| kept.session == session);
         let shape = file.map(|Kept { file, .. }| last_request(&file)).transpose()?;
         Ok(AgentShape { thread_id, session_id, shape: shape.map(shown).unwrap_or_default() })

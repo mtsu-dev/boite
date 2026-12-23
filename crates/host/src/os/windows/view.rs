@@ -210,8 +210,8 @@ impl Canvas {
             slice::from_raw_parts(self.pixels, across * down * 4)
         };
         let rows = all.chunks_exact(across * 4).skip(top as usize).take(height as usize);
-        let seen = rows.flat_map(|row| row.chunks_exact(4).skip(left as usize).take(width as usize));
-        seen.flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect()
+        let seen = rows.flat_map(|row| row.as_chunks::<4>().0.iter().skip(left as usize).take(width as usize));
+        seen.flat_map(|&[blue, green, red, _]| [red, green, blue]).collect()
     }
 }
 

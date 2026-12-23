@@ -7,6 +7,7 @@ mod assets;
 mod lock;
 mod reach;
 mod relay;
+mod sealed;
 mod socket;
 mod strangers;
 mod who;
@@ -14,16 +15,20 @@ mod who;
 use crate::{
     App, Caller,
     artifacts::views,
-    browser,
+    browser, contacts,
     disk::write_private,
     error::{Error, log},
-    group,
-    import::Import,
+    group::{
+        self,
+        ask::{PEER, named},
+    },
+    import::{Import, Mode, keeper},
     incognito, logs, mcp,
     mochis::{self, triggers::webhook},
     policy,
+    providers::updates,
     router::Routes,
-    settings,
+    settings, speech,
     store::Tx,
     tickets, token, turns, update,
 };
@@ -37,13 +42,13 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER, VARY},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CONTENT_TYPE, HeaderValue, ORIGIN, RETRY_AFTER, VARY},
     server::conn::http1,
     service::service_fn,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lock::Lock;
-use reach::Listening;
+use reach::{Door, Listening};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use std::{
@@ -58,8 +63,8 @@ use strangers::Strangers;
 use tokio::{net::TcpStream, sync::watch, time::timeout};
 
 pub use about::{hostname, machine_name};
-pub use answers::{Body, reply, whole};
-pub use reach::Reach;
+pub use answers::{Body, reply, text, whole};
+pub use reach::{Reach, rank};
 pub(crate) use who::LOOPBACK;
 pub use who::bearer;
 
@@ -84,15 +89,19 @@ pub enum Ending {
     Update,
 }
 
+/// Ends the core only if no agent works.
+const IF_IDLE: &str = "/shutdown-if-idle";
+
 pub fn routes(routes: &mut Routes) {
     routes.write::<Shutdown>(|tx, _| Ok(end(tx, Ending::All)));
     // Whoever started it does it again: the desktop app, or a service.
     routes.write::<Restart>(|tx, _| Ok(end(tx, Ending::Core)));
 }
 
-/// Whether a path is how machines of a group reach one another.
+/// Whether a path is how machines come into a group, and clients go from one to another. What machines ask of each other
+/// is looked at [there](group::hear): some are linked without a group.
 fn is_of_group(path: &str) -> bool {
-    matches!(path, group::ASK | group::JOIN) || path.starts_with(relay::ROUTE)
+    path == group::JOIN || path.starts_with(relay::ROUTE)
 }
 
 fn end(tx: &mut Tx, what: Ending) -> Done {
@@ -145,10 +154,16 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let listener = reach::listen(&start, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
+    // Whoever had this folder before this core left it all that is here.
+    let is_own = |import: &Import| same_file(import.folder, dir);
+    let import = start.import.filter(|import| !is_own(import)).or_else(|| Import::next(dir));
+    if import.is_some_and(|import| import.mode == Mode::Next) {
+        keeper::release(dir).await;
+    }
 
-    let Start { host, public_url, import, channel, .. } = start;
-    let app = App::open(dir, program, format!("http://{}", reach::here(address)), channel, import).await?;
-    update::settle(app).map_err(Error::into_anyhow)?;
+    let Start { host, public_url, channel, .. } = start;
+    let endpoint = (format!("http://{}", reach::here(address)), token.clone());
+    let app = App::open(dir, program, endpoint, channel, import).await?;
     if let Some(url) = public_url {
         let change = Map::from_iter([("publicUrl".into(), url.into())]);
         app.write(|tx| settings::set(tx, change)).map_err(Error::into_anyhow)?;
@@ -164,17 +179,23 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
         version: info.version.clone(),
     };
     write_private(&record, &serde_json::to_vec(&written)?)?;
+    // Whatever fails before this, a new core gives the place back.
+    update::settle(app).map_err(Error::into_anyhow)?;
     let chosen = env::var_os("BOITE_UI_DIR").filter(|ui| !ui.is_empty());
     let ui = chosen.map_or_else(|| program.with_file_name("ui"), PathBuf::from);
     let server: &'static Server = Box::leak(Box::new(Server { app, token, info, ui, strangers: Strangers::new() }));
     log!(Info, "Boite {} started on {address}, process {}", server.info.version, server.info.pid);
     // Whoever started it may have stopped listening.
     let _ = writeln!(io::stdout(), "boite-core ready {}", app.url);
-    let here = Listening::open(server, listener);
+    let here = Listening::open(server, listener, Door::Everybody);
     tokio::spawn(reach::follow(server, host.is_some()));
     let ending = server.ended().await;
     close(app, ending, here).await;
     Ok(ending)
+}
+
+fn same_file(one: &Path, other: &Path) -> bool {
+    host::real(one).is_ok_and(|one| host::real(other).is_ok_and(|other| one == other))
 }
 
 async fn close(app: &'static App, ending: Ending, here: Listening) {
@@ -185,12 +206,16 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     browser::stop(app).await;
     if ending == Ending::All {
         turns::abandon(app);
-        incognito::sweep(app);
         app.host.stop().await;
+        let _ = incognito::sweep(app).await;
     }
     // Every connection holds on to this until it said goodbye.
     let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;
     drop(here);
+    if ending != Ending::All {
+        // The host goes on with the agents. A voice model is of no use to anybody, and holds gigabytes and our file.
+        speech::close(app).await;
+    }
     log!(Info, "ended: {ending:?}");
     logs::close().await;
 }
@@ -205,13 +230,21 @@ impl Server {
     }
 
     /// `closed` changes when the door this came through does.
-    async fn connect(&'static self, stream: TcpStream, from: IpAddr, mut closed: watch::Receiver<()>) {
+    async fn connect(&'static self, stream: TcpStream, from: IpAddr, mut closed: watch::Receiver<()>, door: Door) {
         // Words of an answer are worth more at once than together.
         let _ = stream.set_nodelay(true);
-        let door = closed.clone();
-        let answer = service_fn(move |request| {
-            let door = door.clone();
-            async move { Ok::<_, Infallible>(self.answer(request, from, door).await) }
+        let ending = closed.clone();
+        let answer = service_fn(move |request: Request<Incoming>| {
+            let ending = ending.clone();
+            async move {
+                let is_let_in = door == Door::Everybody || contacts::lets_in(request.uri().path(), from);
+                let answer = if is_let_in {
+                    self.answer(request, from, ending).await
+                } else {
+                    reply(StatusCode::NOT_FOUND, &json!({ "error": "not found" }))
+                };
+                Ok::<_, Infallible>(answer)
+            }
         });
         let connection = http1::Builder::new().timer(TokioTimer::new()).serve_connection(TokioIo::new(stream), answer);
         // A client that goes away in the middle is no concern of ours.
@@ -229,6 +262,9 @@ impl Server {
     ) -> Response<Body> {
         match (request.method(), request.uri().path()) {
             (_, "/rpc") => socket::upgrade(self, request, from, door, None),
+            (&Method::POST, group::ASK) if contacts::is_one(self.app, named(request.headers(), PEER)) => {
+                self.contact(request, from, door).await
+            }
             (_, path) if is_of_group(path) && policy::forbids(Rule::NetworkGroups) => {
                 reply(StatusCode::FORBIDDEN, &json!({ "error": "forbidden" }))
             }
@@ -243,11 +279,14 @@ impl Server {
                 StatusCode::OK,
                 &json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null }),
             ),
-            (&Method::POST, path @ ("/shutdown" | "/shutdown-for-update" | "/shutdown-if-idle")) => {
-                let near = self.origin(request.headers(), from).is_none();
-                self.end(path, request.headers(), near)
+            (method, "/shutdown" | "/shutdown-for-update" | IF_IDLE) if method != Method::POST => {
+                let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path takes a POST." }));
+                answer.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
+                answer
             }
+            (_, "/shutdown" | "/shutdown-for-update" | IF_IDLE) => self.end(&request, from),
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
+            (&Method::POST, contacts::JOIN) | (&Method::GET, contacts::LINK) => self.contact(request, from, door).await,
             (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
             (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
@@ -305,7 +344,7 @@ impl Server {
             match group::hear(self.app, request).await {
                 Ok(heard) => {
                     drop(knock);
-                    return heard.answer(self.app).await;
+                    return heard.answer(self.app).await.reply();
                 }
                 Err(refusal) => refusal,
             }
@@ -314,6 +353,32 @@ impl Server {
             knock.refused().await;
         }
         refusal
+    }
+
+    /// The machine of somebody else speaks: a contact, or one that comes with an invitation.
+    async fn contact(
+        &'static self,
+        request: Request<Incoming>,
+        from: IpAddr,
+        door: watch::Receiver<()>,
+    ) -> Response<Body> {
+        let from = self.origin(request.headers(), from).unwrap_or(from);
+        let Some(knock) = self.strangers.knock(from) else { return too_many() };
+        let answer = match request.uri().path() {
+            contacts::JOIN => contacts::welcome(self.app, request).await,
+            contacts::LINK => contacts::greet(self.app, request, door),
+            _ => match contacts::hear(self.app, request).await {
+                Ok(heard) => {
+                    drop(knock);
+                    return heard.answer(self.app).await.reply();
+                }
+                Err(refusal) => refusal,
+            },
+        };
+        if answer.status() == StatusCode::FORBIDDEN {
+            knock.refused().await;
+        }
+        answer
     }
 
     /// An agent of this machine speaks to its MCP servers.
@@ -326,19 +391,36 @@ impl Server {
         }
     }
 
-    fn end(&self, path: &str, headers: &HeaderMap, near: bool) -> Response<Body> {
-        if !near || !bearer(headers).is_some_and(|token| self.is_owner(token)) {
-            return reply(
-                StatusCode::UNAUTHORIZED,
-                &json!({ "error": "Only the owner can end the core, and only from this machine." }),
-            );
+    /// Ends the core for its owner, who speaks from this machine and names the process that is to end: another one may
+    /// have taken its place since they looked.
+    fn end(&self, request: &Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let no = |status, why| reply(status, &json!({ "error": why }));
+        if self.origin(request.headers(), from).is_some() {
+            return no(StatusCode::FORBIDDEN, "The core only ends from its own machine.");
         }
-        let busy = || self.app.read(|view| turns::schedule(view)).is_ok_and(|schedule| !schedule.running.is_empty());
-        if path == "/shutdown-if-idle" && busy() {
-            return reply(StatusCode::CONFLICT, &json!({ "error": "An agent is running." }));
+        if !bearer(request.headers()).is_some_and(|token| self.is_owner(token)) {
+            return no(StatusCode::UNAUTHORIZED, "Only the owner can end the core.");
         }
-        self.app.ending.send_replace(Some(if path == "/shutdown" { Ending::All } else { Ending::Core }));
+        let (path, ending) = (request.uri().path(), *self.app.ending.borrow());
+        let is_now = path == "/shutdown";
+        let pid = request.uri().query().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("pid=")));
+        if !is_now && pid != Some(&self.info.pid.to_string()) {
+            return no(StatusCode::PRECONDITION_FAILED, "pid must name the process of this core.");
+        }
+        if path == IF_IDLE && (ending == Some(Ending::All) || ending.is_none() && self.is_busy()) {
+            return no(StatusCode::CONFLICT, "Agents are at work. Try again once they are done.");
+        }
+        if !is_now && !updates::are_done(self.app) {
+            return no(StatusCode::CONFLICT, "An agent is being updated. Try again once it is.");
+        }
+        self.app.ending.send_replace(Some(if is_now { Ending::All } else { ending.unwrap_or(Ending::Core) }));
         reply(StatusCode::ACCEPTED, &json!({ "ok": true, "pid": self.info.pid }))
+    }
+
+    /// Whether a turn runs or waits to, or something that an agent left running does.
+    fn is_busy(&self) -> bool {
+        let is_quiet = self.app.read(|view| Ok(turns::is_quiet(view)? && turns::schedule(view)?.queued.is_empty()));
+        !is_quiet.unwrap_or(false)
     }
 }
 

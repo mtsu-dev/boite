@@ -20,6 +20,7 @@ mod templates;
 mod values;
 
 pub use notices::GUIDE;
+pub use templates::take_over as take_over_templates;
 
 use crate::{
     error::{Error, Result},
@@ -178,24 +179,36 @@ pub fn news(tx: &mut Tx, root: ThreadId) -> Result<Option<(String, String)>> {
 
 /// A core starts. Its runs go on, unless somebody closed the last one or it was long ago.
 pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
-    for mut run in tx.rows::<Run>("WHERE state = 'running'", [])? {
+    for run in tx.rows::<Run>("WHERE state = 'running'", [])? {
         let recent = "SELECT 1 FROM runs JOIN threads ON threads.id = runs.id
                        WHERE parent = ?1 AND runs.data ->> 'seen' > ?2 LIMIT 1";
         let is_recent = run.updated_at > old || tx.one::<i64>(recent, (run.root_thread_id, old))?.is_some();
-        if closed || !is_recent {
-            advance::interrupt(&mut run, tx.now);
-        }
-        change(tx, run)?;
+        go_on(tx, run, !closed && is_recent)?;
     }
     Ok(())
 }
 
-/// Takes over a run of the core before this one. It is over, for nobody here works on its steps.
-pub fn take_over(tx: &mut Tx, mut run: Run, why: &str) -> Result<()> {
-    if matches!(run.status, RunStatus::Running | RunStatus::Paused) {
+fn go_on(tx: &mut Tx, mut run: Run, is_recent: bool) -> Result<()> {
+    if !is_recent {
+        advance::interrupt(&mut run, tx.now);
+    }
+    change(tx, run)
+}
+
+/// The runs that a conversation started in the core before this one go on, once it is here with all who work on them.
+pub fn came_in(tx: &mut Tx, root: ThreadId, is_recent: bool) -> Result<()> {
+    let runs = tx.rows::<Run>("WHERE thread = ?1 AND state = 'running'", [root])?;
+    runs.into_iter().try_for_each(|run| go_on(tx, run, is_recent))
+}
+
+/// Takes over a run of the core before this one. If there is a reason `why`, it is over: nobody here works on its steps.
+/// Whoever has not heard of one that ended before `old` never will.
+pub fn take_over(tx: &mut Tx, mut run: Run, why: Option<&str>, old: Time) -> Result<()> {
+    let is_open = matches!(run.status, RunStatus::Running | RunStatus::Paused);
+    if let Some(why) = why.filter(|_| is_open) {
         advance::stop(&mut run, why, tx.now);
     }
-    run.delivered = true;
+    run.delivered |= why.is_some() || !is_open && run.updated_at < old;
     tx.put(&run)
 }
 

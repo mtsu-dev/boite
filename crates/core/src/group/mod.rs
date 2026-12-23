@@ -7,14 +7,18 @@
 //!
 //! A machine comes in with an [invitation](join). A client goes [from one to another](clients) with its own key or a
 //! ticket, or [through](relay) one that reaches the other.
+//!
+//! Two machines that are in no group are [linked](links) by hand, for their agents alone.
 
 pub mod ask;
+mod bridge;
 mod clients;
 mod join;
+pub mod links;
 mod merge;
 mod notify;
 mod operations;
-mod readers;
+pub mod readers;
 mod roster;
 pub mod seal;
 mod tickets;
@@ -25,13 +29,12 @@ pub use ask::{ROUTE as ASK, first, hear};
 pub use clients::{admit, end, refuse_removed, sign_in};
 pub use join::{ROUTE as JOIN, unknown, welcome};
 pub use notify::{away, forward, subscribed};
-pub use readers::may_read;
 pub use roster::{Member, Roster};
 pub use tickets::enter;
 pub use visits::{call, has_answered, visit};
 
 use crate::{
-    App, Caller, devices,
+    App, Caller, contacts, devices,
     error::{Error, Result, log, refuse},
     router::{Ctx, Routes},
     server,
@@ -49,6 +52,7 @@ use api::{
     },
     rules::{Items, MachineId, Origin},
 };
+use bridge::Carriers;
 use futures_util::future::join_all;
 use parking_lot::Mutex;
 use roster::{Admission, Card, Served};
@@ -72,6 +76,7 @@ const FAREWELL: Duration = Duration::from_secs(6);
 pub struct Live {
     peers: Mutex<HashMap<String, Peer>>,
     invited: Mutex<HashMap<String, join::Invited>>,
+    carriers: Carriers,
     /// Rung when a machine or a device may have been sent away.
     changed: watch::Sender<()>,
 }
@@ -111,7 +116,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Invite>(|tx, _| join::invite(tx));
     routes.call::<Join, _>(join::enter);
     clients::routes(routes);
-    readers::routes(routes);
+    links::routes(routes);
 }
 
 /// The list, if this machine is in a group.
@@ -192,15 +197,17 @@ fn change(tx: &mut Tx, change: impl FnOnce(&Tx, &mut Roster, u64) -> Result<()>)
 /// Writes the list down. Whoever it does not let in any more goes, and every other machine is to hear of it.
 fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     let app = tx.app;
+    let face = contacts::face(tx)?;
     tx.put_document(DOCUMENT, &roster)?;
+    if contacts::face(tx)? != face {
+        contacts::tell_all(tx)?;
+    }
     clients::settle(tx, roster)?;
     mail::settle(tx)?;
     far::settle(tx)?;
     tx.execute("DELETE FROM timers WHERE what LIKE '{\"Visit\":%'", [])?;
-    let own = &app.keys.id;
-    let others = roster.into_iter().flat_map(Roster::members).map(|member| &member.card.core_id);
-    for id in others.filter(|id| *id != own) {
-        timers::set(tx, &Timer::Visit(id.clone()), tx.now)?;
+    for other in links::machines(tx, app)? {
+        timers::set(tx, &Timer::Visit(other.card.core_id), tx.now)?;
     }
     if roster.is_none() {
         tx.put_document(SEEN, &BTreeMap::<String, Time>::new())?;
@@ -215,6 +222,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
         }
         drop(peers);
         stir(app);
+        bridge::settle(app);
         // A group is reached through the tailnet, which is open for nothing else.
         app.reach.asked.notify_one();
     });

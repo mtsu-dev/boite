@@ -14,6 +14,19 @@ pub fn write_whole(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     fs::rename(part, path)
 }
 
+/// The same in a folder that is there, for what the next start depends on: a power cut right after leaves it whole.
+pub fn write_lasting(path: &Path, content: &[u8]) -> io::Result<()> {
+    let part = part(path);
+    let mut file = File::create(&part)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    fs::rename(part, path)?;
+    // Its name is written with the folder.
+    #[cfg(unix)]
+    File::open(path.parent().unwrap_or(path))?.sync_all()?;
+    Ok(())
+}
+
 /// The same in a folder that is there, for a file that only this user can read.
 pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     let part = part(path);
@@ -23,6 +36,14 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(&part)?.write_all(content)?;
     fs::rename(part, path)
+}
+
+/// The same for a file that may be there: whoever could read it still can, and nobody else.
+pub fn write_like(path: &Path, content: &[u8]) -> io::Result<()> {
+    let rights = fs::metadata(path).map(|now| now.permissions());
+    fs::create_dir_all(path.parent().unwrap_or(path))?;
+    write_private(path, content)?;
+    rights.map_or(Ok(()), |rights| fs::set_permissions(path, rights))
 }
 
 /// Who may read and write a file. Git writes one anew without them: it only knows who may run it.
@@ -62,4 +83,22 @@ fn part(path: &Path) -> PathBuf {
 /// What all the spellings of a path have in common, for a disk that does not tell small letters from capitals.
 pub fn key(path: &str) -> String {
     if cfg!(windows) { path.to_lowercase() } else { path.into() }
+}
+
+/// Copies a folder with all that is below. A link stays one, and leads where it led.
+pub fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, from, to) = (entry.file_type()?, entry.path(), to.join(entry.file_name()));
+        if kind.is_symlink() {
+            let there = fs::read_link(&from)?;
+            if from.is_dir() { host::link_folder(&there, &to)? } else { host::link_file(&there, &to)? }
+        } else if kind.is_dir() {
+            copy_folder(&from, &to)?;
+        } else if kind.is_file() {
+            fs::copy(from, to)?;
+        }
+    }
+    fs::set_permissions(to, fs::metadata(from)?.permissions())
 }

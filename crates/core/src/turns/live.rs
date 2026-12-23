@@ -1,67 +1,99 @@
-//! What a person chooses while a turn runs: that turn takes it too, where its agent can. What the agent may do does not
-//! wait for its next turn: where it cannot be told, the same turn stops and goes on under the new permissions.
+//! What a person changes of a conversation while its turn runs.
+//!
+//! An effort and a speed reach the turn when its agent takes them on the way, or else the next one. The permissions never
+//! wait: an agent that cannot change them stops, and goes on with the same turn under the new ones.
 
-use super::{active, review, run::Run, tell};
+use super::{active, begin::opening, run::Run, session, switched, tell};
 use crate::{asks, error::Result, store::Tx};
-use agents::{Codec, Command, Out, Prompt, Protocol, Session};
+use agents::{Codec, Command, Out, Session};
 use api::{
     TurnId,
     threads::Thread,
-    turns::{Execution, Turn, TurnStatus},
+    turns::{StartedOn, Turn, TurnStatus},
 };
 
-/// The conversation was `before` until now.
-pub fn change(tx: &mut Tx, before: &Thread, after: &Thread) -> Result<()> {
-    let mode = after.permission_mode;
-    let is_other_mode = mode != before.permission_mode;
-    let is_same_agent = (after.account_id, &after.model) == (before.account_id, &before.model);
-    let is_only_mode = is_same_agent && (&after.effort, &after.speed) == (&before.effort, &before.speed);
-    let hears = tx.app.providers.get(&before.provider_id)?.protocol.is_some_and(Protocol::adapts_at_work);
-    for mut turn in active(tx, after.id)? {
-        let is_running = turn.status == TurnStatus::Running;
-        let was_next = turn.execution.selection_version == before.selection_version;
-        let now = &mut turn.execution;
-        if is_running && is_other_mode || is_only_mode && was_next {
-            now.permission_mode = mode;
-        }
-        if is_running && is_same_agent && was_next && hears {
-            (now.effort, now.speed) = (after.effort.clone(), after.speed.clone());
-        }
-        if was_next && (is_only_mode || is_running && is_same_agent && hears) {
-            now.selection_version = after.selection_version;
-        }
-        tx.put(&turn)?;
-        if is_running {
-            if is_other_mode && hears {
-                asks::settle_by_mode(tx, after.id, mode)?;
+/// A person chose something else than what a conversation was on `before`.
+pub fn chosen(tx: &mut Tx, before: &Thread, thread: &Thread) -> Result<()> {
+    let is_same = (before.account_id, &before.model) == (thread.account_id, &thread.model);
+    let mode_only = is_same && (&before.effort, &before.speed) == (&thread.effort, &thread.speed);
+    for turn in active(tx, thread.id)? {
+        let is_known = turn.execution.selection_version == before.selection_version;
+        if turn.status != TurnStatus::Running {
+            if mode_only && is_known {
+                take(tx, turn.id, thread)?;
             }
-            review(tx, after.id);
+            continue;
+        }
+        let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
+        if tx.one::<i64>(at_work, (thread.id, turn.id))?.is_some() {
+            session::review(tx, thread.id);
+        } else if is_same && is_known {
+            // Its agent is not told yet, so it starts on this.
+            take(tx, turn.id, thread)?;
+            switched::say_again(tx, turn.id, Some(thread.effort.clone()))?;
         }
     }
     Ok(())
 }
 
-impl Run {
-    /// Tells the agent what changed for the turn it works on.
-    pub fn follow(&mut self, tx: &Tx, turn: TurnId, codec: &mut dyn Codec, out: &mut Out) -> Result<()> {
-        let Execution { permission_mode, effort, speed, .. } = tx.get::<Turn>(turn)?.execution;
-        let wanted = Session { permission_mode, effort, speed, ..self.session.clone() };
-        if wanted == self.session {
-            return Ok(());
-        }
-        if self.protocol.adapts_at_work() && codec.adapt(&self.session, &wanted, out) {
-            self.session = wanted;
-        } else if wanted.permission_mode != self.session.permission_mode {
-            codec.command(Command::Interrupt, out);
-            (self.interrupted, self.starts_over) = (true, true);
-        }
-        Ok(())
-    }
+fn take(tx: &mut Tx, turn: TurnId, thread: &Thread) -> Result<()> {
+    let change = |turn: &mut Turn| {
+        let on = &mut turn.execution;
+        (on.effort, on.speed) = (thread.effort.clone(), thread.speed.clone());
+        (on.permission_mode, on.selection_version) = (thread.permission_mode, thread.selection_version);
+    };
+    tx.edit(turn, change).map(drop)
 }
 
-/// The agent stopped for its new permissions, and takes the same turn up again.
+/// Has the agent of a turn go on with what its conversation is on now. Says whether it has to stop for that.
+pub fn follow(tx: &mut Tx, run: &mut Run, codec: &mut dyn Codec, turn: TurnId, out: &mut Out) -> Result<bool> {
+    let (thread, turn) = (tx.get::<Thread>(run.thread)?, tx.get::<Turn>(turn)?);
+    let on = &turn.execution;
+    // An effort means nothing on another model, and what was chosen before the turn began was not for it.
+    let is_same = (on.account_id, &on.model) == (thread.account_id, &thread.model);
+    let is_for_it = is_same && run.chosen != thread.selection_version;
+    let (effort, speed) = if is_for_it { (&thread.effort, &thread.speed) } else { (&on.effort, &on.speed) };
+    let wanted = (effort.clone(), speed.clone(), thread.permission_mode);
+    if wanted == (on.effort.clone(), on.speed.clone(), on.permission_mode) {
+        return Ok(false);
+    }
+    let (effort, speed, permission_mode) = wanted;
+    let wanted = Session { effort, speed, permission_mode, ..run.session.clone() };
+    let now = codec.adapt_now(&run.session, &wanted, out);
+    tx.edit(turn.id, |turn: &mut Turn| {
+        let on = &mut turn.execution;
+        if (&on.effort, &on.speed) != (&now.effort, &now.speed) {
+            let started_on = StartedOn { effort: on.effort.clone(), speed: on.speed.clone() };
+            on.started_on.get_or_insert(started_on);
+            (on.effort, on.speed) = (now.effort.clone(), now.speed.clone());
+        }
+        on.permission_mode = now.permission_mode;
+        if is_same && now == wanted {
+            on.selection_version = thread.selection_version;
+        }
+    })?;
+    if now.permission_mode != run.session.permission_mode {
+        asks::settle_by_mode(tx, thread.id, now.permission_mode)?;
+    }
+    run.session = now;
+    Ok(run.session.permission_mode != wanted.permission_mode)
+}
+
+/// The agent stopped, and is told to go on.
 pub fn go_on(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    let text = "Boite stopped this turn because the person changed what you may do without asking. Your session and the \
-                results of your tool calls are kept. Continue the task where you stopped.";
-    tell(tx, turn.thread_id, &Command::Prompt(Prompt { text: text.into(), ..Prompt::default() }))
+    let thread = tx.get::<Thread>(turn.thread_id)?;
+    let turn = tx.edit(turn.id, |turn: &mut Turn| turn.execution.permission_mode = thread.permission_mode)?;
+    let mut command = opening(tx, &turn)?;
+    if let Command::Prompt(prompt) = &mut command
+        && thread.session_id.is_some()
+    {
+        let mode = serde_json::to_value(thread.permission_mode)?;
+        prompt.text = format!(
+            "The user set permission mode to {}. Resume where you stopped, keeping later instructions.\n\nRequest for \
+             reference:\n{}",
+            mode.as_str().unwrap_or_default(),
+            prompt.text
+        );
+    }
+    tell(tx, thread.id, &command)
 }

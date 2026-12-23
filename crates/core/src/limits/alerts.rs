@@ -8,19 +8,17 @@ use crate::{
     timers::{self, Timer},
 };
 use api::{
-    Time,
-    accounts::{Period, Quota, QuotaAlert, QuotaStatus, QuotasUpdated, SetAlertParams, Window},
+    AccountId, Time,
+    accounts::{Account, Period, Quota, QuotaAlert, QuotaStatus, QuotasUpdated, SetAlertParams, Window},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, str::FromStr, time::Duration};
 
 const DOCUMENT: &str = "limits.alerts";
 /// Nobody looks, so somebody has to: this often, while there is an alert.
 const EVERY: Duration = Duration::from_secs(300);
 /// How far above a share a window has to come back before that share is worth another word.
 const BACK: f64 = 10.0;
-/// How many shares one period can have.
-const MOST: usize = 6;
 
 type Alerts = BTreeMap<String, Alert>;
 
@@ -104,26 +102,20 @@ pub fn title(alert: &QuotaAlert) -> String {
 }
 
 pub fn set(tx: &mut Tx, asked: SetAlertParams) -> Result<Vec<Quota>> {
-    let SetAlertParams { account_id, period, mut thresholds } = asked;
-    thresholds.sort_unstable_by(|one, other| other.cmp(one));
-    if thresholds.len() > MOST
-        || thresholds.iter().any(|share| *share > 99)
-        || thresholds.windows(2).any(|two| two[0] == two[1])
-    {
-        let what = format!("quotas.alert thresholds must be at most {MOST} different whole numbers from 0 to 99");
-        return Err(Error::Invalid(what));
-    }
+    let SetAlertParams { account_id, period, thresholds } = asked;
     let rows = all(tx, tx.app)?;
     let row = rows.iter().find(|row| row.account_id == account_id);
-    if row.is_none() && !thresholds.is_empty() {
+    let mut alerts: Alerts = tx.document(DOCUMENT)?;
+    // One that is not there any more can still be turned off.
+    if row.is_none() && !(thresholds.is_empty() && alerts.contains_key(&account_id)) {
         let what = if account_id.starts_with("proxy:") {
             "is not an entry the gateway reports now"
         } else {
+            tx.get::<Account>(AccountId::from_str(&account_id).map_err(|_| Error::missing("account", &account_id))?)?;
             "has no row in quotas.list now"
         };
         return Err(Error::Invalid(format!("quotas.alert accountId {account_id} {what}")));
     }
-    let mut alerts: Alerts = tx.document(DOCUMENT)?;
     let alert = alerts.entry(account_id.clone()).or_default();
     alert.set.insert(period, thresholds);
     alert.set.retain(|_, shares| !shares.is_empty());

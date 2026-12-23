@@ -306,10 +306,13 @@ pub async fn head(app: &'static App, project: &Project, folder: &str) -> Result<
 }
 
 /// Where a new branch of a subagent starts, at its first turn or after one that left nothing: with what its parent has
-/// now, or what the project has here if that works on another machine.
+/// now, or what the project has here if that works in another one or on another machine.
 fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<String>> {
     Ok(match thread.parent_thread_id {
-        Some(parent) => Some(db.get::<Thread>(parent)?.cwd),
+        Some(parent) => {
+            let parent = db.get::<Thread>(parent)?;
+            Some(if parent.project_id == thread.project_id { parent.cwd } else { project.path.clone() })
+        }
         None => far::guest(db, thread.id)?.map(|_| project.path.clone()),
     })
 }

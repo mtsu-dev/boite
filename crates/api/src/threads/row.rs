@@ -9,12 +9,23 @@ use crate::{
     is_false,
     moves::{MachineMove, Notice, PendingMove},
     none,
+    plugins::Actor,
     pulls::PullRequestWatch,
     team::Machine,
     turns::{Recovery, Retry},
     worktrees::{FolderGone, Start, WorktreeRemoved},
 };
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ArchiveReason {
+    Plugin {
+        archived_at: Time,
+        #[serde(flatten)]
+        by: Actor,
+    },
+}
 
 /// A row of the sidebar. The journal keeps it as the JSON clients receive, so a list is read without being decoded.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,8 +88,18 @@ pub struct Thread {
     pub status: ThreadStatus,
     #[serde(default)]
     pub running_since: Option<Time>,
+    /// When what goes on now was asked for. The turns that Boite adds to carry it on do not change it.
+    #[serde(default)]
+    pub request_since: Option<Time>,
+    /// For how many milliseconds the turn that runs stood on a person, until `waiting_since`.
+    #[serde(default)]
+    pub waited: Option<u64>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub waiting_since: Option<Time>,
     #[serde(default)]
     pub context: Option<Context>,
+    #[serde(default)]
+    pub prompt_cache: Option<PromptCache>,
     #[serde(default)]
     pub open_questions: u32,
     pub unread: bool,
@@ -94,6 +115,12 @@ pub struct Thread {
     pub agent_done_at: Option<Time>,
     #[serde(default)]
     pub archived_at: Option<Time>,
+    /// Who put it away, when it was no person.
+    #[serde(default, skip_serializing_if = "none")]
+    pub archive_reason: Option<ArchiveReason>,
+    /// The plugin that made it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub created_by: Option<Actor>,
     /// Off the lists until then.
     #[serde(default)]
     pub snoozed_until: Option<Time>,
@@ -208,6 +235,33 @@ pub struct Context {
     pub tokens: u64,
     pub window: Option<u64>,
     pub at: Time,
+}
+
+/// How long the provider of an agent keeps what it was told. A prompt that comes in time is read from there, for a
+/// tenth of the price.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptCache {
+    /// When it was last used, which each use starts again.
+    pub at: Time,
+    pub ttl_seconds: u32,
+    /// The provider may keep it until then, and does not promise it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub max_seconds: Option<u32>,
+    pub source: CacheSource,
+    /// What the last turn read from it.
+    pub read_tokens: u64,
+    /// Another model or another account has none of it.
+    pub model: Option<String>,
+    pub account_id: AccountId,
+}
+
+/// Who says how long it is kept: the agent, or what its provider publishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CacheSource {
+    Reported,
+    Documented,
 }
 
 /// What the processes of a conversation use.

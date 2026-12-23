@@ -2,7 +2,7 @@
 
 use crate::{
     brain,
-    core::{Core, Folder, words},
+    core::{Core, Folder, sh, words},
     mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
     team::alone,
 };
@@ -20,9 +20,9 @@ use std::fs;
 
 /// A script that the agent of a pass runs, and that waits for the file `go`.
 fn script(folder: &Folder, commands: &str) -> String {
-    let (path, place) = (folder.path().join("look.sh"), folder.path().display());
+    let (path, place) = (folder.path().join("look.sh"), sh(folder.path()));
     let waits = "while [ ! -e go ]; do sleep 0.02; done; rm go";
-    fs::write(&path, format!("cd {place}\n{commands}\n{waits}\n")).unwrap();
+    fs::write(&path, format!("cd '{place}'\n{commands}\n{waits}\n")).unwrap();
     format!("/run sh {}", path.display())
 }
 
@@ -94,7 +94,7 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
     );
 
     // The same again is no news. What it wrote in the folder of its mochi is undone, and told.
-    let wrote = script(&folder, &format!("echo I was here > '{}/MEMORY.md'", brain.path));
+    let wrote = script(&folder, &format!("echo I was here > '{}/MEMORY.md'", sh(brain.path.as_ref())));
     go(&folder);
     let mut core = back_later(core, &folder, &missed(&tray)).await;
     core.subscribe(thread).await;

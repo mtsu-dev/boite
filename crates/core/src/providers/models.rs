@@ -18,6 +18,7 @@ use api::{
     accounts::Account,
     installs::CatalogsDropped,
     providers::{Catalog, Model, ProbeParams, Probed},
+    threads::Thread,
 };
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
@@ -86,6 +87,22 @@ pub fn blind(db: &Db, provider: &Provider, account: AccountId, model: Option<&st
 /// Whether the file of a provider names its models. One that only has a `default` leaves the list to the agent.
 pub fn are_named(provider: &Provider) -> bool {
     provider.models.iter().any(|model| model.id != "default")
+}
+
+/// Refuses what the account of a conversation does not have, once its agent listed what it has.
+pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>) -> Result<()> {
+    let provider = db.app.providers.get(&thread.provider_id)?;
+    let Some(listed) = offered(db, &provider, thread.account_id)? else { return Ok(()) };
+    let found = listed.iter().find(|one| model.map_or(one.default, |model| one.id == model));
+    if found.is_none() && model.is_some() {
+        refuse!("the provider does not offer this model");
+    }
+    let levels = found.and_then(|found| found.effort.as_ref()).map(|efforts| &efforts.levels);
+    let is_known = |effort: &str| levels.is_some_and(|levels| levels.iter().any(|level| level.id == effort));
+    if found.is_some() && effort.is_some_and(|effort| !is_known(effort)) {
+        refuse!("the model does not offer this reasoning effort");
+    }
+    Ok(())
 }
 
 /// The models of an account, or `None` for as long as its agent has not listed them.

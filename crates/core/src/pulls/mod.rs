@@ -4,6 +4,7 @@
 //! document of the conversation, with what its [watches](watch) told its agent.
 
 pub mod address;
+mod former;
 mod github;
 mod heads;
 mod links;
@@ -16,9 +17,10 @@ mod silence;
 mod told;
 mod watch;
 
+pub use former::Former;
 pub use heads::{Head, merged, open_heads, repository_of};
 pub use settled::due as settled;
-pub use watch::due;
+pub use watch::{back, due};
 
 use crate::{
     App,
@@ -101,11 +103,17 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Unwatch>(watch::unwatch);
 }
 
-/// Takes over the links of a conversation that was held elsewhere. If they need its agent, it was asked there.
-pub fn take_over(tx: &mut Tx, thread: ThreadId, links: Vec<LinkedPullRequest>) -> Result<()> {
-    let mut pulls = Pulls { links, ..Pulls::default() };
+/// Takes over the links of a conversation that was held elsewhere, and those of them that its agent watches from here. If
+/// they need that agent, it was asked there.
+pub fn take_over(tx: &mut Tx, id: ThreadId, links: Vec<LinkedPullRequest>, watches: Vec<Former>) -> Result<()> {
+    let (watches, told): (Vec<_>, _) = watches.into_iter().map(Former::split).unzip();
+    let mut pulls = Pulls { links, told, ..Pulls::default() };
     pulls.asked = pulls.urls();
-    pulls.put(tx, thread)
+    pulls.put(tx, id)?;
+    if !watches.is_empty() {
+        tx.edit(id, |thread: &mut Thread| thread.pull_request_watches = watches)?;
+    }
+    Ok(())
 }
 
 /// The one a conversation is known by: the last that is open, or the last.

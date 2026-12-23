@@ -7,7 +7,7 @@
 use super::{new::created, opened::whole, refuse_busy};
 use crate::{
     aside::Seen,
-    attachments, checkpoints, drafts,
+    attachments, background, checkpoints, drafts,
     error::{Error, Result, log, refuse},
     goals, messages, moves,
     router::Ctx,
@@ -27,7 +27,7 @@ use api::{
     },
     messages::{Head, MessageState, Role},
     projects::Project,
-    threads::{Context, Thread, ThreadStatus},
+    threads::{Context, PromptCache, Thread, ThreadStatus},
     turns::Turn,
     worktrees::Start,
 };
@@ -46,6 +46,8 @@ struct Held {
     session_id: Option<String>,
     session_resume_at: Option<String>,
     context: Option<Context>,
+    #[serde(default)]
+    prompt_cache: Option<PromptCache>,
     /// Of the conversation once cut. It has changed since if this has.
     generation: u64,
     /// Its goal and its loop, before and after.
@@ -121,9 +123,10 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     forget(tx, thread_id)?;
     let under = ThreadId::new();
     messages::move_from(tx, thread_id, seq, under)?;
+    background::cut(tx, thread_id, seq)?;
     let activity = goals::cut(tx, thread_id, under)?;
-    let generation = go_on(tx, thread_id, checkpoint.unzip(), None)?;
-    let Thread { session_id, session_resume_at, context, .. } = thread;
+    let generation = go_on(tx, thread_id, checkpoint.unzip(), (None, None))?;
+    let Thread { session_id, session_resume_at, context, prompt_cache, .. } = thread;
     let files_back = undo.cloned();
     let out = Held {
         under,
@@ -131,6 +134,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
         session_id,
         session_resume_at,
         context,
+        prompt_cache,
         generation,
         activity,
         files: files_back,
@@ -179,7 +183,7 @@ fn put_back(tx: &mut Tx, point: PointParams, files: Files) -> Result<Unrewound> 
     let (thread_id, kept) = (point.thread_id, taken_out(tx, point)?);
     messages::move_from(tx, kept.under, 0, thread_id)?;
     goals::give_back(tx, thread_id, kept.activity)?;
-    go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), kept.context)?;
+    go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), (kept.context, kept.prompt_cache))?;
     Rewind::forget(tx, thread_id)?;
     tx.emit(&Restored(point));
     Ok(Unrewound { thread: whole(tx, thread_id)?, files })
@@ -190,14 +194,14 @@ fn go_on(
     tx: &mut Tx,
     id: ThreadId,
     session: (Option<String>, Option<String>),
-    context: Option<Context>,
+    known: (Option<Context>, Option<PromptCache>),
 ) -> Result<u64> {
     drafts::pause(tx, id)?;
     let now = tx.now;
     let thread = tx.edit(id, |thread: &mut Thread| {
         (thread.session_id, thread.session_resume_at) = session;
         thread.session_generation += 1;
-        thread.context = context;
+        (thread.context, thread.prompt_cache) = known;
         thread.status = ThreadStatus::Idle;
         (thread.retry, thread.recovery, thread.wake) = (None, None, None);
         thread.updated_at = now;
@@ -315,12 +319,18 @@ fn copy_to(
         selection_version: 0,
         status: ThreadStatus::Idle,
         running_since: None,
+        request_since: None,
+        waited: None,
+        waiting_since: None,
         context: None,
+        prompt_cache: None,
         open_questions: 0,
         unread: false,
         first_unread_message_id: None,
         archived: false,
         archived_at: None,
+        archive_reason: None,
+        created_by: None,
         done_at: None,
         pinned: false,
         snoozed_until: None,

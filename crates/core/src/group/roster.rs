@@ -18,6 +18,7 @@ use api::{
     devices::Role,
     none,
     rules::{Items, MachineId, Origin},
+    talk::Peer,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -76,6 +77,21 @@ pub struct Member {
     pub rev: u64,
     #[serde(default, skip_serializing_if = "is_not")]
     pub removed: bool,
+}
+
+impl Member {
+    /// A machine that is no member, but [linked](super::links): it has one address, no key to seal for, and nobody let
+    /// it in.
+    pub fn linked(Peer { core_id, name, url, public_key, .. }: Peer) -> Self {
+        let admit = Admission { by: MachineId(String::new()), sig: String::new() };
+        let (sealed, box_sig, addresses) = (String::new(), String::new(), Items(vec![Origin(url)]));
+        let card = Card { core_id, name, public_key, sealed, box_sig, addresses, os: None };
+        Self { card, epoch: 0, admit, rev: 0, removed: false }
+    }
+
+    pub fn is_linked(&self) -> bool {
+        self.card.sealed.is_empty()
+    }
 }
 
 /// What a machine says of itself.

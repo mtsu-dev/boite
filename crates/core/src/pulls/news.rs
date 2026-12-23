@@ -5,6 +5,7 @@ mod wording;
 pub use wording::{after, message, plain, short};
 
 use super::{
+    former::Known,
     reading::{BaseRun, Reading, Run, RunState},
     remarks::Remark,
 };
@@ -58,6 +59,14 @@ pub enum Kind {
     Behind,
     Merged,
     Closed,
+}
+
+impl From<Known> for Memory {
+    fn from(known: Known) -> Self {
+        let Known { head, passed, conflicting, behind, queued, remarks_through, remark_ids } = known;
+        let (head, through, remarks) = (head.unwrap_or_default(), remarks_through, remark_ids);
+        Self { head, passed, conflicting, behind, queued, through, remarks, ..Self::default() }
+    }
 }
 
 impl Memory {

@@ -56,6 +56,11 @@ impl Told {
         Self { memory: Memory::of(reading), read_at: at, remarks_at: at, ..Self::default() }
     }
 
+    /// What it knew in the Boite before this one, and had not been told.
+    pub fn before(memory: Memory, waiting: Vec<Change>) -> Self {
+        Self { memory, waiting, ..Self::default() }
+    }
+
     /// What it knows when GitHub did not answer: whatever comes from now on is new.
     pub fn since(at: Time) -> Self {
         Self { memory: Memory::since(at), ..Self::default() }
@@ -194,6 +199,7 @@ pub fn tell(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if row.pull_request_watches.iter().any(|watch| over.contains(&watch.url)) {
         tx.edit(thread, |thread: &mut Thread| {
             thread.pull_request_watches.retain(|watch| !over.contains(&watch.url));
+            turns::rest(thread);
         })?;
     }
     let (text, label) = news::message(&updates, hint.as_deref(), row.parent_thread_id.is_some());

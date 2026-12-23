@@ -9,12 +9,14 @@ mod moves;
 pub mod pages;
 pub mod proofs;
 mod shown;
+mod stopped;
 mod told;
 
-pub use history::{excerpt, missed, so_far};
-pub use moves::{copy_through, move_from, remove_all};
+pub use history::{excerpt, fits, so_far};
+pub use moves::{copy_through, move_from, remove_all, remove_former};
 pub use shown::{live, show, written};
-pub use told::{handover, prompt};
+pub use stopped::is_command;
+pub use told::{handover, prompt, request};
 
 use crate::{
     attachments,
@@ -31,7 +33,7 @@ use api::{
         Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartParams, Role,
         Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolPart,
     },
-    turns::Turn,
+    turns::{Operation, Turn},
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
@@ -71,7 +73,7 @@ pub fn card(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, part: Part) -> Re
 
 /// Adds a message at the end of its conversation. Gives its place in the journal.
 pub fn add(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<i64> {
-    let message = tx.insert("INSERT INTO messages (data) VALUES (?1)", [serde_json::to_string(&head)?])?;
+    let message = moves::place(tx, &head)?;
     let parts =
         parts.iter().enumerate().map(|(index, part)| put(tx, Place { message, index }, part)).collect::<Result<_>>()?;
     tx.emit(&Started(Message { head, parts }));
@@ -163,6 +165,16 @@ pub fn answered(db: &Db, turn: TurnId) -> Result<bool> {
     let sql = "SELECT 1 FROM messages JOIN parts ON message = messages.seq WHERE turn = ?1
         AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'error' LIMIT 1";
     Ok(db.one::<i64>(sql, [turn])?.is_some())
+}
+
+/// Whether the last thing its agent did in a turn was to compact, with no answer after it. A person can ask for just
+/// that too.
+pub fn ends_on_a_compaction(db: &Db, turn: &Turn) -> Result<bool> {
+    let sql = "SELECT head ->> 'type' FROM messages JOIN parts ON message = messages.seq
+        WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'thinking'
+        ORDER BY message DESC, idx DESC LIMIT 1";
+    let is_last = db.one::<String>(sql, [turn.id])?.is_some_and(|last| last == "compaction");
+    Ok(is_last && turn.execution.operation != Some(Operation::Compact) && !is_command(&prompt_of(db, turn.id)?.0))
 }
 
 /// What an agent answered in a turn: the last message that says something.

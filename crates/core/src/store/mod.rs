@@ -32,14 +32,23 @@ use std::{
 /// lives on this core, none of them changes any more: a new shape is one more file at the end, an `include_str!` each,
 /// as `scripts/ci/core-kind.ts` counts them.
 const STEPS: &[&str] = &[
+    // One a line, which they also count on.
     include_str!("schema.sql"),
     include_str!("wakers.sql"),
     include_str!("shelved.sql"),
-    // One a line, which they also count on.
     include_str!("names.sql"),
+    include_str!("panel_apps.sql"),
+    include_str!("contacts.sql"),
+    include_str!("letters.sql"),
+    include_str!("requests.sql"),
 ];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
+/// How many pages of 4 KiB the file keeps for what is written next, when something large was erased. The others go back
+/// to the disk, so many at a time, with a pause in which others write.
+const SPARE: i64 = 4096;
+const PIECE: i64 = 1024;
+const PAUSE: Duration = Duration::from_millis(50);
 
 pub struct Store {
     path: PathBuf,
@@ -55,7 +64,7 @@ impl Store {
         // never tear the file. After a burst the log gives its room back, as the next start reads all of it.
         let writer = Db::open(
             path,
-            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 0;
+            "PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 0;
              PRAGMA journal_size_limit = 16777216; PRAGMA foreign_keys = ON; PRAGMA cache_size = -4000;",
         )?;
         migrate(&writer, STEPS)?;
@@ -97,12 +106,20 @@ impl Store {
     }
 }
 
-/// Moves what was committed from the log into the file, on its own thread so that nobody waits for the disk.
+/// Moves what was committed from the log into the file, on its own thread so that nobody waits for the disk, and gives
+/// the disk back what was erased.
 fn checkpoint(db: &Db, written: &mpsc::Receiver<()>) {
     while written.recv().is_ok() {
         thread::sleep(Duration::from_secs(2));
-        if let Err(error) = db.checkpoint() {
-            log!("journal: could not move the log into the file: {error:?}");
+        loop {
+            match db.checkpoint().and_then(|()| db.shrink()) {
+                Ok(true) => thread::sleep(PAUSE),
+                Ok(false) => break,
+                Err(error) => {
+                    log!("journal: could not move the log into the file: {error:?}");
+                    break;
+                }
+            }
         }
     }
 }
@@ -172,6 +189,18 @@ impl Db {
         Ok(self.0.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?)
     }
 
+    /// Gives the disk back a piece of what the file does not use. Whether it could.
+    fn shrink(&self) -> Result<bool> {
+        let unused = || self.one::<i64>("PRAGMA freelist_count", []).map(Option::unwrap_or_default);
+        let before = unused()?;
+        let more = (before - SPARE).min(PIECE);
+        if more > 0 {
+            // A page for each row that is asked for.
+            self.all(&format!("PRAGMA incremental_vacuum({more})"), [], |_| Ok(()))?;
+        }
+        Ok(unused()? < before)
+    }
+
     pub fn find<R: Row>(&self, id: R::Id) -> Result<Option<R>> {
         let text = self.one::<String>(&format!("SELECT data FROM {} WHERE id = ?1", R::TABLE), [id.to_string()])?;
         Ok(text.map(|text| serde_json::from_str(&text)).transpose()?)
@@ -232,6 +261,27 @@ mod tests {
     /// What `store` says of itself: its version, and the words in it.
     fn told(db: &Db) -> (usize, Vec<String>) {
         (version(&db.0).unwrap(), db.all("SELECT * FROM said", [], |row| row.get(0)).unwrap())
+    }
+
+    #[test]
+    fn the_disk_gets_back_what_was_erased() {
+        let folder = std::env::temp_dir().join(format!("boite-room-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("journal");
+        let store = Store::open(&path).unwrap();
+        let writer = store.writer.lock();
+        let fill = "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 12000)
+            INSERT INTO documents (id, data) SELECT n, hex(zeroblob(2000)) FROM n";
+        writer.0.execute(fill, []).unwrap();
+        writer.checkpoint().unwrap();
+        let bytes = || fs::metadata(&path).unwrap().len() as i64;
+        let whole = bytes();
+        writer.0.execute("DELETE FROM documents", []).unwrap();
+        while writer.shrink().unwrap() {}
+        writer.checkpoint().unwrap();
+        assert!(whole > 3 * SPARE * 4096 / 2 && bytes() < SPARE * 4096 * 11 / 10, "from {whole} to {}", bytes());
+        drop(writer);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

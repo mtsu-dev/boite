@@ -5,8 +5,8 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
-    settings, show, state, talk, threads, todos, view, window, workflow,
+    browser, contacts, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls,
+    report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -55,6 +55,8 @@ const COMMANDS: &[Command] = commands! {
     "threads find|search" "<words> [--machine <m>]" ["--machine"] talk::find, "the threads that have these words in their title, their project or what was said";
     "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
     "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
+    "threads contacts" "" [] contacts::list, "the contacts of the user: other people's Boites, what they opened to you and the threads there you are in touch with";
+    "threads ask" "<text> [--contact <name>] [--to <contact>/<thread-id>] [--new|--share] [--wait [--timeout <seconds>]]" ["--contact" "--to" "--new" "--share" "--wait" "--timeout"] contacts::ask, "ask a contact for a thread to work with, a new one, or a project";
     "threads job-wake" "<thread-id> <job-id>" [] threads::job_wake, "tell a thread that a BoiteOS job it started ended, with what it says on standard input (owner only)";
     "thread new" "<project> <prompt> [--title <t>] [--worktree] [--machine <name>] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
         ["--title" "--worktree" "--machine" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
@@ -121,6 +123,19 @@ const COMMANDS: &[Command] = commands! {
     "view example" "" [] view::example, "a page to start from";
     "preview" "<file.html>" [] view::preview, "open a page of the project, with the files beside it, in the panel";
     "preview-close" "<file.html>" [] view::close, "close that page";
+    "app" "[help]" [] panel_apps::help, "HTML pages of yours in the panel (Settings > Experiments > Panel apps): these lines, and what such a page can do";
+    "app list" "" [] panel_apps::list, "the apps this thread maintains, and their versions";
+    "app read" "<id>" [] panel_apps::read, "the HTML, the mission, the state and the sources of one";
+    "app create" "<name> <file.html|-> --mission <text> [--state <json>]" ["--mission" "--state"] panel_apps::create, "publish one in this conversation";
+    "app update" "<id> [file.html|-] --version <N> [--name <name>] [--mission <text>]" ["--version" "--name" "--mission"] panel_apps::update, "publish its next version";
+    "app restore" "<id> <old-version> --version <N>" ["--version"] panel_apps::restore, "copy an earlier version into a new one";
+    "app save" "<id> --state <json> --version <N> --state-version <S>" ["--state" "--version" "--state-version"] panel_apps::save, "write its state";
+    "app open" "<id>" [] panel_apps::open, "show its tab";
+    "app pin" "<id>" [] panel_apps::pin, "show it in the other conversations of the project too";
+    "app unpin" "<id>" [] panel_apps::unpin, "show it here only";
+    "app request" "<id> thread|file <relative-path>|https <url>" [] panel_apps::request, "ask the owner for a source: the status of this thread, a file of the project, or public JSON";
+    "app revoke" "<id> <source-id>" [] panel_apps::revoke, "disconnect a source";
+    "app remove" "<id> --version <N>" ["--version"] panel_apps::remove, "remove one, with its state";
     "design" "[help]" [] design::help, "these lines, and where the files are";
     "design list" "" [] design::list, "the designs of this project";
     "design create" "<title> [--slug <s>] [--from-project]" ["--slug" "--from-project"] design::create, "start one, with the colors and sizes of the project if you say so";
@@ -147,7 +162,7 @@ const COMMANDS: &[Command] = commands! {
     "pr unwatch" "[url|number]" [] pulls::unwatch, "stop one watch, or all of this thread";
     "pr review" "<url>" [] pulls::review, "checks, comments and reviews of a linked one (owner only)";
     "secret list" "" [] secrets::list, "the keys this thread holds: reference, name, how long";
-    "secret ask" "<NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]" ["--why" "--placeholder" "--timeout"] secrets::ask, "ask the user for a key on a card and wait: saved <ref>, declined, cancelled or timed_out";
+    "secret ask" "<NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>] [--request-id <id>]" ["--why" "--placeholder" "--timeout" "--request-id"] secrets::ask, "ask the user for a key on a card and wait: saved <ref>, declined, cancelled or timed_out";
     "secret write" "<ref> --env-file <path> --key <VAR> [--allow-unignored]" ["--env-file" "--key" "--allow-unignored"] secrets::write, "put VAR=<value> in a file of this thread that git ignores";
     "secret run" "<ref> --as <VAR> -- <command> [args...]" ["--as"] secrets::run, "run a command with the value in the variable VAR; what it prints is masked";
     "secret pipe" "<ref> [--check <arg>] -- <command> [args...]" ["--check"] secrets::pipe, "run a command that reads the value; --check runs it with <arg> and nothing to read first";
@@ -181,6 +196,10 @@ const COMMANDS: &[Command] = commands! {
     "incidents resolve" "<n> --why <text>" ["--why" "--project"] report::resolve, "it is over: what was done or found";
     "incidents reopen" "<n> --why <text>" ["--why" "--project"] report::reopen, "it is not over: why";
     "incidents note" "<n> --why <text>" ["--why" "--project"] report::note, "add a note";
+    "transcripts" "[list] [--query <words>] [--limit <n>]" ["--query" "--limit"] transcripts::list, "the old conversations that were packed, the last to move first";
+    "transcripts failures" "[conversation] [--query <words>] [--limit <n>]" ["--query" "--limit"] transcripts::failures, "what went wrong in them: failed tools, turns and requests, with the line to read from";
+    "transcripts read" "<conversation> [--session <id>] [--after <line>] [--kinds <a,b>] [--query <words>] [--limit <n>]"
+        ["--session" "--after" "--kinds" "--query" "--limit"] transcripts::read, "their records, one JSON a line, each with its number";
     "mochi memory" "[--domain <notebook>]" ["--domain"] mochi::memory, "your memory and the names of your notebooks, or one of them";
     "mochi remember" "<fact> [--domain <notebook>] [--about <subject>] [--section <title>] [--replace <start of a line>]"
         ["--domain" "--about" "--section" "--replace"] mochi::remember, "note a fact in your memory, or in a notebook";
@@ -198,6 +217,12 @@ const COMMANDS: &[Command] = commands! {
     "mochi trigger" "<json>" [] mochi::triggers::save, "make a trigger (name, prompt, source, enabled, cooldownSeconds), or change the fields given of the one whose id is given";
     "mochi untrigger" "<trigger-id>" [] mochi::triggers::remove, "remove a trigger";
     "mochi trigger-test" "<trigger-id>" [] mochi::triggers::test, "wake you once with a sample event";
+    "mochi mail" "[list|help]" [] mochi::mail::list, "your mailboxes: id, Gmail connector, status, the mails set aside and those that Google withholds";
+    "mochi mail models" "" [] mochi::mail::models, "the models that may sort your mail, the small ones first";
+    "mochi mail plan" "<json>" [] mochi::mail::plan, "ask the user for a Mail trigger, on a card that says what you make: name, prompt, filter (all or no-bulk), cooldownSeconds, triage ({providerId,accountId,model} of mail models)";
+    "mochi mail client" "<mailbox-id> [<download-id>]" [] mochi::mail::client, "after a Go that creates the client: the redirect address to register on it, or with the file that the browser downloaded, hand it to Boite, which reads and deletes it";
+    "mochi mail connect" "<mailbox-id>" [] mochi::mail::connect, "ask the user to sign in on the page of Google; connected at once when the plan showed that somebody is";
+    "mochi mail disconnect" "<mailbox-id>" [] mochi::mail::disconnect, "stop reading a mailbox; its Gmail connector stays signed in, which MCP Servers undoes";
     "mochi checkpoints" "[routine-id]" [] mochi::checkpoints, "what your routines run apart left at their last run, or one of them";
     "mochi tidy" "" [] mochi::tidy, "what the last nights did to your memory";
     "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
@@ -207,6 +232,8 @@ const COMMANDS: &[Command] = commands! {
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
     "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
+    "plugin add" "<url> [--ref <branch, tag or commit>] --why <reason>" ["--ref" "--why"] plugins::add, "ask the user to install a plugin, on a card that shows them its repository";
+    "plugin dev" "<folder> | --remove <id>" ["--remove"] plugins::dev, "run a plugin from the folder you write it in: an edit counts at once";
     "state" "[settings [page|key]|limits|machines|updates|inbox|tasks|version|route]" [] state::read, "what the user sees in Boite, read-only";
 };
 
@@ -214,10 +241,14 @@ const COMMANDS: &[Command] = commands! {
 const HELPS: &[(&str, &str)] = &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
-    let answered = Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
-        let json = args.has("--json");
-        Ok((answer(args)?, json))
-    });
+    let answered = match typed.split_first() {
+        // Its words are its own: an option there is not one of ours.
+        Some((name, args)) if plugins::is_name(name) => of_plugin(name, args).map(|said| (said, false)),
+        _ => Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
+            let json = args.has("--json");
+            Ok((answer(args)?, json))
+        }),
+    };
     let (output, errors, code) = match answered {
         Ok((Said { value, code, .. }, true)) => (format!("{value}\n"), String::new(), code),
         Ok((Said { output, errors, code, .. }, false)) => (output, errors, code),
@@ -235,6 +266,11 @@ fn answer(mut args: Args) -> Result<Said> {
         let text = help(args.words.get(1).map(String::as_str))?;
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
+    // `mochi mail help` has a page of its own, unlike the rest of its family.
+    if args.words == ["mochi", "mail", "help"] {
+        let text = help(Some("mochi mail"))?;
+        return Said::new([text.clone()], &serde_json::json!({ "help": text }));
+    }
     if let [family, word] = &args.words[..]
         && word == "help"
         && let Some((_, text)) = HELPS.iter().find(|(name, _)| name == family)
@@ -245,11 +281,21 @@ fn answer(mut args: Args) -> Result<Said> {
     let usage = || format!("usage: boite {} {}", command.words, command.takes);
     args.only(command.options).with_context(usage)?;
     args.words.drain(..length);
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async {
+    runtime()?.block_on(async {
         let (client, agent) = connect(&args).await?;
         (command.run)(Boite { args, client, agent }).await
     })
+}
+
+fn of_plugin(name: &str, args: &[String]) -> Result<Said> {
+    runtime()?.block_on(async {
+        let (client, agent) = connect(&Args::default()).await?;
+        plugins::run(client, agent, name.into(), args.to_vec()).await
+    })
+}
+
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()
 }
 
 /// The command whose words come first, the longest that does, and how many they are.
@@ -269,10 +315,13 @@ fn find(typed: &[String]) -> Result<(&'static Command, usize)> {
     })
 }
 
-/// All commands, or those that begin with a word.
+/// All commands, or those that begin with these words.
 pub fn help(family: Option<&str>) -> Result<String> {
-    let shown =
-        COMMANDS.iter().filter(|command| family.is_none_or(|word| command.words.split(' ').next() == Some(word)));
+    let shown = COMMANDS.iter().filter(|command| {
+        family.is_none_or(|family| {
+            command.words.strip_prefix(family).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+    });
     let lines: Vec<_> = shown
         .map(|Command { words, takes, does, .. }| format!("  {}\n      {does}", format!("{words} {takes}").trim_end()))
         .collect();
@@ -312,8 +361,18 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::find;
+    use super::{COMMANDS, find};
+    use api::plugins::BUILT_IN;
     use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OF_MOCHI, OWN, TALK};
+
+    #[test]
+    fn no_plugin_takes_a_word_of_ours() {
+        for command in COMMANDS {
+            for word in command.words.split(' ').next().unwrap_or_default().split('|') {
+                assert!(BUILT_IN.contains(&word), "{word} is not in the list");
+            }
+        }
+    }
 
     #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {

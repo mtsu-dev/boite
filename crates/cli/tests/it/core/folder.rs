@@ -20,7 +20,7 @@ impl Folder {
     pub fn new() -> Self {
         static MADE: AtomicU32 = AtomicU32::new(0);
         // Where it really is, for an agent in it says so.
-        let folder = host::canonical(&env::temp_dir()).unwrap().join(format!(
+        let folder = host::real(env::temp_dir()).unwrap().join(format!(
             "boite-it-{}-{}",
             std::process::id(),
             MADE.fetch_add(1, Relaxed)

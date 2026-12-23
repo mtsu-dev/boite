@@ -15,6 +15,8 @@ use std::{
 };
 use tokio::task::spawn_blocking;
 
+const EXPECTED: &str = "an existing folder";
+
 /// The folder a conversation works in, or why there is none.
 pub async fn folder(app: &'static App, thread: ThreadId) -> Result<PathBuf> {
     let cwd = app.read(|view| view.one::<String>("SELECT data ->> 'cwd' FROM threads WHERE id = ?1", [thread]))?;
@@ -22,8 +24,10 @@ pub async fn folder(app: &'static App, thread: ThreadId) -> Result<PathBuf> {
     if tokio::fs::metadata(&cwd).await.is_ok_and(|found| found.is_dir()) {
         return Ok(cwd);
     }
-    let why = format!("the folder {} does not exist any more: it was deleted, moved or renamed", cwd.display());
-    Err(Error::Because(why, about(thread, &cwd)))
+    refuse!(
+        { "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "path": cwd, "expected": EXPECTED },
+        "the folder {} does not exist any more: it was deleted, moved or renamed", cwd.display()
+    );
 }
 
 /// The same for whoever asks: a paired device looks only where the work of a project is.
@@ -39,11 +43,8 @@ pub async fn folder_for(ctx: Ctx, thread: ThreadId) -> Result<PathBuf> {
 /// Why a turn cannot start in a folder.
 pub fn gone(thread: ThreadId, cwd: &Path) -> Error {
     let why = "this thread works in does not exist any more: its worktree was removed or the folder moved";
-    Error::Because(format!("the folder {} {why}", cwd.display()), about(thread, cwd))
-}
-
-fn about(thread: ThreadId, cwd: &Path) -> serde_json::Value {
-    json!({ "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "path": cwd, "expected": "an existing folder" })
+    let data = json!({ "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "expected": EXPECTED });
+    Error::Because(format!("the folder {} {why}", cwd.display()), data)
 }
 
 /// A path somebody gave, and what a refusal calls it.
@@ -156,7 +157,7 @@ pub fn existing<'a>(cwd: &Path, asked: impl Into<Asked<'a>>) -> Result<(Found, M
     let asked = asked.into();
     let found = inside(cwd, asked)?;
     let look = || {
-        let absolute = host::canonical(&found.absolute)?;
+        let absolute = host::real(&found.absolute)?;
         Ok::<_, io::Error>((host::identity(&absolute)?, fs::metadata(&absolute)?, absolute))
     };
     let Ok((identity, metadata, absolute)) = look() else { return Err(asked.refused("does not exist")) };
@@ -182,14 +183,14 @@ pub fn a_folder<'a>(cwd: &Path, asked: impl Into<Asked<'a>>) -> Result<(Found, M
 
 /// Where a path leads, or the path itself when that cannot be told.
 pub fn real(path: &Path) -> PathBuf {
-    host::canonical(path).unwrap_or_else(|_| path.into())
+    host::real(path).unwrap_or_else(|_| path.into())
 }
 
 /// Where a path lies once the links on its way are followed, whether something is there or not. Nothing for one that
 /// goes through a link to nothing, or where nobody may look.
 pub fn landing(path: &Path) -> Option<PathBuf> {
     for folder in path.ancestors() {
-        match host::canonical(folder) {
+        match host::real(folder) {
             Ok(real) => return Some(real.join(path.strip_prefix(folder).ok()?)),
             Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
                 if folder.symlink_metadata().is_ok() {

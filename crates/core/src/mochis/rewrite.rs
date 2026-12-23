@@ -125,7 +125,7 @@ pub fn write(tx: &mut Tx, mochi: &Mochi, pass: &Pass, end: End) -> Result<Result
         }
         Purpose::Memory { said, first: None } => Plan::of(mochi, &pass.files, answer, said, false),
         Purpose::Tidy { said, .. } => Plan::of(mochi, &pass.files, answer, said, true),
-        Purpose::Routine(_) => return Ok(Err("A routine writes no memory.".into())),
+        Purpose::Routine(_) | Purpose::Sort { .. } => return Ok(Err("That pass writes no memory.".into())),
     };
     let plan = match planned {
         Ok(plan) => plan,

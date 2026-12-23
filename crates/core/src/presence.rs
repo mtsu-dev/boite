@@ -5,7 +5,7 @@
 
 use crate::{
     App,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     hub::ClientId,
     router::{Ctx, Routes},
     settings::experiments::{Build, build},
@@ -136,8 +136,12 @@ async fn look(app: &'static App) {
             if !app.presence.found.lock().contains_key(&path) {
                 app.presence.found.lock().insert(path.clone(), None);
                 tokio::spawn(async move {
-                    // Nobody listens there any more, or it is something else that does.
-                    let _ = tell(app, &path).await;
+                    match tell(app, &path).await {
+                        // It stays among those found, or it would be tried and said again and again.
+                        Err(error) if error.kind() == io::ErrorKind::InvalidInput => return log!("{error}"),
+                        // Nobody listens there any more, or it is something else that does.
+                        _ => {}
+                    }
                     if app.presence.found.lock().remove(&path).flatten().is_some() {
                         changed(app);
                     }

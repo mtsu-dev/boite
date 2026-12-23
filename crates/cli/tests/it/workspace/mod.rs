@@ -87,18 +87,15 @@ async fn changes_and_files_are_shown_as_they_are() {
     for path in ["../data/core.json", "/etc/passwd"] {
         core.refused::<files::List>(json!({ "threadId": id, "path": path })).await;
     }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(folder.data(), project.join("way out")).unwrap();
-        core.refused::<files::Read>(json!({ "threadId": id, "path": "way out/core.json" })).await;
-        // An address stands for the file somebody was allowed to read, not for what takes its place.
-        write(&project, "media/sound.wav", b"RIFF and more");
-        let FileContent { content: Content::Audio(sound), .. } = read("media/sound.wav").await else { panic!() };
-        fs::rename(project.join("media"), project.join("moved")).unwrap();
-        fs::write(folder.data().join("sound.wav"), "private").unwrap();
-        std::os::unix::fs::symlink(folder.data(), project.join("media")).unwrap();
-        assert_eq!(fetch(&core.url, &sound.url, "").0, "404");
-    }
+    host::link_folder(&folder.data(), &project.join("way out")).unwrap();
+    core.refused::<files::Read>(json!({ "threadId": id, "path": "way out/core.json" })).await;
+    // An address stands for the file somebody was allowed to read, not for what takes its place.
+    write(&project, "media/sound.wav", b"RIFF and more");
+    let FileContent { content: Content::Audio(sound), .. } = read("media/sound.wav").await else { panic!() };
+    fs::rename(project.join("media"), project.join("moved")).unwrap();
+    fs::write(folder.data().join("sound.wav"), "private").unwrap();
+    host::link_folder(&folder.data(), &project.join("media")).unwrap();
+    assert_eq!(fetch(&core.url, &sound.url, "").0, "404");
     core.stop().await;
 }
 

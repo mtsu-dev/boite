@@ -1,7 +1,7 @@
 //! Files a client fetches over HTTP: a picture, a sound, anything that is not text. A ticket stands for one file and
 //! one caller who was allowed to read it, for a few minutes.
 
-use crate::{App, files, server::Body, token, words};
+use crate::{App, files, server::Body, store::Tx, token, words};
 use bytes::Bytes;
 use futures_util::stream;
 use http_body_util::{BodyExt, StreamBody};
@@ -54,12 +54,12 @@ impl Print {
         if !found.is_file() {
             return Err(io::ErrorKind::IsADirectory.into());
         }
-        Ok(Self(host::canonical(path)?, host::identity_of(file)?, found.len(), found.modified().ok()))
+        Ok(Self(host::real(path)?, host::identity_of(file)?, found.len(), found.modified().ok()))
     }
 
     /// The file at a path, open, with what it is.
     fn open(path: &Path) -> io::Result<(fs::File, Self)> {
-        let real = host::canonical(path)?;
+        let real = host::real(path)?;
         let file = host::open_file(&real, false)?;
         let print = Self::of(&real, &file)?;
         Ok((file, print))
@@ -128,16 +128,23 @@ fn issue(tickets: &mut Tickets, ticket: Ticket) -> String {
     format!("{ROUTE}{id}")
 }
 
-/// Somebody was sent away: no address they had opens anything.
-pub fn forget_all(app: &App) {
-    app.tickets.lock().clear();
+/// Somebody was sent away: no address they had opens anything, from the moment they are told so.
+pub fn forget_all(tx: &mut Tx) {
+    let app = tx.app;
+    tx.live(move |_| app.tickets.lock().clear());
 }
 
 /// No address opens a file of this folder any more. What Boite keeps itself stays.
-pub fn forget_under(app: &App, folder: &Path) {
-    let folder = files::real(folder);
-    let is_under = |print: &Print| print.0.starts_with(&folder);
-    app.tickets.lock().retain(|_, ticket| !ticket.print.as_ref().is_some_and(is_under));
+pub fn forget_under(tx: &mut Tx, folder: &str) {
+    let forget = |app: &App, folder: &Path| {
+        let is_under = |print: &Print| print.0.starts_with(folder);
+        app.tickets.lock().retain(|_, ticket| !ticket.print.as_ref().is_some_and(is_under));
+    };
+    let (app, folder) = (tx.app, PathBuf::from(folder));
+    let written = folder.clone();
+    tx.live(move |_| forget(app, &written));
+    // Its disk may be slow to say where a link leads, and nothing else waits for that.
+    tx.then(move |app| forget(app, &files::real(&folder)));
 }
 
 /// What a ticket that is still good stands for, open. One whose file is another by now is good for nothing.

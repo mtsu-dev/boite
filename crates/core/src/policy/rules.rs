@@ -171,7 +171,7 @@ impl Rules {
     }
 
     /// The rule that closes a gateway, if there is one.
-    fn gateway(&self, address: &str) -> Option<Rule> {
+    pub fn gateway(&self, address: &str) -> Option<Rule> {
         if self.forbids(Rule::Gateway) {
             return Some(Rule::Gateway);
         }
@@ -278,7 +278,7 @@ mod tests {
                     "updates": { "app": "off", "server": "off", "agents": "off" },
                     "previews": { "remoteResources": false }
                 }),
-                vec!["previews.remoteResources", "updates"],
+                vec!["updates", "previews.remoteResources"],
             ),
             (r#"{ "gateway": {} }"#, json!({ "gateway": false }), vec!["gateway"]),
             (

@@ -1,7 +1,7 @@
 //! The words an agent is told changes in.
 
 use super::{Change, Kind};
-use crate::pulls::reading::Run;
+use crate::pulls::{reading::Run, remarks::Remark};
 
 /// Lines of a list.
 const LISTED: usize = 10;
@@ -32,6 +32,11 @@ pub fn after(url: &str) -> String {
 impl Change {
     pub(super) fn new(kind: Kind, on: &str, items: Vec<(String, String)>) -> Self {
         Self { kind, on: on.into(), items }
+    }
+
+    pub fn said(remarks: &[Remark]) -> Self {
+        let items = remarks.iter().map(|remark| (remark.id.clone(), remark.line())).collect();
+        Self::new(Kind::Remarks, "", items)
     }
 
     pub(super) fn lines(&self) -> Vec<String> {
