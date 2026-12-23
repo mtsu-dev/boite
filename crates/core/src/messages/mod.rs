@@ -13,7 +13,7 @@ mod stopped;
 mod told;
 
 pub use history::{excerpt, fits, so_far};
-pub use moves::{copy_through, move_from, remove_all};
+pub use moves::{copy_through, move_from, remove_all, remove_former};
 pub use shown::{live, show, written};
 pub use stopped::is_command;
 pub use told::{handover, prompt, request};
@@ -73,7 +73,7 @@ pub fn card(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, part: Part) -> Re
 
 /// Adds a message at the end of its conversation. Gives its place in the journal.
 pub fn add(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<i64> {
-    let message = tx.insert("INSERT INTO messages (data) VALUES (?1)", [serde_json::to_string(&head)?])?;
+    let message = moves::place(tx, &head)?;
     let parts =
         parts.iter().enumerate().map(|(index, part)| put(tx, Place { message, index }, part)).collect::<Result<_>>()?;
     tx.emit(&Started(Message { head, parts }));
@@ -261,7 +261,7 @@ pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     unpack(&head, body)
 }
 
-fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
+pub fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
     Ok(match body {
         Some(body) => serde_json::from_slice(&zstd::decode_all(&*body)?)?,
         None => serde_json::from_str(head)?,

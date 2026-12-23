@@ -204,3 +204,21 @@ fn an_agent_without_a_way_to_compact_is_asked_for_a_summary_that_nobody_sees() {
     assert_eq!(events, [Event::Summed("All of it.".into()), Event::Done(Outcome::Done)]);
     assert!(talk.codec.is_worn(), "another process begins with it");
 }
+
+#[test]
+fn who_sits_in_a_council_only_reads_or_does_not_answer() {
+    let plan = Session { strict: true, permission_mode: PermissionMode::Plan, ..session("opencode", &["acp"]) };
+    let (mut talk, _) = Talk::open(&plan);
+    talk.command(prompt("hello"));
+    talk.answers(json!({}));
+    let (events, sent) = talk.answers(json!({ "sessionId": "s" }));
+    let why = "execution.acp.permissionMode: native agent offers no exact mode for plan";
+    assert_eq!((failed(&events).1, sent), (why, vec![]));
+
+    let modes = json!({ "currentModeId": "build", "availableModes": [{ "id": "build" }, { "id": "plan" }] });
+    let (mut talk, sent) = Talk::answering(&plan, json!({}), json!({ "sessionId": "s", "modes": modes }));
+    assert_eq!(only(&sent).0, "session/set_mode");
+    let (events, sent) = talk.refuses(-32603, "not today");
+    let why = "execution.acp.permissionMode: native agent refused plan: not today";
+    assert_eq!((failed(&events).1, sent), (why, vec![]));
+}

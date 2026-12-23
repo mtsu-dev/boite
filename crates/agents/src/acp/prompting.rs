@@ -63,7 +63,6 @@ impl Acp {
         self.prepare();
         self.cards = Default::default();
         self.permitted.clear();
-        self.launches.clear();
         (self.compacts, self.failed, self.message) = (false, None, None);
         self.meter.begin(self.session.spent.filter(|_| self.resumed));
     }

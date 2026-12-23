@@ -5,9 +5,9 @@ use super::{file, reload};
 use crate::{
     App,
     disk::write_private,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     router::Ctx,
-    turns, words,
+    token, turns, words,
 };
 use api::{
     installs::ProviderParams,
@@ -23,6 +23,20 @@ use tokio::task::spawn_blocking;
 
 fn folder(app: &App) -> PathBuf {
     app.dir.join("providers")
+}
+
+/// What only this installation knows, so that nothing told of a file says what is in it.
+pub fn key(app: &App) -> String {
+    let path = app.dir.join("descriptor-revision.key");
+    let kept = fs::read_to_string(&path).unwrap_or_default();
+    if file::is_digest(kept.trim()) {
+        return kept.trim().into();
+    }
+    let key = token::hash(token::new());
+    if let Err(error) = write_private(&path, key.as_bytes()) {
+        log!("{} cannot be kept, so the clients read the models again after each start: {error}", path.display());
+    }
+    key
 }
 
 /// Where an older Boite put the file of an agent aside while it removed it.
@@ -117,7 +131,7 @@ pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
             reload(ctx.app)?;
         }
         // What it left ready for the next prompt will have none.
-        ctx.app.write(|tx| turns::let_go(tx, &id))?;
+        ctx.app.write(|tx| turns::let_go(tx, "providerId", &id))?;
         listing
     })
     .await?
@@ -143,7 +157,7 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
         let why = "is a relative path, which would depend on the folder Boite runs in";
         return Err(wrong("command", place, format!("{command} {why}")));
     }
-    if host::is_launcher(Path::new(&command)) {
+    if host::is_script(Path::new(&command)) {
         let message = format!("{command} is a launcher script, which Boite cannot start without a shell");
         return Err(wrong("command", "the program itself, not a .cmd, .bat or .ps1 launcher", message));
     }
@@ -172,13 +186,16 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
 
 /// Whether this machine has the program.
 fn startable(command: &str) -> Result<()> {
-    let found = if Path::new(command).is_absolute() { Some(command.into()) } else { host::locate(command) };
-    let why = match found.filter(|path| path.is_file()) {
-        Some(path) if host::is_launcher(&path) => {
-            format!("{command} on PATH is the launcher script {}: enter the program it starts", path.display())
+    let found = match Path::new(command) {
+        path if path.is_absolute() => path.is_file().then_some(()).ok_or(None),
+        _ => host::locate_program(command).map(drop),
+    };
+    let why = match found {
+        Ok(()) => return Ok(()),
+        Err(Some(script)) => {
+            format!("{command} on PATH is the launcher script {}: enter the program it starts", script.display())
         }
-        Some(_) => return Ok(()),
-        None => format!("Boite cannot find {command} on this machine"),
+        Err(None) => format!("Boite cannot find {command} on this machine"),
     };
     Err(wrong("command", "a program this machine can start", why))
 }

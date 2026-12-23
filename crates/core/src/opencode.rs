@@ -3,6 +3,7 @@
 //! The host runs this program in the place of OpenCode. [`Bridge`] decides what is said and what is done; here it is
 //! done. The server goes with this program, and this one with the server.
 
+mod apart;
 mod context;
 mod server;
 
@@ -13,6 +14,7 @@ use agents::{
     rpc::Fault,
 };
 use anyhow::{Context, Result, bail};
+pub use apart::{forget, set_apart};
 pub use context::leave_out;
 use serde_json::{Map, Value};
 use server::{Plan, Server};
@@ -68,7 +70,7 @@ pub fn lead(session: &mut Session, env: &mut Env, known: &Path) {
 }
 
 fn is_shut_in(program: &Path, shim: &Path) -> bool {
-    shim.canonicalize().is_ok_and(|shim| program.canonicalize().is_ok_and(|program| program == shim))
+    host::real(shim).is_ok_and(|shim| host::real(program).is_ok_and(|program| program == shim))
 }
 
 /// What happened, in the order it is dealt with. A number is that of a server.

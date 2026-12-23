@@ -131,6 +131,11 @@ pub struct Acp {
     worn: bool,
 }
 
+/// Who Boite says it is to an agent with these quirks.
+pub fn client(quirks: &[String]) -> Value {
+    Agent::of(&Session { quirks: quirks.into(), ..Session::default() }).client()
+}
+
 pub fn launch(session: &Session) -> Launch {
     Launch { program: session.program.clone(), args: Agent::of(session).args(session), env: vec![] }
 }

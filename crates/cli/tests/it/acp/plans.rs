@@ -1,8 +1,7 @@
 //! What is left of the plans of Grok and Antigravity: the programs are scripts, and the whole internet is a [`Stage`].
 
 use crate::{
-    core::{Core, Folder, write},
-    providers::script,
+    core::{Core, Folder, script, write},
     stage::Stage,
 };
 use api::accounts::{self, Quota, QuotaStatus};

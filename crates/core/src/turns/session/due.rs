@@ -64,7 +64,7 @@ impl Agent {
                 })?;
                 let warm = Duration::from_secs(60 * u64::from(minutes));
                 let is_kept = self.is_ahead || self.run.is_kept;
-                if warm.is_zero() && !is_kept {
+                if warm.is_zero() && !is_kept && !self.is_new {
                     self.close();
                     return Ok(());
                 }

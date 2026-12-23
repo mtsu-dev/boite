@@ -123,8 +123,7 @@ pub fn pkce() -> (String, String) {
     (verifier, shown)
 }
 
-/// The fields of a form, as the body of a request.
-pub fn form(fields: &[(&str, &str)]) -> String {
+fn form(fields: &[(&str, &str)]) -> String {
     let field = |(name, value): &(&str, &str)| format!("{name}={}", escaped(value));
     fields.iter().map(field).collect::<Vec<_>>().join("&")
 }

@@ -12,7 +12,9 @@ pub use outbox::{Frame, Outgoing, Slot};
 pub use stream::{Changed, Ear, Look, Piece};
 
 use crate::Caller;
-use api::{Audience, Callers, DEVICE, Event, SessionId, ThreadId, Time, messages::SentFrom};
+use api::{
+    Audience, Callers, DEVICE, Event, SessionId, ThreadId, Time, messages::SentFrom, plugins::permissions::Permissions,
+};
 use outbox::Outbox;
 use parking_lot::{Mutex, MutexGuard};
 use std::{
@@ -56,6 +58,8 @@ struct Client {
     origin: Option<SentFrom>,
     /// Nobody between it and this core can read what it says.
     is_sealed: bool,
+    /// It hears of every conversation and opens none: that is what plugins were always told.
+    is_plugin: bool,
     /// Goes with it, which tells whoever works for it.
     here: watch::Sender<()>,
 }
@@ -63,15 +67,28 @@ struct Client {
 #[derive(Clone, Copy, Debug)]
 pub enum To {
     /// Those an event is for, among those who may hear it.
-    Audience(Audience, Callers),
+    Audience(Audience, Callers, &'static str),
     Client(ClientId),
+    /// The programs of a plugin.
+    Plugin(&'static str),
+}
+
+impl To {
+    pub fn hearers<E: Event>(event: &E) -> Self {
+        Self::Audience(event.audience(), E::HEARERS, E::NAME)
+    }
 }
 
 impl Client {
-    fn hears(&self, audience: Audience, hearers: Callers) -> bool {
+    /// Whether it hears of an event that is for `audience`, among those who may.
+    fn hears(&self, event: &str, audience: Audience, hearers: Callers) -> bool {
         // What everybody hears is not about the conversation of an agent.
         let open = audience == Audience::Everyone && !matches!(self.caller, Caller::Agent(_));
-        self.caller.may(hearers) && (open || self.watched.contains(&audience))
+        (open || self.is_plugin || self.watched.contains(&audience))
+            && match self.caller {
+                Caller::Plugin(plugin) => plugin.granted.meets(Permissions::hearing(event)),
+                caller => caller.may(hearers),
+            }
     }
 }
 
@@ -87,14 +104,15 @@ impl State {
     }
 
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.send(To::Audience(event.audience(), E::HEARERS), Frame::event(event));
+        self.send(To::hearers(event), Frame::event(event));
     }
 
     pub fn send(&mut self, to: To, frame: Frame) {
         self.clients.retain(|id, client| {
             let hears = match to {
-                To::Audience(audience, hearers) => client.hears(audience, hearers),
+                To::Audience(audience, hearers, event) => client.hears(event, audience, hearers),
                 To::Client(one) => one == *id,
+                To::Plugin(one) => matches!(client.caller, Caller::Plugin(plugin) if plugin.id == one),
             };
             !hears || client.outbox.push(frame.clone())
         });
@@ -104,7 +122,7 @@ impl State {
     pub fn stream(&mut self, piece: &Piece) {
         let mut told: Vec<(Look, Frame)> = vec![];
         self.clients.retain(|_, client| {
-            if !client.hears(Audience::Watchers(piece.thread()), DEVICE) {
+            if !client.hears(piece.event(), Audience::Watchers(piece.thread()), DEVICE) {
                 return true;
             }
             let Some(look) = client.ear.look(piece) else { return true };
@@ -137,10 +155,18 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let here = watch::Sender::new(());
+        let is_plugin = matches!(caller, Caller::Plugin(_));
         let (desktop, look, origin, ear) = (None, None, None, Ear::default());
-        let client = Client { caller, key, desktop, outbox, watched, ear, look, origin, is_sealed, here };
+        let client = Client { caller, key, desktop, outbox, watched, ear, look, origin, is_sealed, is_plugin, here };
         self.clients.insert(self.joined, client);
         (self.joined, outgoing)
+    }
+
+    /// A program that says it is a plugin, with the token of the owner.
+    pub fn is_plugin(&mut self, client: ClientId) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.is_plugin = true;
+        }
     }
 
     pub fn has_clients(&self) -> bool {
@@ -218,7 +244,7 @@ impl State {
 
     /// Whether a person may have it before their eyes.
     pub fn is_watched(&self, what: Audience) -> bool {
-        let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_));
+        let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_) | Caller::Plugin(_));
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
     }
 

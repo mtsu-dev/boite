@@ -17,9 +17,9 @@ use crate::{
     accounts::{set_status, signed_out},
     agent,
     artifacts::answers,
-    asks, background, checkpoints,
+    asks, background, browser, checkpoints,
     error::Result,
-    gateway, goals, logs, messages, mochis, moves, pulls, push, secrets,
+    gateway, goals, letters, logs, messages, mochis, moves, pulls, push, secrets,
     store::Tx,
     team, titles,
 };
@@ -190,6 +190,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         turn.error = error;
         turn.queue_hold = None;
     })?;
+    letters::ended(tx, &turn)?;
     let is_news = mochis::ended(tx, &mut turn)? && left_something(&turn);
     if is_news {
         push::finished(tx, &turn)?;
@@ -199,6 +200,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         logs::turn(&ended);
         app.providers.ended.notify_waiters();
     });
+    browser::turn_ends(tx, turn.thread_id);
+    team::natives::turn_over(tx, turn.thread_id, turn.id)?;
     tx.emit(&Finished(turn.clone()));
 
     let rest = active(tx, thread)?;

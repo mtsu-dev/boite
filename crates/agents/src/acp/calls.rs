@@ -105,6 +105,9 @@ impl Card {
             Some("pending" | "in_progress") => ToolStatus::Running,
             _ => tool.status,
         };
+        let starts = tool.native_agents.is_some() || antigravity::starts_agents(told);
+        let starts = starts && agent == Agent::Antigravity && told["_meta"]["is_mcp_tool_call"] != true;
+        tool.native_agents = starts.then(|| vec![antigravity::started(tool)]);
     }
 
     /// What it looks like now. While it runs, its text is an output that grows.

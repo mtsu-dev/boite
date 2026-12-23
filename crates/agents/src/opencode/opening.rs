@@ -27,7 +27,7 @@ pub(super) struct Opening {
 }
 
 const PARTS: [&str; 4] = ["model", "model/default", "agent", "command"];
-const AGENTS: usize = 2;
+pub const AGENTS: usize = 2;
 
 impl Bridge {
     pub(super) fn open(&mut self, request: Value, params: &Value, steps: &mut Steps) {

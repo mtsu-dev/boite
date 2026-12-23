@@ -9,7 +9,7 @@ use crate::{About, Ask, Failure, Protocol, Reply};
 use api::{
     messages::{Document, Part, Tool, ToolStatus, Trigger},
     questions::QuestionAnswer,
-    threads::{PermissionMode, Phase},
+    threads::{BackgroundState, PermissionMode, Phase},
     turns::Usage,
 };
 
@@ -201,26 +201,6 @@ fn only_what_answers_the_prompt_is_shown_and_counted() {
     assert_eq!(failed(&events), (Failure::Other, "the agent stopped: max_tokens"));
 }
 
-/// Recorded from OpenCode 2.6.6, with its ids cut.
-#[test]
-fn opencode_2_tells_when_it_compacts_and_tries_again() {
-    let info = json!({ "name": "OpenCode", "version": "2.6.6" });
-    let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
-    let mut told = |meta: Value| talk.says(json!({ "sessionUpdate": "session_info_update", "_meta": meta }));
-
-    let started = told(json!({ "opencode/compaction": { "status": "started", "messageId": "m", "reason": "manual" } }));
-    assert!(matches!(&started[..], [Event::Progress { phase: Phase::Compacting, detail: None }]), "{started:?}");
-    let ended = told(json!({ "opencode/compaction": { "status": "completed", "messageId": "m", "reason": "manual" } }));
-    let [Event::Part(part)] = &ended[..] else { panic!("{ended:?}") };
-    assert!(matches!(part.0, Part::Compaction { trigger: Trigger::Manual, .. }), "{ended:?}");
-
-    let retry = told(json!({ "opencode/retry": { "attempt": 2, "nextRetryAt": "2026-12-21T23:55:35.007Z",
-        "error": { "type": "provider.rate-limit", "message": "slow down", "status": 429 } } }));
-    let [Event::Progress { phase: Phase::Retrying, detail: Some(why) }] = &retry[..] else { panic!("{retry:?}") };
-    assert_eq!(why, "slow down");
-    assert!(told(json!({ "opencode/retry": null })).is_empty());
-}
-
 /// What a turn cost is what it added to the conversation, which another process may have begun.
 #[test]
 fn a_turn_costs_what_it_added() {
@@ -323,6 +303,14 @@ fn a_prompt_makes_way_between_two_calls() {
     assert_eq!(only(&yields(&mut talk)).0, "session/cancel");
     assert_eq!(yields(&mut talk), [] as [Value; 0], "it was asked already");
     assert_eq!(talk.answers(json!({ "stopReason": "end_turn" })).0, [Event::Done(Outcome::Done)], "it was done anyway");
+
+    let (mut talk, _) = Talk::answering(&session("hermes", &["acp"]), json!({}), json!({ "sessionId": "s" }));
+    let title = "delegate_task: the tests";
+    talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": title, "status": "completed" }));
+    assert_eq!(yields(&mut talk), [] as [Value; 0], "the agents that it started would end with the prompt");
+    talk.answers(json!({ "stopReason": "end_turn" }));
+    talk.command(prompt("and now"));
+    assert_eq!(yields(&mut talk), [] as [Value; 0], "they work on");
 }
 
 /// A shell command that runs on after the answer keeps the process open, until the agent says that it ended.

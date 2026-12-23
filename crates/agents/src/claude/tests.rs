@@ -181,9 +181,9 @@ fn what_it_left_running_starts_a_turn() {
     assert_eq!(events.last(), Some(&Event::Done(Outcome::Done)));
 
     let states = [("completed", BackgroundState::Completed), ("failed", BackgroundState::Error)];
-    for (status, how) in states.into_iter().chain([("stopped", BackgroundState::Cancelled)]) {
+    for (status, state) in states.into_iter().chain([("stopped", BackgroundState::Cancelled)]) {
         let over = json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "status": status });
-        assert_eq!(talk.reads([over]), [Event::Over { id: "b1".into(), how }]);
+        assert_eq!(talk.reads([over]), [Event::Over { id: "b1".into(), state }]);
     }
 }
 

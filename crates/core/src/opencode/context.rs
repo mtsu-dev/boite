@@ -251,7 +251,8 @@ fn whole_paths(value: &mut Value, at: &Path) {
             let mut whole = parts.next().unwrap_or_default().to_string();
             for part in parts {
                 let (path, rest) = part.split_once('}').unwrap_or((part, ""));
-                let path = if path.starts_with("~/") { path.into() } else { at.join(path).to_string_lossy() };
+                let path =
+                    if path.starts_with("~/") { path.into() } else { at.join(path).to_string_lossy().into_owned() };
                 whole += &format!("{OPEN}{}}}{rest}", path.replace('\\', "/"));
             }
             *text = whole;
@@ -344,15 +345,16 @@ mod tests {
         leave_out(false, &context(false, Some(&["bash", "write"])), &mut env, &cwd);
 
         let told = inline(&env);
-        let names = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-        assert_eq!(names(&told["mcp"]), ["dotted", "file", "folder", "global", "inline", "top"]);
+        let names = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>();
+        let all = ["dotted", "file", "folder", "global", "inline", "top"].map(String::from);
+        assert_eq!(names(&told["mcp"]), all.into());
         assert_eq!(told["mcp"]["inline"], json!({ "command": ["inline"], "enabled": false }));
         assert_eq!(told["mcp"]["global"], json!({ "enabled": false }));
         let [deny, allow] = ["deny", "allow"].map(|action| json!(action));
         let rules = &told["permission"];
         assert_eq!((&rules["webfetch**"], &rules["read*"], &rules["webfetch*"]), (&deny, &deny, &Value::Null));
         assert!(["bash*", "edit*", "write*"].iter().all(|kept| rules.get(*kept).is_none()), "{rules}");
-        assert_eq!(names(&told["agent"]), ["rev", "review/strict"]);
+        assert_eq!(names(&told["agent"]), ["rev", "review/strict"].map(String::from).into());
         let of = |agent: &str, rule: &str| told["agent"][agent]["permission"][rule].clone();
         assert_eq!([of("rev", "*"), of("rev", "read*"), of("review/strict", "read*")], [allow, deny.clone(), deny]);
         let permission: Value = serde_json::from_str(&own(&env, PERMISSION).unwrap()).unwrap();

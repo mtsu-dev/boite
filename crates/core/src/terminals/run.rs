@@ -61,8 +61,8 @@ pub fn routes(routes: &mut Routes) {
 
 fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAnswer> {
     let command = command.trim().to_string();
-    if command.is_empty() || command.len() > LONGEST || command.contains('\0') {
-        return Err(Error::Invalid(format!("command: expected 1 to {LONGEST} bytes, and no NUL")));
+    if command.is_empty() || command.encode_utf16().count() > LONGEST || command.contains('\0') {
+        return Err(Error::Invalid(format!("command: expected 1 to {LONGEST} characters and no NUL")));
     }
     let cwd = place(tx, thread_id)?;
     let Some(turn) = turns::last(tx, thread_id)? else {
@@ -74,12 +74,16 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
     {
         let mut runs = tx.app.terminals.runs.0.lock();
         if runs.values().filter(|(thread, _)| *thread == thread_id).count() >= MOST {
-            refuse!("{MOST} commands already run in this conversation. Stop one first.");
+            let expected = format!("fewer than {MOST}");
+            refuse!(
+                { "threadId": thread_id, "field": "running", "expected": expected },
+                "{MOST} commands already run in this conversation. Stop one first."
+            );
         }
         runs.insert(run_id.clone(), (thread_id, stop.clone()));
     }
     let id = run_id.clone();
-    let spec = Spec { cwd, ..spec(&command) };
+    let spec = Spec { cwd, env: shell::around(tx.app, Some(thread_id))?, ..spec(&command) };
     tx.then(move |app| {
         tokio::spawn(async move {
             let started = Time::now();

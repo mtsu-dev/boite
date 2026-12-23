@@ -49,8 +49,10 @@ pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(P
     // A change, although it writes nothing in the journal: two accounts can share the files this prepares.
     let (protocol, session, own) = app.write(|tx| accounts::outfit(app, tx, account, session))?;
     let Launch { program, args, env } = protocol.launch(&session);
-    let spec = Spec { program, args, env: [env, own].concat(), cwd: session.cwd.clone(), ..Spec::default() };
-    Ok((protocol, session, Errand::start(app, spec)?))
+    let scratch = accounts::scratch(&session.quirks, session.home.as_deref());
+    let env = [env, own].concat();
+    let spec = Spec { program, args, env, cwd: session.cwd.clone(), scratch, ..Spec::default() };
+    Ok((protocol, session, Errand::with(app, account.id, spec)?))
 }
 
 /// An agent the core speaks to for itself. It ends when this is dropped.

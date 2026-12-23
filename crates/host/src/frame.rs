@@ -114,6 +114,9 @@ pub struct Spec {
     /// Variables to set, or to remove with `None`, on top of the host's own.
     pub env: Vec<(String, Option<String>)>,
     pub cwd: String,
+    /// A folder of its own for what it unpacks, with what says so in its variables. It goes with the process.
+    #[serde(default)]
+    pub scratch: Option<String>,
     /// It has a terminal of this size rather than pipes. What it shows is its output, errors included.
     pub terminal: Option<Size>,
     /// The most memory it may use, with all it starts. Windows holds it to that: an allocation beyond it fails. No

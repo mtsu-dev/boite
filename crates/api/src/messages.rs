@@ -20,6 +20,7 @@ use crate::{
     secrets::{CardStatus, Lifetime},
     settings::Language,
     steps::Deed,
+    team::Native,
     windows,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -119,6 +120,9 @@ pub enum Part {
         /// The [`DecisionAsk`](crate::questions::DecisionAsk) it is the card of, or one of an older Boite.
         #[serde(default, skip_serializing_if = "none")]
         decision: Option<Value>,
+        /// The [`AccessAsk`](crate::mails::AccessAsk) it is the card of, or one of an older Boite.
+        #[serde(default, skip_serializing_if = "none")]
+        mail_access: Option<Value>,
     },
     /// Its ids are plain text: those of an older Boite look otherwise.
     SecretRequest {
@@ -231,6 +235,9 @@ pub struct Tool {
     pub started_at: Option<Time>,
     #[serde(default, skip_serializing_if = "none")]
     pub finished_at: Option<Time>,
+    /// The agents that it started, when the agent names them.
+    #[serde(default, skip_serializing_if = "none")]
+    pub native_agents: Option<Vec<Native>>,
     #[serde(default, skip_serializing_if = "none")]
     pub input_deferred: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]

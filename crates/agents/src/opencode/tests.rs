@@ -3,8 +3,8 @@ mod ends;
 mod opening;
 mod shapes;
 
-use super::*;
-use crate::read::list;
+use super::{opening::AGENTS, *};
+use crate::read::{list, text};
 use std::{mem::take, path::Path};
 
 const OWN: &str = "/api/session/ses_1";

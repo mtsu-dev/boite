@@ -10,7 +10,7 @@
  * The Rust core (scripts/ci/core-kind.ts) is one program on every platform. It
  * goes where the compiled TypeScript core would be, under the same name.
  */
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import manifest from '../../../package.json';
@@ -55,10 +55,21 @@ async function cargo(triple: string | null, more: Record<string, string> = {}, i
   return join(target, triple ?? '', 'release', `boite${process.platform === 'win32' ? '.exe' : ''}`);
 }
 
+/**
+ * The library of Visual C++ that a Windows program asks for, if any: a clean
+ * Windows has none, and the program ends there before its first line. The names
+ * of the libraries are plain text in it (`.cargo/config.toml` leaves them out).
+ */
+export function visualCpp(program: Uint8Array): string | null {
+  return /(?:vcruntime|msvcp)\d+(?:_\d+)?\.dll/i.exec(Buffer.from(program).toString('latin1'))?.[0] ?? null;
+}
+
 async function rustCore(): Promise<void> {
   const { triple, suffix, cross, arch } = shellTarget();
   const image = process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true' ? GLIBC[arch] : undefined;
   const program = await cargo(cross ? triple : null, {}, image);
+  const missing = process.platform === 'win32' ? visualCpp(readFileSync(program)) : null;
+  if (missing) throw new Error(`${program} needs ${missing}, which a clean Windows does not have: RUSTFLAGS must not replace those of .cargo/config.toml`);
   const dist = join(root, 'packages', 'core', 'dist');
   mkdirSync(dist, { recursive: true });
   copyFileSync(program, join(dist, `boite-core${suffix}`));

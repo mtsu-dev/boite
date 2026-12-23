@@ -57,6 +57,8 @@ pub struct Session {
     pub compact_at: Option<u64>,
     /// It may sum them up beside its answer.
     pub compacts_beside: bool,
+    /// What it reads only when it starts, as it was then. One that is to work on anything else is another process.
+    pub stamp: String,
 }
 
 impl Session {

@@ -19,7 +19,7 @@ use crate::{
     writing::Writing,
 };
 use account::Counts;
-pub use account::{limits, next_reset};
+pub use account::{is_whole, limits, next_reset};
 use api::{accounts::Window, threads::Phase};
 use asks::Wait;
 pub use past::File;

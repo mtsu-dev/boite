@@ -3,7 +3,7 @@
 mod cards;
 mod given;
 
-pub use cards::{Draw, agreed, answer_alone, draw, take_back};
+pub use cards::{Draw, agreed, answer_alone, draw, take_back, take_over};
 
 use crate::{
     agent,
@@ -261,6 +261,7 @@ fn told(
             Question { setting: Some(setting), .. } => asked::words(setting, &answer),
             Question { agent_setting: Some(setting), .. } => mochis::outcome(tx, thread_id, setting, &answer)?,
             Question { decision: Some(decision), .. } => mochis::decided(tx, thread_id, question, decision, &answer)?,
+            Question { mail_access: Some(_), .. } => mochis::mail::accessed(&answer),
             Question { options, .. } => words(options, answer),
         };
         if words.eq_ignore_ascii_case("go") {

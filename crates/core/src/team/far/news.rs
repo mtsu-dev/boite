@@ -208,7 +208,7 @@ fn take_in(tx: &mut Tx, from: &Member, report: Report) -> Result<()> {
 fn close(tx: &mut Tx, away: &Away, child: ThreadId) -> Result<()> {
     let needs = away.state.iter().flat_map(|state| &state.needs_input);
     let open: Vec<_> = needs.map(|need| name(child, &format!("question:{}", need.id()))).collect();
-    let asked = "WHERE sender = ?1 AND reader = ?2 AND status = 'queued' AND data ->> 'origin' = 'question'";
+    let asked = "WHERE sender = ?1 AND reader = ?2 AND status = 'received' AND data ->> 'origin' = 'question'";
     for letter in letters::all(tx, asked, (child, away.parent))? {
         if !open.contains(&letter.id) {
             letters::withdraw(tx, &letter.id, "The question closed before it was delivered")?;
@@ -237,7 +237,7 @@ fn post(tx: &mut Tx, away: &Away, child: ThreadId, said: Said) -> Result<()> {
     let from = Correspondent {
         core_id: away.machine.clone(),
         machine: away.name.clone(),
-        thread_id: child,
+        thread_id: child.into(),
         title: thread.as_ref().map_or_else(|| away.title.clone(), |thread| thread.title.clone()),
         status: thread.map_or(ThreadStatus::Idle, |thread| thread.status),
         project: away.state.as_ref().and_then(|state| state.project.clone()),

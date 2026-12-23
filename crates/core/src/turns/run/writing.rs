@@ -11,6 +11,7 @@ use crate::{
     secrets::mask::{Known, Mask},
     snooze, steps,
     store::{Db, Tx},
+    team::natives,
     threads, titles,
     turns::alone,
     words,
@@ -137,6 +138,7 @@ impl Run {
     fn step(&self, tx: &mut Tx, message: MessageId, index: usize, part: &Part) {
         if let Some(turn) = self.turn {
             steps::tell(tx, self.thread, turn, message, index, part);
+            natives::told(tx, self.thread, part);
         }
     }
 

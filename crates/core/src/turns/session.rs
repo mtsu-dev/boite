@@ -20,7 +20,7 @@ use super::{
 use crate::{
     App, accounts, attachments, background,
     error::{Error, Result, log},
-    guide, mcp, messages, mochis,
+    guide, mcp, messages, mochis, opencode,
     store::{Db, Tx},
 };
 use agent::Agent;
@@ -160,7 +160,7 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
 }
 
 /// What the running turn of a conversation wants its agent started with, or the next one.
-fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
+fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
     let its = left::session(db, &thread, turn.as_ref())?;
@@ -172,7 +172,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let (compact_at, compacts_beside) = compact::limits(db, &thread)?;
     let (seated, is_plan) = (thread.council_id.is_some(), execution.permission_mode == PermissionMode::Plan);
     let session = Session {
-        cwd: thread.cwd,
+        cwd: thread.cwd.clone(),
         model: execution.model,
         effort: execution.effort,
         speed: execution.speed,
@@ -181,7 +181,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         resume_at: its.resume_at,
         instructions,
         private,
-        context: thread.context_mode,
+        context: thread.context_mode.clone(),
         mochi,
         servers,
         strict: seated && is_plan,
@@ -191,7 +191,11 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         compacts_beside,
         ..Session::default()
     };
-    accounts::outfit(app, db, &account, session)
+    let (protocol, session, mut env) = accounts::outfit(app, db, &account, session)?;
+    if account.provider_id == "opencode-v2" {
+        opencode::set_apart(db, &thread, &session, &mut env)?;
+    }
+    Ok((protocol, session, env))
 }
 
 /// What the agent's conversation cost so far in dollars.

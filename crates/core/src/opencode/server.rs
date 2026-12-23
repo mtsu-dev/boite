@@ -113,7 +113,7 @@ async fn open(plan: &Plan, config: Option<String>, child: &mut Option<Child>) ->
     tokio::spawn(async move { while let Ok(Some(_)) = said.next_line().await {} });
     let url = address(&line).context("OpenCode serve readiness must contain an http://127.0.0.1 URL")?;
     let server = Server { url, key: format!("Basic {}", STANDARD.encode(format!("opencode:{password}"))) };
-    let answer = timeout(READY, web::dial(server.request("GET", "/api/event", None)?))
+    let answer = timeout(READY, web::dial(server.request("GET", "/api/event", None)?, None))
         .await
         .map_err(|_| anyhow!("OpenCode event subscription did not answer within 15 seconds"))??;
     ensure!(answer.status().is_success(), "OpenCode event subscription returned HTTP {}", answer.status().as_u16());
@@ -150,7 +150,7 @@ impl Server {
     pub async fn answer(&self, call: &Call) -> Result<Value, Fault> {
         let answer = async {
             let request = self.request(call.method, &call.path, call.body.as_ref())?;
-            web::whole(web::dial(request), call.patience, LARGEST).await
+            web::whole(web::dial(request, None), call.patience, LARGEST).await
         };
         let answer = answer.await.map_err(|error| fault(format!("{error:#}")))?;
         if !answer.status().is_success() {

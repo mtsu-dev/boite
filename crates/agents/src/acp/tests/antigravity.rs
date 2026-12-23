@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{Look, Step};
+use api::team::NativeStatus;
 
 const PROGRAM: &str = "/agents/agy_acp_server.par";
 
@@ -112,4 +113,24 @@ fn a_silent_end_is_looked_for_in_its_files() {
     };
     let events = talk.sees(Seen::LastStep(step)).events;
     assert_eq!(failed(&events).0, Failure::Limit { resets_at: None });
+}
+
+/// Its call ends once they are launched, and says what they do. Nobody says what becomes of them.
+#[test]
+fn the_agents_it_starts_are_told_as_one() {
+    let mut talk = open();
+    talk.command(prompt("hello"));
+    let started = |events: &[Event]| {
+        let [Event::Tool(tool)] = events else { panic!("{events:?}") };
+        tool.native_agents.clone().map(|all| all.into_iter().map(|one| (one.status, one.task, one.result)).collect())
+    };
+    let call = |id: &str, title: &str, status: &str| json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": title, "status": status, "rawOutput": "Two readers" });
+    let text = || Some(String::from("Two readers"));
+    let running = Some(vec![(NativeStatus::Running, text(), None)]);
+    assert_eq!(started(&talk.says(call("a", "Running invoke_subagent", "completed"))), running);
+    let failed = Some(vec![(NativeStatus::Error, None, text())]);
+    assert_eq!(started(&talk.says(call("b", "Running start_subagent", "failed"))), failed);
+    let mut other = call("c", "Running invoke_subagent", "completed");
+    other["_meta"] = json!({ "is_mcp_tool_call": true });
+    assert_eq!(started(&talk.says(other)), None, "a tool of a server of the person");
 }

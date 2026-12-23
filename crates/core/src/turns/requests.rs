@@ -6,7 +6,7 @@ use crate::{
     timers::{self, Timer},
     token,
 };
-use api::{Time, messages::Attachment};
+use api::{ThreadId, Time, TurnId, messages::Attachment};
 use rusqlite::types::{FromSql, ToSql};
 use serde_json::json;
 use std::{fmt::Display, time::Duration};
@@ -72,6 +72,13 @@ pub fn remember_saying(tx: &mut Tx, request: Option<&str>, made: impl ToSql, sai
     }
     let sql = "INSERT INTO requests (id, made, at, said) VALUES (?1, ?2, ?3, ?4)";
     tx.execute(sql, (request, made, now, said)).map(drop)
+}
+
+/// The same for what the Boite before this one made in a conversation, once.
+pub fn remember_in(tx: &mut Tx, thread: ThreadId, request: &str, turn: TurnId) -> Result<()> {
+    let request = request_in(thread, request);
+    let is_known = made::<TurnId>(tx, Some(&request))?.is_some();
+    if is_known { Ok(()) } else { remember(tx, Some(&request), turn) }
 }
 
 /// Forgets the requests nobody will repeat any more.

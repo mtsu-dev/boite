@@ -1,8 +1,10 @@
 //! Teams: a conversation, and the subagents its agent gave work to.
 
 mod child;
+mod natives;
 
 pub use child::*;
+pub use natives::*;
 
 use crate::{
     AGENT, AccountId,
@@ -76,7 +78,8 @@ pub struct Team {
     pub settlement: Settlement,
     pub config: Config,
     pub agents: Vec<Child>,
-    pub native_agents: Vec<()>,
+    /// Those that the agent started by itself.
+    pub native_agents: Vec<NativeAgent>,
     /// The latest letters, oldest first.
     pub messages: Vec<Letter>,
     pub turns_used: u32,

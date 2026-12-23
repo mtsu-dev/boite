@@ -106,7 +106,11 @@ impl Agent {
 
     /// Whether a call starts agents that work on after the prompt.
     pub fn launches(self, told: &Value) -> bool {
-        self == Self::Antigravity && antigravity::launches(told)
+        match self {
+            Self::Antigravity => antigravity::launches(told),
+            Self::Hermes => words(&told["title"]).split(':').next() == Some("delegate_task"),
+            Self::Grok | Self::OpenCode2 | Self::Other => false,
+        }
     }
 
     pub fn input(self, given: &Value, output: &Value) -> Value {

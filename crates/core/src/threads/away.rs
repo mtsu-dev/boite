@@ -1,14 +1,14 @@
 //! Conversations put away: archived, done, or deleted until they are gone for good.
 //!
 //! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
-//! stays in place until [`tidy`] finds that its time has come.
+//! stays in place until [`tidy`] finds that its time has come: here, or in the journal of the Boite before this one.
 
 use super::{family, new::created, row, shown};
 use crate::{
     artifacts::previews,
-    asks, attachments, browser, checkpoints, council, desktop,
+    asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, letters, messages, moves, secrets,
+    goals, import, incognito, letters, messages, moves, plugins, secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -19,7 +19,7 @@ use crate::{
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
     projects::Project,
-    threads::{ArchiveParams, Removed, Thread, ThreadParams},
+    threads::{ArchiveParams, ArchiveReason, Removed, Thread, ThreadParams},
     trash::{DeletedThread, DeletionsUpdated},
 };
 use std::time::Duration;
@@ -28,7 +28,19 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
 pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
-    let ArchiveParams { thread_id, only_if_idle, .. } = asked;
+    let ArchiveParams { thread_id, mut only_if_idle, .. } = asked;
+    // A plugin only takes away what is over, and says so on it.
+    let by = plugins::actor(tx);
+    if by.is_some() {
+        let thread = tx.get::<Thread>(thread_id)?;
+        if thread.archived {
+            return row(tx, &thread);
+        }
+        if thread.pinned {
+            refuse!("{} is pinned, and a plugin archives only unpinned conversations.", thread.title);
+        }
+        only_if_idle = true;
+    }
     let (now, archived) = (tx.now, asked.archived.unwrap_or(true));
     let all = if archived { family(tx, thread_id)? } else { vec![thread_id] };
     if only_if_idle {
@@ -50,6 +62,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
             thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
             thread.archived = archived;
+            thread.archive_reason = by.clone().map(|by| ArchiveReason::Plugin { archived_at: now, by });
             thread.agent_done_at = None;
             (thread.snoozed_until, thread.pending_move) = (None, None);
         })?;
@@ -61,6 +74,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     if archived {
         for id in all {
             far::retire(tx, id)?;
+            contacts::left(tx, id)?;
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
             council::stop_round(tx, id, "The thread that started it was archived.")?;
@@ -157,8 +171,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         if incognito {
             erase(tx, id)?;
         } else {
-            let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
-            tx.execute(sql, (id, serde_json::to_string(&thread)?, root, now))?;
+            put_away(tx, &thread, root, now)?;
         }
         tx.take_change(id);
         counted(tx, &thread);
@@ -173,6 +186,12 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     Ok(())
 }
 
+/// Puts a conversation in the trash, with the one it was deleted with.
+fn put_away(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
+    let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
+    tx.execute(sql, (thread.id, serde_json::to_string(thread)?, root, at)).map(drop)
+}
+
 /// Ends all that goes on in a conversation whose row is about to leave, and gives what it says by then.
 pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
     let id = thread.id;
@@ -184,6 +203,7 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
     close_all(tx, id)?;
     let thread = tx.get(id)?;
     far::removed(tx, id)?;
+    contacts::left(tx, id)?;
     Ok(thread)
 }
 
@@ -193,6 +213,21 @@ pub(super) fn removed(tx: &mut Tx, id: ThreadId, undoable: Option<bool>) -> Resu
     tx.then(move |app| drop(app.asides.lock().remove(&id)));
     tx.emit(&Removed { thread_id: id, undoable });
     Ok(())
+}
+
+/// Puts a conversation of the Boite before this one on the list. It may have been deleted there when it last came.
+pub fn take_over(tx: &mut Tx, thread: &Thread) -> Result<()> {
+    tx.execute("DELETE FROM trash WHERE id = ?1", [thread.id])?;
+    tx.put(thread)
+}
+
+/// Puts one in the trash. It may have been on the list when it last came.
+pub fn take_over_deleted(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
+    if tx.find::<Thread>(thread.id)?.is_some() {
+        delete(tx, thread.id)?;
+    }
+    tx.execute("DELETE FROM trash WHERE id = ?1", [thread.id])?;
+    put_away(tx, thread, root, at)
 }
 
 /// Every incognito conversation leaves with its core.
@@ -221,6 +256,7 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
         tx.put(thread)?;
         counted(tx, thread);
         created(tx, thread)?;
+        import::wake(tx, thread.id)?;
     }
     tx.emit(&DeletionsUpdated {});
     row(tx, root)
@@ -231,29 +267,32 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
 /// deleted one leaves that way.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
-    let is_packed = settings.transcript_storage.is_some();
-    let forgets = if is_packed { 0 } else { settings.thread_deletion_retention_days.0 };
-    type Leave = fn(&mut Tx, ThreadId) -> Result<()>;
+    // Which files of an agent another conversation goes on from is known once all of them are here.
+    let keeps = settings.transcript_storage.is_some() || !tx.app.coming.is_empty();
+    let forgets = if keeps { 0 } else { settings.thread_deletion_retention_days.0 };
+    type Leave = fn(&mut Tx, Vec<ThreadId>) -> Result<()>;
     let kinds: [(u32, &str, Leave); 3] = [
         (
             settings.thread_done_retention_days.0,
             "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
-            delete,
+            |tx, ids| ids.into_iter().try_for_each(|id| delete(tx, id)),
         ),
-        (forgets, "SELECT id, at FROM trash", forget),
+        (forgets, "SELECT id, at FROM trash", |tx, ids| {
+            transcripts::gone(tx, &ids)?;
+            ids.into_iter().try_for_each(|id| forget(tx, id))
+        }),
         (
             7,
             "SELECT id, coalesce(data ->> 'doneAt', data ->> 'archivedAt', data ->> 'updatedAt') AS at FROM threads
               WHERE id IN (SELECT thread FROM checkpoints) AND data ->> 'archived'",
-            checkpoints::forget,
+            |tx, ids| ids.into_iter().try_for_each(|id| checkpoints::forget(tx, id)),
         ),
     ];
     let mut next: Option<Time> = None;
     for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
         let before = tx.now - DAY * days;
-        for id in tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))? {
-            leave(tx, id)?;
-        }
+        let old = tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))?;
+        leave(tx, old)?;
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
         next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
     }
@@ -281,6 +320,7 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     usage::keep(tx, thread)?;
     erase(tx, thread)?;
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;
+    tx.then(move |app| app.coming.forget(thread));
     tx.emit(&Removed { thread_id: thread, undoable: None });
     tx.emit(&DeletionsUpdated {});
     Ok(())

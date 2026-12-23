@@ -169,7 +169,7 @@ impl Stage {
         play.open.send_replace(play.asked.len());
     }
 
-    /// What a path answers from now on. A model still answers what it is asked there.
+    /// What a path answers from now on. A model only answers so to whoever reads.
     pub fn give(&self, path: &'static str, status: u16, answer: Value) {
         self.play.lock().unwrap().given.insert(path, (status, answer));
     }

@@ -1,23 +1,22 @@
 //! An agent of ours that speaks ACP, for what the real ones do not do when a test wants it.
 
 use crate::{
-    core::{Core, Folder, soon},
-    providers::{describe, script},
+    core::{Core, Folder, script, soon},
+    providers::describe,
 };
 use api::{
-    ThreadId, code,
-    composer::Put,
+    ThreadId, code, composer,
     messages::Part,
     providers::{AddLocal, Reload, RemoveLocal},
+    team::{self, Native, NativeAgent, NativeStatus},
     threads::Compact,
-    turns::{self, TurnStatus},
 };
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt};
 use tokio::task::spawn_blocking;
 
 /// Writes down each line it hears beside it. It has no command, and one that is `slow` only ends when it is told to: with
-/// a `step`, it first runs a tool until the test writes in its pipe.
+/// a `step`, it first runs a tool until the test writes in its pipe. It `holds` its end until then as well.
 const AGENT: &str = r#"
 text() { rest=${line#*\"$1\":\"}; echo "${rest%%\"*}"; }
 say() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
@@ -29,7 +28,10 @@ echo "started $*" >> "$0.heard"
 while read -r line; do
     printf '%s\n' "$line" >> "$0.heard"
     case "$(text method)" in
-        initialize) answer '{"protocolVersion":1,"agentCapabilities":{}}' ;;
+        initialize)
+            loads=false; [ -f "$0.loads" ] && loads=true
+            answer "{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":$loads}}" ;;
+        session/load) answer '{}' ;;
         session/new)
             answer '{"sessionId":"s"}'
             tell '"available_commands_update","availableCommands":[]' ;;
@@ -42,22 +44,30 @@ while read -r line; do
                     tell '"tool_call","toolCallId":"t","title":"Step","kind":"execute","status":"in_progress"'
                     read -r _ < "$0.step"
                     tell '"tool_call_update","toolCallId":"t","status":"completed"' ;;
+                *'delegates"'*)
+                    given='{"description":"reviewer","prompt":"Review the parser"}'
+                    tell "\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Task\",\"status\":\"in_progress\",\"rawInput\":$given"
+                    read -r _ < "$0.step"
+                    tell '"tool_call_update","toolCallId":"t","status":"completed","rawOutput":"Checked"'
+                    answer '{"stopReason":"end_turn"}' ;;
                 *'slow"'*) speak "I begin." ;;
                 *) speak "Fine."; answer '{"stopReason":"end_turn"}' ;;
             esac ;;
-        session/cancel) line=$asked; answer '{"stopReason":"cancelled"}' ;;
+        session/cancel)
+            case "$asked" in *'holds'*) read -r _ < "$0.step" ;; esac
+            line=$asked; answer '{"stopReason":"cancelled"}' ;;
     esac
 done
 echo "ended" >> "$0.heard""#;
 
-struct Scene {
-    folder: Folder,
-    core: Core,
-    thread: ThreadId,
+pub struct Scene {
+    pub folder: Folder,
+    pub core: Core,
+    pub thread: ThreadId,
 }
 
 impl Scene {
-    async fn open() -> Self {
+    pub async fn open() -> Self {
         let folder = Folder::new();
         script(&folder.path().join("bin/fake"), AGENT);
         describe(&folder, "fake", json!([{ "kind": "path", "value": "fake" }]), json!({ "protocol": "acp" }));
@@ -67,13 +77,38 @@ impl Scene {
         Self { folder, core, thread }
     }
 
-    fn heard(&self) -> Vec<String> {
+    pub fn heard(&self) -> Vec<String> {
         heard(&self.folder, "fake")
     }
 
     /// How often a call was made.
-    fn count(&self, method: &str) -> usize {
+    pub fn count(&self, method: &str) -> usize {
         self.heard().iter().filter(|line| line.contains(&format!("\"method\":\"{method}\""))).count()
+    }
+
+    /// What it waits for, a tool or the word that ends it, comes.
+    pub async fn step(&self) {
+        let step = self.folder.path().join("bin/fake.step");
+        spawn_blocking(|| fs::write(step, "\n")).await.unwrap().unwrap();
+    }
+
+    /// Writes `now` behind the prompt that runs.
+    pub async fn queue(&self, paused: bool) {
+        let key = json!({ "section": "inputs", "id": self.thread });
+        let revision = self.core.ask::<composer::Get>(key).await.revision;
+        let queued = json!([{ "id": "next", "text": "now", "attachments": [] }]);
+        let input = json!({ "text": "", "attachments": [], "queued": queued, "paused": paused });
+        let put = json!({ "section": "inputs", "id": self.thread, "expectedRevision": revision, "value": { "input": input } });
+        assert!(self.core.ask::<composer::Put>(put).await.accepted);
+    }
+
+    /// Another core goes on with it.
+    pub async fn restart(self) -> Self {
+        let Self { folder, core, thread } = self;
+        core.stop().await;
+        let core = Core::start(&folder).await;
+        core.open(thread).await;
+        Self { folder, core, thread }
     }
 }
 
@@ -100,22 +135,51 @@ async fn an_agent_that_cannot_compact_sums_up_and_begins_anew() {
     scene.core.stop().await;
 }
 
+/// A model that a person adds to the settings of an agent, outside Boite, is there for the next prompt.
 #[tokio::test]
-async fn a_prompt_that_takes_no_words_ends_for_the_message_that_waits() {
+async fn an_agent_whose_models_changed_starts_anew_for_the_next_prompt() {
+    let folder = Folder::new();
+    script(&folder.path().join("bin/fake"), AGENT);
+    fs::write(folder.path().join("bin/fake.loads"), "").unwrap();
+    let place = json!([{ "kind": "path", "value": "fake" }]);
+    let profile = json!({ "executable": place, "isolation": { "FAKE_HOME": "{isolationDir}" } });
+    let sources = json!([{ "variable": "FAKE_HOME", "path": "models.json" }]);
+    let profiles = json!({ std::env::consts::OS: profile });
+    describe(&folder, "fake", place, json!({ "protocol": "acp", "modelSources": sources, "profiles": profiles }));
+    let home = folder.path().join("settings");
+    fs::create_dir(&home).unwrap();
+    let mut core = Core::start_with(&folder, [("FAKE_HOME", home.display().to_string())]).await;
+    core.keep_agents().await;
+    let thread = core.thread_with(&folder, "fake").await.id;
+    let starts = || heard(&folder, "fake").iter().filter(|line| line.starts_with("started")).count();
+    for (expected, change) in [(1, None), (1, Some("{}")), (2, None), (2, None)] {
+        assert_eq!(core.answer(thread, "hello").await, "Fine.");
+        assert_eq!(starts(), expected);
+        if let Some(text) = change {
+            fs::write(home.join("models.json"), text).unwrap();
+        }
+    }
+    let loaded = heard(&folder, "fake").iter().filter(|line| line.contains("session/load")).count();
+    assert_eq!(loaded, 1, "the same conversation goes on");
+    core.stop().await;
+}
+
+/// What an agent gives to agents of its own, without Boite, shows in the team of its conversation.
+#[tokio::test]
+async fn the_agents_that_an_agent_starts_are_in_its_team() {
     let mut scene = Scene::open().await;
-    let slow = scene.core.prompt(scene.thread, "slow step").await;
-    scene.core.writes().await;
-    let queued = json!([{ "id": "next", "text": "now", "attachments": [] }]);
-    let input = json!({ "text": "", "attachments": [], "queued": queued, "paused": false });
-    let put = json!({ "section": "inputs", "id": scene.thread, "expectedRevision": 0, "value": { "input": input } });
-    assert!(scene.core.ask::<Put>(put).await.accepted);
-    assert_eq!(scene.count("session/cancel"), 0, "not in the middle of a call");
-    let step = scene.folder.path().join("bin/fake.step");
-    spawn_blocking(|| fs::write(step, "\n")).await.unwrap().unwrap();
-    assert_eq!(scene.core.finished(slow.id).await.status, TurnStatus::Stopped);
-    let next = scene.core.hear::<turns::Finished>(|_| true).await.0;
-    assert_eq!((next.status, &*scene.core.last_words(scene.thread).await), (TurnStatus::Done, "Fine."));
-    assert_eq!((scene.count("session/new"), scene.count("session/cancel")), (1, 1), "it is told in the same process");
+    let thread = scene.thread;
+    let turn = scene.core.prompt(thread, "delegates").await;
+    scene.core.hear::<team::Changed>(|changed| changed.thread_id == thread).await;
+    let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
+    let [NativeAgent { told, tool_id, .. }] = &team.native_agents[..] else { panic!("{:?}", team.native_agents) };
+    assert_eq!((&**tool_id, told.status, told.name.as_deref()), ("t", NativeStatus::Running, Some("reviewer")));
+    assert_eq!((told.task.as_deref(), &told.result), (Some("Review the parser"), &None));
+    scene.step().await;
+    scene.core.done(turn.id).await;
+    let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
+    let Native { status, result, .. } = &team.native_agents[0].told;
+    assert_eq!((*status, result.as_deref()), (NativeStatus::Done, Some("Checked")));
     scene.core.stop().await;
 }
 

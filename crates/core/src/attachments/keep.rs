@@ -40,15 +40,30 @@ pub fn copy(app: &'static App, from: &Path, name: &str, mime_type: &str, most: u
         if io::copy(&mut fs::File::open(from)?.take(most + 1), &mut copy)? > most {
             refuse!("{name} is over the {} MB a file may weigh.", most >> 20);
         }
-        let (mut copy, mut hash) = (fs::File::open(&draft)?, Sha256::new());
-        let mut piece = vec![0; 1 << 20];
-        while let read @ 1.. = copy.read(&mut piece)? {
-            hash.update(&piece[..read]);
-        }
-        keep(app, &draft, hash.finalize().into(), name, mime_type)
+        keep(app, &draft, hash(&draft)?, name, mime_type)
     })();
     let _ = fs::remove_file(&draft);
     copied
+}
+
+/// The same for a file that nobody changes any more. It takes no room of its own where the disk allows that.
+pub fn share(app: &'static App, from: &Path, name: &str, mime_type: &str, most: u64) -> Result<Stored> {
+    let draft = incoming::draft(app)?;
+    if fs::metadata(from)?.len() > most || fs::hard_link(from, &draft).is_err() {
+        return copy(app, from, name, mime_type, most);
+    }
+    let shared = hash(&draft).map_err(Into::into).and_then(|hash| keep(app, &draft, hash, name, mime_type));
+    let _ = fs::remove_file(&draft);
+    shared
+}
+
+fn hash(file: &Path) -> io::Result<[u8; 32]> {
+    let (mut file, mut hash) = (fs::File::open(file)?, Sha256::new());
+    let mut piece = vec![0; 1 << 20];
+    while let read @ 1.. = file.read(&mut piece)? {
+        hash.update(&piece[..read]);
+    }
+    Ok(hash.finalize().into())
 }
 
 /// Gives a complete file its place, unless the same bytes have one.

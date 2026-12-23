@@ -240,7 +240,7 @@ pub async fn say(ctx: Ctx, away: Away, asked: SendParams) -> Result<Letter> {
         })?;
         let from = tx.get::<Thread>(root)?;
         let letter = Letter {
-            to: Address { core_id: now.machine.clone(), thread_id: child },
+            to: Address { core_id: now.machine.clone(), thread_id: child.into() },
             to_title: now.thread().transpose()?.map_or(now.title, |thread| thread.title),
             to_machine: now.name,
             // That machine has it, and has its agent read it.

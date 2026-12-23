@@ -100,20 +100,20 @@ impl Claude {
             "informational" if line["prevent_continuation"] == true => out.event(hooks::end(words(&line["content"]))),
             "commands_changed" => commands(&line["commands"], out),
             "background_tasks_changed" => self.runs_beside(&line["tasks"], out),
+            "task_notification" => {
+                let state = match words(&line["status"]) {
+                    "completed" => BackgroundState::Completed,
+                    "failed" => BackgroundState::Error,
+                    _ => BackgroundState::Cancelled,
+                };
+                out.event(Event::Over { id: words(&line["task_id"]).into(), state });
+            }
             "task_started" => {
                 let (id, call) = (words(&line["task_id"]), string(&line["tool_use_id"]));
                 if let Some(task) = self.background.iter_mut().find(|task| task.id == id && task.tool_id != call) {
                     task.tool_id = call;
                     out.event(Event::Background(self.background.clone()));
                 }
-            }
-            "task_notification" => {
-                let how = match words(&line["status"]) {
-                    "completed" => BackgroundState::Completed,
-                    "failed" => BackgroundState::Error,
-                    _ => BackgroundState::Cancelled,
-                };
-                out.event(Event::Over { id: words(&line["task_id"]).into(), how });
             }
             _ => {}
         }

@@ -9,6 +9,10 @@ pub mod payload;
 mod tests;
 
 use crate::{Session, read::words};
+use api::{
+    messages::{Tool, ToolStatus},
+    team::{Native, NativeStatus},
+};
 use serde_json::{Value, json};
 
 /// Boite has subagents of its own, and the workflow tool writes a file into the project.
@@ -47,16 +51,29 @@ pub fn is_question(call: &str, options: &Value) -> bool {
 
 /// Whether a call starts agents that work on after it.
 pub fn launches(told: &Value) -> bool {
+    let is_swarm = matches!(words(&told["title"]), "swarm" | "Running swarm" | "Run swarm?");
+    starts_agents(told) || is_swarm && is_own(told)
+}
+
+/// The same, of a call that says what they are there for.
+pub fn starts_agents(told: &Value) -> bool {
+    let titles = ["Running invoke_subagent", "Run invoke_subagent?", "Running start_subagent", "Run start_subagent?"];
+    titles.contains(&words(&told["title"])) && is_own(told)
+}
+
+/// A tool of a server of the person can have the same name.
+fn is_own(told: &Value) -> bool {
     let kind = &told["kind"];
-    let named = matches!(
-        words(&told["title"]),
-        "Running invoke_subagent"
-            | "Run invoke_subagent?"
-            | "Running start_subagent"
-            | "Run start_subagent?"
-            | "swarm"
-            | "Running swarm"
-            | "Run swarm?"
-    );
-    named && (kind.is_null() || kind == "other") && told["_meta"]["is_mcp_tool_call"] != true
+    (kind.is_null() || kind == "other") && told["_meta"]["is_mcp_tool_call"] != true
+}
+
+/// The agents that such a call started, as one: it ends once they are launched, with what they are there for. Nobody
+/// says what becomes of them.
+pub fn started(tool: &Tool) -> Native {
+    let text = tool.output.as_deref().map(str::trim).filter(|text| !text.is_empty());
+    let text = text.map(|text| text.chars().take(4000).collect());
+    let failed = tool.status == ToolStatus::Error;
+    let (task, result) = if failed { (None, text) } else { (text, None) };
+    let status = if failed { NativeStatus::Error } else { NativeStatus::Running };
+    Native { id: tool.tool_id.clone(), name: None, task, model: None, status, result }
 }

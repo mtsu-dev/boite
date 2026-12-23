@@ -1,9 +1,6 @@
 //! OpenCode 2 through its own server, which the test plays: its program says where that is, and leaves with its input.
 
-use crate::{
-    core::{Core, Folder, PATIENCE, shown, soon},
-    providers::script,
-};
+use crate::core::{Core, Folder, PATIENCE, script, shown, soon};
 use api::{
     ThreadId,
     messages::Decision,

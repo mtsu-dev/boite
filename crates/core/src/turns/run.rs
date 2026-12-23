@@ -18,7 +18,7 @@ use crate::{
     error::Result,
     hooks, limits, logs,
     providers::models,
-    store::{Row, Tx, document::Document},
+    store::{Document, Row, Tx},
     tasks,
     threads::{self, Slash},
     token,
@@ -186,7 +186,11 @@ impl Run {
         (protocol, session, env): (Protocol, Session, Env),
         out: &mut Out,
     ) -> bool {
-        let wanted = Session { resume: None, resume_at: None, ..session };
+        let mut wanted = Session { resume: None, resume_at: None, ..session };
+        if !self.background.is_empty() {
+            // What it left running would go with it.
+            wanted.stamp.clone_from(&self.session.stamp);
+        }
         let is_near = protocol == self.protocol && hash(&env) == self.env;
         let takes = is_near && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
@@ -214,7 +218,7 @@ impl Run {
                 Ok(())
             }
             (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
-            (Event::Over { id, how }, _) => background::over(tx, thread_id, &mut self.background, &id, how),
+            (Event::Over { id, state }, _) => background::over(tx, thread_id, &mut self.background, &id, state),
             (Event::Begin { text, label }, None) => {
                 self.turn = Some(alone::begun(tx, thread_id, text, label)?);
                 Ok(())

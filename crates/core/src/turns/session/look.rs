@@ -30,7 +30,7 @@ const MESSAGES: usize = 256;
 /// `home` is the folder of the account, when it has one of its own.
 pub fn look(home: Option<&str>, look: &Look) -> Seen {
     let Some(home) = home.map(PathBuf::from).or_else(|| usual("GEMINI_HOME")) else { return Seen::Nothing };
-    let Ok(home) = home.canonicalize() else { return Seen::Nothing };
+    let Ok(home) = host::real(home) else { return Seen::Nothing };
     let found = match look {
         Look::LastStep { conversation, after } => last_step(&home, conversation, *after).map(Seen::LastStep),
         Look::Children { conversation, calls } => children(&home, conversation, calls),

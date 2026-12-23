@@ -109,8 +109,10 @@ async fn converse(
     let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
         let (client, outgoing) = hub.join(caller, key.clone(), is_sealed);
-        if program.name == "shell" {
-            hub.is_desktop(client, near);
+        match &*program.name {
+            "shell" => hub.is_desktop(client, near),
+            "plugin" if caller == crate::Caller::Owner => hub.is_plugin(client),
+            _ => {}
         }
         if let Some(origin) = hub.origin(client) {
             *origin = origin::of(caller, &program, near);

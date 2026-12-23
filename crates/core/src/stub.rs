@@ -18,8 +18,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("core.desktopUpdateStatus", "null"),
     ("drafts.media", "{}"),
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
-    ("plugins.list", "[]"),
-    ("plugins.ui", "[]"),
     ("sharedProjects.list", "[]"),
     // It has nowhere to send anything to, and says so.
     ("telemetry.configure", TELEMETRY),
@@ -32,8 +30,7 @@ const TELEMETRY: &str = r#"{"mode":"off","configured":false,"pendingDeletion":fa
 pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;
 
 /// The same, of one that it opens.
-pub const SNAPSHOT: &str =
-    concat!(r#"{"memoryEvents":[]"#, r#","contactHold":null"#, r#","contactToolsHeld":false"#, "}");
+pub const SNAPSHOT: &str = r#"{"memoryEvents":[]}"#;
 
 pub fn answer(method: &str) -> Result<&'static RawValue> {
     let Some((_, answer)) = ANSWERS.iter().find(|(name, _)| *name == method) else {

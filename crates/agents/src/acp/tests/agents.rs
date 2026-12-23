@@ -139,3 +139,23 @@ fn opencode_2_calls_a_tool_by_its_name_and_gives_its_output_as_text() {
     assert_eq!((tool.name.as_str(), tool.output.as_deref(), tool.documents.len()), ("bash", Some("notes.md"), 0));
     assert_eq!(only(&talk.command(steer("in French")).1).0, "_session/steering");
 }
+
+/// Recorded from OpenCode 2.6.6, with its ids cut.
+#[test]
+fn opencode_2_tells_when_it_compacts_and_tries_again() {
+    let info = json!({ "name": "OpenCode", "version": "2.6.6" });
+    let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
+    let mut told = |meta: Value| talk.says(json!({ "sessionUpdate": "session_info_update", "_meta": meta }));
+
+    let started = told(json!({ "opencode/compaction": { "status": "started", "messageId": "m", "reason": "manual" } }));
+    assert!(matches!(&started[..], [Event::Progress { phase: Phase::Compacting, detail: None }]), "{started:?}");
+    let ended = told(json!({ "opencode/compaction": { "status": "completed", "messageId": "m", "reason": "manual" } }));
+    let [Event::Part(part)] = &ended[..] else { panic!("{ended:?}") };
+    assert!(matches!(part.0, Part::Compaction { trigger: Trigger::Manual, .. }), "{ended:?}");
+
+    let retry = told(json!({ "opencode/retry": { "attempt": 2, "nextRetryAt": "2026-12-21T23:55:35.007Z",
+        "error": { "type": "provider.rate-limit", "message": "slow down", "status": 429 } } }));
+    let [Event::Progress { phase: Phase::Retrying, detail: Some(why) }] = &retry[..] else { panic!("{retry:?}") };
+    assert_eq!(why, "slow down");
+    assert!(told(json!({ "opencode/retry": null })).is_empty());
+}

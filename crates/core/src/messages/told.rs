@@ -1,7 +1,7 @@
 //! What an agent is told for a turn.
 
 use super::{activity_of, head, history, is_command, opening, said, stopped};
-use crate::{brain, error::Result, goals, origin, store::Tx, turns};
+use crate::{brain, error::Result, goals, origin, plugins, store::Tx, turns};
 use api::{
     TurnId,
     messages::{Attachment, Role},
@@ -21,6 +21,7 @@ fn asks(tx: &Tx, message: i64, turn: TurnId, is_new: bool) -> Result<(String, Ve
         text = goals::told(own, &text);
     }
     text = brain::expand(tx, head.thread_id, text)?;
+    text = plugins::expand(tx.app, tx, head.thread_id, text)?;
     if !is_command(&text) {
         text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
     }

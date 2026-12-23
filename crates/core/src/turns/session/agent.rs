@@ -4,9 +4,9 @@ mod reading;
 
 use super::{OPENING, is_waiting, remind, retell, wanted};
 use crate::{
-    App, agent, attachments, background,
+    App, accounts, agent, attachments, background,
     error::Result,
-    memory, moves, processes,
+    memory, moves, plugins, processes,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
@@ -50,6 +50,8 @@ pub struct Agent {
     pub wake_at: Option<Instant>,
     /// It was made ready for whoever has its conversation on a screen.
     pub is_ahead: bool,
+    /// It was not given yet what it was started for.
+    pub is_new: bool,
     /// Its input is closed: it takes no other prompt.
     pub closed: bool,
 }
@@ -90,6 +92,7 @@ impl Agent {
                 env: agent::env(app, thread, &token, [launch.env, env.clone()].concat())?,
                 cwd: session.cwd.clone(),
                 memory: memory::quota(&settings(tx)?),
+                scratch: accounts::scratch(&session.quirks, session.home.as_deref()),
                 ..Spec::default()
             };
             let codec_now = codec.save();
@@ -105,7 +108,7 @@ impl Agent {
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let process = Err((spec.program.clone(), line));
         let child = app.host.spawn(run.child, spec);
-        let mut agent = Self::new(app, run, child, process, codec);
+        let mut agent = Self { is_new: true, ..Self::new(app, run, child, process, codec) };
         agent.commit(|_, _, _| Ok(out))?;
         Ok(Some(agent))
     }
@@ -151,6 +154,7 @@ impl Agent {
             kill_at: None,
             wake_at: None,
             is_ahead: false,
+            is_new: false,
             closed: false,
         }
     }
@@ -158,6 +162,7 @@ impl Agent {
     /// Gives the agent what waits for it.
     pub fn hand_over(&mut self) -> Result<()> {
         let (app, mut full) = (self.app, self.closed);
+        self.is_new = false;
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
@@ -176,8 +181,9 @@ impl Agent {
             full = full || is_old && !stays;
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
-            // The person removed it.
-            full = full || rests && tx.app.providers.get(&thread.provider_id).is_err();
+            full = full || rests && plugins::is_held(tx, tx.app, thread.account_id)?;
+            // Turned off, or of an account that is gone.
+            full = full || rests && !accounts::is_usable(tx, &thread)?;
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;

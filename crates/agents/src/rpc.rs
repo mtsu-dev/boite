@@ -101,7 +101,7 @@ mod tests {
         let mut rpc = Rpc::default();
         rpc.ask(&mut out, "first", json!({}), "one".to_string());
         rpc.ask(&mut out, "second", json!({ "a": 1 }), "two".to_string());
-        assert_eq!(out.stdin.lines().last(), Some(r#"{"id":2,"jsonrpc":"2.0","method":"second","params":{"a":1}}"#),);
+        assert_eq!(out.stdin.lines().last(), Some(r#"{"jsonrpc":"2.0","id":2,"method":"second","params":{"a":1}}"#),);
         let mut rpc: Rpc<String> = serde_json::from_value(json!(rpc)).unwrap();
         let fault = Fault { code: -1, message: "no".into(), data: Value::Null };
         assert_eq!(

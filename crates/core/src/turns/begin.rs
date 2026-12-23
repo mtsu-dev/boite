@@ -8,9 +8,9 @@ use super::{
 use crate::{
     App, accounts, agent,
     attachments::for_agent,
-    background, checkpoints, drafts,
+    background, browser, checkpoints, drafts,
     error::{Result, log},
-    guide, messages, mochis, moves,
+    guide, import, letters, messages, mochis, moves, plugins,
     providers::updates,
     secrets::pastes,
     store::Tx,
@@ -23,15 +23,19 @@ use api::{
     turns::{Operation, Started, TurnStatus},
 };
 
-/// Begins the next turn of a conversation, unless one still runs, or its agent or Boite is being updated. When there is
-/// none, what a person queued makes one.
+/// Begins the next turn of a conversation, unless one still runs, its agent or Boite is being updated, or what was said
+/// in it before is still to come. When there is none, what a person queued makes one.
 pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if tx.app.update.is_near() || moves::is_held(tx, thread)? {
+    if tx.app.update.is_near() || moves::is_held(tx, thread)? || import::holds(tx, thread)? {
         return Ok(());
     }
     let turns = active(tx, thread)?;
     match turns.iter().find(|turn| turn.queue_hold.is_none()) {
-        Some(turn) if turn.status == TurnStatus::Queued && !updates::is_held(tx.app, &turn.execution.provider_id) => {
+        Some(turn) if turn.status == TurnStatus::Queued => {
+            let of = &turn.execution;
+            if updates::is_held(tx.app, &of.provider_id) || plugins::is_held(tx, tx.app, of.account_id)? {
+                return Ok(());
+            }
             begin(tx, turn.id)
         }
         None if turns.is_empty() => drafts::next(tx, thread),
@@ -46,10 +50,11 @@ pub fn begin_waiting(tx: &mut Tx) -> Result<()> {
     waiting.into_iter().try_for_each(|thread| pump(tx, thread))
 }
 
-/// Ends the processes of an agent that [is held](updates::is_held) and has nothing to do. Says how many there still are.
-pub fn let_go(tx: &mut Tx, provider: &str) -> Result<usize> {
-    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> 'providerId' = ?1";
-    let open: Vec<ThreadId> = tx.all(sql, [provider], |row| row.get(0))?;
+/// Ends the processes that have nothing to do of an agent that [is held](updates::is_held), or of an account that
+/// [is](plugins::is_held): the conversations whose `field` is `value`. Says how many there still are.
+pub fn let_go(tx: &mut Tx, field: &str, value: &str) -> Result<usize> {
+    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> ?1 = ?2";
+    let open: Vec<ThreadId> = tx.all(sql, [field, value], |row| row.get(0))?;
     open.iter().for_each(|thread| review(tx, *thread));
     Ok(open.len())
 }
@@ -133,9 +138,11 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         workflows::taken_up(tx, &turn)?;
     }
     resume::begun(tx, &turn)?;
+    letters::begun(tx, turn.id)?;
     agent::moved(tx, turn.thread_id)?;
     tasks::suggest(tx, turn.thread_id, None)?;
     mochis::began(tx, turn.thread_id)?;
+    browser::turn_begins(tx, turn.thread_id);
     tx.emit(&Started(turn.clone()));
     Ok(turn)
 }

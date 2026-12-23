@@ -46,7 +46,7 @@ pub struct Folder {
 
 impl Folder {
     pub fn read(root: &str) -> Result<Self> {
-        let real = match fs::canonicalize(root) {
+        let real = match host::real(root) {
             Ok(real) if real.is_dir() => real,
             _ => refuse!("{root}: the folder of your instructions cannot be read. Choose it again in the settings."),
         };
@@ -79,7 +79,7 @@ impl Folder {
                 Kind::Skill if entry.error.is_none() && entry.disable_model_invocation != Some(true) => {
                     let file = self.root.join(&entry.path);
                     // A write waits for this: the system is asked for no path that says nothing.
-                    if known.is_empty() || !file.canonicalize().is_ok_and(|file| known.contains(&file)) {
+                    if known.is_empty() || !host::real(&file).is_ok_and(|file| known.contains(&file)) {
                         skills.push(format!("{}: {}\nFile: {}", entry.name, entry.description, file.display()));
                     }
                 }
@@ -125,7 +125,7 @@ impl Folder {
     }
 
     fn walk(&mut self, folder: &Path, depth: usize) {
-        let Ok(real) = folder.canonicalize() else { return };
+        let Ok(real) = host::real(folder) else { return };
         if !real.starts_with(&self.real) {
             return self.problems.push(format!("{}: {OUTSIDE}", folder.display()));
         }
@@ -176,7 +176,7 @@ impl Folder {
     }
 
     fn text(&self, file: &Path) -> anyhow::Result<String> {
-        let real = file.canonicalize()?;
+        let real = host::real(file)?;
         ensure!(real.starts_with(&self.real), OUTSIDE);
         let about = fs::metadata(&real)?;
         ensure!(about.is_file() && about.len() <= LARGEST, "expected a file of at most {LARGEST} bytes");

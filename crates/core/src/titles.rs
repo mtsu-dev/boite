@@ -9,7 +9,7 @@ use crate::{
     ask::{Question, ask},
     attachments::for_agent,
     error::{Result, log, refuse},
-    messages,
+    import, messages,
     providers::{Provider, models},
     router::Ctx,
     settings::settings,
@@ -66,7 +66,13 @@ pub fn recover(app: &'static App) -> Result<()> {
     app.write(|tx| {
         let unnamed = "SELECT id FROM threads WHERE NOT archived AND data ->> '$.titleState.needsRefinement'";
         let unnamed = tx.all(unnamed, [], |row| row.get(0))?;
-        unnamed.into_iter().try_for_each(|thread| consider(tx, thread))
+        for thread in unnamed {
+            // There is nothing to read yet in one whose words are to come.
+            if !import::is_coming(tx, thread)? {
+                consider(tx, thread)?;
+            }
+        }
+        Ok(())
     })
 }
 

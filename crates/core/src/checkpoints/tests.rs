@@ -25,7 +25,7 @@ impl Place {
         let all = std::env::temp_dir().join(format!("boite-checkpoints-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&all);
         fs::create_dir_all(all.join("work")).unwrap();
-        let all = all.canonicalize().unwrap();
+        let all = host::real(all).unwrap();
         Self { cwd: all.join("work"), all }
     }
 

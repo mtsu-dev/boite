@@ -40,26 +40,26 @@ impl<M: Method> Method for AsItIs<M> {
 
 /// A conversation, and the machine it is at.
 #[derive(Clone)]
-struct End {
-    thread: ThreadId,
+pub struct End {
+    pub thread: ThreadId,
     core: String,
 }
 
 impl End {
-    async fn new(core: &mut Core, folder: &Folder, id: &str) -> Self {
+    pub async fn new(core: &mut Core, folder: &Folder, id: &str) -> Self {
         core.ask::<settings::Set>(json!({ "coordinationReach": "group" })).await;
         let thread = core.thread(folder).await.id;
         core.turn(thread, "I paint the shed").await;
         Self { thread, core: id.into() }
     }
 
-    fn address(&self) -> Address {
-        Address { core_id: self.core.clone(), thread_id: self.thread }
+    pub fn address(&self) -> Address {
+        Address { core_id: self.core.clone(), thread_id: self.thread.into() }
     }
 }
 
 /// How a letter stands for whoever wrote it, once it is no longer on its way.
-async fn settled(core: &mut Core, from: &End, letter: &str) -> Value {
+pub async fn settled(core: &mut Core, from: &End, letter: &str) -> Value {
     loop {
         let talk = core.call::<AsItIs<talk::Get>>(api::threads::ThreadParams { thread_id: from.thread }).await;
         assert_eq!(talk["self"]["coreId"], from.core, "an app knows each machine by its id");
@@ -72,7 +72,7 @@ async fn settled(core: &mut Core, from: &End, letter: &str) -> Value {
 }
 
 /// The agent of one machine finds that of another, reads what was said there and writes to it.
-async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), text: &str) {
+pub async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), text: &str) {
     let page = json!({ "threadId": from.thread, "target": to.address() });
     let asked = serde_json::from_value(page.clone()).unwrap();
     let refused = near.client.call::<Read>(&asked).await.unwrap_err();
@@ -346,7 +346,7 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     // The reader leaves the group, and nothing goes to it any more.
     host.call::<Remove>(MachineParams { core_id: guest_id }).await;
     let letter = json!({ "threadId": near.thread, "to": far.address(), "text": "Bye", "requestId": "2" });
-    assert_eq!(host.refused::<talk::Send>(letter).await.message, "Machine permission revoked");
+    assert!(host.refused::<talk::Send>(letter).await.message.contains("not trusted"));
 }
 
 #[tokio::test]
