@@ -912,6 +912,8 @@ merges.
   prompt has another process, unless this one left something running.
 - An agent that takes no words while it works ends its prompt between two calls
   for the message that waits (`Codec::yields`), and gets it with the next prompt.
+  Not once its answer has begun, nor while a goal, or the agent that started the
+  conversation, waits for what comes of the turn (`turns/now.rs`).
 - Antigravity writes more of its end in its own files than it says. The codec
   asks (`Look`), and `turns/session/look.rs` reads.
 - The agents that an agent starts by itself are in `Tool::native_agents` of the
