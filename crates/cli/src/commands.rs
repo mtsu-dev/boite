@@ -382,7 +382,8 @@ pub fn is_plugins(word: &str) -> bool {
 #[cfg(test)]
 pub fn is_command(typed: &[String]) -> bool {
     let is_family = |command: &Command| typed.len() == 1 && command.words.split(' ').next() == Some(&*typed[0]);
-    find(typed).is_ok() || Args::read(typed.to_vec()).0.help().is_some() || COMMANDS.iter().any(is_family)
+    let (args, _) = Args::read(typed.to_vec());
+    find(typed).or_else(|_| find(&args.words)).is_ok() || args.help().is_some() || COMMANDS.iter().any(is_family)
 }
 
 #[cfg(test)]
@@ -410,8 +411,8 @@ mod tests {
         let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].into_iter().flat_map(named);
         for told in all.chain(named(OF_MOCHI).filter(own)).chain(named(SKILLS)) {
             // A line may tell of two commands: `mochi watch|unwatch <thread-id>`.
-            let words = || told.split(' ').filter(|word| !word.starts_with("--"));
-            let nth = |nth| words().map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
+            let line = told.split(" # ").next().unwrap_or(told).trim_end();
+            let nth = |nth| line.split(' ').map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
             let two: [Vec<String>; 2] = [nth(0), nth(1)];
             assert!(told == "help" || two.iter().all(|words| is_command(words)), "boite {told}");
         }
