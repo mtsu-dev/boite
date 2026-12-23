@@ -261,14 +261,16 @@ async fn what_comes_due_as_the_core_closes_is_for_the_next_one() {
     let (stays, id) = (core.thread_with(&folder, "deaf").await.id, core.thread(&folder).await.id);
     core.prompt(stays, "/ask forever?").await;
     core.hear::<questions::Asked>(|_| true).await;
-    core.sets(id, json!({ "loop": { "prompt": "tick", "intervalMs": 0, "maxIterations": 1 } })).await;
+    core.sets(id, json!({ "loop": { "prompt": "tick", "intervalMs": 1000, "maxIterations": 2 } })).await;
+    // The next round comes due while the core waits for the agent that does not listen.
+    core.comes(|now| now["loop"]["iterations"] == 1 && now["loop"]["nextRunAt"].is_number()).await;
     core.stop().await;
 
     let mut core = Core::start(&folder).await;
     core.subscribe(id).await;
     let left = core.open(id).await;
-    let own = &left["activity"]["loop"];
-    assert_eq!((&own["error"], &left["turns"]), (&json!("Core restarted. Resume to continue."), &json!([])));
+    let (own, turns) = (&left["activity"]["loop"], left["turns"].as_array().unwrap());
+    assert_eq!((&own["error"], turns.len()), (&json!("Core restarted. Resume to continue."), 1), "{turns:?}");
     core.control(id, "loop", "resume").await;
     core.comes(|now| now["loop"]["status"] == "complete").await;
     core.stop().await;
