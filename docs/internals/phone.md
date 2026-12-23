@@ -108,7 +108,7 @@ The core binds `127.0.0.1` by default, which no other device can reach. `--lan`
 binds `0.0.0.0` instead, and `--host` takes a specific address:
 
 ```bash
-bun packages/core/src/main.ts --lan
+cargo run -p boite-cli -- core --lan
 ```
 
 Settings, System, Phone app, Reachable on the local network saves

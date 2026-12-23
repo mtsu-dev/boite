@@ -213,8 +213,8 @@ mapped name, giving `ui/index.html`; a glob would flatten it.
 
 ## The build of the TypeScript core
 
-`bun run core`, `bun run dev:instance`, the core suite and a build with `ts` in
-`boite.core` use it ([the TypeScript core](development.md#the-typescript-core)).
+`bun run core`, the core suite and a build with `ts` in `boite.core` use it
+([the TypeScript core](development.md#the-typescript-core)).
 
 - `build:core` cleans and writes `packages/core/dist`: `main.js`, `jobs-worker.js`,
   `guard-worker.js`, `artifact-retention-worker.js`, and hashed chunks for the main module and lazy drivers.
@@ -515,10 +515,10 @@ Core lookup order:
    a stale staged core is refused rather than tolerated. When `core/main.js` is
    beside it too, the program is Bun and that file is its script: the TypeScript
    core on Windows.
-3. `packages/core/dist/main.js` through bun, when a repository root is found
-   above the executable, then `packages/core/src/main.ts`. Both are the TypeScript
-   core: a shell built from source runs the Rust one only once it was staged
-   ([staging the sidecar](development.md#staging-the-sidecar)).
+3. `target/debug/boite`, then `target/release/boite`, when a repository root is
+   found above the executable. A shell built with `ts` in `boite.core` takes
+   `packages/core/dist/main.js` through bun instead, then
+   `packages/core/src/main.ts`.
 
 ## Installed-shell diagnostics
 
@@ -617,8 +617,9 @@ with `cargo` alone, and no release reads it.
 
 ## Before handing a build to anyone
 
-Run `bun run e2e` on the staged build, not on the sources alone: it is the only
-thing that drives the real shell executable over its debugging port, hidden.
+Run `bun run e2e` with the staged build in place, not on the bare core alone: it
+is the only thing that drives the real shell executable over its debugging port,
+hidden.
 Then run `bun run bench` and `bun run bench/idle-rss.ts` fresh, so the resource
 figures in the release notes come from the build being released and carry its
 date. The idle bench reports two points for each process: `fresh`, 4.5 s after
