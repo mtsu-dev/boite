@@ -52,7 +52,7 @@ async fn an_account_it_comes_back_to_hears_only_what_it_missed() {
     let turn = core.turn(thread, "back again").await;
     let told = core.last_words(thread).await;
     holds(&told, &[SINCE, "User: and green", "Assistant: Noted.", "Current user request:\nback again"]);
-    assert!(!told.contains(ALL), "{told}");
+    assert!(told.starts_with("You worked on this conversation earlier"), "not all of it again: {told}");
     let handover = turn.switched.unwrap().handover.unwrap();
     assert_eq!((handover.session, handover.full, handover.omitted), (Given::Resumed, 4, 0));
 

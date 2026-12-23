@@ -11,10 +11,10 @@ use crate::{
     internet::Internet,
 };
 use api::{
-    Empty, Refresh,
+    Empty, Refresh, composer,
     messages::{self, Role},
     questions, threads,
-    turns::TurnStatus,
+    turns::{self, TurnStatus},
     update::{Cancel, Changed, Get, Install, InstallParams, Mode, Phase, Status},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -299,10 +299,12 @@ async fn agents_end_before_a_core_that_cannot_talk_to_them() {
     assert_eq!(core.call::<Cancel>(Empty {}).await.phase, Phase::Available);
     install(&core, NEW).await;
     until(&mut core, Phase::Waiting).await;
-    let late = core.prompt(thread.id, "after that").await;
+    let late = json!({ "threadId": thread.id, "prompt": "after that", "clientRequestId": "late" });
+    assert_eq!(core.ask::<composer::Enqueue>(late).await.status, composer::Standing::Queued);
     answer(&mut core, &thread, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
-    assert_eq!(core.finished(late.id).await.status, TurnStatus::Done);
+    let late = core.hear::<turns::Finished>(|event| event.0.id != turn.id).await.0;
+    assert_eq!((late.thread_id, late.status), (thread.id, TurnStatus::Done));
     core.follow(&place.folder).await;
     stands(&core, "it ended at once").await;
     core.stop().await;
