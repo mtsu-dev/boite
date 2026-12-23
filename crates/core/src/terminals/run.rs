@@ -118,7 +118,10 @@ pub fn spec(command: &str) -> Spec {
         ShellKind::Powershell => &["-NonInteractive", "-Command"],
         ShellKind::Cmd => &["/d", "/s", "/c"],
     };
-    args.extend(before.iter().copied().chain([command]).map(String::from));
+    // PowerShell prints in the code page of the machine else, which has few letters. A line of its own, so that what it
+    // says of the command shows nothing of ours.
+    let first = if kind == ShellKind::Powershell { "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" } else { "" };
+    args.extend(before.iter().map(ToString::to_string).chain([format!("{first}{command}")]));
     Spec { program: program.to_string_lossy().into_owned(), args, ..Spec::default() }
 }
 
