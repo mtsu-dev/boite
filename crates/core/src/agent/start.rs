@@ -256,6 +256,9 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
 /// of the conversation.
 pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let id = turn.thread_id;
+    if turns::is_upkeep(turn) {
+        return Ok(());
+    }
     let Some(Started { by, machine, .. }) = Option::<Started>::of(tx, id)? else { return Ok(()) };
     let (starter, thread) = (tx.find::<Thread>(by.thread_id)?, tx.get::<Thread>(id)?);
     // The desk of a mochi tells it, of this turn and the next ones.

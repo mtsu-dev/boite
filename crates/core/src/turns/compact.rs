@@ -5,7 +5,7 @@
 //! the provider still reads the conversation [from its cache](api::threads::PromptCache). What applies is asked [when] a turn ended
 //! well, and again when that moment came, for anything can have changed by then.
 
-use super::{active, alone, check, last_begun, pump};
+use super::{active, alone, check, last_own, pump};
 use crate::{
     App, accounts,
     error::{Error, Result, log},
@@ -92,8 +92,13 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     }
 }
 
+/// Whether a conversation at rest is about to be compacted, which comes before keeping it [warm](super::warm).
+pub fn is_planned(tx: &Tx, thread: &Thread) -> Result<bool> {
+    Ok(timers::is_set(tx, &Timer::Compact(thread.id))? && when(tx, thread)?.is_some())
+}
+
 /// Whether something is about to begin a turn here by itself, which does not wait for this.
-fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
+pub fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
     let wakes = thread.wake.as_ref().is_some_and(|wake| wake.at <= tx.now);
     Ok(wakes || thread.retry.is_some() || letters::waits(tx, thread.id)? || goals::goes_on(tx, thread.id)?)
 }
@@ -115,7 +120,7 @@ fn when(db: &Db, thread: &Thread) -> Result<Option<Time>> {
     // One that was stopped or failed is for its person to look at, and a compaction that did not free enough would be
     // followed by another for ever.
     let is_done = |turn: &Turn| turn.status == TurnStatus::Done && turn.execution.operation != Some(Operation::Compact);
-    let Some(ended) = last_begun(db, thread.id)?.filter(is_done).and_then(|turn| turn.finished_at) else {
+    let Some(ended) = last_own(db, thread.id)?.filter(is_done).and_then(|turn| turn.finished_at) else {
         return Ok(None);
     };
     let is_now = is_convenient(&rule, tokens(thread), thread.background_work.is_some());

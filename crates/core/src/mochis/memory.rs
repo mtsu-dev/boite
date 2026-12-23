@@ -163,5 +163,5 @@ fn put_last(tx: &mut Tx, mochi: MochiId, last: Shown) -> Result<()> {
 
 /// Whether a turn is one that a memory learns from.
 pub fn is_read(turn: &Turn) -> bool {
-    turn.status == TurnStatus::Done && turn.quiet.is_none() && turn.execution.operation != Some(Operation::Compact)
+    turn.status == TurnStatus::Done && turn.quiet.is_none() && !turns::is_upkeep(turn)
 }

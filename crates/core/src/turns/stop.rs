@@ -3,7 +3,7 @@
 use super::{
     active,
     ends::{End, end},
-    pause, resume, tell,
+    pause, resume, tell, warm,
 };
 use crate::{
     drafts,
@@ -78,6 +78,7 @@ fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
         tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
     }
     goals::stopped(tx, thread)?;
+    warm::stopped(tx, thread)?;
     let cancelled = resume::cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
     Ok(cancelled || watched || woken || background_work.is_some() || wake.is_some())
 }

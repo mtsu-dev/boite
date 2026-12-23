@@ -121,7 +121,7 @@ pub fn say_now(tx: &mut Tx, thread: ThreadId, parts: &[Part]) -> Result<Message>
 }
 
 pub fn last_turn(db: &Db, thread: ThreadId) -> Result<TurnId> {
-    match turns::last_begun(db, thread)? {
+    match turns::last_own(db, thread)? {
         Some(turn) => Ok(turn.id),
         None => refuse!("Nothing was said in this conversation yet: there is no answer to add this to."),
     }

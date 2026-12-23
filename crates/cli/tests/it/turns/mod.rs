@@ -8,6 +8,7 @@ mod live;
 mod requests;
 mod resume;
 mod stopped;
+mod warm;
 
 use crate::core::{Core, Folder, shown, words};
 use api::{

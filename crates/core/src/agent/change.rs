@@ -108,6 +108,7 @@ pub fn change(
     for thread in [&from, &to] {
         let Some(turn) = running(tx, thread.id)? else { continue };
         let busy = match turn.execution.operation {
+            Some(Operation::Keepalive) => Some("a cache keepalive ping is running"),
             _ if turn.status == TurnStatus::Queued => Some("a turn is queued"),
             Some(Operation::Compact) => Some("a compaction is running"),
             _ => None,
@@ -170,7 +171,8 @@ pub fn rested(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     for target in concerned(tx, turn.thread_id)? {
         let Some(change) = pending(tx, target)? else { continue };
         // What a turn that failed or was stopped wanted is not wanted any more, except of a subagent.
-        if change.source == turn.thread_id && turn.status != TurnStatus::Done && !change.now {
+        let is_unwanted = turn.status != TurnStatus::Done && !turns::is_ping(turn);
+        if change.source == turn.thread_id && is_unwanted && !change.now {
             give_up(tx, target)?;
             continue;
         }

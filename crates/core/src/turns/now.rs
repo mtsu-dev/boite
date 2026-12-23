@@ -1,11 +1,11 @@
 //! What runs, what waits, and which turn came last.
 
-use super::pause::PAUSED;
+use super::{pause::PAUSED, warm::is_ping};
 use crate::{error::Result, store::Db};
 use api::{
     ThreadId,
     scheduler::{Queued, Running, Schedule},
-    turns::{Turn, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 
 /// What runs and what waits, across every conversation.
@@ -68,14 +68,17 @@ pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
 
 /// The turn under which a conversation shows what is new: the one that runs, or the last one.
 pub fn shown_last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
-    if let Some(turn) = running(db, thread)? {
+    if let Some(turn) = running(db, thread)?.filter(|turn| !is_ping(turn)) {
         return Ok(Some(turn));
     }
     last(db, thread)
 }
 
+/// Those that only [kept it warm](super::warm) are not its own: nobody is shown one.
 pub fn last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
-    Ok(db.rows("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [thread])?.pop())
+    let last = "WHERE thread = ?1 AND coalesce(data ->> '$.execution.operation', '') <> 'keepalive'
+                ORDER BY queued DESC, rowid DESC LIMIT 1";
+    Ok(db.rows(last, [thread])?.pop())
 }
 
 /// The last one that says something of the task: making room and staying warm do not.
@@ -83,6 +86,19 @@ pub fn last_work(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
     let last = "WHERE thread = ?1 AND coalesce(data ->> '$.execution.operation', '') NOT IN ('compact', 'keepalive')
                 ORDER BY queued DESC, rowid DESC LIMIT 1";
     Ok(db.rows(last, [thread])?.pop())
+}
+
+/// The same, of those that began.
+pub fn last_own(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+    let last = "WHERE thread = ?1 AND status <> 'queued'
+                AND coalesce(data ->> '$.execution.operation', '') <> 'keepalive'
+                ORDER BY queued DESC, rowid DESC LIMIT 1";
+    Ok(db.rows(last, [thread])?.pop())
+}
+
+/// Whether a turn is no work, only what keeps a conversation in shape: making room, or staying warm.
+pub fn is_upkeep(turn: &Turn) -> bool {
+    matches!(turn.execution.operation, Some(Operation::Compact | Operation::Keepalive))
 }
 
 pub fn last_begun(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {

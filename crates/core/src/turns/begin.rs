@@ -3,7 +3,7 @@
 use super::{
     Turn, active, alone, clock,
     ends::{Again, End, end},
-    resume, review, run, session, switched,
+    execution, is_ping, is_upkeep, resume, review, run, session, switched,
 };
 use crate::{
     App, accounts, agent,
@@ -24,27 +24,42 @@ use agents::{Command, Prompt};
 use api::{
     ThreadId, TurnId,
     threads::{Phase, Thread, ThreadStatus},
-    turns::{Operation, Started, TurnStatus},
+    turns::{Execution, Operation, Started, TurnStatus},
 };
 
 /// Begins the next turn of a conversation, unless one still runs, its agent or Boite is being updated, or what was said
 /// in it before is still to come. When there is none, what a person queued makes one.
 pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if tx.app.update.is_near() || moves::is_held(tx, thread)? || import::holds(tx, thread)? {
+    if is_away(tx, thread)? || import::holds(tx, thread)? {
         return Ok(());
     }
     let turns = active(tx, thread)?;
     match turns.iter().find(|turn| turn.queue_hold.is_none()) {
         Some(turn) if turn.status == TurnStatus::Queued => {
-            let of = &turn.execution;
-            if updates::is_held(tx.app, &of.provider_id) || plugins::is_held(tx, tx.app, of.account_id)? {
-                return Ok(());
+            if is_updated(tx, &turn.execution)? {
+                Ok(())
+            } else {
+                begin(tx, turn.id)
             }
-            begin(tx, turn.id)
         }
         None if turns.is_empty() => drafts::next(tx, thread),
         _ => Ok(()),
     }
+}
+
+/// Whether nothing begins in a conversation for now: this Boite is about to leave, or the conversation is.
+fn is_away(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    Ok(tx.app.update.is_near() || moves::is_held(tx, thread)?)
+}
+
+/// Whether the agent of a turn is being changed.
+fn is_updated(tx: &Tx, on: &Execution) -> Result<bool> {
+    Ok(updates::is_held(tx.app, &on.provider_id) || plugins::is_held(tx, tx.app, on.account_id)?)
+}
+
+/// Whether a turn would only wait if it were added now.
+pub fn is_held(tx: &Tx, thread: &Thread) -> Result<bool> {
+    Ok(is_away(tx, thread.id)? || import::is_coming(tx, thread.id)? || is_updated(tx, &execution(thread))?)
 }
 
 /// Begins what waited for an agent that was held.
@@ -143,25 +158,27 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         (thread.running_since, thread.request_since) = (Some(now), Some(asked_at));
         (thread.waited, thread.waiting_since) = (Some(0), None);
         thread.agent_done_at = None;
-        // Making room says nothing of the task.
-        if turn.execution.operation != Some(Operation::Compact) {
+        // Upkeep says nothing of the task.
+        if !is_upkeep(&turn) {
             thread.background_wait = None;
         }
     })?;
-    if turn.execution.operation != Some(Operation::Compact) {
+    if !is_upkeep(&turn) {
         workflows::taken_up(tx, &turn)?;
     }
-    resume::begun(tx, &turn)?;
+    if !is_ping(&turn) {
+        resume::begun(tx, &turn)?;
+        tasks::suggest(tx, turn.thread_id, None)?;
+    }
     letters::begun(tx, turn.id)?;
     agent::moved(tx, turn.thread_id)?;
-    tasks::suggest(tx, turn.thread_id, None)?;
     mochis::began(tx, turn.thread_id)?;
     browser::turn_begins(tx, turn.thread_id);
     tx.emit(&Started(turn.clone()));
     let begun = turn.clone();
     tx.then(move |_| story::started(&begun));
     let run = turn.execution.clone();
-    if thread.parent_thread_id.is_some() && !matches!(run.operation, Some(Operation::Compact | Operation::Keepalive)) {
+    if thread.parent_thread_id.is_some() && !is_upkeep(&turn) {
         let app = tx.app;
         tx.live(move |_| _ = app.telemetry.count(&Fact::Child(&run)));
     }
@@ -172,6 +189,11 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
 pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     if turn.execution.operation == Some(Operation::Compact) {
         return Ok(Command::Compact);
+    }
+    if is_ping(turn) {
+        // Whatever else it said would be new to the cache, and is for a turn that somebody reads.
+        let text = messages::prompt(tx, turn.id)?.0;
+        return Ok(Command::Prompt(Prompt { text, ..Prompt::default() }));
     }
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
