@@ -11,14 +11,13 @@
  * `session.ts` before a row names them, so a row never points at nothing.
  */
 
-import { Database } from 'bun:sqlite';
+import { constants, Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
-import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ArchivedFailure, ArchivedTranscript } from '@boite/contracts';
 import { messageOf } from '../errors.ts';
 import { WalCheckpoints } from '../journal/wal-checkpoints.ts';
-import { blobPath } from './archive.ts';
+import { blobPath, syncFile } from './archive.ts';
 import type { ArchiveResult } from './session.ts';
 import { sha256 } from './records.ts';
 
@@ -152,6 +151,8 @@ export class TranscriptStore {
     mkdirSync(this.dir, { recursive: true });
     const db = new Database(this.indexPath, { create: true });
     try {
+      // Apple's SQLite keeps a WAL's files past the last close unless told not to.
+      db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0);
       db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL');
       db.exec(SCHEMA);
       this.#checkpoints = WalCheckpoints.start(db, this.indexPath, this.#onError);
@@ -176,9 +177,7 @@ export class TranscriptStore {
    * again at the next pass.
    */
   async synced(): Promise<void> {
-    if (this.#checkpoints === null) return;
-    const wal = await open(`${this.indexPath}-wal`, 'r+');
-    try { await wal.sync(); } finally { await wal.close(); }
+    if (this.#checkpoints !== null) await syncFile(`${this.indexPath}-wal`);
   }
 
   close(): void {

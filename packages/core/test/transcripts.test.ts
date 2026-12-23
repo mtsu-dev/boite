@@ -476,25 +476,35 @@ test.each(['classic', 'delete'] as const)('%s has the Worker read what the purge
   expect(still).toEqual([true]);
 });
 
-test.each(['an open', 'a deleted'] as const)('%s conversation keeps its files and its place in the journal until its archive is on the disk', async state => {
+test.each([
+  { mode: 'storage', deleted: false, noted: { sessions: 1, turns: 0, leftovers: 0 } },
+  { mode: 'storage', deleted: true, noted: { sessions: 2, turns: 1, leftovers: 1 } },
+  { mode: 'delete', deleted: true, noted: { sessions: 0, turns: 1, leftovers: 1 } },
+] as const)('$mode, deleted $deleted: a conversation keeps its files and its place in the journal until the archive is on the disk', async ({ mode, deleted, noted }) => {
   await core();
   const { threadId, file } = await importedThread();
   const { journal, transcripts } = harness.core;
-  await client.call('settings.set', { transcriptStorage: { mode: 'storage' } });
+  await client.call('settings.set', { transcriptStorage: { mode } });
   await transcripts.run();
-  if (state === 'a deleted') await client.call('threads.remove', { threadId });
+  if (deleted) await client.call('threads.remove', { threadId });
   age(threadId, file, 40);
   const held = (): boolean => journal.db.query('SELECT 1 FROM threads WHERE id = ?').get(threadId) !== null;
   const synced = transcripts.store.synced.bind(transcripts.store);
-  transcripts.store.synced = () => Promise.reject(new Error('the disk does not answer'));
+  const waited: unknown[] = [];
+  transcripts.store.synced = () => {
+    waited.push(transcripts.store.read.query(`SELECT (SELECT COUNT(*) FROM sessions) AS sessions, (SELECT COUNT(*) > 0 FROM turns WHERE thread_id = ?1) AS turns,
+      (SELECT COUNT(*) FROM leftovers WHERE thread_id = ?1) AS leftovers`).get(threadId));
+    return Promise.reject(new Error('the disk does not answer'));
+  };
   await transcripts.run();
+  // Everything the index says once the conversation is gone was written before the wait, and nothing left after it failed.
+  expect(waited).toEqual([noted]);
   expect(transcripts.progress().lastError).toBe('the disk does not answer');
-  expect(transcripts.store.sessions(threadId).map(session => session.id)).toContain(FIXTURE_SESSION_ID);
   expect([existsSync(file), held()]).toEqual([true, true]);
   transcripts.store.synced = synced;
   await transcripts.run();
   expect(transcripts.progress().lastError).toBeNull();
-  expect([existsSync(file), held()]).toEqual([false, state === 'an open']);
+  expect([existsSync(file), held()]).toEqual([false, !deleted]);
 });
 
 test('a restored conversation is not compacted, and a session another thread names keeps its files', async () => {
@@ -810,6 +820,8 @@ test('a mode that keeps everything, applied during the last look at the files, k
   await harness.core.transcripts.run();
   expect([applied, harness.core.transcripts.progress().lastError]).toEqual([true, null]);
   expect((await client.call('threads.deleted', {})).map(thread => thread.id)).toEqual([threadId]);
+  // What the archive noted of its files as it was about to go is taken back.
+  expect(harness.core.transcripts.store.read.query('SELECT COUNT(*) AS count FROM leftovers').get()).toEqual({ count: 0 });
   expect(existsSync(file)).toBe(true);
 });
 

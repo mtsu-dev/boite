@@ -110,15 +110,16 @@ that is itself a link is not scanned), the sessions the journal names
 is within the hour.
 
 Each session is written by the reader worker (`artifact-retention-worker`,
-one request per worker), put on the disk, read back and compared by hash
-before any source file is removed, and a source file written to since the scan
-is left for the next pass. A turn in progress, an import under way and an
-incognito conversation are skipped.
+one request per worker), read back, compared by hash and put on the disk under
+its final name before any source file is removed, and a source file written to
+since the scan is left for the next pass. A turn in progress, an import under
+way and an incognito conversation are skipped.
 
 A commit of the index does not wait for the disk. The pass does, off the
 server's thread (`TranscriptStore.synced`), before it removes a source file and
-before a family leaves the journal: a power cut never finds a conversation gone
-from where it was and missing from the archive.
+before a family leaves the journal, once the index says what the journal no
+longer will: whose the files are and what the turns used. So a power cut never
+finds a conversation gone from where it was and missing from the archive.
 
 Removal takes the files the scan read, one by one and each checked again
 (the same inode, size, write and change times), then the session's folders
