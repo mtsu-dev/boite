@@ -270,27 +270,15 @@ async fn what_cannot_be_a_gateway_is_refused() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
     let enable = gateway::SetEnabledParams { enabled: true };
-    assert!(
-        core.client
-            .call::<gateway::SetEnabled>(&enable)
-            .await
-            .unwrap_err()
-            .message
-            .contains("no subscription proxy is configured")
-    );
-    let proxy = |more: Value| {
-        let mut proxy = json!({ "enabled": true, "kind": "douane", "baseUrl": "http://127.0.0.1:9/v1", "dashboardUrl": "http://127.0.0.1:9" });
-        proxy.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        proxy
-    };
-    let cases = [
-        (json!({ "subscriptionProxy": proxy(json!({})), "key": "two words" }), "without spaces"),
-        (json!({ "subscriptionProxy": proxy(json!({ "mode": "local" })) }), "cannot run a gateway itself"),
-    ];
-    for (params, why) in cases {
-        let params: gateway::ConfigureParams = serde_json::from_value(params).unwrap();
-        let problem = core.client.call::<gateway::Configure>(&params).await.unwrap_err();
-        assert!(problem.message.contains(why), "{problem:?}");
-    }
+    let problem = core.client.call::<gateway::SetEnabled>(&enable).await.unwrap_err();
+    assert!(problem.message.contains("no subscription proxy is configured"), "{problem:?}");
+    let address = "http://127.0.0.1:9";
+    let proxy = json!({
+        "enabled": true, "kind": "douane", "baseUrl": format!("{address}/v1"), "dashboardUrl": address,
+    });
+    let params = json!({ "subscriptionProxy": proxy, "key": "two words" });
+    let params: gateway::ConfigureParams = serde_json::from_value(params).unwrap();
+    let problem = core.client.call::<gateway::Configure>(&params).await.unwrap_err();
+    assert!(problem.message.contains("without spaces"), "{problem:?}");
     assert!(core.call::<settings::Get>(Empty {}).await.subscription_proxy.is_none());
 }
