@@ -2,7 +2,7 @@
 
 use super::{Held, answer, raise, settle};
 use crate::{
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     messages::{self, Place},
     mochis, panel,
     store::Tx,
@@ -17,7 +17,7 @@ use api::{
     threads::Thread,
     turns::Turn,
 };
-use serde_json::to_value;
+use serde_json::{json, to_value};
 
 /// What a question has, whoever asks it.
 #[derive(Default)]
@@ -146,10 +146,11 @@ pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
 
 /// The person agreed with what a card of this conversation proposes: doing it, and telling the agent, is for the caller.
 pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId) -> Result<Option<SettingAsk>> {
-    let held = tx.get::<Held<Question>>(question)?;
-    if held.asked.thread_id != thread {
-        refuse!("This card is not one of that conversation.");
-    }
+    let held = tx.find::<Held<Question>>(question)?.filter(|held| held.asked.thread_id == thread);
+    let Some(held) = held else {
+        let about = json!({ "field": "questionId", "questionId": question });
+        return Err(Error::Gone(format!("{question} is no open card of {thread}."), about));
+    };
     settle(tx, &held, Some(QuestionAnswer { option_ids: vec!["applied".into()], ..QuestionAnswer::default() }))?;
     threads::count_asks(tx, thread)?;
     Ok(held.asked.setting)

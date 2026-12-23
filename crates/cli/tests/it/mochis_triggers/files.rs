@@ -78,14 +78,14 @@ async fn a_folder_that_was_away_is_watched_again_and_a_link_in_its_place_is_not(
     assert_eq!(told(&mut core, thread).await.1["paths"], json!(["seen.md"]));
 
     // What waits of a folder is let go with it. The one that takes its place is watched next.
-    let busy = core.prompt(thread, "/ask Ready?").await;
-    core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await;
+    core.prompt(thread, "/ask Ready?").await;
+    let asked = core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await.0;
     write(&at, "late.md", "x");
     came_to(&mut core, &trigger, Outcome::Queued).await;
     fs::rename(&at, &away).unwrap();
     fs::create_dir(&at).unwrap();
     came_to(&mut core, &trigger, Outcome::Skipped).await;
-    core.stop_turn(&busy).await;
+    core.ask::<api::questions::Skip>(json!({ "threadId": thread, "questionId": asked.id })).await;
     until(&mut core, |shown| !the(shown, &trigger).watch_unavailable).await;
     write(&away, "old.md", "x");
     write(&at, "new.md", "x");

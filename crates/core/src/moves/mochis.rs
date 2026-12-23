@@ -127,7 +127,6 @@ fn wish(tx: &mut Tx, asked: MochiMoveParams) -> Result<Move> {
     let mochi = tx.get::<Mochi>(asked.agent_id)?;
     let member = named(tx, tx.app, &asked.machine)?;
     refuse_archived(&mochi)?;
-    let name = mochi.name();
     let thread = tx.get::<Thread>(mochi.thread())?;
     let before = tx.find::<Move>(thread.id)?;
     let core_id = member.card.core_id;
