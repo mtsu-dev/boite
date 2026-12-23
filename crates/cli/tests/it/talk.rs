@@ -7,7 +7,7 @@ use crate::{
 use api::{
     ThreadId, accounts, branches,
     letters::{LetterStatus, Origin},
-    messages::Role,
+    messages::{Role, Started},
     projects,
     questions::{self, Asked, Question},
     settings, talk,
@@ -34,7 +34,7 @@ async fn letters(core: &Core, thread: ThreadId) -> Vec<talk::Seen> {
 }
 
 /// A conversation in a project of its own.
-async fn stranger(core: &Core, folder: &Folder) -> ThreadId {
+pub async fn stranger(core: &Core, folder: &Folder) -> ThreadId {
     let near = core.thread(folder).await;
     std::fs::create_dir_all(folder.path().join("other")).unwrap();
     let path = folder.path().join("other");
@@ -245,6 +245,22 @@ async fn an_agent_goes_on_with_the_model_of_another_agent() {
 }
 
 #[tokio::test]
+async fn what_another_wrote_to_an_agent_that_gives_it_back_says_so_again() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    let turn = core.prompt(other, "/deaf\n/ask ready?").await.id;
+    let question = core.hear::<Asked>(|_| true).await.0;
+    core.prompt(one, &commands([&format!("send {other} The door is open")])).await;
+    core.hear::<Started>(|event| event.0.head.thread_id == other && event.0.head.role == Role::System).await;
+    core.reply(&question, "yes").await;
+    core.finished(turn).await;
+    let next = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
+    assert_eq!(next.execution.operation, Some(Operation::Coordination));
+    holds(&core.last_words(other).await, &["\"text\":\"The door is open\""]);
+}
+
+#[tokio::test]
 async fn an_agent_asks_another_and_gets_one_answer() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
@@ -312,6 +328,9 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     core.ask::<settings::Set>(json!({ "coordinationReach": "machine" })).await;
     holds(&said(&mut core, one, &write(far)).await, &["message: ", "status: "]);
     core.hear::<Finished>(|event| event.0.thread_id == far).await;
+    let abroad = commands([&format!("send {}/{far} hello", "f".repeat(64))]);
+    let told = said(&mut core, one, &abroad).await;
+    holds(&told, &["error: the setting coordinationReach is \"machine\" on this machine", "coordinationReach group"]);
 
     let allow = |thread: ThreadId, mode: &str, paused: bool| json!({ "threadId": thread, "config": { "mode": mode, "resources": "", "remote": true, "paused": paused } });
     core.ask::<talk::Configure>(allow(near, "off", false)).await;
@@ -328,6 +347,30 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     core.ask::<talk::Configure>(allow(near, "brief", false)).await;
     core.hear::<Finished>(|event| event.0.thread_id == near).await;
     assert_eq!(letters(&core, near).await[0].letter.status, LetterStatus::Delivered);
+    core.stop().await;
+
+    // A month later nobody asks for them.
+    let journal = folder.journal();
+    let month = "UPDATE letters SET data = json_set(data, '$.createdAt', data ->> 'createdAt' - 2592000000)";
+    journal.execute(month, []).unwrap();
+    assert_eq!(journal.execute("UPDATE timers SET at = 0 WHERE what = '\"OldLetters\"'", []).unwrap(), 1);
+    let core = Core::start(&folder).await;
+    assert!(letters(&core, near).await.is_empty() && letters(&core, far).await.is_empty());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_letter_has_a_conversation_go_on_after_an_error() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    core.turn(other, "the long job\n/fail out of credit").await;
+    assert!(core.row(other).await.retry.is_some());
+    said(&mut core, one, &commands([format!("send {other} there is credit again")])).await;
+    let next = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
+    assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+    holds(&core.last_words(other).await, &["Your previous turn ended on an error", "there is credit again"]);
+    assert_eq!(letters(&core, other).await[0].letter.status, LetterStatus::Delivered);
     core.stop().await;
 }
 

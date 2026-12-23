@@ -4,8 +4,8 @@ use crate::{
     Audience::Everyone,
     ById, Empty, MochiId, OWNER, ProjectId, Removed, Time,
     call::{events, methods},
-    mochis::MochiParams,
     none,
+    rules::some,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ methods! {
     /// Starts it, or reaches it, and asks what it can do.
     Test = "mcp.test" (ById) -> Probe, OWNER;
     /// Every server, as one mochi has it.
-    Connectors = "mcp.agent.list" (MochiParams) -> ConnectorsAnswer, OWNER;
+    Connectors = "mcp.agent.list" (ConnectorsParams) -> ConnectorsAnswer, OWNER;
     Connect = "mcp.agent.toggle" (ConnectParams) -> Connector, OWNER;
     Standing = "mcp.oauth.status" (ById) -> SignIn, OWNER;
     /// Opens a page where the person signs in.
@@ -109,13 +109,22 @@ pub struct SaveParams {
     #[serde(default, skip_serializing_if = "none")]
     pub id: Option<String>,
     pub name: String,
-    #[serde(flatten)]
-    pub way: Way,
-    /// A change that does not say leaves it as it is.
+    pub transport: Transport,
+    /// These two are of a program, the next two of an address. One that is of the other kind is refused.
     #[serde(default, skip_serializing_if = "none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub args: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub oauth: Option<OAuth>,
+    /// A change that does not say leaves it as it is.
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "some")]
     pub enabled: Option<bool>,
     pub scope: Scope,
-    pub project_ids: Vec<ProjectId>,
+    /// As they were given: one that is no project is refused with the others.
+    pub project_ids: Vec<String>,
     #[serde(default)]
     pub env: Values,
     #[serde(default)]
@@ -128,6 +137,14 @@ pub struct SaveParams {
 }
 
 pub type Patch = BTreeMap<String, Option<String>>;
+
+/// The kind of a [`Way`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Transport {
+    Stdio,
+    Http,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToggleParams {
@@ -194,8 +211,8 @@ pub struct Tool {
     #[serde(default, skip_serializing_if = "none")]
     pub description: Option<String>,
     /// The server says that it changes nothing.
-    #[serde(default, skip_serializing_if = "none")]
-    pub read_only: Option<bool>,
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 /// Why a server gave no answer, where a client has its own words for it.
@@ -209,6 +226,13 @@ pub enum Failure {
     SignIn,
     Unreachable,
     HttpStatus,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorsParams {
+    /// Of a mochi. As text, for one that cannot be is answered like one that is not there.
+    pub agent_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -229,12 +253,13 @@ pub struct Connector {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectParams {
     pub id: String,
-    pub agent_id: MochiId,
+    /// As in [`ConnectorsParams`].
+    pub agent_id: String,
     pub enabled: bool,
 }
 
 /// Where the sign-in of a server stands.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignIn {
     pub id: String,
@@ -259,9 +284,10 @@ pub struct SignIn {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SignInState {
+    #[default]
     Disconnected,
     Pending,
     Connected,

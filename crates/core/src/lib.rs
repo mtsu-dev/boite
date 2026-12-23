@@ -44,6 +44,7 @@ mod icons;
 pub mod import;
 mod incidents;
 mod incognito;
+mod journal;
 mod keybindings;
 mod keys;
 mod letters;
@@ -87,6 +88,7 @@ mod stub;
 mod talk;
 mod tasks;
 mod team;
+mod telemetry;
 mod terminals;
 mod threads;
 mod tickets;
@@ -112,7 +114,7 @@ pub use browser::{download_name, refusal as browser_refusal};
 pub use settings::experiments::has as has_experiment;
 
 use accounts::logins::Logins;
-use api::{AccountId, RequestId, ThreadId, git::GitStatus, messages::Decision};
+use api::{AccountId, RequestId, ThreadId, announcements::Section, git::GitStatus, messages::Decision};
 use awake::Wake;
 use devices::Door;
 use error::{Error, Result};
@@ -172,6 +174,7 @@ pub struct App {
     /// Whether agents work, and what then holds the machine back from its sleep.
     wake: Wake,
     logins: Mutex<Logins>,
+    watched: resources::Watched,
     errands: errand::Accounts,
     /// Accounts whose agent is asked who they are.
     checks: accounts::identity::Checks,
@@ -207,12 +210,13 @@ pub struct App {
     /// Conversations being made, by the name of what asked for them.
     creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
-    /// One change at a time of the [folder of instructions](brain) and of what leads to it.
-    brain: tokio::sync::Mutex<()>,
+    brain: brain::Brain,
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
     naming: Mutex<HashSet<(ThreadId, bool)>>,
+    /// The notes of versions that a model says in another language.
+    translating: Shared<String, Vec<Section>>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
@@ -237,6 +241,7 @@ pub struct App {
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
+    telemetry: telemetry::Telemetry,
     plugins: plugins::Plugins,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
@@ -261,6 +266,7 @@ impl App {
         drop(here);
         let keys = Keys::load(dir, before, is_known)?;
         let (host, survivors) = Host::hold(dir, program).await?;
+        let telemetry = telemetry::Telemetry::new(dir, &update::VERSION).map_err(Error::into_anyhow)?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
             program: program.into(),
@@ -284,6 +290,7 @@ impl App {
             presence: presence::Presence::default(),
             wake: Wake::default(),
             logins: Mutex::default(),
+            watched: resources::Watched::default(),
             errands: errand::Accounts::default(),
             checks: accounts::identity::Checks::default(),
             missed: Mutex::default(),
@@ -307,9 +314,10 @@ impl App {
             heavy: Mutex::default(),
             creating: Turnstile::default(),
             asides: Mutex::default(),
-            brain: tokio::sync::Mutex::default(),
+            brain: brain::Brain::default(),
             waiting: Mutex::default(),
             naming: Mutex::default(),
+            translating: Shared::default(),
             timers: Notify::new(),
             news: Notify::new(),
             stirred: Stirred::default(),
@@ -327,6 +335,7 @@ impl App {
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program, dir),
+            telemetry,
             plugins: plugins::Plugins::default(),
             incoming: Mutex::default(),
             packing: Mutex::default(),
@@ -364,6 +373,7 @@ impl App {
         brain::start(self)?;
         push::start(self);
         team::recover(self)?;
+        team::sweep(self)?;
         group::start(self)?;
         contacts::start(self)?;
         moves::start(self)?;
@@ -371,6 +381,7 @@ impl App {
         plugins::start(self);
         panel_apps::start(self);
         mochis::triggers::files::follow(self);
+        telemetry::start(self);
         mochis::mail::start(self)?;
         import::start(self, old)
     }
@@ -407,6 +418,7 @@ fn routes() -> Routes {
     group::routes(&mut routes);
     hooks::routes(&mut routes);
     incidents::routes(&mut routes);
+    journal::routes(&mut routes);
     keybindings::routes(&mut routes);
     limits::routes(&mut routes);
     mcp::routes(&mut routes);
@@ -433,6 +445,7 @@ fn routes() -> Routes {
     tasks::routes(&mut routes);
     talk::routes(&mut routes);
     team::routes(&mut routes);
+    telemetry::routes(&mut routes);
     terminals::routes(&mut routes);
     transcripts::routes(&mut routes);
     threads::routes(&mut routes);

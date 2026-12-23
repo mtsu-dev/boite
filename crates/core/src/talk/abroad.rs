@@ -1,7 +1,7 @@
 //! The conversations of the other machines, of the group or linked: who is found there, and what an agent reads of them. The
 //! letters that go between are in [`mail`](super::mail).
 
-use super::{config, directory, name_us, reach, read};
+use super::{config, directory, name_us, out_of_reach, reach, read};
 use crate::{
     App, contacts,
     error::{Error, Result, refuse},
@@ -55,13 +55,11 @@ pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'stati
 
 /// The same for what goes from here, which the owner of this machine allows or not.
 pub fn held(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static str>> {
-    if reach(db)? != Reach::Group {
-        return Ok(Some(
-            "the setting coordinationReach keeps the threads of this machine from those of the others; ask the owner \
-             to open it with: boite settings request coordinationReach group --why \"<reason>\"",
-        ));
+    match reach(db)? {
+        Reach::Project => Ok(Some(out_of_reach!("project", "another machine", "group"))),
+        Reach::Machine => Ok(Some(out_of_reach!("machine", "another machine", "group"))),
+        Reach::Group => refusal(db, thread, machine),
     }
-    refusal(db, thread, machine)
 }
 
 /// The machines that a conversation reaches.
@@ -188,7 +186,7 @@ pub async fn read(Ctx { app, .. }: Ctx, asked: ReadParams) -> Result<Transcript>
         error => error,
     })?;
     app.read(|view| allowed(view))?;
-    Ok(Transcript { contact: theirs(&machine, found.contact), ..found })
+    read::given(theirs(&machine, found.contact.clone()), found, &asked.page)
 }
 
 /// The conversations here that the other machines reach.
@@ -233,12 +231,10 @@ pub async fn shown(app: &'static App, from: Member, asked: read::Query) -> Resul
         }
         let thread = asked.thread_id.thread().map(|id| view.find::<Thread>(id)).transpose()?.flatten();
         let thread = thread.map(|thread| Thread { archived: false, ..thread });
-        let Some(thread) = thread.filter(|thread| thread.parent_thread_id.is_none()) else {
-            refuse!("read.threadId: not a thread open to other machines");
+        let thread = match thread.filter(|thread| thread.parent_thread_id.is_none()) {
+            Some(thread) if refusal(view, &thread, &from.card.core_id)?.is_none() => thread,
+            _ => refuse!("read.threadId: not a thread open to other machines"),
         };
-        if let Some(why) = refusal(view, &thread, &from.card.core_id)? {
-            refuse!("{why}");
-        }
         let contact = ours(app, directory::contact(view, &thread, config(view, thread.id)?)?);
         read::transcript(view, contact, &asked.page, |text| text)
     })

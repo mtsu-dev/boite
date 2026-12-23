@@ -133,6 +133,8 @@ pub fn common(word: &str) -> Option<bool> {
 #[derive(Debug, Default)]
 pub struct Args {
     pub words: Vec<String>,
+    /// How many of them came before `--`: only those name a command.
+    plain: Option<usize>,
     options: Vec<(&'static str, String)>,
 }
 
@@ -142,6 +144,7 @@ impl Args {
         let (mut args, mut typed) = (Self::default(), typed.into_iter());
         while let Some(word) = typed.next() {
             if word == "--" {
+                args.plain = Some(args.words.len()).filter(|count| *count > 0);
                 args.words.extend(typed);
                 break;
             }
@@ -162,6 +165,11 @@ impl Args {
             args.options.push((known.expect("just found").0, value));
         }
         Ok(args)
+    }
+
+    /// The words that may name a command.
+    pub fn named(&self) -> &[String] {
+        &self.words[..self.plain.unwrap_or(self.words.len())]
     }
 
     pub fn has(&self, option: &str) -> bool {
@@ -205,7 +213,7 @@ mod tests {
     fn words_and_options_come_apart() {
         let read = |typed: &[&str]| Args::read(typed.iter().map(ToString::to_string));
         let args = read(&["ask", "--multiple", "Which?", "--thread=t", "--last", "3", "--", "--json"]).unwrap();
-        assert_eq!(args.words, ["ask", "Which?", "--json"]);
+        assert_eq!((&args.words[..], args.named().len()), (&["ask", "Which?", "--json"].map(String::from)[..], 2));
         assert_eq!((args.text("--thread"), args.value::<u32>("--last").unwrap()), (Some("t"), Some(3)));
         assert!(args.has("--multiple") && !args.has("--json"));
         assert_eq!(args.only(&["--multiple"]).unwrap_err().to_string(), "this command takes no --last");

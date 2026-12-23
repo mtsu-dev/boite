@@ -65,9 +65,29 @@ impl Tab {
                     },
                     _ = page.wait_for(|page| page.lost.is_some() || page.document != document) => break,
                 }
-                self.change(|page| std::mem::replace(&mut page.title, known.clone()) != known);
+                self.is_titled(document, &known);
             }
         }
+    }
+
+    fn is_titled(self: &Arc<Self>, document: u64, title: &str) {
+        self.change(|page| {
+            if page.document != document {
+                return false;
+            }
+            page.titled = Some(document);
+            std::mem::replace(&mut page.title, title.into()) != title
+        });
+    }
+
+    /// Asks a view of the app for its title: the app only says those that change later.
+    pub(crate) fn read_title(self: &Arc<Self>) {
+        let tab = self.clone();
+        tokio::spawn(async move {
+            let document = tab.page().document;
+            let title: Result<String> = tab.main().call("get", &[json!("title")]).await;
+            title.into_iter().filter(|title| !title.is_empty()).for_each(|title| tab.is_titled(document, &title));
+        });
     }
 
     fn hear(self: &Arc<Self>, event: &Event) -> Result<()> {
@@ -81,10 +101,15 @@ impl Tab {
                 false
             }),
             "Page.frameNavigated" => self.navigated(event)?,
-            "Page.domContentEventFired" => self.change(|page| {
-                (page.ready, page.starting) = (true, false);
-                false
-            }),
+            "Page.domContentEventFired" => {
+                self.change(|page| {
+                    (page.ready, page.starting) = (true, false);
+                    false
+                });
+                if self.is_hosted {
+                    self.read_title();
+                }
+            }
             "Page.loadEventFired" => self.change(|page| {
                 (page.ready, page.loaded) = (true, true);
                 false
@@ -113,6 +138,13 @@ impl Tab {
                 }
             }
             "Page.javascriptDialogOpening" => self.answer(event)?,
+            "Page.windowOpen" => {
+                #[derive(Deserialize)]
+                struct Opens {
+                    url: String,
+                }
+                *self.opens.lock() = Some(event.read::<Opens>()?.url);
+            }
             "Target.attachedToTarget" => self.joined(event)?,
             "Target.detachedFromTarget" => {
                 // It is gone, or its page is of this site now and is read with it.

@@ -34,7 +34,7 @@ pub use machine::keys;
 pub use trash::{complete, wake};
 
 use crate::{
-    App,
+    App, announcements,
     error::{Error, Result, log, refuse},
     messages::remove_all,
     projects, speech, turns,
@@ -147,6 +147,7 @@ impl Old {
         }
         old.servers()?;
         speech::take_over(app, &old.folder)?;
+        app.write(|tx| announcements::take_over(tx, &old.folder))?;
         if goes_on {
             old.outlines()?;
         }

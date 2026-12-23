@@ -1,6 +1,6 @@
 //! Whoever watches a tab, and acts in it: its pictures one by one, and what a person does in them.
 
-use super::{failed, in_turn, limits, living, streams, tabs::Held};
+use super::{failed, in_turn, limits, living, presses, streams, tabs::Held};
 use crate::{
     App,
     error::{Result, refuse},
@@ -12,8 +12,8 @@ use ::browser::Picture;
 use api::{
     Audience, DONE, Done, ThreadId, Time,
     browser::{
-        self, FrameAnswer, FrameParams, Gesture, InputAnswer, InputParams, SelectionAnswer, SelectionParams,
-        WatchParams,
+        self, FrameAnswer, FrameParams, Gesture, InputAnswer, InputParams, PointerAction, SelectionAnswer,
+        SelectionParams, WatchParams,
     },
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -201,15 +201,25 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, input }: InputParams
     let Ctx { app, client, .. } = ctx;
     limits::check_gesture(&input)?;
     admit(app, client, thread_id)?;
-    if app.browsers.viewers.lock().is_past(client, thread_id, &frame_id) {
-        refuse!("refresh the live browser before interacting");
-    }
-    let (aim, held) = aimed(app, thread_id, &frame_id)?;
+    let (viewer, done) = ((client, thread_id), InputAnswer { ok: true, picker: None });
+    let is_up = matches!(input, Gesture::Pointer { action: PointerAction::Up, .. });
+    let Some((aim, held)) = aimed(app, viewer, &frame_id)? else {
+        // The link of a viewer may stall while they drag: the page is let go of all the same.
+        let press = if is_up { app.browsers.presses.lock().lift(viewer) } else { None };
+        let Some(press) = press else { refuse!("refresh the live browser before interacting") };
+        press.let_go().await;
+        return Ok(done);
+    };
     if is_own(&input) {
         app.browsers.edit(thread_id, &held.name, |held| held.used = Some(Instant::now()));
     }
-    if held.tab.page().shown != aim.shown {
-        refuse!("refresh the live browser before interacting");
+    let is_pointer = matches!(input, Gesture::Pointer { .. });
+    let elsewhere = if is_pointer { app.browsers.presses.lock().lift_elsewhere(viewer, &held.tab) } else { None };
+    if let Some(press) = elsewhere {
+        press.let_go().await;
+        if is_up {
+            return Ok(done);
+        }
     }
     if size_of(&input).is_some_and(|size| size != (aim.width, aim.height)) {
         refuse!("the browser viewport changed; refresh before tapping");
@@ -226,7 +236,7 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, input }: InputParams
             | Gesture::Navigate { .. }
             | Gesture::History { .. }
             | Gesture::Reload
-            | Gesture::Pointer { action: browser::PointerAction::Up, .. }
+            | Gesture::Pointer { action: PointerAction::Up, .. }
     );
     if !there && !anywhere {
         refuse!("the page changed; wait for a fresh frame before interacting");
@@ -242,13 +252,17 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, input }: InputParams
         held.tab.show_again();
     }
     let picker = held.tab.gesture(&input, aim.width, aim.height).await.map_err(failed)?;
+    presses::follow(app, viewer, &held.tab, input);
     Ok(InputAnswer { ok: true, picker })
 }
 
-fn aimed(app: &'static App, thread: ThreadId, id: &str) -> Result<(Aim, Held)> {
-    let Some(aim) = Aim::read(id) else { refuse!("refresh the live browser before interacting") };
+/// The page of a picture, while what is done in that picture still counts.
+fn aimed(app: &'static App, (client, thread): (ClientId, ThreadId), id: &str) -> Result<Option<(Aim, Held)>> {
+    let is_past = app.browsers.viewers.lock().is_past(client, thread, id);
+    let Some(aim) = Aim::read(id).filter(|_| !is_past) else { return Ok(None) };
     let held = app.browsers.held(thread, Some(&aim.tab))?;
-    Ok((aim, held))
+    let is_shown = held.tab.page().shown == aim.shown;
+    Ok(is_shown.then_some((aim, held)))
 }
 
 /// The size of the picture that a point is in.
@@ -268,7 +282,7 @@ fn is_own(input: &Gesture) -> bool {
         input,
         Gesture::Viewport { .. }
             | Gesture::ResetViewport
-            | Gesture::Pointer { action: browser::PointerAction::Move, buttons: None | Some(0), .. }
+            | Gesture::Pointer { action: PointerAction::Move, buttons: None | Some(0), .. }
     )
 }
 
@@ -277,7 +291,8 @@ async fn selection(
     SelectionParams { thread_id, frame_id }: SelectionParams,
 ) -> Result<SelectionAnswer> {
     admit(app, client, thread_id)?;
-    let Ok((_, held)) = aimed(app, thread_id, &frame_id) else { refuse!("refresh the live browser before copying") };
+    let aimed = aimed(app, (client, thread_id), &frame_id)?;
+    let Some((_, held)) = aimed else { refuse!("refresh the live browser before copying") };
     timeout(FIRST, held.tab.selection()).await.map_err(anyhow::Error::from)?.map_err(failed)
 }
 

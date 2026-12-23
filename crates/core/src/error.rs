@@ -64,7 +64,7 @@ impl Error {
             return self;
         };
         let data = json!({ "field": field, "expected": expected });
-        Self::Wrong(format!("{method}.{field}: expected {expected}"), data)
+        Self::Wrong(format!("{method}.{message}"), data)
     }
 
     /// What says that a parameter is wrong, as a plain refusal.
@@ -93,7 +93,10 @@ impl Error {
             }
             Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
-            Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
+            Self::Unknown(method) => {
+                let message = format!("unknown method {method}");
+                return Problem { code: code::UNKNOWN_METHOD, message, data: Some(json!({ "method": method })) };
+            }
             Self::Unauthorized(message) | Self::Closed(message, _) => (code::UNAUTHORIZED, message.as_str()),
             Self::Removed(proof) => {
                 let message = "This device was removed. Pair it again.".into();
@@ -181,7 +184,7 @@ fn named_by(id: &str) -> Option<(&'static str, &'static str)> {
         "qst" => ("questionId", "question"),
         "ses" => ("sessionId", "session"),
         "wfr" => ("runId", "run"),
-        "cnl" => ("channelId", "channel"),
+        "cnl" => ("councilId", "council"),
         _ => return None,
     })
 }

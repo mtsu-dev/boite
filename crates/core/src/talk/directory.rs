@@ -1,7 +1,7 @@
 //! The conversations an agent finds: those it may write to, those put away that it may bring back, and those where
 //! something was said.
 
-use super::{letter::agent, may_reach, reach, refusal};
+use super::{OUT_OF_REACH, letter::agent, may_reach, reach, refusal};
 use crate::{
     error::{Result, refuse},
     messages, projects, search,
@@ -216,8 +216,11 @@ pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
         if db.get::<Thread>(own)?.archived {
             refuse!("an archived thread reads no other");
         }
-        if let Some(why) = refusal(db, own, &away)? {
-            refuse!("{why}");
+        match refusal(db, own, &away)? {
+            None => {}
+            // What a setting closes, its owner opens.
+            Some(why) if why == OUT_OF_REACH => refuse!("target: {why}"),
+            Some(_) => refuse!("target: {target} is not a contact this thread may reach; see boite threads"),
         }
     }
     let config = super::config(db, target)?;

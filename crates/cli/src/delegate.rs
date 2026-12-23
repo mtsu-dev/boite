@@ -110,15 +110,28 @@ pub async fn list(boite: Boite) -> Result<Said> {
     Said::new(lines, &value)
 }
 
+/// The profile that the first word names, as in `boite delegate spawn reviewer "Read the diff"`.
+async fn profile(boite: &Boite) -> Result<Option<String>> {
+    let [first, _, ..] = &boite.args.words[..] else { return Ok(None) };
+    let is_name = first.len() <= 64 && first.chars().all(|sign| sign.is_ascii_alphanumeric() || "_-".contains(sign));
+    if !is_name || boite.args.has("--profile") || boite.args.has("--model") {
+        return Ok(None);
+    }
+    let team = boite.call::<Get>(ThreadParams { thread_id: boite.thread()? }).await?;
+    let is_known = first == CONVERSATION || team.config.profiles.iter().any(|profile| profile.id == *first);
+    Ok(is_known.then(|| first.clone()))
+}
+
 pub async fn spawn(boite: Boite) -> Result<Said> {
+    let named = profile(&boite).await?;
     let task = boite.rest(
-        0,
+        usize::from(named.is_some()),
         "a brief: boite delegate spawn \"<brief>\" [--model <provider/model>] [--effort <level>] [--speed <tier>]",
     )?;
     let own = |name: &str| boite.args.text(name).map(str::to_string);
     let params = json!({
         "threadId": boite.thread()?, "task": task, "requestId": boite.request_id(), "title": own("--title"),
-        "profileId": own("--profile"), "model": own("--model"), "effort": own("--effort"), "speed": own("--speed"),
+        "profileId": own("--profile").or(named), "model": own("--model"), "effort": own("--effort"), "speed": own("--speed"),
         "worktree": boite.args.has("--worktree"), "context": context(&boite.args)?,
         "machine": own("--machine"), "project": own("--project"),
     });

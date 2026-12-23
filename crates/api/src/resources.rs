@@ -25,6 +25,14 @@ pub struct ThreadResources {
     pub status: ThreadStatus,
     pub live: Vec<ProcessRecord>,
     pub load: Load,
+    pub load_available: Known,
+}
+
+/// Which numbers of a load were measured. The others are zero because nobody knows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Known {
+    pub cpu: bool,
+    pub memory: bool,
 }
 
 /// A process, of which the contract has more than is measured here: the rest is null.
@@ -45,7 +53,11 @@ pub struct ProcessRecord {
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-pub struct UsageParams {}
+pub struct UsageParams {
+    /// Asked again and again by whoever shows it: what the agents read and write is counted meanwhile.
+    #[serde(default)]
+    pub watch: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,7 +69,8 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsage {
-    pub thread_id: ThreadId,
+    /// The conversation, or `login:<provider>` for a sign-in.
+    pub thread_id: String,
     pub title: String,
     pub provider_id: String,
     pub model: Option<String>,
@@ -65,11 +78,12 @@ pub struct AgentUsage {
     pub project_id: Option<ProjectId>,
     pub parent_thread_id: Option<ThreadId>,
     pub load: Load,
+    pub load_available: Known,
     pub disk: Bytes,
     pub network: Bytes,
 }
 
-/// What an agent read and wrote. Nothing here measures it yet, which is what the default says.
+/// What an agent read and wrote since somebody watches.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bytes {
@@ -84,8 +98,9 @@ pub struct Bytes {
     pub note: String,
 }
 
-impl Default for Bytes {
-    fn default() -> Self {
+impl Bytes {
+    /// Nobody counted, and `note` says what.
+    pub fn unknown(note: &str) -> Self {
         Self {
             read_bytes: None,
             write_bytes: None,
@@ -95,7 +110,7 @@ impl Default for Bytes {
             since: None,
             coverage: "unavailable".into(),
             source: "unavailable".into(),
-            note: "This core does not measure it.".into(),
+            note: note.into(),
         }
     }
 }
@@ -109,10 +124,20 @@ pub struct MachineSnapshot {
     pub os_label: Option<String>,
     pub cpu: Processor,
     pub memory: MachineMemory,
-    /// Null: this core has no reader for them.
-    pub gpus: Option<Empty>,
+    /// Null: nothing on this system tells of them.
+    pub gpus: Option<Vec<Gpu>>,
+    /// Null: no driver tells what the agents use of them.
     pub agent_gpu: Option<Empty>,
     pub volumes: Vec<Volume>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gpu {
+    pub name: String,
+    pub percent: Option<f64>,
+    pub memory_used_bytes: Option<u64>,
+    pub memory_total_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

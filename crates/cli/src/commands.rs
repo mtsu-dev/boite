@@ -5,18 +5,17 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, contacts, council, delegate, design, desktop, device, logs, mochi, panel_apps, place, plugins, projects,
-    pulls, report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
+    browser, contacts, council, delegate, design, desktop, device, logs, mcp, mochi, owner, panel_apps, place, plugins,
+    projects, pulls, report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window,
+    workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
 use client::Client;
 use futures_util::future::BoxFuture;
-use serde::Deserialize;
 use std::{
-    env, fs,
+    env,
     io::{self, Write},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::Path,
     process::ExitCode,
 };
@@ -92,7 +91,7 @@ const COMMANDS: &[Command] = commands! {
     "workflow check" "<plan>" [] workflow::check, "validate a JSON plan (file or inline)";
     "workflow run" "<plan> [--request-id <id>]" ["--request-id"] workflow::run, "start a JSON plan (file or inline)";
     "workflow templates" "" [] workflow::templates, "the plans kept for this project";
-    "workflow save" "<name> <plan>" [] workflow::save, "keep a JSON plan for this project (file or inline)";
+    "workflow save" "<name> <plan|run-id>" [] workflow::save, "keep a JSON plan for this project (file, inline, or that of a run)";
     "workflow start" "<template> [--request-id <id>]" ["--request-id"] workflow::start, "run a plan that was kept, by its name or id";
     "workflow list" "" [] workflow::list, "runs of this thread";
     "workflow show|status" "<run-id> [<step-or-execution>|--details]" ["--details"] workflow::show, "each step's state, or one result, or everything";
@@ -192,6 +191,7 @@ const COMMANDS: &[Command] = commands! {
     "logs" "[list] [--min-level <l>] [--since <30m|2h|1d>] [--search <text>] [--origin core|shell|ui] [--limit <n>] [--mine] [--level <l>] [--turn <id>] [--anonymize]" ["--min-level" "--since" "--search" "--origin" "--limit" "--mine" "--level" "--turn" "--anonymize"] logs::list, "what Boite says of itself, the oldest first; --mine is for an agent, --level, --turn and --anonymize for the owner";
     "logs problems" "[--since <1d>]" ["--since"] logs::problems, "warnings and errors, one line for each kind, and the threads they are about";
     "logs export" "[--out <file>] [--since <1d>] [--focus <thread>]" ["--out" "--since" "--focus"] logs::export, "one file a developer can read, without what is personal";
+    "journal-check" "[<table> <rowid>] [--limit <n>]" ["--limit"] logs::check, "rows of the journal that do not fit together, a page at a time; nothing is repaired (owner only)";
     "issue draft" "--title <t> --description <text>|--description-file <file> [--no-logs]" ["--title" "--description" "--description-file" "--no-logs"] logs::draft, "an issue about Boite, not sent";
     "issue submit" "--title <t> --description <text>|--description-file <file> [--no-logs]" ["--title" "--description" "--description-file" "--no-logs"] logs::submit, "make it on GitHub (owner only)";
     "report" "<title> [--body <text>] [--priority P0..P3] [--tag <a,b>] [--fingerprint <key>] [--project <id>]" ["--body" "--priority" "--tag" "--fingerprint" "--project"] report::report, "write down what broke in this project; the same title or fingerprint again adds to it";
@@ -238,6 +238,7 @@ const COMMANDS: &[Command] = commands! {
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
     "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
+    "mcp" "" [] mcp::run, "some of these commands as the tools of an MCP server on standard input and output, for an agent";
     "plugin add" "<url> [--ref <branch, tag or commit>] --why <reason>" ["--ref" "--why"] plugins::add, "ask the user to install a plugin, on a card that shows them its repository";
     "plugin dev" "<folder> | --remove <id>" ["--remove"] plugins::dev, "run a plugin from the folder you write it in: an edit counts at once";
     "state" "[settings [page|key]|limits|machines|updates|inbox|tasks|version|route]" [] state::read, "what the user sees in Boite, read-only";
@@ -251,12 +252,17 @@ const HELPS: &[Help] = &[
     ("desktop", || desktop::HELP.into()),
     ("device", device::help),
     ("window", || window::HELP.into()),
+    ("workflow", || workflow::HELP.into()),
 ];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
     let answered = match typed.split_first() {
         // Its words are its own: an option there is not one of ours.
         Some((name, args)) if plugins::is_name(name) => of_plugin(name, args).map(|said| (said, false)),
+        // An agent may still know it, with options that no command has any more.
+        Some((family, args)) if family == "delegate" && args.first().is_some_and(|action| action == "debate") => {
+            Err(anyhow!("boite delegate debate was replaced by boite delegate council <request>; boite delegate help"))
+        }
         _ => Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
             let json = args.has("--json");
             Ok((answer(args)?, json))
@@ -294,14 +300,19 @@ fn answer(mut args: Args) -> Result<Said> {
         let text = help(Some("mochi mail"))?;
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
-    if let [family, word] = &args.words[..]
-        && word == "help"
+    let family = match &args.words[..] {
+        [family, word] if word == "help" => Some(family),
+        // It does nothing by itself.
+        [family] if family == "workflow" => Some(family),
+        _ => None,
+    };
+    if let Some(family) = family
         && let Some((_, text)) = HELPS.iter().find(|(name, _)| name == family)
     {
         let text = text();
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
-    let (command, length) = find(&args.words)?;
+    let (command, length) = find(args.named())?;
     let usage = || format!("usage: boite {} {}", command.words, command.takes);
     args.only(command.options).with_context(usage)?;
     args.words.drain(..length);
@@ -366,20 +377,8 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
         let (client, ..) = Client::connect(&url, &token, "cli").await?;
         return Ok((client, Some(thread.parse().map_err(|error| anyhow!("{}: {error}", names::THREAD))?)));
     }
-    #[derive(Deserialize)]
-    struct Record {
-        #[serde(default)]
-        host: String,
-        port: u16,
-        token: String,
-    }
-    let file = client::folder::data(args.text("--data-dir").map(Path::new), false)?.join("core.json");
-    let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
-    let Record { host, port, token } =
-        serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;
-    // One that listens on every address does so on this one.
-    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
-    let (client, ..) = Client::connect(&format!("http://{}", SocketAddr::new(host, port)), &token, "cli").await?;
+    let folder = client::folder::data(args.text("--data-dir").map(Path::new), false)?;
+    let client = owner::connect(&folder).await?;
     Ok((client, None))
 }
 

@@ -114,14 +114,15 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SetCategory>(set_category);
 }
 
-/// The archived conversations of a project: how many, how many of them are done, and when one last moved.
+/// The archived conversations of a project, those that mochis started there included: how many, how many of them are done, and when one last moved.
 type PutAway = (u32, u32, Option<Time>);
 
 /// By project, or for one of them.
 fn put_away(db: &Db, one: Option<ProjectId>) -> Result<HashMap<ProjectId, PutAway>> {
     let sql = "SELECT project, count(*), count(data ->> 'doneAt'),
                       max(coalesce(data ->> 'lastUserMessageAt', data ->> 'createdAt'))
-                 FROM threads WHERE archived AND parent IS NULL AND project IS NOT NULL AND (?1 IS NULL OR project = ?1)
+                 FROM threads WHERE archived AND (parent IS NULL OR data ->> 'parentIsBot') AND project IS NOT NULL
+                  AND (?1 IS NULL OR project = ?1)
                 GROUP BY project";
     let read = |row: &rusqlite::Row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)));
     Ok(db.all(sql, [one], read)?.into_iter().collect())

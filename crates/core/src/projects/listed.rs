@@ -2,7 +2,7 @@
 
 use super::{
     LONGEST_NAME, edit, find_icon,
-    folders::{drafts_folder, folder, look, unfit},
+    folders::{drafts_folder, folder, look},
     named, not_drafts, one,
 };
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     router::Ctx,
     secrets,
     store::{Db, Document, Tx},
+    telemetry::Fact,
     threads,
 };
 use api::{
@@ -52,9 +53,8 @@ pub fn add(
     also: impl FnOnce(&mut Tx, &Project) -> Result<()>,
 ) -> Result<Project> {
     let folder = folder(&path)?;
-    if ctx.caller.is_guest() && files::holds_logins(ctx.app, &folder) {
-        let why = "holds logins of this machine: a paired device adds neither boite's data folder nor another of those";
-        return Err(unfit(&folder, "device-kept", format!("{} {why}", folder.display())));
+    if ctx.caller.is_guest() {
+        files::refuse_project(ctx.app, &folder)?;
     }
     let name = name.map(|name| named(&name, LONGEST_NAME)).transpose()?;
     register(ctx, &folder, name, None, also)
@@ -79,7 +79,7 @@ fn register(
                 let folder_name = folder.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into());
                 let new = Project { kind, repository, ..blank(tx.now, name.unwrap_or(folder_name), path) };
                 tx.put(&new)?;
-                tx.emit(&Added(new.clone()));
+                added(tx, &new);
                 (new, true)
             }
         };
@@ -93,11 +93,17 @@ fn register(
     Ok(project)
 }
 
+fn added(tx: &mut Tx, project: &Project) {
+    tx.emit(&Added(project.clone()));
+    let app = tx.app;
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Project));
+}
+
 /// Puts a project back on the list, and opens the conversations that were open.
 fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Result<Project> {
     let project = Project { archived: None, repository, missing: None, ..project };
     tx.put(&project)?;
-    tx.emit(&Added(project.clone()));
+    added(tx, &project);
     Gone::forget(tx, project.path.clone())?;
     threads::unshelve(tx, project.id, &open)?;
     // With its conversations counted.

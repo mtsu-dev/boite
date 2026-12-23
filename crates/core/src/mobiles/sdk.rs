@@ -7,7 +7,7 @@ use crate::{
 };
 use api::mobiles::{HERE, Kind, Missing, Mobile, MobileId, Platform, Running, Support};
 use futures_util::future::join_all;
-use host::{SIMULATORS, android_sdk, locate, locate_in};
+use host::{SIMULATORS, android_sdk, locate, locate_on};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -77,11 +77,11 @@ fn android_in(named: Option<PathBuf>, usual: impl FnOnce() -> Vec<PathBuf>) -> (
         let gone = named.map(|named| format!(" {} does not exist.", named.display())).unwrap_or_default();
         return without(Missing::Sdk, format!("{what}{gone}"));
     };
-    let Some(adb) = locate_in(&root.join("platform-tools"), "adb") else {
+    let Some(adb) = locate_on("adb", root.join("platform-tools").as_os_str()) else {
         let reason = format!("Android SDK Platform-Tools are missing from {}.", root.display());
         return without(Missing::PlatformTools, reason);
     };
-    let emulator = locate_in(&root.join("emulator"), "emulator");
+    let emulator = locate_on("emulator", root.join("emulator").as_os_str());
     let missing = emulator.is_none().then(|| {
         let what = "only connected phones and running emulators are listed.";
         (Missing::Emulator, format!("Android Emulator is missing from {}; {what}", root.display()))

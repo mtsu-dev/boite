@@ -292,6 +292,17 @@ pub fn ended(db: &Db, message: i64) -> Result<Vec<Tool>> {
     whole_calls(db, "messages.seq = ?1 AND head ->> 'status' IN ('done', 'error')", message)
 }
 
+/// The calls of a conversation that give work to an agent inside its agent or tell of one, whole, and their turns.
+pub fn native_calls(db: &Db, thread: ThreadId) -> Result<Vec<(TurnId, Tool)>> {
+    // As the index `parts_native` says it.
+    let sql = "SELECT turn, head, body FROM parts JOIN messages ON message = messages.seq
+                WHERE thread = ?1 AND head ->> 'type' = 'tool'
+                  AND (lower(head ->> 'name') IN ('agent', 'task', 'subagent') OR head ->> 'nativeAgents' IS NOT NULL)
+                ORDER BY messages.seq, idx";
+    let found = db.all(sql, [thread], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)))?;
+    found.into_iter().map(|(turn, head, body)| Ok((turn, unpack(&head, body)?))).collect()
+}
+
 fn whole_calls(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Tool>> {
     let sql = format!(
         "SELECT head, body FROM messages JOIN parts ON message = messages.seq

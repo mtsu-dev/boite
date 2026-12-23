@@ -1,10 +1,12 @@
 //! Who may talk to a core, and for how long.
 
+mod door;
 mod push;
+mod reads;
 
-pub use push::{Browser, delivery};
+pub use push::{Browser, delivery, posted};
 
-use crate::core::{Core, Folder, record, script, shut_down};
+use crate::core::{Core, Folder, record, script, shut_down, soon};
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
     agent::Where,
@@ -36,14 +38,14 @@ use tokio::task::{JoinSet, spawn_blocking};
 
 /// `printenv` is how the agent shows what it was started with.
 #[tokio::test]
-async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
+async fn an_agent_speaks_for_its_conversation_until_that_is_put_away() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread_id = core.thread(&folder).await.id;
     let turn = core.prompt(thread_id, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
     let ready = core.hear::<Asked>(|_| true).await.0;
     let token = core.last_words(thread_id).await.trim().to_string();
-    let kept = "SELECT count(*) FROM runs WHERE instr(data, ?1)";
+    let kept = "SELECT count(*) FROM runs, doors WHERE instr(data || key, ?1)";
     assert_eq!(folder.journal().query_row(kept, [&token], |row| row.get(0)), Ok(0), "the journal has only its hash");
 
     let (agent, welcome, _) = Client::connect(&core.url, &token, "boite").await.unwrap();
@@ -67,8 +69,9 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
 
     core.reply(&ready, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
-    while events.next().await.is_some() {}
-    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "its token went with it");
+    let runs = || folder.journal().query_row("SELECT count(*) FROM runs", [], |row| row.get::<_, i64>(0)).unwrap();
+    soon("its agent ends", async || runs() == 0).await;
+    Client::connect(&core.url, &token, "boite").await.expect("what the agent left behind still speaks for it");
 
     let open = core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await;
     assert_eq!(open.iter().map(|question| question.id).collect::<Vec<_>>(), [question_id]);
@@ -77,6 +80,13 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     core.hear::<turns::Finished>(|_| true).await;
     assert_eq!(core.last_words(thread_id).await.trim(), "> Which one?\n\nRed");
     assert!(core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await.is_empty());
+
+    core.ask::<threads::Archive>(json!({ "threadId": thread_id })).await;
+    while events.next().await.is_some() {}
+    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "its token went with it");
+    core.ask::<threads::Archive>(json!({ "threadId": thread_id, "archived": false })).await;
+    assert_ne!(core.answer(thread_id, "/run printenv BOITE_AGENT_TOKEN").await.trim(), token);
+    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "nor does it come back");
     core.stop().await;
 }
 
@@ -224,7 +234,13 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
     let own = laptop.call::<Pair>(&PairParams { role: Role::Owner }).await.unwrap();
     for file in std::fs::read_dir(folder.data()).unwrap().map(|file| file.unwrap().path()).filter(|path| path.is_file())
     {
-        let kept = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        // Windows lets nobody read what the core holds a lock on.
+        let kept = match std::fs::read(&file) {
+            Ok(kept) => kept,
+            Err(_) if cfg!(windows) => continue,
+            Err(error) => panic!("{}: {error}", file.display()),
+        };
+        let kept = String::from_utf8_lossy(&kept);
         assert!(!kept.contains(&again.token) && !kept.contains(&link.grant), "{}", file.display());
     }
     core.call::<Revoke>(RevokeParams { session_id: again.id }).await;
@@ -297,8 +313,8 @@ async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
         (there.as_str(), 4001),
         ("https://box.example", 4001),
         ("https://other.example", 4001),
-        ("https://evil.example", 4003),
-        (&format!("http://evil.example:{port}"), 4003),
+        ("https://evil.example", 403),
+        (&format!("http://evil.example:{port}"), 403),
     ] {
         assert_eq!(knock(&address, &format!("Host: {address}\r\nOrigin: {origin}")), code, "{origin}");
     }

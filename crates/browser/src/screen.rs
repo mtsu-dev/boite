@@ -2,7 +2,7 @@
 //! link is not sent what a desk is. Chrome draws only for them, and only when the page changed.
 
 use crate::{
-    tab::Tab,
+    tab::{Page, Tab},
     wire::{Event, Session},
 };
 use anyhow::Result;
@@ -18,8 +18,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::mpsc::UnboundedReceiver,
-    time::{Instant, sleep_until, timeout_at},
+    sync::{mpsc::UnboundedReceiver, watch},
+    time::{Instant, sleep_until},
 };
 
 /// The time between a picture and the word that lets Chrome draw another, of which two are on their way at most:
@@ -31,6 +31,8 @@ const DRIVEN_FOR: Duration = Duration::from_secs(1);
 /// Chrome drops what it draws while two pictures are on their way, the last of a movement too. Once it is over for as
 /// long as this, the page is drawn again.
 const RESTS: Duration = Duration::from_millis(200);
+/// Nor does it always draw a page at rest that has another size or is another document: it is drawn again by then.
+const TURNS: Duration = Duration::from_millis(300);
 const TALLEST: u32 = 4320;
 /// This many pictures within this time, while a person scrolls, are a movement. Its pictures are smaller and lighter, as
 /// they come one after the other and nobody reads them.
@@ -71,8 +73,33 @@ pub struct Screen {
     on_their_way: Arc<AtomicU32>,
     /// When to draw the page again, for the end of a movement that nobody saw.
     again: Option<Instant>,
+    motion: Motion,
+    changes: watch::Receiver<Page>,
+    /// The document that is shown, and the size that was chosen for it.
+    shows: (u64, Option<(u32, u32)>),
+}
+
+/// Whether a page moves because a person scrolls it, by when its pictures come.
+#[derive(Default)]
+struct Motion {
     recent: VecDeque<Instant>,
-    is_moving: bool,
+    is_on: bool,
+}
+
+impl Motion {
+    /// One came `at`. Says whether the movement began or ended with it.
+    fn comes(&mut self, at: Instant, scrolled: Option<Instant>) -> bool {
+        let is_scrolled = |within| scrolled.is_some_and(|last| at.saturating_duration_since(last) < within);
+        self.recent.push_back(at);
+        self.recent.retain(|one| at.duration_since(*one) <= MOVES_WITHIN);
+        let was_on = self.is_on;
+        if was_on && !is_scrolled(RESTS) {
+            *self = Self::default();
+        } else if self.recent.len() >= MOVES && is_scrolled(MOVES_WITHIN) {
+            self.is_on = true;
+        }
+        self.is_on != was_on
+    }
 }
 
 impl Tab {
@@ -99,6 +126,8 @@ impl Tab {
     /// Shows the tab as JPEG pictures no wider than `width`.
     pub async fn watch(self: &Arc<Self>, width: u32, quality: u32) -> Result<Screen> {
         let look = self.look().await?;
+        let changes = self.changes();
+        let shows = subject(&changes.borrow());
         let screen = Screen {
             look,
             width,
@@ -106,8 +135,9 @@ impl Tab {
             last: vec![],
             on_their_way: Arc::default(),
             again: None,
-            recent: VecDeque::new(),
-            is_moving: false,
+            motion: Motion::default(),
+            changes,
+            shows,
         };
         screen.start();
         Ok(screen)
@@ -122,7 +152,7 @@ impl Tab {
 impl Screen {
     /// Chrome draws the page at once when it starts, even one that does not move.
     fn start(&self) {
-        let (width, quality) = match self.is_moving {
+        let (width, quality) = match self.motion.is_on {
             true => (moving_width(self.width), self.quality.min(MOVING_QUALITY)),
             false => (self.width, self.quality),
         };
@@ -151,25 +181,32 @@ impl Screen {
             device_height: f64,
         }
         loop {
-            let event = match self.again {
-                None => self.look.events.recv().await?,
-                Some(again) => match timeout_at(again, self.look.events.recv()).await {
-                    Ok(event) => event?,
-                    Err(_) => {
-                        self.again = None;
-                        self.rests();
-                        self.start();
-                        continue;
+            let event = tokio::select! {
+                event = self.look.events.recv() => event?,
+                () = sleep_until(self.again.unwrap_or_else(Instant::now)), if self.again.is_some() => {
+                    self.again = None;
+                    self.motion = Motion::default();
+                    self.start();
+                    continue;
+                }
+                Ok(()) = self.changes.changed() => {
+                    let shows = subject(&self.changes.borrow_and_update());
+                    if std::mem::replace(&mut self.shows, shows) != shows {
+                        self.again = Some(Instant::now() + TURNS);
                     }
-                },
+                    continue;
+                }
             };
             let Ok(Frame { data, metadata, session_id }) = event.read() else { continue };
             let at = Instant::now();
             let jpeg = STANDARD.decode(data).unwrap_or_default();
             let (width, height) = (metadata.device_width as u32, metadata.device_height as u32);
             let picture = Picture { jpeg, width, height, number: session_id, at };
-            self.moves(at);
-            if self.on_their_way.fetch_add(1, Relaxed) > 0 || self.is_moving {
+            let scrolled = *self.look.tab.scrolled.lock();
+            if moving_width(self.width) < self.width && self.motion.comes(at, scrolled) {
+                self.start();
+            }
+            if self.on_their_way.fetch_add(1, Relaxed) > 0 || self.motion.is_on {
                 self.again = Some(at + RESTS);
             }
             if picture.jpeg != self.last {
@@ -178,30 +215,6 @@ impl Screen {
             }
             self.taken(&picture);
         }
-    }
-
-    /// Has the pictures be of the size that fits what the page does, as one came `at`.
-    fn moves(&mut self, at: Instant) {
-        let scrolled = *self.look.tab.scrolled.lock();
-        let is_scrolled = |within| scrolled.is_some_and(|last| at.saturating_duration_since(last) < within);
-        self.recent.push_back(at);
-        self.recent.retain(|one| at.duration_since(*one) <= MOVES_WITHIN);
-        if self.is_moving && !is_scrolled(RESTS) {
-            self.rests();
-            self.start();
-        } else if !self.is_moving
-            && self.recent.len() >= MOVES
-            && is_scrolled(MOVES_WITHIN)
-            && moving_width(self.width) < self.width
-        {
-            self.is_moving = true;
-            self.start();
-        }
-    }
-
-    fn rests(&mut self) {
-        self.is_moving = false;
-        self.recent.clear();
     }
 
     /// Lets Chrome draw another.
@@ -233,6 +246,11 @@ impl Screen {
     }
 }
 
+/// What has to be drawn once it is another.
+fn subject(page: &Page) -> (u64, Option<(u32, u32)>) {
+    (page.document, page.size)
+}
+
 /// Half the width, but never narrower than a panel.
 fn moving_width(width: u32) -> u32 {
     (width / 2).max(NARROW).min(width)
@@ -248,5 +266,36 @@ impl Drop for Look {
         }
         self.session.forget();
         drop(self.tab.root.send("Target.detachFromTarget", json!({ "sessionId": self.session.id })));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_moves_while_it_is_scrolled_and_its_pictures_follow_each_other() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        // When its pictures come, when it was scrolled last, and which of them it moves after.
+        let cases: [(&[u64], Option<u64>, &[bool]); 5] = [
+            (&[0, 50, 100, 150], Some(0), &[false, false, false, true]),
+            // Nobody scrolls: it is a film.
+            (&[0, 50, 100, 150], None, &[false; 4]),
+            // A machine that is slow to draw gives none that is worth it.
+            (&[0, 200, 400, 600], Some(600), &[false; 4]),
+            // It was scrolled too long ago for one that began just now, and then for one that went on.
+            (&[400, 450, 500, 550], Some(0), &[false; 4]),
+            (&[0, 50, 100, 150, 199, 200], Some(0), &[false, false, false, true, true, false]),
+        ];
+        for (come, scrolled, expected) in cases {
+            let mut motion = Motion::default();
+            let mut was_on = false;
+            for (ms, is_on) in come.iter().zip(expected) {
+                assert_eq!(motion.comes(at(*ms), scrolled.map(at)), was_on != *is_on, "{come:?} at {ms}");
+                assert_eq!(motion.is_on, *is_on, "{come:?} at {ms}");
+                was_on = *is_on;
+            }
+        }
     }
 }

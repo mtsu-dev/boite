@@ -9,7 +9,7 @@ use crate::{
     error::{Error, Result, refuse},
     goals, moves, origin,
     store::{Db, Tx},
-    threads, turns,
+    team, turns,
 };
 use api::{
     ThreadId, Time, TurnId,
@@ -17,7 +17,7 @@ use api::{
     activity::{SetActivityParams, Typed},
     composer::{Choice, EnqueueParams, Enqueued, Input, Key, Queued, Record, Request, Standing, Value},
     messages::{Attachment, SentFrom},
-    threads::{ArchiveParams, Thread, ThreadStatus},
+    threads::{Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
 use std::fmt::Display;
@@ -41,8 +41,8 @@ pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     let own = turns::request_in(thread_id, &asked.client_request_id);
     let sent = turns::made_saying::<String>(tx, Some(&own), &turns::content(&asked.prompt, &[]))?;
     // A subagent that was done with goes on when its owner speaks to it.
-    if thread.archived && thread.parent_thread_id.is_some() && sent.is_none() {
-        threads::archive(tx, ArchiveParams { thread_id, archived: Some(false), only_if_idle: false })?;
+    if thread.archived && sent.is_none() {
+        team::back(tx, thread_id)?;
     }
     let is_empty = record.value.as_ref().is_none_or(|value| value.input.queued.is_empty());
     // Nothing is written down of a private one: its prompt is the next turn from now on.

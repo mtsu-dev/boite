@@ -107,7 +107,17 @@ impl Chrome {
             // It may have gone on before it was known, and nobody tells that twice.
             let now: Result<About> = chrome.root.ask("Target.getTargetInfo", json!({ "targetId": tab.id })).await;
             let now = now.map_or(target, |now| now.target_info);
-            tab.is_at(&now.url, &now.title);
+            // What was said since is newer than this answer, and is not said twice either.
+            tab.change(|page| {
+                if page.url.is_empty() || page.url == NOWHERE {
+                    page.url = now.url;
+                }
+                if page.title.is_empty() {
+                    page.title = now.title;
+                }
+                true
+            });
+            tab.read_title();
             chrome.told.send(Told::Opened { by, tab }).ok();
         });
     }

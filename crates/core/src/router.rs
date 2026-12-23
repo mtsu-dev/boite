@@ -13,6 +13,7 @@ use crate::{
     App, contacts,
     error::{Error, Result, log, misread, refuse},
     hub::{ClientId, Frame, To},
+    logs::story,
     mochis, plugins, policy,
     store::{Tx, View},
     stub,
@@ -27,12 +28,13 @@ use api::{
 use futures_util::{FutureExt, future::BoxFuture};
 use serde::Serialize;
 use serde_json::{
-    json,
+    Value, json,
     value::{RawValue, to_raw_value},
 };
 use std::{
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -73,6 +75,17 @@ impl Caller {
         matches!(self, Self::Agent(_))
     }
 
+    /// What it is, as the log and the refusals name it.
+    pub fn principal(self) -> &'static str {
+        match self {
+            Self::Core => "core",
+            Self::Owner | Self::Paired(_, Role::Owner) => "owner",
+            Self::Paired(_, Role::Device) => "session",
+            Self::Agent(_) => "agent",
+            Self::Plugin(_) => "plugin",
+        }
+    }
+
     /// Whether it is a device that may do less than the owner.
     pub fn is_guest(self) -> bool {
         matches!(self, Self::Paired(_, Role::Device))
@@ -105,6 +118,8 @@ struct Call<'a> {
 struct Reply {
     id: Box<RawValue>,
     in_pieces: bool,
+    /// What was asked, by whom and when, for the log.
+    asked: (Arc<str>, Caller, Instant),
     /// Whether a parameter it cannot take is a refusal like any other: see [`REFUSING`].
     refuses: bool,
 }
@@ -211,6 +226,8 @@ impl Call<'_> {
 
 impl Reply {
     fn frame(&self, result: &Result<impl Serialize>) -> Frame {
+        let (method, caller, at) = &self.asked;
+        story::answered(method, *caller, at.elapsed(), result.as_ref().err());
         let refusal = result.as_ref().err().filter(|_| self.refuses).and_then(Error::as_refusal);
         let frame = match refusal {
             Some(refusal) => Frame::answer(&self.id, &Err::<(), _>(refusal)),
@@ -245,6 +262,27 @@ fn unread<M: Method>(text: &str) -> Error {
     Error::Invalid(misread(about, &reason)).of_call(M::NAME)
 }
 
+/// What a device does with a method and may do no more, when it asks for more: a revision tells what was in a file once,
+/// a fresh reading asks the provider, and a card is of the mochi that drew it.
+fn narrowed(method: &str, params: Option<&RawValue>) -> Option<&'static str> {
+    let is = |name: &str, is: fn(&Value) -> bool| {
+        let params = params.and_then(|params| serde_json::from_str::<Value>(params.get()).ok());
+        params.as_ref().and_then(|params| params.get(name)).is_some_and(is)
+    };
+    match method {
+        "git.diff" => {
+            is("ref", |given| given != "" && given != "HEAD").then_some("compare the working tree with HEAD only")
+        }
+        "quotas.list" | "subscriptionProxy.quotas" => {
+            is("refresh", |given| given == true).then_some("read the last reading; refresh must be false or absent")
+        }
+        "agents.settings.apply" => {
+            is("value", |_| true).then_some("apply a card as it was proposed; value must be absent")
+        }
+        _ => None,
+    }
+}
+
 /// The conversation a request is about.
 fn named(params: Option<&RawValue>) -> Option<ThreadId> {
     #[derive(serde::Deserialize)]
@@ -258,6 +296,11 @@ fn named(params: Option<&RawValue>) -> Option<ThreadId> {
 impl App {
     /// Refuses what is not for its caller.
     fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
+        if caller.is_guest()
+            && let Some(what) = narrowed(method, params)
+        {
+            refuse!({ "method": method, "principal": "session" }, "{method}: paired devices {what}");
+        }
         if let Caller::Plugin(plugin) = caller {
             // Whose settings it asks for is looked at with the answer.
             if method != GetSettings::NAME {
@@ -265,18 +308,18 @@ impl App {
             }
         } else if !caller.may(route.callers) {
             if !caller.is_agent() {
-                refuse!({ "method": method }, "{method} is for the owner only");
+                refuse!({ "method": method, "principal": "session" }, "{method} is for the owner only");
             }
-            let guests = route.callers & api::DEVICE != 0;
-            let who = if guests { "the owner and paired devices call it" } else { "it is for the owner only" };
-            refuse!({ "method": method }, "{method} is not one of the agent's methods: {who}");
+            let may_device = route.callers & api::DEVICE != 0;
+            let who = if may_device { "the owner and paired devices call it" } else { "it is for the owner only" };
+            refuse!({ "method": method, "principal": "agent" }, "{method} is not one of the agent's methods: {who}");
         }
         route.closed_by.map_or(Ok(()), policy::check)?;
         let Caller::Agent(own) = caller else { return Ok(()) };
         let asked = named(params);
         if asked != Some(own) {
-            let which = asked.map_or_else(|| "undefined".into(), |id| id.to_string());
-            refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {which}");
+            let named = asked.map_or_else(|| "undefined".into(), |asked| asked.to_string());
+            refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {named}");
         }
         self.read(|view| {
             mochis::refuse_call(view, own, method)?;
@@ -293,8 +336,9 @@ impl App {
             let masked = self.secrets.known.over(params.get()).into_owned();
             RawValue::from_string(masked).unwrap_or_else(|_| to_raw_value(&()).expect("null"))
         });
+        let asked = (Arc::from(&*request.method), caller, Instant::now());
         let refuses = REFUSING.iter().any(|calls| request.method.starts_with(calls));
-        let reply = Reply { id, in_pieces: request.progress, refuses };
+        let reply = Reply { id, in_pieces: request.progress, asked, refuses };
         let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {

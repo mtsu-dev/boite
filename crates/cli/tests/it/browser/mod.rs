@@ -3,6 +3,7 @@
 
 mod host;
 mod kept;
+mod mouse;
 mod pages;
 mod panel;
 mod profiles;
@@ -19,7 +20,14 @@ use api::{
 use pages::NOTES;
 pub use pages::serve;
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
+use std::{
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Duration,
+};
 use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
 /// A core with a browser, or `None` on a machine that has none.
@@ -218,6 +226,11 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     core.hear::<Changed>(is_open).await;
     assert_eq!(typed.say(&["get", "title"]).await, "Second");
     typed.say(&["close"]).await;
+    // Its address is known before the site answers.
+    typed.say(&["eval", "window.open('/slow', 'other') !== null"]).await;
+    let at = core.call::<Status>(ThreadParams { thread_id: typed.thread }).await.tabs;
+    assert!(at.iter().any(|tab| tab.active && tab.url.ends_with("/slow")), "{at:?}");
+    typed.say(&["close"]).await;
 
     let began = typed.say(&["click", "-q", "text=Notes"]).await;
     let id = download(&began);
@@ -255,17 +268,22 @@ async fn a_tab_that_nobody_uses_sleeps() {
     let tab = chrome.open().await.unwrap();
     tab.go(&format!("{}/naps", serve())).await.unwrap();
     let mut page = tab.changes();
-    let (dozing, seen) = (tab.clone(), tab.changes());
-    // Once it slept, it is not to sleep again before its title is read.
-    let patience = move || Duration::from_millis(if seen.borrow().title == "Asleep" { 500 } else { 50 });
+    let (dozing, may_sleep) = (tab.clone(), Arc::new(AtomicBool::new(true)));
+    // Read each time somebody used the tab. A slow machine is not to have it sleep before its title is read.
+    let may = may_sleep.clone();
+    let patience = move || if may.load(Relaxed) { Duration::from_millis(50) } else { PATIENCE };
     tokio::spawn(async move { dozing.doze(patience).await });
     timeout(PATIENCE, page.wait_for(|page| page.title == "Asleep")).await.expect("it sleeps").unwrap();
     let title = serde_json::from_value(json!({ "kind": "get", "what": "title" })).unwrap();
+    may_sleep.store(false, Relaxed);
     tab.wake().await.unwrap();
     assert_eq!(::browser::act(&tab, &title).await.unwrap().value, Some("Awake".into()));
+    timeout(PATIENCE, page.wait_for(|page| page.title == "Awake")).await.expect("its title is heard").unwrap();
     // Asleep once more, it gives its memory back, and loads again for whoever comes.
-    timeout(PATIENCE, page.wait_for(|page| page.title == "Asleep")).await.expect("it sleeps again").unwrap();
-    assert!(tab.sleeps_since().is_some());
+    may_sleep.store(true, Relaxed);
+    tab.wake().await.unwrap();
+    soon("it sleeps again", async || tab.sleeps_since().is_some()).await;
+    may_sleep.store(false, Relaxed);
     tab.unload().await;
     assert!(page.borrow_and_update().crashed && tab.sleeps_since().is_none());
     tab.wake().await.unwrap();

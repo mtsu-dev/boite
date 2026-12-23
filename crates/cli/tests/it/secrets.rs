@@ -122,7 +122,8 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     let project = repository(&folder);
     fs::create_dir(folder.path().join("beside")).unwrap();
     host::link_folder(&folder.path().join("beside"), &project.join("beside")).unwrap();
-    let mut core = Core::start(&folder).await;
+    // The one of whoever runs this may greet a new home with questions.
+    let mut core = Core::start_with(&folder, [("SHELL", "/bin/sh".into())]).await;
     let thread = core.thread(&folder).await.id;
     let (witness, mut heard) = core.another().await;
     witness.call::<Subscribe>(&SubscribeParams { thread_id: thread, channels: None }).await.unwrap();
@@ -151,7 +152,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
-    assert_eq!(said.matches("/.env is outside the folder of this conversation.\n").count(), 2, "{said}");
+    assert_eq!(said.matches("/.env is outside the conversation's folder\n").count(), 2, "{said}");
     let quoted = KEY.replace('\\', "\\\\").replace('"', "\\\"");
     assert_eq!(fs::read_to_string(project.join(".env")).unwrap(), format!("API_KEY=\"{quoted}\"\n"));
     assert!(core.call::<Held>(AboutParams::default()).await.held.is_empty(), "the turn is over");
@@ -162,7 +163,11 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     let params = OpenParams { thread_id: thread, cols: 200, rows: 24, terminal_id: None };
     let shell = core.call::<terminals::Open>(params.clone()).await.id;
     witness.call::<terminals::Open>(&params).await.unwrap();
-    core.call::<terminals::Write>(terminals::WriteParams { id: shell, data: "cat .env; echo en''d\n".into() }).await;
+    let (typed, long) = match cfg!(windows) {
+        true => ("cat .env; echo en$('')d\r", "cat .env; 1..99"),
+        false => ("cat .env; echo en''d\r", "cat .env; seq 99"),
+    };
+    core.call::<terminals::Write>(terminals::WriteParams { id: shell, data: typed.into() }).await;
     let mut screen = String::new();
     core.hear::<Printed>(|event| {
         screen += &event.data;
@@ -171,8 +176,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     .await;
     assert!(screen.contains(&format!("API_KEY=\"{COVERED}\"\r\n")), "{screen:?}");
     // So long that the journal compresses it.
-    let command = "cat .env; seq 99".into();
-    let ran = core.call::<terminals::Run>(RunParams { thread_id: thread, command }).await;
+    let ran = core.call::<terminals::Run>(RunParams { thread_id: thread, command: long.into() }).await;
     core.hear::<Completed>(|event| event.message_id == ran.message_id).await;
 
     core.open(thread).await;
@@ -259,7 +263,7 @@ async fn a_card_closes_without_a_key() {
     for (with, why) in [
         (json!({ "value": "" }), "value: expected 1 to 16384 bytes"),
         (json!({}), "value: expected text"),
-        (json!({ "value": 7 }), "value: expected text"),
+        (json!({ "value": 7 }), "secrets.answer.value: expected text"),
         (kept, "keep: Secret Drop is temporary and cannot keep project secrets"),
     ] {
         assert_eq!(answer(&core.client, &card, with).await.unwrap_err().message, why);

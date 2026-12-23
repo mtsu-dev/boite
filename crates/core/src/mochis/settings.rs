@@ -238,9 +238,6 @@ fn propose(tx: &mut Tx, asked: RequestParams, id: MochiId, route: Option<Selecti
 
 /// What a card proposes, or what its person made of it. Its mochi changes, which closes the card.
 pub async fn apply(ctx: Ctx, asked: ApplyParams) -> Result<Profile> {
-    if asked.value.is_some() && ctx.caller.is_guest() {
-        refuse!("agents.settings.apply: paired devices apply a card as it was proposed; value must be absent");
-    }
     let (ask, mochi) = ctx.app.read(|view| {
         let ask = asked_on(view, &asked)?;
         let mochi = view.get::<Mochi>(ask.agent_id)?;
