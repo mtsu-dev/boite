@@ -747,8 +747,8 @@ test.each([1, 2])('stopping a team ends the turn that goes on with its mail afte
     await owner.call('delegation.stop', { threadId });
     await waitFor(() => core.journal.getTurn(continued.id)?.status !== 'running');
     owner.close();
-    expect(core.journal.listTurns(threadId).map(turn => [turn.execution?.operation, turn.status]))
-      .toEqual([['delegation', 'stopped'], ...Array.from({ length: restarts }, () => ['resume', 'stopped'])]);
+    expect(core.journal.listTurns(threadId).map(turn => `${turn.execution?.operation} ${turn.status}`))
+      .toEqual(['delegation stopped', ...Array<string>(restarts).fill('resume stopped')]);
     expect({ paused: core.delegation.config(threadId).paused, final: core.journal.stopRequested(continued.id) }).toEqual({ paused: true, final: true });
   } finally { restore(); await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
