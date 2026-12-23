@@ -243,6 +243,11 @@ pub fn ready(tx: &Tx, reader: &Thread) -> Result<Vec<Letter>> {
     Ok(ready)
 }
 
+/// Whether somebody who is not of its family has something to say to an agent.
+pub fn calls(tx: &Tx, reader: &Thread) -> Result<bool> {
+    Ok(ready(tx, reader)?.iter().any(|letter| !is_family(letter) && !talk::is_awaited(tx.app, letter)))
+}
+
 /// Nothing of its team starts again an agent that failed: a person sees to it first, and what they ask of it takes the
 /// letters along. A child has nobody but its parent for that.
 fn has_failed(db: &Db, reader: &Thread) -> Result<bool> {

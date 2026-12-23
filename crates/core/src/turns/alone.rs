@@ -2,8 +2,8 @@
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
 use super::{
-    active, asked, check, check_images, clock, has_running, new_turn, pump, review, run::Run, running, say, shown_last,
-    started, stop,
+    active, after::is_after_error, asked, check, check_images, clock, has_running, new_turn, pump, resume, review,
+    run::Run, running, say, shown_last, started, stop,
 };
 use crate::{
     error::Result,
@@ -109,6 +109,9 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if moves::is_held(tx, thread)? && !has_running(tx, thread)? || import::holds(tx, thread)? {
         return Ok(());
     }
+    if active(tx, thread)?.is_empty() && is_called(tx, thread)? {
+        return resume::due(tx, thread);
+    }
     if active(tx, thread)?.is_empty()
         && let Some((text, label)) = workflows::news(tx, thread)?
     {
@@ -140,6 +143,13 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     Ok(())
 }
 
+/// Whether somebody has a word for an agent that waits to go on after an error. A turn about that word alone would drop
+/// what the error cut, so it goes on at once and hears of both.
+fn is_called(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    let reader = tx.get::<Thread>(thread)?;
+    Ok(is_after_error(tx, &reader)? && (workflows::tells(tx, thread)? || letters::calls(tx, &reader)?))
+}
+
 /// The letters that wait for an agent, at the end of what somebody asks of it now.
 pub fn join_letters(tx: &mut Tx, turn: &Turn, prompt: &mut Prompt) -> Result<()> {
     use Operation::{Compact, Coordination, Delegation, Keepalive};
@@ -147,6 +157,12 @@ pub fn join_letters(tx: &mut Tx, turn: &Turn, prompt: &mut Prompt) -> Result<()>
     // A command of the agent stands alone.
     if is_apart || prompt.text.starts_with('/') {
         return Ok(());
+    }
+    if turn.execution.operation == Some(Operation::Resume)
+        && let Some((news, label)) = workflows::news(tx, turn.thread_id)?
+    {
+        prompt.text = format!("{}\n\n{news}", prompt.text);
+        say(tx, turn, Role::System, &[Part::Text(labelled(news, &label))])?;
     }
     let reader = tx.get::<Thread>(turn.thread_id)?;
     let Some(Mail { said, letters }) = letters::take(tx, &reader, false)? else { return Ok(()) };

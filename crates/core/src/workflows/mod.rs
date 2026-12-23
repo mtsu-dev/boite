@@ -175,21 +175,29 @@ pub fn has_news(db: &Db, root: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(&format!("SELECT 1 FROM workflows {UNTOLD} LIMIT 1"), [root])?.is_some())
 }
 
+/// The first run that has something to say to a conversation that may hear it.
+fn teller(db: &Db, root: ThreadId) -> Result<Option<(Run, notices::News)>> {
+    let runs = "WHERE thread = ?1 AND state IN ('running', 'done', 'failed') AND NOT data ->> 'delivered'";
+    let mut runs = db.rows::<Run>(runs, [root])?.into_iter();
+    let Some(told) = runs.find_map(|run| notices::news(&run).map(|news| (run, news))) else { return Ok(None) };
+    let is_held = db.get::<Thread>(root)?.archived || team::paused(db, root)?.is_some();
+    Ok((!is_held).then_some(told))
+}
+
+pub fn tells(db: &Db, root: ThreadId) -> Result<bool> {
+    Ok(teller(db, root)?.is_some())
+}
+
 /// What a conversation at rest has to hear of one of its runs, and what a person sees in place of that. It counts as
 /// heard from here on.
 pub fn news(tx: &mut Tx, root: ThreadId) -> Result<Option<(String, String)>> {
-    let runs = "WHERE thread = ?1 AND state IN ('running', 'done', 'failed') AND NOT data ->> 'delivered'";
-    for mut run in tx.rows::<Run>(runs, [root])? {
-        let Some(news) = notices::news(&run) else { continue };
-        let Thread { archived, retry, .. } = tx.get(root)?;
-        if archived || retry.is_some() || team::paused(tx, root)?.is_some() {
-            return Ok(None);
-        }
-        let said = notices::tell(&mut run, news);
-        tx.put(&run)?;
-        return Ok(Some(said));
+    let Some((mut run, news)) = teller(tx, root)? else { return Ok(None) };
+    if tx.get::<Thread>(root)?.retry.is_some() {
+        return Ok(None);
     }
-    Ok(None)
+    let said = notices::tell(&mut run, news);
+    tx.put(&run)?;
+    Ok(Some(said))
 }
 
 /// A core starts. Its runs go on, unless somebody closed the last one or it was long ago.

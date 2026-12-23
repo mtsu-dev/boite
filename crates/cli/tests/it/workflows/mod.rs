@@ -8,7 +8,7 @@ use crate::core::{Core, Folder, shown, words};
 use api::{
     ThreadId,
     messages::Role,
-    questions::{self, Asked},
+    questions::{self, Asked, Question},
     team::{self, PauseOrigin},
     threads::{self, BackgroundWait, Updated},
     turns::{self, Finished},
@@ -45,11 +45,15 @@ async fn when(core: &mut Core, run: &Run, wanted: impl Fn(&Run) -> bool) -> Run 
     }
 }
 
-/// Answers the next question that a step asks in these words.
+/// The next question that a step asks in these words.
+async fn asks(core: &mut Core, question: &str) -> Question {
+    core.hear::<Asked>(|event| event.0.text == question).await.0
+}
+
+/// Answers it.
 async fn answer(core: &mut Core, question: &str, text: &str) -> ThreadId {
-    let asked = core.hear::<Asked>(|event| event.0.text == question).await.0;
-    let given = json!({ "threadId": asked.thread_id, "questionId": asked.id, "optionIds": [], "text": text });
-    core.ask::<questions::Answer>(given).await;
+    let asked = asks(core, question).await;
+    core.reply(&asked, text).await;
     asked.thread_id
 }
 
@@ -296,6 +300,7 @@ async fn a_step_whose_work_ended_without_waking_it_is_asked_for_its_result() {
                  WHERE data -> '$.backgroundWait' IS NOT NULL";
     journal.execute(past, []).unwrap();
     let mut core = start(&folder).await;
+    core.subscribe(thread).await;
     let build = waits.nodes[0].instances[0].thread_id.unwrap();
     core.turn(thread, "go on").await;
     assert_eq!(core.messages(build).await.iter().filter(|message| message.head.role == Role::System).count(), 1);
