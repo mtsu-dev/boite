@@ -13,7 +13,7 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
-pub use firewall::Firewall;
+pub use firewall::{Firewall, adapters};
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};

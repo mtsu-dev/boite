@@ -33,7 +33,7 @@ use serde_json::{
     value::{RawValue, to_raw_value},
 };
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 pub const ROUTE: &str = "/agent-messages";
 /// The header that says who asks.
@@ -49,6 +49,11 @@ const LATER: Duration = Duration::from_secs(1);
 /// How far the clocks of two machines may be apart. One that is further is told the time, and says that one.
 const APART: Duration = Duration::from_secs(60);
 const CLOCK: &str = "clock";
+/// How often a machine may ask in a minute, and what one that asks more is told.
+const MOST: u32 = 120;
+const TOO_MUCH: &str = "peer rate limit";
+/// How long that is at most, in milliseconds.
+const LONGEST: u64 = 61_000;
 const GONE: &str = "this machine was removed from the group";
 
 #[derive(Serialize, Deserialize)]
@@ -63,6 +68,7 @@ struct Asked {
 }
 
 #[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Reply {
     nonce: String,
     #[serde(default, skip_serializing_if = "api::none")]
@@ -75,6 +81,9 @@ struct Reply {
     /// The time there, for one whose clock is off.
     #[serde(default, skip_serializing_if = "api::none")]
     now: Option<Time>,
+    /// How long to wait before asking again, for one that asks too much.
+    #[serde(default, skip_serializing_if = "api::none")]
+    retry_ms: Option<u64>,
 }
 
 /// Asks another machine of the group. A refusal is its last word. With [`Error::Unavailable`] it may answer later.
@@ -95,6 +104,11 @@ pub async fn ask_within<O: Operation>(
     let payload = to_raw_value(body)?;
     for _ in 0..2 {
         let (status, reply) = put(app, member, O::NAME, payload.clone(), limit).await.map_err(away)?;
+        if status == StatusCode::TOO_MANY_REQUESTS && limit > LIMIT {
+            // Nothing was done, and what takes long can wait for the next minute.
+            sleep(Duration::from_millis(reply.retry_ms.unwrap_or(LONGEST)).min(Duration::from_millis(LONGEST))).await;
+            continue;
+        }
         if let Some(now) = reply.now.filter(|_| status == StatusCode::CONFLICT) {
             app.group.peers.lock().entry(id.clone()).or_default().ahead = now.0 - Time::now().0;
             continue;
@@ -109,7 +123,7 @@ pub async fn ask_within<O: Operation>(
             Some(error) => Err(Error::Unavailable(format!("{name}: {error}"))),
         };
     }
-    Err(away(anyhow!("its clock does not stand still")))
+    Err(away(anyhow!("it took this for a question of another time, or for one too many")))
 }
 
 /// A machine that is still in says that this one is out.
@@ -235,6 +249,13 @@ pub async fn hear(app: &'static App, request: Request<Incoming>) -> Result<Heard
     let said = format!("asked {} {}", heard.from.card.core_id, heard.asked.nonce);
     if !app.door.lock().is_new(said, heard.asked.at + APART) {
         return Err(refused("invalid signed message"));
+    }
+    let wait = app.group.peers.lock().entry(heard.from.card.core_id.clone()).or_default().asked.spend(MOST);
+    if let Some(wait) = wait {
+        visits::heard(app, &heard.from.card.core_id).unwrap_or_else(|error| log!("group: {error:?}"));
+        let retry_ms = Some(wait.as_millis() as u64);
+        let reply = Reply { error: Some(TOO_MUCH.into()), retry_ms, ..Reply::default() };
+        return Err(heard.sealed(app, StatusCode::TOO_MANY_REQUESTS, reply));
     }
     if heard.from.removed {
         let reply = Reply { error: Some(GONE.into()), gone: true, ..Reply::default() };

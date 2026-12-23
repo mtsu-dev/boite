@@ -12,6 +12,7 @@ use crate::{
     App,
     error::Result,
     router::Routes,
+    settings::settings,
     store::{Db, Tx},
 };
 use api::{
@@ -27,7 +28,11 @@ const DOCUMENT: &str = "group.readers";
 type Stay = (String, u64, u64);
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<Identity>(|view, _| Ok(peer(card(view, view.app)?, None)));
+    // The address of a link made by hand: a machine takes none in clear text but of its own loopback.
+    routes.read::<Identity>(|view, _| {
+        let url = settings(view)?.public_url.map_or_else(|| view.app.url.clone(), |own| own.0);
+        Ok(Peer { url, ..peer(card(view, view.app)?, None) })
+    });
     routes.read::<Peers>(|view, _| {
         let others = others(view, view.app)?.into_iter();
         others

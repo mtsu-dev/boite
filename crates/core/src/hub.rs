@@ -35,6 +35,8 @@ pub struct State {
     live: Arc<Live>,
     clients: HashMap<ClientId, Client>,
     joined: ClientId,
+    /// The devices that are taken to another machine, as often as each is.
+    passing: Vec<SessionId>,
     /// Rung when a client joins and when something live changes, for whoever has work only then.
     pub stirred: Arc<Notify>,
 }
@@ -189,9 +191,23 @@ impl State {
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
     }
 
-    /// Whether a device is connected.
+    /// A client is taken to another machine through this one, or not any more.
+    pub fn passes(&mut self, caller: Caller, is_on: bool) {
+        let Caller::Paired(device, _) = caller else { return };
+        if is_on {
+            self.passing.push(device);
+        } else if let Some(at) = self.passing.iter().position(|it| *it == device) {
+            self.passing.swap_remove(at);
+        }
+    }
+
+    /// Whether a device is connected, here or through this machine to another one.
     pub fn is_here(&self, device: SessionId) -> bool {
-        self.clients.values().any(|client| matches!(client.caller, Caller::Paired(session, _) if session == device))
+        self.passing.contains(&device)
+            || self
+                .clients
+                .values()
+                .any(|client| matches!(client.caller, Caller::Paired(session, _) if session == device))
     }
 
     /// How many connections the owner has, whatever they are made from.

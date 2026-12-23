@@ -61,6 +61,11 @@ impl Tree {
     }
 }
 
+/// Whether an adapter is on the network that this machine is on, by its name alone. `is_made` knows the others.
+pub fn adapters(is_made: fn(&str) -> bool) -> Box<dyn Fn(&str) -> bool> {
+    Box::new(move |name| !is_made(name))
+}
+
 /// What tells a folder from another that takes its place.
 pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
     std::fs::metadata(folder).map(|found| [found.dev(), found.ino()])

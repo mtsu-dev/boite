@@ -1,8 +1,11 @@
 //! Several machines of one owner. Each scenario also runs with the Boite that this one takes over from on one side,
 //! where it is installed: the machines of a group do not change on the same day.
 
+mod network;
+mod relay;
+
 use crate::{
-    core::{Core, Folder, words},
+    core::{Core, Folder, soon, words},
     devices::{Browser, Phone, delivery, knock, refusal},
     workspace::fetch,
 };
@@ -16,6 +19,7 @@ use api::{
     },
     letters::Address,
     messages::Part,
+    panel::{Reveal, Revealed},
     push::{self, Kind},
     settings,
     talk::{self, Changed, Check, Identity, ListContacts, Peer, Read, Search, SendParams, Trust, TrustParams, Untrust},
@@ -110,17 +114,23 @@ async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), te
     assert_eq!(sent["toProject"], "project");
 }
 
-/// What a machine answers to a client that says hello to it through another one.
-async fn through(near: &Core, far: &str, hello: &Hello, relay: Value) -> Value {
+/// The line to a machine through another one, on which nothing was said yet.
+async fn dial(near: &Core, far: &str) -> WebSocket<TcpStream> {
     let host = near.url.trim_start_matches("http://");
     let stream = TcpStream::connect(host).await.unwrap();
     let path = format!("ws://{host}/group/relay/{far}/rpc").parse().unwrap();
-    let mut socket = WebSocket::handshake(path, stream, Options::default()).await.unwrap();
+    WebSocket::handshake(path, stream, Options::default()).await.unwrap()
+}
+
+/// What a machine answers to a client that says hello to it through another one, and the line to it.
+async fn through(near: &Core, far: &str, hello: &Hello, relay: Value) -> (Value, WebSocket<TcpStream>) {
+    let mut socket = dial(near, far).await;
     let mut params = json!(hello);
     params["relay"] = relay;
     let hello = json!({ "id": 1, "method": "hello", "params": params });
     socket.send(Frame::text(hello.to_string())).await.unwrap();
-    serde_json::from_slice(socket.next().await.unwrap().payload()).unwrap()
+    let answer = serde_json::from_slice(socket.next().await.unwrap().payload()).unwrap();
+    (answer, socket)
 }
 
 /// The group of a machine once it is as it should be.
@@ -147,11 +157,15 @@ pub async fn join(host: &mut Core, guest: &mut Core) -> (String, String) {
     (group.own, joined.own)
 }
 
+/// What a machine gives for a device to come in with.
+async fn link(core: &Core) -> String {
+    let link = core.call::<AddDevice>(Empty {}).await.url;
+    link.split_once("?grant=").unwrap().1.split_once('#').unwrap().0.into()
+}
+
 /// A machine lets in a phone with the link it gives.
 async fn add(phone: &Phone, core: &Core) -> Client {
-    let link = core.call::<AddDevice>(Empty {}).await.url;
-    let grant = link.split_once("?grant=").unwrap().1.split_once('#').unwrap().0;
-    let (client, welcome, _) = Client::open(&core.url, &phone.offer(grant)).await.unwrap();
+    let (client, welcome, _) = Client::open(&core.url, &phone.offer(&link(core).await)).await.unwrap();
     assert_eq!(welcome.device.as_ref(), Some(&phone.id));
     client
 }
@@ -170,9 +184,22 @@ async fn let_in(phone: &Phone, near: &Core, far: &mut Core, far_id: &str) {
     );
 }
 
+/// A window is asked to show what is on another machine, and on this one as if it knew of no other.
+async fn show(core: &mut Core, own: &str, other: &str) {
+    let on = |id: &str| json!({ "target": { "kind": "agent", "agentId": "painter", "coreId": id } });
+    for (id, told) in [(other, json!(other)), (own, Value::Null)] {
+        core.ask::<Reveal>(on(id)).await;
+        let Revealed { target } = core.hear::<Revealed>(|_| true).await;
+        assert_eq!(json!(target)["coreId"], told);
+    }
+    core.refused::<Reveal>(on(&"0".repeat(64))).await;
+}
+
 /// Each lets in a device that the other then knows, and hears of what the other changes until one is sent away.
 async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     let (host_id, guest_id) = join(&mut host, &mut guest).await;
+    show(&mut host, &host_id, &guest_id).await;
+    show(&mut guest, &guest_id, &host_id).await;
     let phones = [Phone::new(), Phone::new()];
     let_in(&phones[0], &host, &mut guest, &guest_id).await;
     let_in(&phones[1], &guest, &mut host, &host_id).await;
@@ -198,9 +225,17 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     let proof = |id: &String| json!(phones[0].proof(id, Time::now()).device);
     for (near, near_id, far_id) in [(&host, &host_id, &guest_id), (&guest, &guest_id, &host_id)] {
         let hello = || phones[0].proof(far_id, Time::now());
-        let there = through(near, far_id, &hello(), proof(near_id)).await;
+        let (there, line) = through(near, far_id, &hello(), proof(near_id)).await;
         assert_eq!((&there["result"]["principal"], &there["error"]), (&json!("session"), &Value::Null), "{there}");
-        let there = through(near, far_id, &hello(), json!("a guess")).await;
+        // It is at this machine too, for as long as it goes through it.
+        let is_here = async || {
+            let group = near.call::<Get>(Empty {}).await.unwrap();
+            group.devices.iter().find(|known| known.id == phones[0].id).unwrap().online == Some(true)
+        };
+        soon("it is here", is_here).await;
+        drop(line);
+        soon("it is gone", async || !is_here().await).await;
+        let (there, _) = through(near, far_id, &hello(), json!("a guess")).await;
         assert!(there["error"].is_object(), "{there}");
     }
 
@@ -249,6 +284,31 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     guest.call::<Join>(JoinParams { invite }).await;
     guest.call::<Leave>(Empty {}).await;
     until(&mut host, |group| group.as_ref().unwrap().cores.len() == 1).await;
+}
+
+#[tokio::test]
+async fn a_device_was_last_here_when_it_left_and_never_comes_back_once_removed() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut core, mut other) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (own, elsewhere) = join(&mut core, &mut other).await;
+    let phone = Phone::new();
+    let client = add(&phone, &core).await;
+    let why = client.call::<GetTicket>(&TicketParams { core_id: elsewhere, url: None }).await.unwrap_err();
+    assert!(why.message.contains("has a key"), "{}", why.message);
+    let seen = async |core: &Core| core.call::<Get>(Empty {}).await.unwrap().devices.remove(0);
+    let here = seen(&core).await;
+    assert_eq!((here.online, here.added_at.is_some()), (Some(true), true));
+    drop(client);
+    soon("it is gone", async || seen(&core).await.online == Some(false)).await;
+    let gone = seen(&core).await;
+    assert!(gone.last_seen_at > here.last_seen_at && gone.added_at == here.added_at, "{here:?} {gone:?}");
+    Client::open(&core.url, &phone.proof(&own, Time::now())).await.unwrap();
+
+    // The link is still good for another device.
+    core.call::<RevokeDevice>(ById { id: phone.id.clone() }).await;
+    let grant = link(&core).await;
+    assert_eq!(refusal(&core, &phone.offer(&grant)).await.data.unwrap()["reason"], "device-revoked");
+    Client::open(&core.url, &Phone::new().offer(&grant)).await.unwrap();
 }
 
 #[tokio::test]

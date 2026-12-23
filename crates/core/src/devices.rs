@@ -11,7 +11,7 @@ use crate::{
     App, Caller, designs,
     error::{Error, Result, refuse},
     group,
-    keys::signed,
+    keys::{self, signed},
     router::Routes,
     settings::settings,
     store::{Db, Row, Tx, View},
@@ -252,6 +252,9 @@ pub fn admit(app: &'static App, given: &str, hello: &Hello) -> Result<Known> {
     let token = token::new();
     let (name, public_key) = match &hello.device {
         Some(DeviceHello::Offer { public_key, name, sig }) => {
+            if keys::device_name(public_key).is_none() {
+                return Err(Error::Invalid("device.publicKey: expected a raw Ed25519 key in base64url".into()));
+            }
             if !signed(public_key, &format!("boite-device-admit\n{given}\n{public_key}"), sig) {
                 return Err(Error::Unauthorized("The device did not sign the link it comes with.".into()));
             }
@@ -306,6 +309,14 @@ pub fn admit(app: &'static App, given: &str, hello: &Hello) -> Result<Known> {
 /// Whoever is recognised by `key`, if it is a device.
 pub fn holder(db: &Db, key: &str) -> Result<Option<Caller>> {
     Ok(known(db, key)?.map(|paired| Caller::Paired(paired.session.id, paired.session.role)))
+}
+
+/// It was here until now, unless it was sent away.
+pub fn left(tx: &mut Tx, id: SessionId) -> Result<()> {
+    if tx.find::<Paired>(id)?.is_some() {
+        tx.edit::<Paired>(id, |paired| paired.session.last_seen_at = Time::now())?;
+    }
+    Ok(())
 }
 
 /// A device that proved who it is.

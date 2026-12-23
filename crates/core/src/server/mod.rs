@@ -5,6 +5,7 @@ mod about;
 mod answers;
 mod assets;
 mod lock;
+mod magic_dns;
 mod reach;
 mod relay;
 mod socket;

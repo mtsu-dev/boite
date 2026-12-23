@@ -41,6 +41,8 @@ const GOOD_FOR: Duration = Duration::from_secs(10 * 60);
 const LARGEST: usize = 16 << 10;
 /// How many times a machine may try with one invitation.
 const TRIES: usize = 64;
+/// How many of them come in a minute, by all invitations together.
+const MOST: u32 = 30;
 
 /// What the text of an invitation says.
 #[derive(Serialize, Deserialize)]
@@ -136,29 +138,36 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
     let own = &app.keys.id;
     let alone = |mine: Option<Roster>| match mine {
         Some(mine) if mine.members().any(|member| member.card.core_id != *own) => {
-            refuse!("This machine already belongs to the group {}. Leave it before joining another.", mine.name)
+            let name = &mine.name;
+            refuse!({ "field": "invite" }, "This machine already belongs to the group {name}. Leave it before joining another.")
         }
         mine => Ok(mine),
     };
+    // A device that knocks meanwhile is told to come back: soon this machine knows it.
+    let _entering = app.group.entering.clone();
     let before = app.read(|view| alone(roster(view)?))?;
     let Some(invite) = Invite::read(&text) else {
         let expected = "an invitation that starts with boite-group:, or the whole link for a computer";
         return Err(Error::Invalid(format!("invite: expected {expected}")));
     };
     if invite.c.0 == *own {
-        refuse!("This invitation was made on this machine. Paste it on the one that joins.");
+        // An app says it in its own words, and knows it by the first ones.
+        refuse!({ "field": "invite" }, "this invitation was made on this machine; paste it on the machine that joins");
     }
     if let Some(before) = before.as_ref().filter(|before| before.id == invite.g) {
-        refuse!("This machine already belongs to the group {}.", before.name);
+        refuse!({ "field": "invite" }, "This machine already belongs to the group {}.", before.name);
     }
     let card = app.read(|view| card(view, view.app))?;
     let theirs = match present(app, &invite, card).await {
         Ok(Reply { roster: Some(theirs), error: None, .. }) => theirs,
-        Ok(Reply { error, .. }) => refuse!("{}", error.unwrap_or_else(|| "The machine gave no group.".into())),
+        Ok(Reply { error, .. }) => {
+            refuse!({ "field": "invite" }, "{}", error.unwrap_or_else(|| "The machine gave no group.".into()))
+        }
         Err(error) => {
             log!(Info, "group: no answer to the invitation: {error:#}");
             let at = invite.a.0.iter().map(|address| &*address.0).collect::<Vec<_>>().join(", ");
             refuse!(
+                { "field": "invite" },
                 "No machine accepted the invitation at {at}. It is off or out of reach from here, or the invitation \
                  expired, was used, or is of another machine."
             );
@@ -166,12 +175,12 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
     };
     theirs.check()?;
     if theirs.id != invite.g || theirs.member(own).is_none() || theirs.member(&invite.c.0).is_none() {
-        refuse!("The machine that answered gave another group than that of the invitation.");
+        refuse!({ "field": "invite" }, "The machine that answered gave another group than that of the invitation.");
     }
     app.write(|tx| {
         let now = alone(roster(tx)?)?;
         if now.as_ref().map(|now| &now.id) != before.as_ref().map(|before| &before.id) {
-            refuse!("This machine entered another group in the meantime.");
+            refuse!({ "field": "invite" }, "This machine entered another group in the meantime.");
         }
         let roster = bring(app, theirs, now);
         keep(tx, Some(&roster))?;
@@ -241,6 +250,9 @@ pub async fn welcome(app: &'static App, request: Request<Incoming>) -> Option<Re
             invited.remove(invite);
             return None;
         }
+    }
+    if app.group.came.lock().spend(MOST).is_some() {
+        return Some(reply(StatusCode::TOO_MANY_REQUESTS, &json!({ "error": "too many join requests" })));
     }
     let nonce = asked.nonce.clone();
     let (status, roster, error) = match app.write(|tx| admit(tx, invite, asked)) {

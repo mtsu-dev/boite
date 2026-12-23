@@ -6,7 +6,7 @@
 //!
 //! - [`Host`] is the core's side of it: [`Host::connect`], then [`Host::spawn`] or [`Host::adopt`] a [`Child`].
 //! - [`server::run`] is the process itself.
-//! - [`machine`] is what the whole machine is and uses.
+//! - [`machine`] is what the whole machine is and uses, and [`network`] where its addresses lead.
 //! - [`desktop`] is a screen nobody sees, for the programs of an agent.
 //! - [`windows`] are what the programs of this machine show, and pictures of them.
 //! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
@@ -18,6 +18,7 @@ mod command;
 pub mod desktop;
 mod frame;
 pub mod machine;
+pub mod network;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
 pub mod server;

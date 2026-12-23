@@ -55,6 +55,7 @@ fn features() -> Map<String, serde_json::Value> {
         "botMoveQueue",
         "botMoveBrain",
         "threadMachineMove",
+        "revealMachines",
         "messageSearch",
         "deviceProjects",
         "deviceAgentSettings",
@@ -103,14 +104,13 @@ mod tests {
 
     /// What the TypeScript core says it can do and this one cannot yet: whoever adds it names it above, and takes it
     /// from here.
-    const NOT_YET: [&str; 9] = [
+    const NOT_YET: [&str; 8] = [
         "botDomains",
         "botMerge",
         "diffOnlyToolParts",
         "draftPreparation",
         "gatewayMove",
         "pluginGrants",
-        "revealMachines",
         "streamChannels",
         "threadPrefixProofs",
     ];

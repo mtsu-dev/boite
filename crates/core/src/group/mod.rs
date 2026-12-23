@@ -14,6 +14,7 @@ mod join;
 mod merge;
 mod notify;
 mod operations;
+mod quota;
 mod readers;
 mod roster;
 pub mod seal;
@@ -51,10 +52,13 @@ use api::{
 };
 use futures_util::future::join_all;
 use parking_lot::Mutex;
+use quota::Quota;
 use roster::{Admission, Card, Served};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     env,
+    sync::Arc,
     time::Duration,
 };
 use tokio::{sync::watch, time::timeout};
@@ -72,6 +76,10 @@ const FAREWELL: Duration = Duration::from_secs(6);
 pub struct Live {
     peers: Mutex<HashMap<String, Peer>>,
     invited: Mutex<HashMap<String, join::Invited>>,
+    /// How many machines came with an invitation.
+    came: Mutex<Quota>,
+    /// Held by whatever is taking this machine into a group.
+    entering: Arc<()>,
     /// Rung when a machine or a device may have been sent away.
     changed: watch::Sender<()>,
 }
@@ -126,7 +134,8 @@ fn required(db: &Db) -> Result<Roster> {
 /// A machine that is in the group.
 pub fn member(db: &Db, id: &str) -> Result<Member> {
     let member = roster(db)?.and_then(|roster| roster.member(id).cloned());
-    member.ok_or_else(|| Error::Refused(format!("{id} is not a machine of this group.")))
+    let not_in = || Error::Because(format!("{id} is not a machine of this group."), json!({ "field": "coreId" }));
+    member.ok_or_else(not_in)
 }
 
 /// The other machines of the group.
@@ -323,9 +332,15 @@ pub fn start(app: &'static App) -> Result<()> {
 
 /// A device came or went.
 pub fn presence(app: &'static App, caller: Caller) {
-    if matches!(caller, Caller::Paired(..)) && is_in(app) {
-        app.hub.lock().emit(&Presence {});
+    let Caller::Paired(device, _) = caller else { return };
+    if !is_in(app) {
+        return;
     }
+    let is_here = app.hub.lock().is_here(device);
+    if !is_here {
+        app.write(|tx| devices::left(tx, device)).unwrap_or_else(|error| log!("group: {error:?}"));
+    }
+    app.hub.lock().emit(&Presence {});
 }
 
 /// Out of the group: the others are told, and whoever is off hears it from them.
@@ -344,7 +359,7 @@ async fn leave(Ctx { app, .. }: Ctx, _: api::Empty) -> Result<Done> {
 
 fn remove(tx: &mut Tx, MachineParams { core_id }: MachineParams) -> Result<Group> {
     if core_id == tx.app.keys.id {
-        refuse!("One machine removes another. This one can leave its group.");
+        refuse!({ "field": "coreId" }, "One machine removes another. This one can leave its group.");
     }
     let gone = member(tx, &core_id)?;
     let roster = change(tx, |tx, roster, rev| {

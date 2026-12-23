@@ -5,7 +5,7 @@
 use crate::{
     App, browser,
     error::{Error, Result, refuse},
-    files,
+    files, group,
     router::{Ctx, Routes},
 };
 use api::{
@@ -95,14 +95,26 @@ fn is_name(name: &str) -> bool {
 
 /// Another app of the owner wants something shown in the window of this one.
 async fn reveal(ctx: Ctx, RevealParams { mut target }: RevealParams) -> Result<Delivered> {
-    if let Target::Thread { core_id, .. } | Target::Agent { core_id, .. } = &mut target
-        && core_id.take().is_some_and(|id| id != ctx.app.keys.id)
-    {
-        return Err(Error::Invalid("target.coreId: expected the id of this machine".into()));
+    if let Target::Thread { core_id, .. } | Target::Agent { core_id, .. } = &mut target {
+        // One without a machine is on this one, for a window that knows of no other.
+        core_id.take_if(|id| *id == ctx.app.keys.id);
+        if let Some(id) = core_id
+            && ctx.app.read(|view| group::member(view, id)).is_err()
+        {
+            refuse!({ "field": "target.coreId" }, "target.coreId: expected this machine or one of its group");
+        }
     }
-    if let Target::Thread { thread_id, .. } = &target {
-        let Ok(id) = thread_id.parse::<ThreadId>() else { return Err(Error::missing("conversation", thread_id)) };
-        ctx.app.read(|view| view.get::<Thread>(id).map(drop))?;
+    match &target {
+        // The window finds out when it opens it there.
+        Target::Thread { thread_id, core_id: Some(_) } if (1..=200).contains(&thread_id.len()) => {}
+        Target::Thread { core_id: Some(_), .. } => {
+            refuse!({ "field": "target.threadId" }, "target.threadId: expected 1 to 200 characters")
+        }
+        Target::Thread { thread_id, .. } => {
+            let Ok(id) = thread_id.parse::<ThreadId>() else { return Err(Error::missing("conversation", thread_id)) };
+            ctx.app.read(|view| view.get::<Thread>(id).map(drop))?;
+        }
+        Target::Agent { .. } | Target::Update => {}
     }
     let mut hub = ctx.app.hub.lock();
     hub.emit(&Revealed { target });

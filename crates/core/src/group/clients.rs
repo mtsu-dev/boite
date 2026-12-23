@@ -28,7 +28,7 @@ use api::{
     },
 };
 use serde_json::json;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// How far the clock of a device may be off.
 const SKEW: Duration = Duration::from_secs(2 * 60);
@@ -131,13 +131,16 @@ pub fn sign_in(app: &'static App, id: &str, at: Time, nonce: &str, sig: &str, cl
         return Err(Error::Invalid("device.id must be the SHA-256 of the key of the device".into()));
     }
     let own = &app.keys.id;
+    let soon = "This machine has not heard of this device yet. Its group tells it within seconds.";
     let Some(roster) = app.read(|view| roster(view))? else {
+        if Arc::strong_count(&app.group.entering) > 1 {
+            return Err(Error::Unavailable(soon.into()));
+        }
         // It keeps its key: another group that has this machine may know it.
         let sig = app.keys.sign(&format!("boite-group-ungrouped\n{own}\n{nonce}"));
         return Err(Error::Ungrouped(json!({ "reason": "ungrouped", "publicKey": app.keys.public, "sig": sig })));
     };
     let Some(device) = roster.device_keys.get(id) else {
-        let soon = "This machine has not heard of this device yet. Its group tells it within seconds.";
         return Err(Error::Unavailable(soon.into()));
     };
     if Time::now().0.abs_diff(at.0) > SKEW.as_millis() as u64 {
@@ -197,7 +200,7 @@ fn revoke(tx: &mut Tx, ById { id }: ById) -> Result<Group> {
         } else if roster.paired(&id).is_some() {
             end_paired(roster, &id, "", Role::Device, rev);
         } else {
-            refuse!("{id} is not a device of this group.");
+            refuse!({ "field": "id" }, "{id} is not a device of this group.");
         }
         Ok(())
     })?;

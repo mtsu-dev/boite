@@ -2,7 +2,9 @@
 //! it, and whether it answers at all.
 
 use super::{
-    SEEN, ask, keep, merge, required, roster,
+    SEEN, ask, keep, merge,
+    quota::Quota,
+    required, roster,
     roster::{Member, Roster},
     speak,
 };
@@ -35,6 +37,8 @@ pub struct Peer {
     pub address: Option<String>,
     /// How far its clock is ahead of ours, in milliseconds.
     pub ahead: i64,
+    /// What it asked for in this minute.
+    pub asked: Quota,
     /// The list it has, as far as is known.
     has: Option<Roster>,
     /// How many times in a row it was asked, without a word from it since.

@@ -3,10 +3,12 @@
 mod changes;
 pub mod desktop;
 pub mod machine;
+mod network;
 mod tree;
 pub mod view;
 
 pub use changes::Changes;
+pub use network::adapters;
 pub use tree::{Tree, identity};
 
 use super::{Process as Shown, Usage};

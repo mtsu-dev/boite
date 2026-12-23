@@ -48,7 +48,7 @@ if (!isMainThread) {
   let port: MessagePort;
   let bell: Int32Array;
   const clients = new Map<string, Promise<CoreClient>>();
-  const ask = async ({ url, token, method, params }: Asked): Promise<Answer> => {
+  const ask = async ({ url, token, method, params }: Asked, isAgain = false): Promise<Answer> => {
     try {
       if (!clients.has(url)) clients.set(url, connect(url, token));
       const client = await (clients.get(url) as Promise<CoreClient>);
@@ -57,6 +57,8 @@ if (!isMainThread) {
       const refusal = rpcErrorOf(error);
       if (refusal !== null) return { error: refusal };
       clients.delete(url);
+      // The core that was there before ended, and another one has its port.
+      if (!isAgain && String(error).includes('the client is closed')) return ask({ url, token, method, params }, true);
       return { broken: String(error) };
     }
   };

@@ -1,7 +1,7 @@
 //! A mochi that goes from one machine of a group to another, and comes back: all of it, and once.
 
 use crate::{
-    group::join,
+    group::{AsItIs, join},
     mochis::{born, routine, snapshot},
     moves::Machine,
 };
@@ -86,7 +86,8 @@ async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId
     assert_eq!((moved.agent_id, &moved.machine), (id, &far.id));
     assert_eq!((has(near, id).await, has(far, id).await), (false, true));
     let why = near.core.refused::<turns::Start>(json!({ "threadId": thread, "prompt": "Still there?" })).await;
-    assert!(why.message.contains("read-only here") || why.message.contains("moved"), "{}", why.message);
+    let is_over = ["read-only here", "moved", "archived"].iter().any(|word| why.message.contains(word));
+    assert!(is_over, "{}", why.message);
     assert!(!home.exists());
     assert_eq!(files(&brain(far, id).await), before);
     let routines = snapshot(&far.core).await.routines;
@@ -95,9 +96,9 @@ async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId
     let there: ThreadId = moved.thread_id.parse().unwrap();
     far.core.subscribe(there).await;
     far.core.turn(there, "What now?").await;
-    // The Boite before this one lists nothing without a place to begin.
-    let said = far.core.ask::<messages::List>(json!({ "threadId": there, "from": 0 })).await.messages;
-    let told = json!(said.last()).to_string();
+    // The Boite before this one lists nothing without a place to begin, and does not say what ran each turn it was given.
+    let said = far.core.ask::<AsItIs<messages::List>>(json!({ "threadId": there, "from": 0 })).await;
+    let told = said["messages"].as_array().unwrap().last().unwrap().to_string();
     assert!(told.contains("You moved from"), "{told}");
     there
 }

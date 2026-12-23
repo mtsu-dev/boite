@@ -13,6 +13,8 @@ name = "host"
 anyhow.workspace = true
 bytes.workspace = true
 getrandom.workspace = true
+# What names the adapter of an address. It is there already, for `if-watch`.
+if-addrs = "0.15"
 libloading = "0.8"
 serde.workspace = true
 serde_json.workspace = true

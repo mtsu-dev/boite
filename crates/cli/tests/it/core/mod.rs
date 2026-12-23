@@ -137,6 +137,7 @@ impl Core {
     fn written(folder: &Folder) -> (String, String) {
         let record: Value = serde_json::from_slice(&fs::read(folder.data().join("core.json")).unwrap()).unwrap();
         let host = record["host"].as_str().filter(|host| *host != "0.0.0.0").unwrap_or("127.0.0.1");
+        let host = if host.contains(':') { format!("[{host}]") } else { host.into() };
         (format!("http://{host}:{}", record["port"]), record["token"].as_str().unwrap().into())
     }
 
