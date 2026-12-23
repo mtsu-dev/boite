@@ -24,8 +24,8 @@ struct Panel<'a> {
 }
 
 impl<'a> Panel<'a> {
-    async fn open(core: &'a Core, thread_id: ThreadId) -> Self {
-        let asked = json!({ "threadId": thread_id, "maxWidth": 640 });
+    async fn open(core: &'a Core, thread_id: ThreadId, width: u32) -> Self {
+        let asked = json!({ "threadId": thread_id, "maxWidth": width });
         let path = match core.ask::<browser::Stream>(asked).await {
             browser::StreamPath::Open { path } => path,
             browser::StreamPath::Pull { .. } => panic!("a tab of ours has a stream"),
@@ -105,7 +105,7 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     let Some(core) = start(&folder).await else { return };
     let (site, thread) = (serve(), core.thread(&folder).await.id);
     act(&core, thread, json!({ "kind": "open", "url": format!("{site}/live") })).await.unwrap();
-    let mut panel = Panel::open(&core, thread).await;
+    let mut panel = Panel::open(&core, thread, 640).await;
     let first = panel.page.clone();
     assert_eq!((first.title.as_str(), first.width, first.sizing), ("Live", 1280, browser::Sizing::Free));
 
@@ -150,5 +150,38 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     assert!(refused.contains("before interacting"), "{refused}");
     act(&core, thread, json!({ "kind": "close", "manual": true })).await.unwrap();
     while Panel::next(&mut panel.socket).await.is_some() {}
+    core.stop().await;
+}
+
+/// What the head of a JPEG says of its width.
+fn width_of(jpeg: &[u8]) -> u16 {
+    let mut at = 2;
+    loop {
+        let marker = jpeg[at + 1];
+        if (0xc0..=0xc2).contains(&marker) {
+            return u16::from_be_bytes([jpeg[at + 7], jpeg[at + 8]]);
+        }
+        at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    }
+}
+
+#[tokio::test]
+async fn a_wide_page_is_drawn_smaller_while_it_scrolls() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/long", serve()) })).await.unwrap();
+    act(&core, thread, json!({ "kind": "resize", "width": 1920, "height": 1080 })).await.unwrap();
+    let mut panel = Panel::open(&core, thread, 1920).await;
+    while width_of(&panel.picture().await) != 1920 {}
+    loop {
+        panel.input(json!({ "kind": "scroll", "x": 0, "y": 40 })).await;
+        if width_of(&panel.picture().await) == 960 {
+            break;
+        }
+    }
+    // Its size is still that of the page, and once it rests it is sharp again.
+    assert_eq!(panel.page.width, 1920);
+    while width_of(&panel.picture().await) != 1920 {}
     core.stop().await;
 }

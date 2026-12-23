@@ -10,6 +10,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::VecDeque,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering::Relaxed},
@@ -31,6 +32,13 @@ const DRIVEN_FOR: Duration = Duration::from_secs(1);
 /// long as this, the page is drawn again.
 const RESTS: Duration = Duration::from_millis(200);
 const TALLEST: u32 = 4320;
+/// This many pictures within this time, while a person scrolls, are a movement. Its pictures are smaller and lighter, as
+/// they come one after the other and nobody reads them.
+const MOVES: usize = 4;
+const MOVES_WITHIN: Duration = Duration::from_millis(300);
+const MOVING_QUALITY: u32 = 50;
+/// A page in a panel is no wider: it scrolls as sharp as it rests.
+const NARROW: u32 = 960;
 
 pub struct Picture {
     pub jpeg: Vec<u8>,
@@ -63,6 +71,8 @@ pub struct Screen {
     on_their_way: Arc<AtomicU32>,
     /// When to draw the page again, for the end of a movement that nobody saw.
     again: Option<Instant>,
+    recent: VecDeque<Instant>,
+    is_moving: bool,
 }
 
 impl Tab {
@@ -89,7 +99,16 @@ impl Tab {
     /// Shows the tab as JPEG pictures no wider than `width`.
     pub async fn watch(self: &Arc<Self>, width: u32, quality: u32) -> Result<Screen> {
         let look = self.look().await?;
-        let screen = Screen { look, width, quality, last: vec![], on_their_way: Arc::default(), again: None };
+        let screen = Screen {
+            look,
+            width,
+            quality,
+            last: vec![],
+            on_their_way: Arc::default(),
+            again: None,
+            recent: VecDeque::new(),
+            is_moving: false,
+        };
         screen.start();
         Ok(screen)
     }
@@ -103,7 +122,10 @@ impl Tab {
 impl Screen {
     /// Chrome draws the page at once when it starts, even one that does not move.
     fn start(&self) {
-        let (width, quality) = (self.width, self.quality);
+        let (width, quality) = match self.is_moving {
+            true => (moving_width(self.width), self.quality.min(MOVING_QUALITY)),
+            false => (self.width, self.quality),
+        };
         let session = self.look.session.clone();
         let asked = json!({ "format": "jpeg", "quality": quality, "maxWidth": width, "maxHeight": TALLEST });
         tokio::spawn(async move {
@@ -135,6 +157,7 @@ impl Screen {
                     Ok(event) => event?,
                     Err(_) => {
                         self.again = None;
+                        self.rests();
                         self.start();
                         continue;
                     }
@@ -145,7 +168,8 @@ impl Screen {
             let jpeg = STANDARD.decode(data).unwrap_or_default();
             let (width, height) = (metadata.device_width as u32, metadata.device_height as u32);
             let picture = Picture { jpeg, width, height, number: session_id, at };
-            if self.on_their_way.fetch_add(1, Relaxed) > 0 {
+            self.moves(at);
+            if self.on_their_way.fetch_add(1, Relaxed) > 0 || self.is_moving {
                 self.again = Some(at + RESTS);
             }
             if picture.jpeg != self.last {
@@ -154,6 +178,30 @@ impl Screen {
             }
             self.taken(&picture);
         }
+    }
+
+    /// Has the pictures be of the size that fits what the page does, as one came `at`.
+    fn moves(&mut self, at: Instant) {
+        let scrolled = *self.look.tab.scrolled.lock();
+        let is_scrolled = |within| scrolled.is_some_and(|last| at.saturating_duration_since(last) < within);
+        self.recent.push_back(at);
+        self.recent.retain(|one| at.duration_since(*one) <= MOVES_WITHIN);
+        if self.is_moving && !is_scrolled(RESTS) {
+            self.rests();
+            self.start();
+        } else if !self.is_moving
+            && self.recent.len() >= MOVES
+            && is_scrolled(MOVES_WITHIN)
+            && moving_width(self.width) < self.width
+        {
+            self.is_moving = true;
+            self.start();
+        }
+    }
+
+    fn rests(&mut self) {
+        self.is_moving = false;
+        self.recent.clear();
     }
 
     /// Lets Chrome draw another.
@@ -183,6 +231,11 @@ impl Screen {
             self.again();
         }
     }
+}
+
+/// Half the width, but never narrower than a panel.
+fn moving_width(width: u32) -> u32 {
+    (width / 2).max(NARROW).min(width)
 }
 
 impl Drop for Look {

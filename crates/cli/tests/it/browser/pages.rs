@@ -45,6 +45,15 @@ const NAPS: &str = r#"<!doctype html><title>Up</title><script>
   document.addEventListener('resume', () => document.title = 'Awake');
 </script>"#;
 
+/// It moves for a while each time somebody scrolls it, then rests.
+const LONG: &str = r#"<!doctype html><title>Long</title><div style="height: 9000px"></div>
+<p id="box" style="position: fixed; top: 0">Here</p>
+<script>
+  let end = 0;
+  const step = now => { box.style.left = now % 500 + 'px'; if (now < end) requestAnimationFrame(step); };
+  onwheel = () => { const rests = performance.now() > end; end = performance.now() + 600; if (rests) requestAnimationFrame(step); };
+</script>"#;
+
 /// A passkey of its own account, to make and to sign in with.
 const DOOR: &str = r#"<!doctype html><title>Door</title>
 <button onclick="ask('create', { ...asked, rp: { name: 'Shop' }, user: { id: Uint8Array.of(7), name: 'ada', displayName: 'Ada' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] })">Register</button>
@@ -94,6 +103,7 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         "/second" => ("200 OK", "text/html", b"<title>Second</title><h1>Second</h1>".to_vec()),
         "/around" => ("200 OK", "text/html", AROUND.into()),
         "/inside" => ("200 OK", "text/html", INSIDE.into()),
+        "/long" => ("200 OK", "text/html", LONG.into()),
         "/door" => ("200 OK", "text/html", DOOR.into()),
         "/naps" => ("200 OK", "text/html", NAPS.into()),
         "/notes" => ("200 OK", "text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"", NOTES.into()),

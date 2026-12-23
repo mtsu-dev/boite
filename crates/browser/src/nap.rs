@@ -50,7 +50,10 @@ impl Tab {
         // A page that sleeps would hold its end back. `Page.crash` writes a report, as if it had failed.
         let ends = async {
             self.session.order("Page.setWebLifecycleState", json!({ "state": "active" })).await?;
-            self.session.order("Page.navigate", json!({ "url": "chrome://kill" })).await
+            self.session.order("Page.navigate", json!({ "url": "chrome://kill" })).await?;
+            // The answer comes before the end. A page that loads again in between ends with its process.
+            drop(self.page.subscribe().wait_for(|page| page.crashed || page.lost.is_some()).await);
+            anyhow::Ok(())
         };
         let _ = timeout(ENDS_WITHIN, ends).await;
         self.page.send_modify(|page| page.crashed = true);

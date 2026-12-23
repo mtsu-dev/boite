@@ -50,6 +50,7 @@ impl Tab {
             Gesture::Scroll { x, y, at } => {
                 // Where the finger began, so that what scrolls there moves and not the page around it.
                 let (left, top) = on(at.as_ref().unwrap_or(&Point { x: 0.5, y: 0.5 }));
+                *self.scrolled.lock() = Some(tokio::time::Instant::now());
                 self.mouse("mouseWheel", left, top, json!({ "deltaX": x, "deltaY": y })).await?;
             }
             Gesture::Viewport { width, height, fit, follow } => {

@@ -113,27 +113,7 @@ impl Tab {
                 }
             }
             "Page.javascriptDialogOpening" => self.answer(event)?,
-            "Target.attachedToTarget" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Attached {
-                    session_id: String,
-                    target_info: Value,
-                }
-                let Attached { session_id, target_info } = event.read()?;
-                let (session, events) = self.root.sibling(&session_id);
-                if let Some(identity) = &*self.identity.lock() {
-                    say(&session, identity);
-                }
-                // Chrome holds the workers of a page as it does its frames. Theirs only need to go on.
-                if target_info["type"] == "worker" {
-                    drop(session.send("Runtime.runIfWaitingForDebugger", json!({})));
-                    return Ok(());
-                }
-                prepare(&session);
-                self.apart.lock().insert(target_info["targetId"].as_str().unwrap_or_default().into(), session);
-                tokio::spawn(self.clone().follow(events));
-            }
+            "Target.attachedToTarget" => self.joined(event)?,
             "Target.detachedFromTarget" => {
                 // It is gone, or its page is of this site now and is read with it.
                 #[derive(Deserialize)]
@@ -148,20 +128,7 @@ impl Tab {
                 let complaint = complained(event)?;
                 self.page.send_modify(|page| page.complain(complaint));
             }
-            "Fetch.requestPaused" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Paused {
-                    request_id: String,
-                    request: Wanted,
-                }
-                let Paused { request_id, request } = event.read()?;
-                if self.is_page(event)? {
-                    self.leaves_for(request.url, Some(request_id));
-                } else {
-                    self.goes_on(&request_id);
-                }
-            }
+            "Fetch.requestPaused" => self.paused(event)?,
             name if name.starts_with("Network.") => {
                 let mut read = Ok(());
                 self.change(|page| {
@@ -184,6 +151,47 @@ impl Tab {
                 }
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// A frame of another site or a worker of the page, each with a session of its own.
+    fn joined(self: &Arc<Self>, event: &Event) -> Result<()> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Attached {
+            session_id: String,
+            target_info: Value,
+        }
+        let Attached { session_id, target_info } = event.read()?;
+        let (session, events) = self.root.sibling(&session_id);
+        if let Some(identity) = &*self.identity.lock() {
+            say(&session, identity);
+        }
+        // Chrome holds the workers of a page as it does its frames. Theirs only need to go on.
+        if target_info["type"] == "worker" {
+            drop(session.send("Runtime.runIfWaitingForDebugger", json!({})));
+            return Ok(());
+        }
+        prepare(&session);
+        self.apart.lock().insert(target_info["targetId"].as_str().unwrap_or_default().into(), session);
+        tokio::spawn(self.clone().follow(events));
+        Ok(())
+    }
+
+    /// A document that is held until it is known who would hear the console of it.
+    fn paused(self: &Arc<Self>, event: &Event) -> Result<()> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Paused {
+            request_id: String,
+            request: Wanted,
+        }
+        let Paused { request_id, request } = event.read()?;
+        if self.is_page(event)? {
+            self.leaves_for(request.url, Some(request_id));
+        } else {
+            self.goes_on(&request_id);
         }
         Ok(())
     }

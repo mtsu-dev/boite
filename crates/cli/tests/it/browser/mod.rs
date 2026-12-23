@@ -118,7 +118,7 @@ async fn an_agent_fills_a_form_and_reads_what_came_of_it() {
     assert!(second.starts_with(&format!("✓ Second\n  {site}/second\n")), "{second}");
     assert!(typed.say(&["back", "-q"]).await.starts_with("✓ Form\n"));
     let refused = typed.run(&["click", "#nowhere"], "").await.unwrap_err();
-    assert!(refused.contains("#nowhere"), "{refused}");
+    assert!(refused.contains("selector must match exactly one element; matched 0"), "{refused}");
     let missing = typed.say(&["open", "-q", &format!("{site}/missing")]).await;
     assert!(missing.contains("404"), "{missing}");
     core.stop().await;
@@ -224,9 +224,10 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     assert_eq!(typed.say(&["downloads"]).await, "no download in this conversation");
 
     let id = download(&typed.say(&["click", "-q", "text=Client"]).await);
-    let sealed = typed.say(&["download", "wait", &id]).await;
-    assert!(sealed.contains("no agent reads") && !sealed.contains("GOCSPX"), "{sealed}");
-    typed.run(&["download", "save", &id], "").await.unwrap_err();
+    typed.say(&["download", "wait", &id]).await;
+    let sealed = typed.run(&["download", "save", &id], "").await.unwrap_err();
+    assert!(sealed.contains("holds a Google OAuth client, which no agent reads"), "{sealed}");
+    assert!(!folder.path().join("client.json").exists());
     core.stop().await;
 
     // A cookie that ends with the browser is most often a sign-in, and a person signs in once.
