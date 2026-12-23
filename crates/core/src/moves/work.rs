@@ -5,7 +5,7 @@ use super::offer::{Commit, Identity, MOST, Match, ROOTS, Work, too_large};
 use crate::{
     error::{Error, Result, refuse},
     files,
-    git::{Git, records},
+    git::{Git, nothing, records},
     snapshot::Repository,
 };
 use serde::{Deserialize, Serialize};
@@ -20,9 +20,6 @@ const CHECKOUT: Duration = Duration::from_secs(120);
 /// How far back a commit that both machines have is looked for. The last few are all named, those before by leaps.
 const DEEP: &str = "--max-count=4096";
 const RECENT: usize = 32;
-/// The name of a tree without files, in either format of git.
-const NOTHING: [&str; 2] =
-    ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
 const PATCH: [&str; 8] = [
     "diff",
     "--binary",
@@ -135,9 +132,9 @@ pub async fn pack(project: &Path, cwd: &Path, there: &Match, scratch: &Path) -> 
     let others = others(&git, &top).await?;
     if !others.is_empty() {
         let raw = git.with_index(scratch.join("index"));
-        raw.feed(as_they_are(&["update-index", "--add", "-z", "--stdin"], &head), &others).await?;
+        raw.clone().verbatim(&head.0).feed(["update-index", "--add", "-z", "--stdin"], &others).await?;
         let output = into(&files[3]);
-        raw.run(patch.chain([&*output, "--cached", nothing(&head), "--"])).await?;
+        raw.run(patch.chain([&*output, "--cached", nothing(&head.0), "--"])).await?;
     }
     let mut sizes = [0; 4];
     for (size, file) in sizes.iter_mut().zip(&files) {
@@ -205,19 +202,6 @@ async fn bundle(git: &Git, head: &Commit, there: &Match, file: &Path) -> Result<
     Ok(())
 }
 
-/// The empty tree of a repository that names its commits like this one.
-fn nothing(head: &Commit) -> &'static str {
-    NOTHING[usize::from(head.0.len() == 64)]
-}
-
-/// Has git leave every byte of a file alone, whatever it is told to do to line endings and the like.
-fn as_they_are(args: &[&str], head: &Commit) -> Vec<String> {
-    let attributes = format!("attr.tree={}", nothing(head));
-    let settings = [&*attributes, "core.attributesFile=/dev/null", "core.autocrlf=false", "core.eol=lf"];
-    let settings = settings.into_iter().flat_map(|setting| ["-c", setting]);
-    settings.chain(args.iter().copied()).map(String::from).collect()
-}
-
 /// A branch that nobody has here: the one it had there, or one of its own.
 pub async fn free_branch(project: &Path, wanted: Option<&str>, own: &str) -> Result<String> {
     let taken = Git::at(project).line(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]).await?;
@@ -276,7 +260,7 @@ pub async fn unpack(place: &Place, work: &Work, data: &[u8], scratch: &Path) -> 
         }
     }
     if !untracked.is_empty() {
-        git.feed(as_they_are(&apply, &work.head), untracked).await?;
+        git.verbatim(&work.head.0).feed(apply, untracked).await?;
     }
     Ok(Repository::open(&place.path).await?.snapshot().await?.tree)
 }
