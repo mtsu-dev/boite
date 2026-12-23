@@ -7,6 +7,7 @@ import {
   CORE_SOURCE_COMMAND,
   freshDataDir,
   killProcessTree,
+  PACKED_CORE,
   removeDirectory,
   startCore,
   type RunningCore,
@@ -27,13 +28,13 @@ const CLIENT = { name: 'bench', version: '2.0.0-beta.1' };
 const ROOT = join(import.meta.dir, '..');
 const SHELL_EXE = join(ROOT, 'apps', 'shell', 'src-tauri', 'target', 'release', 'boite-shell.exe');
 const CORE_BUNDLE = join(ROOT, 'packages', 'core', 'dist', 'main.js');
-const CORE_EXE = join(ROOT, 'packages', 'core', 'dist', 'boite-core.exe');
 const HEALTH_TIMEOUT_MS = 30_000;
 
-/** What the core rows measure: the build of the core that packages hold when there is one, the TypeScript sources otherwise. */
-const [BUILT, COMMAND] = RUST_CORE ? [CORE_EXE, [CORE_EXE]] : [CORE_BUNDLE, ['bun', 'run', CORE_BUNDLE]];
-export const CORE_COMMAND: readonly string[] = existsSync(BUILT) ? COMMAND : CORE_SOURCE_COMMAND;
-export const CORE_ENTRY = relative(ROOT, existsSync(BUILT) ? BUILT : join(ROOT, 'packages/core/src/main.ts')).replaceAll('\\', '/');
+/** What the core rows measure: the Rust core that packages hold, or the bundle of the TypeScript one, and its sources without a bundle. */
+const [BUILT, COMMAND] = RUST_CORE ? [PACKED_CORE, [PACKED_CORE]]
+  : existsSync(CORE_BUNDLE) ? [CORE_BUNDLE, ['bun', 'run', CORE_BUNDLE]] : [join(ROOT, 'packages/core/src/main.ts'), CORE_SOURCE_COMMAND];
+export const CORE_COMMAND: readonly string[] = COMMAND;
+export const CORE_ENTRY = relative(ROOT, BUILT).replaceAll('\\', '/');
 
 export function words(count: number): string {
   const parts: string[] = [];
@@ -97,8 +98,8 @@ export async function coreIdleRss(): Promise<number> {
 
 /** The same measurement on `bun build --compile` output, which carries its own runtime. */
 export async function compiledCoreIdleRss(): Promise<number | null> {
-  if (!existsSync(CORE_EXE)) return null;
-  const opened = await openCore([CORE_EXE]);
+  if (!existsSync(PACKED_CORE)) return null;
+  const opened = await openCore([PACKED_CORE]);
   await Bun.sleep(3_000);
   const bytes = workingSet(opened.pid);
   await closeCore(opened);

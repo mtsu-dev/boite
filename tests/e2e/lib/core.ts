@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM } from '../../../packages/contracts/src/index.ts';
 import corePackage from '../../../packages/core/package.json';
 import { connect } from '../../../packages/core/src/client.ts';
@@ -14,12 +14,18 @@ const ROOT = join(import.meta.dir, '..', '..', '..');
 const MAIN = join(ROOT, 'packages', 'core', 'src', 'main.ts');
 /** The default: the end to end suite proves the sources, a bench may point elsewhere. */
 export const CORE_SOURCE_COMMAND: readonly string[] = ['bun', 'run', MAIN];
-const BUILT = join(ROOT, 'target', 'debug', `boite${process.platform === 'win32' ? '.exe' : ''}`);
+const EXE = process.platform === 'win32' ? '.exe' : '';
+/** Whether a bench runs, which measures the release build that packages hold and not the debug build that the suite proves. */
+const IS_BENCH = !relative(join(ROOT, 'bench'), Bun.main).startsWith('..');
+export const PACKED_CORE: string = join(ROOT, 'packages', 'core', 'dist', `boite-core${EXE}`);
+const BUILT = IS_BENCH ? PACKED_CORE : join(ROOT, 'target', 'debug', `boite${EXE}`);
 /**
  * The Rust core, when the suite proves that one: the core that builds pack, whichever it is. `BOITE_E2E_CORE` names
  * another program of it, or `ts` for the sources of the TypeScript one (`scripts/port/suite.ts`).
  */
 export const RUST_CORE = process.env.BOITE_E2E_CORE === 'ts' ? undefined : process.env.BOITE_E2E_CORE ?? (PACKED_IN_RUST ? BUILT : undefined);
+/** The sources find this one by themselves. A Rust core looks beside its program, where only a package has it. */
+const BUILT_UI = RUST_CORE === undefined ? '' : join(ROOT, 'packages', 'ui', 'dist');
 const SUITE_COMMAND = RUST_CORE === undefined ? CORE_SOURCE_COMMAND : [RUST_CORE, 'core'];
 /** What a core says it is when no build is named: the number stamped on its sources. */
 export const STAMPED_CORE_VERSION: string = RUST_CORE === undefined ? corePackage.version : cargoVersion();
@@ -63,7 +69,9 @@ export function freshDataDir(): string {
 }
 
 export async function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
-  if (RUST_CORE === BUILT && options.command === undefined && !existsSync(BUILT)) throw new Error(`${BUILT} is missing: run cargo build --package boite-cli`);
+  if (RUST_CORE === BUILT && options.command === undefined && !existsSync(BUILT)) {
+    throw new Error(`${BUILT} is missing: run ${IS_BENCH ? 'bun run stage:core' : 'cargo build --package boite-cli'}`);
+  }
   const dataDir = options.dataDir ?? freshDataDir();
   const port = options.port ?? 0;
   const proc = Bun.spawn({
@@ -76,7 +84,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     ],
     // An inherited UI override would serve an installed app instead of this checkout. The sources serve
     // the suite's production UI once built (`prod-ui.ts`); a bundle or a compiled core serves its own.
-    env: { ...process.env, BOITE_UI_DIR: options.command === undefined ? suiteUiDir() : '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', BOITE_HOST_ALONE: '10', ...options.env },
+    env: { ...process.env, BOITE_UI_DIR: options.command === undefined ? suiteUiDir() || BUILT_UI : '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', BOITE_HOST_ALONE: '10', ...options.env },
     stdout: 'pipe',
     stderr: 'pipe',
   });

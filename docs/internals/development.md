@@ -1307,6 +1307,9 @@ bun run bench/idle-rss.ts    # bare Bun and core idle readings at 4.5 s and 75 s
 bun run bench/agent-startup.ts --offline --runs 7 --delay-ms 150 --output /tmp/agent-startup.json
 ```
 
+A bench that starts a core measures the one that packages hold. When that is the
+Rust core, `bun run stage:core` builds it first.
+
 All use fresh data. The agent-startup benchmark requires `--offline`, uses a
 scripted native process and checks cleanup and attachment preservation. Its
 directory and sparse-worktree samples measure synthetic startup, not provider
