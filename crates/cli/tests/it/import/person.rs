@@ -146,4 +146,5 @@ async fn the_mcp_servers_come_with_their_keys_and_wait() {
     let next = before.thread(2, 1);
     let core = before.taken_over(&folder, next).await;
     assert_eq!(core.call::<mcp::List>(Empty {}).await.servers.len(), 1, "one that was removed here stays away");
+    core.stop().await;
 }
