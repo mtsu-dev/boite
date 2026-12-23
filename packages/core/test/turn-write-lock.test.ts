@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'bun:test';
+import type { CoreClient } from '../src/client.ts';
 import { echoThread, startTestCore, type TestCore } from './harness.ts';
 
 let harness: TestCore | undefined;
@@ -14,6 +15,20 @@ afterEach(async () => {
   await harness?.stop();
   harness = undefined;
 });
+
+/**
+ * An echo thread whose project has its icon saved. The core looks for that icon
+ * behind the project's creation: on a slow disk its write met the lock first and
+ * stopped the core's thread, so the write under test never began.
+ */
+async function settledThread(harness: TestCore, client: CoreClient): Promise<{ threadId: string }> {
+  const { threadId } = await echoThread(harness, client);
+  const { core } = harness;
+  const saved = (): boolean => core.journal.projectIcons().has(core.threads.require(threadId).projectId!);
+  for (const deadline = Date.now() + 15_000; !saved() && Date.now() < deadline;) await Bun.sleep(5);
+  expect(saved()).toBe(true);
+  return { threadId };
+}
 
 /**
  * Another process takes the journal's write lock and keeps it until `signal`
@@ -48,7 +63,7 @@ async function holdWriteLockUntil(file: string, signal: string, ms: number): Pro
 test('a standalone thread write waits for the journal lock before reading usage', async () => {
   harness = await startTestCore();
   const client = await harness.connect();
-  const { threadId } = await echoThread(harness, client);
+  const { threadId } = await settledThread(harness, client);
   const thread = harness.core.threads.require(threadId);
   const journal = harness.core.journal;
   const signal = join(harness.dataDir, 'put-thread-entered');
@@ -63,7 +78,7 @@ test('a standalone thread write waits for the journal lock before reading usage'
 test('a standalone turn write waits for the journal lock before reading usage', async () => {
   harness = await startTestCore();
   const client = await harness.connect();
-  const { threadId } = await echoThread(harness, client);
+  const { threadId } = await settledThread(harness, client);
   const journal = harness.core.journal;
   const signal = join(harness.dataDir, 'put-turn-entered');
   const usage = { inputTokens: 7, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null };
@@ -80,7 +95,7 @@ for (const target of ['project', 'thread'] as const) {
   test(`removing a ${target} waits for the journal lock before reading archive state`, async () => {
     harness = await startTestCore();
     const client = await harness.connect();
-    const { threadId } = await echoThread(harness, client);
+    const { threadId } = await settledThread(harness, client);
     const { core, dataDir } = harness;
     const thread = core.threads.require(threadId);
     const signal = join(dataDir, 'remove-entered');
@@ -102,7 +117,7 @@ for (const target of ['project', 'thread'] as const) {
 test('a prompt waits for another connection that holds the journal write lock briefly', async () => {
   harness = await startTestCore();
   const client = await harness.connect();
-  const { threadId } = await echoThread(harness, client);
+  const { threadId } = await settledThread(harness, client);
   await client.call('threads.subscribe', { threadId });
 
   const signal = join(harness.dataDir, 'start-turn-entered');
