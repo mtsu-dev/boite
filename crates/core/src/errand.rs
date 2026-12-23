@@ -1,7 +1,7 @@
 //! An errand: a program the core runs for itself, a sign-in or a question to an agent, and follows line by line.
 
 use crate::{App, error::Result};
-use host::{Child, Host, Output, Spec};
+use host::{Child, ChildId, Host, Output, Spec};
 use std::{collections::VecDeque, time::Duration};
 
 /// The longest line, in bytes. What comes after it is another one: a program that never ends its line fills no memory.
@@ -31,6 +31,10 @@ impl Errand {
     pub fn start(app: &App, spec: Spec) -> Result<Self> {
         let child = app.host.spawn(Host::new_child()?, spec);
         Ok(Self { child: Some(child), said: VecDeque::new(), open: [vec![], vec![]] })
+    }
+
+    pub fn id(&self) -> ChildId {
+        self.child.as_ref().expect("held until dropped").id
     }
 
     pub fn write(&mut self, text: String) {

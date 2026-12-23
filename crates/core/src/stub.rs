@@ -7,14 +7,12 @@
 //! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
 //! - `threads.agentShape`: a tool for whoever repairs Boite.
 //!
-//! `thread.memory`, `process.muted` and `process.focusPushed` are never told: nothing here stops, mutes or moves the
-//! programs of an agent. Neither is `hooks.changed`: each agent runs its hooks by itself, and says nothing of a run.
+//! `hooks.changed` is never told: each agent runs its hooks by itself, and says nothing of a run.
 
 use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] = &[
-    ("core.desktopUpdateStatus", "null"),
     ("drafts.media", "{}"),
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("plugins.list", "[]"),

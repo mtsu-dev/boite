@@ -162,6 +162,7 @@ pub struct App {
     /// Whether agents work, and what then holds the machine back from its sleep.
     wake: Wake,
     logins: Mutex<Logins>,
+    watched: resources::Watched,
     /// What came of the person's [hooks].
     hooks: hooks::Ledger,
     /// Accounts, and gateways, that are being asked what is left of their plans.
@@ -256,6 +257,7 @@ impl App {
             presence: presence::Presence::default(),
             wake: Wake::default(),
             logins: Mutex::default(),
+            watched: resources::Watched::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
             tickets: Mutex::default(),

@@ -21,6 +21,7 @@ use api::{
     Time,
     logs::{Data, Level, Line, LogFile, Origin, Record},
     threads::Thread,
+    turns::Turn,
 };
 use serde_json::Value;
 use std::{
@@ -175,15 +176,20 @@ impl Log {
     fn keep(&mut self, origin: Origin, line: Line) {
         let thread = line.thread_id.and_then(|id| self.app.read(|view| view.find::<Thread>(id)).ok()?);
         self.count += 1;
-        let (provider_id, model, parent_thread_id) = thread
+        let (mut provider_id, mut model, parent_thread_id) = thread
             .map_or((None, None, None), |thread| (Some(thread.provider_id), thread.model, thread.parent_thread_id));
+        // The agent a turn began with stays its own, whatever the conversation is given later.
+        if let Some(turn) = line.turn_id.and_then(|id| self.app.read(|view| view.find::<Turn>(id)).ok()?) {
+            let run = turn.execution;
+            (provider_id, model) = (Some(run.provider_id), run.effective_model.or(run.model).or(model));
+        }
         let (id, run_id) = (format!("{}:{}", self.run, self.count), self.run.clone());
         let record = Record { id, run_id, origin, line, provider_id, model, parent_thread_id };
+        self.app.hub.lock().emit(&record.line);
         // Without its file, the log is what is at hand. To say so here would only make another line.
         if self.append(&record).is_err() {
             self.file = None;
         }
-        self.app.hub.lock().emit(&record.line);
         self.last.push_back(record.into());
         if self.last.len() > LAST {
             self.last.pop_front();

@@ -5,6 +5,8 @@ use super::linux as system;
 #[cfg(not(target_os = "linux"))]
 use super::macos as system;
 
+#[cfg(target_os = "linux")]
+pub use system::work;
 pub use system::{desktop, view};
 
 use super::{Driven, Process, Started, Usage, short_name};

@@ -5,6 +5,7 @@ pub mod desktop;
 pub mod machine;
 mod tree;
 pub mod view;
+pub mod work;
 
 pub use changes::Changes;
 pub use tree::{Tree, identity};

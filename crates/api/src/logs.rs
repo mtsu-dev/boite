@@ -137,7 +137,10 @@ impl fmt::Display for Record {
         }
         duration_ms.iter().try_for_each(|took| write!(f, " ({})", lasted(*took)))?;
         write!(f, " {}", message.replace(['\r', '\n'], " "))?;
-        let facts: Vec<String> = data.iter().flatten().map(|(name, fact)| format!("{name}={}", plain(fact))).collect();
+        let mut data: Vec<_> = data.iter().flatten().collect();
+        // How it ended is what is looked for first.
+        data.sort_by_key(|(name, _)| *name != "status");
+        let facts: Vec<String> = data.iter().map(|(name, fact)| format!("{name}={}", plain(fact))).collect();
         if facts.is_empty() { Ok(()) } else { write!(f, " {{{}}}", facts.join(", ")) }
     }
 }

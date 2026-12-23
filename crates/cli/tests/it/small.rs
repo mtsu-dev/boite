@@ -7,6 +7,7 @@ use crate::{
 use api::{
     Empty, Time, announcements, brain, code, core as door,
     keybindings::{self, Keybindings},
+    logs::{Level, Line},
     messages::{self, Part},
     threads, turns, whips,
 };
@@ -33,7 +34,9 @@ async fn keys_follow_their_file_whoever_writes_it() {
     if cfg!(not(target_os = "macos")) {
         let told = core.hear::<Keybindings>(|told| !told.errors.is_empty()).await;
         assert_eq!(json!(told.bindings), json!({ "palette": null, "find": ["mod+f", "alt+f"] }));
-        assert!(told.errors[0].contains(r#""nope" is not a command Boite has"#), "{:?}", told.errors);
+        let why = r#"keybindings.json: "nope" is not a command Boite has (the Keyboard settings list them)"#;
+        assert_eq!(told.errors, [why]);
+        core.hear::<Line>(|line| line.message == why && line.level == Level::Warn).await;
     }
     core.call::<keybindings::Reset>(keybindings::ResetParams { command: Some("find".into()) }).await;
     let now = core.call::<keybindings::Reset>(keybindings::ResetParams::default()).await;
