@@ -520,6 +520,8 @@ write: the host keeps it until the journal has it.
   along when it dies is said in the conversation and to the next one (`background.rs`).
 - A person's limit of a conversation reaches Claude Code when it starts: it sums up in
   the middle of a turn too. The others are summed up between two turns (`compact.rs`).
+  It says before its first prompt where it would do so. When that is not the limit,
+  another process takes the prompt, with what this version taught (`claude/limit.rs`).
 - What a person allows for good (`asks/always.rs`) is a call or a folder with its
   links followed, and counts in one mode of one conversation until Boite closes. The
   agents are never told of it: Boite answers in the person's place.

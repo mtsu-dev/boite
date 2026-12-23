@@ -33,11 +33,17 @@ impl Claude {
             "stream_event" => self.piece(&line["event"], out),
             "assistant" => self.whole(line, out),
             "user" => self.results(line, out),
-            "result" => self.result(line, out),
+            "result" => {
+                if self.turn.is_none() && !self.awaited.is_empty() {
+                    self.last_word = Some(line.clone());
+                }
+                self.result(line, out);
+            }
             "control_request" => self.asked(line, out),
             "control_cancel_request" => self.withdrawn(words(&line["request_id"]), out),
             "control_response" => {
                 let response = &line["response"];
+                self.confirms(response);
                 commands(&response["response"]["commands"], out);
                 if let Some(rows) = response["response"]["models"].as_array() {
                     out.event(Event::Models(models::listed(rows)));
@@ -200,7 +206,7 @@ impl Claude {
         }
     }
 
-    fn result(&mut self, line: &Value, out: &mut Out) {
+    pub(super) fn result(&mut self, line: &Value, out: &mut Out) {
         let window = self.window_in(&line["modelUsage"]);
         if window.is_some() && window != self.window {
             self.window = window;

@@ -134,6 +134,8 @@ pub enum Event {
     Suggestion(String),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
     Untold(i64),
+    /// What only the log of this core has to say.
+    Warning(String),
     /// The agent starts a turn by itself, because something it left running ended.
     Begin {
         text: String,
