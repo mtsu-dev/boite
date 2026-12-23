@@ -327,15 +327,12 @@ fn answer(mut args: Args) -> Result<Said> {
         return Err(wrong(""));
     }
     let (run, length): (Run, _) = match is_plugins(&args.words[0]) {
+        // No plugin has such a command, and nobody needs a core to know it.
+        true if !is_command_name(&args.words[0]) => return Err(help::unknown(&args.words[0], COMMAND_NAMED)),
         true => (|boite| Box::pin(plugins::run(boite)), 1),
         false => find(&args.words).map(|(command, length)| (command.run, length))?,
     };
     let called = args.take_words(length);
-    // No plugin has such a command, and nobody needs a core to know it.
-    let is_no_name = is_plugins(&called) && !is_command_name(&called);
-    if is_no_name {
-        return Err(help::unknown(&called, COMMAND_NAMED));
-    }
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         let Reach { client, principal, is_agent, thread } =
