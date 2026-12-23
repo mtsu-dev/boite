@@ -3,6 +3,7 @@
 
 mod host;
 mod kept;
+mod mouse;
 mod pages;
 mod panel;
 mod profiles;

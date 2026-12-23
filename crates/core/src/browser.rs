@@ -13,6 +13,7 @@ mod kinds;
 mod limits;
 mod pages;
 mod passkeys;
+mod presses;
 mod profiles;
 mod queue;
 mod recipes;
@@ -83,6 +84,7 @@ pub struct Browsers {
     downloads: downloads::Downloads,
     tickets: Mutex<Vec<streams::Ticket>>,
     viewers: Mutex<viewers::Viewers>,
+    presses: Mutex<presses::Presses>,
     /// What the program that started last says it is.
     brand: Mutex<Option<(PathBuf, ::browser::Named)>>,
 }

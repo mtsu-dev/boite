@@ -64,11 +64,10 @@ pub struct Tab {
     /// The size somebody last fitted the page to, for when the agent gives it back.
     pub(crate) fitted: Mutex<Option<(u32, u32)>>,
     pub(crate) watchers: AtomicU32,
-    /// When a person last acted in the page, and where they hold the button of their mouse.
+    /// When a person last acted in the page.
     pub(crate) driven: watch::Sender<Option<tokio::time::Instant>>,
     /// When a person last scrolled the page.
     pub(crate) scrolled: Mutex<Option<tokio::time::Instant>>,
-    pub(crate) held: Mutex<Option<(f64, f64)>>,
     /// Where an action left the pointer.
     pub(crate) pointer: Mutex<Option<(f64, f64)>>,
     /// When somebody last needed the page, and whether it sleeps since. Nobody woke a new one.
@@ -189,7 +188,6 @@ impl Tab {
             watchers: AtomicU32::default(),
             driven: watch::Sender::default(),
             scrolled: Mutex::default(),
-            held: Mutex::default(),
             pointer: Mutex::default(),
             uses: watch::Sender::new(tokio::time::Instant::now()),
             asleep: (!is_hosted).into(),
