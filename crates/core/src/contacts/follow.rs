@@ -77,7 +77,7 @@ pub struct Followed {
     #[serde(default, skip_serializing_if = "api::none")]
     pub seat: Option<String>,
     #[serde(default, skip_serializing_if = "api::none")]
-    confirmed: Option<bool>,
+    pub confirmed: Option<bool>,
 }
 
 /// A machine that may call here from now on, in the place of a contact that did.

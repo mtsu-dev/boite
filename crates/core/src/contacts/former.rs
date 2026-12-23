@@ -6,7 +6,7 @@ use super::{
     handing, handover,
     held::Read,
     invite::{self, Open},
-    mailboxes, operator, reach, relations, requests,
+    mailboxes, operator, reach, relations, requests, taken,
 };
 use crate::{
     error::Result,
@@ -44,7 +44,7 @@ pub struct Former {
     pub operator: operator::Former,
     /// Those that were on their way from one machine of the group to another, and those that came.
     pub coming: Vec<handover::Coming>,
-    pub taken: Vec<handover::Taken>,
+    pub taken: Vec<taken::Taken>,
     pub called_off: Vec<handing::CalledOff>,
     pub receipts: Vec<follow::Receipt>,
 }
@@ -73,7 +73,7 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     mailboxes::take_over(tx, &former.mailboxes, former.answers)?;
     operator::take_over(tx, former.operator)?;
     tx.put_document(handover::COMING, &former.coming)?;
-    tx.put_document(handover::TAKEN, &former.taken)?;
+    tx.put_document(taken::TAKEN, &former.taken)?;
     tx.put_document(handing::CALLED_OFF, &former.called_off)?;
     tx.put_document(follow::RECEIPTS, &former.receipts)?;
     copies::settle(tx)?;

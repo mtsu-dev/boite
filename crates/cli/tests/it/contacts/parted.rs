@@ -46,7 +46,11 @@ fn has(state: &Value, contact: &str) -> bool {
 }
 
 /// Bob asked Ada for something and she asked him, when she names her barn. Neither has an answer yet.
-async fn goes_on(ada: Person, mut barn: Person, bob: Person) {
+/// The barn may have him as a contact already.
+async fn goes_on(ada: Person, mut barn: Person, mut bob: Person, is_known: bool) {
+    if is_known {
+        barn = link(barn, &mut bob).await;
+    }
     // Somebody wrote there before: the messages of Bob have other numbers there.
     let mut cat = Person::new("Cat").await;
     barn = link(barn, &mut cat).await;
@@ -105,19 +109,24 @@ async fn goes_on(ada: Person, mut barn: Person, bob: Person) {
 
 #[tokio::test]
 async fn what_waits_for_an_answer_goes_on_at_the_other_machine() {
-    goes_on(Person::new("Ada").await, Person::new("Barn").await, Person::new("Bob").await).await;
+    goes_on(Person::new("Ada").await, Person::new("Barn").await, Person::new("Bob").await, false).await;
+}
+
+#[tokio::test]
+async fn it_goes_on_where_the_contact_was_known_already() {
+    goes_on(Person::new("Ada").await, Person::new("Barn").await, Person::new("Bob").await, true).await;
 }
 
 #[tokio::test]
 async fn it_goes_on_with_a_contact_of_before() {
     let Some(bob) = Person::shipped("Bob").await else { return };
-    goes_on(Person::new("Ada").await, Person::new("Barn").await, bob).await;
+    goes_on(Person::new("Ada").await, Person::new("Barn").await, bob, false).await;
 }
 
 #[tokio::test]
 async fn it_goes_on_from_a_machine_of_before() {
     let Some(ada) = Person::shipped("Ada").await else { return };
-    goes_on(ada, Person::new("Barn").await, Person::new("Bob").await).await;
+    goes_on(ada, Person::new("Barn").await, Person::new("Bob").await, false).await;
 }
 
 /// Bob asked more often than an Operator hears in an hour. That of the other machine hears of the last one.

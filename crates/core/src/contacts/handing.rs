@@ -97,7 +97,7 @@ fn may_go(known: &Known) -> bool {
     !known.lan && can(known, "groupLink")
 }
 
-fn can(known: &Known, what: &str) -> bool {
+pub fn can(known: &Known, what: &str) -> bool {
     known.capabilities.as_ref().is_some_and(|all| all.contains_key(what))
 }
 
