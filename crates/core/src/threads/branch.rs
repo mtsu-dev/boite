@@ -10,7 +10,7 @@ use super::{new::created, opened::whole, refuse_busy};
 use crate::{
     App,
     aside::Seen,
-    attachments, background, checkpoints, drafts,
+    attachments, background, checkpoints, contacts, drafts,
     error::{Error, Result, log, refuse},
     goals, messages, moves,
     router::Ctx,
@@ -374,6 +374,7 @@ fn copy_to(
     };
     tx.put(&thread)?;
     messages::copy_through(tx, from, seq, thread.id)?;
+    contacts::copied(tx, from, thread.id)?;
     Ok(thread)
 }
 
