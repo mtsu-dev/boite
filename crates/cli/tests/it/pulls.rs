@@ -74,7 +74,7 @@ impl GitHub {
     }
 }
 
-fn url(number: u32) -> String {
+pub fn url(number: u32) -> String {
     format!("https://github.com/o/r/pull/{number}")
 }
 
@@ -241,18 +241,18 @@ async fn a_review_is_read_in_the_app() {
 }
 
 /// A check that failed.
-fn failed(name: &str) -> Value {
+pub fn failed(name: &str) -> Value {
     let run = json!({ "name": name, "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://x/run" });
     json!({ "nodes": [{ "commit": { "statusCheckRollup": { "first": { "totalCount": 1, "nodes": [run] } } } }] })
 }
 
-async fn snooze(core: &Core, thread: ThreadId) {
+pub async fn snooze(core: &Core, thread: ThreadId) {
     let until = api::Time::now() + Duration::from_secs(3600);
     core.ask::<threads::Snooze>(json!({ "threadId": thread, "until": until })).await;
 }
 
 /// Whoever comes back wants to know at once.
-async fn come_back(core: &Core, thread: ThreadId) {
+pub async fn come_back(core: &Core, thread: ThreadId) {
     core.ask::<threads::Snooze>(json!({ "threadId": thread, "until": null })).await;
 }
 

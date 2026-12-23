@@ -191,6 +191,10 @@ const COMMANDS: &[Command] = commands! {
     "mochi routines" "" [] mochi::routines, "your routines";
     "mochi schedule" "<json>" [] mochi::schedule, "make a routine, or change the fields given of the one whose id is given";
     "mochi unschedule" "<routine-id>" [] mochi::unschedule, "remove a routine";
+    "mochi triggers" "" [] mochi::triggers::list, "what wakes you from outside: files, pull requests, incidents, mail, webhooks";
+    "mochi trigger" "<json>" [] mochi::triggers::save, "make a trigger (name, prompt, source, enabled, cooldownSeconds), or change the fields given of the one whose id is given";
+    "mochi untrigger" "<trigger-id>" [] mochi::triggers::remove, "remove a trigger";
+    "mochi trigger-test" "<trigger-id>" [] mochi::triggers::test, "wake you once with a sample event";
     "mochi checkpoints" "[routine-id]" [] mochi::checkpoints, "what your routines run apart left at their last run, or one of them";
     "mochi tidy" "" [] mochi::tidy, "what the last nights did to your memory";
     "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
