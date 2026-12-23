@@ -13,6 +13,7 @@ mod artifacts;
 mod attachments;
 mod brain;
 mod browser;
+mod capabilities;
 mod choices;
 mod claude;
 mod codex;
