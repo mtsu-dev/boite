@@ -2,7 +2,7 @@
 
 use super::{changed, child, children, far, is_at_work, is_child, near, paused, put_config};
 use crate::{
-    Caller, council,
+    Caller, agent, council,
     error::{Result, refuse},
     letters,
     store::{Db, Document, Tx},
@@ -69,9 +69,12 @@ pub fn unpause(tx: &mut Tx, root: ThreadId) -> Result<()> {
 /// Stops every child that has something to do, and the round of a council. Says how many had.
 pub fn stop_children(tx: &mut Tx, root: ThreadId) -> Result<u32> {
     let mut stopped = u32::from(stop_round(tx, root)?) + far::stop_all(tx, root)?;
-    for child in near(tx, root)?.iter().filter(|child| is_at_work(child)) {
-        turns::stop_all(tx, child.id)?;
-        stopped += 1;
+    for child in near(tx, root)? {
+        agent::stays(tx, child.id)?;
+        if is_at_work(&child) {
+            turns::stop_all(tx, child.id)?;
+            stopped += 1;
+        }
     }
     Ok(stopped)
 }
@@ -118,6 +121,7 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
         }
         Some(one) => {
             let works = is_at_work(&one) || !turns::active(tx, one.id)?.is_empty();
+            agent::stays(tx, one.id)?;
             turns::stop_all(tx, one.id)?;
             u32::from(works)
         }
@@ -166,7 +170,9 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
             continue;
         };
         if let Some(why) = cut_short(&member, &turn) {
-            take_up(tx, &member, &turn, &why)?;
+            if !agent::holds(tx, member.id, &why)? {
+                take_up(tx, &member, &why)?;
+            }
             agents.push(member.id);
         }
     }
@@ -184,18 +190,20 @@ pub fn go_on(tx: &mut Tx, child: &Thread) -> Result<()> {
         return Ok(());
     }
     if let Some(why) = cut_short(child, &turn) {
-        take_up(tx, child, &turn, &why)?;
+        take_up(tx, child, &why)?;
     }
     changed(tx, root);
     Ok(())
 }
 
-fn take_up(tx: &mut Tx, child: &Thread, turn: &Turn, why: &str) -> Result<()> {
+/// A child goes on with the task of its last turn, which something cut.
+pub fn take_up(tx: &mut Tx, child: &Thread, why: &str) -> Result<()> {
+    let Some(turn) = turns::last(tx, child.id)? else { return Ok(()) };
     let lead = format!(
         "Continue your task from where your last turn stopped ({why}). Check what is already done before redoing \
          anything, then finish and end with your result."
     );
-    turns::take_up(tx, child, turn, &lead, "Continues its task").map(drop)
+    turns::take_up(tx, child, &turn, &lead, "Continues its task").map(drop)
 }
 
 /// What kept a child at rest from its result, if something did.

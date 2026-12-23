@@ -1,5 +1,7 @@
 //! What an agent does with its own conversation, and what those of ordinary conversations say to each other.
 
+mod models;
+
 use crate::{
     core::{Core, Folder, commands, holds, words},
     team::{alone, spawn},
@@ -167,7 +169,7 @@ async fn an_agent_changes_its_model_and_that_of_its_subagent() {
     decide(&core, &card, "once").await;
     let turn = core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await.0;
     assert_eq!(turn.execution.model.as_deref(), Some("large"));
-    holds(&core.last_words(child).await, &["Your parent switched your model to large"]);
+    holds(&core.last_words(child).await, &["Your parent switched your model to lister/large (default effort)"]);
     core.hear::<Finished>(|event| event.0.thread_id == id).await;
     // The echo of a letter is not a letter.
     let read = core.messages(id).await.into_iter().filter(|message| message.head.role == Role::System);

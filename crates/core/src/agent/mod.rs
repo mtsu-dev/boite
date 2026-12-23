@@ -1,6 +1,7 @@
 //! An agent as a caller: what its process starts with to speak for its conversation, what it asks about itself, and what
 //! it does with the conversation it is in.
 
+mod card;
 mod change;
 mod done;
 mod model;
@@ -8,7 +9,7 @@ mod projects;
 mod start;
 mod state;
 
-pub use change::{answered, distrust, moved, put_away, rested};
+pub use change::{answered, distrust, holds, moved, put_away, rested, stays};
 pub use done::{ended, goes_on, read, works_on};
 pub use start::{PROMPT, TITLE, answer, begin, note, note_letter, spawned, started_by};
 

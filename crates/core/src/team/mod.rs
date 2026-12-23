@@ -21,7 +21,7 @@ pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
 pub use guide::guide;
 pub use models::{Chosen, choose_for, known};
-pub use pause::{go_on, let_read, stopped, unpause, wrote_since};
+pub use pause::{go_on, let_read, stopped, take_up, unpause, wrote_since};
 pub use spawn::{For, OFF, Ready, Wanted, born, prepare};
 pub use view::{Used, answer, folder, settlement, used};
 
