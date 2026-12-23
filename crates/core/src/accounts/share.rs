@@ -65,8 +65,13 @@ pub fn usual(variable: &str) -> Option<PathBuf> {
     }
     let home = env::home_dir()?;
     let known: Vec<_> =
-        HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| home.join(inside)).collect();
+        HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| under(&home, inside)).collect();
     known.iter().find(|folder| folder.exists()).or(known.last()).cloned()
+}
+
+/// A folder in another, as the system writes it: its path is looked for in files, and given to agents.
+fn under(folder: &Path, inside: &str) -> PathBuf {
+    inside.split('/').fold(folder.into(), |folder: PathBuf, name| folder.join(name))
 }
 
 /// What a variable is set to for the agent.
@@ -147,7 +152,7 @@ impl Ours {
         let stamp = about.as_ref().map(stamp);
         let is_folder = about.is_some_and(|about| about.is_dir());
         let same = if is_folder {
-            there && fs::canonicalize(&to).ok() == fs::canonicalize(from).ok()
+            there && host::real(&to).ok() == host::real(from).ok()
         } else {
             there == stamp.is_some() && self.copies.get(&to) == stamp.as_ref()
         };
@@ -204,11 +209,13 @@ impl Ours {
     }
 }
 
-/// A text with some paths replaced, written plainly or as a quoted text writes them.
+/// A text with some paths replaced: as a quoted text writes them, plainly, and with `/`, as many programs do on Windows.
 fn retarget(text: String, moved: &[(PathBuf, PathBuf)]) -> String {
     moved.iter().fold(text, |text, (from, to)| {
         let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
-        text.replace(&*from.replace('\\', "\\\\"), &to.replace('\\', "\\\\")).replace(&*from, &to)
+        ["\\\\", "\\", "/"]
+            .iter()
+            .fold(text, |text, between| text.replace(&*from.replace('\\', between), &to.replace('\\', between)))
     })
 }
 

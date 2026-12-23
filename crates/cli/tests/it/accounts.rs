@@ -1,8 +1,8 @@
 //! Who pays: accounts with a folder of their own, and sign-ins played by scripts. No test signs in anywhere.
 
 use crate::{
-    core::{Core, Folder},
-    providers::{alone, describe, script},
+    core::{Core, Folder, script, sh},
+    providers::{alone, describe},
 };
 use api::{
     AccountId, Empty,
@@ -57,9 +57,11 @@ fn read(path: impl AsRef<Path>) -> String {
 #[tokio::test]
 async fn an_account_of_its_own_has_what_the_person_has() {
     let folder = Folder::new();
-    let person = folder.path().join("home/.hermes");
+    let person = folder.path().join("home").join(".hermes");
     fs::create_dir_all(person.join("skills/one")).unwrap();
-    fs::write(person.join("config"), format!("hooks = {}/hooks", person.display())).unwrap();
+    let hooks =
+        |home: &Path| format!("hooks = {}\n# {0:?} or {}", home.join("hooks").display(), sh(&home.join("hooks")));
+    fs::write(person.join("config"), hooks(&person)).unwrap();
     fs::write(folder.path().join("home/.hermes.json"), r#"{"servers":{"a":1},"secret":"mine"}"#).unwrap();
     agent(
         &folder,
@@ -76,7 +78,7 @@ async fn an_account_of_its_own_has_what_the_person_has() {
     let account = add(&core, "sharer", true).await;
     assert_eq!((&*account.label, account.status), ("Work", AccountStatus::Unauthenticated));
     let own = Path::new(account.isolation_dir.as_ref().unwrap()).to_path_buf();
-    assert_eq!(read(own.join("config")), format!("hooks = {}/hooks", own.display()));
+    assert_eq!(read(own.join("config")), hooks(&own));
     assert_eq!(read(own.join("settings/first")), "seed");
     assert!(own.join("skills/one").exists() && !own.join("absent").exists());
     let state = || serde_json::from_str::<Value>(&read(own.join("state.json"))).unwrap();
@@ -109,7 +111,7 @@ async fn an_account_of_its_own_has_what_the_person_has() {
 #[tokio::test]
 async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
     let folder = Folder::new();
-    let person = folder.path().join("home/.hermes");
+    let person = folder.path().join("home").join(".hermes");
     for inside in ["hooks", "plugins/one", "plugins/.cache"] {
         fs::create_dir_all(person.join(inside)).unwrap();
     }
@@ -159,9 +161,8 @@ async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
 #[tokio::test]
 async fn a_program_signs_someone_in() {
     let folder = Folder::new();
-    let signs = folder.path().join("signs");
-    script(
-        &signs,
+    let signs = script(
+        &folder.path().join("signs"),
         r#"
         echo "Terms: https://agent.example/terms"
         printf '\033[1mOpen https://agent.example/oauth?state=1\033[0m\n' >&2
@@ -208,14 +209,13 @@ async fn a_program_signs_someone_in() {
 #[tokio::test]
 async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
     let folder = Folder::new();
-    let signs = folder.path().join("signs");
-    script(
-        &signs,
+    let signs = script(
+        &folder.path().join("signs"),
         r#"
         printf 'Code? '
         read code
         test "$code" = right && echo "$PLACE" > "$HERMES_HOME/auth.json"
-        echo "over in $PWD""#,
+        echo "over in $(pwd -W 2> /dev/null || pwd)""#,
     );
     let login = json!({ "command": [signs, "it's"], "terminal": true, "env": { "PLACE": "{isolationDir}" } });
     agent(&folder, "drawer", json!({ "login": login }));
@@ -229,14 +229,14 @@ async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
         let size = accounts::SignInTerminalParams { account_id: id, cols: 200, rows: 24 };
         let shell = core.call::<accounts::SignInTerminal>(size).await;
         assert_eq!((shell.id.to_string(), &shell.cwd), (format!("login:{id}"), &own));
-        core.call::<terminals::Write>(WriteParams { id: shell.id, data: format!("{code}\n") }).await;
+        core.call::<terminals::Write>(WriteParams { id: shell.id, data: format!("{code}\r") }).await;
         let mut screen = shell.output;
         core.hear::<Printed>(|event| {
             screen += &event.data;
-            screen.contains(&format!("over in {own}"))
+            screen.contains(&format!("over in {}", sh(Path::new(&own))))
         })
         .await;
-        core.call::<terminals::Write>(WriteParams { id: shell.id, data: "exit\n".into() }).await;
+        core.call::<terminals::Write>(WriteParams { id: shell.id, data: "exit\r".into() }).await;
         core.hear::<Exited>(|event| event.id == shell.id).await;
         if status == AccountStatus::Ok {
             let updated = core.hear::<accounts::Updated>(|event| event.0.status == status).await.0;
@@ -260,9 +260,8 @@ async fn an_agent_signs_someone_in_itself() {
     // The browser of the person came back to an address of this machine, where the agent listens.
     let agent_listens = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = agent_listens.local_addr().unwrap().port();
-    let acp = folder.path().join("acp");
-    script(
-        &acp,
+    let acp = script(
+        &folder.path().join("acp"),
         &format!(
             r#"
         read hello; echo 'Starting up'; echo '{{"jsonrpc":"2.0","id":1,"result":{{}}}}'
@@ -272,9 +271,8 @@ async fn an_agent_signs_someone_in_itself() {
         read nothing"#
         ),
     );
-    let codex = folder.path().join("codex");
-    script(
-        &codex,
+    let codex = script(
+        &folder.path().join("codex"),
         r#"
         read hello; echo '{"id":1,"result":{}}'
         read initialized; read start

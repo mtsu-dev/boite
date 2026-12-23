@@ -44,8 +44,8 @@ pub fn write(wanted: &str, base64: &str) -> Result<PathBuf> {
 fn below_here(wanted: &str) -> Result<PathBuf> {
     let wanted = Path::new(wanted);
     let folder = wanted.parent().filter(|folder| !folder.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let real = fs::canonicalize(folder).with_context(|| format!("there is no folder {}", folder.display()))?;
-    if !real.starts_with(fs::canonicalize(".")?) {
+    let real = host::real(folder).with_context(|| format!("there is no folder {}", folder.display()))?;
+    if !real.starts_with(host::real(".")?) {
         bail!("a download is saved in this folder or under it, not in {}; move it afterwards", real.display());
     }
     Ok(real.join(wanted.file_name().context("this names no file")?))

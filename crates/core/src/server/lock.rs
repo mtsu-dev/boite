@@ -29,7 +29,7 @@ impl Lock {
             loop {
                 let file = File::options().write(true).create(true).truncate(false).open(&path)?;
                 // Whoever had it may have taken the file away: another core would find a new one there, and hold that.
-                if file.try_lock().is_ok() && is_at(&file, &path) {
+                if host::hold(&file) && host::is_at(&file, &path) {
                     return Ok::<_, std::io::Error>(file);
                 }
                 drop(file);
@@ -54,23 +54,10 @@ impl Lock {
 impl Drop for Lock {
     fn drop(&mut self) {
         // While it is still held, or it could be the file of the next one.
-        if is_at(&self.file, &self.path) {
+        if host::is_at(&self.file, &self.path) {
             let _ = fs::remove_file(&self.path);
         }
     }
-}
-
-/// Whether the path still names this file.
-#[cfg(unix)]
-fn is_at(file: &File, path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let place = |about: fs::Metadata| (about.dev(), about.ino());
-    file.metadata().and_then(|own| Ok(place(own) == place(fs::metadata(path)?))).unwrap_or(false)
-}
-
-#[cfg(windows)]
-fn is_at(_: &File, path: &Path) -> bool {
-    path.exists()
 }
 
 #[cfg(test)]

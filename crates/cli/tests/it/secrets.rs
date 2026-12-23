@@ -1,5 +1,4 @@
 //! What an agent does with a key that a person lends it, and where that key never shows.
-#![cfg(unix)]
 
 use crate::{
     core::{Core, Folder, git},
@@ -65,7 +64,7 @@ fn script(folder: &Folder, text: &str) {
 
 /// A project whose git ignores `.env`.
 fn repository(folder: &Folder) -> PathBuf {
-    let project = folder.path().canonicalize().unwrap().join("project");
+    let project = host::real(folder.path()).unwrap().join("project");
     fs::write(project.join(".gitignore"), ".env\nbeside\n").unwrap();
     fs::write(project.join("kept.env"), "A=1\n").unwrap();
     git(&project, &["init", "-q"]);
@@ -122,7 +121,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     script(&folder, USE);
     let project = repository(&folder);
     fs::create_dir(folder.path().join("beside")).unwrap();
-    std::os::unix::fs::symlink(folder.path().join("beside"), project.join("beside")).unwrap();
+    host::link_folder(&folder.path().join("beside"), &project.join("beside")).unwrap();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let (witness, mut heard) = core.another().await;
@@ -137,15 +136,14 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
         panic!("{:?}", messages[1])
     };
     assert_eq!(status, CardStatus::Saved);
-    let said = core.last_words(thread).await;
-    let file = project.join(".env").display().to_string();
+    let said = core.last_words(thread).await.replace('\\', "/");
+    let file = project.join(".env").display().to_string().replace('\\', "/");
     for expected in [
         &format!("{}\ngot {COVERED}\nended 3\n{COVERED} was piped\n", KEY.len()),
         "error: The check of cat ended with code 1. The key was not used: try again with it.\n",
         &format!("added in {file}\nreplaced in {file}\n"),
         "/kept.env, so the key would be committed.\n",
         "/seen.env: add it to .gitignore, or pass --allow-unignored.\n",
-        "/project/../.env is outside the folder of this conversation.\n",
         "/beside/.env is outside the folder of this conversation.\n",
         "The key was not used.\n",
         "error: The name of a key takes capitals",
@@ -153,6 +151,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
+    assert_eq!(said.matches("/.env is outside the folder of this conversation.\n").count(), 2, "{said}");
     let quoted = KEY.replace('\\', "\\\\").replace('"', "\\\"");
     assert_eq!(fs::read_to_string(project.join(".env")).unwrap(), format!("API_KEY=\"{quoted}\"\n"));
     assert!(core.call::<Held>(AboutParams::default()).await.held.is_empty(), "the turn is over");

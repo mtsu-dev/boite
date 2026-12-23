@@ -85,7 +85,7 @@ impl Folder {
         let folder = program.parent()?;
         // A link belongs to whoever turns it.
         let is_whole = program.ends_with(PROGRAM)
-            && program.canonicalize().is_ok_and(|real| real == program)
+            && host::real(program).is_ok_and(|real| real == program)
             && ["boite", "ui/index.html"].iter().all(|file| folder.join(file).is_file());
         let can_go = || host::can_write(folder) && folder.parent().is_some_and(host::can_write);
         (is_whole && can_go()).then(|| Self(folder.into()))

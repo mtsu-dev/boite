@@ -114,7 +114,7 @@ pub fn write(folder: &Path, name: &str, text: impl AsRef<[u8]>) {
 
 /// The project of a test, with a first commit.
 pub fn repository(folder: &Folder) -> PathBuf {
-    let project = folder.path().canonicalize().unwrap().join("project");
+    let project = host::real(folder.path()).unwrap().join("project");
     write(&project, "src/main.rs", "one\ntwo\n");
     write(&project, "old name.txt", "a file that will have another name\n".repeat(5));
     git(&project, &["init", "-q"]);

@@ -61,8 +61,8 @@ async fn old_ones_are_packed_and_erased_as_the_person_chose() {
     journal.execute(rename, [of["copy"].to_string()]).unwrap();
     let own = folder.path().join("own.jsonl");
     fs::rename(file("linked"), &own).unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&own, file("linked")).unwrap();
+    // Windows lets only some people do this.
+    let _ = host::link_file(&own, &file("linked"));
     core.ask::<threads::Remove>(json!({ "threadId": of["gone"] })).await;
     journal.execute("UPDATE trash SET at = at - ?1", [MONTH]).unwrap();
 

@@ -3,7 +3,6 @@
 //! It has a login of its own in the test's folder, made up, and speaks to the [`Stage`] alone. Where `claude` is not
 //! installed, the tests pass and say so.
 
-#[cfg(unix)]
 mod hooks;
 mod sessions;
 

@@ -1,8 +1,7 @@
 //! How much of a plan is left: the programs are scripts, and the whole internet is a [`Stage`].
 
 use crate::{
-    core::{Core, Folder},
-    providers::script,
+    core::{Core, Folder, script},
     stage::Stage,
 };
 use api::{

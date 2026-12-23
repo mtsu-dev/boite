@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{
     fs::OpenOptions,
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncSeekExt, AsyncWrite, AsyncWriteExt, SeekFrom},
     net::{TcpStream, lookup_host},
     sync::OnceCell,
     task::spawn_blocking,
@@ -94,8 +94,9 @@ pub async fn download(
     silence: Duration,
     mut heard: impl FnMut(u64),
 ) -> error::Result<()> {
-    let mut file = OpenOptions::new().create(true).append(true).open(to).await?;
-    let mut at = file.metadata().await?.len();
+    // Windows does not let go of what is there in a file that is only added to.
+    let mut file = OpenOptions::new().create(true).write(true).truncate(false).open(to).await?;
+    let mut at = file.seek(SeekFrom::End(0)).await?;
     if at == whole {
         return Ok(());
     }
@@ -107,7 +108,7 @@ pub async fn download(
         StatusCode::OK if at == 0 => {}
         StatusCode::OK => {
             file.set_len(0).await?;
-            at = 0;
+            at = file.seek(SeekFrom::Start(0)).await?;
         }
         StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE => {
             file.set_len(0).await?;

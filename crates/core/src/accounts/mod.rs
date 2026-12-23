@@ -24,7 +24,6 @@ use api::{
 use rusqlite::{Connection, OpenFlags};
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
 };
 use tokio::task::spawn_blocking;
@@ -282,9 +281,7 @@ async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
         })?;
         // Never what the row says: a folder of ours, or none. The folders it shares are links, which go alone.
         let folder = app.dir.join("accounts").join(account_id.to_string());
-        if folder.exists() {
-            fs::remove_dir_all(folder)?;
-        }
+        host::remove_folder(&folder)?;
         Ok(DONE)
     })
     .await?

@@ -363,7 +363,15 @@ impl Provider {
         self.is_on()?;
         match &self.found.program {
             Some(program) => Ok(program),
-            None => refuse!("{} is not installed on this machine.", self.name),
+            None => match self.profile.script() {
+                Some(script) => refuse!(
+                    "{} is not installed on this machine: PATH has only the launcher script {}, which Boite cannot \
+                     start. Install the agent's own program, or let Boite install it.",
+                    self.name,
+                    script.display()
+                ),
+                None => refuse!("{} is not installed on this machine.", self.name),
+            },
         }
     }
 

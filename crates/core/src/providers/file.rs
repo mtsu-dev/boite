@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 pub type Values = BTreeMap<String, String>;
@@ -150,6 +150,21 @@ pub struct Profile {
     pub isolation: Values,
     /// The same as [`Auth::session`], on this system. An empty list: the login is not in a file.
     pub session: Option<Vec<String>>,
+}
+
+impl Profile {
+    /// Where a name leads in `PATH`. What starts an agent there may be a script on Windows, which is no program unless
+    /// this names one itself. The error is that script, if it is all there is.
+    pub fn locate(&self, name: &str) -> Result<PathBuf, Option<PathBuf>> {
+        let is_script = |place: &Place| matches!(place.kind, Kind::File) && place.value.ends_with(".cmd");
+        if self.executable.iter().any(is_script) { host::locate(name).ok_or(None) } else { host::locate_program(name) }
+    }
+
+    /// The script that is all this machine has of it.
+    pub fn script(&self) -> Option<PathBuf> {
+        let names = self.executable.iter().filter(|place| matches!(place.kind, Kind::Path));
+        names.filter_map(|place| self.locate(&place.value).err()?).next()
+    }
 }
 
 /// What has to be there besides the executable.

@@ -185,8 +185,8 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     browser::stop(app).await;
     if ending == Ending::All {
         turns::abandon(app);
-        incognito::sweep(app);
         app.host.stop().await;
+        let _ = incognito::sweep(app).await;
     }
     // Every connection holds on to this until it said goodbye.
     let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;

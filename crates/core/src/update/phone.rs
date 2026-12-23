@@ -41,13 +41,13 @@ impl Phone {
         let Some(root) = folder("BOITE_ANDROID_SERVER_ROOT").or_else(|| beside.map(Into::into)) else {
             return Ok(None);
         };
-        let ui = folder("BOITE_UI_DIR").and_then(|ui| ui.canonicalize().ok());
+        let ui = folder("BOITE_UI_DIR").and_then(|ui| host::real(ui).ok());
         let release =
             ui.as_deref().and_then(Path::parent).context("the Boite Server app did not say which release this is")?;
         for (name, is_right) in [
             ("BOITE_DATA_DIR", dir == root.join("data")),
             ("BOITE_CLI_DIR", cli.is_some_and(|cli| cli == root.join("cli"))),
-            ("BOITE_UI_DIR", root.join("current").canonicalize().is_ok_and(|current| current == release)),
+            ("BOITE_UI_DIR", host::real(root.join("current")).is_ok_and(|current| current == release)),
         ] {
             ensure!(is_right, "{name} is not that of the Boite Server app in {}", root.display());
         }

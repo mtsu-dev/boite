@@ -255,7 +255,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("boite-checkpoints-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
-        let folder = folder.canonicalize().unwrap();
+        let folder = host::real(folder).unwrap();
         let write = |name: &str, text: &str| {
             fs::create_dir_all(folder.join(name).parent().unwrap()).unwrap();
             fs::write(folder.join(name), text).unwrap();

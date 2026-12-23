@@ -20,6 +20,9 @@ use std::{
     path::Path,
 };
 
+/// Git quotes it, and Windows takes no tab.
+const RENAMED: &str = if cfg!(windows) { "new name é.txt" } else { "new\tname é.txt" };
+
 async fn add_project(core: &Core, path: &Path) -> Project {
     core.ask::<projects::Add>(json!({ "path": path })).await
 }
@@ -42,6 +45,14 @@ async fn worktrees(core: &Core, project: &Project) -> Vec<Worktree> {
     core.ask::<worktrees::List>(json!({ "projectId": project.id })).await
 }
 
+/// Takes the folder of a conversation away. On Windows nobody can while its agent works in there.
+async fn remove_folder(core: &Core, thread: &Thread) {
+    if cfg!(windows) {
+        core.ask::<api::resources::KillTree>(json!({ "threadId": thread.id })).await;
+    }
+    host::remove_folder(Path::new(&thread.cwd)).unwrap();
+}
+
 #[tokio::test]
 async fn changes_and_files_are_shown_as_they_are() {
     let folder = Folder::new();
@@ -50,14 +61,14 @@ async fn changes_and_files_are_shown_as_they_are() {
     let id = core.thread(&folder).await.id;
 
     write(&project, "src/main.rs", "one\nTWO\nthree\n");
-    git(&project, &["mv", "old name.txt", "new\tname é.txt"]);
+    git(&project, &["mv", "old name.txt", RENAMED]);
     write(&project, "notes/deep.md", "# Notes\n");
     let status = core.ask::<git::Status>(json!({ "threadId": id })).await;
     let mut seen: Vec<_> =
         status.changes.iter().map(|change| (&*change.path, change.status, change.additions)).collect();
     seen.sort_unstable_by_key(|(path, ..)| *path);
     let expected = [
-        ("new\tname é.txt", GitChangeStatus::Renamed, Some(0)),
+        (RENAMED, GitChangeStatus::Renamed, Some(0)),
         ("notes/", GitChangeStatus::Untracked, None),
         ("src/main.rs", GitChangeStatus::Modified, Some(2)),
     ];
@@ -68,7 +79,7 @@ async fn changes_and_files_are_shown_as_they_are() {
     assert_eq!((&diff["oldText"], &diff["newText"]), (&json!("one\ntwo\n"), &json!("one\nTWO\nthree\n")));
 
     let list = core.ask::<files::List>(json!({ "threadId": id })).await;
-    assert_eq!(list.iter().map(|entry| &*entry.name).collect::<Vec<_>>(), [".git", "notes", "src", "new\tname é.txt"]);
+    assert_eq!(list.iter().map(|entry| &*entry.name).collect::<Vec<_>>(), [".git", "notes", "src", RENAMED]);
 
     let read = async |path: &str| core.ask::<files::Read>(json!({ "threadId": id, "path": path })).await;
     let FileContent { content: Content::Text { .. }, .. } = read("src/main.rs").await else { panic!() };
@@ -84,18 +95,15 @@ async fn changes_and_files_are_shown_as_they_are() {
     for path in ["../data/core.json", "/etc/passwd"] {
         core.refused::<files::List>(json!({ "threadId": id, "path": path })).await;
     }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(folder.data(), project.join("way out")).unwrap();
-        core.refused::<files::Read>(json!({ "threadId": id, "path": "way out/core.json" })).await;
-        // An address stands for the file somebody was allowed to read, not for what takes its place.
-        write(&project, "media/sound.wav", b"RIFF and more");
-        let FileContent { content: Content::Audio(sound), .. } = read("media/sound.wav").await else { panic!() };
-        fs::rename(project.join("media"), project.join("moved")).unwrap();
-        fs::write(folder.data().join("sound.wav"), "private").unwrap();
-        std::os::unix::fs::symlink(folder.data(), project.join("media")).unwrap();
-        assert_eq!(fetch(&core.url, &sound.url, "").0, "404");
-    }
+    host::link_folder(&folder.data(), &project.join("way out")).unwrap();
+    core.refused::<files::Read>(json!({ "threadId": id, "path": "way out/core.json" })).await;
+    // An address stands for the file somebody was allowed to read, not for what takes its place.
+    write(&project, "media/sound.wav", b"RIFF and more");
+    let FileContent { content: Content::Audio(sound), .. } = read("media/sound.wav").await else { panic!() };
+    fs::rename(project.join("media"), project.join("moved")).unwrap();
+    fs::write(folder.data().join("sound.wav"), "private").unwrap();
+    host::link_folder(&folder.data(), &project.join("media")).unwrap();
+    assert_eq!(fetch(&core.url, &sound.url, "").0, "404");
     core.stop().await;
 }
 
@@ -193,11 +201,11 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
     assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
 
-    fs::remove_dir_all(&thread.cwd).unwrap();
+    remove_folder(&core, &thread).await;
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
     assert!(Path::new(&thread.cwd).join("src/main.rs").exists());
 
-    fs::remove_dir_all(&thread.cwd).unwrap();
+    remove_folder(&core, &thread).await;
     git(&path, &["worktree", "prune"]);
     git(&path, &["branch", "-D", "mine"]);
     let turn = core.turn(thread.id, "and again").await;

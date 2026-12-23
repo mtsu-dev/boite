@@ -144,7 +144,7 @@ async fn a_window_is_shown_to_an_agent_once_a_person_allows_its_program() {
     let Some(mut screen) = Screen::open(&["xmessage"]) else { return };
     let folder = Folder::new();
     let (mut core, thread, id) = begun(&folder, &mut screen).await;
-    let project = folder.path().canonicalize().unwrap().join("project");
+    let project = host::real(folder.path()).unwrap().join("project");
 
     // Its title is told neither in the list nor by a search.
     let listed = ran(&mut core, thread.id, "boite window list").await;

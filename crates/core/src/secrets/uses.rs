@@ -156,31 +156,25 @@ fn inside(cwd: &Path, path: &str) -> Result<PathBuf> {
     let (Some(folder), Some(name)) = (wanted.parent(), wanted.file_name()) else {
         refuse!("{path:?} is not a file.");
     };
-    let Ok(folder) = folder.canonicalize() else { refuse!("The folder of {path} does not exist.") };
+    let Ok(folder) = host::real(folder) else { refuse!("The folder of {path} does not exist.") };
     let file = match folder.join(name) {
-        file if file.is_file() => file.canonicalize()?,
+        file if file.is_file() => host::real(&file)?,
         // To open one that leads nowhere would make what it leads to, wherever that is.
         file if file.is_symlink() => refuse!("{path} is a link, and not to a file."),
         file if file.exists() => refuse!("{path} is not a file."),
         file => file,
     };
-    if !file.starts_with(cwd.canonicalize()?) {
+    if !file.starts_with(host::real(cwd)?) {
         refuse!("{path} is outside the folder of this conversation.");
     }
-    Ok(plain(file))
-}
-
-/// Without the start that only the system understands and other programs do not.
-fn plain(path: PathBuf) -> PathBuf {
-    let short = path.to_str().and_then(|path| path.strip_prefix(r"\\?\")).filter(|path| !path.starts_with("UNC"));
-    short.map(PathBuf::from).unwrap_or(path)
+    Ok(file)
 }
 
 /// Where a command runs, which is in the folder of its conversation.
 fn folder(cwd: &Path, asked: &Path) -> Result<PathBuf> {
     let asked = cwd.join(asked);
-    let Ok(folder) = asked.canonicalize() else { refuse!("{} does not exist.", asked.display()) };
-    if !folder.starts_with(cwd.canonicalize()?) {
+    let Ok(folder) = host::real(&asked) else { refuse!("{} does not exist.", asked.display()) };
+    if !folder.starts_with(host::real(cwd)?) {
         refuse!(
             "{} is outside the folder of this conversation. Run it from {}, and name a program elsewhere by its whole \
              path. The key was not used.",
@@ -188,7 +182,7 @@ fn folder(cwd: &Path, asked: &Path) -> Result<PathBuf> {
             cwd.display()
         );
     }
-    Ok(plain(folder))
+    Ok(folder)
 }
 
 /// Runs a command with the value in a variable of it, or with the value to read when it names none.

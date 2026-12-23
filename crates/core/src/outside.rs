@@ -52,14 +52,14 @@ struct Folder {
 impl Folder {
     fn of(project: &Project) -> Self {
         let path = PathBuf::from(&project.path);
-        Self { real: path.canonicalize().unwrap_or_else(|_| path.clone()), path }
+        Self { real: host::real(&path).unwrap_or_else(|_| path.clone()), path }
     }
 
     /// Whether a conversation began here. One that does not say is where its file is.
     fn has(&self, past: &Past) -> bool {
         past.cwd.as_ref().is_none_or(|cwd| {
             let cwd = Path::new(cwd);
-            cwd == self.path || cwd.canonicalize().is_ok_and(|real| real == self.real)
+            cwd == self.path || host::real(cwd).is_ok_and(|real| real == self.real)
         })
     }
 }
@@ -129,7 +129,7 @@ async fn list(ctx: Ctx, ProjectParams { project_id }: ProjectParams) -> Result<V
             let home = accounts::home(app, &account)?;
             let titles = codex_titles(&home);
             for kept in kept(protocol, &home, Some([&folder.path, &folder.real])) {
-                let file = kept.file.canonicalize().unwrap_or_else(|_| kept.file.clone());
+                let file = host::real(&kept.file).unwrap_or_else(|_| kept.file.clone());
                 let known = found.entry(file).or_insert_with(|| glance(protocol, &kept, &folder, &titles, &account));
                 if let Some(known) = known.as_mut().filter(|known| !known.account_ids.contains(&account.id)) {
                     known.account_ids.push(account.id);

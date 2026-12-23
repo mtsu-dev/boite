@@ -3,6 +3,7 @@
 mod awake;
 mod changes;
 pub mod desktop;
+mod files;
 mod firewall;
 mod group;
 pub mod machine;
@@ -13,22 +14,27 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
+pub use files::{hold, identity, is_at, is_held, open_up, real};
 pub use firewall::Firewall;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
-pub use tree::{Tree, identity};
+pub use tree::Tree;
 
 use super::{Driven, short_name};
 use crate::{command::locate, frame::Exit};
 use anyhow::{Context, Result};
 use std::{
-    env, fs, io,
+    env, fs,
+    future::Future as _,
+    io,
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
+    pin::pin,
     process::{ExitStatus, Stdio},
     ptr::null_mut,
+    task::{self, Poll, Waker},
     time::UNIX_EPOCH,
 };
 use tokio::{
@@ -36,7 +42,7 @@ use tokio::{
     process::Command,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation},
+    Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, MAX_PATH, SetHandleInformation},
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
@@ -91,7 +97,9 @@ pub fn path_of(bytes: &[u8]) -> PathBuf {
 /// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     let mut command = std::process::Command::new("cmd");
-    command.args(["/d", "/c", "mklink", "/J"]).arg(to).arg(from).creation_flags(CREATE_NO_WINDOW);
+    // `mklink` takes what follows a `/` for an option.
+    let plain = |path: &Path| path.components().collect::<PathBuf>();
+    command.args(["/d", "/c", "mklink", "/J"]).arg(plain(to)).arg(plain(from)).creation_flags(CREATE_NO_WINDOW);
     let made = command.stdin(Stdio::null()).output()?;
     if made.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&made.stderr))) }
 }
@@ -203,7 +211,12 @@ fn inherited() -> io::Result<(NamedPipeServer, fs::File)> {
     let theirs = fs::File::options().read(true).write(true).open(&name)?;
     // SAFETY: the handle is open.
     checked(unsafe { SetHandleInformation(theirs.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
-    Ok((ours, theirs))
+    // The other end is there already. Until ours asks, it neither reads nor writes.
+    let met = pin!(ours.connect()).poll(&mut task::Context::from_waker(Waker::noop()));
+    match met {
+        Poll::Ready(met) => met.map(|()| (ours, theirs)),
+        Poll::Pending => Err(io::ErrorKind::NotConnected.into()),
+    }
 }
 
 /// The browsers this system may have, the one that updates itself first. Edge comes with Windows.
@@ -254,6 +267,10 @@ fn copy(program: &Path, folder: &Path) -> io::Result<PathBuf> {
     let about = fs::metadata(program)?;
     let written = about.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let copy = folder.join(format!("boite-host-{:x}-{written:x}.exe", about.len()));
+    // Windows starts nothing whose path is longer than that.
+    if copy.as_os_str().len() >= MAX_PATH as usize {
+        return Err(io::ErrorKind::InvalidFilename.into());
+    }
     fs::create_dir_all(folder)?;
     // The copies of other versions. Windows keeps the one that still runs.
     for older in fs::read_dir(folder)?.flatten().filter(|file| file.path() != copy) {
@@ -286,6 +303,12 @@ pub fn names(program: &str) -> impl Iterator<Item = String> + use<> {
 
 pub fn is_program(path: &Path) -> bool {
     path.is_file()
+}
+
+/// Whether another program has to read it to start it.
+pub fn is_script(path: &Path) -> bool {
+    let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    matches!(&*ending, "cmd" | "bat" | "ps1")
 }
 
 pub fn exit(status: ExitStatus) -> Exit {

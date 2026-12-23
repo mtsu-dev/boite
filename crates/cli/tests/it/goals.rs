@@ -1,6 +1,6 @@
 //! What a conversation does beside its turns, and between them.
 
-use crate::core::{Core, Folder, words};
+use crate::core::{Core, Folder, soon, words};
 use api::{
     ThreadId,
     activity::{Activity, ActivityChanged, ControlActivity, SetActivity},
@@ -253,6 +253,7 @@ async fn an_incognito_conversation_leaves_nothing() {
     assert!(Path::new(&hidden.cwd).is_dir());
     let core = Core::start_with(&folder, [("BOITE_DRAFTS_DIR", drafts)]).await;
     assert!(core.attempt::<api::threads::Get>(json!({ "threadId": hidden.id })).await.is_err());
-    assert_eq!((left(hidden.id), root.exists()), (0, false));
+    assert_eq!(left(hidden.id), 0);
+    soon("its folder goes", async || !root.exists()).await;
     core.stop().await;
 }
