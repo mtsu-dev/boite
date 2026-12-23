@@ -290,6 +290,20 @@ export function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<voi
   });
 }
 
+/**
+ * Sends what `core` keeps for that machine and waits until it took it all. `flush` alone
+ * returns at once while a send the outbox started by itself is still on its way, so a
+ * check right after it can run before that send lands.
+ */
+export async function delivered(core: Core, coreId: string): Promise<void> {
+  const { remote } = core.delegation;
+  await remote.flush(coreId);
+  await waitFor(() => {
+    const { reports, stops } = remote.waiting(coreId);
+    return reports + stops === 0;
+  });
+}
+
 /** Windows holds the journal files a moment after close; a few retries beat a flaky teardown. */
 export async function removeDir(dir: string, attempts = 20): Promise<void> {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
