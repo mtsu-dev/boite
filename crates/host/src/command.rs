@@ -33,19 +33,19 @@ impl Finished {
 
 /// The program a name stands for: the first one `PATH` leads to.
 pub fn locate(name: &str) -> Option<PathBuf> {
-    places(name, &env::var_os("PATH")?).next()
+    within(name, &env::var_os("PATH")?).next()
 }
 
 /// The same, on a `PATH` of its own.
 pub fn locate_on(name: &str, path: &OsStr) -> Option<PathBuf> {
-    places(name, path).next()
+    within(name, path).next()
 }
 
 /// The same for what is started with arguments of its own, which `cmd` would take apart: the scripts that start a
 /// program on Windows are passed over. The error is the first of them, if there is nothing else of that name.
 pub fn locate_program(name: &str) -> Result<PathBuf, Option<PathBuf>> {
     let path = env::var_os("PATH").unwrap_or_default();
-    places(name, &path).find(|path| !crate::os::is_script(path)).ok_or_else(|| locate(name))
+    within(name, &path).find(|path| !crate::os::is_script(path)).ok_or_else(|| locate(name))
 }
 
 /// All that a name stands for, the first one first.
@@ -53,7 +53,7 @@ pub fn places(name: &str) -> impl Iterator<Item = PathBuf> {
     within(name, &env::var_os("PATH").unwrap_or_default())
 }
 
-fn within(name: &str, path: &OsStr) -> impl Iterator<Item = PathBuf> {
+fn within<'a>(name: &'a str, path: &OsStr) -> impl Iterator<Item = PathBuf> + use<'a> {
     let folders: Vec<_> = env::split_paths(path).collect();
     let all = folders.into_iter().flat_map(move |folder| crate::os::names(name).map(move |name| folder.join(name)));
     all.filter(|path| crate::os::is_program(path))
