@@ -218,7 +218,8 @@ async fn a_long_conversation_is_read_page_by_page() {
         [ids(&read("from", &json!(0)).await["messages"]), ids(&older["messages"]), ids(&last["messages"])].concat();
     assert_eq!((all.len(), ids(&older["turns"]), &older["offset"]), (6, vec![json!(turns[1])], &json!(2)));
     assert_eq!((&older["before"], &older["after"]), (&all[2], &all[3]));
-    assert_eq!(read("after", &all[3]).await["messages"], last["messages"]);
+    let newer = read("after", &all[3]).await;
+    assert_eq!((&newer["messages"], &newer["before"]), (&last["messages"], &Value::Null));
     assert_eq!(read("from", &json!(6)).await["offset"], 6);
 
     // A person comes back to what they were reading.

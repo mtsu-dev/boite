@@ -92,7 +92,8 @@ pub fn asked(view: &View, asked: &ListParams) -> Result<Page> {
     let reader = Reader { app: view.app, db: view, running: view.live.get(thread), thread, light };
     let found = reader.page(at, Size { messages: asked.limit, bytes: asked.max_bytes })?;
     Ok(Page {
-        before: found.before(),
+        // Whoever goes down has what comes before these.
+        before: found.before().filter(|_| asked.after.is_none()),
         after: found.after(),
         offset: found.offset,
         messages: found.rows.into_iter().map(|row| row.message).collect(),
