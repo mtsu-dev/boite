@@ -27,16 +27,20 @@ use tokio::{
 /// Longer than anything here takes, even on a machine that does ten other things.
 pub const PATIENCE: Duration = Duration::from_secs(90);
 
-/// What would lead a core to the real folders of whoever runs the tests, where it writes links.
-const PROFILES: [&str; 8] = [
+/// What would lead a core to the real folders of whoever runs the tests, where it writes links, or to the agents there.
+const PROFILES: [&str; 12] = [
+    "BUN_INSTALL",
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "GEMINI_HOME",
     "GROK_HOME",
+    "NPM_CONFIG_PREFIX",
     "PI_CODING_AGENT_DIR",
+    "PNPM_HOME",
     "VIBE_HOME",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
+    "npm_config_prefix",
 ];
 
 /// A core that runs, and a client of it.
@@ -90,17 +94,12 @@ impl Core {
     /// The Boite that this one takes over from, where it is installed, or where `BOITE_SHIPPED_CORE` says: it has to
     /// get on with it.
     pub async fn shipped(folder: &Folder) -> Option<Self> {
-        Self::shipped_with(folder, []).await
-    }
-
-    pub async fn shipped_with(folder: &Folder, own: impl IntoIterator<Item = (&str, String)>) -> Option<Self> {
         let installed = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/lib/boite/boite-core"));
         let program = std::env::var_os("BOITE_SHIPPED_CORE").map(PathBuf::from).or_else(installed)?;
-        let nowhere = "http://127.0.0.1:9";
+        let nowhere = ["BOITE_ANNOUNCEMENTS_URL", "BOITE_MODEL_PRICES_URL", "BOITE_TELEMETRY_URL"];
         let mut command = Command::new(&program);
-        command.args(["--port", "0"]).env("PATH", "/usr/bin:/bin").env("BOITE_KEEPER", "0");
-        let addresses = ["BOITE_ANNOUNCEMENTS_URL", "BOITE_MODEL_PRICES_URL", "BOITE_TELEMETRY_URL"];
-        let env = addresses.map(|name| (name, nowhere.to_string())).into_iter().chain(own);
+        command.args(["--port", "0"]).env("BOITE_KEEPER", "0");
+        let env = nowhere.map(|name| (name, "http://127.0.0.1:9".to_string()));
         if program.exists() { Some(Self::run(command, folder, env).await) } else { None }
     }
 
@@ -116,6 +115,7 @@ impl Core {
             .env("BOITE_WEB", "127.0.0.1:9")
             .env("HOME", &home)
             .env("USERPROFILE", &home)
+            .env("PATH", folder.programs())
             // Nothing here is worth keeping the machine of a developer awake.
             .env("BOITE_KEEP_AWAKE", "0")
             // Nor worth an address that others reach.
