@@ -210,7 +210,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
         let _ = incognito::sweep(app).await;
     }
     // Every connection holds on to this until it said goodbye.
-    let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;
+    let _ = tokio::join!(timeout(Duration::from_secs(1), app.ending.closed()), app.telemetry.close());
     drop(here);
     if ending != Ending::All {
         // The host goes on with the agents. A voice model is of no use to anybody, and holds gigabytes and our file.
@@ -275,19 +275,21 @@ impl Server {
                     .flatten()
                     .unwrap_or_else(|| reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." })))
             }
-            (&Method::GET, "/health") => reply(
-                StatusCode::OK,
-                &json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null }),
-            ),
+            (_, "/health") => {
+                // Whoever asks from elsewhere is only told that it is there.
+                let near = self.origin(request.headers(), from).is_none();
+                let info =
+                    json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null });
+                reply(StatusCode::OK, &if near { info } else { json!({ "ok": true }) })
+            }
             (method, "/shutdown" | "/shutdown-for-update" | IF_IDLE) if method != Method::POST => {
-                let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path takes a POST." }));
+                let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "POST only" }));
                 answer.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
                 answer
             }
             (_, "/shutdown" | "/shutdown-for-update" | IF_IDLE) => self.end(&request, from),
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::POST, contacts::JOIN) | (&Method::GET, contacts::LINK) => self.contact(request, from, door).await,
-            (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
             (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
@@ -401,7 +403,7 @@ impl Server {
         let is_now = path == "/shutdown";
         let pid = request.uri().query().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("pid=")));
         if !is_now && pid != Some(&self.info.pid.to_string()) {
-            return no(StatusCode::PRECONDITION_FAILED, "pid must name the process of this core.");
+            return no(StatusCode::PRECONDITION_FAILED, "pid must name this core process");
         }
         if path == IF_IDLE && (ending == Some(Ending::All) || ending.is_none() && self.is_busy()) {
             return no(StatusCode::CONFLICT, "Agents are at work. Try again once they are done.");

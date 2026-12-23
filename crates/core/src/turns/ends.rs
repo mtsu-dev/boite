@@ -19,9 +19,13 @@ use crate::{
     artifacts::answers,
     asks, background, browser, checkpoints,
     error::Result,
-    gateway, goals, letters, logs, messages, mochis, moves, pulls, push, secrets,
+    gateway, goals, letters,
+    logs::story,
+    messages, mochis, moves, pulls, push, secrets,
     store::Tx,
-    team, titles,
+    talk, team,
+    telemetry::Fact,
+    titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -65,6 +69,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         }
     })?;
     let account = turn.execution.account_id;
+    story::attempt_ended(&turn, &end);
     match end {
         End::Said(Outcome::Done) => {
             set_status(tx, account, AccountStatus::Ok)?;
@@ -173,9 +178,11 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     }
     let ended = turn.clone();
     tx.then(move |app| {
-        logs::turn(&ended);
+        story::finished(&ended);
         app.providers.ended.notify_waiters();
     });
+    let (app, ended) = (tx.app, turn.clone());
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Turn(&ended)));
     browser::turn_ends(tx, turn.thread_id);
     tx.emit(&Finished(turn.clone()));
 
@@ -200,6 +207,10 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
     })?;
     titles::consider(tx, thread)?;
+    // Whoever stopped it, letters do not start it again before somebody writes.
+    if status == TurnStatus::Stopped && turn.started_at.is_some() && rest.is_empty() {
+        talk::stopped(tx, thread)?;
+    }
     compact::consider(tx, thread)?;
     // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
     if agent::rested(tx, &turn)? {
@@ -237,7 +248,8 @@ fn carry_over(tx: &mut Tx, thread: ThreadId, how: TurnStatus) -> Result<()> {
         if how == TurnStatus::Stopped && !is_letters {
             continue;
         }
-        let mut next = new_turn(&thread, tx.now, is_letters.then_some(Operation::Delegation));
+        let operation = if is_letters { Some(letters::back(tx, message)?) } else { None };
+        let mut next = new_turn(&thread, tx.now, operation);
         next.queued_at = messages::move_to(tx, message, next.id)?;
         tx.put(&next)?;
     }

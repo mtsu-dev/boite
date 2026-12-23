@@ -28,7 +28,9 @@ impl Request {
         let Some(made) = turns::made::<String>(db, Some(&self.name))? else { return Ok(None) };
         match made.split_once(' ') {
             Some((id, said)) if said == self.said => Ok(Some(id.into())),
-            _ => refuse!("requestId already used for different content"),
+            _ => {
+                refuse!({ "field": "requestId", "expected": "a fresh id" }, "requestId already used for different content")
+            }
         }
     }
 

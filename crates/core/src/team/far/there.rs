@@ -16,7 +16,7 @@ use crate::{
     store::{Document, Row, Tx, View},
     team::{
         asking::{made, may_write},
-        models,
+        chosen::{self, Chosen},
         spawn::{Wanted, may_spawn},
     },
     titles, token, turns, words,
@@ -154,14 +154,14 @@ pub async fn route(app: &'static App, parent: &Thread, to: &Member, wanted: &Wan
     let chosen = if strict {
         let known = catalog(app, parent, to).await?;
         let there = format!("boite delegate models --machine {}", app.read(|view| called(view, to))?);
-        models::choose_among(&config, parent, wanted, &known).map_err(|error| match error {
+        chosen::choose_among(&config, parent, wanted, &known).map_err(|error| match error {
             Error::Refused(reason) => Error::Refused(reason.replace("boite delegate models", &there)),
             error => error,
         })?
     } else {
-        models::route(&config, parent, wanted, &Models::default())?
+        chosen::route(&config, parent, wanted, &Models::default())?
     };
-    let models::Chosen { profile_id, provider_id, model, effort, speed, .. } = chosen;
+    let Chosen { profile_id, provider_id, model, effort, speed, .. } = chosen;
     Ok((Route { provider_id, model, effort, speed, strict }, profile_id))
 }
 
@@ -242,11 +242,12 @@ pub async fn say(ctx: Ctx, away: Away, asked: SendParams) -> Result<Letter> {
         let letter = Letter {
             to: Address { core_id: now.machine.clone(), thread_id: child.into() },
             to_title: now.thread().transpose()?.map_or(now.title, |thread| thread.title),
+            to_project: now.state.as_ref().and_then(|state| state.project.clone()),
             to_machine: now.name,
             // That machine has it, and has its agent read it.
             status: LetterStatus::Delivered,
             answered: receipt.answered,
-            ..letters::new(tx, letters::name(), origin, &from, &from, text)
+            ..letters::of_team(tx, letters::name(), origin, &from, &from, text)?
         };
         letters::write(tx, &letter)?;
         turns::remember(tx, Some(&key), &letter.id)?;

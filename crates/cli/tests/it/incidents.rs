@@ -10,6 +10,8 @@ use api::{
     threads::Thread,
     turns::Finished,
 };
+#[cfg(unix)]
+use client::Client;
 use serde_json::{Value, json};
 
 fn scope(thread: &Thread) -> Scope {
@@ -93,6 +95,32 @@ async fn an_agent_reports_takes_and_resolves_what_went_wrong() {
     assert!(core.hear::<Changed>(|told| told.change == Action::Reopened).await.critical);
     let (said, _) = run(&mut core, &thread, "incidents show 1").await;
     assert!(said.contains("Owner reopened open: It broke again"), "{said}");
+    core.stop().await;
+}
+
+/// The agent of another project hears nothing of it, and what comes after shows that it would have.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_hears_of_its_own_project_only() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (thread, other) = (core.thread(&folder).await, Folder::new());
+    let elsewhere = core.thread(&other).await;
+    allow(&core).await;
+    core.prompt(elsewhere.id, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
+    core.hear::<api::questions::Asked>(|_| true).await;
+    let token = core.last_words(elsewhere.id).await.trim().to_string();
+    let (_agent, _, mut events) = Client::connect(&core.url, &token, "test").await.unwrap();
+    for (of, title) in [(&thread, "Not for you"), (&elsewhere, "Yours")] {
+        core.call::<Create>(CreateParams { scope: scope(of), title: title.into(), ..CreateParams::default() }).await;
+    }
+    let told = loop {
+        let told = events.next().await.expect("the core still runs");
+        if told.is::<Changed>() {
+            break told.read::<Changed>().unwrap();
+        }
+    };
+    assert_eq!((&*told.incident.title, told.project_id), ("Yours", elsewhere.project_id.unwrap()));
     core.stop().await;
 }
 

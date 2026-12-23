@@ -204,9 +204,23 @@ fn may_reach(from: &Thread, own: &Config, to: &Thread, theirs: &Config, reach: R
 }
 
 const NOWHERE: &str = "recipient is unavailable or coordination is disabled";
-const OUT_OF_REACH: &str = "the setting coordinationReach is \"project\" on this machine, which keeps this thread from \
-    another project of this machine; ask the owner to open it with: boite settings request coordinationReach machine \
-    --why \"<reason>\"";
+
+/// Why the setting keeps a conversation from another one, and what the agent may ask the owner for.
+macro_rules! out_of_reach {
+    ($now:literal, $from:literal, $wanted:literal) => {
+        concat!(
+            "the setting coordinationReach is \"",
+            $now,
+            "\" on this machine, which keeps this thread from ",
+            $from,
+            "; ask the owner to open it with: boite settings request coordinationReach ",
+            $wanted,
+            " --why \"<reason>\""
+        )
+    };
+}
+pub(crate) use out_of_reach;
+const OUT_OF_REACH: &str = out_of_reach!("project", "another project of this machine", "machine");
 
 /// How far the agent of a conversation reaches. That of the Operator speaks for the others, under the rules of contacts.
 fn reach(db: &Db, from: ThreadId) -> Result<Reach> {
@@ -260,20 +274,22 @@ fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
     let mut letters = letters::all(db, shown, (id, api::letters::NEVER, SHOWN))?;
     letters.reverse();
     let hour = Time::now() - HOUR;
-    let count = |end: &str| {
-        let sql = format!(
-            "SELECT count(*) FROM letters WHERE {end} = ?1 AND data ->> 'createdAt' > ?2 AND data ->> 'expiresAt' < ?3"
-        );
-        db.one::<u32>(&sql, (id, hour, api::letters::NEVER)).map(Option::unwrap_or_default)
-    };
+    let count = |sql: &str| db.one::<u32>(sql, (id, hour)).map(Option::unwrap_or_default);
     Ok(Talk {
         own: Address { core_id: HERE.into(), thread_id: id.into() },
         auto_paused: config.paused && stopped,
         config,
         messages: letters.into_iter().map(|letter| seen(db, &thread, letter)).collect::<Result<_>>()?,
-        sent: count("sender")?,
+        sent: count(
+            // What the core wrote of its own has no end.
+            "SELECT count(*) FROM letters WHERE sender = ?1 AND data ->> 'createdAt' > ?2
+                AND data ->> 'expiresAt' < 9007199254740991",
+        )?,
         send_limit: None,
-        wakes: count("reader")?,
+        wakes: count(
+            "SELECT count(*) FROM turns WHERE thread = ?1 AND data ->> 'queuedAt' > ?2
+                       AND data -> 'execution' ->> 'operation' = 'coordination'",
+        )?,
         wake_limit: None,
         requests: contacts::requests(db, id)?,
     })

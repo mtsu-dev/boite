@@ -4,7 +4,7 @@
 //! same the other way with what the agent writes. The journal hears of everything first: whatever moment the core
 //! stops at, the [next one](super::restart) goes on from there.
 
-mod agent;
+pub(super) mod agent;
 mod due;
 mod over;
 
@@ -86,6 +86,7 @@ pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.then(move |app| {
         if let Some(followed) = app.sessions.lock().remove(&thread) {
             followed.leave();
+            app.mcp.leave(thread);
         }
     });
     lost(tx, thread, "This conversation was deleted.", Again::IfAsked)?;
@@ -108,6 +109,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
             }
             app.write(|tx| lost(tx, thread, &why, Again::AfterError))
         });
+        app.mcp.leave(thread);
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
         let waits = closed.and_then(|()| app.read(|view| is_waiting(view, thread)));
@@ -182,7 +184,9 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
         servers,
         ..Session::default()
     };
-    accounts::outfit(app, db, &account, session)
+    let (protocol, mut session, env) = accounts::outfit(app, db, &account, session)?;
+    session.servers.extend(mcp::own::entries(app, protocol, &session));
+    Ok((protocol, session, env))
 }
 
 /// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, the

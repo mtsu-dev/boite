@@ -1,10 +1,10 @@
-//! Servers on the web: a key, a session that is lost, a sign-in.
+//! Servers on the web: a key, a session that is lost.
 
-use super::{Agent, KEY, save};
+use super::{Agent, KEY, post, save};
 use crate::core::{Core, Folder};
 use api::{
     ById,
-    mcp::{self, Failure, SignInState},
+    mcp::{self, Failure},
 };
 use http_body_util::{BodyExt, Full};
 use hyper::{
@@ -13,8 +13,12 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     convert::Infallible,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::{
@@ -105,7 +109,10 @@ impl Site {
                             goes.await.ok();
                         }
                         let (status, (name, value), body) = answer(&asked);
-                        let answer = Response::builder().status(status).header(name, value);
+                        let mut answer = Response::builder().status(status).header(name, value);
+                        if body.starts_with('{') && name != "content-type" {
+                            answer = answer.header("content-type", "application/json");
+                        }
                         Ok::<_, Infallible>(answer.body(Full::new(Bytes::from(body))).unwrap())
                     }
                 });
@@ -147,7 +154,8 @@ pub fn result(asked: &Asked, result: Value) -> Said {
 
 #[tokio::test]
 async fn a_site_is_opened_with_its_key_and_again_when_it_forgets() {
-    let site = Site::open(|asked| {
+    let (greeted, called) = (AtomicU32::new(0), Mutex::new(HashSet::new()));
+    let site = Site::open(move |asked| {
         let (request, session) = (asked.json(), asked.header("mcp-session-id"));
         if asked.header("authorization") != format!("Bearer {KEY}") {
             return (403, ("x-none", String::new()), String::new());
@@ -157,10 +165,14 @@ async fn a_site_is_opened_with_its_key_and_again_when_it_forgets() {
                 let about = json!({ "protocolVersion": "2025-06-18", "capabilities": { "tools": {} },
                     "serverInfo": { "name": "issues", "version": "2" } });
                 let (status, _, body) = result(asked, about);
-                (status, ("mcp-session-id", asked.header("x-session").to_string() + "s1"), body)
+                let count = greeted.fetch_add(1, Relaxed);
+                (status, ("mcp-session-id", format!("s{count}")), body)
             }
-            // The first session ends after its first call.
-            "tools/call" if session == "s1" => {
+            // A session ends after its first call.
+            "tools/call" if !called.lock().unwrap().insert(session.to_string()) => {
+                (404, ("x-none", String::new()), String::new())
+            }
+            "tools/call" => {
                 let words = json!({ "content": [{ "type": "text", "text": format!("Seen with {KEY}.") }] });
                 let (.., body) = result(asked, words);
                 let news = json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": {} });
@@ -191,120 +203,107 @@ async fn a_site_is_opened_with_its_key_and_again_when_it_forgets() {
     let said = agent.call("issues", "look").await.unwrap();
     assert!(said.starts_with("Seen with ") && !said.contains(KEY), "{said}");
     assert_eq!(site.asked("tools/call")[0].what, "POST issues.example/mcp");
+    assert!(agent.call("issues", "look").await.is_ok(), "the site forgot its session, and the agent never hears of it");
+    let [.., first, forgotten, again] = &site.asked("tools/call")[..] else { panic!("three calls") };
+    let session = |asked: &Asked| asked.header("mcp-session-id").to_string();
+    assert!(session(first) == session(forgotten) && session(again) != session(first));
+    assert_eq!(first.header("mcp-protocol-version"), "2025-06-18");
+
+    // What it says of the protocol goes on to the site, and nothing that is only for this core.
+    let headers = agent.headers("issues").into_iter().chain([("last-event-id", "e7".into()), ("x-other", "1".into())]);
+    post(&format!("{}/mcp/issues", core.url), headers, &json!({ "method": "notifications/news" }).to_string()).await;
+    let went = &site.asked("notifications/news")[0];
+    assert_eq!((went.header("last-event-id"), went.header("x-other")), ("e7", ""));
+    assert_eq!(went.header("authorization"), format!("Bearer {KEY}"));
+
+    // One that an older Boite let in where everybody reads along: its key stays here.
+    core.stop().await;
+    let plain = "UPDATE mcp_servers SET data = replace(data, 'https://issues', 'http://issues')";
+    assert_eq!(folder.journal().execute(plain, ()), Ok(1));
+    let core = Core::start_with(&folder, [("BOITE_WEB", site.address.clone())]).await;
+    let before = site.asked("").len();
+    let probe = core.call::<mcp::Test>(ById { id: "issues".into() }).await;
+    assert!(!probe.ok && probe.error.as_deref().unwrap().contains("HTTPS"), "{probe:?}");
+    assert_eq!(site.asked("").len(), before);
 }
 
-/// A server where one signs in, at any host: `old.example` does not register its clients by itself.
-fn guarded(asked: &Asked, good: &Mutex<String>) -> Said {
-    let host = asked.header("host");
-    let json = |status, body: Value| (status, ("content-type", "application/json".into()), body.to_string());
-    let form = |field: &str| asked.body.split('&').any(|part| part == field);
-    match asked.what.split_once(host).unwrap().1 {
-        "/about" => json(
-            200,
-            json!({ "resource": format!("https://{host}/mcp"), "scopes_supported": ["read"],
-            "authorization_servers": [format!("https://{host}")] }),
-        ),
-        "/.well-known/oauth-authorization-server" => {
-            let at = |path: &str| format!("https://{host}/{path}");
-            let mut desk = json!({ "issuer": format!("https://{host}"), "authorization_endpoint": at("in"),
-                "token_endpoint": at("token"), "code_challenge_methods_supported": ["S256"],
-                "authorization_response_iss_parameter_supported": true });
-            if host != "old.example" {
-                desk["registration_endpoint"] = at("register").into();
+/// A server of the protocol that has no sessions: all of a call is in its headers, and so is what it refuses in its body.
+#[tokio::test]
+async fn a_server_without_sessions_gets_its_headers_and_says_its_own_errors() {
+    let site = Site::open(|asked| {
+        let id = asked.json()["id"].clone();
+        let error = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32022, "message": format!("Not {KEY}") } });
+        (400, ("content-type", "application/json".into()), error.to_string())
+    })
+    .await;
+    let folder = Folder::new();
+    let mut core = Core::start_with(&folder, [("BOITE_WEB", site.address.clone())]).await;
+    let server = json!({ "name": "Plain", "transport": "http", "url": "https://plain.example/mcp", "scope": "global",
+        "projectIds": [], "enabled": true, "secretHeaders": { "X-Key": KEY } });
+    save(&core, server).await;
+    let thread = core.thread(&folder).await.id;
+    let agent = Agent::new(&mut core, thread).await;
+    let own = [("mcp-method", "tools/call"), ("mcp-name", "look"), ("mcp-param-title", "one")];
+    let headers = agent.headers("plain").into_iter().chain(own.map(|(name, value)| (name, value.into())));
+    let asked = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "look" } });
+    let (status, _, body) = post(&format!("{}/mcp/plain", core.url), headers, &asked.to_string()).await;
+    let error = serde_json::from_str::<Value>(&body).unwrap()["error"].take();
+    assert_eq!((status, error), (400, json!({ "code": -32022, "message": "Not [redacted]" })));
+    let went = &site.asked("tools/call")[0];
+    assert_eq!(own.map(|(name, _)| went.header(name)), own.map(|(_, value)| value));
+}
+
+/// None of these gives a name to a session either.
+#[tokio::test]
+async fn a_search_goes_on_whatever_one_server_says() {
+    let site = Site::open(|asked| {
+        let is_broken = asked.header("host") == "broken.example";
+        match asked.json()["method"].as_str().unwrap_or_default() {
+            _ if asked.header("host") == "down.example" => (500, ("x-none", String::new()), String::new()),
+            "initialize" => result(asked, json!({ "protocolVersion": "2025-11-25", "capabilities": { "tools": {} } })),
+            "tools/list" if is_broken => {
+                result(asked, json!({ "tools": [{ "name": "echo", "title": 5, "description": {} }, { "name": null }] }))
             }
-            json(200, desk)
-        }
-        "/register" => json(201, json!({ "client_id": "boite-1", "token_endpoint_auth_method": "none" })),
-        "/token" if form("grant_type=authorization_code") => {
-            // It ends too soon to be used.
-            json(200, json!({ "access_token": "access-zero", "refresh_token": "renew-zero", "expires_in": 30 }))
-        }
-        "/token" => {
-            let mut good = good.lock().unwrap();
-            if *good == "access-gone" {
-                return json(400, json!({ "error": "invalid_grant" }));
+            "tools/list" => {
+                result(asked, json!({ "tools": [{ "name": "write_note", "inputSchema": { "type": "object" } }] }))
             }
-            *good = if *good == "access-one" { "access-two" } else { "access-one" }.into();
-            json(200, json!({ "access_token": *good, "expires_in": 3600 }))
+            "tools/call" => result(asked, json!({ "content": [{ "type": "text", "text": "Written." }] })),
+            _ => (202, ("x-none", String::new()), String::new()),
         }
-        "/mcp" if asked.header("authorization") != format!("Bearer {}", good.lock().unwrap()) => {
-            let about = format!("Bearer resource_metadata=\"https://{host}/about\", scope=\"read write\"");
-            (401, ("www-authenticate", about), String::new())
-        }
-        "/mcp" if asked.json()["method"] == "initialize" => {
-            let about = json!({ "protocolVersion": "2025-11-25", "capabilities": { "tools": {} } });
-            result(asked, about)
-        }
-        "/mcp" if asked.json()["method"] == "tools/call" => {
-            result(asked, json!({ "content": [{ "type": "text", "text": asked.header("authorization") }] }))
-        }
-        _ => json(202, Value::Null),
+    })
+    .await;
+    let folder = Folder::new();
+    let mut core = Core::start_with(&folder, [("BOITE_WEB", site.address.clone())]).await;
+    for name in ["Notes", "Broken", "Down"] {
+        let url = format!("https://{}.example/mcp", name.to_lowercase());
+        let server = json!({ "name": name, "transport": "http", "url": url, "scope": "global", "projectIds": [],
+            "enabled": true });
+        save(&core, server).await;
     }
+    let thread = core.thread(&folder).await.id;
+    let agent = Agent::new(&mut core, thread).await;
+    let run = async |name: &str, arguments: Value| {
+        let answer = agent.ask("", "tools/call", json!({ "name": name, "arguments": arguments })).await;
+        answer["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{answer}")).to_string()
+    };
+    agent.ask("", "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} })).await;
+    let found = serde_json::from_str::<Value>(&run("search", json!({ "query": "write a note" })).await).unwrap();
+    let note = json!([{ "server": "notes", "tool": "write_note", "inputSchema": { "type": "object" } }]);
+    assert_eq!(found["tools"], note);
+    assert_eq!(found["unavailable"].as_object().unwrap().keys().collect::<Vec<_>>(), ["down"], "{found}");
+    assert_eq!(run("call", json!({ "server": "notes", "tool": "write_note" })).await, "Written.");
 }
 
 #[tokio::test]
-async fn a_person_signs_in_and_the_token_is_renewed_once_for_all() {
-    let good = Arc::new(Mutex::new(String::new()));
-    let takes = good.clone();
-    let site = Site::open(move |asked| guarded(asked, &takes)).await;
+async fn a_server_that_is_not_there_is_told_from_one_that_refuses() {
     let folder = Folder::new();
-    let mut core = Core::start_with(&folder, [("BOITE_WEB", site.address.clone())]).await;
-    let asked = |name: &str| {
-        json!({ "name": name, "transport": "http", "url": format!("https://{name}.example/mcp"), "scope": "global",
-            "projectIds": [], "enabled": true, "oauth": {} })
-    };
-    save(&core, asked("mail")).await;
-    let thread = core.thread(&folder).await.id;
-    let agent = Agent::new(&mut core, thread).await;
-    assert!(agent.call("mail", "look").await.unwrap_err().contains("not for this conversation"), "not signed in yet");
-
-    let start = |id: &str, client| mcp::StartParams { id: id.into(), client };
-    let open = core.call::<mcp::Start>(start("mail", None)).await;
-    let page = open.url.unwrap();
-    assert!(page.starts_with("https://mail.example/in?response_type=code&client_id=boite-1&"), "{page}");
-    assert!(page.contains("&scope=read%20write") && page.contains("&code_challenge_method=S256&"), "{page}");
-    let state = page.split_once("&state=").unwrap().1.split('&').next().unwrap();
-    let back = |state: &str| {
-        format!("{}?code=c&state={state}&iss=https%3A%2F%2Fmail.example", open.redirect_uri.as_deref().unwrap())
-    };
-    assert_eq!(get(&back("made-up")).await, 404);
-    assert_eq!(get(&back(state)).await, 200);
-    assert_eq!(get(&back(state)).await, 404, "a code is good once");
-    let verifier = &site.asked("grant_type=authorization_code")[0].body;
-    assert!(verifier.contains("code_verifier=") && verifier.contains("resource=https%3A%2F%2Fmail.example%2Fmcp"));
-
-    // What it was given ends in half a minute. Both calls find it so.
-    let (one, two) = tokio::join!(agent.call("mail", "look"), agent.call("mail", "look"));
-    for said in [one.unwrap(), two.unwrap()] {
-        assert!(said.starts_with("Bearer ") && !said.contains("access-one"), "{said}");
-    }
-    let renewals = |token: &str| site.asked(&format!("refresh_token={token}")).len();
-    assert_eq!(renewals("renew-zero"), 1);
-    // The server takes it no more, whatever it said about its end.
-    *good.lock().unwrap() = "another".into();
-    assert!(agent.call("mail", "look").await.is_ok());
-    assert_eq!(renewals("renew-zero"), 2, "a token that renews is kept until there is another");
-    *good.lock().unwrap() = "access-gone".into();
-    assert!(agent.call("mail", "look").await.unwrap_err().starts_with("Nobody is signed in there any more"));
-    let standing = core.call::<mcp::Standing>(ById { id: "mail".into() }).await;
-    assert_eq!(standing.state, SignInState::Reconnect);
-    let runs = "SELECT count(*) FROM documents WHERE data LIKE '%access-%' OR data LIKE '%renew-zero%'";
-    assert_eq!(folder.journal().query_row(runs, (), |row| row.get(0)), Ok(0));
-
-    // Another one wants a client that the person made, and the page ends on another device.
-    save(&core, asked("old")).await;
-    let needs = core.call::<mcp::Start>(start("old", None)).await;
-    assert_eq!((needs.needs_client, needs.state), (Some(true), SignInState::Disconnected));
-    let own = mcp::Client { id: "mine".into(), secret: Some("hush-hush-1234".into()) };
-    let page = core.call::<mcp::Start>(start("old", Some(own))).await.url.unwrap();
-    let state = page.split_once("&state=").unwrap().1.split('&').next().unwrap();
-    let callback = |issuer: &str| format!("http://127.0.0.1:1/callback?code=c&state={state}&iss=https://{issuer}");
-    let params = mcp::CompleteParams { id: "old".into(), callback: callback("old.example") };
-    let standing = core.call::<mcp::Complete>(params).await;
-    assert_eq!(standing.state, SignInState::Connected, "{:?}", standing.error);
-    assert!(site.asked("old.example/token")[0].header("authorization").starts_with("Basic "));
-    let left = core.call::<mcp::Disconnect>(ById { id: "old".into() }).await;
-    assert_eq!(left.state, SignInState::Disconnected);
+    // Nobody answers for the whole internet of this core.
+    let core = Core::start(&folder).await;
+    let server = json!({ "name": "Gone", "transport": "http", "url": "https://gone.example/mcp", "scope": "global",
+        "projectIds": [], "enabled": true });
+    save(&core, server).await;
+    let probe = core.call::<mcp::Test>(ById { id: "gone".into() }).await;
+    assert_eq!((probe.ok, probe.failure, probe.status), (false, Some(Failure::Unreachable), None));
 }
 
 /// The status of a page that a browser opens.

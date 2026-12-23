@@ -2,16 +2,21 @@
 //! finds a tool by words, then has it run: `search` and `call`.
 
 use super::{
-    door::{fault, version},
-    link::{Answer, Heard, Trouble},
-    links,
+    door::fault,
+    gmail,
+    kept::kept,
+    link::{Answer, Trouble, VERSIONS},
     schema::{cut, shorten},
+    session::Session,
 };
-use crate::{App, update};
-use api::{ThreadId, code, mcp::Server};
+use crate::update;
+use api::{code, mcp::Server};
 use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// The most tools in one answer.
 const MOST: usize = 10;
@@ -21,70 +26,81 @@ const INSTRUCTIONS: usize = 2000;
 /// All the names that come when the words found nothing.
 const NAMES: usize = 4000;
 
-/// Answers for all the servers of a conversation.
-pub async fn answer(
-    app: &'static App,
-    (thread, servers, folder): (ThreadId, &[Server], &str),
-    method: &str,
-    params: Value,
-    heard: Heard,
-) -> Answer {
-    let names = servers.iter().map(|server| server.id.as_str()).collect::<Vec<_>>().join(", ");
-    match method {
+fn names_of(servers: &[Server]) -> String {
+    servers.iter().map(|server| server.id.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// What is answered at once. `None` for a tool, which can take its time.
+pub fn known(servers: &[Server], method: &str, params: &Value) -> Option<Answer> {
+    let names = names_of(servers);
+    Some(match method {
         "initialize" => {
-            app.mcp.told.lock().retain(|(told, _)| *told != thread);
             let advice = "Find them by words with search, then run one with call.";
             Ok(json!({
-                "protocolVersion": version(&params),
+                "protocolVersion": params["protocolVersion"].as_str().unwrap_or(VERSIONS[0]),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "boite-mcp-search", "version": *update::VERSION },
                 "instructions": format!("The tools of the MCP servers {names}. {advice}"),
             }))
         }
-        "ping" => Ok(json!({})),
+        "ping" | "logging/setLevel" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools(&names) })),
-        "tools/call" => {
-            let asked = &params["arguments"];
-            match params["name"].as_str() {
-                Some("search") => search(app, (thread, servers, folder), asked).await,
-                Some("call") => {
-                    let Some(server) = servers.iter().find(|server| asked["server"] == server.id.as_str()) else {
-                        let why = format!("There is no MCP server {} here, only {names}.", asked["server"]);
-                        return Ok(refusal(&why));
-                    };
-                    let mut call = json!({ "name": asked["tool"], "arguments": asked["arguments"] });
-                    if !call["arguments"].is_object() {
-                        call["arguments"] = json!({});
-                    }
-                    if params["_meta"].is_object() {
-                        call["_meta"] = params["_meta"].clone();
-                    }
-                    match links::ask(app, server, folder, method, call, heard).await {
-                        Err(Trouble::Failed { text, .. }) => Ok(refusal(&text)),
-                        answer => answer,
-                    }
+        "tools/call" => return None,
+        _ => Err(fault(code::UNKNOWN_METHOD, "Method not found")),
+    })
+}
+
+/// Has one of the two tools run.
+pub async fn call(session: &Arc<Session>, servers: &[Server], params: Value) -> Answer {
+    let asked = &params["arguments"];
+    match params["name"].as_str() {
+        Some("search") => search(session, servers, asked).await,
+        Some("call") => {
+            let name = asked["server"].as_str().unwrap_or_default();
+            let Some(server) = servers.iter().find(|server| server.id == name) else {
+                let names = names_of(servers);
+                return Ok(refusal(&format!(
+                    "No MCP server named \"{name}\" in this session; servers: {names}. Find a tool and its server with \
+                     search."
+                )));
+            };
+            let Some(tool) = asked["tool"].as_str().filter(|tool| !tool.is_empty()) else {
+                return Ok(refusal("call needs the tool name in `tool`, as search gave it."));
+            };
+            let arguments = Some(&asked["arguments"]).filter(|arguments| arguments.is_object());
+            let mut call = json!({ "name": tool, "arguments": arguments.unwrap_or(&json!({})) });
+            if params["_meta"].is_object() {
+                call["_meta"] = params["_meta"].clone();
+            }
+            match session.ask(server, "tools/call", call).await {
+                Err(Trouble::Failed { status: Some(403), text, .. }) => {
+                    Ok(refusal(&gmail::only_reads(server).unwrap_or(text)))
                 }
-                _ => Err(fault(code::INVALID_PARAMS, "There are only search and call.")),
+                Err(trouble @ (Trouble::Failed { .. } | Trouble::Gone { .. })) => Ok(refusal(&trouble.text())),
+                answer => answer,
             }
         }
-        _ => Err(fault(code::UNKNOWN_METHOD, &format!("There is no {method}."))),
+        name => Err(fault(code::INVALID_PARAMS, &format!("Unknown tool: {}", name.unwrap_or_default()))),
     }
 }
 
-async fn search(app: &'static App, (thread, servers, folder): (ThreadId, &[Server], &str), asked: &Value) -> Answer {
+async fn search(session: &Arc<Session>, servers: &[Server], asked: &Value) -> Answer {
     let words = asked["query"].as_str().unwrap_or_default();
     if words.trim().is_empty() {
         return Ok(refusal("search needs words in `query`, such as \"create issue\" or \"navigate\"."));
     }
-    let lists = join_all(servers.iter().map(|server| links::list(app, server, folder, "tools/list"))).await;
+    let lists = join_all(servers.iter().map(|server| session.tools(server))).await;
     let (mut catalog, mut unavailable) = (vec![], Map::new());
     for (server, list) in servers.iter().zip(lists) {
         match list {
-            Ok(tools) => catalog.extend(tools.into_iter().map(|tool| (server.id.clone(), tool))),
+            Ok(tools) => {
+                let tools = tools.into_iter().filter(|tool| tool["name"].is_string());
+                catalog.extend(tools.map(|tool| (server.id.clone(), tool)));
+            }
             Err(trouble) => drop(unavailable.insert(server.id.clone(), trouble.text().into())),
         }
     }
-    let limit = asked["limit"].as_u64().map_or(MOST, |limit| limit.clamp(1, MOST as u64) as usize);
+    let limit = asked["limit"].as_f64().filter(|limit| *limit >= 1.0).map_or(MOST, |limit| MOST.min(limit as usize));
     let found = rank(&catalog, words, limit);
     let mut said = json!({ "tools": found.iter().map(|(server, tool)| show(server, tool)).collect::<Vec<_>>() });
     if found.is_empty() {
@@ -92,10 +108,10 @@ async fn search(app: &'static App, (thread, servers, folder): (ThreadId, &[Serve
     }
     let mut instructions = Map::new();
     for server in found.iter().map(|(server, _)| server).collect::<BTreeSet<_>>() {
+        let about = kept(session.app, server)?.about.unwrap_or_default();
         // Once is enough: it stays in what the agent remembers.
-        let about = links::kept(app, server)?.about.unwrap_or_default();
         if let Some(words) = about["instructions"].as_str().filter(|words| !words.trim().is_empty())
-            && app.mcp.told.lock().insert((thread, server.clone()))
+            && session.is_new(server)
         {
             instructions.insert(server.clone(), cut(words, INSTRUCTIONS).into());
         }

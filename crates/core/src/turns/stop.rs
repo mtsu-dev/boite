@@ -5,7 +5,13 @@ use super::{
     ends::{End, end},
     pause, resume, tell,
 };
-use crate::{drafts, error::Result, goals, mochis, pulls, store::Tx, talk, team, wakes};
+use crate::{
+    drafts,
+    error::Result,
+    goals, mochis, pulls,
+    store::{Db, Tx},
+    talk, team, wakes,
+};
 use agents::{Command, Outcome};
 use api::{
     Stopped, ThreadId, TurnId,
@@ -42,6 +48,13 @@ pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
     }
     resume::give_up(tx, turn.thread_id)?;
     end(tx, turn.id, End::Said(Outcome::Stopped), None)
+}
+
+/// Whether the turn that runs was told to stop, which its agent may take a moment to do.
+pub fn is_stopping(db: &Db, thread: ThreadId) -> Result<bool> {
+    let told = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' IS NOT NULL AND data ->> 'interrupted'
+                UNION ALL SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
+    Ok(db.one::<i64>(told, [thread])?.is_some())
 }
 
 /// Ends what the agent of a conversation left running.

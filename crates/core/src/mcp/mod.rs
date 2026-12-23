@@ -1,20 +1,28 @@
-//! MCP servers: a person sets one up once, and every agent has its tools, through one process or one session for all.
+//! MCP servers: a person sets one up once, and every agent has its tools.
 //!
 //! A server is a row, and what opens it is in a [file](safe) apart. An agent is given an address of this core for each
-//! server that [reaches] its conversation, and its own token opens them: the [door] answers there with what is
-//! [known](links) of the server, or asks it over the one [link] there is. Whether an agent may have it is read from the
-//! row at every call, so whatever changes counts at once.
+//! server that [reaches] its conversation, and its own token opens them. The [door] there starts a server that is a
+//! program once something is asked that is not [known](kept) of it, and [passes](pass) all that is said on to one at an
+//! address. Whether an agent may have a server is read from the row at every call, so whatever changes counts at once.
 
 mod check;
+mod cover;
 mod discover;
 pub mod door;
 pub mod gmail;
+mod kept;
+mod landing;
+mod launch;
 pub mod link;
-mod links;
 mod oauth;
+pub mod own;
+mod page;
+mod pass;
+mod probe;
 pub mod safe;
 mod schema;
 mod search;
+mod session;
 pub mod signin;
 mod tokens;
 
@@ -31,44 +39,49 @@ use crate::{
 use api::{
     ById, MochiId, ProjectId, Removed, ThreadId,
     mcp::{
-        Changed, Connect, ConnectParams, Connector, Connectors, ConnectorsAnswer, List, Listed, Probe, Remove, Save,
-        SaveParams, Scope, Server, Test, Toggle, ToggleParams, Tool, Way,
+        Changed, Connect, ConnectParams, Connector, Connectors, ConnectorsAnswer, List, Listed, Remove, Save,
+        SaveParams, Scope, Server, Test, Toggle, ToggleParams, Values, Way,
     },
     policy::Rule,
     projects::Project,
     threads::Thread,
 };
-use link::{Link, Trouble};
-use links::Kept;
+use kept::Kept;
 use parking_lot::Mutex;
 use safe::{Grant, Own, Safe};
-use serde_json::Value;
-use std::{
-    collections::{HashMap, HashSet},
-    env,
-    time::Duration,
-};
-use tokio::{
-    sync::oneshot,
-    time::{Instant, timeout},
-};
+use std::collections::{HashMap, HashSet};
+use tokio::sync::{Notify, watch};
 
-/// What a test has to show for itself in this time.
-const TEST: Duration = Duration::from_secs(12);
 const PRESETS: &str = include_str!("presets.json");
 
 /// What is here only while the core runs.
 #[derive(Default)]
 pub struct Mcp {
     pub safe: Safe,
-    links: links::Links,
-    /// What agents wait for, until its sender is gone. Two programs of a conversation may use the same number.
-    calls: Mutex<HashMap<door::Call, Vec<oneshot::Sender<()>>>>,
-    /// The servers whose own instructions an agent already found in a [search].
-    told: Mutex<HashSet<(ThreadId, String)>>,
-    /// The sign-ins that are open, or did not go through, by server.
+    sessions: session::Sessions,
+    visits: pass::Visits,
+    files: own::Files,
+    mails: gmail::Mails,
+    /// Rings when an agent may not have a server any more that it had.
+    cuts: watch::Sender<()>,
+    /// The sign-ins that go on, or did not go through, by server.
     attempts: Mutex<HashMap<String, signin::Attempt>>,
-    renewals: Shared<String, Option<oauth::Tokens>>,
+    renewals: Shared<String, Option<String>>,
+    /// Rings when a token is another one, or may be renewed again.
+    moved: Notify,
+}
+
+impl Mcp {
+    /// An agent starts. What the one before it left is gone.
+    pub fn begin(&self, thread: ThreadId, env: session::Env) {
+        self.visits.end(|visit| visit.thread == thread);
+        self.sessions.begin(thread, env);
+    }
+
+    pub fn leave(&self, thread: ThreadId) {
+        self.visits.end(|visit| visit.thread == thread);
+        self.sessions.leave(thread);
+    }
 }
 
 impl Row for Server {
@@ -95,15 +108,18 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(list);
     routes.write::<Save>(save);
     routes.write::<Toggle>(|tx, ToggleParams { id, enabled }| {
-        let server = tx.edit(id, |server: &mut Server| server.enabled = enabled)?;
-        end(tx, &server.id);
-        Ok(server)
+        let server = installed(tx, &id)?;
+        if server.enabled == enabled {
+            return Ok(server);
+        }
+        end(tx, &id);
+        tx.edit(id, |server: &mut Server| server.enabled = enabled)
     });
     routes.write::<Remove>(|tx, ById { id }| {
-        if !tx.remove::<Server>(id.clone())? {
-            return Err(Error::missing(Server::NAME, id));
-        }
+        installed(tx, &id)?;
+        tx.remove::<Server>(id.clone())?;
         Kept::forget(tx, id.clone())?;
+        tx.app.mcp.attempts.lock().remove(&id);
         if let Some(mut grant) = Safe::change(tx.app, |held| held.servers.remove(&id))?.and_then(|own| own.grant) {
             tokens::forget(&mut grant);
         }
@@ -111,8 +127,10 @@ pub fn routes(routes: &mut Routes) {
         changed(tx);
         Ok(Removed { removed: true })
     });
-    routes.call::<Test, _>(test);
-    routes.read::<Connectors>(|view, params| Ok(ConnectorsAnswer { connectors: connectors(view, params.agent_id)? }));
+    routes.call::<Test, _>(probe::test);
+    routes.read::<Connectors>(|view, params| {
+        Ok(ConnectorsAnswer { connectors: connectors(view, mochi(view, &params.agent_id)?)? })
+    });
     routes.write::<Connect>(connect);
     signin::routes(routes);
 }
@@ -124,11 +142,23 @@ pub fn start(app: &'static App) -> Result<()> {
     let has = |id: &str| has.contains(id);
     // It is tried again when the next core starts.
     Safe::sweep(app, has).unwrap_or_else(|error| log!("the keys of what was removed: {error:?}"));
+    tokio::spawn(tokens::keep(app));
     Ok(())
 }
 
 fn all(db: &Db) -> Result<Vec<Server>> {
     db.rows("ORDER BY rowid", [])
+}
+
+fn installed(db: &Db, id: &str) -> Result<Server> {
+    let server = db.find(id.to_string())?;
+    server.ok_or_else(|| Error::Invalid("id must be an installed MCP server id".into()))
+}
+
+fn mochi(db: &Db, id: &str) -> Result<MochiId> {
+    let known = id.parse().ok().map(|id| db.find::<Mochi>(id)).transpose()?.flatten();
+    let known = known.map(|mochi| mochi.profile.id);
+    known.ok_or_else(|| Error::Invalid("agentId must be the id of a mochi on this machine".into()))
 }
 
 /// Whether a conversation has a server. A mochi may have a word of its own about it, which goes for its subagents too.
@@ -141,24 +171,42 @@ fn reaches(server: &Server, project: Option<ProjectId>, mochi: Option<MochiId>) 
         })
 }
 
-/// The servers of a conversation at this moment. One where the person has to sign in first is nobody's yet.
-fn of(app: &App, db: &Db, thread: &Thread) -> Result<Vec<Server>> {
+/// The mochi that a conversation works for: it lives there, or in the one that started it.
+fn whose(db: &Db, thread: &Thread) -> Result<Option<MochiId>> {
+    let places = [Some(thread.id), thread.parent_thread_id].into_iter().flatten();
+    let mochis = places.map(|place| mochis::of_thread(db, place)).collect::<Result<Vec<_>>>()?;
+    Ok(mochis.into_iter().flatten().next().map(|mochi| mochi.profile.id))
+}
+
+/// Whether a conversation has a server at this moment, as it was in an edition. One that is `asked` may just have lost
+/// its sign-in, and that is what its agent is told.
+fn has(app: &'static App, thread: ThreadId, server: &str, edition: u64, asked: bool) -> bool {
+    let has = app.read(|view| {
+        let thread = view.get::<Thread>(thread)?;
+        let servers = if asked { within_reach(view, &thread) } else { of(app, view, &thread) }?;
+        Ok(servers.iter().any(|known| known.id == server) && Kept::of(view, server.into())?.edition == edition)
+    });
+    has.unwrap_or(false)
+}
+
+/// The servers that are there for a conversation at this moment.
+fn within_reach(db: &Db, thread: &Thread) -> Result<Vec<Server>> {
     if policy::forbids(Rule::Mcp) || thread.context_mode.as_ref().is_some_and(|context| !context.mcp) {
         return Ok(vec![]);
     }
-    let whose = |thread: ThreadId| Ok::<_, Error>(mochis::of_thread(db, thread)?.map(|mochi| mochi.profile.id));
-    let mochi = match whose(thread.id)? {
-        None => thread.parent_thread_id.map(whose).transpose()?.flatten(),
-        own => own,
-    };
+    let mochi = whose(db, thread)?;
+    Ok(all(db)?.into_iter().filter(|server| reaches(server, thread.project_id, mochi)).collect())
+}
+
+/// The same, without those where the person has to sign in first.
+fn of(app: &App, db: &Db, thread: &Thread) -> Result<Vec<Server>> {
     let is_open = |server: &Server| match &server.way {
         Way::Http { oauth: Some(_), .. } => {
             app.mcp.safe.of(&server.id).grant.is_some_and(|grant| grant.is_good(server))
         }
         _ => true,
     };
-    let has = |server: &Server| reaches(server, thread.project_id, mochi) && is_open(server);
-    Ok(all(db)?.into_iter().filter(has).collect())
+    Ok(within_reach(db, thread)?.into_iter().filter(is_open).collect())
 }
 
 /// What the agent of a conversation is started with. One that cannot look for a tool by itself would send the
@@ -180,11 +228,9 @@ pub fn entries(app: &App, db: &Db, thread: &Thread) -> Result<Vec<agents::Server
 
 /// The servers, as a mochi has them.
 fn connectors(db: &Db, mochi: MochiId) -> Result<Vec<Connector>> {
-    db.get::<Mochi>(mochi)?;
     let may = !policy::forbids(Rule::Mcp);
     let connector = |server: Server| {
-        let kept = Kept::of(db, server.id.clone())?;
-        let tools = kept.lists.get("tools/list").map(|tools| tools.iter().map(brief).collect());
+        let tools = Kept::of(db, server.id.clone())?.tools();
         Ok(Connector { on: may && reaches(&server, None, Some(mochi)), server, tools })
     };
     all(db)?.into_iter().map(connector).collect()
@@ -192,28 +238,35 @@ fn connectors(db: &Db, mochi: MochiId) -> Result<Vec<Connector>> {
 
 /// Has a mochi have a server or not, whatever the others have.
 fn connect(tx: &mut Tx, ConnectParams { id, agent_id, enabled }: ConnectParams) -> Result<Connector> {
+    let before = installed(tx, &id)?;
+    let own = mochi(tx, &agent_id)?;
     let known = mochis::all(tx)?.into_iter().map(|mochi| mochi.profile.id).collect::<Vec<_>>();
-    if !known.contains(&agent_id) {
-        return Err(Error::missing(Mochi::NAME, agent_id));
+    let mut server = before.clone();
+    server.agents.retain(|mochi, _| known.contains(mochi) && *mochi != own);
+    // What it would have anyway is no choice of its own.
+    if enabled != (server.scope == Scope::Global) {
+        server.agents.insert(own, enabled);
     }
-    tx.edit(id.clone(), |server: &mut Server| {
-        server.agents.retain(|mochi, _| known.contains(mochi) && *mochi != agent_id);
-        // What it would have anyway is no choice of its own.
-        if enabled != (server.scope == Scope::Global) {
-            server.agents.insert(agent_id, enabled);
+    if server != before {
+        tx.put(&server)?;
+        if !enabled {
+            tx.then(move |app| close(app, &server.id, Some(own)));
         }
-    })?;
-    let mut all = connectors(tx, agent_id)?;
-    all.retain(|connector| connector.server.id == id);
-    all.pop().ok_or_else(|| Error::missing(Server::NAME, id))
+    }
+    let connector = connectors(tx, own)?.into_iter().find(|connector| connector.server.id == id);
+    connector.ok_or_else(|| Error::missing(Server::NAME, id))
+}
+
+/// The program of a server is not on this machine.
+fn is_missing(server: &Server, own: &Values) -> bool {
+    matches!(&server.way, Way::Stdio { command, .. } if !launch::is_there(command, &[&server.env, own]))
 }
 
 async fn list(Ctx { app, client, .. }: Ctx, _: api::Empty) -> Result<Listed> {
     let servers = app.read(|view| all(view))?;
-    let is_missing =
-        |server: &&Server| matches!(&server.way, Way::Stdio { command, .. } if host::locate(command).is_none());
+    let missing = servers.iter().filter(|server| is_missing(server, &app.mcp.safe.of(&server.id).env));
     Ok(Listed {
-        missing: servers.iter().filter(is_missing).map(|server| server.id.clone()).collect(),
+        missing: missing.map(|server| server.id.clone()).collect(),
         presets: serde_json::from_str(PRESETS)?,
         encrypted: app.hub.lock().is_sealed(client),
         servers,
@@ -228,8 +281,9 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
     let is_new = asked.id.is_none();
     let projects = tx.rows::<Project>("WHERE NOT coalesce(data ->> 'archived', 0)", [])?;
     let has = |id| projects.iter().any(|project| project.id == id && project.kind.is_none());
+    let before = asked.id.clone().map(|id| tx.find::<Server>(id)).transpose()?.flatten();
     let mut server = check::server(asked, &all(tx)?, has)?;
-    if is_new && matches!(&server.way, Way::Stdio { command, .. } if host::locate(command).is_none()) {
+    if is_new && is_missing(&server, &Values::new()) {
         // It could only fail, in every conversation.
         server.enabled = false;
     }
@@ -244,6 +298,13 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
         let is_it = |grant: &Grant| matches!(&server.way, Way::Http { url, oauth: Some(_) } if *url == grant.url);
         if let Some(mut grant) = own.grant.take_if(|grant| !is_it(grant)) {
             tokens::forget(&mut grant);
+        }
+        let is_it = |old: &Server| match (&old.way, &server.way) {
+            (Way::Http { url: old, .. }, Way::Http { url, oauth: Some(_) }) => old == url,
+            _ => false,
+        };
+        if !before.as_ref().is_some_and(is_it) {
+            // A sign-in is for one address.
             tx.app.mcp.attempts.lock().remove(&server.id);
         }
     })?;
@@ -255,6 +316,8 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
 pub fn take_over(tx: &mut Tx, server: Server, own: Own, goes_on: bool) -> Result<()> {
     let kept = Kept { edition: tx.now.0 as u64, ..Kept::default() };
     kept.put(tx, server.id.clone())?;
+    let grant = own.grant.map(|grant| Grant { is_shared: true, ..grant });
+    let own = Own { grant, ..own };
     Safe::change(tx.app, |held| held.servers.insert(server.id.clone(), own))?;
     tx.put(&Server { enabled: server.enabled && goes_on, ..server })
 }
@@ -262,58 +325,39 @@ pub fn take_over(tx: &mut Tx, server: Server, own: Own, goes_on: bool) -> Result
 /// What it was started with is not what it should be any more.
 fn end(tx: &mut Tx, id: &str) {
     let id = id.to_string();
-    tx.then(move |app| links::close(app, &id));
+    tx.then(move |app| close(app, &id, None));
 }
 
-async fn test(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<Probe> {
-    policy::check(Rule::Mcp)?;
-    let (server, kept, folder) = app.read(|view| {
-        let server = view.get::<Server>(id)?;
-        let project = server.project_ids.first().map(|project| view.get::<Project>(*project)).transpose()?;
-        Ok((server.clone(), Kept::of(view, server.id.clone())?, project.map(|project| project.path)))
-    })?;
-    let folder = folder.unwrap_or_else(|| env::temp_dir().to_string_lossy().into());
-    let started = Instant::now();
-    let tried = timeout(TEST, async {
-        let link = Link::open(app, &server, app.mcp.safe.of(&server.id), &folder).await?;
-        let tools = links::all(&link, "tools/list").await;
-        link.end();
-        Ok((link.about.clone(), tools?))
-    });
-    let tried = tried.await.unwrap_or_else(|_| Err(Trouble::silent()));
-    let latency_ms = started.elapsed().as_millis() as u64;
-    let (about, tools) = match tried {
-        Ok(tried) => tried,
-        Err(trouble) => {
-            let error = Some(trouble.text().into());
-            let Trouble::Failed { why, status, .. } = trouble else {
-                return Ok(Probe { latency_ms, error, ..Probe::default() });
-            };
-            return Ok(Probe { latency_ms, error, failure: Some(why), status, ..Probe::default() });
-        }
+/// Has the agents that may not have a server any more lose it, or only those that work for one mochi.
+fn close(app: &'static App, id: &str, mochi: Option<MochiId>) {
+    let is_its = |thread: &ThreadId| {
+        let its = app.read(|view| Ok(whose(view, &view.get::<Thread>(*thread)?)? == mochi));
+        mochi.is_none() || its.unwrap_or(true)
     };
-    links::keep(app, &server.id, kept.edition, |kept| {
-        kept.about = Some(about.clone());
-        kept.lists.insert("tools/list".into(), tools.clone());
-    })?;
-    let said = |name: &str| about["serverInfo"][name].as_str().map(str::to_string);
-    let (server_name, server_version) = (said("name"), said("version"));
-    let tools = tools.iter().take(250).map(tool).collect();
-    Ok(Probe { ok: true, latency_ms, server_name, server_version, tools, ..Probe::default() })
-}
-
-/// A tool in a list that says no more than its name.
-fn brief(listed: &Value) -> Tool {
-    Tool { description: None, ..tool(listed) }
-}
-
-fn tool(listed: &Value) -> Tool {
-    let text = |field: &str| listed[field].as_str().map(str::to_string);
-    Tool {
-        name: text("name").unwrap_or_default(),
-        description: text("description"),
-        read_only: (listed["annotations"]["readOnlyHint"] == true).then_some(true),
+    let threads = app.mcp.sessions.threads().into_iter().filter(is_its).collect::<HashSet<_>>();
+    let now = app.read(|view| {
+        let is_on = view.find::<Server>(id.into())?.is_some_and(|server| server.enabled);
+        Ok(is_on.then_some(Kept::of(view, id.into())?.edition))
+    });
+    // The answer to whoever changed it was faster than this: a session may have begun since, with what is true now.
+    let now = now.ok().flatten().filter(|_| mochi.is_none());
+    app.mcp.sessions.close(id, |session| threads.contains(&session.thread) && now != Some(session.edition));
+    if mochi.is_none() {
+        app.mcp.visits.end(|visit| visit.server == id);
+        app.mcp.mails.leave(id);
     }
+    app.mcp.cuts.send_replace(());
+}
+
+/// The administrator decided something else about servers. Those of the person's own file are not Boite's.
+pub fn ruled(app: &'static App) {
+    if policy::forbids(Rule::Mcp) {
+        signin::give_up(app);
+    }
+    app.mcp.moved.notify_one();
+    app.mcp.sessions.end(|session| !own::is_own(&session.entry));
+    app.mcp.visits.end(|_| true);
+    app.mcp.cuts.send_replace(());
 }
 
 #[cfg(test)]

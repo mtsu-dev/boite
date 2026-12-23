@@ -112,16 +112,21 @@ fn profiles(settings: &mut Settings, all: bool) -> Result<(), Wrong> {
     Ok(())
 }
 
+/// Whether a person may write this block of the guide in their own words.
+pub fn is_editable(id: &str) -> bool {
+    let known = |(part, block): (&str, &str)| {
+        EDITABLE.iter().any(|(known, blocks)| *known == part && blocks.split(' ').any(|one| one == block))
+    };
+    id.split_once('.').is_some_and(known)
+}
+
 fn instructions(blocks: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, Wrong> {
     let mut kept = BTreeMap::new();
     for (id, text) in blocks {
         if RETIRED.contains(&&*id) {
             continue;
         }
-        let known = |(part, block): (&str, &str)| {
-            EDITABLE.iter().any(|(known, blocks)| *known == part && blocks.split(' ').any(|one| one == block))
-        };
-        if !id.split_once('.').is_some_and(known) {
+        if !is_editable(&id) {
             return wrong(format!("boiteInstructions.{id}"), "a block of the guide that can be edited");
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");

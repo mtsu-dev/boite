@@ -90,14 +90,18 @@ fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Resul
 
 pub fn approve(tx: &mut Tx, asked: CardParams) -> Result<Created> {
     let CardParams { thread_id, question_id, .. } = asked;
-    let Some(SettingAsk::Bot { bot, .. }) = asks::agreed(tx, thread_id, question_id)? else {
-        let why = format!("agents.create.approve: {question_id} is no open mochi card of thread {thread_id}");
-        return Err(Error::Gone(why, json!({ "field": "questionId" })));
+    let is_open = !tx.get::<Thread>(thread_id)?.archived;
+    let asked = if is_open { asks::asked(tx, thread_id, question_id)? } else { None };
+    let Some(SettingAsk::Bot { bot, .. }) = asked else {
+        let gone = format!("agents.create.approve: {question_id} is no open mochi card of thread {thread_id}");
+        return Err(Error::Gone(gone, json!({ "field": "questionId" })));
     };
     // Somebody may have taken it since the card was drawn.
     refuse_taken(tx, &bot.name)?;
     let made = make(tx, *bot)?;
     let (id, name) = (made.agent.id, &made.agent.own.name);
+    let applied = json!({ "agentId": id, "threadId": made.thread_id });
+    asks::agreed(tx, thread_id, question_id, applied)?;
     let to = made
         .thread_id
         .map(|thread| format!("; its conversation is {thread}, and boite send {thread} <text> writes to it"));

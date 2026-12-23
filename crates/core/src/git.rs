@@ -4,9 +4,8 @@
 //! name that is not UTF-8 is shown as well as it can be and breaks no list.
 
 use crate::{
-    Caller,
     error::{Error, Result, refuse},
-    files::{self, Side},
+    files::{self, Reader, Side},
     router::{Ctx, Routes},
     shared::Shared,
 };
@@ -142,6 +141,12 @@ impl Git {
         Ok(!self.run(["status", "--porcelain", "-z"]).await?.is_empty())
     }
 
+    /// The same, or something that git was told to leave out of what it says: it removes that without a word.
+    pub async fn has_own_files(&self) -> Result<bool> {
+        let all = ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"];
+        Ok(!self.run(all).await?.is_empty())
+    }
+
     fn complaint(&self, output: &Output) -> Error {
         let said = String::from_utf8_lossy(&output.stderr);
         if said.contains("not a git repository") {
@@ -175,6 +180,7 @@ pub fn records(output: &[u8]) -> impl Iterator<Item = &[u8]> {
 pub fn routes(routes: &mut Routes) {
     routes.call::<Status, _>(|ctx, ThreadParams { thread_id }| async move {
         let cwd = files::folder(ctx.app, thread_id).await?;
+        Reader::of(ctx, thread_id, &cwd)?;
         status(&ctx.app.statuses, &cwd).await.map_err(|error| about(error, thread_id))
     });
     routes.call::<Diff, _>(diff);
@@ -301,14 +307,13 @@ async fn diff(ctx: Ctx, asked: DiffParams) -> Result<GitDiff> {
     if revision.starts_with('-') || revision.contains(|letter: char| letter.is_whitespace() || letter == ':') {
         refuse!("{revision} is not a revision.");
     }
-    if revision != "HEAD" && (ctx.caller.is_guest() || matches!(ctx.caller, Caller::Agent(_))) {
-        refuse!("Only the owner compares with another revision than HEAD.");
-    }
     let cwd = files::folder(ctx.app, asked.thread_id).await?;
-    let found = files::inside(&cwd, &asked.path)?;
-    files::allowed(ctx, &found.absolute)?;
+    let reader = Reader::of(ctx, asked.thread_id, &cwd)?;
+    let inside = |what, path| files::inside(&cwd, path).map_err(|_| files::outside(what, path));
+    let found = inside("git.diff path", &asked.path)?;
+    reader.may(&found.absolute)?;
     let (known, old_path) = match asked.old_path {
-        Some(Some(old)) => (Some(GitChangeStatus::Renamed), Some(files::inside(&cwd, &old)?.relative)),
+        Some(Some(old)) => (Some(GitChangeStatus::Renamed), Some(inside("git.diff oldPath", &old)?.relative)),
         Some(None) => (None, None),
         None => {
             let status = status(&ctx.app.statuses, &cwd).await.map_err(|error| about(error, asked.thread_id))?;
@@ -317,7 +322,9 @@ async fn diff(ctx: Ctx, asked: DiffParams) -> Result<GitDiff> {
         }
     };
     let git = Git::at(&cwd);
-    let old = blob(&git, &revision, old_path.as_ref().unwrap_or(&found.relative));
+    let old = old_path.as_ref().unwrap_or(&found.relative);
+    reader.may_recall(old)?;
+    let old = blob(&git, &revision, old);
     let old = old.await.map_err(|error| about(error, asked.thread_id))?;
     let new = files::side(&found.absolute)?;
     let status = match (&old, &new) {

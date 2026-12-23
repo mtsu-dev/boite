@@ -382,6 +382,8 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
     let made = core.ask::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("approved: the mochi \"Ink\" exists") && told.contains(&made.agent.id.to_string()), "{told}");
+    let again = core.refused::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
+    assert!(again.message.contains("is no open mochi card of thread"), "{}", again.message);
 
     // Its person may let agents make them without a card, never two of a name.
     core.ask::<settings::Set>(json!({ "agentBotCreation": "free" })).await;

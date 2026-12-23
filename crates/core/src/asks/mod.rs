@@ -3,7 +3,7 @@
 mod cards;
 mod given;
 
-pub use cards::{Draw, agreed, answer_alone, draw, take_back, take_over};
+pub use cards::{Draw, agreed, answer_alone, asked, draw, take_back, take_over};
 
 use crate::{
     agent, contacts,

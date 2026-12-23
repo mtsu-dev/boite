@@ -64,14 +64,25 @@ pub struct Grant {
     pub tokens: Option<Tokens>,
     /// The tokens were not renewed: the person has to sign in again.
     pub lost: bool,
+    /// The server refused a call for want of a scope.
+    pub insufficient_scope: bool,
     /// What the server missed since the last sign-in.
     pub wanted_scope: Option<String>,
+    /// Where the last sign-in came back to. A client may be registered for that address.
+    pub port: Option<u16>,
+    /// The Boite before this one may still use its tokens, so they are renewed only once something here needs them.
+    pub is_shared: bool,
 }
 
 impl Grant {
+    /// Its tokens, unless they were given up.
+    pub fn live(&self) -> Option<&Tokens> {
+        self.tokens.as_ref().filter(|_| !self.lost)
+    }
+
     /// Whether it opens the server as it is now.
     pub fn is_good(&self, server: &Server) -> bool {
-        self.tokens.is_some() && matches!(&server.way, Way::Http { url, oauth: Some(_) } if *url == self.url)
+        self.live().is_some() && matches!(&server.way, Way::Http { url, oauth: Some(_) } if *url == self.url)
     }
 }
 
@@ -98,6 +109,12 @@ impl Safe {
 
     pub fn of(&self, server: &str) -> Own {
         self.0.lock().servers.get(server).cloned().unwrap_or_default()
+    }
+
+    /// What came of the sign-ins, by server.
+    pub fn grants(&self) -> Vec<(String, Grant)> {
+        let held = self.0.lock();
+        held.servers.iter().filter_map(|(id, own)| Some((id.clone(), own.grant.clone()?))).collect()
     }
 
     pub fn remote(&self, id: RemoteId) -> Key {
@@ -138,6 +155,10 @@ impl Safe {
 }
 
 impl Held {
+    pub fn grant(&mut self, server: &str) -> Option<&mut Grant> {
+        self.servers.get_mut(server)?.grant.as_mut()
+    }
+
     fn learn(&self, known: &Known) {
         self.triggers.values().for_each(|secret| known.redact(secret));
         for key in self.remotes.values() {
@@ -148,8 +169,9 @@ impl Held {
         for own in self.servers.values() {
             for value in own.env.values().chain(own.headers.values()) {
                 known.redact(value);
-                // A server repeats a token without the word in front of it.
-                if let Some((_, bare)) = value.split_once(' ') {
+                // A server repeats a token without the word in front of it, and without the space around it.
+                known.redact(value.trim());
+                if let Some((_, bare)) = value.trim().split_once(' ') {
                     known.redact(bare);
                 }
             }

@@ -1,7 +1,7 @@
 //! The steps of a sign-in at the desk that was [found](super::discover) for an MCP server, as its specification of
 //! 2025-11-25 wants them: each one is made of what the last one answered, and nothing is kept here.
 
-use super::discover::{Desk, Found, sealed};
+use super::discover::{Desk, Found, ask, sealed};
 use crate::{
     error::{Result, refuse},
     token, web,
@@ -11,18 +11,26 @@ use base64::{
     Engine,
     prelude::{BASE64_STANDARD as BASE64, BASE64_URL_SAFE_NO_PAD as BASE64_URL},
 };
+use bytes::Bytes;
 use hyper::{
-    HeaderMap, Request,
+    HeaderMap, Request, Response,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fmt::{self, Display, Formatter},
+    time::Duration,
+};
+use tokio::time::timeout;
 
 /// It gives a token that can be renewed only to who asks for it in its own words.
 const GOOGLE: &str = "https://accounts.google.com";
+/// The longest code or token.
+const LONGEST: usize = 16 << 10;
 
 /// Boite, as one [desk](Desk) knows it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -81,7 +89,7 @@ pub fn method(desk: &Desk, has_secret: bool) -> Option<Method> {
 pub async fn register(desk: &Desk, redirect: &str) -> Result<Option<Client>> {
     let Some(address) = &desk.register else { return Ok(None) };
     let Some(way) = method(desk, false).or_else(|| method(desk, true)) else {
-        refuse!("{} knows no way for Boite to say who it is.", desk.issuer);
+        refuse!("The authorization server offers no client authentication Boite supports");
     };
     let asked = json!({
         "client_name": "Boite",
@@ -92,17 +100,18 @@ pub async fn register(desk: &Desk, redirect: &str) -> Result<Option<Client>> {
         "application_type": "native",
     });
     let request = Request::post(address).header(ACCEPT, "application/json").header(CONTENT_TYPE, "application/json");
-    let answer = web::send(request.body(asked.to_string().into_bytes())?).await?;
-    let said = serde_json::from_slice::<Value>(answer.body()).unwrap_or_default();
-    if !answer.status().is_success() {
-        refuse!("{} does not register Boite: {}.", desk.issuer, code(&said).unwrap_or(answer.status().as_str()));
-    }
-    let text = |field: &str| said[field].as_str().filter(|text| !text.is_empty()).map(str::to_string);
-    let auth_method = serde_json::from_value(said["token_endpoint_auth_method"].clone()).unwrap_or(way);
-    let client_secret = text("client_secret").filter(|_| auth_method != Method::None);
-    let Some(client_id) = text("client_id").filter(|_| client_secret.is_some() || auth_method == Method::None) else {
-        refuse!("{} registered Boite without telling it as whom.", desk.issuer);
+    let answer = ask(request.body(asked.to_string().into_bytes())?, "the registration endpoint").await?;
+    let said = match read(&answer) {
+        Ok(said) => said,
+        Err(refusal) => refuse!("The authorization server refused Boite's registration ({refusal})"),
     };
+    let text = |field: &str| said[field].as_str().filter(|text| (1..=2048).contains(&text.len())).map(str::to_string);
+    let auth_method = serde_json::from_value(said["token_endpoint_auth_method"].clone()).unwrap_or(way);
+    let client_secret = text("client_secret");
+    let Some(client_id) = text("client_id") else { refuse!("The registration returned no client ID") };
+    if auth_method != Method::None && client_secret.is_none() {
+        refuse!("The registration returned no client secret for a confidential client");
+    }
     let redirect_uri = Some(redirect.into());
     Ok(Some(Client { client_id, client_secret, auth_method, source: Source::Dcr, redirect_uri }))
 }
@@ -163,15 +172,16 @@ pub fn query(address: &str) -> BTreeMap<String, String> {
 pub fn returned(fields: &BTreeMap<String, String>, desk: &Desk) -> Result<String> {
     let says = fields.get("iss").map(|issuer| *issuer == desk.issuer);
     if !says.unwrap_or(!desk.signs) {
-        refuse!("The page that came back is not the one of {}.", desk.issuer);
+        refuse!("The sign-in page came back from another authorization server");
     }
     if let Some(error) = fields.get("error") {
         let error = json!({ "error": error });
-        refuse!("The sign-in did not go through: {}.", code(&error).unwrap_or("it was refused"));
+        let code = code(&error).map(|code| format!(" ({code})")).unwrap_or_default();
+        refuse!("The sign-in did not complete{code}");
     }
     match fields.get("code") {
-        Some(code) if !code.is_empty() => Ok(code.clone()),
-        _ => refuse!("The page came back without a code."),
+        Some(code) if (1..=LONGEST).contains(&code.len()) => Ok(code.clone()),
+        _ => refuse!("The sign-in page came back without a code"),
     }
 }
 
@@ -199,14 +209,30 @@ fn request(address: &str, client: &Client, fields: &[(&str, &str)]) -> Result<Re
     Ok(request)
 }
 
-/// Why there are no tokens: the word of the server for it.
-pub struct Refusal(pub String);
+/// What a server says instead of an answer: its word for it, or its status.
+#[derive(Debug)]
+pub struct Refusal(String);
+
+impl Display for Refusal {
+    fn fmt(&self, to: &mut Formatter<'_>) -> fmt::Result {
+        to.write_str(&self.0)
+    }
+}
 
 impl Refusal {
     /// Whether the person has to sign in again.
     pub fn is_final(&self) -> bool {
         ["invalid_grant", "invalid_client", "unauthorized_client"].contains(&&*self.0)
     }
+}
+
+/// The JSON of an answer.
+fn read(answer: &Response<Bytes>) -> std::result::Result<Value, Refusal> {
+    let said = serde_json::from_slice::<Value>(answer.body()).unwrap_or_default();
+    if answer.status().is_success() && said.is_object() {
+        return Ok(said);
+    }
+    Err(Refusal(code(&said).map_or_else(|| format!("HTTP {}", answer.status().as_u16()), str::to_string)))
 }
 
 /// Asks for tokens, with the code of a sign-in or with what renews them.
@@ -216,32 +242,36 @@ pub async fn tokens(
     fields: &[(&str, &str)],
     now: i64,
 ) -> Result<std::result::Result<Tokens, Refusal>> {
-    sealed(address, "The address of the tokens")?;
-    let answer = web::send(request(address, client, fields)?).await?;
-    let said = serde_json::from_slice::<Value>(answer.body()).unwrap_or_default();
-    if !answer.status().is_success() {
-        return Ok(Err(Refusal(code(&said).unwrap_or(answer.status().as_str()).into())));
+    sealed(address, "token endpoint")?;
+    match read(&ask(request(address, client, fields)?, "the token endpoint").await?) {
+        Ok(said) => Ok(Ok(granted(&said, now)?)),
+        Err(refusal) => Ok(Err(refusal)),
     }
-    Ok(Ok(granted(&said, now)?))
 }
 
 fn granted(said: &Value, now: i64) -> Result<Tokens> {
     let access = said["access_token"].as_str().unwrap_or_default();
-    let is_bearer = said["token_type"].as_str().is_none_or(|kind| kind.eq_ignore_ascii_case("bearer"));
-    if access.is_empty() || !access.bytes().all(|byte| byte.is_ascii_graphic()) || !is_bearer {
-        refuse!("The answer to the sign-in has no token that Boite can use.");
+    if !(1..=LONGEST).contains(&access.len()) || !access.bytes().all(|byte| byte.is_ascii_graphic()) {
+        refuse!("The authorization server returned no usable access token");
+    }
+    let is_bearer = |kind: &Value| kind.as_str().is_some_and(|kind| kind.eq_ignore_ascii_case("bearer"));
+    if !said.get("token_type").is_none_or(is_bearer) {
+        refuse!("The authorization server returned a token type other than Bearer");
     }
     Ok(Tokens {
         access_token: access.into(),
-        refresh_token: said["refresh_token"].as_str().filter(|token| !token.is_empty()).map(str::to_string),
+        refresh_token: said["refresh_token"]
+            .as_str()
+            .filter(|token| (1..=LONGEST).contains(&token.len()))
+            .map(str::to_string),
         expires_at: said["expires_in"].as_f64().filter(|time| *time > 0.0).map(|time| now + (time * 1000.0) as i64),
     })
 }
 
 /// Has a token be good for nothing. A server that does not listen leaves it to end by itself.
-pub async fn revoke(address: String, client: Client, token: String) {
-    if let Ok(request) = request(&address, &client, &[("token", &token)]) {
-        let _ = web::send(request).await;
+pub async fn revoke(address: &str, client: &Client, token: &str, kind: &str) {
+    if let Ok(request) = request(address, client, &[("token", token), ("token_type_hint", kind)]) {
+        let _ = timeout(Duration::from_secs(5), web::open(request)).await;
     }
 }
 

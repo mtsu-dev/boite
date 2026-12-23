@@ -15,7 +15,7 @@ use std::{borrow::Cow, mem::take};
 use zeroize::Zeroizing;
 
 /// A shorter value is part of too many innocent words.
-const SHORTEST: usize = 8;
+pub const SHORTEST: usize = 8;
 /// How much of a value its mark has in clear. That tells where one may start, and little of a key: most start with the
 /// name of who made them.
 const START: usize = 4;

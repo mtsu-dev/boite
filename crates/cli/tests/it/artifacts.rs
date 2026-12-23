@@ -67,7 +67,7 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     for expected in [
         "attached: film.mp4\n",
         "place: ![](film.mp4) alone on a line",
-        "secret.txt is outside the folder of this conversation.",
+        "the path leaves the thread's working directory: ",
         "no tool output of this thread has the line \"failed\"",
         "```\necho passed\npassed\n```\n\nthe-rest",
     ] {
