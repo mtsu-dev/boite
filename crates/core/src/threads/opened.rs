@@ -2,7 +2,7 @@
 
 use super::{commands, mark_read, shown};
 use crate::{
-    App, asks, background,
+    App, asks, background, contacts,
     error::{Error, Result},
     hub::{ClientId, Live},
     messages::pages::{self, At, Size},
@@ -71,7 +71,8 @@ fn snapshot(db: &Db, live: &Live, asked: GetParams) -> Result<Json<Snapshot>> {
         suggestion: tasks::suggestion(db, thread)?,
         opened: asked.open.map(|_| waiting(db, thread)).transpose()?,
     };
-    let row = shown(&row, live.get(thread));
+    let hold = serde_json::to_string(&contacts::hold(db, thread)?)?;
+    let row = merge(&shown(&row, live.get(thread)), &hold);
     Ok(Json::trusted(merge(&merge(stub::SNAPSHOT, &row), &serde_json::to_string(&opened)?)))
 }
 

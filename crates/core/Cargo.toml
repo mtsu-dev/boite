@@ -26,6 +26,7 @@ jiff.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
 pulldown-cmark.workspace = true
+regex.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 rustls-native-certs.workspace = true
@@ -36,6 +37,7 @@ sha2.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 unicode-normalization.workspace = true
+url.workspace = true
 x25519-dalek.workspace = true
 yawc.workspace = true
 zeroize = { workspace = true, features = ["serde"] }

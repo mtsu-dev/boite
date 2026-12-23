@@ -39,8 +39,8 @@ pub const ROUTE: &str = "/agent-messages";
 /// The header that says who asks.
 pub const PEER: &str = "x-boite-peer";
 /// How much a question and an answer may weigh.
-const LARGEST: usize = 256 << 10;
-const LARGEST_ANSWER: usize = 4 << 20;
+pub const LARGEST: usize = 256 << 10;
+pub const LARGEST_ANSWER: usize = 4 << 20;
 /// How long an address has to answer, and how long before the next one is tried beside it.
 pub const LIMIT: Duration = Duration::from_secs(8);
 /// What a question comes to that another machine did not hear, for this one is out.
@@ -52,29 +52,90 @@ const CLOCK: &str = "clock";
 const GONE: &str = "this machine was removed from the group";
 
 #[derive(Serialize, Deserialize)]
-struct Asked {
+pub struct Asked {
     from: String,
     to: String,
-    at: Time,
-    nonce: String,
-    operation: String,
+    pub at: Time,
+    pub nonce: String,
+    pub operation: String,
     #[serde(default, skip_serializing_if = "api::none")]
     payload: Option<Box<RawValue>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct Reply {
-    nonce: String,
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    pub nonce: String,
     #[serde(default, skip_serializing_if = "api::none")]
-    result: Option<Box<RawValue>>,
+    pub result: Option<Box<RawValue>>,
     #[serde(default, skip_serializing_if = "api::none")]
-    error: Option<String>,
+    pub error: Option<String>,
     /// Whoever asked is out of the group.
     #[serde(default, skip_serializing_if = "api::is_false")]
-    gone: bool,
+    pub gone: bool,
     /// The time there, for one whose clock is off.
     #[serde(default, skip_serializing_if = "api::none")]
-    now: Option<Time>,
+    pub now: Option<Time>,
+    /// How long to wait before asking again, for one that asks too much.
+    #[serde(default, skip_serializing_if = "api::none")]
+    pub retry_ms: Option<u64>,
+}
+
+impl Asked {
+    /// A question for the machine `to`, whose clock is `ahead` of this one.
+    pub fn new(app: &App, to: &str, ahead: i64, operation: &str, payload: Box<RawValue>) -> Self {
+        Self {
+            from: app.keys.id.clone(),
+            to: to.into(),
+            at: Time(Time::now().0 + ahead),
+            nonce: token::new(),
+            operation: operation.into(),
+            payload: Some(payload),
+        }
+    }
+
+    /// For the key of the machine it goes to. Gives what opens the answer too.
+    pub fn seal(&self, app: &App, theirs: &str) -> Result<(Vec<u8>, Answer)> {
+        let text = seal::sign(&app.keys, "", &serde_json::to_string(self)?);
+        seal::seal(&text, theirs, Way { from: self.from.clone(), to: self.to.clone() }, None)
+    }
+
+    /// What the machine `from` sealed for this one, and signed with the key `theirs`.
+    pub fn open(app: &App, from: &str, theirs: &str, body: &[u8]) -> Result<(Self, Answer)> {
+        let way = Way { from: from.into(), to: app.keys.id.clone() };
+        let (text, answer) = seal::open(body, &app.keys, way.clone(), None)?;
+        let asked: Self = serde_json::from_str(read(theirs, "", &text)?)?;
+        let is_ours = asked.from == way.from && asked.to == way.to && asked.nonce.len() <= 100;
+        if is_ours { Ok((asked, answer)) } else { Err(anyhow!("it is for another machine").into()) }
+    }
+
+    pub fn body(&self) -> &str {
+        self.payload.as_deref().map_or("null", RawValue::get)
+    }
+
+    /// Whether the clock of whoever asks is with this one.
+    pub fn is_fresh(&self) -> bool {
+        Time::now().0.abs_diff(self.at.0) <= APART.as_millis() as u64
+    }
+
+    /// Whether nobody said this before.
+    pub fn is_first(&self, app: &App) -> bool {
+        app.door.lock().is_new(format!("asked {} {}", self.from, self.nonce), self.at + APART)
+    }
+}
+
+impl Reply {
+    /// The time here, for a question that is not [fresh](Asked::is_fresh).
+    pub fn clock() -> Self {
+        Self { error: Some(CLOCK.into()), now: Some(Time::now()), ..Self::default() }
+    }
+
+    /// What the machine with the key `theirs` answers to the question that this nonce names.
+    pub fn read(theirs: &str, text: &str, nonce: &str) -> anyhow::Result<Self> {
+        let reply: Self = serde_json::from_str(read(theirs, "", text)?)?;
+        anyhow::ensure!(reply.nonce == nonce, "it answers another question");
+        Ok(reply)
+    }
 }
 
 /// Asks another machine of the group. A refusal is its last word. With [`Error::Unavailable`] it may answer later.
@@ -137,17 +198,8 @@ async fn put(
         let peers = app.group.peers.lock();
         peers.get(to).map_or((None, 0), |peer| (peer.address.clone(), peer.ahead))
     };
-    let asked = Asked {
-        from: own.clone(),
-        to: to.clone(),
-        at: Time(Time::now().0 + ahead),
-        nonce: token::new(),
-        operation: operation.into(),
-        payload: Some(payload),
-    };
-    let text = seal::sign(&app.keys, "", &serde_json::to_string(&asked)?);
-    let way = Way { from: own.clone(), to: to.clone() };
-    let sealed = seal::seal(&text, &member.card.sealed, way, None).map_err(Error::into_anyhow)?;
+    let asked = Asked::new(app, to, ahead, operation, payload);
+    let sealed = asked.seal(app, &member.card.sealed).map_err(Error::into_anyhow)?;
     let ((body, answer), nonce) = (&sealed, &asked.nonce);
     let known = app.read(|view| roster(view)).map_err(Error::into_anyhow)?;
     let mut addresses = known.map_or_else(Vec::new, |roster| roster.addresses(to));
@@ -155,9 +207,8 @@ async fn put(
     let tries = addresses.iter().map(|address| async move {
         let request = Request::post(format!("{address}{ROUTE}")).header(PEER, own).body(body.clone())?;
         let (status, text) = send(request, answer, limit).await?;
-        let reply: Reply = serde_json::from_str(read(&member.card.public_key, "", &text)?)?;
-        anyhow::ensure!(reply.nonce == *nonce, "it answers another question");
-        Ok((address, status, reply))
+        let reply = Reply::read(&member.card.public_key, &text, nonce)?;
+        anyhow::Ok((address, status, reply))
     });
     let first = first(tries.collect(), LATER).await.context("it has no address")?;
     let (address, status, reply) = first?;
@@ -219,21 +270,13 @@ pub async fn hear(app: &'static App, request: Request<Incoming>) -> Result<Heard
         return Err(refused("unknown peer"));
     };
     let Some(body) = whole_body(body, LARGEST).await else { return Err(refused("invalid signed message")) };
-    let way = Way { from: from.card.core_id.clone(), to: app.keys.id.clone() };
-    let opened = seal::open(&body, &app.keys, way.clone(), None).and_then(|(text, answer)| {
-        let asked: Asked = serde_json::from_str(read(&from.card.public_key, "", &text)?)?;
-        let is_ours = asked.from == way.from && asked.to == way.to && asked.nonce.len() <= 100;
-        if is_ours { Ok((asked, answer)) } else { Err(anyhow!("it is for another machine").into()) }
-    });
+    let opened = Asked::open(app, &from.card.core_id, &from.card.public_key, &body);
     let Ok((asked, answer)) = opened else { return Err(refused("invalid signed message")) };
     let heard = Heard { from, asked, answer };
-    let now = Time::now();
-    if now.0.abs_diff(heard.asked.at.0) > APART.as_millis() as u64 {
-        let reply = Reply { error: Some(CLOCK.into()), now: Some(now), ..Reply::default() };
-        return Err(heard.sealed(app, StatusCode::CONFLICT, reply));
+    if !heard.asked.is_fresh() {
+        return Err(heard.sealed(app, StatusCode::CONFLICT, Reply::clock()));
     }
-    let said = format!("asked {} {}", heard.from.card.core_id, heard.asked.nonce);
-    if !app.door.lock().is_new(said, heard.asked.at + APART) {
+    if !heard.asked.is_first(app) {
         return Err(refused("invalid signed message"));
     }
     if heard.from.removed {
@@ -245,9 +288,8 @@ pub async fn hear(app: &'static App, request: Request<Incoming>) -> Result<Heard
 
 impl Heard {
     pub async fn answer(self, app: &'static App) -> Response<Body> {
-        let body = self.asked.payload.as_deref().map_or("null", RawValue::get);
         let done = match visits::heard(app, &self.from.card.core_id) {
-            Ok(()) => run(app, self.from.clone(), &self.asked.operation, body).await,
+            Ok(()) => run(app, self.from.clone(), &self.asked.operation, self.asked.body()).await,
             Err(error) => Err(error),
         };
         let (status, error) = match done {
@@ -269,9 +311,17 @@ impl Heard {
 }
 
 /// Something only the machine that asked can read.
-pub fn sealed(app: &App, status: StatusCode, kind: &str, reply: &impl Serialize, answer: &Answer) -> Response<Body> {
+pub fn closed(app: &App, kind: &str, reply: &impl Serialize, answer: &Answer) -> Vec<u8> {
     let body = serde_json::to_string(reply).expect("an answer serialises");
-    let body = answer.seal(&seal::sign(&app.keys, kind, &body)).expect("a text of any length can be sealed");
+    answer.seal(&seal::sign(&app.keys, kind, &body)).expect("a text of any length can be sealed")
+}
+
+pub fn sealed(app: &App, status: StatusCode, kind: &str, reply: &impl Serialize, answer: &Answer) -> Response<Body> {
+    answered(status, closed(app, kind, reply, answer))
+}
+
+/// The answer that carries what was [closed].
+pub fn answered(status: StatusCode, body: Vec<u8>) -> Response<Body> {
     let response = Response::builder()
         .status(status)
         .header(CONTENT_TYPE, "application/json")

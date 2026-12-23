@@ -6,7 +6,7 @@
 
 use super::{
     abroad::{REVOKED, TITLE, held, ours, refusal},
-    changed, config, directory,
+    config, directory,
     letter::agent,
     post,
     send::FRESH,
@@ -20,8 +20,8 @@ use crate::{
     words::start,
 };
 use api::{
-    ThreadId, Time,
-    letters::{Address, Correspondent, HERE, Letter, LetterStatus, Origin},
+    Time,
+    letters::{Address, Correspondent, End, HERE, Letter, LetterStatus, Origin},
     talk::LONGEST,
     threads::Thread,
 };
@@ -61,7 +61,7 @@ enum State {
 #[serde(rename_all = "camelCase")]
 pub struct Sent {
     id: String,
-    from_thread_id: ThreadId,
+    from_thread_id: End,
 }
 
 /// A letter from here to a conversation of another machine, which has no title before that one answered.
@@ -75,8 +75,8 @@ pub fn letter(tx: &Tx, from: &Thread, to: Address, text: String) -> Result<Lette
     Ok(Letter { to, to_title, to_machine: machine, ..letter })
 }
 
-/// Everything that waits for a machine, the oldest first.
-fn waiting(db: &Db, machine: &str) -> Result<Vec<Letter>> {
+/// Everything that waits for a machine, or for a contact, the oldest first.
+pub fn waiting(db: &Db, machine: &str) -> Result<Vec<Letter>> {
     let mut all = letters::all(db, "WHERE status = 'queued' AND data ->> '$.to.coreId' = ?1 ORDER BY seq", [machine])?;
     // Those of a child go with the news of it.
     all.retain(|letter| !letters::is_family(letter));
@@ -111,7 +111,12 @@ pub fn again(tx: &Tx, machine: &str, asked: &HashSet<String>) -> Result<Option<T
 
 /// A letter with what its conversation is now, unless it may not leave, or not yet.
 fn leaving(tx: &mut Tx, letter: &Letter) -> Result<Option<Letter>> {
-    let from = tx.find::<Thread>(letter.from.thread_id)?;
+    Ok(sender(tx, letter)?.map(|from| Letter { from, ..letter.clone() }))
+}
+
+/// Who writes a letter, as another machine reads it. None while it stays here, and for one that is sent back.
+pub fn sender(tx: &mut Tx, letter: &Letter) -> Result<Option<Correspondent>> {
+    let from = letter.from.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
     let why = match &from {
         Some(from) => held(tx, from, &letter.to.core_id)?,
         None => Some("Thread archived or removed"),
@@ -120,12 +125,15 @@ fn leaving(tx: &mut Tx, letter: &Letter) -> Result<Option<Letter>> {
         letters::reject(tx, letter, why.unwrap_or(REVOKED))?;
         return Ok(None);
     };
-    let config = config(tx, from.id)?;
-    if config.paused {
+    if config(tx, from.id)?.paused {
         return Ok(None);
     }
-    let contact = ours(tx.app, directory::contact(tx, &from, config)?);
-    let from = Correspondent {
+    card(tx, tx.app, &from).map(Some)
+}
+
+pub fn card(db: &Db, app: &App, from: &Thread) -> Result<Correspondent> {
+    let contact = ours(app, directory::contact(db, from, config(db, from.id)?)?);
+    Ok(Correspondent {
         core_id: contact.core_id,
         thread_id: contact.thread_id,
         title: contact.title,
@@ -134,13 +142,13 @@ fn leaving(tx: &mut Tx, letter: &Letter) -> Result<Option<Letter>> {
         status: contact.status,
         mode: contact.mode,
         project: contact.project,
-        agent: Some(agent(&from)),
+        agent: Some(agent(from)),
         branch: contact.branch,
-    };
-    Ok(Some(Letter { from, ..letter.clone() }))
+    })
 }
 
-fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
+/// What a machine says of a letter it was sent.
+pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
     let Some(before) = letters::find(tx, id)?.filter(|letter| letter.status == LetterStatus::Queued) else {
         return Ok(());
     };
@@ -151,10 +159,12 @@ fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
         State::Rejected => LetterStatus::Rejected,
     };
     let Receipt { to_title, to_project, error, .. } = receipt;
+    let (to_title, error) = (start(&to_title, TITLE), error.map(|error| start(&error, 500)));
+    let to_project = to_project.map(|name| start(&name, TITLE));
     let after = Letter { to_title, to_project, status, error, ..before.clone() };
     if after != before {
         letters::take_over(tx, &after)?;
-        changed(tx, after.from.thread_id);
+        letters::stirred(tx, &after);
     }
     Ok(())
 }
@@ -163,7 +173,7 @@ fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
 pub fn unreachable(tx: &mut Tx, machine: &str) -> Result<()> {
     for letter in waiting(tx, machine)?.into_iter().filter(|letter| letter.error.is_none()) {
         let why = Some("Machine unreachable; retrying until expiry".into());
-        changed(tx, letter.from.thread_id);
+        letters::stirred(tx, &letter);
         letters::take_over(tx, &Letter { error: why, ..letter })?;
     }
     Ok(())
@@ -172,7 +182,7 @@ pub fn unreachable(tx: &mut Tx, machine: &str) -> Result<()> {
 /// Nothing waits any more for a machine that is out of the group.
 pub fn settle(tx: &mut Tx) -> Result<()> {
     for letter in letters::all(tx, "WHERE status = 'queued' AND data ->> '$.to.coreId' <> ?1", [HERE])? {
-        if group::member(tx, &letter.to.core_id).is_err() {
+        if letter.contact.is_none() && group::member(tx, &letter.to.core_id).is_err() {
             letters::reject(tx, &letter, REVOKED)?;
         }
     }
@@ -192,14 +202,15 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
     }
     app.write(|tx| {
         if let Some(known) = letters::find(tx, &letter.id)? {
-            let ends = |it: &Letter| (it.from.thread_id, it.to.thread_id);
+            let ends = |it: &Letter| (it.from.thread_id.clone(), it.to.thread_id.clone());
             let is_same = known.from.core_id == *machine && ends(&known) == ends(&letter);
             if !is_same || known.text != letter.text || known.reply_to != letter.reply_to {
                 refuse!("message id already used for different content");
             }
             return Ok(receipt(app, known));
         }
-        let to = tx.find::<Thread>(letter.to.thread_id)?.filter(|to| to.parent_thread_id.is_none());
+        let to = letter.to.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
+        let to = to.filter(|to| to.parent_thread_id.is_none());
         let Some(to) = to else { refuse!("recipient is unavailable or coordination is disabled") };
         if let Some(why) = refusal(tx, &to, machine)? {
             refuse!("{why}");
@@ -213,7 +224,7 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
             origin: Origin::Agent,
             checkpoint: None,
             from: Correspondent { machine: from.card.name.clone(), ..letter.from },
-            to: Address { core_id: HERE.into(), thread_id: to.id },
+            to: Address { core_id: HERE.into(), thread_id: to.id.into() },
             to_title: to.title,
             to_project: project.map(|project| project.name),
             to_machine: group::own_name(),
@@ -222,6 +233,8 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
             status: LetterStatus::Queued,
             error: None,
             answered: None,
+            contact: None,
+            is_let_in: false,
             ..letter
         };
         post(tx, kept.clone())?;
@@ -230,14 +243,18 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
 }
 
 /// How a letter stands, for a machine that asks about it by its name.
-pub async fn stands(app: &'static App, from: Member, Sent { id, from_thread_id }: Sent) -> Result<Receipt> {
-    let letter = app.read(|view| letters::find(view, &id))?;
-    let is_theirs = |it: &Letter| it.from.core_id == from.card.core_id && it.from.thread_id == from_thread_id;
+pub async fn stands(app: &'static App, from: Member, asked: Sent) -> Result<Receipt> {
+    standing(app, &from.card.core_id, &asked)
+}
+
+pub fn standing(app: &'static App, machine: &str, Sent { id, from_thread_id }: &Sent) -> Result<Receipt> {
+    let letter = app.read(|view| letters::find(view, id))?;
+    let is_theirs = |it: &Letter| it.from.core_id == machine && it.from.thread_id == *from_thread_id;
     let Some(letter) = letter.filter(is_theirs) else { refuse!("unknown receipt") };
     Ok(receipt(app, letter))
 }
 
-fn receipt(app: &App, letter: Letter) -> Receipt {
+pub fn receipt(app: &App, letter: Letter) -> Receipt {
     let status = match letter.status {
         LetterStatus::Queued => State::Received,
         LetterStatus::Delivered => State::Delivered,

@@ -69,6 +69,8 @@ methods! {
     CreateFromPrompt = "threads.createFromPrompt" (FromPromptParams) -> FromPrompt, OWNER;
     Subscribe = "threads.subscribe" (ThreadParams) -> Done, DEVICE;
     Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE;
+    /// What its agent read of other people is fine: it goes on, with all the tools it had.
+    TrustContactHistory = "threads.trustContactHistory" (ThreadParams) -> Done, OWNER;
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

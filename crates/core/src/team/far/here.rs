@@ -309,7 +309,7 @@ pub async fn letter(app: &'static App, from: Member, words: Words) -> Result<Rec
         let from = Correspondent {
             core_id: guest.machine,
             machine: guest.name,
-            thread_id: parent,
+            thread_id: parent.into(),
             title: guest.title,
             status: ThreadStatus::Idle,
             project: Some(guest.project),

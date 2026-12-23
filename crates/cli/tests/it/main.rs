@@ -17,6 +17,8 @@ mod claude;
 #[cfg(unix)]
 mod codex;
 mod commands;
+#[cfg(unix)]
+mod contacts;
 mod conversations;
 mod core;
 mod council;

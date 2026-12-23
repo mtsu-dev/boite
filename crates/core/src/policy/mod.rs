@@ -9,7 +9,7 @@ mod rules;
 mod says;
 
 use crate::{
-    App,
+    App, contacts,
     error::{Result, log},
     providers,
     router::{Ctx, Routes},
@@ -24,13 +24,18 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 26] = [
+const CLOSED: [(&str, Rule); 31] = [
     ("browser.command", Rule::AgentBrowser),
     ("browser.remoteFrame", Rule::AgentBrowser),
     ("browser.remoteInput", Rule::AgentBrowser),
     ("browser.remoteSelection", Rule::AgentBrowser),
     ("browser.remoteStream", Rule::AgentBrowser),
     ("browser.remoteWatch", Rule::AgentBrowser),
+    ("contacts.grant", Rule::NetworkContacts),
+    ("contacts.invite", Rule::NetworkContacts),
+    ("contacts.join", Rule::NetworkContacts),
+    ("contacts.message", Rule::NetworkContacts),
+    ("contacts.sendHuman", Rule::NetworkContacts),
     ("desktop.run", Rule::AgentDesktop),
     ("desktop.start", Rule::AgentDesktop),
     ("desktop.tool", Rule::AgentDesktop),
@@ -84,6 +89,7 @@ fn look(app: &'static App) -> Result<Policy> {
         providers::reload(app)?;
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
+            tx.then(contacts::switched);
             settings::ruled(tx, &before, &now)
         })?;
     }

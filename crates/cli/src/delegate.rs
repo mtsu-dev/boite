@@ -252,8 +252,9 @@ pub async fn send(boite: Boite) -> Result<Said> {
         to.parse().map_err(anyhow::Error::msg)?
     } else {
         let letters = boite.call::<Get>(ThreadParams { thread_id }).await?.messages;
-        match letters.iter().find(|letter| letter.id == to && letter.to.thread_id == thread_id) {
-            Some(letter) => letter.from.thread_id,
+        let found = letters.iter().find(|letter| letter.id == to && letter.to.thread_id == thread_id);
+        match found.and_then(|letter| letter.from.thread_id.thread()) {
+            Some(writer) => writer,
             None => return talk::send(&boite, &to, text).await,
         }
     };

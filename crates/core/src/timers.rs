@@ -4,7 +4,7 @@
 //! starts, before anybody connects.
 
 use crate::{
-    App, announcements, attachments, brain, council,
+    App, announcements, attachments, brain, contacts, council,
     error::{Error, Result, log},
     goals, group, letters, limits, mochis, moves,
     providers::updates,
@@ -89,6 +89,10 @@ pub enum Timer {
     Pack,
     /// A machine that was sending a conversation says nothing more.
     Arrival(String),
+    /// An invitation for a contact is too old.
+    Invitations,
+    /// A contact of several machines did not hear a request in time.
+    Asks,
 }
 
 impl Timer {
@@ -132,6 +136,8 @@ impl Timer {
                 moves::expire(tx, id);
                 Ok(())
             }
+            Self::Invitations => contacts::due(tx),
+            Self::Asks => contacts::late(tx),
         }
     }
 }

@@ -4,6 +4,7 @@
  */
 import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Attachment, Message, MessagePart, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
 import type { CoreClient } from '../../packages/core/src/client.ts';
@@ -21,6 +22,39 @@ export interface Far {
   /** Whether the agent of a running turn is at work. The one a test plays is once its driver was asked. */
   isAtWork(thread: string): boolean;
   stop(): Promise<void>;
+  /** Where a test says that contacts call this core. */
+  selfUrl?: () => Promise<string>;
+}
+
+/** What the `tailscale` of a core answers, in its data folder; it is on no tailnet without this file. */
+export const TAILNET = 'tailnet.json';
+
+function onTailnet(far: Far, name: string | null): void {
+  const file = join(far.dataDir, TAILNET);
+  if (name === null) rmSync(file, { force: true });
+  else writeFileSync(file, JSON.stringify({ BackendState: 'Running', Self: { DNSName: `${name}.` } }));
+}
+
+/**
+ * `contacts.invite` where a test gave the address: a core only knows the name of its machine, so the link gets that
+ * address afterwards. A machine can only be shared from a true tailnet, which is one while the core looks at it.
+ */
+export async function invite(far: Far, client: CoreClient, params: RpcMethods['contacts.invite']['params']): Promise<RpcMethods['contacts.invite']['result']> {
+  const isPlain = params.internet !== true && params.lan !== true && [undefined, true, false].includes(params.share);
+  if (far.selfUrl === undefined || !isPlain) return client.call('contacts.invite', params);
+  const url = await far.selfUrl();
+  // The core tells its own address to those who come in, never that of a proxy that a test put before it. It keeps
+  // what it finds here for a minute.
+  const known = url === far.url ? 'localhost' : null;
+  onTailnet(far, known);
+  const isShared = params.share !== false && far.now('contacts.get', {}).tailscale.apiKey;
+  onTailnet(far, isShared ? 'desk.tail1234.ts.net' : 'localhost');
+  const made = await client.call('contacts.invite', { ...params, share: isShared });
+  onTailnet(far, known);
+  const [scheme, written] = made.link.split('#') as [string, string];
+  const said = { ...JSON.parse(Buffer.from(written, 'base64url').toString()) as object, u: url };
+  const link = `${scheme}#${Buffer.from(JSON.stringify(said)).toString('base64url')}`;
+  return { ...made, link, ...(isShared || params.share === false ? {} : { share: { status: 'manual', reason: 'the test gave the address' } }) } as typeof made;
 }
 
 export class Inside extends Error {
@@ -78,7 +112,11 @@ function answers(far: Far): Answers {
   const processes = (threadId: string): ProcessRecord[] => now('trace.get', { threadId }).filter((one) => one.exitedAt === null);
   /** The agent that a conversation has now, without the one of `FIXTURE`. */
   const agents = (id: string): number => rows("SELECT data FROM runs WHERE id = ? AND data ->> '$.session.program' != ''", id).length;
-  const contacts = () => now('contacts.get', {});
+  const contacts = () => {
+    const state = now('contacts.get', {});
+    // The name that `invite` gives a machine leads where the address of the test does.
+    return { ...state, contacts: state.contacts.map((one) => ({ ...one, ...(one.url == null ? {} : { url: one.url.replace('//localhost:', '//127.0.0.1:') }) })) };
+  };
   const contact = (id: string | null) => contacts().contacts.find((one) => one.coreId === id);
   const mochis = () => now('agents.snapshot', {});
   const records = (kind: string): { id: string }[] => {
@@ -111,14 +149,23 @@ function answers(far: Far): Answers {
     'contacts.find': contact,
     'contacts.flags.list': () => contacts().flags ?? [],
     'contacts.has': (id) => contact(id) !== undefined,
-    'contacts.invite': (share, internet, lan) => later('contacts.invite', { share, internet, lan }),
+    'contacts.invite': async (share, internet, lan) => invite(far, await (client ??= far.client()), { share, internet, lan }),
     'contacts.join': (link) => later('contacts.join', { link }),
     'contacts.linkOf': (id) => contact(id)?.link,
+    'contacts.linked': (id) => contact(id)?.link === 'connected',
     'contacts.list': () => contacts().contacts,
+    'contacts.liveInvites': () => contacts().invitations,
+    'contacts.messages.history': (params) => now('contacts.history', params),
+    'contacts.messages.preview': (id) => contact(id)?.latest,
+    'contacts.messages.cancel': (params) => now('contacts.cancelMessage', params),
+    'contacts.messages.read': (params) => now('contacts.read', params),
+    'contacts.messages.send': (params) => now('contacts.message', params),
     'contacts.relations.list': () => contacts().relations ?? [],
     'contacts.remove': (coreId) => later('contacts.remove', { coreId }),
     'contacts.requests.list': () => contacts().requests,
     'contacts.setSettings': (settings) => now('contacts.settings', { settings }),
+    // Both ends of a link ask over it.
+    'coordination.bridge.available': (id) => contact(id)?.link === 'connected',
     'coordination.card': () => {
       const { coreId, publicKey } = now('collaboration.identity', {});
       return { coreId, publicKey };
@@ -313,7 +360,7 @@ function shown<T extends object>(record: T | undefined, path: string): T | undef
 export const shownInPart = new WeakSet<object>();
 
 /** What a test may change without a word: it only spares the TypeScript core a look at the network. */
-const IGNORED = ['contacts.selfUrl', 'plugins.updateSources'];
+const IGNORED = ['plugins.updateSources'];
 
 /** Stands for `core`: what is answered, by its path, and `inside` for the rest. */
 export function coreOf(far: Far): unknown {
@@ -330,8 +377,12 @@ export function coreOf(far: Far): unknown {
       if (path === '' || isPart(next)) return part(next);
       throw new Inside(`core.${next}`);
     },
-    set(_, key) {
+    set(_, key, value) {
       const next = path === '' ? String(key) : `${path}.${String(key)}`;
+      if (next === 'contacts.selfUrl') {
+        far.selfUrl = value as Far['selfUrl'];
+        return true;
+      }
       if (IGNORED.includes(next)) return true;
       throw new Inside(`core.${next} =`);
     },
