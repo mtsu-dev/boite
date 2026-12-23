@@ -109,57 +109,41 @@ function pageTools(tools: string[]): string[] {
  * `contact`, as `query` asks. A page fits `TRANSCRIPT_READ_BUDGET` with the contact card, its newest
  * entries kept. Only the rows read are loaded: a long thread's tool output is
  * never loaded whole. `held` gives the current parts of a message still
- * streaming, whose row can be minutes behind. `known` is what
- * `transcriptAhead` answered, if it ran.
+ * streaming, whose row can be minutes behind.
  */
-export function readTranscript(db: Database, threadId: string, contact: AgentContact, query: TranscriptQuery, held?: Held, sanitize?: (value: string) => string, known?: Place[]): AgentTranscript {
-  return query.entry === undefined ? fitTranscript({ contact, ...transcript(db, threadId, query.limit, query.before, held, sanitize, known) })
+export function readTranscript(db: Database, threadId: string, contact: AgentContact, query: TranscriptQuery, held?: Held, sanitize?: (value: string) => string): AgentTranscript {
+  return query.entry === undefined ? fitTranscript({ contact, ...transcript(db, threadId, query.limit, query.before, held, sanitize) })
     : { contact, ...transcriptEntry(db, threadId, query.entry, query.offset ?? 0, held, sanitize) };
 }
 
-/** Where a message stands in its thread: its row and when it was written, which no write of that row changes. */
-export interface Place { row: number; id: string; at: number }
-
 /**
- * A message's place. Its date sits behind its parts, up to thousands of pages
- * of them, so it comes from the search index, which has it for every message
- * but a system or an incognito one.
+ * The rows of a thread from its end, in the conversation's own order: an order
+ * by time reads and sorts the whole thread first. With `before`, those written
+ * earlier alone. A message's date sits behind its parts, up to thousands of
+ * pages of them, so it comes from the search index, which has it for every
+ * message but a system or an incognito one.
  */
-const PLACE = `SELECT m.rowid AS row, m.id, coalesce((SELECT k.created_at FROM message_search_keys k WHERE k.message_id = m.id), m.created_at) AS at
-  FROM messages m WHERE`;
-const PLACES = `${PLACE} m.thread_id = ?`;
-
-const newestFirst = (places: Place[]): Place[] => places.sort((a, b) => b.at - a.at || b.row - a.row);
-
-/** The places of a thread's messages now, newest first: those `known` holds are not read again. */
-function placesOf(db: Database, threadId: string, known?: Place[]): Place[] {
-  if (known === undefined) return newestFirst(db.query(PLACES).all(threadId) as Place[]);
-  const held = new Map(known.map(place => [place.row, place]));
-  // Only the last rows of the table can go to another message, so the check ends at the first still in place.
-  const same = db.query('SELECT 1 FROM messages WHERE rowid = ? AND id = ?');
-  for (const { row, id } of known.toSorted((a, b) => b.row - a.row)) {
-    if (same.get(row, id) !== null) break;
-    held.delete(row);
-  }
-  const rows = db.query('SELECT rowid AS row FROM messages WHERE thread_id = ?').all(threadId) as { row: number }[];
-  return newestFirst(rows.map(({ row }) => held.get(row) ?? db.query(`${PLACE} m.rowid = ?`).get(row) as Place));
+function walkBack(threadId: string, before: number | undefined): [sql: string, ...params: (string | number)[]] {
+  if (before === undefined) return ['SELECT rowid AS row FROM messages WHERE thread_id = ? ORDER BY rowid DESC', threadId];
+  return [`SELECT rowid AS row FROM messages WHERE thread_id = ?
+    AND coalesce((SELECT k.created_at FROM message_search_keys k WHERE k.message_id = messages.id), created_at) < ? ORDER BY rowid DESC`, threadId, before];
 }
 
 /**
- * Has the Worker of `journal/read-ahead.ts` place a thread's messages, then
- * read the ones `query` comes to, before `readTranscript` runs. The caller
- * awaits, so it checks what the asker may read afterwards.
+ * Has the Worker of `journal/read-ahead.ts` read what `query` comes to before
+ * `readTranscript` runs: the walk to the end of the page, then its messages.
+ * The caller awaits, so it checks what the asker may read afterwards.
  */
-export async function transcriptAhead(ahead: ReadAhead, threadId: string, query: TranscriptQuery): Promise<Place[] | undefined> {
+export async function transcriptAhead(ahead: ReadAhead, threadId: string, query: TranscriptQuery): Promise<void> {
   if (query.entry !== undefined) {
     await ahead.rows('SELECT unicode(parts), created_at FROM messages WHERE id = ?', query.entry);
-    return undefined;
+    return;
   }
-  const known = await ahead.rows<Place>(PLACES, threadId);
-  if (known === null) return undefined;
-  const page = newestFirst(known).filter(place => place.at < (query.before ?? Number.MAX_SAFE_INTEGER)).slice(0, query.limit).map(place => place.row);
-  await ahead.rows('SELECT total(unicode(parts)), max(created_at) FROM messages WHERE rowid IN (SELECT value FROM json_each(?))', JSON.stringify(page));
-  return known;
+  const [walk, ...params] = walkBack(threadId, query.before);
+  // The row past the page only says that more remain: its content is not read.
+  const rows = await ahead.rows<{ row: number }>(`${walk} LIMIT ?`, ...params, query.limit + 1);
+  if (rows === null) return;
+  await ahead.rows('SELECT total(unicode(parts)), max(created_at) FROM messages WHERE rowid IN (SELECT value FROM json_each(?))', JSON.stringify(rows.slice(0, query.limit).map(({ row }) => row)));
 }
 
 /**
@@ -168,20 +152,24 @@ export async function transcriptAhead(ahead: ReadAhead, threadId: string, query:
  * longer one names its whole `length` and the `next` offset of the rest.
  * The caller fits the page to the read budget.
  */
-export function transcript(db: Database, threadId: string, limit: number, before: number | undefined, held?: Held, sanitize?: (value: string) => string, known?: Place[]): { entries: AgentTranscriptEntry[]; more: boolean } {
+export function transcript(db: Database, threadId: string, limit: number, before: number | undefined, held?: Held, sanitize?: (value: string) => string): { entries: AgentTranscriptEntry[]; more: boolean } {
   const entries: AgentTranscriptEntry[] = [];
-  const places = placesOf(db, threadId, known);
-  let next = places.findIndex(place => place.at < (before ?? Number.MAX_SAFE_INTEGER));
-  if (next === -1) next = places.length;
-  // A message with neither text nor a tool (reasoning alone) is skipped.
-  for (; next < places.length && entries.length < limit; next += 1) {
-    const row = db.query('SELECT id, role, parts, created_at FROM messages WHERE rowid = ?').get(places[next]!.row) as Row;
-    const { text, tools } = said(row, held, sanitize);
-    if (text.length === 0 && tools.length === 0) continue;
-    const page = stretch(text, 0, TRANSCRIPT_ENTRY_TEXT);
-    entries.push({ id: row.id, role: row.role, at: row.created_at, text: page.text, tools: pageTools(tools), ...(page.next === undefined ? {} : { length: text.length, next: page.next }) });
-  }
-  return { entries: entries.reverse(), more: entries.length === limit && next < places.length };
+  let more = false;
+  const [walk, ...params] = walkBack(threadId, before);
+  // Its own statement: the walk stops early, and a cached statement left mid-iteration fails its next use.
+  const statement = db.prepare(walk);
+  try {
+    for (const { row } of statement.iterate(...params) as Iterable<{ row: number }>) {
+      if (entries.length === limit) { more = true; break; }
+      const message = db.query('SELECT id, role, parts, created_at FROM messages WHERE rowid = ?').get(row) as Row;
+      const { text, tools } = said(message, held, sanitize);
+      // A message with neither text nor a tool: reasoning alone.
+      if (text.length === 0 && tools.length === 0) continue;
+      const page = stretch(text, 0, TRANSCRIPT_ENTRY_TEXT);
+      entries.push({ id: message.id, role: message.role, at: message.created_at, text: page.text, tools: pageTools(tools), ...(page.next === undefined ? {} : { length: text.length, next: page.next }) });
+    }
+  } finally { statement.finalize(); }
+  return { entries: entries.reverse(), more };
 }
 
 /** Up to `TRANSCRIPT_ENTRY_PAGE` characters of one entry's text from `offset`, its whole `length`, and `next` while some remain. */

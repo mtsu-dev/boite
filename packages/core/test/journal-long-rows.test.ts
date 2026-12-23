@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message, Turn } from '@boite/contracts';
 import { replyBefore } from '../src/agents/memory.ts';
 import { saidBetween } from '../src/agents/said.ts';
-import { transcript, transcriptAhead, type Place } from '../src/coordination-lookup.ts';
+import { transcript, transcriptAhead } from '../src/coordination-lookup.ts';
 import { Journal } from '../src/journal.ts';
+import type { ReadAhead } from '../src/journal/read-ahead.ts';
 import { compactedMessages } from '../src/journal/thread-stats.ts';
 import { nativeAgents } from '../src/native-agents.ts';
 import { breakLongRows, plainJournalFile } from './fixtures/broken-rows.ts';
@@ -69,34 +71,52 @@ test('a page of a transcript reads the entries it shows and no other', () => {
   expect(() => transcript(journal.db, 'thr_a', 6, undefined)).toThrow('malformed');
 });
 
-test('a transcript placed by the Worker shows what the journal holds when it is read', async () => {
+test('an older page of a transcript reads no entry written after it, nor the one that says more remain', () => {
+  longThread(hour => hour !== 6 && hour !== 7);
+  breakOld();
+  const page = transcript(journal.db, 'thr_a', 4, 8 * HOUR);
+  expect(ids(page)).toEqual(['ask_6', 'answer_6', 'ask_7', 'answer_7']);
+  expect(page.more).toBe(true);
+});
+
+test('a transcript the Worker read ahead shows what the journal holds when it is read', async () => {
   longThread(() => false);
-  const known = (await transcriptAhead(journal.pages, 'thr_a', { limit: 3 }))!;
-  expect(known).toHaveLength(20);
-  const read = (places?: Place[], before?: number) => transcript(journal.db, 'thr_a', 3, before, undefined, undefined, places);
-  expect(read(known)).toEqual(read());
+  const answers: unknown[] = [];
+  const pages = { rows: async (sql: string, ...params: (string | number)[]) => { const rows = await journal.pages.rows(sql, ...params); answers.push(rows); return rows; } } as unknown as ReadAhead;
+  const ahead = (before?: number) => transcriptAhead(pages, 'thr_a', { limit: 3, before });
+  const read = (before?: number) => transcript(journal.db, 'thr_a', 3, before);
+  // What a journal opened now, which no Worker read for, shows.
+  const alone = (before?: number) => { const db = new Database(file, { readonly: true }); try { return transcript(db, 'thr_a', 3, before); } finally { db.close(); } };
+  await ahead();
+  expect(ids(read())).toEqual(['answer_8', 'ask_9', 'answer_9']);
   // A message written after the Worker looked, one written again under a new row, one deleted.
   say('new', 'trn_9', 9 * HOUR + 800, 'new');
   say('ask_9', 'trn_9', 9 * HOUR, 'question 9, edited', { role: 'user' });
   journal.db.query("DELETE FROM messages WHERE id = 'answer_9'").run();
-  expect(ids(read(known))).toEqual(['answer_8', 'ask_9', 'new']);
-  expect(read(known)).toEqual(read());
+  expect(ids(read())).toEqual(['answer_8', 'new', 'ask_9']);
+  expect(read()).toEqual(alone());
   // The last row deleted, and its number taken by an older message written again.
-  const again = (await transcriptAhead(journal.pages, 'thr_a', { limit: 3 }))!;
+  await ahead();
+  await ahead(6 * HOUR);
   const last = journal.db.query('SELECT max(rowid) AS row FROM messages').get();
   journal.db.query("DELETE FROM messages WHERE id = 'ask_9'").run();
   say('answer_3', 'trn_3', 3 * HOUR + 500, 'answer 3, edited');
   expect(journal.db.query('SELECT max(rowid) AS row FROM messages').get()).toEqual(last);
-  expect(read(again)).toEqual(read());
-  expect(read(again, 6 * HOUR)).toEqual(read(undefined, 6 * HOUR));
+  expect(ids(read())).toEqual(['answer_8', 'new', 'answer_3']);
+  expect(read()).toEqual(alone());
+  expect(ids(read(6 * HOUR))).toEqual(['ask_5', 'answer_5', 'answer_3']);
+  expect(read(6 * HOUR)).toEqual(alone(6 * HOUR));
+  // The walk, then the page, each time: the Worker could read both.
+  expect(answers).toHaveLength(6);
+  expect(answers).not.toContain(null);
 });
 
-test('entries with the same date keep their row order, and `before` leaves out its own date', () => {
+test('entries come in the order they were written, and `before` leaves out its own date', () => {
   turn('trn_a', 1);
   for (const id of ['a', 'b', 'c']) say(id, 'trn_a', 100, id);
   say('late', 'trn_a', 50, 'late');
-  expect(ids(transcript(journal.db, 'thr_a', 10, undefined))).toEqual(['late', 'a', 'b', 'c']);
-  expect(ids(transcript(journal.db, 'thr_a', 2, undefined))).toEqual(['b', 'c']);
+  expect(ids(transcript(journal.db, 'thr_a', 10, undefined))).toEqual(['a', 'b', 'c', 'late']);
+  expect(ids(transcript(journal.db, 'thr_a', 2, undefined))).toEqual(['c', 'late']);
   expect(transcript(journal.db, 'thr_a', 4, undefined).more).toBe(false);
   expect(ids(transcript(journal.db, 'thr_a', 10, 100))).toEqual(['late']);
 });

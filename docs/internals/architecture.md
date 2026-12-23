@@ -418,8 +418,14 @@ conversation (`threads.get`, `messages.list`, `threads.stats`,
 since the core started (`server/cold-reads.ts`): until then no request waits for
 a Worker. The handler itself stays synchronous, so a snapshot still leaves in
 the tick it was read in, with the text still in memory, and the frames a
-connection sent after it wait their turn. Reading another agent's conversation
-always asks for its rows first and checks permission after they are read.
+connection sent after it wait their turn.
+
+Reading another agent's conversation always asks for its rows first and checks
+permission after they are read. The Worker and the page take the same walk: the
+rows of the conversation from its end, in the order they were written, until the
+page is full. An older page skips the rows written since by the date the search
+index keeps, and reads a row's own only for a message that is not in it. Only
+the messages shown are read whole.
 
 ## The scheduler tracks independent turns
 

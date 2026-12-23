@@ -257,7 +257,6 @@ cache on a Windows machine, the longest the loop was held went:
 | Incremental vacuum, one tick | 2,714 ms | 70 ms |
 | Old pictures, a 2.4 MB row | 970 ms | 24 ms |
 | Planner statistics | 286 ms | 31 ms |
-| Page of another agent's conversation | 185 ms | 4 ms |
 | `threads.stats`, first count | 174 ms | 10 ms |
 | `files.changes` | 141 ms | 18 ms |
 | `threads.get` | 96 ms | 17 ms |
@@ -266,6 +265,21 @@ cache on a Windows machine, the longest the loop was held went:
 Medians of 3 runs on an NVMe disk, one operation at a time; the effect on a
 loaded server was not measured. `agents.snapshot` (4 pages) and `usage.history`
 (3, already in a Worker) read little and are unchanged.
+
+A page of 10 messages of another agent's conversation, against `476ab7c78`,
+which already read it from the end on the event loop. On 2026-12-23, on the same
+machine, out of the system's cache, medians of 5 runs over a conversation of
+3,000 messages with 40 KB answers; the ranges span a journal in incremental
+auto-vacuum and one without:
+
+| Page | Answer before | Answer after | Loop held before | Loop held after |
+| --- | --- | --- | --- | --- |
+| The newest | 9 to 10 ms | 21 to 22 ms | 9 to 10 ms | 1 ms |
+| 1,500 messages back | 647 to 1,006 ms | 222 to 236 ms | 647 to 1,007 ms | 8 ms |
+| 2,900 messages back | 1,170 to 1,871 ms | 399 to 408 ms | 1,170 to 1,871 ms | 14 ms |
+
+The newest page waits about 10 ms more for the Worker to start, unless it
+already runs.
 
 ## Concurrent agent stress
 
