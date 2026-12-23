@@ -14,7 +14,7 @@ use crate::{
     words::Words,
 };
 use api::{
-    ThreadId,
+    Json, ThreadId,
     activity::{ActivityKind, Control, ControlActivity, ControlParams, Course, CourseStatus},
     messages::{Part, ToolParams, ToolPart},
     pulls::{PullRequestWatch, Unwatch, WatchParams},
@@ -261,7 +261,8 @@ fn planned(rows: &mut Rows, view: &View, doing: &Doing) {
 fn project(rows: &mut Rows, view: &View, thread_id: ThreadId, todo: &Todo) {
     let (words, theme) = (view.set.words, view.set.theme);
     let put = |status| {
-        let params = todos::UpdateParams { thread_id, todo_id: todo.id.clone(), status: Some(status), text: None };
+        let params =
+            todos::UpdateParams { thread_id, todo_id: todo.id.clone(), status: Some(Json::new(&status)), text: None };
         Order::tell::<todos::Update>(params)
     };
     let (mark, ink, name, next) = match todo.status {

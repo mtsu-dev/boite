@@ -47,6 +47,32 @@ async fn an_agent_claims_a_card_and_a_person_confirms_it() {
     core.stop().await;
 }
 
+/// `printenv` is how the agent shows what it was started with.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_hears_of_the_cards_of_its_own_project() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (own, elsewhere) = (core.thread(&folder).await.id, core.incognito("echo").await.id);
+    core.prompt(own, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
+    core.hear::<api::questions::Asked>(|_| true).await;
+    let token = core.last_words(own).await;
+    let (_agent, _, mut events) = client::Client::connect(&core.url, token.trim(), "boite").await.unwrap();
+    for (thread, text) in [(elsewhere, "Not for it"), (own, "For it")] {
+        core.ask::<todos::Add>(json!({ "threadId": thread, "text": text })).await;
+    }
+    let told = loop {
+        let told = events.next().await.expect("the core still runs");
+        if told.is::<todos::Updated>() {
+            break told.read::<todos::Updated>().unwrap();
+        }
+    };
+    assert_eq!(told.todos.iter().map(|todo| &*todo.text).collect::<Vec<_>>(), ["For it"]);
+    let wrong = core.refused::<todos::Update>(json!({ "threadId": own, "todoId": told.todos[0].id, "status": "over" }));
+    assert_eq!(wrong.await.message, "a todo is open, claimed, done, not over");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn an_agent_keeps_its_list_of_tasks() {
     let folder = Folder::new();

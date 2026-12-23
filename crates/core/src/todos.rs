@@ -3,12 +3,13 @@
 
 use crate::{
     error::{Error, Result, refuse},
+    hub::To,
     router::Routes,
     store::{Db, Document, Tx},
     token,
 };
 use api::{
-    DONE, Done, ProjectId, ThreadId,
+    AGENT, Audience, DONE, Done, ProjectId, ThreadId,
     threads::Thread,
     todos::{Add, AddParams, List, Remove, RemoveParams, Todo, TodoStatus, Update, UpdateParams, Updated},
 };
@@ -47,7 +48,15 @@ pub fn take_over(tx: &mut Tx, project: ProjectId, todos: Vec<Todo>) -> Result<()
 fn put(tx: &mut Tx, project_id: ProjectId, mut todos: Vec<Todo>) -> Result<()> {
     todos.sort_by_key(|todo| (todo.status, std::cmp::Reverse(todo.created_at)));
     todos.put(tx, project_id)?;
-    tx.emit(&Updated { project_id, todos });
+    let updated = Updated { project_id, todos };
+    tx.emit(&updated);
+    // An agent hears of its own project, and of no other.
+    let agents = tx.app.hub.lock().agents();
+    for thread in agents {
+        if tx.find::<Thread>(thread)?.is_some_and(|thread| thread.project_id == Some(project_id)) {
+            tx.emit_to(To::Audience(Audience::Watchers(thread), AGENT), &updated);
+        }
+    }
     Ok(())
 }
 
@@ -79,8 +88,15 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Todo> {
     let Some(todo) = todos.iter_mut().find(|todo| todo.id == asked.todo_id) else {
         return Err(unknown(&asked.todo_id));
     };
+    let status = match &asked.status {
+        Some(said) => match said.read() {
+            Ok(status) => Some(status),
+            Err(_) => refuse!("a todo is open, claimed, done, not {}", said.text().trim_matches('"')),
+        },
+        None => None,
+    };
     if is_agent(tx) {
-        match (todo.status, asked.status) {
+        match (todo.status, status) {
             (_, Some(TodoStatus::Done)) => {
                 refuse!("todos.update status done is the owner's: an agent claims a card, the user confirms it")
             }
@@ -94,7 +110,7 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Todo> {
     if let Some(text) = &asked.text {
         todo.text = written(text)?;
     }
-    todo.status = asked.status.unwrap_or(todo.status);
+    todo.status = status.unwrap_or(todo.status);
     (todo.thread_id, todo.updated_at) = (Some(asked.thread_id), tx.now);
     let todo = todo.clone();
     put(tx, project, todos)?;

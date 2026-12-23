@@ -3,7 +3,7 @@
 use crate::{
     AGENT,
     Audience::Everyone,
-    DEVICE, Done, ProjectId, ThreadId, Time,
+    DEVICE, Done, Json, ProjectId, ThreadId, Time,
     call::{events, methods},
     none,
     threads::ThreadParams,
@@ -53,7 +53,7 @@ pub struct UpdateParams {
     pub thread_id: ThreadId,
     pub todo_id: String,
     #[serde(default, skip_serializing_if = "none")]
-    pub status: Option<TodoStatus>,
+    pub status: Option<Json<TodoStatus>>,
     #[serde(default, skip_serializing_if = "none")]
     pub text: Option<String>,
 }
