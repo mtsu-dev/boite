@@ -4,10 +4,13 @@ import { join } from 'node:path';
 import type { Message, Turn } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { Core } from '../src/core.ts';
+import { setDriver } from '../src/drivers/index.ts';
+import type { TurnResult } from '../src/drivers/types.ts';
 import { profileFor } from '../src/providers/resolve.ts';
 import { startServer, type RunningServer } from '../src/server.ts';
 import { HANDOFF } from '../src/threads/handoff.ts';
-import { echoThread, holdAccountTurns, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { RESUME_TEXT } from '../src/threads/resume-text.ts';
+import { echoThread, holdAccountTurns, letterTurn, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
 const DEFAULTS = { ...HANDOFF };
@@ -498,6 +501,43 @@ test('a restart lets the running tool call finish, stops the turn and resumes th
     // Once: a later start has nothing to resume.
     expect(core.threads.handoff.resume()).toBe(0);
   } finally { await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
+});
+
+test('a restart resumes a turn whoever opened it, without passing their words off as the user\'s; a cache ping stays behind', async () => {
+  let stops = 0;
+  const h = await startTestCore({ onShutdown: () => { stops += 1; } });
+  // At work until it is stopped, whatever a letter's wording means to the echo agent.
+  const restore = setDriver('echo', { protocol: 'echo', startTurn() {
+    const { promise, resolve } = Promise.withResolvers<TurnResult>();
+    return { done: promise, stop: () => resolve({ status: 'stopped', sessionId: 'native', usage: null }) };
+  } });
+  let next: Next | undefined;
+  try {
+    const client = await h.connect();
+    const thread = async () => (await echoThread(h, client)).threadId;
+    const cut = new Map([['coordination', await letterTurn(h, await thread(), await thread(), 'news from elsewhere')]]);
+    for (const kind of ['delegation', 'routine', 'event', 'pull-request', 'keepalive'] as const) cut.set(kind, h.core.threads.startTurn(await thread(), 'news from elsewhere', { kind }));
+    await waitFor(() => [...cut.values()].every(turn => h.core.journal.getTurn(turn.id)?.status === 'running'));
+    expect((await ask(h)).status).toBe(202);
+    await waitFor(() => stops === 1);
+    client.close();
+    await exit(h);
+    restore();
+
+    next = startNext(h);
+    const core = next.core;
+    await waitFor(() => !core.journal.getSetting('restart-handoff') && core.scheduler.state().running.length + core.scheduler.state().queued.length === 0);
+    const after = Object.fromEntries([...cut].map(([kind, turn]) => [kind, core.journal.listTurns(turn.threadId).slice(1).map(resumed => ({
+      operation: resumed.execution?.operation,
+      status: resumed.status,
+      asked: textOf(messagesOf(core, resumed).find(message => message.role === 'system')),
+      // Cut again, the note is not taken for a request either.
+      again: core.threads.handoff.continuation({ ...resumed, status: 'stopped' }).prompt,
+    }))]));
+    const note = RESUME_TEXT.handoff.prompt;
+    const resumed = [{ operation: 'resume' as const, status: 'done' as const, asked: note, again: note }];
+    expect(after).toEqual({ coordination: resumed, delegation: resumed, routine: resumed, event: resumed, 'pull-request': resumed, keepalive: [] });
+  } finally { restore(); await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 
 test('a tool call still running after the grace is stopped, and its thread resumes', async () => {

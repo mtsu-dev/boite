@@ -224,9 +224,13 @@ The next core also attempts delivery of pending summaries for successful and
 failed workflows. If it finds an already admitted summary turn that never
 started, it queues that same turn with its stored ID and prompt.
 
-Compactions and coordination wakes are excluded. A mochi's thread
-resumes like any conversation; a wake that was waiting for its thread to be
-free survives the restart ([mochis](mochis.md#wakes)).
+A conversation's running turn resumes whoever opened it. Another agent's
+letter, a child's result, a routine, an event or pull request news reaches the
+agent once: nothing sends it again. The agent's session holds it, and the
+continuation quotes only messages of the user's. Compactions and cache pings
+are excluded. A mochi's thread resumes like any conversation; a wake that was
+waiting for its thread to be free survives the restart
+([mochis](mochis.md#wakes)).
 Native processes and terminals follow the ordinary [shutdown limits](trace.md#linux-and-macos).
 
 ## Turns that stop before their answer
@@ -282,8 +286,7 @@ a refusal at capacity or at a usage limit, which retries on its own
 (`cwdGone`), a Claude turn the CLI ended on "Autocompact is thrashing"
 (`contextFull`, `drivers/claude/context-full.ts`: its error names the
 instruction files over 40,000 bytes from the thread's folder up), a compaction
-or coordination turn, a sub-thread, or background work a Stop or an archive
-ended.
+or a cache ping, a sub-thread, or background work a Stop or an archive ended.
 A handoff ends the agent processes without ending their background work in the
 journal: it stays running until the next core marks it cut by a restart
 (`core-restarted`), so a thread at rest that waited on it resumes. A core

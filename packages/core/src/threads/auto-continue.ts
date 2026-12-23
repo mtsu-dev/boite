@@ -191,13 +191,13 @@ export class AutoContinues {
 
   /**
    * Conversations of the user's, a persistent agent's among them: a delegated
-   * agent answers its parent, which hears of its failure. A compaction, a
-   * coordination wake or a cache ping is not worth repeating.
+   * agent answers its parent, which hears of its failure. A compaction or a
+   * cache ping is not worth repeating.
    */
   #eligible(thread: ThreadSummary, turn: Turn): boolean {
     if (thread.archived || thread.parentThreadId || turn.execution?.backgroundRecovery) return false;
     const operation = turn.execution?.operation;
-    return operation !== 'compact' && operation !== 'coordination' && operation !== 'keepalive';
+    return operation !== 'compact' && operation !== 'keepalive';
   }
 
   /**

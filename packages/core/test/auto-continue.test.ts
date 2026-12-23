@@ -14,7 +14,7 @@ import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import { RESUME_TEXT } from '../src/threads/resume-text.ts';
 import { CRASH_RESUMING, CRASH_WHILE_RUNNING } from '../src/threads/recovery.ts';
 import { thrown } from './settle.ts';
-import { echoThread, holdAccountTurns, removeDir, rolledBackArchive, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { echoThread, holdAccountTurns, letterTurn, removeDir, rolledBackArchive, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 const defaults = { ...AUTO_CONTINUE, delaysMs: [...AUTO_CONTINUE.delaysMs] };
 const restores: (() => void)[] = [];
@@ -416,7 +416,7 @@ async function restart(h: TestCore, beforeListen?: (core: Core) => void): Promis
   return { core, connect: () => connect(server.url, h.token), stop: async () => { await server.stop(); await core.close(); await removeDir(h.dataDir); } };
 }
 
-async function crashMidTurn(prompt: string, stopFirst = false, accepted = false): Promise<{ h: TestCore; threadId: string; turnId: string }> {
+async function crashMidTurn(prompt: string, stopFirst = false, accepted = false, byLetter = false): Promise<{ h: TestCore; threadId: string; turnId: string }> {
   const h = await startTestCore();
   let started = false;
   let cut: (() => void) | undefined;
@@ -434,7 +434,7 @@ async function crashMidTurn(prompt: string, stopFirst = false, accepted = false)
   }));
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
-  const turn = await client.call('turns.start', { threadId, prompt });
+  const turn = byLetter ? await letterTurn(h, (await echoThread(h, client)).threadId, threadId, prompt) : await client.call('turns.start', { threadId, prompt });
   await waitFor(() => started);
   if (stopFirst) {
     expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
@@ -471,6 +471,20 @@ test.each([false, true])('a core that dies mid-turn resumes once (native admissi
     expect(asked[0]!.prompt).toContain('migrate the journal to schema 38');
     const opening = next.core.threads.get(threadId).messages.find(message => message.turnId === resume.id && message.role === 'system')!.parts[0]!;
     expect(opening.type === 'text' && opening.displayText).toBe(RESUME_TEXT.crash.label);
+  } finally { await next.stop(); }
+});
+
+test('a core that dies under a turn another agent opened resumes it, without passing the letter off as the user\'s', async () => {
+  const { h, threadId, turnId } = await crashMidTurn('news from another agent', false, true, true);
+  const asked = scripted(done);
+  const next = await restart(h);
+  try {
+    await waitFor(() => next.core.threads.get(threadId).turns[1]?.status === 'done');
+    expect(next.core.journal.getTurn(turnId)).toMatchObject({ status: 'error', error: CRASH_RESUMING });
+    expect(next.core.threads.get(threadId).turns.map(turn => turn.execution?.operation)).toEqual(['coordination', 'resume']);
+    expect(asked[0]!.sessionId).toBe('native');
+    expect(asked[0]!.prompt).toContain(RESUME_TEXT.crash.prompt);
+    expect(asked[0]!.prompt).not.toContain('news from another agent');
   } finally { await next.stop(); }
 });
 

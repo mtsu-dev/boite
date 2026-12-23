@@ -33,6 +33,7 @@ const KEY = 'restart-handoff';
 const REFUSAL_RETRIES = 3;
 const REQUEST_START = '\n\nThe request that turn was answering, as conversation history:\n\n<interrupted-user-messages>\n';
 const REQUEST_END = '\n</interrupted-user-messages>';
+const RESTART_NOTES = [RESUME_TEXT.handoff.prompt, RESUME_TEXT.crash.prompt];
 
 export interface HandoffResult {
   usage: Usage | null;
@@ -494,7 +495,8 @@ export class RestartHandoff {
     const previous = opening?.parts.find(part => part.type === 'text')?.text;
     const kept = previous?.includes(REQUEST_START) && previous.endsWith(REQUEST_END)
       ? previous.slice(previous.indexOf(REQUEST_START) + REQUEST_START.length, -REQUEST_END.length)
-      : previous;
+      // The note of a resume that had no request of the user's to quote is not one.
+      : RESTART_NOTES.some(note => previous?.startsWith(note)) ? undefined : previous;
     // Unlike old history, the active request must keep every requirement and
     // in-turn correction. The source is already stored without attachment blobs.
     const text = [kept, ...requests.map(message => message.parts.map(part =>
@@ -580,7 +582,9 @@ export class RestartHandoff {
    * work across a handoff (`Delegation.resumeAfterRestart`,
    * `Workflows.resumeAfterRestart`) and
    * pause after a crash. Carry a child's queued-input outcome only so the
-   * composer can recover it. A compaction or coordination wake stays behind.
+   * composer can recover it. A conversation's running turn goes on whoever
+   * opened it: a letter, a child's result or a routine's news is never sent
+   * twice. A compaction or a cache ping stays behind.
    */
   #handoffMode(turnId: TurnId, threadId: ThreadId, was: Entry['was']): 'resume' | 'composer' | null {
     const turn = this.#core.journal.getTurn(turnId);
@@ -600,7 +604,8 @@ export class RestartHandoff {
       if (was === 'running') return 'composer';
       return admittedComposerTurn(this.#core, threadId, turnId) ? 'resume' : null;
     }
-    return operation === undefined || operation === 'resume' || (was === 'running' && operation === 'background') ? 'resume' : null;
+    if (was === 'running') return operation === 'compact' || operation === 'keepalive' ? null : 'resume';
+    return operation === undefined || operation === 'resume' ? 'resume' : null;
   }
 
   #stopWhenBetweenTools(turnId: TurnId, threadId: ThreadId): void {
