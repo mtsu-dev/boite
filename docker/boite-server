@@ -1,3 +1,4 @@
 #!/bin/sh
 set -eu
+[ ! -x /app/boite-core ] || exec /app/boite-core "$@" --channel "${BOITE_CHANNEL:-stable}"
 exec bun /app/packages/core/dist/main.js "$@" --channel "${BOITE_CHANNEL:-stable}"

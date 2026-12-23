@@ -4,17 +4,16 @@
 //! command. How long it took is how many there are, how many lines it read or changed is how high they stand. Nothing else
 //! decides. A turn too long for its place has several marks in one, and keeps the shares of each kind.
 
-use crate::theme::Theme;
-use egui::{Color32, Painter, Rect, Stroke, emath::GuiRounding, lerp, pos2, vec2};
-use std::collections::BTreeMap;
+mod mark;
+mod paint;
 
-/// How big a wave is drawn, in points.
-#[derive(Clone, Copy, Debug)]
-pub struct Scale {
-    pub height: f32,
-    pub bar: f32,
-    pub gap: f32,
-}
+pub use paint::{Look, paint};
+
+pub use mark::{Mark, Scale, Step, marks, reach};
+
+use egui::lerp;
+use mark::Shape;
+use std::collections::BTreeMap;
 
 /// A turn, and the few marks that stand for one.
 pub const TURN: Scale = Scale { height: 28.0, bar: 3.0, gap: 2.0 };
@@ -58,42 +57,6 @@ pub enum End {
     Repaired,
 }
 
-/// One thing an agent did, in seconds since its turn began.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Step {
-    pub kind: Kind,
-    pub start: f32,
-    pub seconds: f32,
-    /// Read or changed so far.
-    pub lines: f32,
-    pub end: End,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shape {
-    Think,
-    Read,
-    Edit,
-    Run,
-    /// The last mark of a command that failed.
-    Repaired,
-    Broken,
-    /// Where the person was asked, and how long the answer took.
-    Waiting,
-    Answered,
-    Thread,
-}
-
-/// One mark, alone or in the place of several.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Mark {
-    shape: Shape,
-    /// Which step it is of.
-    pub step: usize,
-    lines: f32,
-    seconds: f32,
-}
-
 /// A mark where it is drawn, from the left and around the middle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bar {
@@ -104,67 +67,6 @@ pub struct Bar {
     /// The first and the last of the marks it stands for.
     from: usize,
     to: usize,
-}
-
-impl Shape {
-    const fn kind(self) -> Kind {
-        match self {
-            Self::Think => Kind::Think,
-            Self::Read => Kind::Read,
-            Self::Edit => Kind::Edit,
-            Self::Run | Self::Repaired | Self::Broken => Kind::Run,
-            Self::Waiting | Self::Answered | Self::Thread => Kind::Wait,
-        }
-    }
-}
-
-/// How many marks a step has after some seconds: 2 after 2 s, 9 after a minute, 23 after two hours.
-fn count(seconds: f32) -> usize {
-    1 + (2.0 * (1.0 + seconds / 4.0).log2()).round() as usize
-}
-
-/// The second at which a mark appears: the same law, read backwards.
-fn born(nth: usize) -> f32 {
-    if nth == 0 { 0.0 } else { 4.0 * (((nth as f32 - 0.5) / 2.0).exp2() - 1.0) }
-}
-
-/// The widest a turn may be: sixteen times longer is twice as wide, and two hours are 520 points.
-pub fn reach(seconds: f32) -> f32 {
-    520.0 * (seconds.max(1.0) / 7200.0).powf(0.25)
-}
-
-impl Step {
-    fn marks(self, index: usize) -> impl Iterator<Item = Mark> {
-        let count = if self.kind == Kind::Wait && self.end == End::Open { 1 } else { count(self.seconds) };
-        (0..count).map(move |nth| {
-            let to = if nth + 1 == count { self.seconds } else { born(nth + 1) };
-            // An edit climbs as it is written.
-            let written = if self.kind == Kind::Edit && self.seconds > 0.0 { to / self.seconds } else { 1.0 };
-            self.mark(index, born(nth), to, self.lines * written)
-        })
-    }
-
-    /// What stands for it between two of its seconds.
-    fn mark(self, step: usize, from: f32, to: f32, lines: f32) -> Mark {
-        let last = to >= self.seconds;
-        let shape = match (self.kind, self.end) {
-            (Kind::Think, _) => Shape::Think,
-            (Kind::Read, _) => Shape::Read,
-            (Kind::Edit, _) => Shape::Edit,
-            (Kind::Run, End::Failed) if last => Shape::Broken,
-            (Kind::Run, End::Repaired) if last => Shape::Repaired,
-            (Kind::Run, _) => Shape::Run,
-            (Kind::Wait, _) if from > 0.0 => Shape::Thread,
-            (Kind::Wait, End::Open) => Shape::Waiting,
-            (Kind::Wait, _) => Shape::Answered,
-        };
-        Mark { shape, step, lines, seconds: to - from }
-    }
-}
-
-/// Every mark of some steps.
-pub fn marks(steps: &[Step]) -> Vec<Mark> {
-    steps.iter().enumerate().flat_map(|(index, step)| step.marks(index)).collect()
 }
 
 /// What each kind is owed along a wave that has less room than marks: a place goes to the one most owed one.
@@ -280,7 +182,9 @@ pub fn settled(marks: &[Mark], most: f32, scale: Scale) -> Vec<Bar> {
 pub fn live(marks: &[Mark], grown: f32, most: f32, scale: Scale) -> Vec<Bar> {
     let mut bars = lay(share(marks, marks.len()), scale);
     let before = width(&bars[..bars.len().saturating_sub(1)]);
-    let Some(last) = bars.last_mut() else { return bars };
+    let Some(last) = bars.last_mut() else {
+        return bars;
+    };
     last.height = (last.height * grown).max(scale.gap);
     // It pushes the others by what it has of its own place.
     let all = lerp(before..=last.x + last.width, grown);
@@ -378,68 +282,12 @@ pub fn span(bars: &[Bar], step: usize) -> Option<(f32, f32)> {
     Some((first.x, last.x + last.width))
 }
 
-impl Bar {
-    /// Calm at rest, 0, and with all its ink, 1, at work or where somebody points. What is broken or waits is never calm.
-    fn ink(&self, theme: &Theme, lit: f32) -> Color32 {
-        let (rest, work) = match self.mark.shape {
-            Shape::Think | Shape::Thread => (theme.wave_think, theme.wave_think),
-            Shape::Read | Shape::Answered => (theme.wave_read, theme.wave_read),
-            Shape::Edit => (theme.rest_edit, theme.wave_edit),
-            Shape::Run | Shape::Repaired => (theme.wave_read, theme.foreground),
-            Shape::Broken => (theme.danger, theme.danger),
-            Shape::Waiting => (theme.live, theme.live),
-        };
-        rest.lerp_to_gamma(work, lit)
-    }
-
-    /// `middle` is that of the left edge of the wave. What moves is not put on whole pixels, or it would jerk.
-    fn paint(&self, painter: &Painter, middle: egui::Pos2, ink: Color32, still: bool) {
-        let centre = middle + vec2(self.x + self.width / 2.0, 0.0);
-        let mut rect = Rect::from_center_size(centre, vec2(self.width, self.height));
-        if still {
-            rect = rect.round_to_pixels(painter.pixels_per_point());
-        }
-        let fill = |from: f32, to: f32| {
-            painter.rect_filled(Rect::from_min_max(pos2(rect.left(), from), pos2(rect.right(), to)), 255, ink);
-        };
-        let gap = (rect.height() / 9.0).round().max(1.0);
-        let half = ((rect.height() - gap) / 2.0).round();
-        match self.mark.shape {
-            Shape::Thread => _ = painter.hline(rect.x_range(), centre.y, Stroke::new(1.0, ink)),
-            Shape::Waiting => _ = painter.circle_filled(centre, self.width / 2.0, ink),
-            Shape::Answered => _ = painter.circle_stroke(centre, self.width / 2.0 - 0.75, Stroke::new(1.5, ink)),
-            Shape::Run if half >= 2.0 => {
-                fill(rect.top(), rect.top() + half);
-                fill(rect.bottom() - half, rect.bottom());
-            }
-            Shape::Repaired | Shape::Broken => {
-                fill(rect.top(), rect.bottom() - rect.width() - gap);
-                fill(rect.bottom() - rect.width(), rect.bottom());
-            }
-            _ => fill(rect.top(), rect.bottom()),
-        }
-    }
-}
-
-/// How a wave is seen: how much of its ink it has, the step somebody points at, which has all of it, and whether it is still.
-#[derive(Clone, Copy, Debug)]
-pub struct Look {
-    pub lit: f32,
-    pub step: Option<usize>,
-    pub still: bool,
-}
-
-/// Draws a wave from the left of a place, around its middle.
-pub fn paint(painter: &Painter, theme: &Theme, place: Rect, bars: &[Bar], look: Look) {
-    for bar in bars {
-        let lit = if look.step == Some(bar.mark.step) { 1.0 } else { look.lit };
-        bar.paint(painter, place.left_center(), bar.ink(theme, lit), look.still);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        mark::{born, count},
+        *,
+    };
 
     fn step(kind: Kind, start: f32, seconds: f32, lines: f32) -> Step {
         Step { kind, start, seconds, lines, end: End::Done }

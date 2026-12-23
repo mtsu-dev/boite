@@ -8,14 +8,15 @@ use crate::{
     app::{Order, View},
     pictures,
     sheet::{Look, icon_button, press},
+    texts::{BACK, FORWARD, Text},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use api::{
     ThreadId,
     browser::{
-        self, Changed, Direction, Frame, FrameAnswer, FrameParams, Gesture, Input, InputParams, Point, Status,
-        StatusParams, Tabs,
+        self, Changed, Direction, Frame, FrameAnswer, FrameParams, Gesture, Input, InputParams, Point, Status, Tabs,
     },
+    threads::ThreadParams,
 };
 use client::Told;
 use egui::{
@@ -23,6 +24,10 @@ use egui::{
     TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
+const NO_BROWSER: Text = Text("The agent has no browser open", "L'agent n'a pas de navigateur ouvert");
+const ADDRESS: Text = Text("Address of the page", "Adresse de la page");
+const RELOAD: Text = Text("Reload", "Recharger");
+const UNTITLED: Text = Text("Untitled page", "Page sans titre");
 const BAR: f32 = 46.0;
 const TABS: f32 = 34.0;
 /// No picture is drawn from more points than this on its longest side.
@@ -69,7 +74,9 @@ impl Browser {
             }
             pane.asked = false;
             // Without a picture, the next event asks again.
-            let Some(answer) = answer else { return pane.frame = None };
+            let Some(answer) = answer else {
+                return pane.frame = None;
+            };
             if let Some((image, page)) = answer {
                 if pane.frame.as_ref().is_none_or(|before| before.url != page.url) {
                     pane.address.clone_from(&page.url);
@@ -99,9 +106,9 @@ impl Browser {
     fn bar(&mut self, ui: &mut Ui, view: &View, bar: Rect, orders: &mut Vec<Order>) {
         let (words, middle) = (view.set.words, bar.center().y);
         let ways = [
-            (icon::ARROW_LEFT, words.back, Gesture::History { direction: Direction::Back }),
-            (icon::ARROW_RIGHT, words.forward, Gesture::History { direction: Direction::Forward }),
-            (icon::REFRESH, words.reload(), Gesture::Reload),
+            (icon::ARROW_LEFT, words.say(BACK), Gesture::History { direction: Direction::Back }),
+            (icon::ARROW_RIGHT, words.say(FORWARD), Gesture::History { direction: Direction::Forward }),
+            (icon::REFRESH, words.say(RELOAD), Gesture::Reload),
         ];
         for (nth, (mark, name, gesture)) in ways.into_iter().enumerate() {
             let at = pos2(bar.left() + 24.0 + nth as f32 * 32.0, middle);
@@ -111,7 +118,7 @@ impl Browser {
         }
         let place =
             Rect::from_min_max(pos2(bar.left() + 108.0, middle - 16.0), pos2(bar.right() - 10.0, middle + 16.0));
-        if field(ui, view.set, place, (icon::GLOBE, words.address()), &mut self.address) {
+        if field(ui, view.set, place, (icon::GLOBE, words.say(ADDRESS)), &mut self.address) {
             let url = self.address.trim();
             let here = ["localhost", "127."].iter().any(|own| url.starts_with(own));
             let scheme = if here { "http" } else { "https" };
@@ -129,7 +136,7 @@ impl Browser {
             let at = pos2(place.left() + nth as f32 * wide, place.top());
             let ground = Rect::from_min_size(at, vec2(wide - 4.0, place.height() - 6.0));
             let on = chosen.map_or(tab.active, |chosen| *chosen == tab.tab_id);
-            let name = if tab.title.is_empty() { set.words.untitled() } else { &tab.title };
+            let name = if tab.title.is_empty() { set.words.say(UNTITLED) } else { &tab.title };
             if press(ui, Id::unique(("page", &tab.tab_id)), ground, name, Look::Bare, theme).clicked() {
                 pressed = Some(tab.tab_id.clone());
             }
@@ -182,11 +189,13 @@ impl Browser {
 impl Pane for Browser {
     fn ask(&mut self, asks: &Asks) {
         (self.thread, self.asked, self.run) = (Some(asks.thread), false, self.run + 1);
-        asks.ask::<Self, Status>(StatusParams { thread_id: asks.thread }, |pane, tabs, asks| pane.put(tabs, asks));
+        asks.ask::<Self, Status>(ThreadParams { thread_id: asks.thread }, |pane, tabs, asks| pane.put(tabs, asks));
     }
 
     fn told(&mut self, told: &Told, asks: &Asks) {
-        let Ok(changed) = told.read::<Changed>() else { return };
+        let Ok(changed) = told.read::<Changed>() else {
+            return;
+        };
         if changed.thread_id == asks.thread {
             let Changed { live, tabs, .. } = changed;
             self.put(Ok(Tabs { live, tabs, available: true, reason: None }), asks);
@@ -205,7 +214,7 @@ impl Pane for Browser {
             Some(Ok(tabs)) if tabs.live && !tabs.tabs.is_empty() => tabs.clone(),
             other => {
                 let said = match other {
-                    Some(Ok(tabs)) => Some(tabs.reason.clone().unwrap_or_else(|| words.no_browser().into())),
+                    Some(Ok(tabs)) => Some(tabs.reason.clone().unwrap_or_else(|| words.say(NO_BROWSER).into())),
                     Some(Err(problem)) => Some(problem.clone()),
                     None => None,
                 };

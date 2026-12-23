@@ -6,6 +6,7 @@ use crate::{
     drafts::{Written, failure},
     menu,
     sheet::{Look, press},
+    texts::Text,
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use egui::{
@@ -14,6 +15,17 @@ use egui::{
     pos2, vec2,
 };
 use std::sync::Arc;
+
+const NOT_SENT: Text = Text("Not sent: {}", "Non envoyé : {}");
+const CHANGE: Text = Text("Edit this waiting message", "Modifier ce message en attente");
+const DROP: Text = Text("Delete this pending message", "Supprimer ce message en attente");
+const SOONER: Text = Text("Send it earlier", "L'envoyer plus tôt");
+const SENT_AFTER: Text =
+    Text("Sent after the next tool, or when the turn ends", "Envoyé après le prochain outil, ou à la fin du tour");
+const HELD_BACK: Text = Text("Held after a refused send", "Retenu après un envoi refusé");
+const SEND_NOW: Text = Text("Send now", "Envoyer maintenant");
+const SEND_AGAIN: Text = Text("Send again", "Renvoyer");
+const A_FILE: Text = Text("Attached file", "Fichier joint");
 
 /// The line under a prompt, and the one under them all.
 const STATE: f32 = 26.0;
@@ -42,25 +54,25 @@ pub fn show(ui: &Ui, view: &View, written: &Written, below: Rect, orders: &mut V
     }
     let mut bottom = below.top() - 8.0;
     let failed = written.queued.iter().any(|item| failure(item).is_some());
-    let does = if failed { (words.send_again, Wish::Again) } else { (words.send_now, Wish::Now) };
+    let does = if failed { (words.say(SEND_AGAIN), Wish::Again) } else { (words.say(SEND_NOW), Wish::Now) };
     let left = word(ui, view, pos2(below.right(), bottom - FOOT / 2.0), does.0, || orders.push(Order::Waiting(does.1)));
-    let said = if failed { words.held_back } else { words.sent_after };
+    let said = if failed { words.say(HELD_BACK) } else { words.say(SENT_AFTER) };
     let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), below.width());
     ui.painter().galley(pos2(left - 4.0 - said.size().x, bottom - FOOT / 2.0 - said.size().y / 2.0), said, theme.muted);
     bottom -= FOOT;
     for (number, item) in written.queued.iter().enumerate().rev() {
-        let text = if item.text.is_empty() { words.a_file } else { &item.text };
+        let text = if item.text.is_empty() { words.say(A_FILE) } else { &item.text };
         let said = clamped(view, text, below.width() * 0.75 - 28.0);
         let state = Rect::from_min_max(pos2(below.left(), bottom - STATE), pos2(below.right(), bottom));
         under(ui, view, written, number, state, orders);
         let size = said.size() + vec2(28.0, 20.0);
         let bubble = Rect::from_min_size(pos2(below.right() - size.x, state.top() - size.y), size);
-        let name = format!("{}: {text}", words.change);
+        let name = format!("{}: {text}", words.say(CHANGE));
         let pressed = press(ui, Id::unique(("waits", &item.id)), bubble, &name, Look::Drawn, theme);
         let edge = if failure(item).is_some() { theme.danger } else { theme.accent.gamma_multiply(0.6) };
         dashed(ui, bubble, if pressed.hovered() { theme.accent } else { edge });
         ui.painter().galley(bubble.min + vec2(14.0, 10.0), said, theme.foreground);
-        if pressed.on_hover_text(words.change).clicked() {
+        if pressed.on_hover_text(words.say(CHANGE)).clicked() {
             orders.push(Order::Waiting(Wish::Change(item.id.clone())));
         }
         bottom = bubble.top() - GAP;
@@ -87,14 +99,14 @@ fn under(ui: &Ui, view: &View, written: &Written, number: usize, place: Rect, or
         right -= 26.0;
         pressed
     };
-    if small(icon::CLOSE, words.drop) {
+    if small(icon::CLOSE, words.say(DROP)) {
         orders.push(Order::Waiting(Wish::Drop(item.id.clone())));
     }
-    if number > 0 && small(icon::ARROW_UP, words.sooner) {
+    if number > 0 && small(icon::ARROW_UP, words.say(SOONER)) {
         orders.push(Order::Waiting(Wish::Before(item.id.clone(), number - 1)));
     }
     let (said, ink) = match failure(item) {
-        Some(why) => (words.not_sent(why), theme.danger),
+        Some(why) => (words.fill(NOT_SENT, why), theme.danger),
         None if item.attachments.is_empty() => return,
         None => (words.files(item.attachments.len()), theme.muted),
     };

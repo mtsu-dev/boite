@@ -6,6 +6,7 @@ use crate::{
     diff,
     sheet::{Look, Setter, Sheet, meta, part, press},
     strip::{Open, Stage, Turn},
+    texts::STOPPED,
     theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme},
     tool::{self, About},
     wave::{self, Bar, End, Scale},
@@ -60,7 +61,8 @@ impl Row {
         let time = meta(set, time, theme.suggestion);
         let room = width - NAME * 2.0 - changed.size().x - 20.0;
         let face = if about.code { (Face::Mono, diff::CODE) } else { (Face::Text, TEXT_BODY) };
-        let verb = if cut { set.words.stopped } else { set.words.verb(step.kind, about.deed, step.end != End::Open) };
+        let verb =
+            if cut { set.words.say(STOPPED) } else { set.words.verb(step.kind, about.deed, step.end != End::Open) };
         let name = if about.name.is_empty() { verb } else { &about.name };
         let name = set.line(name, Theme::text(face.0, face.1, theme.foreground), room);
         let detail = Theme::text(Face::Text, TEXT_META, theme.suggestion);

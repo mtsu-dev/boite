@@ -200,6 +200,9 @@ pub struct App {
     speech: speech::Speech,
     mcp: mcp::Mcp,
     remote_calls: mochis::remote::Calls,
+    /// The webhooks that are being read, and the files that a trigger watches.
+    readers: mochis::triggers::webhook::Readers,
+    watches: mochis::triggers::files::Watches,
     browsers: browser::Browsers,
     windows: windows::Windows,
     desktops: desktop::Desktops,
@@ -275,11 +278,13 @@ impl App {
             speech: speech::Speech::default(),
             mcp: mcp::Mcp::default(),
             remote_calls: Mutex::default(),
+            readers: mochis::triggers::webhook::Readers::default(),
+            watches: Mutex::default(),
             browsers: browser::Browsers::default(),
             windows: windows::Windows::default(),
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
-            update: update::Updates::new(program),
+            update: update::Updates::new(program, dir),
             incoming: Mutex::default(),
             packing: Mutex::default(),
         }));
@@ -317,6 +322,7 @@ impl App {
         group::start(self)?;
         moves::start(self)?;
         timers::start(self)?;
+        mochis::triggers::files::follow(self);
         old.map_or(Ok(()), Old::start)
     }
 }

@@ -22,6 +22,7 @@ host = { path = "crates/host", package = "boite-host" }
 
 anyhow = "1"
 base64 = "0.22"
+blake2 = "0.10"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

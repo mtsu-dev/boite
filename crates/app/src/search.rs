@@ -6,7 +6,7 @@ use crate::{
     order::{State, spoken, state},
     palette::{Line, Palette, answers},
     store::News,
-    texts::Text,
+    texts::{ADD_PROJECT, COMMANDS, DONE_ONES, NEEDS_YOU, PROJECTS, RECENT, Text, WORKING_WORD},
     theme::icon,
 };
 use api::{
@@ -18,15 +18,18 @@ use api::{
 };
 use std::cmp::Reverse;
 
+const SEARCH_ALL: Text =
+    Text("Search conversations, messages or projects", "Cherchez une conversation, un message ou un projet");
+const SEARCH_PROJECTS: Text = Text("Search projects", "Rechercher un projet");
+const MENTIONS: Text = Text("Mentions in messages", "Mentions dans les messages");
+
 /// How many are shown by their name.
 const NAMES: usize = 8;
 /// How many messages.
 const FOUND: usize = 20;
 /// How many places of one conversation.
 const PASSAGES: usize = 50;
-const OVER: Text = Text("Done", "Terminés");
 pub const HERE: Text = Text("Find in this conversation", "Chercher dans cette conversation");
-const COMMANDS: Text = Text("Commands", "Commandes");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sought {
@@ -75,7 +78,7 @@ impl Search {
         }
         match self.of {
             Sought::Project => {
-                self.palette.show(ui, view.set, words.search_projects, |written| projects(view, written), orders)
+                self.palette.show(ui, view.set, words.say(SEARCH_PROJECTS), |written| projects(view, written), orders)
             }
             Sought::Here => {
                 let lines = |written: &str| within(view, written, &self.found);
@@ -88,13 +91,13 @@ impl Search {
                     written => {
                         let mut lines = named(view, written);
                         let projects = projects(view, written).into_iter().filter(|line| line.project.is_some());
-                        lines.extend(projects.map(|line| Line { group: words.projects, on: false, ..line }));
+                        lines.extend(projects.map(|line| Line { group: words.say(PROJECTS), on: false, ..line }));
                         lines.extend(found.iter().filter_map(|found| said(view, found)));
                         lines.extend(commands(view, written));
                         lines
                     }
                 };
-                self.palette.show(ui, view.set, words.search_all, lines, orders)
+                self.palette.show(ui, view.set, words.say(SEARCH_ALL), lines, orders)
             }
         }
     }
@@ -112,7 +115,7 @@ fn projects<'a>(view: &View<'a>, written: &str) -> Vec<Line<'a>> {
         order: Order::Show(Shown::Draft(project.id)),
         ..Line::default()
     };
-    let new = Line { title: words.add_project, order: Order::Browse(None), ..Line::default() };
+    let new = Line { title: words.say(ADD_PROJECT), order: Order::Browse(None), ..Line::default() };
     found.map(line).chain([new]).collect()
 }
 
@@ -159,14 +162,14 @@ fn grouped<'a>(view: &View<'a>, all: Vec<(&'a Thread, State)>) -> Vec<Line<'a>> 
     let (mut waiting, mut working, mut recent, mut over) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (thread, state) in all {
         if thread.archived {
-            over.push(line(view, thread, words.say(OVER), State::Rests));
+            over.push(line(view, thread, words.say(DONE_ONES), State::Rests));
         } else if state.needs() {
             let about = view.store.request(thread.id).map(|asked| asks::about(words, asked)).unwrap_or_default();
-            waiting.push(Line { about, ..line(view, thread, words.needs_you, state) });
+            waiting.push(Line { about, ..line(view, thread, words.say(NEEDS_YOU), state) });
         } else if state.is_busy() {
-            working.push(line(view, thread, words.working_word, state));
+            working.push(line(view, thread, words.say(WORKING_WORD), state));
         } else if recent.len() < NAMES {
-            recent.push(line(view, thread, words.recent, state));
+            recent.push(line(view, thread, words.say(RECENT), state));
         }
     }
     over.truncate(NAMES);
@@ -211,13 +214,15 @@ fn said<'a>(view: &View<'a>, found: &Match) -> Option<Line<'a>> {
     let thread = view.store.thread(view.store.root(found.thread_id))?;
     let about = words.said_by(found.role, &found.snippet.replace('\n', " "));
     let order = Order::Read(found.thread_id, found.message_id);
-    Some(Line { about, order, ..line(view, thread, words.mentions, State::Rests) })
+    Some(Line { about, order, ..line(view, thread, words.say(MENTIONS), State::Rests) })
 }
 
 /// Where the words were said in the conversation on screen, the last first: in what the window holds of it, then in what
 /// the core found further up.
 fn within<'a>(view: &View<'a>, written: &str, found: &[Match]) -> Vec<Line<'a>> {
-    let (Some(open), Some(first)) = (&view.store.open, written.split_whitespace().next()) else { return Vec::new() };
+    let (Some(open), Some(first)) = (&view.store.open, written.split_whitespace().next()) else {
+        return Vec::new();
+    };
     let known = open.messages.iter().rev().flat_map(|message| {
         let texts =
             message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(&*text.text) } else { None });

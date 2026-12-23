@@ -6,7 +6,7 @@ use crate::{
     sheet::{Look, press},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
 };
-use egui::{Color32, Galley, Rect, Role, StrokeKind, WidgetInfo, pos2, vec2};
+use egui::{Color32, Galley, Rect, Role, Sense, StrokeKind, WidgetInfo, pos2, vec2};
 use std::sync::Arc;
 
 impl Form<'_> {
@@ -29,7 +29,7 @@ impl Form<'_> {
     ) -> Option<T> {
         let muted = self.view.set.theme.muted;
         let sizes: Vec<_> = all.iter().map(|(_, text)| self.choice(text, muted).size().x + 28.0).collect();
-        if sizes.iter().sum::<f32>() + 2.0 * all.len() as f32 + 4.0 > room {
+        if track_wide(&sizes) > room {
             self.menu(name, about, all, at)
         } else {
             self.beside(name, about, all, at, &sizes)
@@ -72,10 +72,32 @@ impl Form<'_> {
         at: T,
         sizes: &[f32],
     ) -> Option<T> {
-        let theme = self.view.set.theme;
-        let wide = sizes.iter().sum::<f32>() + 2.0 * all.len() as f32 + 4.0;
+        let wide = track_wide(sizes);
         let rect = self.line(name, about, wide);
         let track = Rect::from_center_size(rect.center(), vec2(wide, CONTROL));
+        self.segments(track, (name, Role::RadioButton), all, at, sizes)
+    }
+
+    /// The parts of a page, over its cards: one of them shows at a time.
+    pub fn tabs<T: Copy + PartialEq>(&mut self, name: &str, all: &[(T, String)], at: T) -> Option<T> {
+        let muted = self.view.set.theme.muted;
+        let sizes: Vec<_> = all.iter().map(|(_, text)| self.choice(text, muted).size().x + 28.0).collect();
+        let track = self.ui.allocate_exact_size(vec2(track_wide(&sizes), CONTROL), Sense::hover()).0;
+        let list = self.ui.interact(track, self.ui.scope_id().with(("tabs", name)), Sense::hover());
+        list.widget_info(|| WidgetInfo::labeled(Role::TabList, true, name));
+        self.ui.add_space(16.0);
+        self.segments(track, (name, Role::Tab), all, at, &sizes)
+    }
+
+    fn segments<T: Copy + PartialEq>(
+        &self,
+        track: Rect,
+        (name, role): (&str, Role),
+        all: &[(T, String)],
+        at: T,
+        sizes: &[f32],
+    ) -> Option<T> {
+        let theme = self.view.set.theme;
         self.ui.painter().rect(track, RADIUS_MD, theme.frame, Theme::hairline(theme.border), StrokeKind::Inside);
         let (mut left, mut chosen) = (track.left() + 3.0, None);
         for ((one, text), size) in all.iter().zip(sizes) {
@@ -87,7 +109,7 @@ impl Form<'_> {
             }
             let id = self.ui.scope_id().with(("pick", name, text));
             let pressed = press(self.ui, id, place, text, if on { Look::Drawn } else { Look::Bare }, theme);
-            pressed.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, text));
+            pressed.widget_info(|| WidgetInfo::selected(role, true, on, text));
             let text = self.choice(text, if on { theme.foreground } else { theme.muted });
             self.ui.painter().galley(place.center() - text.size() / 2.0, text, theme.muted);
             chosen = chosen.or((pressed.clicked() && !on).then_some(*one));
@@ -95,4 +117,8 @@ impl Form<'_> {
         }
         chosen
     }
+}
+
+fn track_wide(sizes: &[f32]) -> f32 {
+    sizes.iter().sum::<f32>() + 2.0 * sizes.len() as f32 + 4.0
 }

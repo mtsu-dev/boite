@@ -289,6 +289,3 @@ pub struct Changed {
     pub salon_thread_id: ThreadId,
     pub version: u64,
 }
-
-// For the callers that have not moved yet.
-pub type ListParams = AboutParams;

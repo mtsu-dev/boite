@@ -1,0 +1,113 @@
+//! What a person writes in: a field at the end of a line or under its name, and what is in it until it is taken.
+
+use super::{CONTROL, Form};
+use crate::theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme};
+use egui::{Frame, Id, Key, Margin, Rect, Role, StrokeKind, TextEdit, WidgetInfo, pos2, vec2};
+use std::collections::HashMap;
+
+/// What the name of a field needs beside it. With less, it goes over the field.
+const NAMED: f32 = 240.0;
+
+/// What is being written in the fields of a page, until it is taken.
+pub type Written = HashMap<Id, String>;
+
+/// How a field looks, and what it says while it is empty.
+#[derive(Clone, Copy)]
+pub struct Field<'a> {
+    pub wide: f32,
+    pub hint: &'a str,
+    pub unit: &'a str,
+    /// What is written shows as dots, and is said nowhere.
+    pub secret: bool,
+    /// It has several lines.
+    pub tall: bool,
+}
+
+impl Default for Field<'_> {
+    fn default() -> Self {
+        Self { wide: 280.0, hint: "", unit: "", secret: false, tall: false }
+    }
+}
+
+/// A field for who does not see it: its name, and what is in it.
+pub fn named(name: &str, text: &str) -> WidgetInfo {
+    let mut info = WidgetInfo::text_edit(true, text, text, name);
+    info.label = Some(name.into());
+    info
+}
+
+impl Form<'_> {
+    /// A field of several lines under its name.
+    pub fn prose(&mut self, name: &str, about: &str, value: &str, hint: &str) -> Option<String> {
+        self.under(name, about, value, Field { hint, tall: true, ..Field::default() })
+    }
+
+    /// A field as wide as the page, with its name over it.
+    fn under(&mut self, name: &str, about: &str, value: &str, look: Field) -> Option<String> {
+        self.line(name, about, 0.0);
+        self.first = true;
+        let place = self.room(16.0 + if look.tall { 96.0 } else { CONTROL });
+        self.write(place.with_max_y(place.bottom() - 16.0), name, value, look)
+    }
+
+    /// A field at the end of a line. Gives what was written once the person is done with it: by Enter, or by leaving.
+    pub fn field(&mut self, name: &str, about: &str, value: &str, look: Field) -> Option<String> {
+        if self.ui.available_width() < look.wide + NAMED {
+            return self.under(name, about, value, look);
+        }
+        let rect = self.line(name, about, look.wide + if look.unit.is_empty() { 0.0 } else { 70.0 });
+        if !look.unit.is_empty() {
+            let set = self.view.set;
+            let unit = set.line(look.unit, Theme::text(Face::Text, TEXT_META, set.theme.muted), 64.0);
+            let at = pos2(rect.left() + look.wide + 8.0, rect.center().y - unit.size().y / 2.0);
+            self.ui.painter().galley(at, unit, set.theme.muted);
+        }
+        let place = Rect::from_min_size(pos2(rect.left(), rect.center().y - CONTROL / 2.0), vec2(look.wide, CONTROL));
+        self.write(place, name, value, look)
+    }
+
+    /// The field itself, for who has another place for it.
+    pub fn write(&mut self, place: Rect, name: &str, value: &str, look: Field) -> Option<String> {
+        let theme = self.view.set.theme;
+        let id = self.key(name);
+        let held = self.ui.memory(|memory| memory.has_focus(id));
+        let mut text = self.written.get(&id).cloned().unwrap_or_else(|| value.into());
+        let edge = if held { theme.composer_focus } else { theme.edge };
+        self.ui.painter().rect(place, RADIUS_MD, theme.surface_2, Theme::hairline(edge), StrokeKind::Inside);
+        let middle = Theme::text(Face::Text, TEXT_BODY, theme.foreground);
+        let edit = if look.tall { TextEdit::multiline(&mut text) } else { TextEdit::singleline(&mut text) };
+        let edit = edit
+            .id(id)
+            .font(middle.font_id)
+            .text_color(theme.foreground)
+            .hint_text(egui::RichText::new(look.hint).color(theme.suggestion))
+            .password(look.secret)
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 8)));
+        let inside = if look.tall { place.shrink2(vec2(0.0, 2.0)) } else { place };
+        let said = {
+            let align = if look.tall { egui::Align2::LEFT_TOP } else { egui::Align2::LEFT_CENTER };
+            // The page goes on under the line, not under the field.
+            self.ui.place(inside, edit.desired_width(place.width()).min_size(inside.size()).align(align))
+        };
+        said.widget_info(|| match look.secret {
+            true => WidgetInfo { role: Role::PasswordInput, ..named(name, "") },
+            false => named(name, &text),
+        });
+        if said.changed() {
+            self.written.insert(id, text);
+        }
+        let left = said.lost_focus() && !self.ui.input(|input| input.key_pressed(Key::Escape));
+        let written = said.lost_focus().then(|| self.written.remove(&id)).flatten();
+        written.filter(|text| left && text != value)
+    }
+
+    /// What is being written in a field and not yet taken.
+    pub fn held(&self, name: &str) -> Option<&str> {
+        self.written.get(&self.key(name)).map(|text| &**text)
+    }
+
+    /// Two parts of a page may have a field of the same name.
+    fn key(&self, name: &str) -> Id {
+        self.ui.scope_id().with(("field", name))
+    }
+}

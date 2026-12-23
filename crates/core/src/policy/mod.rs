@@ -24,7 +24,7 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 29] = [
+const CLOSED: [(&str, Rule); 30] = [
     ("browser.command", Rule::AgentBrowser),
     ("browser.hostAttach", Rule::AgentBrowser),
     ("browser.hostReply", Rule::AgentBrowser),
@@ -48,6 +48,7 @@ const CLOSED: [(&str, Rule); 29] = [
     ("quotas.reset", Rule::QuotaReads),
     ("speech.configure", Rule::Dictation),
     ("speech.install", Rule::Dictation),
+    ("speech.streamStart", Rule::Dictation),
     ("speech.transcribe", Rule::Dictation),
     ("speech.warm", Rule::Dictation),
     ("subscriptionProxy.quotas", Rule::Gateway),

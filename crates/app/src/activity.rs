@@ -2,19 +2,19 @@
 
 use crate::{
     app::{Order, Shown, View},
-    asks, decision,
+    asks::{self, Verdict},
+    decision,
     form::{self, Form, TEXT_HEAD},
     menu,
     naming::Named,
     order::{Row, State},
     sheet::{Look, Sheet, press},
     store::Request,
-    texts::Text,
+    texts::{ANSWER, DONE, FAILED, NEW_CONVERSATION, PERMISSION, QUESTION, SKIP, STOPPED, Text},
     theme::{COLUMN, Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
-    messages::Decision,
-    permissions::{Answer, AnswerParams},
+    permissions::Permission,
     questions::{Skip, SkipParams},
     threads::{self, MarkReadParams, Thread},
 };
@@ -29,8 +29,6 @@ const READ: Text = Text("Move to Done ({})", "Classer dans Terminés ({})");
 const ALL: Text = Text("All", "Toutes");
 const LOOK: Text = Text("Wants to capture:", "Veut capturer\u{a0}:");
 const REVIEW: Text = Text("Review", "Examiner");
-const QUESTION: Text = Text("Question", "Question");
-const PERMISSION: Text = Text("Permission", "Permission");
 /// From the edge of a card to its words, which stand under the word of its first line.
 const PAD: f32 = 12.0;
 const INSET: f32 = 31.0;
@@ -168,9 +166,11 @@ fn empty(form: &mut Form, page: Rect) {
     sheet.mark(Align2::CENTER_CENTER, center - vec2(0.0, 30.0), said);
     sheet.draw(form.ui, Id::unique("activity empty"), pos2(0.0, 0.0), form.orders);
     let Some(next) = form.view.next() else { return };
-    let place =
-        Rect::from_center_size(center + vec2(0.0, 18.0), vec2(form::button_wide(set, words.new_conversation), 36.0));
-    if form::button(form.ui, set, place, ("", words.new_conversation), Look::Primary) {
+    let place = Rect::from_center_size(
+        center + vec2(0.0, 18.0),
+        vec2(form::button_wide(set, words.say(NEW_CONVERSATION)), 36.0),
+    );
+    if form::button(form.ui, set, place, ("", words.say(NEW_CONVERSATION)), Look::Primary) {
         form.orders.push(Order::Show(next));
     }
 }
@@ -213,13 +213,13 @@ impl Entry<'_> {
     fn kind(&self, view: &View) -> (char, Color32, &'static str) {
         let (theme, words) = (view.set.theme, view.set.words);
         match (self.row.state, self.asks) {
-            (State::Failed, _) => (icon::ALERT, theme.danger, words.failed),
-            (State::Stopped, _) => (icon::BAN, theme.subtle, words.stopped),
+            (State::Failed, _) => (icon::ALERT, theme.danger, words.say(FAILED)),
+            (State::Stopped, _) => (icon::BAN, theme.subtle, words.say(STOPPED)),
             (State::Waits, Some(Request::Permission(_) | Request::Window(..))) => {
                 (icon::KEY, theme.live, words.say(PERMISSION))
             }
             (State::Waits, _) => (icon::ASKS, theme.live, words.say(QUESTION)),
-            _ => (icon::CIRCLE_CHECK, theme.subtle, words.done),
+            _ => (icon::CIRCLE_CHECK, theme.subtle, words.say(DONE)),
         }
     }
 
@@ -296,20 +296,14 @@ impl Entry<'_> {
         let mut button = |name, look, order| right = sheet.button(set, right, middle, name, look, order) - 8.0;
         let open = |thread| Order::Show(Shown::Thread(thread));
         match self.asks {
-            Some(Request::Permission(asked)) if asked.thread_id == self.thread.id && whole(asked).len() <= LONG => {
-                for (name, look, decision, always) in [
-                    (words.allow_once, Look::Primary, Decision::Allow, false),
-                    (words.always_allow, Look::Outline, Decision::Allow, true),
-                    (words.deny, Look::Outline, Decision::Deny, false),
-                ] {
-                    button(name, look, Order::tell::<Answer>(AnswerParams { request_id: asked.id, decision, always }));
-                }
+            Some(Request::Permission(asked)) if asked.thread_id == self.thread.id && is_whole(asked) => {
+                Verdict::all(asked).for_each(|(name, look, order)| button(words.say(name), look, order));
             }
             Some(Request::Question(asked)) => {
-                button(words.answer, Look::Primary, open(asked.thread_id));
+                button(words.say(ANSWER), Look::Primary, open(asked.thread_id));
                 if asked.thread_id == self.thread.id {
                     let skip = SkipParams { thread_id: asked.thread_id, question_id: asked.id };
-                    button(words.skip, Look::Outline, Order::tell::<Skip>(skip));
+                    button(words.say(SKIP), Look::Outline, Order::tell::<Skip>(skip));
                 }
             }
             Some(Request::Window(thread, asked)) if *thread == self.thread.id => {
@@ -323,8 +317,13 @@ impl Entry<'_> {
     }
 }
 
+/// Whether all of a call is seen here. What runs as root is allowed on its card only.
+fn is_whole(asked: &Permission) -> bool {
+    whole(asked).len() <= LONG && !decision::is_root(asked)
+}
+
 /// All of the command that is to be allowed, or the call in a line.
-fn whole(asked: &api::permissions::Permission) -> String {
+fn whole(asked: &Permission) -> String {
     let command = ["command", "cmd"].iter().find_map(|key| asked.input.get(key)?.as_str());
     command.map_or_else(|| asks::call(asked), |command| command.trim().into())
 }

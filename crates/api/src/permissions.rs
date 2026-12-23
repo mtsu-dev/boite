@@ -53,6 +53,3 @@ pub struct Resolved {
     pub thread_id: ThreadId,
     pub decision: Decision,
 }
-
-// For the callers that have not moved yet.
-pub type ListParams = AboutParams;

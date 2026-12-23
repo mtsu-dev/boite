@@ -8,7 +8,7 @@ use crate::{
     order::State,
     sheet::{Look, Setter, press},
     state,
-    texts::Text,
+    texts::{CLOSE, OPEN, Text},
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
 };
 use api::projects::Project;
@@ -18,6 +18,9 @@ use egui::{
 };
 use std::sync::Arc;
 
+const MOVE_ON: Text = Text("Move", "Naviguer");
+const ENTER: Text = Text("Enter", "Entrée");
+const ESCAPE: Text = Text("Esc", "Échap");
 const NOTHING: Text = Text("Nothing matches.", "Rien ne correspond.");
 const WIDE: f32 = 558.0;
 const HEAD: f32 = 52.0;
@@ -224,8 +227,12 @@ fn found(set: &Setter, text: &str, written: &str, (format, ground): (TextFormat,
     // A letter whose small one has another length would move the places.
     while at < text.len() && low.len() == text.len() {
         let next = words.iter().filter_map(|word| Some((at + low.get(at..)?.find(&**word)?, word.len())));
-        let Some((from, long)) = next.min_by_key(|(from, long)| (*from, std::cmp::Reverse(*long))) else { break };
-        let (Some(before), Some(word)) = (text.get(at..from), text.get(from..from + long)) else { break };
+        let Some((from, long)) = next.min_by_key(|(from, long)| (*from, std::cmp::Reverse(*long))) else {
+            break;
+        };
+        let (Some(before), Some(word)) = (text.get(at..from), text.get(from..from + long)) else {
+            break;
+        };
         job.append(before, 0.0, format.clone());
         job.append(word, 0.0, TextFormat { background: ground, ..format.clone() });
         at = from + long;
@@ -242,9 +249,11 @@ fn foot(ui: &mut Ui, set: &Setter) {
     let mut left = place.left() + 18.0;
     let up = icon::ARROW_UP.to_string();
     let down = icon::ARROW_DOWN.to_string();
-    for (keys, does) in
-        [(&[&*up, &*down][..], words.move_on), (&[words.enter][..], words.open), (&[words.escape][..], words.close)]
-    {
+    for (keys, does) in [
+        (&[&*up, &*down][..], words.say(MOVE_ON)),
+        (&[words.say(ENTER)][..], words.say(OPEN)),
+        (&[words.say(ESCAPE)][..], words.say(CLOSE)),
+    ] {
         for key in keys {
             let face = if key.starts_with([icon::ARROW_UP, icon::ARROW_DOWN]) { Face::Icon } else { Face::Text };
             let said = set.line(*key, Theme::text(face, 12.5, theme.foreground), f32::INFINITY);

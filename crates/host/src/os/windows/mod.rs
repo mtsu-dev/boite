@@ -8,6 +8,7 @@ mod group;
 pub mod machine;
 mod processes;
 mod screen;
+mod tree;
 pub mod view;
 
 pub use awake::Awake;
@@ -17,6 +18,7 @@ pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
+pub use tree::{Tree, identity};
 
 use super::{Driven, short_name};
 use crate::{command::locate, frame::Exit};
@@ -27,6 +29,7 @@ use std::{
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     ptr::null_mut,
+    time::UNIX_EPOCH,
 };
 use tokio::{
     net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
@@ -38,6 +41,7 @@ use windows_sys::Win32::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
     },
+    System::LibraryLoader::LOAD_WITH_ALTERED_SEARCH_PATH,
     System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS},
 };
 
@@ -48,6 +52,21 @@ pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"
 
 /// The system does that well by itself.
 pub fn share_memory() {}
+
+/// A library, with those beside it that it needs: without the flag Windows takes the ones of its own folder first, and
+/// it has an older ONNX Runtime there.
+///
+/// # Safety
+/// The library is one whose start may run in this process.
+pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: the caller's promise.
+    unsafe { libloading::os::windows::Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
+}
+
+/// The system says when a process started, which is enough to know it again.
+pub fn start_key() -> Option<String> {
+    None
+}
 
 /// A folder nobody but this user can look into, as every folder of a profile is.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
@@ -89,12 +108,17 @@ pub fn link_file(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
-/// Makes `link` another folder. For a moment there is none, for Windows renames nothing over a junction.
-pub fn turn_link(link: &Path, to: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(link).is_ok() {
-        fs::remove_dir(link)?;
-    }
-    link_folder(to, link)
+/// Two folders beside one another change places. Nothing may run in them.
+pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
+    let aside = other.with_extension("aside");
+    fs::rename(one, &aside)?;
+    fs::rename(other, one).inspect_err(|_| drop(fs::rename(&aside, one)))?;
+    fs::rename(aside, other)
+}
+
+/// Whether this user may put things into a folder, which nobody asks here.
+pub fn can_write(_folder: &Path) -> bool {
+    false
 }
 
 /// Goes on as another program, in a process of its own. Comes back only with why it cannot.
@@ -103,11 +127,6 @@ pub fn turn_into(command: &mut std::process::Command) -> io::Error {
         Ok(_) => std::process::exit(0),
         Err(error) => error,
     }
-}
-
-/// Nobody looks after a process here.
-pub fn succeeded_by(_pid: u32) -> io::Result<()> {
-    Ok(())
 }
 
 /// Pipes live in one namespace for the whole machine, so the name says which data folder this one serves.
@@ -218,14 +237,34 @@ fn checked(done: i32) -> io::Result<()> {
 /// Starts the host so that nothing ends it with the core: no console, no pipe back, and out of the job the core may be
 /// in, where that job allows it.
 pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+    let own = copy(program, &dir.join("host"));
     let start = |flags| {
         let log = fs::File::create(dir.join("host.log"))?;
-        let mut command = std::process::Command::new(program);
+        let mut command = std::process::Command::new(own.as_deref().unwrap_or(program));
         command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
         command.creation_flags(flags).spawn().map(drop)
     };
     let alone = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
     start(alone | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(alone))
+}
+
+/// The program under a name of its own in `folder`. Windows replaces no file that runs, and the host runs on while an
+/// installer replaces the core: from a copy it holds none of the files of that installation.
+fn copy(program: &Path, folder: &Path) -> io::Result<PathBuf> {
+    let about = fs::metadata(program)?;
+    let written = about.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let copy = folder.join(format!("boite-host-{:x}-{written:x}.exe", about.len()));
+    fs::create_dir_all(folder)?;
+    // The copies of other versions. Windows keeps the one that still runs.
+    for older in fs::read_dir(folder)?.flatten().filter(|file| file.path() != copy) {
+        let _ = fs::remove_file(older.path());
+    }
+    if !copy.is_file() {
+        let half = copy.with_extension("half");
+        fs::copy(program, &half)?;
+        fs::rename(half, &copy)?;
+    }
+    Ok(copy)
 }
 
 /// The shell of this user, and what it is started with.

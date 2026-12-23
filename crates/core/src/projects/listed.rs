@@ -8,6 +8,7 @@ use super::{
 use crate::{
     error::{Result, log, refuse},
     files,
+    mochis::triggers,
     router::Ctx,
     store::{Db, Document, Tx},
     threads,
@@ -148,6 +149,7 @@ pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -
     let path = project.path.clone();
     Gone(Some(Away { open, project })).put(tx, path)?;
     tx.remove::<Project>(project_id)?;
+    tx.then(triggers::files::follow);
     tx.emit(&Removed { project_id });
     Ok(DONE)
 }

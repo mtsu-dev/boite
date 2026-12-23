@@ -13,10 +13,14 @@
  * The AppImage's squashfs entry is read with unsquashfs, required, and the
  * extracted tree is checked as well. The architecture is the one this runner
  * builds for: BOITE_TARGET's triple, or the runner's own.
+ *
+ * The Rust core has no launcher, it starts a group itself: with it, each of
+ * these checks that the package holds none.
  */
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { RUST_CORE } from './core-kind.ts';
 
 const LAUNCHER = 'usr/bin/boite-launch';
 /** readelf's Machine line for each architecture a package is built for. */
@@ -146,6 +150,11 @@ if (import.meta.main) {
     process.exit(2);
   };
   if (!((kind === 'deb' || kind === 'root') && args.length === 3) && !(kind === 'appimage' && args.length === 4)) usage();
+  if (RUST_CORE) {
+    const found = kind === 'deb' ? debEntry(run(['dpkg-deb', '-c', args[1]!]), LAUNCHER) !== null : existsSync(join(args.at(-2)!, LAUNCHER));
+    console.log(`${args[1]}: ${found ? `holds ${LAUNCHER}, which the Rust core does not use` : `no ${LAUNCHER}, as the Rust core needs none`}`);
+    process.exit(found ? 1 : 0);
+  }
   const problems: string[] = [];
   const lines: string[] = [];
   const built = new Uint8Array(readFileSync(builtPath!));

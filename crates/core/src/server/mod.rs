@@ -4,6 +4,7 @@
 mod about;
 mod answers;
 mod assets;
+mod lock;
 mod reach;
 mod relay;
 mod socket;
@@ -18,14 +19,16 @@ use crate::{
     error::{Error, log},
     group,
     import::Import,
-    incognito, logs, mcp, mochis, policy,
+    incognito, logs, mcp,
+    mochis::{self, triggers::webhook},
+    policy,
     router::Routes,
+    settings,
     store::Tx,
-    tickets, token, turns,
-    update::{self, Place},
+    tickets, token, turns, update,
 };
 use answers::{too_many, too_old};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use api::{
     DONE, Done, Time,
     core::{CoreInfo, Endpoint, Restart, Shutdown},
@@ -34,39 +37,31 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, HeaderMap, ORIGIN},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, HeaderMap, ORIGIN, RETRY_AFTER},
     server::conn::http1,
     service::service_fn,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
+use lock::Lock;
 use reach::Listening;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Map, json};
 use std::{
     convert::Infallible,
-    env,
-    fs::{self, File},
+    env, fs,
     io::{self, Write},
     net::IpAddr,
     path::{Path, PathBuf},
-    process,
     time::Duration,
 };
 use strangers::Strangers;
-use tokio::{
-    net::{TcpListener, TcpStream},
-    sync::watch,
-    time::{sleep, timeout},
-};
+use tokio::{net::TcpStream, sync::watch, time::timeout};
 
 pub use about::{hostname, machine_name};
 pub use answers::{Body, reply, whole};
 pub use reach::Reach;
 pub(crate) use who::LOOPBACK;
 pub use who::bearer;
-
-/// Where a core of this channel listens when nobody says: the first of these that is free.
-const PORTS: std::ops::RangeInclusive<u16> = 7347..=7356;
 
 struct Server {
     app: &'static App,
@@ -119,6 +114,9 @@ struct Record {
     pid: u32,
     #[serde(default)]
     started_at: Time,
+    /// The window knows this core again by it, where the system has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_key: Option<String>,
     #[serde(default)]
     version: String,
 }
@@ -127,6 +125,10 @@ struct Record {
 #[derive(Default)]
 pub struct Start<'a> {
     pub port: Option<u16>,
+    /// The only address it answers at, whatever the settings say. `0.0.0.0` is all of them.
+    pub host: Option<String>,
+    /// How a proxy in front of it is reached.
+    pub public_url: Option<String>,
     /// The data folder of the Boite it takes over from.
     pub import: Option<Import<'a>>,
     /// Which of the Boites of this machine it is, `stable` or `dev`: a client tells them apart by it.
@@ -135,24 +137,22 @@ pub struct Start<'a> {
 
 /// Runs the core of the data folder `dir` until it is told to end, and says how.
 pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending> {
-    // Of the program in use, for what is started later.
-    let program = Place::of(program).map_or_else(|| program.into(), |place| place.program());
-    let done = serve(dir, &program, start).await;
-    done.inspect_err(|error| update::explain(dir, error))
-}
-
-async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Start<'_>) -> Result<Ending> {
     host::private_folder(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let record = dir.join("core.json");
     let last = fs::read(&record).ok().and_then(|text| serde_json::from_slice::<Record>(&text).ok());
     // Until this ends.
-    let _lock = hold(dir, last.as_ref().map(|last| last.pid)).await?;
-    let listener = listen(port, last.as_ref().map(|last| last.port)).await?;
+    let _lock = Lock::take(dir, last.as_ref().map(|last| last.pid)).await?;
+    let listener = reach::listen(&start, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
 
-    let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port()), channel, import).await?;
+    let Start { host, public_url, import, channel, .. } = start;
+    let app = App::open(dir, program, format!("http://{}", reach::here(address)), channel, import).await?;
     update::settle(app).map_err(Error::into_anyhow)?;
+    if let Some(url) = public_url {
+        let change = Map::from_iter([("publicUrl".into(), url.into())]);
+        app.write(|tx| settings::set(tx, change)).map_err(Error::into_anyhow)?;
+    }
     let info = about::info(app, dir, Endpoint { host: address.ip().to_string(), port: address.port() });
     let written = Record {
         host: info.endpoint.host.clone(),
@@ -160,6 +160,7 @@ async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Star
         token: token.clone(),
         pid: info.pid,
         started_at: info.started_at,
+        start_key: host::start_key(),
         version: info.version.clone(),
     };
     write_private(&record, &serde_json::to_vec(&written)?)?;
@@ -168,34 +169,12 @@ async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Star
     let server: &'static Server = Box::leak(Box::new(Server { app, token, info, ui, strangers: Strangers::new() }));
     log!(Info, "Boite {} started on {address}, process {}", server.info.version, server.info.pid);
     // Whoever started it may have stopped listening.
-    let _ = writeln!(io::stdout(), "boite-core ready http://{address}");
+    let _ = writeln!(io::stdout(), "boite-core ready {}", app.url);
     let here = Listening::open(server, listener);
-    tokio::spawn(reach::follow(server));
+    tokio::spawn(reach::follow(server, host.is_some()));
     let ending = server.ended().await;
     close(app, ending, here).await;
     Ok(ending)
-}
-
-/// Makes this the only core of its folder.
-async fn hold(dir: &Path, last: Option<u32>) -> Result<File> {
-    let mut lock = File::options().write(true).create(true).truncate(false).open(dir.join("core.lock"))?;
-    // A program that the last core was starting when it died holds it a moment longer.
-    let free = async {
-        while lock.try_lock().is_err() {
-            sleep(Duration::from_millis(20)).await;
-        }
-    };
-    if timeout(Duration::from_secs(1), free).await.is_err() {
-        bail!(
-            "another core is already running on {}{}. Close it, or give this one another folder with BOITE_DATA_DIR.",
-            dir.display(),
-            last.map_or_else(String::new, |pid| format!(" (pid {pid})")),
-        );
-    }
-    // For a core that has no other way to know who holds it, as those before this one.
-    lock.set_len(0)?;
-    write!(lock, "{}", json!({ "pid": process::id(), "osLock": true }))?;
-    Ok(lock)
 }
 
 async fn close(app: &'static App, ending: Ending, here: Listening) {
@@ -214,20 +193,6 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     drop(here);
     log!(Info, "ended: {ending:?}");
     logs::close().await;
-}
-
-async fn listen(port: Option<u16>, last: Option<u16>) -> Result<TcpListener> {
-    if let Some(port) = port {
-        return TcpListener::bind(("127.0.0.1", port))
-            .await
-            .with_context(|| format!("could not listen on port {port}"));
-    }
-    for port in last.into_iter().chain(PORTS) {
-        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await {
-            return Ok(listener);
-        }
-    }
-    Ok(TcpListener::bind(("127.0.0.1", 0)).await?)
 }
 
 impl Server {
@@ -285,6 +250,7 @@ impl Server {
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
             (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
+            (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let headers = request.headers();
@@ -303,6 +269,23 @@ impl Server {
             (&Method::GET | &Method::HEAD, _) => assets::answer(&self.ui, &request).await,
             _ => reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." })),
         }
+    }
+
+    /// A service outside says what happened. One that is wrong too often is heard no more, from however many addresses
+    /// of its network it comes.
+    async fn webhook(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let distant = self.origin(request.headers(), from);
+        if distant.is_some_and(|distant| self.strangers.knock(distant).is_none()) {
+            return too_many();
+        }
+        let answer = webhook::answer(self.app, request, distant.unwrap_or(from)).await;
+        // To come too soon, or twice, is no mistake.
+        let is_wrong = matches!(answer.status().as_u16(), 400 | 401 | 404 | 405 | 408 | 413)
+            || answer.status() == StatusCode::TOO_MANY_REQUESTS && !answer.headers().contains_key(RETRY_AFTER);
+        if let Some(knock) = distant.filter(|_| is_wrong).and_then(|distant| self.strangers.knock(distant)) {
+            knock.refused().await;
+        }
+        answer
     }
 
     /// Another machine of the group speaks, or one that comes with an invitation.

@@ -19,11 +19,15 @@
  *     builds the UI and the core for each of the three kinds in a temporary
  *     directory and reads them all. About a minute.
  *   --ui <dir>, --core <dir>, --version <version> name other bundles.
+ *
+ * The Rust core is one program for the three kinds and holds no marker: only
+ * the UI is read when the packages hold that one.
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { BUILD_KINDS, EXPERIMENT_STAGES, FEATURE_CUTS, buildKindOf, featureMarker, stageRuns, type BuildKind, type ExperimentId, type FeatureStage } from '../../packages/contracts/src/experiments.ts';
+import { RUST_CORE } from './core-kind.ts';
 
 export type Side = 'ui' | 'core';
 export type Cuts = Partial<Record<ExperimentId, { ui: boolean; core: boolean }>>;
@@ -85,6 +89,8 @@ function check(directory: string, side: Side, kind: BuildKind): Finding[] {
   return findings;
 }
 
+const core = (directory: string, kind: BuildKind): Finding[] => RUST_CORE ? [] : check(directory, 'core', kind);
+
 /** A version of each kind, for `--build`: only the kind is read from it. */
 const SAMPLE: Record<BuildKind, string> = { release: '0.0.0', nightly: '0.0.0-nightly.20260101.1', dev: '0.0.0-dev.0' };
 
@@ -103,8 +109,8 @@ async function main(args: string[]): Promise<number> {
     try {
       for (const kind of BUILD_KINDS) {
         await run([process.execPath, 'x', 'vite', 'build', '--outDir', join(out, `ui-${kind}`), '--logLevel', 'error'], join(root, 'packages', 'ui'), { BOITE_BUILD_VERSION: SAMPLE[kind] });
-        await run([process.execPath, 'run', 'bin/build.ts', '--version', SAMPLE[kind], '--outdir', join(out, `core-${kind}`)], join(root, 'packages', 'core'));
-        findings.push(...check(join(out, `ui-${kind}`), 'ui', kind), ...check(join(out, `core-${kind}`), 'core', kind));
+        if (!RUST_CORE) await run([process.execPath, 'run', 'bin/build.ts', '--version', SAMPLE[kind], '--outdir', join(out, `core-${kind}`)], join(root, 'packages', 'core'));
+        findings.push(...check(join(out, `ui-${kind}`), 'ui', kind), ...core(join(out, `core-${kind}`), kind));
       }
     } finally {
       rmSync(out, { recursive: true, force: true });
@@ -113,7 +119,7 @@ async function main(args: string[]): Promise<number> {
     const version = option('--version') ?? (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }).version;
     const kind = buildKindOf(version);
     console.log(`feature cut: ${version} is a ${kind} build`);
-    findings.push(...check(resolve(option('--ui') ?? join(root, 'packages', 'ui', 'dist')), 'ui', kind), ...check(resolve(option('--core') ?? join(root, 'packages', 'core', 'dist')), 'core', kind));
+    findings.push(...check(resolve(option('--ui') ?? join(root, 'packages', 'ui', 'dist')), 'ui', kind), ...core(resolve(option('--core') ?? join(root, 'packages', 'core', 'dist')), kind));
   }
   if (findings.length) console.error(`feature cut: ${findings.length} problem(s)`);
   return findings.length ? 1 : 0;
