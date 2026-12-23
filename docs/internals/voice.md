@@ -7,6 +7,9 @@ conversations, leaving the page or hiding the app cancels microphone capture.
 Recordings last at most two minutes. A failed transcription can be retried
 while the composer remains open; audio stays in memory until retry or cancel.
 
+The files of the core named below are those of the TypeScript core. The Rust core has
+this in `crates/core/src/speech/` ([dictation](rust.md#dictation)).
+
 Raw audio, the `raw-audio` experiment (`nightly`, an app switch with no
 bundle cut, see [experiments](experiments.md)) together with `rawAudio` in the
 device's `boite.voice` preferences (on unless stored `false`, its switch shown

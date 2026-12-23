@@ -565,7 +565,7 @@ request watch at work (`pull-request`) or answered a letter from another agent
 (`coordination`). A failure is always told. So is a turn that answered the
 mochi's own letter (its prompt opens the mochi's section, `RESIDENT_LETTERS`):
 the mochi reads that answer only here
-([coordination](coordination.md#letters-from-the-mochi-of-a-project)), and it
+([coordination](coordination.md#letters-from-a-personal-mochi)), and it
 waits the first step only. A `background` turn is told: it is often where a
 task ended. A user's next message the app sends once the turn ended starts
 after it: the fact waits while its thread is at work, and the turn the thread
@@ -1244,7 +1244,7 @@ ignored. Access is checked against the live project list on every call to
   other, which codes, verifies and opens the pull request, and lands on its
   desk;
 - it steers a thread with a letter marked as its own (`origin: 'resident'`,
-  see [coordination](coordination.md#letters-from-the-mochi-of-a-project)),
+  see [coordination](coordination.md#letters-from-a-personal-mochi)),
   whatever that thread's communication settings, which wakes it even when its
   last turn failed;
 - it marks a thread done (`boite thread done`, the Done list, refused while a

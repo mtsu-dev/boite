@@ -47,12 +47,13 @@ repositories in `/workspace`; paths you type in Boite are the container's.
 To update, stop the server, back up the three volumes, then pull:
 
 ```sh
-docker compose stop -t 60
+docker compose stop
 docker compose pull
 docker compose up -d
 ```
 
-`-t 60` lets running agents finish their current step; they resume after.
+Running agents stop with the container. When it starts again within an hour,
+their turns go on from where they were.
 Pin a release with `BOITE_IMAGE=ghcr.io/mtsu-dev/boite/boite-server:v<version>`
 in `.env`. To roll back, restore the matching backup and set `BOITE_IMAGE` to
 the old image: an older version may not read newer data. Do not update with

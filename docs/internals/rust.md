@@ -1,14 +1,19 @@
 # The Rust core
 
-Boite is moving from a Bun core and a Svelte interface to one native program.
-This page is the map of `crates/` and the rules its code follows. One word of
-the root `package.json` says which of the two cores a build packs
-([which core is packed](releasing.md#which-core-is-packed)).
+This is the core that ships: the desktop app, the server archive, the server
+image and Boite Server on Android all pack it. This page is the map of `crates/`
+and the rules its code follows.
 
-The new core speaks the contract of `packages/contracts`, so the current
-interface and the phones connect to it unchanged. It keeps a journal of its own,
-beside the one of the current Boite when it [takes over](#taking-over) its data
-folder, and only ever reads that one.
+The TypeScript core of `packages/core` shipped before it. It stays in the
+repository as the way back, and no build packs it: one word of the root
+`package.json` says which of the two they take
+([which core is packed](releasing.md#which-core-is-packed)). Below, "the old
+Boite" and "the Boite before" are that core.
+
+Both speak the contract of `packages/contracts`, so the interface of
+`packages/ui` and the phones connect to either. This one keeps a journal of its
+own, `boite.db`. It lies beside the `journal.db` of the old one when this core
+[takes over](#taking-over) that data folder, and that one it only ever reads.
 
 ```sh
 cargo run -p boite-cli -- core     # BOITE_UI_DIR=packages/ui/dist serves the interface, BOITE_ECHO=1 adds the test agent
@@ -33,7 +38,7 @@ bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 | `browser` | A Chrome of its own: finds it, starts it, acts in its tabs and shows them. It knows nothing of Boite |
 | `core` | What Boite knows, does and tells its clients, one module a domain |
 | `client` | A connection to a core, for the commands, the app and the tests |
-| `app` | The native window: a client drawn by egui, one file a surface |
+| `app` | A native window: a client drawn by egui, one file a surface. No build packs it: the desktop app shows `packages/ui` |
 | `cli` | The program, `boite`, and the tests that run all of it |
 
 A crate depends on those above it, never on one below. Logic that needs no
@@ -42,7 +47,7 @@ journal is a crate or a module of its own, tested without the rest.
 ## One request
 
 A frame arrives, `router` finds the method by name, checks who calls and runs
-the function its domain registered, in one of three kinds:
+the function its domain registered, in one of four kinds:
 
 | Kind | For | The answer leaves |
 | --- | --- | --- |
@@ -138,7 +143,7 @@ is in [network flows](network.md).
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, at a click, and before a token ends | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
 | The mail of a mochi (`mochis/mail/`) | every 15 seconds while a trigger reads a mailbox | `mailTriggers`, `mcp` |
-| A plugin, its versions and its repository (`plugins/{download,source}.rs`) | at a click, and once a day for the versions of those that are there | `plugins.install`, `plugins.recommended` |
+| A plugin, its versions and its repository (`plugins/{download,source}.rs`) | at a click, and for the versions of those that are there a minute after a start, then every six hours | `plugins.install`, `plugins.recommended` |
 | Bun, once (`plugins/runtime.rs`) | when a plugin that needs it is installed, started or taken over | `plugins.install` |
 | Douane on this machine (`gateway/local.rs`) | while its plugin runs; never leaves the machine | `gateway` |
 | A source of a panel app at an address (`panel_apps/sources.rs`) | every minute, once its person allowed it and while it shows | `previews.remoteResources` |
@@ -516,10 +521,8 @@ not come is the goal, workflows and councils of a deleted conversation, and
 incognito conversations, which never outlive their core. The rest is
 [on its own page](taking-over.md).
 
-The old journal may be very large. The proposal, which nothing does yet: once
-it has all been here for 30 days, and nothing in the trash has its words there,
-Settings offers its room, and only a person says yes. Nothing removes it before,
-and nothing removes it unasked.
+The old journal may be very large, and nothing removes it: it is the way back,
+and [what is in the trash there](#what-is-in-the-trash-there) is read from it.
 
 ### A trial beside it
 
@@ -610,6 +613,14 @@ write: the host keeps it until the journal has it.
   the middle of a turn too. The others are summed up between two turns (`compact.rs`).
   It says before its first prompt where it would do so. When that is not the limit,
   another process takes the prompt, with what this version taught (`claude/limit.rs`).
+- With Background compaction on, room is made ahead of time (`turns/copies.rs`): the
+  agent sums up a copy of the conversation while the work goes on, and the conversation
+  goes on in that copy when it would have been summed up itself. Claude Code and Codex
+  have one (`Protocol::compacts_a_copy`), until a Claude Code says that it sums up early
+  by itself. A Codex does so with OpenAI's models once its window is known, and gets no
+  copy then (`codex::starts_at`): one behind a gateway or on another provider does. pi
+  makes its own (`providers/pi.rs`). A copy is known in memory only, so the next core
+  makes another.
 - What a person allows for good (`asks/always.rs`) is a call or a folder with its
   links followed, and counts in one mode of one conversation until Boite closes. The
   agents are never told of it: Boite answers in the person's place.
@@ -833,8 +844,8 @@ merges.
 
 - A release that Boite installs is a folder, `<data>/agents/<agent>/releases/<version>`,
   whose note `.install-complete.json` is the only proof that it is whole. `current`
-  leads to the one that new processes start from. The TypeScript core reads the same
-  folders, so changing over downloads nothing. A process keeps the release it started
+  leads to the one that new processes start from. What the TypeScript core installed is
+  found there, so taking over downloads nothing. A process keeps the release it started
   with, and one that nothing uses goes when a newer one is in use (`installs/shelf.rs`,
   `clear.rs`).
 - A file can name the publisher of its agent, which then says which release is the
@@ -961,9 +972,8 @@ signature of the archive makes any of it true (`sign.rs`).
   channel says nothing better. Two releases in a row would stop Boite twice.
 - The archive is unpacked in `.<folder>-next`, beside the folder in use, and both
   trade places. That is one step where the disk can exchange two names, as those of
-  Linux do. On another (NFS) it is one rename after the other, as the TypeScript core
-  does everywhere, and a power cut in between leaves no folder. The old one stays
-  there until the new one does.
+  Linux do. On another (NFS) it is one rename after the other, and a power cut in
+  between leaves no folder. The old one stays there until the new one does.
 - The core writes `update.json` in the data folder, leaves its port and becomes
   `boite-core change`, which has the new program try the journal and becomes it. The
   process stays the same one all along, so systemd sees a service that never ended.
@@ -1060,8 +1070,9 @@ places where the Boite before this one had them: nobody downloads one twice.
   whether it can work. Claude Code and Codex are also asked who it is
   (`identity.rs`), and what they say wins, unless a turn was refused meanwhile.
 - `share.rs` gives each account what the person set for their own: folders are
-  links, files are copies. A mark says which ones came from here, in the form of the
-  TypeScript core. What the account had in the same place is kept beside it.
+  links, files are copies. A mark says which ones came from here. The TypeScript core
+  wrote the same one, so an account of its time is known too. What the account had in
+  the same place is kept beside it.
 - One account of Antigravity has no folder: it is the person's own `agy`
   (`linked.rs`), of which Boite keeps nothing but the address.
 - `gateway::of` says which gateway serves an agent now. Everything the agent starts
@@ -1083,7 +1094,7 @@ places where the Boite before this one had them: nobody downloads one twice.
 
 How a plugin is written is in [plugins](plugins.md). What the core does for one is in `plugins/`:
 
-- `disk.rs` is what is installed: a folder with a record, `installed.json`, the same as the one of the TypeScript core.
+- `disk.rs` is what is installed: a folder with a record, `installed.json`, as the TypeScript core wrote it too.
   `choices.rs` is what its owner chose, a document. All the rest is `State`, in memory.
 - A plugin is a caller of its own, `Caller::Plugin`. `access.rs` gives each a token for as long as it is on, and says
   which methods and events its permissions open (`api::plugins::permissions`, held against the contract by a test).
@@ -1352,13 +1363,13 @@ which ends what the change no longer allows in the same transaction.
 
 ## The tests of the TypeScript core
 
-As long as both cores are here, the tests of the first judge the second. No test
-is changed for it: `scripts/port/tests-harness.ts` takes the place of the
+As long as both cores are here, the tests of that one judge this one. No test is
+changed for it: `scripts/port/tests-harness.ts` takes the place of the
 harness that starts a core, and `suite.ts` gives the browser tests this one.
 
 `tests.ts` has a verdict for each test, `suite.ts` for each file. `fail` is a
 bug here, or a sentence that changed on purpose. `missing` names a method that
-is not written yet. `inside` is a test that looks into the TypeScript core
+is not here. `inside` is a test that looks into the TypeScript core
 itself and says nothing of this one: what it protects needs a test of ours.
 `--core ts` runs the same on the TypeScript core, because a test that is red
 there too says nothing.
@@ -1389,8 +1400,8 @@ one file at a time. It should look like one person wrote it on a good day.
 - No code for later: no option nobody sets, no trait with one implementation,
   no layer that only forwards, no wrapper around a library that is already good.
 - A feature that costs more than it gives is a question for the owner, not a
-  thing to port by habit. The TypeScript core is the reference for what happens,
-  never for how.
+  thing to do by habit. Where these pages say nothing, the TypeScript core is the
+  reference for what happens, never for how.
 - Fifty lines beat a dependency, a good dependency beats five hundred. Its
   licence must allow commercial use.
 

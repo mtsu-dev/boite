@@ -255,10 +255,12 @@ subagents finish, 5 min at most", which the letter's status mark reads in its
 tooltip and label (`AgentDiscussion.svelte`). The
 hold keeps no state in memory: `#deliver` reads it again from the letters'
 `createdAt` and the children's rows at each delivery tick, so nothing is lost
-or delivered twice across a restart. After a restart handoff (an update) the
-children go on and the hold resumes where it was, the cap still counted from
-`createdAt`. After a crash the team is paused (`restart`) and its results wait
-with it until the owner or the parent resumes the team; the hold is then read
+or delivered twice across a restart. After an update, a restart or a crash of the
+core the children go on and the hold resumes where it was, the cap still counted
+from `createdAt`. After Boite was closed with a child at work, or was away for more
+than an hour, the team is paused (`restart`) and its results wait with it until the
+owner or the parent resumes the team, or a person writes to the parent; the hold is
+then read
 again, so results older than the cap go at once. The rule is `holdResults`
 in `delegation/pending-mail.ts`; a child whose parent is on another machine sends
 its result there, where the same rule applies.
@@ -306,12 +308,11 @@ working, and their results reach the parent at its next prompt. A team with
 no child is never paused that way: there is nothing to stop. An unsuccessful
 child is not retried by Boite.
 
-An update or a restart from the app cuts each running child at its next tool
-boundary without a result: the parent hears nothing, the team stays as it was,
-and the next core starts the child again on the same task, told that Boite
-restarted ([restart handoff](restart-handoff.md)). After a crash, the core
-pauses only a team with a message still to deliver or a child turn it cut
-short; a handoff older than an hour pauses the teams of the children it cut.
+An update, a restart or a crash of the core cuts no child: they are at work in the
+host. One that did not survive is taken up again by itself, and its parent hears
+nothing. After Boite was closed by its owner, or was away for more than an hour, the
+core pauses the teams of the children that were cut. A person who writes to the
+parent then has it read what became of them.
 
 A pause records who set it (`pausedBy`, `pausedAt`), and that decides whether
 the parent agent may lift it with `boite delegate resume`:
@@ -319,7 +320,7 @@ the parent agent may lift it with `boite delegate resume`:
 | Paused by | `pausedBy` | The parent agent resumes |
 | --- | --- | --- |
 | Its own `delegate stop` | `agent` | at any time |
-| A crash of the core, or a handoff past its hour | `restart` | at any time |
+| Boite closed by its owner with a child at work, or away for more than an hour | `restart` | at any time |
 | The owner's Stop, or archiving | `stop` | once the owner wrote to the conversation again |
 | The owner's Pause in Subagents > Settings | `owner` | never |
 
@@ -327,9 +328,10 @@ A pause saved before origins existed reads as the owner's. A refused resume
 says which pause holds and who lifts it, and so do a refused spawn and the guide
 of a paused team. The owner resumes any of them. Resume hands over the mail the
 team held at once, sends each child whose last turn stopped, failed or was
-interrupted
-a message to continue from where it stopped, and resumes the team's
-[workflow](workflows.md) runs that a pause held, under the same rules. A child
+interrupted a message to continue from where it stopped, and resumes the team's
+[workflow](workflows.md) runs that a pause held, under the same rules. A child that
+somebody stopped by its name before the pause is left as it is: resume it by its
+name. A child
 is continued once per stopped turn: a second resume sends nothing, whoever
 asks, unless a Stop rejected that continuation before it reached the child.
 
@@ -441,13 +443,11 @@ and the instruction opens the next one. The letter takes a number in the same
 order: a stop asked after it, taken before it arrives or while it waits,
 refuses it, so a final stop is not undone by an older instruction. A Stop by
 the child's owner also cancels instructions waiting for the previous turn
-to end; a new explicit instruction can resume the child. A restart
-handoff on the child's machine keeps a turn the parent's letter opened and
-continues it like the turns of a child here. Until that machine's next core
-continues a cut turn, its reports mark the child `restarting`, which the parent
-counts as at work rather than as a result. A stop of that machine's owner or
-of the parent ends the cut for good and is reported at once without the mark;
-so is a turn the next core does not continue.
+to end; a new explicit instruction can resume the child. An update or a restart of
+the child's machine leaves the child at work. While a turn that was cut waits to be
+taken up, the reports of that machine mark the child `restarting`, which the parent
+counts as at work rather than as a result. A stop of that machine's owner or of the
+parent ends it for good and is reported at once without the mark.
 A machine whose Boite lacks these operations is reported too old before
 anything starts there.
 

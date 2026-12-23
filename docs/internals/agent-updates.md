@@ -276,7 +276,7 @@ waits on another turn of the same agent, such as `boite threads send --wait`,
 which would otherwise never let the update start.
 
 Stop during a pause ends the turn as stopped and the update goes on. A core
-that restarts during a pause hands the turn over ([Restarts](#restarts)).
+that restarts during a pause finds the turn as it left it ([Restarts](#restarts)).
 
 ## Background work
 
@@ -316,26 +316,24 @@ thread resumes like a conversation of the user's.
 
 ## Restarts
 
-This is the same rule a Boite restart follows: the [restart handoff](restart-handoff.md)
-also stops a turn between two tool calls and resumes it afterwards. The
-handoff gives a running tool call 30 seconds, since the core must exit; an
-agent update has no such deadline and waits for the tool call to end. A Boite
-restart during a pause stops the paused turn, which the handoff then resumes
-on the next core like any turn it cut.
+A Boite restart or update cuts neither the turns nor the updater: both belong to
+the host, which outlives the core ([a turn](rust.md#a-turn)). A turn that stands
+still for an update is named in the journal and still stands still under the next
+core, which sees the updater's end and has the turn go on.
 
 An update that still waits, for a tool call or for background work, does not
-hold a Boite restart: nothing of it has run yet, and the wait can last hours.
-The core that stops leaves it in the journal setting `agent-updates-waiting`
-(`packages/core/src/providers/update-drain.ts`), asked by hand or automatic,
-and the next core starts it before it resumes any turn. The turns the restart
-cut wait in the queue from that moment, also while the agent's version is still
-being read, and go on with the new version, or as they were when the update is
-refused. The pause limit stops counting on the core that leaves. An automatic update
-the owner turned off or skipped meanwhile is dropped, as is a record older than
-an hour. A Boite update never cuts an updater that runs:
+hold a Boite restart: nothing of it has run yet, and the wait can last hours. It
+stays in the journal, asked by hand or automatic, and the next core goes on
+waiting for the same conversations before anything new of that agent starts
+(`crates/core/src/providers/updates/`). An automatic update the owner turned off
+or skipped meanwhile is dropped, and so is any that Boite finds again more than
+three hours after it was asked for and after the last word of an agent. A Boite update still waits for an updater that runs:
 `POST /shutdown-for-update` answers 409 and a server's own update waits until
-it ends. A service manager's `SIGTERM`, Quit and the `core.restart` request do
-not wait for it.
+it ends. A service manager's `SIGTERM` and the `core.restart` request do not wait
+for it, and leave it at work. **Stop this core** ends it.
+
+The TypeScript core has no host: it stops the turns between two tool calls and
+resumes them afterwards ([restart handoff](restart-handoff.md)).
 
 ## Rules
 
