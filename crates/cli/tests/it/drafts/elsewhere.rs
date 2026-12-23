@@ -45,10 +45,11 @@ async fn a_plan_that_is_used_up_holds_only_what_was_written_for_it() {
     let other = core.ask::<accounts::Add>(json!({ "providerId": "echo", "label": "Other" })).await.id;
     core.turn(thread.id, "/limit 3600000").await;
     soon("it waits for the plan", async || core.row(thread.id).await.retry.is_some()).await;
-    core.call::<turns::CancelRetry>(ThreadParams { thread_id: thread.id }).await;
     let input = key(Section::Inputs, thread.id);
     let kept = put(&core.client, &input, 0, on(other, &thread, "Go on")).await;
-    assert_eq!(waiting(&kept), (vec![], None));
+    assert_eq!(waiting(&kept), (vec!["Go on"], None));
+    core.call::<turns::CancelRetry>(ThreadParams { thread_id: thread.id }).await;
+    core.queue(&input, &[]).await;
     let turn = core.next_end(thread.id).await;
     assert_eq!((turn.status, turn.execution.account_id), (TurnStatus::Done, other));
     core.stop().await;
