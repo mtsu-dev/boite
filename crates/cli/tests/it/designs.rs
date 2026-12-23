@@ -19,8 +19,7 @@ fn params<T: serde::de::DeserializeOwned>(thread: ThreadId, mut rest: Value) -> 
 
 async fn made(core: &mut Core, thread: ThreadId, lines: &[&str]) -> String {
     let lines: Vec<_> = lines.iter().map(|line| format!("/run boite design {line}")).collect();
-    let turn = core.prompt(thread, &lines.join("\n")).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &lines.join("\n")).await;
     core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect()
 }
 

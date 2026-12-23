@@ -164,8 +164,7 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     assert_eq!(status.limits.thread_memory_cap_mb, 100);
     core.finished(turn.id).await;
     // The echo hears nothing while it works, so its next prompt begins with it.
-    let next = core.prompt(thread.id, "and now?").await;
-    core.finished(next.id).await;
+    core.turn(thread.id, "and now?").await;
     let said = core.last_words(thread.id).await;
     assert!(said.contains("[Boite memory guard] Boite stopped") && said.trim().ends_with("and now?"), "{said}");
     let calm = async {

@@ -1,10 +1,9 @@
 //! The core ends in the middle of something, and another one takes its place.
 
-use crate::core::{Core, Folder, PATIENCE};
+use crate::core::{Core, Folder, soon};
 use api::{messages, questions, resources, turns::TurnStatus};
 use host::Host;
-use std::{path::Path, time::Duration};
-use tokio::time::{sleep, timeout};
+use std::path::Path;
 
 #[tokio::test]
 async fn an_agent_outlives_its_core() {
@@ -18,7 +17,7 @@ async fn an_agent_outlives_its_core() {
     core.crash().await;
 
     let mut core = Core::start(&folder).await;
-    core.call::<api::threads::Subscribe>(api::threads::ThreadParams { thread_id: thread.id }).await;
+    core.subscribe(thread.id).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, format!("{words}\n"), "every word, once");
     core.stop().await;
@@ -34,9 +33,7 @@ async fn a_question_still_waits_after_a_restart() {
     core.crash().await;
 
     let mut core = Core::start(&folder).await;
-    let answer = questions::QuestionAnswer { text: Some("yes".into()), ..Default::default() };
-    core.call::<questions::Answer>(questions::AnswerParams { thread_id: thread.id, question_id: asked.id, answer })
-        .await;
+    core.reply(&asked, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, "yes\n");
     core.stop().await;
@@ -53,12 +50,8 @@ async fn an_agent_whose_core_never_comes_back_ends() {
     let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
     core.crash().await;
 
-    let gone = async {
-        while Path::new(&format!("/proc/{agent}")).exists() {
-            sleep(Duration::from_millis(20)).await;
-        }
-    };
-    timeout(PATIENCE, gone).await.expect("nobody asks for it any more");
+    let agent = format!("/proc/{agent}");
+    soon("nobody asks for it any more", async || !Path::new(&agent).exists()).await;
 }
 
 #[tokio::test]
@@ -77,8 +70,7 @@ async fn a_conversation_outlives_its_host() {
     let turn = core.finished(turn.id).await;
     assert_eq!(turn.status, TurnStatus::Error);
     assert!(turn.error.as_ref().unwrap().contains("the host ended"), "{:?}", turn.error);
-    let turn = core.prompt(thread.id, "again").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
     core.stop().await;
 }
 
@@ -96,9 +88,8 @@ async fn an_agent_the_journal_no_longer_understands_ends_alone() {
     let opened = core.open(thread.id).await;
     assert_eq!((&opened["status"], &opened["turns"][0]["status"]), (&"error".into(), &"error".into()));
     for thread in [thread, other] {
-        core.call::<api::threads::Subscribe>(api::threads::ThreadParams { thread_id: thread.id }).await;
-        let turn = core.prompt(thread.id, "again").await;
-        assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+        core.subscribe(thread.id).await;
+        assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
     }
     core.stop().await;
 }
@@ -114,7 +105,7 @@ async fn what_waited_when_boite_closed_is_answered_when_it_opens() {
     core.stop().await;
 
     let mut core = Core::start(&folder).await;
-    core.call::<api::threads::Subscribe>(api::threads::ThreadParams { thread_id: thread.id }).await;
+    core.subscribe(thread.id).await;
     assert_eq!(core.finished(waiting.id).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, "I waited\n");
     core.stop().await;

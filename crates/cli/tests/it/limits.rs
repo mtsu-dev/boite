@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     Time,
-    accounts::{self, Account, Period, Quota, QuotaStatus, ResetOutcome},
+    accounts::{self, Period, Quota, QuotaStatus, ResetOutcome},
     gateway, installs,
     threads::{self, Thread},
     turns::{self, Operation},
@@ -107,11 +107,6 @@ fn used(quota: &Quota) -> Vec<(&str, f64)> {
     quota.limits.windows.iter().map(|window| (&*window.label, window.used_percent)).collect()
 }
 
-async fn account(core: &Core, provider: &str) -> Account {
-    let accounts = core.call::<accounts::List>(api::Empty {}).await;
-    accounts.into_iter().find(|account| account.provider_id == provider).unwrap()
-}
-
 #[tokio::test]
 async fn a_plan_is_read_when_someone_looks_and_no_more_often() {
     let machine = Machine::new().await;
@@ -144,7 +139,7 @@ async fn a_plan_is_read_when_someone_looks_and_no_more_often() {
     }
     assert_eq!(machine.asked("usage"), 1);
 
-    let off = accounts::ConfigureQuotaParams { account_id: account(&core, "claude").await.id, enabled: false };
+    let off = accounts::ConfigureQuotaParams { account_id: core.account("claude").await.unwrap().id, enabled: false };
     let quotas = core.call::<accounts::ConfigureQuota>(off).await;
     let row = of(&quotas, "claude");
     assert_eq!((row.status, row.enabled, used(row).len()), (QuotaStatus::Disabled, false, 0));
@@ -179,7 +174,7 @@ async fn a_reset_is_spent_once() {
     let machine = Machine::new().await;
     let home = machine.folder.path().join("home/.codex");
     let core = machine.core().await;
-    let params = accounts::ResetQuotaParams { account_id: account(&core, "codex").await.id, confirmed: true };
+    let params = accounts::ResetQuotaParams { account_id: core.account("codex").await.unwrap().id, confirmed: true };
     assert_eq!(core.call::<accounts::ResetQuota>(params).await.outcome, ResetOutcome::NoCredit);
 
     write(&home.join("limits.json"), &codex(1));
@@ -208,7 +203,7 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
     let mut core = machine.core().await;
     let proxy = json!({ "enabled": true, "kind": "douane", "baseUrl": "http://gateway.example/v1", "dashboardUrl": "http://gateway.example" });
     let params = json!({ "subscriptionProxy": proxy, "key": "key-of-the-test" });
-    core.call::<gateway::Configure>(serde_json::from_value(params).unwrap()).await;
+    core.ask::<gateway::Configure>(params).await;
     let quotas = look(&core).await;
     let [row] = &quotas[..] else { panic!("{quotas:?}") };
     assert_eq!((&*row.account_id, used(row)), ("proxy:claude:a", vec![("Weekly", 40.0)]));
@@ -229,10 +224,7 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
     machine.age();
     machine.folder.journal().execute("UPDATE timers SET at = 1 WHERE what = '\"Limits\"'", []).unwrap();
     let thread = core.thread(&machine.folder).await;
-    core.call::<threads::Snooze>(
-        serde_json::from_value(json!({ "threadId": thread.id, "until": Time::now().0 + 3_600_000 })).unwrap(),
-    )
-    .await;
+    core.ask::<threads::Snooze>(json!({ "threadId": thread.id, "until": Time::now().0 + 3_600_000 })).await;
     let told = core.hear::<accounts::QuotaAlert>(|_| true).await;
     assert_eq!((&*told.account_id, told.threshold, told.window.used_percent), ("proxy:claude:a", 20, 85.5));
     core.stop().await;
@@ -241,7 +233,7 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
     let core = machine.core().await;
     machine.web.give("/v1/quotas", 404, json!({}));
     let params = json!({ "subscriptionProxy": proxy, "key": "another-key" });
-    core.call::<gateway::Configure>(serde_json::from_value(params).unwrap()).await;
+    core.ask::<gateway::Configure>(params).await;
     assert!(look(&core).await.is_empty());
     let pools = core.call::<gateway::Quotas>(gateway::QuotasParams::default()).await;
     assert_eq!(pools.status, gateway::PoolStatus::Unsupported);
@@ -253,13 +245,12 @@ async fn a_conversation_held_by_a_limit_goes_on_where_there_is_room() {
     let machine = Machine::new().await;
     let mut core = machine.core().await;
     let thread = core.thread(&machine.folder).await;
-    let turn = core.prompt(thread.id, "/limit 0").await;
-    core.finished(turn.id).await;
+    core.turn(thread.id, "/limit 0").await;
     let held = |thread: &Thread| thread.retry.is_none() && thread.recovery.is_some();
     let row = core.hear::<threads::Updated>(|told| held(&told.0.read().unwrap())).await.0.read().unwrap();
     assert_eq!(row.recovery.unwrap().detail, None, "nobody knows when, and nobody chose anything");
 
-    let claude_account = account(&core, "claude").await.id;
+    let claude_account = core.account("claude").await.unwrap().id;
     let preview = threads::SwitchParams { thread_id: thread.id, account_id: claude_account };
     assert_eq!(core.call::<threads::PreviewAccountSwitch>(preview).await.session, threads::AfterSwitch::Fresh);
     let change = |what: Value| {

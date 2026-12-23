@@ -5,7 +5,6 @@ use crate::{
     core::{Core, Folder, words},
     mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
     team::alone,
-    workspace::{ask, refused},
 };
 use api::{
     MochiId,
@@ -34,7 +33,7 @@ fn go(folder: &Folder) {
 pub async fn apart(core: &Core, id: MochiId, prompt: &str) -> Routine {
     let made = routine(core, id, json!({ "kind": "interval", "everyMinutes": 60 }), prompt).await;
     let change = json!({ "id": made.id, "expectedRevision": made.revision, "value": { "apart": true } });
-    ask::<SaveRoutine>(core, change).await
+    core.ask::<SaveRoutine>(change).await
 }
 
 pub fn run(routine: &Routine, request: &str) -> Value {
@@ -46,13 +45,13 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
-    ask::<Note>(&core, json!({ "agentId": id, "text": "The tray is grey" })).await;
+    core.ask::<Note>(json!({ "agentId": id, "text": "The tray is grey" })).await;
     let brain = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await;
     let kept = format!(
         "INSERT INTO facts (mochi, key, text, wakes, needs, at) VALUES ('{id}', 'door', 'It opened.', 0, 0, 1), ('{id}', 'bell', 'Who rings?', 0, 1, 2)"
     );
     let mut core = back_later(core, &folder, &kept).await;
-    core.call::<api::threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
 
     // It reads as its mochi and may not act.
     let look = script(
@@ -61,12 +60,11 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
         printf 'First.\\n## Summary\\nLooked.\\n## Checked\\nThe tray.\\n## Report\\nPriority: today\\n'",
     );
     let tray = apart(&core, id, &format!("{look}\n/say The tray is empty.")).await;
-    let began = ask::<Run>(&core, run(&tray, "one")).await;
+    let began = core.ask::<Run>(run(&tray, "one")).await;
     let running = snapshot(&core).await.status.remove(0).passes;
     assert_eq!(running.len(), 1);
-    assert!(refused::<Run>(&core, run(&tray, "two")).await.message.contains("still runs"));
-    let turn = core.prompt(thread, "/say I am free.").await;
-    core.finished(turn.id).await;
+    assert!(core.refused::<Run>(run(&tray, "two")).await.message.contains("still runs"));
+    core.turn(thread, "/say I am free.").await;
     assert_eq!(core.last_words(thread).await, "I am free.", "its person has it for them meanwhile");
     go(&folder);
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
@@ -88,7 +86,7 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
         shown.status[0].passes.is_empty()
             && count(&folder, "SELECT count(*) FROM passes WHERE data ->> '$.purpose.Routine' IS NOT NULL") == 0
     );
-    let last = ask::<Checkpoints>(&core, json!({ "agentId": id, "routineId": tray.id })).await.remove(0);
+    let last = core.ask::<Checkpoints>(json!({ "agentId": id, "routineId": tray.id })).await.remove(0);
     let text = last.text.unwrap();
     assert!(
         last.outcome == Noticed::Finding && text.contains("## Checked\nThe tray.") && text.contains("bell"),
@@ -99,7 +97,7 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
     let wrote = script(&folder, &format!("echo I was here > '{}/MEMORY.md'", brain.path));
     go(&folder);
     let mut core = back_later(core, &folder, &missed(&tray)).await;
-    core.call::<api::threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("Boite put back MEMORY.md") && !told.contains("found something"), "{wrote}: {told}");
     assert!(fs::read_to_string(format!("{}/MEMORY.md", brain.path)).unwrap().contains("The tray is grey"));
@@ -115,21 +113,21 @@ async fn a_pass_that_fails_is_told_once_and_one_that_is_stopped_never() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
-    core.call::<api::threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     let ink = apart(&core, id, "/say Never said.\n/fail No ink.").await;
     let is = |outcome: Outcome| {
         move |shown: &Snapshot| {
             shown.status[0].passes.is_empty() && shown.routines.iter().any(|one| one.last_outcome == Some(outcome))
         }
     };
-    ask::<Run>(&core, run(&ink, "one")).await;
+    core.ask::<Run>(run(&ink, "one")).await;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("run apart, failed: \"No ink.\""), "{told}");
-    let turn = ask::<Run>(&core, run(&ink, "two")).await.turn_id;
+    let turn = core.ask::<Run>(run(&ink, "two")).await.turn_id;
     core.hear::<api::mochis::Changed>(|_| true).await;
     until(&mut core, |shown| shown.status[0].passes.is_empty()).await;
     assert_eq!(count(&folder, "SELECT count(*) FROM facts"), 0, "it heard of it: {turn}");
-    ask::<Run>(&core, run(&ink, "three")).await;
+    core.ask::<Run>(run(&ink, "three")).await;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("failed apart 3 times in a row"), "{told}");
 
@@ -138,14 +136,14 @@ async fn a_pass_that_fails_is_told_once_and_one_that_is_stopped_never() {
     let revision = snapshot(&core).await.routines.iter().find(|one| one.id == ink.id).unwrap().revision;
     let mut change = change;
     change["expectedRevision"] = json!(revision);
-    ask::<SaveRoutine>(&core, change).await;
-    ask::<Run>(&core, run(&ink, "four")).await;
-    ask::<api::turns::Stop>(&core, json!({ "threadId": thread })).await;
+    core.ask::<SaveRoutine>(change).await;
+    core.ask::<Run>(run(&ink, "four")).await;
+    core.ask::<api::turns::Stop>(json!({ "threadId": thread })).await;
     until(&mut core, is(Outcome::Stopped)).await;
     assert_eq!(count(&folder, "SELECT count(*) FROM facts"), 0);
 
     // One that takes too long is stopped by the core.
-    ask::<Run>(&core, run(&ink, "five")).await;
+    core.ask::<Run>(run(&ink, "five")).await;
     let mut core =
         back_later(core, &folder, "UPDATE timers SET at = 0 WHERE what LIKE '%pass%' OR what LIKE '%Pass%'").await;
     until(&mut core, is(Outcome::Error)).await;
@@ -157,13 +155,13 @@ async fn a_pass_does_without_the_brain_of_its_person() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
-    core.call::<api::threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     // The turn of whoever reads this one fails.
     let root = brain::make(&folder);
     fs::write(root.join("AGENTS.md"), "a".repeat(70_000)).unwrap();
     core.call::<Configure>(brain::config(&root)).await;
     let ink = apart(&core, id, "/say There is ink.").await;
-    ask::<Run>(&core, run(&ink, "one")).await;
+    core.ask::<Run>(run(&ink, "one")).await;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("There is ink."), "{told}");
     core.stop().await;
@@ -181,18 +179,18 @@ async fn a_brief_is_prepared_apart_and_said_by_the_mochi() {
         own.as_object_mut().unwrap().remove(name);
     }
     own["notify"] = json!("morning-only");
-    ask::<Save>(&core, json!({ "id": id, "expectedRevision": revision, "value": own })).await;
-    ask::<api::notebooks::AddItem>(&core, json!({ "agentId": id, "text": "Order toner", "waits": "user" })).await;
+    core.ask::<Save>(json!({ "id": id, "expectedRevision": revision, "value": own })).await;
+    core.ask::<api::notebooks::AddItem>(json!({ "agentId": id, "text": "Order toner", "waits": "user" })).await;
     let found = routine(&core, id, json!({ "kind": "interval", "everyMinutes": 60 }), "/say The ink is low.").await;
-    let turn = ask::<Run>(&core, run(&found, "one")).await.turn_id;
+    let turn = core.ask::<Run>(run(&found, "one")).await.turn_id;
     core.finished(turn).await;
-    ask::<api::threads::MarkRead>(&core, json!({ "threadId": thread })).await;
+    core.ask::<api::threads::MarkRead>(json!({ "threadId": thread })).await;
 
     core.call::<api::threads::Unsubscribe>(ThreadParams { thread_id: thread }).await;
     let brief = shown.routines.into_iter().find(|one| one.builtin.is_some()).unwrap();
     let change = json!({ "id": brief.id, "expectedRevision": brief.revision, "value": { "prompt": "/say Priority: today\n/say The ink, then the toner." } });
-    ask::<SaveRoutine>(&core, change).await;
-    let turn = ask::<Run>(&core, run(&brief, "two")).await.turn_id;
+    core.ask::<SaveRoutine>(change).await;
+    let turn = core.ask::<Run>(run(&brief, "two")).await.turn_id;
     let pass = core.hear::<Finished>(|_| true).await.0;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("write it to the user now as your brief"), "{told}");
@@ -223,7 +221,7 @@ async fn its_memory_learns_from_what_was_said_and_keeps_only_the_words_it_was_to
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let path = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await.path;
-    ask::<api::notebooks::AddItem>(&core, json!({ "agentId": id, "text": "Which ink?", "waits": "user" })).await;
+    core.ask::<api::notebooks::AddItem>(json!({ "agentId": id, "text": "Which ink?", "waits": "user" })).await;
     let state = |wanted: PassStatus| {
         move |shown: &Snapshot| shown.status[0].memory.as_ref().is_some_and(|last| last.status == wanted)
     };
@@ -254,7 +252,7 @@ async fn its_memory_learns_from_what_was_said_and_keeps_only_the_words_it_was_to
 
     // One that forgets nearly everything is refused, and one that is too long is asked for less, once.
     let long = "The tray is grey. ".repeat(100);
-    ask::<api::mochis::SaveBrain>(&core, {
+    core.ask::<api::mochis::SaveBrain>({
         let brain = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await;
         json!({ "agentId": id, "instructions": "", "memory": long, "expectedRevision": brain.revision })
     })
@@ -284,8 +282,7 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     fs::write(format!("{path}/MEMORY.md"), "# Printer\n- It is grey.\n- The ink is low.\n").unwrap();
     let night =
         "SUMMARY: In order.\n<memory>\n# Printer\n- It is grey.\n</memory>\n<note>\nThe ink was bought.\n</note>";
-    let turn = core.prompt(thread, &pass(night)).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &pass(night)).await;
     until(&mut core, |shown| shown.status[0].memory.as_ref().is_some_and(|last| last.status != PassStatus::Running))
         .await;
     // Yesterday, as far as the night knows.
@@ -297,7 +294,7 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     );
     let mut core = back_later(core, &folder, &yesterday).await;
     let notes = loop {
-        let nights = ask::<ListTidies>(&core, json!({ "agentId": id })).await;
+        let nights = core.ask::<ListTidies>(json!({ "agentId": id })).await;
         if !nights.notes.is_empty() {
             break nights.notes;
         }
@@ -314,11 +311,10 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     assert!(archive().contains("out of MEMORY.md: The ink is low."), "{}", archive());
 
     // Undone unless somebody wrote there since.
-    ask::<Note>(&core, json!({ "agentId": id, "text": "The tray is full" })).await;
-    let refused = refused::<UndoTidy>(&core, json!({ "agentId": id })).await.message;
+    core.ask::<Note>(json!({ "agentId": id, "text": "The tray is full" })).await;
+    let refused = core.refused::<UndoTidy>(json!({ "agentId": id })).await.message;
     assert!(refused.contains("changed since that tidy: MEMORY.md"), "{refused}");
-    let turn = core.prompt(thread, "/run boite mochi tidy undo --force\n/run boite mochi tidy").await;
-    core.finished(turn.id).await;
+    core.turn(thread, "/run boite mochi tidy undo --force\n/run boite mochi tidy").await;
     let said = core.last_words(thread).await;
     assert!(said.contains("put back: MEMORY.md, OPEN.md, memories-archive.md") && said.contains("undone on"), "{said}");
     assert_eq!(memory(&path), "# Printer\n- It is grey.\n- The ink is low.\n");

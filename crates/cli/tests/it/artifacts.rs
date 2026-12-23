@@ -1,7 +1,7 @@
 //! What an agent shows: files and proofs in its conversation, pages of the panel beside it.
 
 use crate::{
-    core::{Core, Folder, words},
+    core::{Core, Folder, commands, soon, words},
     workspace::{fetch, head},
 };
 use api::{
@@ -15,9 +15,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     net::{TcpListener, TcpStream},
-    time::Duration,
 };
-use tokio::time::{sleep, timeout};
 
 /// The messages with something published, and what that is.
 async fn published(core: &Core, thread: ThreadId) -> Vec<(Message, Part)> {
@@ -55,8 +53,7 @@ async fn what_an_agent_publishes_stays_as_it_was() {
         "![](film.mp4)",
         "![](shots/home.png)",
     ];
-    let turn = core.prompt(thread, &lines.join("\n")).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &lines.join("\n")).await;
     let named = |started: &Started| matches!(started.0.parts[0].read(), Ok(Part::Artifact(found)) if found.answer_paths == ["shots/menu 1.png"]);
     core.hear::<Started>(named).await;
     // It reads the same calls as a proof does.
@@ -112,7 +109,7 @@ async fn an_agent_opens_the_panel_of_its_conversation() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let lines = ["show notes.txt:2", "open tasks", "show gone.txt", "browse ftp://x"];
-    core.prompt(thread, &lines.map(|line| format!("/run boite {line}")).join("\n")).await;
+    core.prompt(thread, &commands(lines)).await;
     for wanted in [Surface::File { path: "notes.txt".into(), line: Some(2) }, Surface::Tasks] {
         let asked = core.hear::<Requested>(|_| true).await;
         assert_eq!((asked.thread_id, asked.surface), (thread, wanted));
@@ -141,8 +138,7 @@ async fn an_agent_draws_a_page_in_its_answer() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let lines = ["view flow.html", "view far.html", "view app.css", "view help", "view check flow.html --scheme light"];
-    let turn = core.prompt(thread, &lines.map(|line| format!("/run boite {line}")).join("\n")).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &commands(lines)).await;
     let said: String = core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect();
     for expected in [
         "view: How it works\nchecked: ",
@@ -202,8 +198,7 @@ async fn a_page_that_tries_to_leave_stays() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let lines = ["/run boite view check leave.html --script found.js", "/run boite view go.html"];
-    let turn = core.prompt(thread, &lines.join("\n")).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &lines.join("\n")).await;
     let said: String = core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect();
     core.stop().await;
     if said.contains("no available browser") {
@@ -253,11 +248,6 @@ async fn a_preview_serves_a_page_with_the_files_beside_it() {
     core.call::<api::threads::Archive>(params(put_away)).await;
     let port = origin.rsplit(':').next().unwrap();
     let door = format!("127.0.0.1:{port}");
-    let closed = async {
-        while TcpStream::connect(&door).is_ok() {
-            sleep(Duration::from_millis(10)).await
-        }
-    };
-    timeout(Duration::from_secs(5), closed).await.expect("nobody listens once the conversation is put away");
+    soon("nobody listens once it is put away", async || TcpStream::connect(&door).is_err()).await;
     core.stop().await;
 }

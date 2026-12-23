@@ -87,7 +87,7 @@ async fn an_account_of_its_own_has_what_the_person_has() {
     fs::write(folder.path().join("home/.hermes.json"), r#"{"servers":{"a":1,"b":2}}"#).unwrap();
     fs::remove_file(person.join("config")).unwrap();
     let params = json!({ "providerId": "sharer", "accountId": account.id });
-    core.call::<api::providers::Probe>(serde_json::from_value(params).unwrap()).await;
+    core.ask::<api::providers::Probe>(params).await;
     assert_eq!(state(), json!({ "servers": { "a": 1, "b": 2 }, "mine": true }));
     assert!(!own.join("config").exists());
 

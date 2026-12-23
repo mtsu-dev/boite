@@ -2,17 +2,13 @@
 
 use crate::core::{Core, Folder};
 use api::{
-    Method, accounts,
+    accounts,
     imports::{Importable, List, Run},
     projects::{self, ProjectParams},
     threads,
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-
-pub async fn ask<M: Method>(core: &Core, params: Value) -> M::Answer {
-    core.call::<M>(serde_json::from_value(params).unwrap()).await
-}
 
 pub fn write(file: &Path, lines: &[Value]) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -56,10 +52,10 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
     let path = folder.path().join("project");
-    let project = ask::<projects::Add>(&core, json!({ "path": path })).await.id;
+    let project = core.ask::<projects::Add>(json!({ "path": path })).await.id;
     let cwd = folder.path().join("project").to_string_lossy().into_owned();
     let home = async |provider: &str| {
-        let account = ask::<accounts::Add>(&core, json!({ "providerId": provider, "label": "mine" })).await;
+        let account = core.ask::<accounts::Add>(json!({ "providerId": provider, "label": "mine" })).await;
         (account.id, std::path::PathBuf::from(account.isolation_dir.unwrap()))
     };
     let ((claude_id, claude_home), (codex_id, codex_home)) = (home("claude").await, home("codex").await);
@@ -96,7 +92,7 @@ async fn a_conversation_is_listed_and_brought_in_once() {
         (thread.created_at.iso(), thread.updated_at.iso()),
         ("2026-09-10T08:00:01Z".into(), "2026-09-10T08:00:05Z".into())
     );
-    let page = ask::<threads::Get>(&core, json!({ "threadId": thread.id })).await;
+    let page = core.ask::<threads::Get>(json!({ "threadId": thread.id })).await;
     let page = serde_json::to_value(&page).unwrap();
     let said: Vec<_> = page["messages"]
         .as_array()
@@ -109,10 +105,10 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     assert_eq!(list().await[0].thread_id, Some(thread.id));
 
     let run = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-1" });
-    let thread = ask::<Run>(&core, run).await.read().unwrap();
+    let thread = core.ask::<Run>(run).await.read().unwrap();
     assert_eq!((&*thread.title, thread.title_source), ("Count the files", threads::TitleSource::Prompt));
     let gone = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-2" });
-    let wrong = core.client.call::<Run>(&serde_json::from_value(gone).unwrap()).await.unwrap_err();
+    let wrong = core.refused::<Run>(gone).await;
     assert_eq!(wrong.message, format!("transcript cwd: expected {cwd}"));
     core.stop().await;
 }

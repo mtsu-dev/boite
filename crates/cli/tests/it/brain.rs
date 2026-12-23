@@ -1,9 +1,6 @@
 //! The folder of rules and skills of a person. Its home, and every profile a link could go to, is the test's own.
 
-use crate::{
-    core::{Core, Folder},
-    devices::set,
-};
+use crate::core::{Core, Folder, git};
 use api::{
     Empty, ThreadId,
     brain::{
@@ -15,7 +12,6 @@ use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 const SKILL: &str = "---\nname: release\ndescription: \"Before a release: the list.\"\n---\n# Release\n";
@@ -63,7 +59,7 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
     let (root, mut core) = (make(&folder), Core::start(&folder).await);
     let thread = core.thread(&folder).await.id;
     // What an agent was started with is known while it lives.
-    set(&core, json!({ "warmProcessMinutes": 5 })).await;
+    core.keep_agents().await;
     let nowhere = config(&folder.path().join("nowhere"));
     assert_eq!(core.client.call::<Configure>(&nowhere).await.unwrap_err().code, code::INVALID_PARAMS);
 
@@ -82,8 +78,7 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
     );
     assert!(status.problems.is_empty() && status.git.is_none() && status.links.is_empty(), "{status:?}");
 
-    let turn = core.prompt(thread, "One").await.id;
-    core.finished(turn).await;
+    core.turn(thread, "One").await;
     let release =
         format!("release: Before a release: the list.\nFile: {}", root.join("skills/release/SKILL.md").display());
     let said = told(&folder, thread);
@@ -96,16 +91,14 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
     // An edit counts from the next prompt on, and Boite's own words are another switch.
     write(&root, &[("AGENTS.md", "Never say please.\n")]);
     core.call::<Configure>(Config { boite_guide: Some(false), ..config(&root) }).await;
-    let turn = core.prompt(thread, "Two").await.id;
-    core.finished(turn).await;
+    core.turn(thread, "Two").await;
     let said = told(&folder, thread);
     assert!(said.contains("Never say please.") && !said.contains("You run in Boite"), "{said}");
 
     // A person calls the skill that agents are not told of.
     let commands = json!(core.call::<Commands>(Empty {}).await);
     assert_eq!(commands, json!([{ "name": "tidy", "description": "Tidy up a page", "hint": null }]));
-    let turn = core.prompt(thread, "/tidy the index").await.id;
-    core.finished(turn).await;
+    core.turn(thread, "/tidy the index").await;
     assert_eq!(core.last_words(thread).await, "Tidy this: the index\n");
     let asked = core.messages(thread).await;
     let asked = asked.iter().rev().nth(1).map(|message| crate::core::words(&message.parts));
@@ -114,8 +107,7 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
     // A rule that cannot be read is no rule to leave out in silence.
     write(&root, &[("AGENTS.md", &"a".repeat(70_000))]);
     assert!(core.call::<Get>(Empty {}).await.problems[0].contains("AGENTS.md: expected a file of at most"));
-    let turn = core.prompt(thread, "Three").await.id;
-    assert!(core.finished(turn).await.error.unwrap().contains("AGENTS.md: expected a file of at most"));
+    assert!(core.turn(thread, "Three").await.error.unwrap().contains("AGENTS.md: expected a file of at most"));
     core.stop().await;
 }
 
@@ -164,12 +156,6 @@ async fn profiles_lead_to_the_folder_and_get_their_files_back() {
     assert_eq!(status.links.iter().map(|link| &*link.path).collect::<Vec<_>>(), [grok.to_string_lossy()]);
     assert!(!home.join(".config/opencode/AGENTS.md").exists());
     core.stop().await;
-}
-
-fn git(cwd: &Path, args: &[&str]) {
-    let who = ["-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "init.defaultBranch=main"];
-    let out = Command::new("git").current_dir(cwd).args(who).args(args).output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[tokio::test]

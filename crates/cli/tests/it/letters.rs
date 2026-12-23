@@ -1,15 +1,13 @@
 //! What the agent of a conversation is told by others: every letter once, whatever it does and whatever the core does.
 
 use crate::{
-    core::{Core, Folder, words},
-    team::{answer, spawn, spawn_with},
-    workspace::{ask, git, repository},
+    core::{Core, Folder, git, repository, words},
+    team::{spawn, spawn_with},
 };
 use api::{
     ThreadId,
     messages::{Role, Started},
     permissions, team,
-    threads::Subscribe,
     turns::{Finished, Operation, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -26,16 +24,16 @@ async fn children_that_end_together_wake_their_parent_once() {
     let mut core = Core::start(&folder).await;
     let parent = core.thread(&folder).await.id;
     let slow = spawn(&core, parent, "/allow rest\nthe slow one").await;
-    core.call::<Subscribe>(api::threads::ThreadParams { thread_id: slow }).await;
+    core.subscribe(slow).await;
     let asked = core.hear::<permissions::Requested>(|_| true).await.0;
     let quick = spawn(&core, parent, "the quick one").await;
     core.hear::<Finished>(|event| event.0.thread_id == quick).await;
 
-    let team = ask::<team::Get>(&core, json!({ "threadId": parent })).await;
+    let team = core.ask::<team::Get>(json!({ "threadId": parent })).await;
     assert_eq!(json!(team.messages)[0]["status"], "queued", "the other one still works");
     assert!(core.messages(parent).await.is_empty());
 
-    ask::<permissions::Answer>(&core, json!({ "requestId": asked.id, "decision": "allow" })).await;
+    core.allow(asked.id).await;
     let turn = core.hear::<Finished>(|event| event.0.thread_id == parent).await.0;
     assert_eq!(turn.execution.operation, Some(Operation::Delegation));
     let read = read(&core, parent).await;
@@ -68,9 +66,9 @@ async fn an_agent_that_takes_additions_hears_in_the_middle_of_its_turn() {
     let child = spawn(&core, parent, "it is there").await;
     core.hear::<team::Changed>(|_| true).await;
     let waits = json!({ "threadId": parent, "agentId": child });
-    ask::<team::Wait>(&core, waits).await;
+    core.ask::<team::Wait>(waits).await;
     assert_eq!(read(&core, parent).await.len(), 1);
-    answer(&core, &question, "yes").await;
+    core.reply(&question, "yes").await;
     core.finished(turn.id).await;
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     assert_eq!(read(&core, parent).await.len(), 2);
@@ -85,7 +83,7 @@ async fn letters_an_agent_gives_back_have_a_turn_of_their_own() {
     let question = core.hear::<api::questions::Asked>(|_| true).await.0;
     let child = spawn(&core, parent, "it is here").await;
     core.hear::<Started>(|event| event.0.head.thread_id == parent && event.0.head.role == Role::System).await;
-    answer(&core, &question, "yes").await;
+    core.reply(&question, "yes").await;
     core.finished(turn.id).await;
     let next = core.hear::<Finished>(|event| event.0.thread_id == parent).await.0;
     assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Delegation)));
@@ -100,13 +98,13 @@ async fn a_core_that_crashes_before_a_letter_writes_it_when_it_is_back() {
     let mut core = Core::start(&folder).await;
     let parent = core.thread(&folder).await.id;
     let child = spawn_with(&core, parent, "nothing to do", json!({ "worktree": true })).await;
-    core.call::<Subscribe>(api::threads::ThreadParams { thread_id: child }).await;
+    core.subscribe(child).await;
     // Its worktree is still to be looked at.
     core.hear::<Finished>(|event| event.0.thread_id == child).await;
     core.crash().await;
 
     let mut core = Core::start(&folder).await;
-    core.call::<Subscribe>(api::threads::ThreadParams { thread_id: parent }).await;
+    core.subscribe(parent).await;
     if read(&core, parent).await.is_empty() || !core.last_words(parent).await.contains("removed with its branch") {
         core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     }

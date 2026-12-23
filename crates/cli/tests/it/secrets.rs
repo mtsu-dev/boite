@@ -2,15 +2,14 @@
 #![cfg(unix)]
 
 use crate::{
-    core::{Core, Folder},
-    devices::{Phone, set},
-    workspace::git,
+    core::{Core, Folder, git},
+    devices::Phone,
 };
 use api::{
     Callers, DEVICE, Done, Method, Problem, ThreadId,
     devices::{NetworkChanged, Pair, PairParams},
     messages::{Completed, Part},
-    questions::{self, Asked, QuestionAnswer},
+    questions::Asked,
     secrets::{
         AboutParams, CardStatus, Held, HeldChanged, List, Listed, Pending, Protected, Requested, Resolved, SecretRef,
         SecretRequest,
@@ -75,13 +74,6 @@ fn repository(folder: &Folder) -> PathBuf {
     git(&project, &["add", "."]);
     git(&project, &["commit", "-q", "-m", "first"]);
     project
-}
-
-/// What an agent says when it is told this.
-async fn told(core: &mut Core, thread: ThreadId, prompt: &str) -> String {
-    let turn = core.prompt(thread, prompt).await;
-    core.finished(turn.id).await;
-    core.last_words(thread).await
 }
 
 /// Every file of a folder in which one of these is.
@@ -168,7 +160,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     assert!(core.call::<Held>(AboutParams::default()).await.held.is_empty(), "the turn is over");
 
     // The file is there for the agent to read. Boite knows a key it held, whoever prints it and in how many pieces.
-    let pieces = told(&mut core, thread, "/run head -c 14 .env\n/run tail -c +15 .env\n/run cat .env").await;
+    let pieces = core.answer(thread, "/run head -c 14 .env\n/run tail -c +15 .env\n/run cat .env").await;
     assert_eq!(pieces, format!("API_KEY=\"{COVERED}\"\n").repeat(2));
     let params = OpenParams { thread_id: thread, cols: 200, rows: 24, terminal_id: None };
     let shell = core.call::<terminals::Open>(params.clone()).await.id;
@@ -229,10 +221,10 @@ async fn a_key_is_lent_for_as_long_as_the_person_says() {
     let [kept] = &held[..] else { panic!("the turn took the others: {held:?}") };
     assert_eq!((kept.name.as_str(), kept.uses, kept.expires_at), ("KEPT", 0, None));
     let line = format!("/run boite secret run {} --as KEY -- echo ran", kept.r#ref);
-    assert_eq!(told(&mut core, thread, &line).await, "ran\n");
+    assert_eq!(core.answer(thread, &line).await, "ran\n");
     let other = core.thread(&folder).await.id;
-    assert_eq!(told(&mut core, other, &line).await, "error: This key belongs to another conversation.\n");
-    assert_eq!(told(&mut core, other, "/run boite secret list").await.lines().count(), 1);
+    assert_eq!(core.answer(other, &line).await, "error: This key belongs to another conversation.\n");
+    assert_eq!(core.answer(other, "/run boite secret list").await.lines().count(), 1);
 
     core.call::<Archive>(ArchiveParams { thread_id: thread, archived: None, only_if_idle: false }).await;
     assert!(core.hear::<HeldChanged>(|event| event.held.is_empty()).await.thread_id == thread);
@@ -250,7 +242,7 @@ async fn a_key_is_lent_for_as_long_as_the_person_says() {
 
 /// The first device that comes in over the network, without TLS.
 async fn from_the_network(core: &mut Core) -> (Client, Events) {
-    set(core, json!({ "listenOnLan": true })).await;
+    core.set(json!({ "listenOnLan": true })).await;
     let mut link = core.call::<Pair>(PairParams::default()).await;
     while link.url.starts_with(&core.url) {
         core.hear::<NetworkChanged>(|_| true).await;
@@ -334,8 +326,8 @@ async fn a_pasted_key_goes_with_the_prompt_that_names_it() {
         let refused = start(&core, to, &using(own)).await.unwrap_err();
         assert!(refused.message.ends_with("Paste it again here."), "{refused:?}");
     }
-    assert_eq!(told(&mut core, other, &using(&new)).await, "ran\n", "it was made after the paste");
-    assert_eq!(told(&mut core, thread.id, &using(&first)).await, "ran\n");
+    assert_eq!(core.answer(other, &using(&new)).await, "ran\n", "it was made after the paste");
+    assert_eq!(core.answer(thread.id, &using(&first)).await, "ran\n");
     assert!(start(&core, thread.id, &using(&first)).await.is_err(), "it was for one use");
 
     // One that waits in line is not for the turn before it, whose end leaves it alone.
@@ -344,9 +336,7 @@ async fn a_pasted_key_goes_with_the_prompt_that_names_it() {
     let next = paste(&core, json!({ "threadId": thread.id }), "turn").await;
     let queued = start(&core, thread.id, &using(&next)).await.unwrap();
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
-    let yes = QuestionAnswer { text: Some("yes".into()), ..QuestionAnswer::default() };
-    let params = questions::AnswerParams { thread_id: thread.id, question_id: asked.id, answer: yes };
-    core.call::<questions::Answer>(params).await;
+    core.reply(&asked, "yes").await;
     core.finished(running.id).await;
     core.finished(queued.id).await;
     assert_eq!(core.last_words(thread.id).await, "ran\n");

@@ -1,6 +1,6 @@
 //! Files that go with a prompt: how they come, who has them, and when they leave.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, PIXEL, soon};
 use api::{
     MessageId, ThreadId,
     attachments::{
@@ -17,10 +17,8 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
-const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const MB: usize = 1 << 20;
 
 fn image(data: &str) -> Attachment {
@@ -39,12 +37,7 @@ fn inside(folder: &Path) -> Vec<PathBuf> {
 
 /// Nobody is told when the core clears a folder.
 pub async fn emptied(folder: &Path) {
-    let empty = async {
-        while !inside(folder).is_empty() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(20), empty).await.expect("the core clears it");
+    soon("the core clears it", async || inside(folder).is_empty()).await;
 }
 
 /// The path an agent was given, from what it repeats.
@@ -54,16 +47,16 @@ fn given(words: &str) -> PathBuf {
 }
 
 impl Core {
-    async fn send(&mut self, thread: ThreadId, attachments: Vec<Attachment>, ids: Vec<Option<&str>>) {
+    async fn attach(&mut self, thread: ThreadId, attachments: Vec<Attachment>, ids: Vec<Option<&str>>) {
         let asked = json!({ "threadId": thread, "prompt": "Look.", "attachments": attachments, "attachmentIds": ids });
-        let turn = self.call::<turns::Start>(serde_json::from_value(asked).unwrap()).await;
+        let turn = self.ask::<turns::Start>(asked).await;
         self.finished(turn.id).await;
     }
 
     async fn fork(&self, thread_id: ThreadId, message_id: MessageId) -> ThreadId {
         let asked = ForkParams { point: PointParams { thread_id, message_id }, worktree: false };
         let fork = self.call::<branches::Fork>(asked).await.read().unwrap().id;
-        self.call::<threads::Subscribe>(ThreadParams { thread_id: fork }).await;
+        self.subscribe(fork).await;
         fork
     }
 
@@ -123,7 +116,7 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
         assert!(more < 20 * MB, "it took {} MB", more / MB);
     }
 
-    core.send(thread, vec![film.clone()], vec![]).await;
+    core.attach(thread, vec![film.clone()], vec![]).await;
     let path = given(&core.last_words(thread).await);
     assert!(path.starts_with(&files) && path.ends_with("file-.._a film.bin"), "{path:?}");
     let written = fs::read(&path).unwrap();
@@ -151,9 +144,9 @@ async fn an_image_is_kept_once_and_shown_before_it_is_there() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    let sent = core.call::<Upload>(UploadParams { attachment: image(DOT) }).await.id;
-    core.send(thread, vec![image("")], vec![Some(&sent)]).await;
-    core.send(thread, vec![image(DOT), text("a.txt", "")], vec![]).await;
+    let sent = core.call::<Upload>(UploadParams { attachment: image(PIXEL) }).await.id;
+    core.attach(thread, vec![image("")], vec![Some(&sent)]).await;
+    core.attach(thread, vec![image(PIXEL), text("a.txt", "")], vec![]).await;
     assert_eq!(inside(&folder.data().join("files")).len(), 2, "the image, and a file without a byte");
 
     let said = core.said_by(Role::User, thread).await;
@@ -163,15 +156,15 @@ async fn an_image_is_kept_once_and_shown_before_it_is_there() {
         assert_eq!((outline.width, outline.height), (Some(1), Some(1)));
         assert!(outline.preview.unwrap().starts_with("data:image/png;base64,"));
         let part = PartParams { thread_id: thread, message_id: message.head.id, part_index: 1 };
-        assert_eq!(core.call::<Read>(part.into()).await.data, DOT);
+        assert_eq!(core.call::<Read>(part.into()).await.data, PIXEL);
     }
     let journal = folder.journal();
     let copies = "SELECT count(*) FROM parts WHERE instr(head, ?1) + instr(body, ?1)";
-    assert_eq!(journal.query_row(copies, [&DOT[60..]], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    assert_eq!(journal.query_row(copies, [&PIXEL[60..]], |row| row.get::<_, i64>(0)).unwrap(), 0);
     // To edit a prompt is to have its files again.
     let rewound = core.rewind(thread, said[1]).await;
     let back = rewound.attachments.iter().map(|file| file.data.as_str()).collect::<Vec<_>>();
-    assert_eq!(back, [DOT, ""]);
+    assert_eq!(back, [PIXEL, ""]);
     core.stop().await;
 }
 
@@ -181,7 +174,7 @@ async fn a_file_stays_for_as_long_as_a_message_has_it() {
     let files = folder.data().join("files");
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    core.send(thread, vec![text("notes.txt", "the plan")], vec![]).await;
+    core.attach(thread, vec![text("notes.txt", "the plan")], vec![]).await;
     let path = given(&core.last_words(thread).await);
     assert_eq!(fs::read_to_string(&path).unwrap(), "the plan");
     let fork = core.fork(thread, core.said_by(Role::User, thread).await[0]).await;
@@ -197,8 +190,8 @@ async fn a_file_stays_for_as_long_as_a_message_has_it() {
 
     let mut core = Core::start(&folder).await;
     assert!(inside(&folder.data().join("incoming")).is_empty());
-    core.call::<threads::Subscribe>(ThreadParams { thread_id: fork }).await;
-    core.send(fork, vec![], vec![]).await;
+    core.subscribe(fork).await;
+    core.attach(fork, vec![], vec![]).await;
     let told = core.last_words(fork).await;
     assert!(told.contains(&format!("[File: notes.txt, at {}]", path.display())), "a new agent can open it: {told}");
     assert!(path.exists(), "the fork has it");

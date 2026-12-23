@@ -1,28 +1,27 @@
-//! A core for one test, and what tests do with it.
+//! A core for one test: how it starts, how a client speaks to it, how it ends.
 
-use api::{
-    Event, Json, Method, ProjectId, ThreadId, TurnId, accounts, code,
-    messages::{self, Message, Part},
-    projects,
-    threads::{self, Thread},
-    turns::{self, Turn},
-};
+mod folder;
+mod talk;
+
+pub use folder::{Folder, git, repository, write};
+pub use talk::{PIXEL, commands, holds, shown, tools, words};
+
+use api::{Event, Method, Problem, code, settings};
 use client::{Client, Events, Told};
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::atomic::{AtomicU32, Ordering::Relaxed},
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
     process::{Child, ChildStdout, Command},
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 /// Longer than anything here takes, even on a machine that does ten other things.
@@ -39,63 +38,6 @@ const PROFILES: [&str; 8] = [
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
 ];
-
-/// A folder that goes with the test.
-pub struct Folder(PathBuf);
-
-impl Folder {
-    pub fn new() -> Self {
-        static MADE: AtomicU32 = AtomicU32::new(0);
-        let folder =
-            std::env::temp_dir().join(format!("boite-it-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
-        fs::create_dir_all(folder.join("project")).unwrap();
-        Self(folder)
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-
-    /// Where the core keeps everything.
-    pub fn data(&self) -> PathBuf {
-        self.0.join("data")
-    }
-
-    /// The journal, for what no client can do to it.
-    pub fn journal(&self) -> rusqlite::Connection {
-        let journal = rusqlite::Connection::open(self.data().join("boite.db")).unwrap();
-        journal.busy_timeout(PATIENCE).unwrap();
-        journal
-    }
-
-    /// The files outside the core's own folder that hold some words.
-    pub fn holding(&self, words: &str) -> Vec<PathBuf> {
-        fn look(folder: &Path, words: &str) -> Vec<PathBuf> {
-            let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-            let held = entries.flat_map(|entry| match entry.file_type() {
-                Ok(kind) if kind.is_dir() => look(&entry.path(), words),
-                Ok(kind) if kind.is_file() && has(&entry.path(), words) => vec![entry.path()],
-                _ => vec![],
-            });
-            held.collect()
-        }
-        fn has(file: &Path, words: &str) -> bool {
-            fs::read(file).is_ok_and(|bytes| bytes.windows(words.len()).any(|part| part == words.as_bytes()))
-        }
-        look(self.path(), words).into_iter().filter(|file| !file.starts_with(self.data())).collect()
-    }
-
-    /// Has every conversation be one its agent never heard of, by the name of `session`.
-    pub fn lose(&self, session: &str) {
-        self.journal().execute("UPDATE threads SET data = json_set(data, '$.sessionId', ?1)", [session]).unwrap();
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A core that runs, and a client of it.
 pub struct Core {
@@ -208,10 +150,33 @@ impl Core {
     }
 
     pub async fn call<M: Method>(&self, params: M::Params) -> M::Answer {
-        let answer = self.client.call::<M>(&params).await;
-        let answer = answer.unwrap_or_else(|problem| panic!("{}: {problem:?}", M::NAME));
+        accepted::<M>(self.send::<M>(&params).await)
+    }
+
+    async fn send<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
+        let answer = self.client.call::<M>(params).await?;
         record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
-        answer
+        Ok(answer)
+    }
+
+    /// Asks for something in JSON, for what is written shorter so.
+    pub async fn ask<M: Method>(&self, params: Value) -> M::Answer {
+        accepted::<M>(self.attempt::<M>(params).await)
+    }
+
+    /// The same, where it may be refused.
+    pub async fn attempt<M: Method>(&self, params: Value) -> Result<M::Answer, Problem> {
+        self.send::<M>(&serde_json::from_value(params).unwrap()).await
+    }
+
+    /// Why it was refused.
+    pub async fn refused<M: Method>(&self, params: Value) -> Problem {
+        self.attempt::<M>(params).await.err().unwrap_or_else(|| panic!("{} was not refused", M::NAME))
+    }
+
+    /// Changes the settings that `change` has.
+    pub async fn set(&self, change: Value) {
+        self.ask::<settings::Set>(change).await;
     }
 
     /// The next event of a kind that satisfies `wanted`. Those before it are gone.
@@ -236,95 +201,6 @@ impl Core {
         let heard: Vec<Told> = std::iter::from_fn(|| self.events.try_next()).collect();
         heard.iter().for_each(|told| record("event", &told.name, told.text()));
         heard
-    }
-
-    /// A conversation with the test agent, whose events this client hears.
-    pub async fn thread(&self, folder: &Folder) -> Thread {
-        self.thread_with(folder, "echo").await
-    }
-
-    /// The same with another agent.
-    pub async fn thread_with(&self, folder: &Folder, provider: &str) -> Thread {
-        let path = folder.path().join("project").to_string_lossy().into_owned();
-        let project = self.call::<projects::Add>(projects::AddParams { path, name: None }).await;
-        self.create(project.id, provider, false).await
-    }
-
-    /// An incognito conversation, in the drafts.
-    pub async fn incognito(&self, provider: &str) -> Thread {
-        let drafts = self.call::<projects::Drafts>(api::Empty {}).await;
-        self.create(drafts.id, provider, true).await
-    }
-
-    async fn create(&self, project: ProjectId, provider: &str, incognito: bool) -> Thread {
-        let accounts = self.call::<accounts::List>(api::Empty {}).await;
-        let account = match accounts.into_iter().find(|account| account.provider_id == provider) {
-            Some(account) => account,
-            // An agent that nobody signed in on this machine has none by itself.
-            None => {
-                let (provider_id, label) = (provider.into(), String::new());
-                self.call::<accounts::Add>(accounts::AddParams { provider_id, label, use_default_location: true }).await
-            }
-        };
-        let params = json!({ "projectId": project, "providerId": provider, "accountId": account.id,
-            "incognito": incognito, "subscribe": true });
-        self.call::<threads::Create>(serde_json::from_value(params).unwrap()).await.read().unwrap()
-    }
-
-    pub async fn prompt(&self, thread_id: ThreadId, prompt: &str) -> Turn {
-        let params = turns::StartParams {
-            thread_id,
-            prompt: prompt.into(),
-            attachments: vec![],
-            attachment_ids: vec![],
-            expected_selection_version: None,
-            client_request_id: None,
-        };
-        self.call::<turns::Start>(params).await
-    }
-
-    /// The same request twice is one turn.
-    pub async fn prompt_as(&self, request: &str, thread_id: ThreadId, prompt: &str) -> Turn {
-        let params = json!({ "threadId": thread_id, "prompt": prompt, "clientRequestId": request });
-        self.call::<turns::Start>(serde_json::from_value(params).unwrap()).await
-    }
-
-    /// A conversation as the app receives it when a person opens it.
-    pub async fn open(&self, thread: ThreadId) -> Value {
-        let params = json!({ "threadId": thread, "open": {} });
-        let snapshot = self.call::<threads::Get>(serde_json::from_value(params).unwrap()).await;
-        serde_json::from_str(snapshot.text()).unwrap()
-    }
-
-    pub async fn finished(&mut self, turn: TurnId) -> Turn {
-        self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
-    }
-
-    /// The end of a turn whose provider has no room, for a person who does not wait for it.
-    pub async fn given_up(&mut self, turn: &Turn) -> Turn {
-        self.hear::<threads::Updated>(|threads::Updated(row)| json!(row)["retry"]["kind"] == "capacity").await;
-        self.call::<turns::CancelRetry>(threads::ThreadParams { thread_id: turn.thread_id }).await;
-        self.finished(turn.id).await
-    }
-
-    pub async fn messages(&self, thread_id: ThreadId) -> Vec<Message> {
-        self.page(thread_id, None).await
-    }
-
-    /// The first ones, asked for as a Boite that did not change yet wants it: from where on.
-    pub async fn first_messages(&self, thread_id: ThreadId) -> Vec<Message> {
-        self.page(thread_id, Some(0)).await
-    }
-
-    async fn page(&self, thread_id: ThreadId, from: Option<usize>) -> Vec<Message> {
-        let params =
-            messages::ListParams { thread_id, before: None, after: None, from, limit: Some(100), max_bytes: None };
-        self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()
-    }
-
-    /// The text of the last message of a conversation.
-    pub async fn last_words(&self, thread: ThreadId) -> String {
-        self.messages(thread).await.last().map_or_else(String::new, |message| words(&message.parts))
     }
 
     /// Ends the core as a crash would, and leaves everything else.
@@ -355,11 +231,21 @@ impl Drop for Core {
     fn drop(&mut self) {
         self.heard();
         // A test that failed leaves no agent behind.
-        if self.process.as_mut().is_none_or(|process| process.try_wait().is_ok_and(|ended| ended.is_none())) {
+        let mut runs = || self.process.as_mut().is_none_or(|it| it.try_wait().is_ok_and(|ended| ended.is_none()));
+        if runs() {
             shut_down(&self.url, &self.token);
-            std::thread::sleep(Duration::from_millis(300));
+            for _ in 0..30 {
+                if !runs() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
     }
+}
+
+fn accepted<M: Method>(answer: Result<M::Answer, Problem>) -> M::Answer {
+    answer.unwrap_or_else(|problem| panic!("{}: {problem:?}", M::NAME))
 }
 
 pub fn shut_down(url: &str, token: &str) -> bool {
@@ -371,21 +257,22 @@ pub fn shut_down(url: &str, token: &str) -> bool {
     stream.write_all(request.as_bytes()).is_ok() && stream.read_exact(&mut answer).is_ok() && answer.ends_with(b"202")
 }
 
+/// Waits for what nobody tells of.
+pub async fn soon(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
+    let so = async {
+        while !is_so().await {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(PATIENCE, so).await.unwrap_or_else(|_| panic!("{what}, not in time"));
+}
+
 /// Keeps what the core said for `scripts/port/wire.ts`, which holds it against the contract.
 pub fn record(kind: &str, name: &str, said: &str) {
     if let Some(file) = std::env::var_os("BOITE_WIRE") {
         let mut file = fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
         file.write_all(format!("{kind}\t{name}\t{said}\n").as_bytes()).unwrap();
     }
-}
-
-/// Everything the text parts of a message say.
-pub fn words(parts: &[Json<Part>]) -> String {
-    let texts = parts.iter().filter_map(|part| match part.read().unwrap() {
-        Part::Text(text) => Some(text.text),
-        _ => None,
-    });
-    texts.collect()
 }
 
 #[tokio::test]

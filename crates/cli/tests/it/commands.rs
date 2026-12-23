@@ -1,6 +1,6 @@
 //! `boite` in a terminal: the one of an agent, and the one of the owner.
 
-use crate::core::{Core, Folder, words};
+use crate::core::{Core, Folder, commands, words};
 use api::{
     agent::env,
     questions::{self, Asked},
@@ -28,7 +28,7 @@ async fn an_agent_finds_the_command_of_its_own_core() {
     let thread = core.thread(&folder).await;
     let lines =
         ["where", "projects", "ask Which? Red Blue", "ask list", "state inbox", "threads", "projects --data-dir x"];
-    let prompt = lines.map(|line| format!("/run boite {line}")).join("\n");
+    let prompt = commands(lines);
     let turn = core.prompt(thread.id, &prompt).await;
     let asked = core.hear::<Asked>(|_| true).await.0;
     core.finished(turn.id).await;
@@ -51,7 +51,7 @@ async fn an_agent_finds_the_command_of_its_own_core() {
 
     let answer =
         serde_json::json!({ "threadId": thread.id, "questionId": asked.id, "optionIds": [asked.options[0].id] });
-    core.call::<questions::Answer>(serde_json::from_value(answer).unwrap()).await;
+    core.ask::<questions::Answer>(answer).await;
     core.hear::<Finished>(|next| next.0.id != turn.id).await;
     assert_eq!(core.last_words(thread.id).await.trim(), "> Which?\n\nRed");
 }
@@ -72,7 +72,7 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
     let shown = boite(&["thread", "show", &id]).unwrap();
     assert!(shown.contains(&format!("\nquestion {} ({id}, ", question.id)), "{shown}");
     let answer = serde_json::json!({ "threadId": id, "questionId": question.id, "optionIds": [], "text": "yes" });
-    core.call::<questions::Answer>(serde_json::from_value(answer).unwrap()).await;
+    core.ask::<questions::Answer>(answer).await;
     core.hear::<Finished>(|_| true).await;
 
     let title = boite(&["thread", "title", &id, "A", "better", "name"]).unwrap();

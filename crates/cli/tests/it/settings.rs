@@ -169,8 +169,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
         "/run boite settings machines",
         "/run boite settings quotaOrder",
     ];
-    let turn = core.prompt(thread, &lines.join("\n")).await;
-    core.finished(turn.id).await;
+    let turn = core.turn(thread, &lines.join("\n")).await;
     let messages = core.messages(thread).await;
     let said: String = messages.iter().map(|message| words(&message.parts)).collect();
     for expected in [

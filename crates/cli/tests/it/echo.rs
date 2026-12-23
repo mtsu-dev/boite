@@ -19,8 +19,7 @@ async fn a_word_in_brackets_does_what_the_suite_expects() {
     for _ in 0..2 {
         let asked = core.hear::<permissions::Requested>(|_| true).await.0;
         assert_eq!((&*asked.tool_name, json!(asked.input)), ("fake_tool", json!({ "echo": true })));
-        let answer = json!({ "requestId": asked.id, "decision": "allow" });
-        core.call::<permissions::Answer>(serde_json::from_value(answer).unwrap()).await;
+        core.allow(asked.id).await;
     }
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     let answer = QuestionAnswer { option_ids: vec!["short".into()], ..QuestionAnswer::default() };
@@ -39,8 +38,7 @@ async fn a_word_in_brackets_does_what_the_suite_expects() {
     assert_eq!(tools.collect::<Vec<_>>(), done);
     assert!(parts.iter().any(|part| matches!(part, Part::Thinking(told) if told.text == "thinking about: e2e")));
 
-    let turn = core.prompt(thread.id, "[error] never said").await;
-    let turn = core.finished(turn.id).await;
+    let turn = core.turn(thread.id, "[error] never said").await;
     assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Error, Some("echo error requested")));
     core.stop().await;
 }

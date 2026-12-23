@@ -1,10 +1,7 @@
 //! An agent that looks at the windows of a machine, here those of a screen in memory with real programs on it.
 #![cfg(target_os = "linux")]
 
-use crate::{
-    core::{Core, Folder},
-    devices::set,
-};
+use crate::core::{Core, Folder, soon};
 use api::{
     ThreadId,
     messages::{Part, PartChanged, Started},
@@ -87,14 +84,9 @@ async fn begun(folder: &Folder, screen: &mut Screen) -> (Core, Thread, WindowId)
     screen.show("xmessage", &["-title", TITLE, "-geometry", "300x200", "What is in it"]);
     let mut core = Core::start_with(folder, screen.env()).await;
     let thread = core.thread(folder).await;
-    let turn = core.prompt(thread.id, "hello").await;
-    core.finished(turn.id).await;
-    let id = loop {
-        if let [window] = &windows(&core, thread.id).await.windows[..] {
-            break window.id;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    };
+    core.turn(thread.id, "hello").await;
+    soon("it is shown", async || windows(&core, thread.id).await.windows.len() == 1).await;
+    let id = windows(&core, thread.id).await.windows[0].id;
     (core, thread, id)
 }
 
@@ -136,8 +128,7 @@ fn captures(messages: &[api::messages::Message]) -> Vec<Taken> {
 
 /// What a command of the agent printed.
 async fn ran(core: &mut Core, thread: ThreadId, command: &str) -> String {
-    let turn = core.prompt(thread, &format!("/run {command}")).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &format!("/run {command}")).await;
     core.last_words(thread).await
 }
 
@@ -222,7 +213,7 @@ async fn an_excluded_program_is_never_asked_for() {
     let turn = core.prompt(thread.id, &format!("/run boite window screenshot --id {id}")).await;
     let card = asked(&mut core).await;
     // Excluded while the card waits: the answer comes too late.
-    set(&core, json!({ "windowCaptureExclusions": ["XMESSAGE"] })).await;
+    core.set(json!({ "windowCaptureExclusions": ["XMESSAGE"] })).await;
     answer(&core, thread.id, &card, Answer::Always).await;
     core.finished(turn.id).await;
     let said = core.last_words(thread.id).await;
@@ -282,7 +273,7 @@ async fn a_card_closes_with_whoever_waits_for_it() {
     // Its turn stops.
     core.prompt(thread.id, look).await;
     asked(&mut core).await;
-    core.call::<Stop>(serde_json::from_value(json!({ "threadId": thread.id })).unwrap()).await;
+    core.ask::<Stop>(json!({ "threadId": thread.id })).await;
     assert_eq!(closed(&mut core).await, Answer::Expired);
     // Two that ask the same wait for one answer.
     fs::write(
@@ -356,9 +347,7 @@ async fn a_panel_shows_a_window_while_somebody_looks() {
 
     // It is empty again once the conversation is put away.
     screen.show("xclock", &["-geometry", "200x200"]);
-    while windows(&core, thread_id).await.windows.is_empty() {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
+    soon("it is shown", async || !windows(&core, thread_id).await.windows.is_empty()).await;
     let target = Target::Process(api::rules::Program("xclock".into()));
     let (client, _events) = core.another().await;
     let watching = tokio::spawn(async move { client.call::<Watch>(&WatchParams { thread_id, target }).await });

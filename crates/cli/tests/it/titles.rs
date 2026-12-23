@@ -1,20 +1,16 @@
 //! What a conversation is called. The test agent answers a question apart from a conversation with what follows
 //! `/aside` in what it is shown.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, shown};
 use api::{
     ThreadId, projects,
-    threads::{Create, Retitle, Thread, ThreadParams, TitleSource, Update, Updated},
+    threads::{Create, Retitle, Thread, ThreadParams, TitleSource, Updated},
 };
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-
-fn read(Updated(row): &Updated) -> Thread {
-    serde_json::from_value(json!(row)).unwrap()
-}
 
 /// The files of a kind in a folder and in those inside it.
 pub fn files(folder: &Path, kind: &str) -> Vec<PathBuf> {
@@ -25,12 +21,8 @@ pub fn files(folder: &Path, kind: &str) -> Vec<PathBuf> {
 
 /// Waits until the row was named that often.
 pub async fn named(core: &mut Core, version: u32) -> Thread {
-    let is_it = |row: &Updated| read(row).title_state.is_some_and(|state| state.version >= version);
-    read(&core.hear::<Updated>(is_it).await)
-}
-
-async fn row(core: &Core, thread: ThreadId) -> Thread {
-    serde_json::from_value(core.open(thread).await).unwrap()
+    let is_it = |row: &Updated| shown(row).title_state.is_some_and(|state| state.version >= version);
+    shown(&core.hear::<Updated>(is_it).await)
 }
 
 fn answer(title: &str, vague: bool) -> String {
@@ -48,7 +40,7 @@ async fn a_conversation_is_named_while_it_is_answered() {
             &format!("Fix the login\n{}\n/slow 300\nsome words that take time", answer("\"Login\"", false)),
         )
         .await;
-    assert_eq!(row(&core, thread.id).await.title, "Fix the login");
+    assert_eq!(core.row(thread.id).await.title, "Fix the login");
     let first = named(&mut core, 2).await;
     assert_eq!((&*first.title, first.title_source), ("Login", TitleSource::Agent));
     assert!(first.running_since.is_some(), "its agent still works");
@@ -71,7 +63,7 @@ async fn a_guess_is_refined_once_and_across_a_restart() {
                     '$.titleState', json('{\"version\":1,\"needsRefinement\":true}'))";
     folder.journal().execute(undone, []).unwrap();
     let mut core = Core::start(&folder).await;
-    let again = match row(&core, thread.id).await {
+    let again = match core.row(thread.id).await {
         done if done.title == "A guess" => done,
         _ => named(&mut core, 2).await,
     };
@@ -85,18 +77,15 @@ async fn a_name_a_person_writes_stays() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let slow = "/aside /slow 400\n/aside one two";
-    let turn = core.prompt(thread.id, &format!("Fix the login\n{slow}")).await;
-    core.finished(turn.id).await;
+    core.turn(thread.id, &format!("Fix the login\n{slow}")).await;
     named(&mut core, 2).await;
-    let named =
-        core.call::<Update>(serde_json::from_value(json!({ "threadId": thread.id, "title": "Mine" })).unwrap()).await;
+    let named = core.change(thread.id, json!({ "title": "Mine" })).await;
     assert_eq!(json!(named)["title"], "Mine");
     // Asked for by hand, another name replaces it, unless one is written meanwhile.
     let asked = ThreadParams { thread_id: thread.id };
     let mine = async {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        core.call::<Update>(serde_json::from_value(json!({ "threadId": thread.id, "title": "Still mine" })).unwrap())
-            .await
+        core.change(thread.id, json!({ "title": "Still mine" })).await
     };
     let (kept, _) = tokio::join!(core.call::<Retitle>(asked), mine);
     assert_eq!(json!(kept)["title"], "Still mine");
@@ -118,10 +107,10 @@ async fn a_branch_is_named_with_its_conversation() {
     };
     git(&["init", "-b", "main"]);
     git(&["commit", "--allow-empty", "-m", "one"]);
-    let project = core.call::<projects::Add>(serde_json::from_value(json!({ "path": repo })).unwrap()).await;
+    let project = core.ask::<projects::Add>(json!({ "path": repo })).await;
     let model = core.thread(&folder).await;
     let asked = json!({ "projectId": project.id, "providerId": "echo", "accountId": model.account_id, "worktree": {}, "subscribe": true });
-    let thread = json!(core.call::<Create>(serde_json::from_value(asked).unwrap()).await);
+    let thread = json!(core.ask::<Create>(asked).await);
     assert_eq!(thread["branchNamingPending"], true);
     let id = serde_json::from_value::<ThreadId>(thread["id"].clone()).unwrap();
     core.prompt(id, &format!("Fix the login\n{}", answer("Login", false))).await;

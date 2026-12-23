@@ -5,7 +5,6 @@ use crate::{
     core::{Core, Folder, words},
     group::{AsItIs, join},
     team::alone,
-    workspace::{ask, refused},
 };
 use api::{
     ThreadId,
@@ -14,7 +13,7 @@ use api::{
     questions,
     settings::{self, SettingAsk},
     team::{self, Child, Need},
-    threads::{self, Thread, ThreadParams, ThreadStatus},
+    threads::{self, Thread, ThreadStatus},
     turns::{Finished, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -40,23 +39,22 @@ impl Far {
     }
 
     async fn spawn(&self, task: &str) -> ThreadId {
-        id(&ask::<team::Spawn>(&self.near, self.task(task)).await)
+        id(&self.near.ask::<team::Spawn>(self.task(task)).await)
     }
 
     async fn let_in(&self) {
-        ask::<settings::Set>(&self.far, json!({ "groupThreads": true })).await;
+        self.far.ask::<settings::Set>(json!({ "groupThreads": true })).await;
     }
 
     /// The agent asks its person to let this machine in there, on a card that closes once that is done.
     async fn ask_in(&mut self) {
-        let turn = self.near.prompt(self.parent, "I paint").await.id;
-        self.near.finished(turn).await;
+        self.near.turn(self.parent, "I paint").await;
         let card = json!({ "threadId": self.parent, "reason": "The printer is there", "key": "groupThreads",
                            "value": true, "machine": self.machine });
-        let asked = ask::<settings::Request>(&self.near, card.clone()).await;
+        let asked = self.near.ask::<settings::Request>(card.clone()).await;
         let SettingAsk::Change { previous, machine, .. } = asked.setting else { panic!("{:?}", asked.setting) };
         assert_eq!((previous, machine.unwrap().core_id), (json!(false), self.machine.clone()));
-        let why = refused::<settings::Request>(&self.near, card).await.message;
+        let why = self.near.refused::<settings::Request>(card).await.message;
         assert!(why.contains("already"), "{why}");
         self.let_in().await;
         let closed = self.near.hear::<questions::Answered>(|event| event.question_id == asked.question_id).await;
@@ -65,7 +63,7 @@ impl Far {
     }
 
     async fn team(&self) -> Value {
-        ask::<AsItIs<team::Get>>(&self.near, json!({ "threadId": self.parent })).await
+        self.near.ask::<AsItIs<team::Get>>(json!({ "threadId": self.parent })).await
     }
 
     /// A child once its parent sees it as it should be.
@@ -113,7 +111,7 @@ fn status(child: &Child) -> Option<TurnStatus> {
 ///
 /// What it is to do is in brackets, which the test agent of either Boite knows.
 async fn live(mut it: Far) {
-    let why = refused::<team::Spawn>(&it.near, it.task("x")).await.message;
+    let why = it.near.refused::<team::Spawn>(it.task("x")).await.message;
     assert!(why.contains("does not let the other machines of its group"), "{why}");
     it.ask_in().await;
     let first = it.spawn("[question] The shed is blue").await;
@@ -126,17 +124,17 @@ async fn live(mut it: Far) {
     assert_eq!(it.spawn("[question] The shed is blue").await, first, "the same request is one child");
 
     let words = json!({ "threadId": it.parent, "toThreadId": first, "text": "short", "requestId": "1" });
-    let letter = ask::<team::Send>(&it.near, words.clone()).await;
+    let letter = it.near.ask::<team::Send>(words.clone()).await;
     assert!(letter.answered.is_some());
-    assert_eq!(ask::<team::Send>(&it.near, words).await.id, letter.id);
+    assert_eq!(it.near.ask::<team::Send>(words).await.id, letter.id);
     let child = it.child(first, is_over).await;
     let result = child.result.as_ref().unwrap();
     assert!(result.contains("answered short") && result.contains("The shed is blue"), "{result}");
     let mut page = json!({ "threadId": it.parent, "agentId": first, "turnId": child.result_ref.unwrap().turn_id });
-    let whole = ask::<team::ReadResult>(&it.near, page.clone()).await.text;
+    let whole = it.near.ask::<team::ReadResult>(page.clone()).await.text;
     assert!(whole.contains("The shed is blue"), "{whole}");
     (page["offset"], page["limit"]) = (json!(4), json!(3));
-    let page = ask::<team::ReadResult>(&it.near, page).await;
+    let page = it.near.ask::<team::ReadResult>(page).await;
     assert_eq!((page.text, page.next_offset), (whole.chars().skip(4).take(3).collect(), Some(7)));
     while it.told("The shed is blue").await != 1 {
         let parent = it.parent;
@@ -145,16 +143,16 @@ async fn live(mut it: Far) {
 
     // It goes on when it is written to, and a person has to allow what it asks for.
     let words = json!({ "threadId": it.parent, "toThreadId": first, "text": "[permission]", "requestId": "2" });
-    ask::<team::Send>(&it.near, words).await;
+    it.near.ask::<team::Send>(words).await;
     let is_waiting = |child: &Child| matches!(child.needs_input.first(), Some(Need::Permission { .. }));
     it.child(first, is_waiting).await;
-    let stopped = ask::<team::StopTeam>(&it.near, json!({ "threadId": it.parent, "agentId": first })).await;
+    let stopped = it.near.ask::<team::StopTeam>(json!({ "threadId": it.parent, "agentId": first })).await;
     assert_eq!(stopped.stopped, 1);
     let child = it.child(first, |child| status(child) == Some(TurnStatus::Stopped)).await;
     assert!(child.needs_input.is_empty());
 
     // It is put away with its parent.
-    ask::<threads::Archive>(&it.near, json!({ "threadId": it.parent })).await;
+    it.near.ask::<threads::Archive>(json!({ "threadId": it.parent })).await;
     let is_away = |thread: Thread| thread.id == first && thread.archived;
     it.far.hear::<threads::Updated>(|event| is_away(event.0.read().unwrap())).await;
 }
@@ -186,25 +184,24 @@ async fn a_conversation_is_started_on_another_machine() {
     let folders = [Folder::new(), Folder::new()];
     let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
     for core in [&it.near, &it.far] {
-        ask::<settings::Set>(core, json!({ "coordinationReach": "group" })).await;
+        core.ask::<settings::Set>(json!({ "coordinationReach": "group" })).await;
     }
     let fast = json!({ "threadId": it.parent, "model": "echo", "speed": "fast" });
-    ask::<threads::Update>(&it.near, fast).await;
+    it.near.ask::<threads::Update>(fast).await;
     let new = json!({ "threadId": it.parent, "project": "project", "prompt": "The shed is blue", "requestId": "1",
                       "machine": it.machine });
-    let why = refused::<SpawnThread>(&it.near, new.clone()).await.message;
+    let why = it.near.refused::<SpawnThread>(new.clone()).await.message;
     assert!(why.contains("does not let the other machines of its group start threads there"), "{why}");
     it.let_in().await;
     let card = format!("/run boite settings request groupBots true --machine {} --why mochis", &it.machine[..8]);
-    let turn = it.near.prompt(it.parent, &card).await.id;
-    it.near.finished(turn).await;
+    it.near.turn(it.parent, &card).await;
     let said: String = it.near.messages(it.parent).await.iter().map(|message| words(&message.parts)).collect();
     assert!(said.contains("\nchange: groupBots false -> true on "), "{said}");
-    let started = ask::<SpawnThread>(&it.near, new.clone()).await;
+    let started = it.near.ask::<SpawnThread>(new.clone()).await;
     let Thread { id, speed, .. } = started.thread.read().unwrap();
     assert_eq!((&started.address.core_id, started.address.thread_id), (&it.machine, id));
     assert_eq!(speed.as_deref(), Some("fast"), "as fast as the one that started it");
-    assert_eq!(ask::<SpawnThread>(&it.near, new).await.address, started.address, "the same request is one of them");
+    assert_eq!(it.near.ask::<SpawnThread>(new).await.address, started.address, "the same request is one of them");
     it.woken("The shed is blue").await;
     let said = it.near.messages(it.parent).await;
     let notes = said.iter().filter(|message| words(&message.parts).starts_with("Started thread")).count();
@@ -223,12 +220,12 @@ async fn what_a_machine_missed_waits_for_it() {
     // The machine of the parent ends before it has the answer to its start, and its child ends meanwhile.
     let child = it.spawn("/pause 1000\n/say The shed is blue").await;
     it.near.crash().await;
-    it.far.call::<threads::Subscribe>(ThreadParams { thread_id: child }).await;
+    it.far.subscribe(child).await;
     it.far.hear::<Finished>(|event| event.0.thread_id == child).await;
     let unheard = "UPDATE away SET data = json_set(data, '$.child', NULL, '$.state', NULL, '$.at', 0)";
     folders[0].journal().execute(unheard, []).unwrap();
     it.near = Core::start(&folders[0]).await;
-    it.near.call::<threads::Subscribe>(ThreadParams { thread_id: it.parent }).await;
+    it.near.subscribe(it.parent).await;
     let found = it.child(child, is_over).await;
     assert_eq!(found.result.as_deref().map(str::trim), Some("The shed is blue"));
     assert_eq!(it.spawn("/pause 1000\n/say The shed is blue").await, child);
@@ -239,14 +236,14 @@ async fn what_a_machine_missed_waits_for_it() {
     it.child(busy, |child| !child.needs_input.is_empty()).await;
     let never = it.task("never");
     it.far.crash().await;
-    let why = refused::<team::Spawn>(&it.near, never).await.message;
+    let why = it.near.refused::<team::Spawn>(never).await.message;
     assert!(why.contains("does not answer"), "{why}");
-    let stopped = ask::<team::StopTeam>(&it.near, json!({ "threadId": it.parent })).await;
+    let stopped = it.near.ask::<team::StopTeam>(json!({ "threadId": it.parent })).await;
     assert_eq!(stopped.stopped, 1);
     it.far = Core::start(&folders[1]).await;
     let over = it.child(busy, |child| child.last_turn.as_ref().is_some_and(|turn| turn.finished_at.is_some())).await;
     assert_ne!(over.thread.read().unwrap().status, ThreadStatus::Waiting);
-    let children = ask::<threads::List>(&it.far, json!({ "includeArchived": true })).await;
+    let children = it.far.ask::<threads::List>(json!({ "includeArchived": true })).await;
     let children: Vec<Value> = serde_json::from_str(children.text()).unwrap();
     assert_eq!(children.len(), 3, "its own conversation and the two children");
     assert_eq!(it.told("The shed is blue").await, 1);

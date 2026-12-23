@@ -8,8 +8,7 @@ use api::{
     messages::Role,
     questions,
     threads::{
-        self, ArchiveParams, Changes, ChangesKind, ChangesParams, Cursor, FromPromptParams, PinParams, Thread,
-        ThreadParams,
+        self, ArchiveParams, Changes, ChangesKind, ChangesParams, Cursor, FromPromptParams, PinParams, ThreadParams,
     },
     trash,
     turns::TurnStatus,
@@ -21,12 +20,7 @@ use std::time::{Duration, Instant};
 impl Core {
     /// A prompt, and the end of its turn.
     async fn say(&mut self, thread: ThreadId, prompt: &str) {
-        let turn = self.prompt(thread, prompt).await;
-        self.finished(turn.id).await;
-    }
-
-    async fn row(&self, thread: ThreadId) -> Thread {
-        serde_json::from_value(self.open(thread).await).unwrap()
+        self.turn(thread, prompt).await;
     }
 
     /// The messages of one side of a conversation, by place.
@@ -45,7 +39,7 @@ impl Core {
     }
 
     async fn listed(&self) -> Vec<ThreadId> {
-        let list = self.call::<threads::List>(serde_json::from_value(json!({})).unwrap()).await;
+        let list = self.ask::<threads::List>(json!({})).await;
         serde_json::from_str::<Vec<Value>>(list.text())
             .unwrap()
             .iter()
@@ -109,7 +103,7 @@ async fn a_fork_goes_on_from_where_it_was_taken() {
     assert_eq!(whole.fork_origin.unwrap().mode, Memory::Native);
     assert_eq!(cut.fork_origin.unwrap().mode, Memory::Seeded, "the agent had not answered yet");
     assert_eq!((core.messages(whole.id).await.len(), core.messages(cut.id).await.len()), (2, 3));
-    core.call::<threads::Subscribe>(ThreadParams { thread_id: whole.id }).await;
+    core.subscribe(whole.id).await;
     core.say(whole.id, "three").await;
     assert_eq!(core.last_words(whole.id).await, "three\n");
     core.say(cut.id, "three").await;
@@ -128,7 +122,7 @@ async fn a_deleted_conversation_can_come_back_for_a_while() {
     folder.journal().execute(adopt, params![id.to_string(), child.to_string()]).unwrap();
 
     let mut core = Core::start(&folder).await;
-    core.call::<threads::Subscribe>(ThreadParams { thread_id: child }).await;
+    core.subscribe(child).await;
     let turn = core.prompt(child, "/ask forever?").await;
     core.hear::<questions::Asked>(|_| true).await;
     assert!(core.client.call::<threads::Remove>(&ThreadParams { thread_id: child }).await.is_err());
@@ -200,7 +194,7 @@ async fn a_prompt_alone_makes_a_conversation() {
     assert_eq!((thread.title.as_str(), thread.account_id), ("do it", base.account_id));
     let again = core.call::<threads::CreateFromPrompt>(asked()).await;
     assert_eq!((again.turn.id, again.thread.read().unwrap().id), (made.turn.id, thread.id));
-    core.call::<threads::Subscribe>(ThreadParams { thread_id: thread.id }).await;
+    core.subscribe(thread.id).await;
     core.say(thread.id, "more").await;
     let stats = core.call::<threads::Stats>(ThreadParams { thread_id: thread.id }).await;
     assert_eq!((stats.prompts, stats.compactions), (2, 0));

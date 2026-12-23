@@ -3,10 +3,7 @@
 //! The agent of these tests repeats its prompt, so what a member writes is what it was asked, and its role is where a
 //! test says what it does and which score it gives.
 
-use crate::{
-    core::{Core, Folder, words},
-    workspace::{ask, refused},
-};
+use crate::core::{Core, Folder, holds, words};
 use api::{
     ThreadId, Time, accounts,
     council::{self, Again, Changed, CloseRound, Council, Member, Post, ReadOnly, Start, Status, Stop, Whole, Write},
@@ -40,11 +37,11 @@ async fn convene(core: &Core, thread: ThreadId, members: &[(&str, &str)]) -> Cou
     let models: Vec<_> = members.iter().map(|(model, _)| model).collect();
     let roles: Value = members.iter().map(|(model, role)| (model.to_string(), json!(role))).collect();
     let asked = json!({ "threadId": thread, "request": "Is it good?", "models": models, "roles": roles });
-    ask::<Start>(core, asked).await
+    core.ask::<Start>(asked).await
 }
 
 async fn get(core: &Core, council: &Council) -> Whole {
-    ask::<council::Get>(core, json!({ "councilId": council.id })).await
+    core.ask::<council::Get>(json!({ "councilId": council.id })).await
 }
 
 /// The council, once it is as `wanted`.
@@ -86,15 +83,7 @@ async fn prompt(core: &Core, member: &Member) -> String {
 async fn whisper(core: &Core, member: &Member, text: &str) {
     let thread = member.thread_id.unwrap();
     let turns: Vec<Turn> = serde_json::from_value(core.open(thread).await["turns"].clone()).unwrap();
-    let turn = turns.last().unwrap().id;
-    let asked = json!({ "threadId": thread, "turnId": turn, "prompt": text, "clientRequestId": text });
-    assert!(ask::<turns::Steer>(core, asked).await.accepted);
-}
-
-fn holds(said: &str, expected: &[&str]) {
-    for expected in expected {
-        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
-    }
+    core.steer(turns.last().unwrap(), text).await;
 }
 
 #[tokio::test]
@@ -104,9 +93,8 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
     let id = core.thread(&folder).await.id;
     let typed = "/run boite delegate council Is it good? --models lister/small,lister/large \
                  --role lister/small=Score:8/10 --role lister/large=Score:6,5/10";
-    let turn = core.prompt(id, typed).await.id;
-    core.finished(turn).await;
-    let council = ask::<council::List>(&core, json!({ "threadId": id })).await.councils.remove(0);
+    core.turn(id, typed).await;
+    let council = core.ask::<council::List>(json!({ "threadId": id })).await.councils.remove(0);
     let own: String = core.messages(id).await.iter().map(|message| words(&message.parts) + "\n").collect();
     holds(
         &own,
@@ -136,8 +124,8 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
 
     // The owner writes to one of them, and the author says what changed.
     let note = "@large mind the tests";
-    let post = ask::<Write>(&core, json!({ "councilId": council.id, "text": note, "id": "cpo_1" })).await;
-    let twice = ask::<Write>(&core, json!({ "councilId": council.id, "text": note, "id": "cpo_1" })).await;
+    let post = core.ask::<Write>(json!({ "councilId": council.id, "text": note, "id": "cpo_1" })).await;
+    let twice = core.ask::<Write>(json!({ "councilId": council.id, "text": note, "id": "cpo_1" })).await;
     assert_eq!((post.to.as_deref(), post.round, post.seq), (Some("p2"), 2, twice.seq));
     let typed = format!("/run boite delegate council again {} Renamed all. --send-changes", council.id);
     core.prompt(id, &typed).await;
@@ -151,16 +139,15 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
     assert_eq!(answer.in_reply_to.as_deref(), Some("cpo_1"));
 
     // Neither the salon nor the members are among the conversations or the subagents of anybody.
-    let mut threads = ask::<threads::List>(&core, json!({})).await.read().unwrap();
+    let mut threads = core.ask::<threads::List>(json!({})).await.read().unwrap();
     threads.retain(|thread: &Thread| thread.parent_thread_id.is_none());
     assert_eq!(threads.iter().map(|thread| thread.id).collect::<Vec<_>>(), [id]);
-    assert_eq!(ask::<team::Get>(&core, json!({ "threadId": id })).await.agents.len(), 0);
+    assert_eq!(core.ask::<team::Get>(json!({ "threadId": id })).await.agents.len(), 0);
     let lines = ["council table", "list", "stop"].map(|line| match line {
         "list" => "/run boite delegate list".into(),
         line => format!("/run boite delegate {line} {}", council.id),
     });
-    let turn = core.prompt(id, &lines.join("\n")).await.id;
-    core.finished(turn).await;
+    core.turn(id, &lines.join("\n")).await;
     holds(
         &core.last_words(id).await,
         &[
@@ -188,7 +175,7 @@ async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
     sign_in(&at("home/.claude/.credentials.json"));
     sign_in(&at("home/.codex/auth.json"));
     let core = crate::providers::alone(&folder).await;
-    let accounts = ask::<accounts::List>(&core, json!({})).await;
+    let accounts = core.ask::<accounts::List>(json!({})).await;
     for (provider, models) in [
         ("claude", "claude-opus-5-5 claude-sonnet-9 claude-opus-9-1"),
         ("codex", "gpt-6.3-astra gpt-9-astra"),
@@ -198,7 +185,7 @@ async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
         // This one keeps its login in a folder that Boite makes for it.
         if let Some(own) = &account.isolation_dir {
             sign_in(&Path::new(own).join("antigravity-acp/acp_token.json"));
-            ask::<accounts::Check>(&core, json!({ "accountId": account.id, "refresh": true })).await;
+            core.ask::<accounts::Check>(json!({ "accountId": account.id, "refresh": true })).await;
         }
         let row = |id: &str| {
             let effort = json!({ "levels": [{ "id": "low", "label": "Low" }, { "id": "high", "label": "High" }] });
@@ -210,7 +197,7 @@ async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
         folder.journal().execute(sql, [account.id.to_string(), list]).unwrap();
     }
     let id = core.thread(&folder).await.id;
-    let council = ask::<Start>(&core, json!({ "threadId": id, "request": "Is it good?" })).await;
+    let council = core.ask::<Start>(json!({ "threadId": id, "request": "Is it good?" })).await;
     let seats: Vec<_> = council.members.iter().map(|it| (&*it.model, it.effort.as_deref().unwrap())).collect();
     assert_eq!(seats, [("claude-opus-9-1", "high"), ("gpt-6.3-astra", "low"), ("gemini-9-argon", "high")]);
     let moved: Vec<_> = council.warnings.iter().filter(|warning| warning.contains("seat")).collect();
@@ -223,7 +210,7 @@ async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
     );
 
     let named = json!({ "threadId": id, "request": "?", "models": ["claude/claude-opus-5-6", "codex/gpt-9-astra"] });
-    let refusal = refused::<Start>(&core, named).await.message;
+    let refusal = core.refused::<Start>(named).await.message;
     assert!(refusal.starts_with("models[0]: claude does not offer claude/claude-opus-5-6"), "{refusal}");
     assert!(refusal.ends_with("A council member is never replaced."), "{refusal}");
     core.stop().await;
@@ -257,12 +244,12 @@ async fn a_round_waits_for_answers_and_the_owner_ends_it_without_the_last_one() 
     let is_last = |council: &Council| council.members.iter().filter(|member| member.pending).count() == 1;
     let late = when(&mut core, &council, is_last).await;
     assert!(late.members[1].pending);
-    let waited = ask::<team::Wait>(&core, json!({ "threadId": id, "timeoutMs": 1 })).await;
+    let waited = core.ask::<team::Wait>(json!({ "threadId": id, "timeoutMs": 1 })).await;
     assert!(waited.timed_out, "a round under way is waited for");
-    let busy = refused::<Again>(&core, json!({ "councilId": council.id })).await.message;
+    let busy = core.refused::<Again>(json!({ "councilId": council.id })).await.message;
     assert_eq!(busy, format!("round 1 of council {} is still running; its answers come back as a message", council.id));
 
-    ask::<CloseRound>(&core, json!({ "councilId": council.id })).await;
+    core.ask::<CloseRound>(json!({ "councilId": council.id })).await;
     let (council, letter) = told(&mut core, &council, 1).await;
     let scores: Vec<_> = council.members.iter().map(|member| (member.score(0), member.absent.len())).collect();
     let expected = [("7/10", 0), ("no score", 1), ("5/10", 0), ("no score", 1)];
@@ -280,11 +267,11 @@ async fn a_round_waits_for_answers_and_the_owner_ends_it_without_the_last_one() 
     );
     let heard = core.heard();
     assert!(!heard.iter().any(|told| told.is::<Requested>() || told.is::<Asked>()), "nobody is asked anything");
-    assert_eq!(refused::<CloseRound>(&core, json!({ "councilId": council.id })).await.message, "no round is under way");
+    assert_eq!(core.refused::<CloseRound>(json!({ "councilId": council.id })).await.message, "no round is under way");
 
     // The one that was late is asked again, and what stops the subagents stops the round.
-    ask::<Again>(&core, json!({ "councilId": council.id, "request": "/hear" })).await;
-    ask::<team::StopTeam>(&core, json!({ "threadId": id })).await;
+    core.ask::<Again>(json!({ "councilId": council.id, "request": "/hear" })).await;
+    core.ask::<team::StopTeam>(json!({ "threadId": id })).await;
     let whole = get(&core, &council).await;
     let why = "Stopped with the subagents of the thread that started it.";
     assert_eq!((whole.council.status, whole.council.note.as_deref()), (Status::Stopped, Some(why)));
@@ -342,16 +329,16 @@ async fn a_council_is_what_was_asked_for_or_there_is_none() {
             "models[1]: echo/echo has no huge effort; its levels are low, high. Nothing was started.",
         ),
     ] {
-        assert_eq!(refused::<Start>(&core, asked(models)).await.message, expected);
+        assert_eq!(core.refused::<Start>(asked(models)).await.message, expected);
     }
-    assert_eq!(ask::<council::List>(&core, json!({})).await.councils.len(), 0);
+    assert_eq!(core.ask::<council::List>(json!({})).await.councils.len(), 0);
 
     let mut twice = asked(&["echo/echo:low", "echo/echo:high"]);
     twice["requestId"] = "1".into();
-    let council = ask::<Start>(&core, twice.clone()).await;
-    assert_eq!(ask::<Start>(&core, twice.clone()).await.id, council.id);
+    let council = core.ask::<Start>(twice.clone()).await;
+    assert_eq!(core.ask::<Start>(twice.clone()).await.id, council.id);
     twice["request"] = "Another?".into();
-    let other = refused::<Start>(&core, twice).await.message;
+    let other = core.refused::<Start>(twice).await.message;
     assert_eq!(other, "requestId already used for different content");
     let names: Vec<_> = council.members.iter().map(|member| &*member.name).collect();
     assert_eq!(names, ["Echo", "Echo 2"]);
@@ -361,20 +348,20 @@ async fn a_council_is_what_was_asked_for_or_there_is_none() {
     core.hear::<turns::Finished>(|event| event.0.thread_id == child).await;
     holds(&core.last_words(child).await, &["a subagent cannot start a council; ask its parent"]);
     let salon = json!({ "threadId": council.salon_thread_id, "prompt": "hello" });
-    let refusal = refused::<turns::Start>(&core, salon).await.message;
+    let refusal = core.refused::<turns::Start>(salon).await.message;
     assert!(refusal.contains("salon"), "{refusal}");
-    let unknown = refused::<Stop>(&core, json!({ "councilId": "cnl_none" })).await.message;
+    let unknown = core.refused::<Stop>(json!({ "councilId": "cnl_none" })).await.message;
     assert_eq!(unknown, "council cnl_none not found; boite delegate list shows those of a thread");
 
     // It leaves with the conversation that started it.
-    ask::<Again>(&core, json!({ "councilId": council.id, "request": "/hear" })).await;
-    ask::<threads::Archive>(&core, json!({ "threadId": id, "archived": true, "stopRunning": true })).await;
+    core.ask::<Again>(json!({ "councilId": council.id, "request": "/hear" })).await;
+    core.ask::<threads::Archive>(json!({ "threadId": id, "archived": true, "stopRunning": true })).await;
     let over = get(&core, &council).await.council;
     assert_eq!(
         (over.status, over.note.as_deref()),
         (Status::Stopped, Some("The thread that started it was archived."),)
     );
-    ask::<threads::Remove>(&core, json!({ "threadId": id })).await;
-    assert_eq!(ask::<council::List>(&core, json!({})).await.councils.len(), 0);
+    core.ask::<threads::Remove>(json!({ "threadId": id })).await;
+    assert_eq!(core.ask::<council::List>(json!({})).await.councils.len(), 0);
     core.stop().await;
 }

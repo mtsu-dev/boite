@@ -23,10 +23,20 @@ use std::{
     collections::{HashMap, VecDeque},
     convert::Infallible,
     mem::take,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{net::TcpListener, task::JoinHandle, time::sleep};
+
+/// Where a real agent is. A test of one that is not installed here has nothing to say, and says so.
+pub fn installed(program: &str) -> Option<PathBuf> {
+    let found = host::locate(program);
+    if found.is_none() {
+        eprintln!("skipped: {program} is not installed");
+    }
+    found
+}
 
 /// One thing the model does.
 #[derive(Clone, Debug)]
@@ -152,6 +162,11 @@ impl Stage {
     /// The requests that got a line of the script, in order.
     pub fn asked(&self) -> Vec<Value> {
         self.play.lock().unwrap().asked.clone()
+    }
+
+    /// What the model was told last, by an agent that speaks as Codex does.
+    pub fn heard(&self) -> String {
+        self.asked().last().unwrap()["input"].to_string()
     }
 }
 

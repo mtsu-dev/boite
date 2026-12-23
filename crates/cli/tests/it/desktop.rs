@@ -2,7 +2,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, soon},
     internet::Internet,
 };
 use api::{
@@ -10,7 +10,7 @@ use api::{
     desktop::{Ran, Run, RunParams, Session, Start, StartParams, Status, Stop, Tool},
     threads::{Archive, ArchiveParams, Thread, ThreadParams},
 };
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
 
 /// Whether this machine can make a desktop. A test that cannot run says so.
 fn is_here(more: &[&str]) -> bool {
@@ -41,16 +41,6 @@ fn asked(thread: &Thread, command: &[&str]) -> RunParams {
 
 async fn session(core: &Core, thread_id: ThreadId) -> Option<Session> {
     core.call::<Status>(ThreadParams { thread_id }).await.session
-}
-
-async fn soon(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
-    for _ in 0..200 {
-        if is_so().await {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("{what}, not within 10 s");
 }
 
 fn runs(pid: u32) -> bool {
@@ -170,8 +160,7 @@ async fn an_agent_has_a_desktop_from_its_shell() {
         "boite desktop stop",
     ];
     let prompt = lines.map(|line| format!("/run {line}")).join("\n");
-    let turn = core.prompt(thread.id, &prompt).await;
-    core.finished(turn.id).await;
+    core.turn(thread.id, &prompt).await;
     let said = core.last_words(thread.id).await;
     for expected in [
         "backend: agent-desktop\ndesktop: not started\n",

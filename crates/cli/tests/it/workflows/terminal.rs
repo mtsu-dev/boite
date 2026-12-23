@@ -1,0 +1,117 @@
+//! Plans that an agent makes and changes from its terminal.
+
+use super::{start, states, told, when};
+use crate::core::{Core, Folder, commands};
+use api::{
+    ThreadId,
+    turns::Finished,
+    workflows::{self, StepStatus},
+};
+use serde_json::{Value, json};
+
+/// What the agent of a conversation prints when it runs these commands.
+async fn typed(core: &mut Core, thread: ThreadId, lines: &[String]) -> String {
+    let lines = lines.iter().map(|line| format!("workflow {line}"));
+    core.answer(thread, &commands(lines)).await
+}
+
+#[tokio::test]
+async fn an_agent_plans_and_changes_its_plan_from_a_terminal() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let plan = json!({ "name": "Ship", "steps": [
+        { "id": "look", "task": "/run boite workflow output {\"n\":4}", "output": { "n": "number" }, "checkpoint": true },
+        { "id": "build", "after": ["look"], "task": "build" },
+        { "id": "clean", "after": ["build"], "task": "clean" },
+    ] });
+    std::fs::write(folder.path().join("project/plan.json"), plan.to_string()).unwrap();
+    let said = typed(&mut core, thread, &["check plan.json".into(), "run plan.json".into(), "list".into()]).await;
+    let run = core.ask::<workflows::List>(json!({ "threadId": thread })).await.remove(0);
+    let id = run.id;
+    for expected in [
+        "plan: valid\ncolumn 1: look\ncolumn 2: build\ncolumn 3: clean\n",
+        &format!(
+            "run: {id}\nname: Ship\nstatus: running\nexecutions: 1/24\n[>] look running\n[ ] build waiting\n[ ] clean waiting\nThe results arrive as one message"
+        ),
+        &format!("\n{id} running \"Ship\" 0/3 steps\n"),
+    ] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+
+    let held = when(&mut core, &run, |run| !run.checkpoints_noticed.is_empty()).await;
+    assert_eq!(held.nodes[0].instances[0].output, Some(json!({ "n": 4 })));
+    core.hear::<Finished>(|event| event.0.thread_id == thread).await;
+    let news = told(&core, thread).await;
+    assert_eq!(news[0].0, "Workflow \"Ship\" waits after look");
+    let said = typed(
+        &mut core,
+        thread,
+        &[
+            format!("show {id}"),
+            format!("edit {id} {}", json!({ "id": "build", "task": "build {{look.n}} times", "title": "Make" })),
+            format!("skip {id} clean"),
+            format!("extend {id} {}", json!([{ "id": "end", "after": ["clean"], "task": "end" }])),
+            format!("edit {id} {}", json!({ "id": "look", "task": "x" })),
+            format!("continue {id} look"),
+        ],
+    )
+    .await;
+    for expected in [
+        "[x] look done checkpoint: waiting for boite workflow continue\n    look done thread=thr_",
+        "\n[-] clean skipped error=\"Skipped on request\"\n",
+        "\n[ ] end waiting\n",
+        "error: step look is done; only a step that has not started changes\n",
+        "\n[>] build running\n",
+    ] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+    let over = when(&mut core, &run, |run| run.delivered).await;
+    assert_eq!(over.nodes[1].instances[0].task.as_deref(), Some("build 4 times"));
+    let done = StepStatus::Done;
+    assert_eq!(
+        states(&over),
+        [("look", done, 1), ("build", done, 1), ("clean", StepStatus::Skipped, 0), ("end", done, 1)]
+    );
+    let said = typed(&mut core, thread, &[format!("show {id} look"), "output 1".into(), format!("stop {id}")]).await;
+    for expected in [
+        "\n      {\"n\":4}\n",
+        "error: boite workflow output works only inside a workflow step\n",
+        "error: the run is done already\n",
+    ] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+}
+
+#[tokio::test]
+async fn a_plan_is_kept_for_its_project_and_runs_by_its_name() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let plan = |task: &str| json!({ "name": "Any", "steps": [{ "id": "one", "task": task }] }).to_string();
+    let lines = ["save Nightly plan.json", "save Nightly plan.json", "templates", "start nightly", "start Other"];
+    std::fs::write(folder.path().join("project/plan.json"), plan("first")).unwrap();
+    let said = typed(&mut core, thread, &lines.map(String::from)).await;
+    let kept = core.ask::<workflows::ListTemplates>(json!({ "threadId": thread })).await.remove(0);
+    for expected in [
+        &format!("template: {}\nname: Nightly\n", kept.id),
+        "a template named \"Nightly\" already exists in this project; save the plan under a new name",
+        &format!("{} \"Nightly\" 1 steps\n", kept.id),
+        "\nname: Nightly\nstatus: running\n",
+        "no template \"Other\"; boite workflow templates lists them",
+    ] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+
+    // Its owner may change one, and every window hears of it.
+    let asked = |plan: String| json!({ "threadId": thread, "name": "Nightly", "plan": serde_json::from_str::<Value>(&plan).unwrap() });
+    let changed = core.ask::<workflows::SaveTemplate>(asked(plan("second"))).await;
+    assert_eq!((&changed.id, changed.created_at), (&kept.id, kept.created_at));
+    core.hear::<workflows::TemplatesChanged>(|event| event.templates_project_id == kept.project_id).await;
+    let wrong = core.refused::<workflows::SaveTemplate>(asked(json!({ "name": "x", "steps": [] }).to_string())).await;
+    assert!(wrong.message.contains("steps"), "{}", wrong.message);
+    let gone = json!({ "threadId": thread, "templateId": kept.id });
+    assert!(core.ask::<workflows::RemoveTemplate>(gone).await.removed);
+    assert!(core.ask::<workflows::ListTemplates>(json!({ "threadId": thread })).await.is_empty());
+    core.stop().await;
+}

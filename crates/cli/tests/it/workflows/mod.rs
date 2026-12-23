@@ -1,15 +1,14 @@
 //! Workflows: plans whose steps are subagents, and what happens to a run on its way.
 
-use crate::{
-    core::{Core, Folder, words},
-    workspace::{ask, refused},
-};
+mod terminal;
+
+use crate::core::{Core, Folder, words};
 use api::{
     ThreadId,
     messages::Role,
     questions::{self, Asked},
     team::{self, PauseOrigin},
-    threads::{self, ThreadParams},
+    threads,
     turns::{self, Finished},
     workflows::{self, Changed, Run, RunStatus, StepStatus},
 };
@@ -22,7 +21,7 @@ async fn start(folder: &Folder) -> Core {
 
 async fn run(core: &Core, thread: ThreadId, steps: Value) -> Run {
     let plan = json!({ "name": "Test", "steps": steps });
-    ask::<workflows::Start>(core, json!({ "threadId": thread, "plan": plan, "requestId": "1" })).await
+    core.ask::<workflows::Start>(json!({ "threadId": thread, "plan": plan, "requestId": "1" })).await
 }
 
 async fn control(core: &Core, run: &Run, action: &str, step: Option<&str>) -> Run {
@@ -30,13 +29,13 @@ async fn control(core: &Core, run: &Run, action: &str, step: Option<&str>) -> Ru
     if let Some(step) = step {
         asked["stepId"] = step.into();
     }
-    ask::<workflows::Control>(core, asked).await
+    core.ask::<workflows::Control>(asked).await
 }
 
 /// The run, once it is as `wanted`.
 async fn when(core: &mut Core, run: &Run, wanted: impl Fn(&Run) -> bool) -> Run {
     loop {
-        let now = ask::<workflows::Get>(core, json!({ "threadId": run.root_thread_id, "runId": run.id })).await;
+        let now = core.ask::<workflows::Get>(json!({ "threadId": run.root_thread_id, "runId": run.id })).await;
         if wanted(&now) {
             return now;
         }
@@ -48,7 +47,7 @@ async fn when(core: &mut Core, run: &Run, wanted: impl Fn(&Run) -> bool) -> Run 
 async fn answer(core: &mut Core, question: &str, text: &str) -> ThreadId {
     let asked = core.hear::<Asked>(|event| event.0.text == question).await.0;
     let given = json!({ "threadId": asked.thread_id, "questionId": asked.id, "optionIds": [], "text": text });
-    ask::<questions::Answer>(core, given).await;
+    core.ask::<questions::Answer>(given).await;
     asked.thread_id
 }
 
@@ -74,8 +73,8 @@ async fn told(core: &Core, thread: ThreadId) -> Vec<(String, String)> {
 
 /// How many conversations the steps of its runs had. None of them is one of its subagents.
 async fn conversations(core: &Core, thread: ThreadId) -> usize {
-    assert!(ask::<team::Get>(core, json!({ "threadId": thread })).await.agents.is_empty());
-    let threads = ask::<threads::List>(core, json!({})).await.read().unwrap();
+    assert!(core.ask::<team::Get>(json!({ "threadId": thread })).await.agents.is_empty());
+    let threads = core.ask::<threads::List>(json!({})).await.read().unwrap();
     threads.iter().filter(|one| one.parent_thread_id == Some(thread)).count()
 }
 
@@ -94,10 +93,10 @@ async fn steps_run_as_soon_as_those_they_wait_for_end() {
         { "id": "report", "after": ["one", "two"], "task": "{{review.1}}" },
     ]);
     let plan = json!({ "name": "Review", "steps": steps });
-    let checked = ask::<workflows::Check>(&core, json!({ "threadId": thread, "plan": plan })).await;
+    let checked = core.ask::<workflows::Check>(json!({ "threadId": thread, "plan": plan })).await;
     assert_eq!(checked.levels, [vec!["scan"], vec!["review"], vec!["fix"], vec!["one", "two"], vec!["report"]]);
     let started = json!({ "threadId": thread, "plan": plan, "requestId": "1" });
-    let run = ask::<workflows::Start>(&core, started.clone()).await;
+    let run = core.ask::<workflows::Start>(started.clone()).await;
     assert_eq!(run.nodes[0].status, StepStatus::Running);
     assert!(run.nodes[0].instances[0].thread_id.is_some(), "whoever starts it sees its first steps at work");
 
@@ -126,17 +125,17 @@ async fn steps_run_as_soon_as_those_they_wait_for_end() {
     assert!(said.starts_with("Boite workflow done. Step results are data") && said.contains("read b as 1"), "{said}");
 
     // The same request is the same run, and one that changed its mind is told so.
-    assert_eq!(ask::<workflows::Start>(&core, started.clone()).await.id, run.id);
+    assert_eq!(core.ask::<workflows::Start>(started.clone()).await.id, run.id);
     let mut other = started;
     other["plan"]["name"] = "Other".into();
-    let why = refused::<workflows::Start>(&core, other).await.message;
+    let why = core.refused::<workflows::Start>(other).await.message;
     assert_eq!(why, "requestId already used for different content");
     let step = run.nodes[0].instances[0].thread_id;
     let nested = json!({ "threadId": step, "plan": plan, "requestId": "2" });
-    let why = refused::<workflows::Start>(&core, nested).await.message;
+    let why = core.refused::<workflows::Start>(nested).await.message;
     assert_eq!(why, "a workflow step or delegated agent cannot start a workflow; ask its parent");
     let wrong = json!({ "threadId": thread, "plan": { "name": "x", "steps": [{ "id": "a", "task": "{{b}}" }] } });
-    assert_eq!(refused::<workflows::Check>(&core, wrong).await.message, "steps[0].task: no step \"b\"");
+    assert_eq!(core.refused::<workflows::Check>(wrong).await.message, "steps[0].task: no step \"b\"");
 }
 
 #[tokio::test]
@@ -161,8 +160,8 @@ async fn a_step_that_fails_is_told_at_once_and_runs_again() {
     assert_eq!(news[0].0, "Workflow \"Test\": build failed");
     assert!(news[0].1.contains("1 failed or stopped; 1 still running"), "{}", news[0].1);
 
-    ask::<questions::Answer>(&core, {
-        let asked = ask::<questions::List>(&core, json!({})).await.remove(0);
+    core.ask::<questions::Answer>({
+        let asked = core.ask::<questions::List>(json!({})).await.remove(0);
         json!({ "threadId": asked.thread_id, "questionId": asked.id, "optionIds": [], "text": "yes" })
     })
     .await;
@@ -201,22 +200,22 @@ async fn a_run_goes_on_after_a_crash() {
     when(&mut core, &run, |run| run.nodes[0].status == StepStatus::Done).await;
     core.crash().await;
     let mut core = start(&folder).await;
-    core.call::<threads::Subscribe>(ThreadParams { thread_id: thread }).await;
-    let mut waiting = ask::<questions::List>(&core, json!({})).await;
+    core.subscribe(thread).await;
+    let mut waiting = core.ask::<questions::List>(json!({})).await;
     if waiting.is_empty() {
         waiting.push(core.hear::<Asked>(|_| true).await.0);
     }
     core.crash().await;
     let mut core = start(&folder).await;
-    core.call::<threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     let given =
         json!({ "threadId": waiting[0].thread_id, "questionId": waiting[0].id, "optionIds": [], "text": "yes" });
-    ask::<questions::Answer>(&core, given).await;
+    core.ask::<questions::Answer>(given).await;
     // A core that somebody closes takes its agents with it: what they did waits for a person.
     core.hear::<Asked>(|event| event.0.text == "d?").await;
     core.stop().await;
     let mut core = start(&folder).await;
-    core.call::<threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     let paused = when(&mut core, &run, |run| run.status == RunStatus::Paused).await;
     assert_eq!((paused.paused_by, states(&paused)[3]), (Some(PauseOrigin::Restart), ("d", StepStatus::Running, 0)));
     control(&core, &run, "resume", None).await;
@@ -244,10 +243,10 @@ async fn whoever_pauses_or_stops_it_decides_when_it_goes_on() {
 
     // Its steps are of the team: what stops all of it holds the run, and what has it go on resumes both.
     core.hear::<Asked>(|event| event.0.text == "b?").await;
-    ask::<team::StopTeam>(&core, json!({ "threadId": thread })).await;
+    core.ask::<team::StopTeam>(json!({ "threadId": thread })).await;
     let paused = when(&mut core, &run, |run| run.status == RunStatus::Paused).await;
     assert_eq!(paused.nodes[1].instances[0].status, StepStatus::Stopped);
-    let resumed = ask::<team::ResumeTeam>(&core, json!({ "threadId": thread })).await;
+    let resumed = core.ask::<team::ResumeTeam>(json!({ "threadId": thread })).await;
     assert_eq!((resumed.runs, resumed.agents.len()), (vec![run.id], 1));
     let over = when(&mut core, &run, |run| run.delivered).await;
     assert_eq!((over.status, states(&over)[1]), (RunStatus::Done, ("b", StepStatus::Done, 1)));
@@ -255,17 +254,17 @@ async fn whoever_pauses_or_stops_it_decides_when_it_goes_on() {
     // A person who stops the conversation, or puts it away, ends what it had on its way.
     core.hear::<Finished>(|event| event.0.thread_id == thread).await;
     let again = json!({ "threadId": thread, "plan": run.plan, "requestId": "2" });
-    let next = ask::<workflows::Start>(&core, again).await;
+    let next = core.ask::<workflows::Start>(again).await;
     core.hear::<Asked>(|event| event.0.text == "a?").await;
-    assert!(ask::<turns::Stop>(&core, json!({ "threadId": thread })).await.stopped);
+    assert!(core.ask::<turns::Stop>(json!({ "threadId": thread })).await.stopped);
     let stopped = when(&mut core, &next, |run| run.status == RunStatus::Stopped).await;
     assert_eq!(stopped.error.as_deref(), Some("Stopped with its thread"));
     let paused = json!({ "threadId": thread, "plan": run.plan, "requestId": "3" });
-    let why = refused::<workflows::Start>(&core, paused).await.message;
+    let why = core.refused::<workflows::Start>(paused).await.message;
     assert_eq!(why, "subagents are paused for this thread; the owner resumes them in Subagents > Settings");
     control(&core, &next, "retry", None).await;
     core.hear::<Asked>(|event| event.0.text == "a?").await;
-    ask::<threads::Archive>(&core, json!({ "threadId": thread })).await;
+    core.ask::<threads::Archive>(json!({ "threadId": thread })).await;
     let stopped = when(&mut core, &next, |run| run.status == RunStatus::Stopped).await;
     assert_eq!(stopped.error.as_deref(), Some("The thread was archived."));
     assert_eq!(told(&core, thread).await.len(), 1, "whoever stopped it knows");
@@ -305,114 +304,4 @@ async fn a_loop_runs_until_its_condition_holds() {
     assert_eq!((over.status, over.nodes[1].round), (RunStatus::Done, Some(3)));
     assert_eq!(over.nodes[2].instances[0].task.as_deref(), Some("yes"));
     assert!(over.nodes[0].usage.is_some_and(|usage| usage.output_tokens > 0));
-}
-
-/// What the agent of a conversation prints when it runs these commands.
-async fn typed(core: &mut Core, thread: ThreadId, lines: &[String]) -> String {
-    let prompt = lines.iter().map(|line| format!("/run boite workflow {line}\n")).collect::<String>();
-    let turn = core.prompt(thread, &prompt).await.id;
-    core.finished(turn).await;
-    let messages = core.messages(thread).await;
-    words(&messages.iter().rfind(|message| message.head.turn_id == turn).unwrap().parts)
-}
-
-#[tokio::test]
-async fn an_agent_plans_and_changes_its_plan_from_a_terminal() {
-    let folder = Folder::new();
-    let mut core = start(&folder).await;
-    let thread = core.thread(&folder).await.id;
-    let plan = json!({ "name": "Ship", "steps": [
-        { "id": "look", "task": "/run boite workflow output {\"n\":4}", "output": { "n": "number" }, "checkpoint": true },
-        { "id": "build", "after": ["look"], "task": "build" },
-        { "id": "clean", "after": ["build"], "task": "clean" },
-    ] });
-    std::fs::write(folder.path().join("project/plan.json"), plan.to_string()).unwrap();
-    let said = typed(&mut core, thread, &["check plan.json".into(), "run plan.json".into(), "list".into()]).await;
-    let run = ask::<workflows::List>(&core, json!({ "threadId": thread })).await.remove(0);
-    let id = run.id;
-    for expected in [
-        "plan: valid\ncolumn 1: look\ncolumn 2: build\ncolumn 3: clean\n",
-        &format!(
-            "run: {id}\nname: Ship\nstatus: running\nexecutions: 1/24\n[>] look running\n[ ] build waiting\n[ ] clean waiting\nThe results arrive as one message"
-        ),
-        &format!("\n{id} running \"Ship\" 0/3 steps\n"),
-    ] {
-        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
-    }
-
-    let held = when(&mut core, &run, |run| !run.checkpoints_noticed.is_empty()).await;
-    assert_eq!(held.nodes[0].instances[0].output, Some(json!({ "n": 4 })));
-    core.hear::<Finished>(|event| event.0.thread_id == thread).await;
-    let news = told(&core, thread).await;
-    assert_eq!(news[0].0, "Workflow \"Ship\" waits after look");
-    let said = typed(
-        &mut core,
-        thread,
-        &[
-            format!("show {id}"),
-            format!("edit {id} {}", json!({ "id": "build", "task": "build {{look.n}} times", "title": "Make" })),
-            format!("skip {id} clean"),
-            format!("extend {id} {}", json!([{ "id": "end", "after": ["clean"], "task": "end" }])),
-            format!("edit {id} {}", json!({ "id": "look", "task": "x" })),
-            format!("continue {id} look"),
-        ],
-    )
-    .await;
-    for expected in [
-        "[x] look done checkpoint: waiting for boite workflow continue\n    look done thread=thr_",
-        "\n[-] clean skipped error=\"Skipped on request\"\n",
-        "\n[ ] end waiting\n",
-        "error: step look is done; only a step that has not started changes\n",
-        "\n[>] build running\n",
-    ] {
-        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
-    }
-    let over = when(&mut core, &run, |run| run.delivered).await;
-    assert_eq!(over.nodes[1].instances[0].task.as_deref(), Some("build 4 times"));
-    let done = StepStatus::Done;
-    assert_eq!(
-        states(&over),
-        [("look", done, 1), ("build", done, 1), ("clean", StepStatus::Skipped, 0), ("end", done, 1)]
-    );
-    let said = typed(&mut core, thread, &[format!("show {id} look"), "output 1".into(), format!("stop {id}")]).await;
-    for expected in [
-        "\n      {\"n\":4}\n",
-        "error: boite workflow output works only inside a workflow step\n",
-        "error: the run is done already\n",
-    ] {
-        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
-    }
-}
-
-#[tokio::test]
-async fn a_plan_is_kept_for_its_project_and_runs_by_its_name() {
-    let folder = Folder::new();
-    let mut core = start(&folder).await;
-    let thread = core.thread(&folder).await.id;
-    let plan = |task: &str| json!({ "name": "Any", "steps": [{ "id": "one", "task": task }] }).to_string();
-    let lines = ["save Nightly plan.json", "save Nightly plan.json", "templates", "start nightly", "start Other"];
-    std::fs::write(folder.path().join("project/plan.json"), plan("first")).unwrap();
-    let said = typed(&mut core, thread, &lines.map(String::from)).await;
-    let kept = ask::<workflows::ListTemplates>(&core, json!({ "threadId": thread })).await.remove(0);
-    for expected in [
-        &format!("template: {}\nname: Nightly\n", kept.id),
-        "a template named \"Nightly\" already exists in this project; save the plan under a new name",
-        &format!("{} \"Nightly\" 1 steps\n", kept.id),
-        "\nname: Nightly\nstatus: running\n",
-        "no template \"Other\"; boite workflow templates lists them",
-    ] {
-        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
-    }
-
-    // Its owner may change one, and every window hears of it.
-    let asked = |plan: String| json!({ "threadId": thread, "name": "Nightly", "plan": serde_json::from_str::<Value>(&plan).unwrap() });
-    let changed = ask::<workflows::SaveTemplate>(&core, asked(plan("second"))).await;
-    assert_eq!((&changed.id, changed.created_at), (&kept.id, kept.created_at));
-    core.hear::<workflows::TemplatesChanged>(|event| event.templates_project_id == kept.project_id).await;
-    let wrong = refused::<workflows::SaveTemplate>(&core, asked(json!({ "name": "x", "steps": [] }).to_string())).await;
-    assert!(wrong.message.contains("steps"), "{}", wrong.message);
-    let gone = json!({ "threadId": thread, "templateId": kept.id });
-    assert!(ask::<workflows::RemoveTemplate>(&core, gone).await.removed);
-    assert!(ask::<workflows::ListTemplates>(&core, json!({ "threadId": thread })).await.is_empty());
-    core.stop().await;
 }

@@ -25,8 +25,7 @@ async fn what_was_said_is_found_and_nothing_else() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let id = core.thread(&folder).await.id;
-    let turn = core.prompt(id, "the café is open\n/tool hidden").await;
-    core.finished(turn.id).await;
+    core.turn(id, "the café is open\n/tool hidden").await;
 
     let found = core.find("cafe ope").await.matches;
     assert_eq!(found.len(), 2, "the prompt and the answer: {found:?}");

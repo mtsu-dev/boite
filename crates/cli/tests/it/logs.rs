@@ -117,10 +117,8 @@ async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
         other.id,
         folder.path().join("project").display()
     );
-    let turn = core.prompt(agent.id, "hello").await;
-    core.finished(turn.id).await;
-    let turn = core.prompt(agent.id, &mine).await;
-    core.finished(turn.id).await;
+    core.turn(agent.id, "hello").await;
+    core.turn(agent.id, &mine).await;
     let said = core.last_words(agent.id).await;
     assert!(said.contains(&format!("turns/finished [{} echo", agent.id)), "{said}");
     assert!(!said.contains(&other.id.to_string()) && said.contains("no records match"), "{said}");
@@ -142,8 +140,7 @@ async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
 
     let closed = json!({ "agentLogAccess": false });
     core.call::<settings::Set>(closed.as_object().unwrap().clone()).await;
-    let turn = core.prompt(agent.id, "/run boite logs").await;
-    core.finished(turn.id).await;
+    core.turn(agent.id, "/run boite logs").await;
     let said = core.last_words(agent.id).await;
     assert!(said.contains("does not let agents read its log"), "{said}");
     let asked = LogsParams { thread_id: Some(agent.id), ..LogsParams::default() };
