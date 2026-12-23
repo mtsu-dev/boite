@@ -28,9 +28,8 @@
   /**
    * The display menu over the thread list (DisplayOptions.svelte loads it on
    * its own, out of the entry chunk), one named group after another, each a
-   * label over rows of one height: the view (Projects or Recent, on a phone
-   * named in its title instead), the project Recent lists, the project
-   * order, the machine, what the list folds away (Display), the open project's
+   * label over rows of one height: the view (Projects or Recent), the
+   * project Recent lists, the project order, the machine, what the list folds away (Display), the open project's
    * own rules for finished work behind one row (After work, the project's
    * name beside it: its own page in the menu, so cleanup never sits among the
    * filters), then the two ways out of the list on its last lines, the
@@ -48,7 +47,7 @@
     target: Project | undefined;
     owner: Store;
     prefix?: string;
-    /** A phone's menu: its title names the views, and a project's own switches stay on the desktop. */
+    /** A phone's menu: the machine filter and a project's own switches stay on the desktop. */
     compact?: boolean;
     atWork?: AtWork;
     /** Given, the menu ends on Add a project. */
@@ -187,16 +186,13 @@
       </div>
     </section>
   {:else}
-  <!-- A phone names both views in its title (ViewSwitch.svelte); the desktop head holds Back and Forward instead. -->
-  {#if !compact}
-    <section class="group">
-      <h3 class="ui-label" id="{uid}-view">{strings.sidebar.displayView}</h3>
-      <div role="radiogroup" aria-labelledby="{uid}-view" data-testid={`${prefix}view-switch`} data-view={workspace.view}>
-        {@render choice('view:projects', strings.sidebar.projectsView, projects, () => setView('projects'))}
-        {@render choice('view:recent', strings.sidebar.recentView, !projects, () => setView('recent'))}
-      </div>
-    </section>
-  {/if}
+  <section class="group">
+    <h3 class="ui-label" id="{uid}-view">{strings.sidebar.displayView}</h3>
+    <div role="radiogroup" aria-labelledby="{uid}-view" data-testid={`${prefix}view-switch`} data-view={workspace.view}>
+      {@render choice('view:projects', strings.sidebar.projectsView, projects, () => setView('projects'))}
+      {@render choice('view:recent', strings.sidebar.recentView, !projects, () => setView('recent'))}
+    </div>
+  </section>
   {#if !projects && entries.length}
     <!-- The project Recent lists: its own menu, so a long list of projects scrolls there and not here. -->
     <section class="group">

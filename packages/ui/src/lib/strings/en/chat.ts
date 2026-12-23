@@ -91,7 +91,7 @@ export const strings = {
     /** The count opens every match as a list, by day: the time, who wrote it, the words around it. */
     findListShow: 'Show every match',
     findListHide: 'Hide the matches',
-    findListLabel: 'Matches in this thread',
+    findListLabel: 'Matches in this conversation',
     findListMore: '{count} more: narrow the search to see them',
     findAuthor: { user: 'You', assistant: 'Agent', system: 'Boite' },
     /** The cross, and Escape: the search is given up and the reader goes back where they were reading. */

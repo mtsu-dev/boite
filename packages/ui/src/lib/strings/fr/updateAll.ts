@@ -17,7 +17,7 @@ export const fr: Translation = {
     waiting: 'Attend la fin du travail',
     installing: 'Redémarrage',
     updating: 'Mise à jour',
-    whenFree: 'Installation automatique dès que les fils se libèrent',
+    whenFree: 'Installation automatique dès que les conversations se libèrent',
     waitingFor: (count: number) => count === 1 ? "Attend la pause d'une conversation" : `Attend la pause de ${count} conversations`,
     failed: 'Échec',
     done: 'À jour',
