@@ -48,7 +48,7 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     assert_eq!(failed, "to stderr");
     let said = boite(&folder, &["hello-threads", "--json"]).unwrap();
     let data = folder.data().join("plugin-data").join("hello");
-    let place_of_caller = sh(folder.path());
+    let place_of_caller = sh(&host::real(folder.path()).unwrap());
     let told = [
         "args hello-threads --json\n",
         &format!("in {place_of_caller} for nobody\n"),
@@ -74,10 +74,8 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     holds(&guide, &[lines[0], lines[1], &format!("File: {}", skill.display())]);
     assert!(fs::read_to_string(skill).unwrap().contains("Say hello."));
     let said = core.answer(thread.id, &commands(["hello-threads again"])).await;
-    holds(
-        &said,
-        &["args hello-threads again", &format!("in {} for {}", sh(thread.cwd.as_ref()), thread.id), "agent none"],
-    );
+    let its_own = sh(&host::real(&thread.cwd).unwrap());
+    holds(&said, &["args hello-threads again", &format!("in {its_own} for {}", thread.id), "agent none"]);
 
     // What a person types.
     let menu = json!(core.call::<Commands>(Empty {}).await);
