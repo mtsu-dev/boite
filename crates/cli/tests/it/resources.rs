@@ -50,8 +50,8 @@ async fn what_left_the_group_of_an_agent_ends_with_it() {
     let pid = async {
         loop {
             let measured = host.measure(vec![agent.id]).await;
-            let inside = measured.into_iter().flat_map(|measure| measure.inside);
-            if let Some(found) = inside.filter(|one| one.line.as_deref().is_some_and(sleeps)).next_back() {
+            let mut inside = measured.into_iter().flat_map(|measure| measure.inside);
+            if let Some(found) = inside.rfind(|one| one.line.as_deref().is_some_and(sleeps)) {
                 return found.pid;
             }
         }
