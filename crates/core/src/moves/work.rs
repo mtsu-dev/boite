@@ -112,12 +112,12 @@ pub async fn pack(project: &Path, cwd: &Path, there: &Match, scratch: &Path) -> 
     let git = Git::at(cwd).within(CHECKOUT);
     let whose = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     let (own, theirs) = (git.line(whose).await?, Git::at(project).line(whose).await?);
-    if fs::canonicalize(theirs).await? != fs::canonicalize(own).await? {
+    if host::real(theirs)? != host::real(own)? {
         refuse!("The thread is working in a different Git repository from its project");
     }
     let top = PathBuf::from(git.line(["rev-parse", "--show-toplevel"]).await?);
-    let under = fs::canonicalize(cwd).await?;
-    let under = under.strip_prefix(fs::canonicalize(&top).await?)?;
+    let under = host::real(cwd)?;
+    let under = under.strip_prefix(host::real(&top)?)?;
     let subdirectory = under.iter().map(|name| name.to_string_lossy()).collect::<Vec<_>>().join("/");
     let git = Git::at(&top).within(CHECKOUT);
     refuse_unfit(&git).await?;
@@ -282,8 +282,8 @@ pub async fn unpack(place: &Place, work: &Work, data: &[u8], scratch: &Path) -> 
 
 /// The folder the agent works in, if it is one inside the worktree.
 pub async fn inside(place: &Place, subdirectory: &str) -> Result<PathBuf> {
-    let (root, cwd) = (fs::canonicalize(&place.path).await?, place.path.join(subdirectory));
-    match fs::canonicalize(&cwd).await {
+    let (root, cwd) = (host::real(&place.path)?, place.path.join(subdirectory));
+    match host::real(&cwd) {
         Ok(found) if found.starts_with(&root) && fs::metadata(&cwd).await?.is_dir() => Ok(cwd),
         _ => refuse!("workspace.subdirectory: there is no such folder in the worktree"),
     }
@@ -294,10 +294,11 @@ pub async fn is_untouched(place: &Place) -> bool {
     let git = Git::at(&place.path);
     let now = async {
         let branch = git.ask(["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
-        Ok::<_, Error>((branch, Repository::open(&place.path).await?.snapshot().await?))
+        let head = git.ask(["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
+        Ok::<_, Error>((branch, head, Repository::open(&place.path).await?.snapshot().await?.tree))
     };
-    now.await.is_ok_and(|(branch, now)| {
-        branch.as_ref() == Some(&place.branch) && now.head.as_ref() == Some(&place.head) && place.tree == Some(now.tree)
+    now.await.is_ok_and(|(branch, head, tree)| {
+        branch.as_ref() == Some(&place.branch) && head.as_ref() == Some(&place.head) && place.tree == Some(tree)
     })
 }
 

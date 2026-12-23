@@ -5,7 +5,7 @@ use crate::{AGENT, AccountId, MailboxId, MochiId, OWNER, QuestionId, ThreadId, T
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mailbox {
     pub id: MailboxId,

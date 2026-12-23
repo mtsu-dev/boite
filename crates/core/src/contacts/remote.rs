@@ -19,11 +19,11 @@ use crate::{
     words::start,
 };
 use api::{
-    ThreadId,
+    ThreadId, contacts,
     letters::{Correspondent, Mode},
     none,
     talk::{Contact, Match, Transcript},
-    threads::Thread,
+    threads::{Thread, ThreadParams},
 };
 use futures_util::future::join_all;
 use regex::Regex;
@@ -184,6 +184,27 @@ pub fn theirs(known: &Known, there: Contact) -> Result<Contact> {
         shared_thread: None,
         ..there
     })
+}
+
+/// The contacts that the agent of a conversation may write to, with the projects that each opened.
+pub fn people(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<contacts::Listed>> {
+    view.get::<Thread>(thread_id)?;
+    let config = talk::config(view, thread_id)?;
+    if config.mode == Mode::Off || !config.remote || !is_on(view) {
+        return Ok(vec![]);
+    }
+    let listed = |known: Known| {
+        let relations = relations::destinations(view, thread_id, &known)?;
+        let shown = super::shown(view.app, view, &known)?;
+        Ok(contacts::Listed {
+            name: shown.name,
+            core_id: shown.core_id,
+            projects: shown.offers.into_iter().map(|offer| offer.name).collect(),
+            link: shown.link,
+            relations: Some(relations).filter(|relations| !relations.is_empty()),
+        })
+    };
+    list(view)?.into_iter().map(listed).collect()
 }
 
 /// The contacts that a conversation reaches.

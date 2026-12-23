@@ -289,7 +289,8 @@ pub fn changed(tx: &mut Tx, id: MochiId) -> Result<()> {
             asks::take_back(tx, question.id)?;
         } else if ask.key.retired().is_none() && value != ask.previous {
             let outcome = if value == ask.value { "applied" } else { "changed" };
-            let answer = QuestionAnswer { option_ids: vec![outcome.into()], text: None, value: Some(value) };
+            let answer =
+                QuestionAnswer { option_ids: vec![outcome.into()], value: Some(value), ..QuestionAnswer::default() };
             asks::answer_alone(tx, question.id, answer)?;
         }
     }

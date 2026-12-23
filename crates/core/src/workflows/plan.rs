@@ -18,7 +18,7 @@ const DEFAULTS: Limits = Limits { max_concurrent: 3, max_steps: 24 };
 const MOST: Limits = Limits { max_concurrent: 8, max_steps: 64 };
 pub const NAME: usize = 80;
 
-const FIELDS: [&str; 15] = [
+const FIELDS: [&str; 16] = [
     "id",
     "task",
     "title",
@@ -32,10 +32,11 @@ const FIELDS: [&str; 15] = [
     "effort",
     "profile",
     "context",
+    "project",
     "worktree",
     "compute",
 ];
-const ELSEWHERE: [&str; 2] = ["machine", "project"];
+const ELSEWHERE: [&str; 1] = ["machine"];
 
 macro_rules! wrong {
     ($($text:tt)+) => { return Err(format!($($text)+)) };
@@ -109,7 +110,7 @@ pub fn check_steps(
             wrong!("{at}.id: \"{id}\" is used twice");
         }
         if let Some(away) = ELSEWHERE.iter().find(|field| step.get(**field).is_some_and(|value| !value.is_null())) {
-            wrong!("{at}.{away}: this version of Boite knows no other machine and no other project here: leave it out");
+            wrong!("{at}.{away}: this version of Boite knows no other machine here: leave it out");
         }
         if let Some(unknown) = step.keys().find(|key| !FIELDS.contains(&&***key) && !ELSEWHERE.contains(&&***key)) {
             wrong!("{at}.{unknown}: not a step field; expected one of {}", FIELDS.join(", "));
@@ -196,6 +197,11 @@ mod tests {
             (step(json!({ "output": ["string", "any"] })), "steps[0].output: a list shape holds exactly one item"),
             (step(json!({ "output": { "n": "int" } })), "steps[0].output.n: expected \"string\", \"number\""),
             (step(json!({ "worktree": 1 })), "steps[0].worktree: expected true or false"),
+            (step(json!({ "context": 3 })), "steps[0].context: expected a preset name or { preset, keep, drop"),
+            (
+                step(json!({ "context": { "drop": ["memory"] } })),
+                "steps[0].context.drop: expected a list of instructions, guides, mcp, hooks",
+            ),
             (looped(json!({ "worktree": true })), "steps[1].worktree: b runs again in the loop of c"),
             (looped(json!({ "checkpoint": true })), "steps[1].checkpoint: b runs again in the loop of c"),
             (looped(json!({ "repeat": { "from": "a", "until": verdict } })), "steps: cycle b -> c -> b"),

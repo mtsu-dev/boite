@@ -110,7 +110,7 @@ async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) 
             app.read(|view| contacts::check_offer(view, app, root.id, &step.id, at))?;
             continue;
         }
-        let is_plain = step.model.is_none() && step.effort.is_none() && step.context.is_none();
+        let is_plain = matches!(step, Step { model: None, effort: None, context: None, project: None, .. });
         if !is_plain && let Err(error) = team::prepare(app, root, launch::wanted(step, false)).await {
             let at = if field == "step" { field.into() } else { format!("{field}[{i}]") };
             return Err(Error::Invalid(format!("{at} ({}): {}", step.id, error.problem().message)));

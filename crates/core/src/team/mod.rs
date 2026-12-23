@@ -18,7 +18,7 @@ mod spawn;
 mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
-pub use ends::{ask_final, ended, recover, settle, work_ended};
+pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
 pub use guide::guide;
 pub use models::{Chosen, choose_for, known, profile};
 pub use pause::{let_read, stopped, unpause, wrote_since};

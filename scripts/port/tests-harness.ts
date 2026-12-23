@@ -12,7 +12,9 @@ import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
 import { Inside, TAILNET, coreOf, invite, shownInPart, type Far } from './tests-answers.ts';
+import { asPlayed, askGmail, playGmail } from './tests-gmail.ts';
 import { isPlayed, kept, play, setDriver } from './tests-driver.ts';
+import { answered, asked } from './tests-names.ts';
 import { askNow } from './tests-socket.ts';
 
 const PROGRAM = process.env.BOITE_TEST_CORE as string;
@@ -37,6 +39,8 @@ const web = Bun.serve({
       const body = request.body === null ? {} : { body: await request.arrayBuffer() };
       return globalThis.fetch(url.href, { method: request.method, headers: request.headers, ...body });
     }
+    const said = near && url.port !== String(web.port) ? undefined : await askGmail(request, fetchOf).catch(() => undefined);
+    if (said !== undefined) return said;
     if (!near) return new Response(null, { status: 503 });
     return fetchOf(new Request(request, { redirect: 'manual' })).catch(() => new Response(null, { status: 502 }));
   },
@@ -77,13 +81,16 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const isNew = !(await Bun.file(join(dataDir, 'boite.db')).exists());
   surroundings(dataDir);
   mkdirSync(homedir(), { recursive: true });
-  const forget = process.env.BOITE_TEST_PLAYS === undefined ? undefined : play(dataDir, PROGRAM, (id) => {
+  const played = process.env.BOITE_TEST_PLAYS === undefined ? undefined : play(dataDir, PROGRAM, (id) => {
     const thread = isStopped ? null : core.journal.getThread(id);
     const turn = core.journal.lastTurn(id);
     if (thread === null || turn === null) return undefined;
     const prompt = Array.from(core.journal.walkTurnMessages(id, turn.id)).filter((message) => message.role === 'user');
-    return { thread, turn, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
+    const card = (text: string): string | undefined => core.threads.listQuestions(id).find((one) => one.text === text)?.id
+      ?? core.threads.listPermissions(id).find((one) => one.toolName === text)?.id;
+    return { thread, turn, card, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
   });
+  if (options.mail?.gmailUrl !== undefined) playGmail(options.mail.gmailUrl, web.url.origin);
   const log = join(dataDir, 'core.log');
   const tailscale = join(dataDir, 'tailscale');
   writeFileSync(tailscale, `#!/bin/sh\nexec cat '${join(dataDir, TAILNET)}'\n`, { mode: 0o755 });
@@ -92,11 +99,12 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
     env: {
       ...process.env,
-      ...(forget === undefined ? {} : { BOITE_ECHO: undefined }),
+      ...(played === undefined ? {} : { BOITE_ECHO: undefined }),
       BOITE_TAILSCALE_CLI: tailscale,
       BOITE_WEB: `127.0.0.1:${web.port}`,
       BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'),
       BOITE_HOST_ALONE: '10',
+      BOITE_MAIL_PACE: options.mail?.pollMs?.toString(),
       // The test agent of the TypeScript core says 16 letters every 5 ms, this one a word at a time.
       BOITE_ECHO_PACE: '2',
     },
@@ -107,18 +115,21 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   appendFileSync(PIDS, `${program.pid}\n`);
   const url = await ready(program.stdout, log);
   const { token } = JSON.parse(readFileSync(join(dataDir, 'core.json'), 'utf8')) as { token: string };
+  showKey(dataDir);
 
   const clients: CoreClient[] = [];
   const open = async (): Promise<CoreClient> => {
     const client = await connect(url, token);
     clients.push(client);
-    const call = client.call.bind(client);
+    const ask = client.call.bind(client);
+    const call = (async (method: RpcMethodName, params: never) => asPlayed(await ask(method, params))) as typeof client.call;
     const plain = { ...client, call } as CoreClient;
     const inviting = ((method, params) => method === 'contacts.invite' ? invite(far, plain, params as never) : call(method, params)) as typeof client.call;
     client.call = (async (method: RpcMethodName, params: never) => {
       lend(began);
-      const result = await inviting(method, params);
-      if (forget === undefined) return result;
+      if (method === 'providers.reload') played?.settle();
+      const result = answered(await inviting(method, asked(params)));
+      if (played === undefined) return result;
       // The TypeScript core has asked the driver when it answers, this one starts the agent meanwhile.
       const thread = method === 'delegation.spawn' ? (result as RpcMethods['delegation.spawn']['result']).thread.id
         : ['turns.start', 'threads.compact'].includes(method) ? (params as { threadId: string }).threadId : undefined;
@@ -134,7 +145,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     if (isStopped) return;
     isStopped = true;
     up -= 1;
-    forget?.();
+    played?.forget();
     // With its agents, which live in a process of their own.
     await fetchOf(`${url}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
     await Promise.race([program.exited, Bun.sleep(5000)]);
@@ -153,10 +164,10 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
 
   const far: Far = {
     dataDir,
-    now(method, params) {
+    now(method, params, as = token) {
       // One that ends as it was asked to has no answers left, where the true one still is in the test's own process.
       if (isStopped || program.exitCode === 0) throw new Inside(`${method} of a core that has stopped`);
-      return askNow({ url, token, method, params }) as never;
+      return answered(asPlayed(askNow({ url, token: as, method, params: asked(params) }))) as never;
     },
     client: open,
     info: setup.core,
@@ -181,6 +192,14 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
       if (options.dataDir === undefined) await real.removeDir(dataDir);
     },
   };
+}
+
+/** A test that signs in the name of a core reads its key where the TypeScript core has it. */
+function showKey(dataDir: string): void {
+  const { own } = JSON.parse(readFileSync(join(dataDir, 'keys.json'), 'utf8')) as { own: string };
+  // The form that every library reads has the secret half alone, after 16 bytes that say which kind it is.
+  const secret = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(own, 'base64').subarray(16, 48)]);
+  writeFileSync(join(dataDir, 'coordination-key.pem'), `-----BEGIN PRIVATE KEY-----\n${secret.toString('base64')}\n-----END PRIVATE KEY-----\n`, { mode: 0o600 });
 }
 
 /** The address of a core that has just started. */

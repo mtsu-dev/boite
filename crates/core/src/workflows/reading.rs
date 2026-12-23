@@ -4,6 +4,7 @@ use super::{
     plan::{Checked, NAME, wrong},
     values::{holes, is_name},
 };
+use crate::context;
 use api::{
     team::CONVERSATION,
     workflows::{Condition, Elsewhere, Repeat, Shape, Step},
@@ -78,7 +79,7 @@ impl Reading<'_> {
                  on the conversation's model"
             );
         }
-        let (model, effort) = (text("model", 256)?, text("effort", 32)?);
+        let (model, effort, project) = (text("model", 256)?, text("effort", 32)?, text("project", 4096)?);
         let task = words(step.get("task"), &format!("{at}.task"), TASK)?;
         let title = step.get("title").map(|title| words(Some(title), &format!("{at}.title"), NAME)).transpose()?;
         let after = step.get("after").map(|after| self.after(after)).transpose()?;
@@ -107,6 +108,12 @@ impl Reading<'_> {
         {
             wrong!("{at}.compute: the host owns model, effort, permissions, context and checkout");
         }
+        if compute.is_some() && optional("project").is_some() {
+            wrong!("{at}.project: the shared-project host owns the checkout");
+        }
+        if let Some(Err(error)) = context.clone().map(context::read) {
+            wrong!("{at}.{}", error.problem().message);
+        }
         let profile = profile.filter(|name| name != CONVERSATION || profiles.contains(name));
         let id = self.id.to_string();
         let step = Step {
@@ -116,6 +123,7 @@ impl Reading<'_> {
             model,
             effort,
             context,
+            project,
             task,
             after,
             for_each,

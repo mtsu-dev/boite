@@ -67,6 +67,9 @@ pub struct Step {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub context: Option<Asked>,
+    /// Where a mochi has it done, when that is not in its own folder.
+    #[serde(default, skip_serializing_if = "none")]
+    pub project: Option<String>,
     /// What its agent is asked, with a hole for each `{{path}}`.
     pub task: String,
     /// The steps it waits for, beside those that it reads.

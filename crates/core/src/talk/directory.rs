@@ -4,7 +4,7 @@
 use super::{letter::agent, may_reach, reach, refusal};
 use crate::{
     error::{Result, refuse},
-    messages, projects,
+    messages, projects, search,
     store::{Db, Tx, View},
     threads, words,
 };
@@ -15,7 +15,7 @@ use api::{
     talk::{Archived, Config, Contact, Match, Named, UnarchiveParams},
     threads::{ArchiveParams, Thread, ThreadParams},
 };
-use std::collections::HashMap;
+use std::{cmp::Reverse, collections::HashMap};
 
 /// How many conversations a list has, the last to move first.
 pub const LISTED: usize = 100;
@@ -144,7 +144,8 @@ pub fn find(db: &Db, among: Vec<Contact>, words: &[String], chat: &Chat) -> Resu
 
 pub fn best(mut matches: Vec<Match>) -> Vec<Match> {
     // What a conversation is called says more than what was said in it once.
-    matches.sort_by_key(|found| std::cmp::Reverse(found.matched.iter().filter(|field| *field != "chat").count()));
+    let named = |found: &Match| found.matched.iter().filter(|field| *field != "chat").count();
+    matches.sort_by_key(|found| Reverse((named(found), found.contact.active_at)));
     matches.truncate(FOUND);
     matches
 }
@@ -173,7 +174,7 @@ fn matched(
     let mut places = vec![];
     for word in words {
         if !said.contains_key(word) {
-            let places = if matches!(chat, Chat::Closed) { HashMap::new() } else { where_said(db, word)? };
+            let places = if matches!(chat, Chat::Closed) { HashMap::new() } else { search::said(db, word)? };
             said.insert(word.clone(), places);
         }
         let place = contact.thread_id.thread().and_then(|thread| said[word].get(&thread));
@@ -194,14 +195,6 @@ fn matched(
         matched.push("chat".into());
     }
     Ok(Some(Match { contact, matched, excerpts }))
-}
-
-/// The last part of each conversation that has a word, or a longer one that starts with it.
-fn where_said(db: &Db, word: &str) -> Result<HashMap<ThreadId, i64>> {
-    let sql = "SELECT messages.thread, max(parts.seq) FROM words JOIN parts ON parts.seq = words.rowid
-                 JOIN messages ON messages.seq = parts.message WHERE words MATCH ?1 GROUP BY messages.thread";
-    let asked = format!("\"{}\"*", word.replace('"', " "));
-    Ok(db.all(sql, [asked], |row| Ok((row.get(0)?, row.get(1)?)))?.into_iter().collect())
 }
 
 /// The words of a text around one of them.

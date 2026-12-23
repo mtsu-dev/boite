@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     error::Result,
-    messages, moves,
+    import, messages, moves,
     store::{Db, Document, Tx},
     threads,
     timers::{self, Timer},
@@ -70,6 +70,18 @@ pub fn is_awake(db: &Db, mochi: &Mochi) -> Result<bool> {
     Ok(!paused && mochi.profile.own.status == Standing::Active)
 }
 
+/// Whether work may begin beside its conversation, which counts in what it costs.
+pub fn may_work(tx: &mut Tx, mochi: &Mochi) -> Result<bool> {
+    if moves::leaving(tx, mochi.thread())?.is_some() || !is_awake(tx, mochi)? {
+        return Ok(false);
+    }
+    let is_spent = is_spent(tx, mochi, tx.now)?;
+    if is_spent {
+        say_spent(tx, mochi)?;
+    }
+    Ok(!is_spent)
+}
+
 fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
     let Some(thread) = tx.find::<Thread>(mochi.thread())? else { return Ok(Some(Hold::Event)) };
     let is_leaving = moves::leaving(tx, thread.id)?.is_some();
@@ -78,6 +90,7 @@ fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
         || thread.archived
         || threads::is_busy(tx, thread.id)?
         || thread.retry.is_some()
+        || import::is_coming(tx, thread.id)?
     {
         return Ok(Some(Hold::Event));
     }
@@ -146,10 +159,10 @@ pub fn woken_today(db: &Db, thread: ThreadId, now: Time) -> Result<u32> {
     Ok(if day == schedule::day_of(now) { times } else { 0 })
 }
 
-/// A line of the core in a conversation, under its last turn.
+/// A line of the core in a conversation, under its last turn if it has any.
 pub fn remark(tx: &mut Tx, thread_id: ThreadId, text: Text) -> Result<()> {
     let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1";
-    let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { return Ok(()) };
+    let turn_id = tx.one::<TurnId>(last, [thread_id])?.unwrap_or_else(TurnId::new);
     let state = MessageState::Complete;
     let head = Head { id: MessageId::new(), thread_id, turn_id, role: Role::System, state, created_at: tx.now };
     messages::add(tx, head, &[Part::Text(text)]).map(drop)
@@ -167,15 +180,21 @@ struct Told {
 pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnId> {
     let (id, thread) = (mochi.profile.id, mochi.thread());
     let waiting = facts::of(tx, "mochi = ?1 AND turn IS NULL", id)?;
-    // Who sent it reads the answer, or its trigger says what to do about it: nothing else is told in that turn.
+    // Who sent it reads the answer, or its trigger says what to do about it: nothing else that wakes is told then.
     let (alone, others): (Vec<_>, Vec<_>) =
         waiting.into_iter().partition(|fact| remote::is_from_one(&fact.key) || triggers::is_one(&fact.key));
     let due = alone.into_iter().filter(|fact| only.is_none() && fact.at <= tx.now);
     let told = match due.min_by_key(|fact| triggers::is_test(&fact.key)) {
         None => together(tx, mochi, only, others)?,
+        Some(Waiting { key, text, .. }) if triggers::is_one(&key) => {
+            let label = triggers::label(tx, &key)?;
+            let (beside, mut keys) = events(facts::of(tx, "mochi = ?1 AND turn IS NULL AND NOT wakes", id)?);
+            keys.push(key);
+            let prompt = [Some(text), beside].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+            Told { operation: Operation::Event, label, prompt, keys }
+        }
         Some(Waiting { key, text: prompt, .. }) => {
-            let label = if triggers::is_one(&key) { triggers::label(tx, &key)? } else { remote::label(tx, &key)? };
-            Told { operation: Operation::Event, label, prompt, keys: vec![key] }
+            Told { operation: Operation::Event, label: remote::label(tx, &key)?, prompt, keys: vec![key] }
         }
     };
     let turn = turns::add_alone(tx, thread, told.operation, told.prompt, &told.label)?.id;
@@ -192,6 +211,14 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
     }
     turns::pump(tx, thread)?;
     Ok(turn)
+}
+
+/// What is told beside something else, and the keys of those that fit.
+fn events(facts: Vec<Waiting>) -> (Option<String>, Vec<String>) {
+    let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
+    let taken = fitting(&lines, LONGEST);
+    let text = (taken > 0).then(|| format!("{EVENTS}\n{}", list(&lines, LONGEST, "more, told next time")));
+    (text, facts.into_iter().take(taken).map(|fact| fact.key).collect())
 }
 
 fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting>) -> Result<Told> {
@@ -214,12 +241,10 @@ fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting
         // The latest matter most to a routine that looks at everything.
         facts.reverse();
     }
-    let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
-    let taken = fitting(&lines, LONGEST);
-    if taken > 0 {
-        parts.push(format!("{EVENTS}\n{}", list(&lines, LONGEST, "more, told next time")));
-        keys.extend(facts.into_iter().take(taken).map(|fact| fact.key));
-    }
+    let (text, told) = events(facts);
+    let taken = told.len();
+    parts.extend(text);
+    keys.extend(told);
     let (operation, label) = match routine {
         Some(routine) => (Operation::Routine, format!("Routine · {}", routine.name)),
         None if taken == 1 => (Operation::Event, "1 project event".into()),
@@ -281,9 +306,8 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, turn: &Turn) -> Result<bool> {
     };
     routines::ended(tx, id, turn.id, outcome)?;
     triggers::ended(tx, turn.id)?;
-    // One that goes on by itself says it all again.
-    let goes_on = tx.get::<Thread>(turn.thread_id)?.retry.is_some();
-    if outcome == Outcome::Error && !goes_on && messages::answer(tx, turn.id)?.is_none() {
+    // It may go on by itself and fail again, so they wait all the same. The worst is that they are told twice.
+    if outcome == Outcome::Error && messages::answer(tx, turn.id)?.is_none() {
         facts::give_back(tx, turn.id)?;
     } else {
         tx.execute("DELETE FROM facts WHERE turn = ?1", [turn.id])?;

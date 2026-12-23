@@ -50,6 +50,8 @@ pub struct Muse {
     summary: String,
     /// The size of the window, once Muse measured it.
     window: Option<u64>,
+    /// When it last looked at the plan, in milliseconds.
+    seen: u64,
 }
 
 /// What an answer of Muse is for.

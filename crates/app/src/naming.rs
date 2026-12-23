@@ -96,5 +96,6 @@ pub fn same(thread_id: ThreadId) -> UpdateParams {
         effort: None,
         speed: None,
         permission_mode: None,
+        require_saved_session: false,
     }
 }

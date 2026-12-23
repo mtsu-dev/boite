@@ -2,8 +2,10 @@
 //! machines of two people do not change on the same day.
 
 mod closed;
+mod held;
 mod lend;
 mod letters;
+mod network;
 mod shared;
 
 use crate::{
@@ -11,7 +13,7 @@ use crate::{
     group::{AsItIs, join},
 };
 use api::{
-    Empty, Time,
+    Empty, Method, Time,
     contacts::{
         CancelInvites, CancelMessage, Get, History, Invite, Join, MarkRead, Remove, Say, Share, Update, Updated, Via,
     },
@@ -20,49 +22,90 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+use std::{fs, time::Duration};
 
-const TAILNET: &str = r#"#!/bin/sh
-echo '{"BackendState":"Running","Self":{"DNSName":"localhost."},"CurrentTailnet":{"MagicDNSEnabled":true}}'
+/// Tailscale as a core uses it. What it says of the machine and which routes it serves are in files beside it.
+const TAILSCALE: &str = r#"#!/bin/sh
+touch "$0.routes"
+without() {
+  left=
+  while read -r path to; do
+    [ "--set-path=$path" = "$1" ] || left="$left$path $to
+"
+  done < "$0.routes"
+  printf %s "$left" > "$0.routes"
+}
+case "$*" in
+"status --json") cat "$0.status" ;;
+"serve status --json")
+  list=
+  while read -r path to; do list="$list${list:+,}\"$path\":{\"Proxy\":\"$to\"}"; done < "$0.routes"
+  site='"box.tail0.ts.net:8443"'
+  echo "{\"AllowFunnel\":{$site:true},\"Web\":{$site:{\"Handlers\":{$list}}}}" ;;
+"funnel --bg --https=8443 --set-path="*) without "$4"; echo "${4#--set-path=} $5" >> "$0.routes" ;;
+"serve --https=8443 --set-path="*" off") without "$3" ;;
+*) exit 2 ;;
+esac
 "#;
+/// Its name in the tailnet leads back to this machine.
+const NEAR: &str =
+    r#"{"BackendState":"Running","Self":{"DNSName":"localhost."},"CurrentTailnet":{"MagicDNSEnabled":true}}"#;
 
-/// Somebody, and their machine. Its name in the tailnet leads back to this one.
+/// An invitation that is asked for in words that it does not have.
+struct AnyInvite;
+
+impl Method for AnyInvite {
+    const NAME: &'static str = Invite::NAME;
+    const CALLERS: api::Callers = Invite::CALLERS;
+    type Params = Value;
+    type Answer = Value;
+}
+
+/// Somebody, and their machine.
 struct Person {
     folder: Folder,
     core: Core,
     is_shipped: bool,
+    env: Env,
 }
+
+type Env = Vec<(&'static str, String)>;
 
 impl Person {
     async fn new(name: &str) -> Self {
-        Self::with(Folder::new(), name, []).await
+        Self::with(name, NEAR, vec![]).await
     }
 
-    /// One whose machine has more in it than the others.
-    async fn with(folder: Folder, name: &str, env: impl IntoIterator<Item = (&'static str, String)>) -> Self {
-        let env = tailnet(&folder, name).into_iter().chain(env);
-        Self { core: Core::start_with(&folder, env).await, folder, is_shipped: false }
+    /// One of whom Tailscale says this.
+    async fn with(name: &str, status: &str, env: Env) -> Self {
+        Self::within(Folder::new(), name, status, env).await
+    }
+
+    /// One whose machine has something in it already.
+    async fn within(folder: Folder, name: &str, status: &str, env: Env) -> Self {
+        let env = [tailnet(&folder, name, status), env].concat();
+        Self { core: Core::start_with(&folder, env.clone()).await, folder, is_shipped: false, env }
     }
 
     /// One whose Boite did not change yet, where it is installed.
     async fn shipped(name: &str) -> Option<Self> {
         let folder = Folder::new();
-        let core = Core::shipped_with(&folder, tailnet(&folder, name)).await?;
-        Some(Self { folder, core, is_shipped: true })
+        let env = tailnet(&folder, name, NEAR);
+        let core = Core::shipped_with(&folder, env.clone()).await?;
+        Some(Self { folder, core, is_shipped: true, env })
     }
 
     /// Their Boite was off for as long as `meanwhile` takes. It comes back at another address.
     async fn away(self, meanwhile: impl Future<Output = ()>) -> Self {
-        let Self { folder, core, is_shipped } = self;
+        let Self { folder, core, is_shipped, env } = self;
         core.stop().await;
         meanwhile.await;
-        let env = tailnet(&folder, "");
         let core = if is_shipped {
-            Core::shipped_with(&folder, env).await.unwrap()
+            Core::shipped_with(&folder, env.clone()).await.unwrap()
         } else {
-            Core::start_with(&folder, env).await
+            Core::start_with(&folder, env.clone()).await
         };
-        Self { folder, core, is_shipped }
+        Self { folder, core, is_shipped, env }
     }
 
     async fn id(&self) -> String {
@@ -142,17 +185,20 @@ impl Person {
     }
 }
 
-fn tailnet(folder: &Folder, name: &str) -> Vec<(&'static str, String)> {
+fn tailnet(folder: &Folder, name: &str, status: &str) -> Env {
     let program = folder.path().join("tailscale");
-    fs::write(&program, TAILNET).unwrap();
-    fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
-    // The name goes with the machine: one that comes back has the same.
-    let known = folder.path().join("name");
-    if !name.is_empty() {
-        fs::write(&known, name).unwrap();
-    }
-    let name = fs::read_to_string(known).unwrap();
-    vec![("BOITE_TAILSCALE_CLI", program.to_string_lossy().into()), ("BOITE_MACHINE_NAME", name)]
+    fs::write(&program, TAILSCALE).unwrap();
+    host::make_program(&program).unwrap();
+    fs::write(program.with_extension("status"), status).unwrap();
+    vec![("BOITE_TAILSCALE_CLI", program.to_string_lossy().into()), ("BOITE_MACHINE_NAME", name.into())]
+}
+
+/// A link that says something else than the one it was.
+fn rewritten(link: &str, change: impl FnOnce(&mut Value)) -> String {
+    let (prefix, said) = link.split_once('#').unwrap();
+    let mut said: Value = serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(said).unwrap()).unwrap();
+    change(&mut said);
+    format!("{prefix}#{}", BASE64_URL_SAFE_NO_PAD.encode(said.to_string()))
 }
 
 /// One comes in with the invitation of the other. Gives their names.
@@ -308,7 +354,20 @@ async fn an_invitation_lets_one_person_in_once() {
     let why = |problem: api::Problem| problem.message;
     let by = |link: &str| json!({ "link": link });
     assert!(why(ada.core.refused::<Join>(by(&link)).await).contains("this core's own"));
-    assert!(why(bob.core.refused::<Join>(by("boite://contact#e30")).await).starts_with("link.v: expected 1 or 2"));
+    // The app tells by these words, and by the part they name, which of them it is.
+    for (broken, field, words) in [
+        ("https://example.test/#e30".into(), "link", "link: expected an invitation"),
+        ("boite://contact#so/damaged".into(), "link", "link: expected base64url JSON"),
+        ("boite://contact#e30".into(), "link.v", "link.v: expected 1 or 2"),
+        (rewritten(&link, |said| said["t"] = json!("short")), "link.token", "link.token: expected 64 hex"),
+        (rewritten(&link, |said| said["u"] = json!("ftp://desk")), "link.url", "link.url: expected "),
+        (rewritten(&link, |said| said["e"] = json!(1)), "link", "link: this invitation expired; ask for a new one"),
+    ] {
+        let problem = bob.core.refused::<Join>(by(&broken)).await;
+        assert!(problem.message.starts_with(words), "{}", problem.message);
+        assert_eq!((problem.code, &problem.data.unwrap()["field"]), (-32602, &json!(field)), "{words}");
+    }
+    assert_eq!(why(bob.core.refused::<AnyInvite>(json!({ "share": "yes" })).await), "share: expected true or false");
     bob.core.ask::<Join>(by(&link)).await;
     let spent =
         "Ada refused the join: token: this invitation was already used, cancelled or expired; ask for a new one";

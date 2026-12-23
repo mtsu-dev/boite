@@ -103,10 +103,11 @@ async fn a_child_on_another_machine_and_its_parent_still_know_each_other() {
     let more = json!({ "threadId": guest, "task": "more", "requestId": "3" });
     let why = core.refused::<team::Spawn>(more).await;
     assert!(why.message.contains("one level"), "{}", why.message);
+    core.stop().await;
 }
 
 /// A run of one step, which `child` works on.
-fn started_a_run(before: &Before, parent: ThreadId, child: ThreadId) {
+pub(super) fn started_a_run(before: &Before, parent: ThreadId, child: ThreadId) {
     let run = "wfr_00000000000000000001";
     let step = json!({ "id": "build", "task": "build it" });
     let one = json!({ "key": "build", "index": null, "label": "", "threadId": child, "providerId": null, "model": null,
@@ -235,7 +236,7 @@ async fn nothing_goes_on_by_itself() {
     assert_eq!(runs[0].nodes[0].instances[0].thread_id, Some(child));
     assert_eq!((seen.config.any_model, seen.config.profiles.len()), (Some(false), 1));
     let letters = seen.messages.iter().map(|letter| (&*letter.id, letter.status)).collect::<Vec<_>>();
-    assert_eq!(letters, [("one", LetterStatus::Delivered), ("other", LetterStatus::Expired)]);
+    assert_eq!(letters, [("one", LetterStatus::Uncertain), ("other", LetterStatus::Expired)]);
 
     let find = |section, id: String| core.call::<composer::Get>(Key { section, id });
     for (section, id) in [(Section::Inputs, parent.to_string()), (Section::Drafts, "draft".into())] {
@@ -288,4 +289,5 @@ async fn a_conversation_that_left_leads_where_it_went() {
     assert_eq!(row(gone)["machineMove"], left);
     assert_eq!(row(going)["machineMove"]["status"], "failed");
     assert_eq!(row(came)["moveNote"], note);
+    core.stop().await;
 }

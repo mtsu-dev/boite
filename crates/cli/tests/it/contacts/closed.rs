@@ -1,7 +1,7 @@
 //! What somebody else wrote is read in a closed room, and whatever its reader runs, it runs there. Where nothing closes
 //! a room these tests did not run, and say so.
 
-use super::{Person, letters::Desk, meet, shared::associate};
+use super::{NEAR, Person, letters::Desk, meet, shared::associate};
 use crate::{
     claude, codex,
     core::{repository, write},
@@ -84,7 +84,7 @@ async fn what_reads_a_letter_of_somebody_else_works_in_a_closed_room() {
     let said = ada.runs(&agent, "ls -a; cat src/main.rs; echo blue > colour.txt").await.unwrap();
     assert!(said.contains(r"one\ntwo\n") && !said.contains(".env"), "{said}");
     assert_eq!(fs::read_to_string(project.join("colour.txt")).unwrap(), "blue\n");
-    let home = ada.person.folder.path().canonicalize().unwrap();
+    let home = host::real(ada.person.folder.path()).unwrap();
     let line = format!("cat .env {0}/project/.env {0}/data/boite.db", home.display());
     let said = ada.runs(&agent, &line).await.unwrap_err();
     assert!(!said.contains(KEY) && said.contains(r#""stdout":"""#), "{said}");
@@ -107,7 +107,7 @@ async fn what_reads_a_letter_of_somebody_else_works_in_a_closed_room() {
     let (caller, ..) = Client::connect(&ada.core().url, &agent.token, "boite").await.unwrap();
     let options = vec!["Blue".into(), "Red".into()];
     let text = "Which one?".to_string();
-    let ask = AskParams { thread_id: ada.thread, text, options, multiple: false, open: None, decision: None };
+    let ask = AskParams { thread_id: ada.thread, text, options, multiple: json!(false), open: None, decision: None };
     caller.call::<questions::Ask>(&ask).await.unwrap_err();
     assert!(ada.deeds(&id).await.iter().any(|deed| deed["reason"] == "unsupported-tool"));
 
@@ -161,7 +161,7 @@ async fn codex_reads_a_letter_in_its_room() {
     let Some(set) = codex::Set::open([vec![run], vec![Say::Text("The dark one.")]]).await else { return };
     let env = set.env().collect::<Vec<_>>();
     let codex::Set { folder, stage } = set;
-    reads_a_letter(Person::with(folder, "Ada", env).await, "codex", &stage).await;
+    reads_a_letter(Person::within(folder, "Ada", NEAR, env).await, "codex", &stage).await;
 }
 
 #[tokio::test]
@@ -173,12 +173,12 @@ async fn claude_code_reads_a_letter_in_its_room() {
     let script = [vec![run], vec![Say::Text("The dark one.")]];
     let Some((folder, stage)) = claude::set(script).await else { return };
     // Settings are not read in a closed room, so its login is where Claude Code itself keeps one.
-    let login = json!({ "claudeAiOauth": { "accessToken": "sk-ant-oat01-made-up", "refreshToken": "made-up",
-        "expiresAt": Time::now() + Duration::from_secs(36_000), "scopes": ["user:inference", "user:profile"],
-        "subscriptionType": "max" } });
+    // One that cannot be renewed: nobody would answer that.
+    let login = json!({ "claudeAiOauth": { "accessToken": "sk-ant-oat01-made-up", "scopes": ["user:inference"],
+        "expiresAt": 9_999_999_999_999_u64 } });
     write(&folder.path().join("home/.claude"), ".credentials.json", login.to_string());
     let env = claude::env(&folder, &stage, "").collect::<Vec<_>>();
-    reads_a_letter(Person::with(folder, "Ada", env).await, "claude", &stage).await;
+    reads_a_letter(Person::within(folder, "Ada", NEAR, env).await, "claude", &stage).await;
 }
 
 /// The model of the tests answers as no reviewer does, so nothing is found. That is said, and ends nothing.

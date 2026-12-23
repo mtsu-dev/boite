@@ -11,7 +11,7 @@ pub mod protected;
 mod tests;
 
 use crate::{
-    Codec, Command, Event, Failure, Launch, Out, Outcome, Prompt, Session, TOKEN,
+    Codec, Command, Event, Failure, Launch, Out, Outcome, Prompt, Session, TOKEN, cache,
     read::{list, task, text},
     rpc::{Fault, Message, Rpc, notify, refuse},
 };
@@ -205,6 +205,10 @@ impl Acp {
     /// The agent is done with a prompt. The turn goes on if words were added to it that it does not have.
     fn prompted(&mut self, told: &Value, stopped: bool, out: &mut Out) {
         self.spend(&told["usage"], out);
+        let model = self.session.model.as_deref().filter(|_| self.about["agentInfo"]["name"] == "OpenCode");
+        if let Some(cached) = model.and_then(cache::opencode) {
+            out.event(Event::Cached(Some(cached)));
+        }
         if let Some(failure) = self.agent.failure(&take(&mut self.held)) {
             self.finish(failure, out);
         } else if !stopped && !self.waiting.is_empty() {

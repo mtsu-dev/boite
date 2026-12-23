@@ -246,7 +246,7 @@ pub fn trust(tx: &mut Tx, ThreadParams { thread_id: thread }: ThreadParams) -> R
 /// The letters of contacts that no agent read yet, the oldest first.
 fn waiting(db: &Db, of: &str, one: String) -> Result<Vec<Letter>> {
     let sql =
-        "WHERE status = 'queued' AND data ->> '$.to.coreId' = 'local' AND data ->> '$.contact.coreId' IS NOT NULL";
+        "WHERE status = 'received' AND data ->> '$.to.coreId' = 'local' AND data ->> '$.contact.coreId' IS NOT NULL";
     let mut all = letters::all(db, &format!("{sql} AND {of} ORDER BY seq"), [one])?;
     let now = Time::now();
     all.retain(|letter| letter.expires_at > now);
@@ -296,7 +296,7 @@ pub fn decide(tx: &mut Tx, DecideMailParams { id, accept }: DecideMailParams) ->
     }
     let letter = letters::find(tx, &id)?;
     let letter =
-        letter.filter(|it| mail::is_outside(it) && it.status == LetterStatus::Queued && it.expires_at > tx.now);
+        letter.filter(|it| mail::is_outside(it) && it.status == LetterStatus::Received && it.expires_at > tx.now);
     let thread = letter.as_ref().map(|letter| reader(tx, letter)).transpose()?.flatten();
     let (Some(letter), Some(thread)) = (letter, thread) else { return Err(Error::Invalid(NOT_HELD.into())) };
     if !waits(tx, &letter, &thread)? {

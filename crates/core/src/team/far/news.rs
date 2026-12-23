@@ -115,7 +115,7 @@ async fn stop(app: &'static App, to: &Member) -> Result<()> {
         }
         // That was all that was left of those whose parent is gone.
         let gone = "DELETE FROM away WHERE data ->> 'stop' IS NULL AND parent NOT IN (SELECT id FROM threads)
-                      AND parent NOT IN (SELECT id FROM trash)";
+                      AND parent NOT IN (SELECT id FROM trash UNION ALL SELECT id FROM shelved)";
         tx.execute(gone, []).map(drop)
     })
 }
@@ -208,7 +208,7 @@ fn take_in(tx: &mut Tx, from: &Member, report: Report) -> Result<()> {
 fn close(tx: &mut Tx, away: &Away, child: ThreadId) -> Result<()> {
     let needs = away.state.iter().flat_map(|state| &state.needs_input);
     let open: Vec<_> = needs.map(|need| name(child, &format!("question:{}", need.id()))).collect();
-    let asked = "WHERE sender = ?1 AND reader = ?2 AND status = 'queued' AND data ->> 'origin' = 'question'";
+    let asked = "WHERE sender = ?1 AND reader = ?2 AND status = 'received' AND data ->> 'origin' = 'question'";
     for letter in letters::all(tx, asked, (child, away.parent))? {
         if !open.contains(&letter.id) {
             letters::withdraw(tx, &letter.id, "The question closed before it was delivered")?;

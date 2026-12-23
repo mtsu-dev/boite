@@ -1,5 +1,7 @@
 //! What differs from one system to another. Each file offers the same functions.
 
+#[cfg(not(target_os = "linux"))]
+mod came;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -141,6 +143,6 @@ pub fn spawn(mut command: Command, memory: Option<u64>) -> io::Result<Started> {
 /// A short name for a data folder, the same whoever asks and however the path is written.
 fn short_name(dir: &Path) -> io::Result<String> {
     let mut hash = DefaultHasher::new();
-    dir.canonicalize()?.hash(&mut hash);
+    real(dir)?.hash(&mut hash);
     Ok(format!("{:016x}", hash.finish()))
 }

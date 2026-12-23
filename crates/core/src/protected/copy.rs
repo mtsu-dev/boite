@@ -56,7 +56,7 @@ impl Copy {
             refuse!("execution.checkout: credential directories cannot contain the checkout");
         }
         host::private_folder(scratch)?;
-        let scratch = scratch.canonicalize()?;
+        let scratch = host::real(scratch)?;
         let root = scratch.join("checkout");
         host::private_folder(&root)?;
         let (files, folders) = (BTreeMap::new(), BTreeMap::new());
@@ -149,7 +149,7 @@ pub fn identity(real: &Path, look: &Look) -> String {
 
 /// A path without a link in it, as this system writes one.
 pub fn plain(path: &Path) -> Option<PathBuf> {
-    let real = path.canonicalize().ok()?;
+    let real = host::real(path).ok()?;
     let text = real.to_string_lossy();
     // Windows puts a mark before a path it was asked to make plain.
     Some(text.strip_prefix(r"\\?\").filter(|rest| !rest.starts_with("UNC")).map_or_else(|| real.clone(), PathBuf::from))

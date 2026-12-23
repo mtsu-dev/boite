@@ -4,7 +4,7 @@
 //! no other file, no network, no process, no variable. Each system has walls of its own. Where there are none, or where
 //! they do not hold, the room says why and nothing ever runs without it.
 
-use crate::os::Walls;
+use crate::os::{self, Walls};
 use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -43,7 +43,7 @@ impl Sandbox {
     pub fn command(&self, program: &str, args: &[String], cwd: &Path) -> Result<Command> {
         let Room { folder, shown_at, .. } = &self.room;
         let real = cwd.strip_prefix(shown_at).ok().map(|inside| folder.join(inside));
-        let is_plain = |real: &PathBuf| real.canonicalize().is_ok_and(|found| found == *real) && real.is_dir();
+        let is_plain = |real: &PathBuf| os::real(real).is_ok_and(|found| found == *real) && real.is_dir();
         match real.filter(is_plain) {
             Some(real) => self.walls.command(&self.room, program, args, cwd, &real),
             None => bail!("execution.cwd: expected a real directory in the captured checkout"),
@@ -75,7 +75,7 @@ mod tests {
         let scratch = std::env::temp_dir().join(format!("boite-room-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&scratch);
         fs::create_dir_all(scratch.join("project")).unwrap();
-        let scratch = scratch.canonicalize().unwrap();
+        let scratch = os::real(scratch).unwrap();
         let folder = scratch.join("project");
         fs::write(folder.join("kept.txt"), "kept").unwrap();
         fs::write(scratch.join("outside.txt"), "secret").unwrap();

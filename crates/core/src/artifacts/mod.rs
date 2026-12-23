@@ -58,6 +58,9 @@ async fn prove(ctx: Ctx, asked: ProveParams) -> Result<Message> {
     spawn_blocking(move || {
         let mut parts = vec![ctx.app.read(|view| proof::find(view, &asked))?];
         if let Some(path) = &asked.path {
+            if path.trim().is_empty() {
+                return proof::invalid("path", "expected a file of the folder of the conversation");
+            }
             parts.push(kept(ctx.app, &cwd, path)?);
         }
         ctx.app.write(|tx| say_now(tx, thread, &parts))

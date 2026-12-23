@@ -26,21 +26,24 @@ use crate::{
     router::Routes,
     settings::settings,
     store::{Db, Document, Tx},
-    wakes,
+    turns, wakes,
 };
+pub use api::talk::Config;
 use api::{
     ThreadId, Time,
-    letters::{Address, HERE, Letter, Mode, Origin},
+    letters::{Address, HERE, Letter, LetterStatus, Mode, Origin},
     settings::Reach,
     talk::{
-        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
-        Search, Seen, Send, Talk, Unarchive, Wait,
+        Changed, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation, Search, Seen,
+        Send, Talk, Unarchive, Wait,
     },
     threads::{Thread, ThreadParams},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+const OFF: &str = "Coordination disabled";
+const NEAR: &str = "Cross-project or cross-machine coordination disabled";
 const HOUR: Duration = Duration::from_secs(60 * 60);
 /// How many letters a person sees.
 const SHOWN: u32 = 100;
@@ -77,6 +80,11 @@ fn keep(tx: &mut Tx, thread: ThreadId, kept: &Kept) -> Result<()> {
     Ok(())
 }
 
+/// Takes over what a conversation allowed in the core before this one.
+pub fn take_over(tx: &mut Tx, thread: ThreadId, config: Config, stopped: bool) -> Result<()> {
+    Kept { stopped: stopped && config.paused, config }.put(tx, thread)
+}
+
 pub fn config(db: &Db, thread: ThreadId) -> Result<Config> {
     Ok(Kept::of(db, thread)?.config)
 }
@@ -97,17 +105,39 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
     if config.paused {
         wakes::forget(tx, thread_id)?;
     }
+    let (is_off, is_near) = (config.mode == Mode::Off, !config.remote);
     keep(tx, thread_id, &Kept { config, stopped: false })?;
-    // What it no longer hears is not heard later either.
-    for letter in letters::all(tx, "WHERE reader = ?1 AND status = 'queued'", [thread_id])? {
-        if !letters::is_family(&letter)
-            && let Some(why) = kept_out(tx, &letter, &tx.get(thread_id)?)?
-        {
-            letters::reject(tx, &letter, &why)?;
+    letters::recall(tx, thread_id)?;
+    if is_off || is_near {
+        // What it no longer hears or says is not heard later either.
+        close(tx, thread_id, if is_off { OFF } else { NEAR })?;
+    }
+    turns::read_letters(tx, thread_id)?;
+    Ok(told(tx.app, tx.caller, talk(tx, thread_id)?))
+}
+
+/// Rejects the letters on their way from and to a conversation that may be so no longer.
+fn close(tx: &mut Tx, thread: ThreadId, why: &str) -> Result<()> {
+    let open = "WHERE (reader = ?1 OR sender = ?1) AND status IN ('queued', 'received', 'uncertain') ORDER BY seq";
+    let mut open = letters::all(tx, open, [thread])?;
+    open.retain(|letter| !letters::is_family(letter));
+    for letter in open {
+        let reader = letter.to.thread_id.thread().filter(|_| letter.to.core_id == HERE);
+        let is_out = match reader.map(|id| tx.find::<Thread>(id)).transpose()?.flatten() {
+            Some(to) => kept_out(tx, &letter, &to)?.is_some(),
+            None => true,
+        };
+        if !is_out {
+            continue;
+        }
+        if let Some(reader) = reader {
+            letters::recall(tx, reader)?;
+        }
+        if letters::find(tx, &letter.id)?.is_some_and(|letter| letter.status != LetterStatus::Uncertain) {
+            letters::reject(tx, &letter, why)?;
         }
     }
-    crate::turns::read_letters(tx, thread_id)?;
-    Ok(told(tx.app, tx.caller, talk(tx, thread_id)?))
+    Ok(())
 }
 
 /// A person stopped its agent: letters do not wake it before that person writes again.

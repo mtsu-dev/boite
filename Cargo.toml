@@ -30,6 +30,7 @@ getrandom = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+if-addrs = "0.15"
 if-watch = { version = "3", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # A small server or a container has no time zones of its own.
@@ -42,7 +43,7 @@ regex = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 serde_path_to_error = "0.1"
 sha2 = { version = "0.10", default-features = false }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }

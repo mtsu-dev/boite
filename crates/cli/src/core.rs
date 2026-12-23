@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use boite_core::{
-    import::Import,
+    import::{Import, Mode},
     server::{self, Ending, Start},
     update,
 };
@@ -43,10 +43,10 @@ fn read<'a>(typed: &[&'a str]) -> Result<(PathBuf, Start<'a>)> {
             },
             "--import" => {
                 let folder = Path::new(value().context("--import expects a data folder")?);
-                start.import = Some(Import { folder, identity: false });
+                start.import = Some(Import { folder, mode: Mode::Trial });
             }
             "--take-identity" => {
-                start.import.as_mut().context("--take-identity goes after --import <folder>")?.identity = true;
+                start.import.as_mut().context("--take-identity goes after --import <folder>")?.mode = Mode::Machine;
             }
             // A service outlives the release that its command was written for.
             unknown if unknown.starts_with('-') => eprintln!("boite-core: {unknown} means nothing to this Boite"),

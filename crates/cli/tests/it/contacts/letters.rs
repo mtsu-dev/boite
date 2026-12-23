@@ -41,7 +41,7 @@ impl Desk {
         ThreadParams { thread_id: self.thread }
     }
 
-    async fn state(&self) -> Value {
+    pub async fn state(&self) -> Value {
         self.person.core.call::<AsItIs<Get>>(Empty {}).await
     }
 

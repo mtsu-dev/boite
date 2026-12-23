@@ -1,0 +1,119 @@
+//! One child of the host: what it wrote that the core has not saved, and what it uses.
+
+use super::Event;
+use crate::{
+    frame::{Load, Status},
+    os::{Group, Screen, Usage},
+};
+use bytes::Bytes;
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    thread::available_parallelism,
+    time::{Duration, Instant, SystemTime},
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
+};
+
+/// A share of the processor over less than this says nothing: the last one stands.
+const MOMENT: Duration = Duration::from_millis(400);
+
+pub struct Child {
+    pub status: Status,
+    pub group: Arc<Group>,
+    pub screen: Option<Screen>,
+    pub since: SystemTime,
+    pub load: Load,
+    /// When it was measured, and how long it had kept a processor by then.
+    pub measured: (Instant, Duration),
+    pub input: Option<mpsc::UnboundedSender<Bytes>>,
+    /// What it wrote and the core has not acknowledged, oldest first.
+    pub unread: VecDeque<Bytes>,
+    pub unread_from: u64,
+    pub room: Arc<Semaphore>,
+    /// Whether the connected core asked for its output.
+    pub followed: bool,
+}
+
+impl Child {
+    pub fn is_running(&self) -> bool {
+        self.status.exit.is_none()
+    }
+
+    pub fn load(&mut self, Usage { processes, busy, memory }: Usage) -> Load {
+        let (now, (then, before)) = (Instant::now(), self.measured);
+        if now - then > MOMENT {
+            let processors = available_parallelism().map_or(1, usize::from) as f32;
+            // A process nobody waited for takes its time with it: the total can go down.
+            let share = busy.saturating_sub(before).as_secs_f32() / (now - then).as_secs_f32() / processors;
+            // One decimal is all a screen shows.
+            let cpu_percent = (share * 1000.0).round() / 10.0;
+            self.load = Load { processes, cpu_percent, memory };
+            self.measured = (now, busy);
+        }
+        self.load
+    }
+
+    pub fn write(&mut self, at: u64, bytes: Bytes) {
+        let known = self.status.received.saturating_sub(at).min(bytes.len() as u64) as usize;
+        let new = bytes.slice(known..);
+        self.status.received += new.len() as u64;
+        if let Some(input) = &self.input {
+            let _ = input.send(new);
+        }
+    }
+
+    /// What it wrote from `from` on, in the pieces it came in.
+    pub fn since(&self, from: u64) -> Vec<(u64, Bytes)> {
+        let mut at = self.unread_from;
+        let mut pieces = vec![];
+        for piece in &self.unread {
+            let end = at + piece.len() as u64;
+            if end > from {
+                let skip = from.saturating_sub(at);
+                pieces.push((at + skip, piece.slice(skip as usize..)));
+            }
+            at = end;
+        }
+        pieces
+    }
+
+    pub fn forget(&mut self, upto: u64) {
+        while let Some(piece) = self.unread.front() {
+            let end = self.unread_from + piece.len() as u64;
+            if end > upto {
+                return;
+            }
+            self.room.add_permits(piece.len());
+            self.unread_from = end;
+            self.unread.pop_front();
+        }
+    }
+}
+
+/// Passes on what a pipe says, as it comes. `room` is what may be in flight before the writer has to wait.
+pub async fn follow(
+    mut pipe: impl AsyncRead + Unpin,
+    events: mpsc::Sender<Event>,
+    room: Arc<Semaphore>,
+    event: impl Fn(Bytes, OwnedSemaphorePermit) -> Event,
+) {
+    let mut buffer = vec![0; 64 << 10];
+    while let Ok(count @ 1..) = pipe.read(&mut buffer).await {
+        // The semaphore closes only with the host.
+        let Ok(taken) = room.clone().acquire_many_owned(count as u32).await else { return };
+        if events.send(event(Bytes::copy_from_slice(&buffer[..count]), taken)).await.is_err() {
+            return;
+        }
+    }
+}
+
+pub async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::UnboundedReceiver<Bytes>) {
+    while let Some(bytes) = pending.recv().await {
+        if pipe.write_all(&bytes).await.is_err() || pipe.flush().await.is_err() {
+            return;
+        }
+    }
+}

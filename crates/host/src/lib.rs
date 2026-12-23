@@ -12,28 +12,34 @@
 //! - [`sandbox`] is a closed room for the commands of somebody who is not at this machine.
 //! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
 //! - [`command`] runs a short command such as `git status`, directly, with no host involved.
+//! - [`hand`] gives a secret to a program where the system keeps each conversation in a box.
 //! - `os` is the only place that differs from one system to another.
 
 mod client;
 mod command;
 pub mod desktop;
 mod frame;
+mod hand;
 pub mod machine;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
+mod removal;
 pub mod sandbox;
 pub mod server;
 pub mod speech;
 pub mod windows;
 
 pub use client::{Child, Host, Output};
-pub use command::{Captured, Finished, capture, command, locate, run};
+pub use command::{Captured, Finished, capture, command, locate, locate_program, run};
 pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status, VERSION as PROTOCOL};
+pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, Firewall, Kind, Look, Tree, browsers, can_write, chat_apps, conpty, dial, drive,
-    graphics, identity, link_file, link_folder, look, look_at, make_file, make_program, open_itself, path_of, place,
-    private_file, private_folder, room, share_memory, shell, start_key, trade, turn_into,
+    graphics, hold, identity, is_at, is_only_name, keepers, launcher, link_file, link_folder, look, look_at, make_file,
+    make_program, open_itself, path_of, place, private_file, private_folder, real, room, share_memory, shell,
+    start_key, trade, turn_into,
 };
+pub use removal::remove_folder;
 pub use server::AHEAD;

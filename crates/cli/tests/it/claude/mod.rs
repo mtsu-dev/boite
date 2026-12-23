@@ -3,7 +3,6 @@
 //! It has a login of its own in the test's folder, made up, and speaks to the [`Stage`] alone. Where `claude` is not
 //! installed, the tests pass and say so.
 
-#[cfg(unix)]
 mod hooks;
 mod sessions;
 
@@ -49,6 +48,8 @@ pub async fn set(script: impl IntoIterator<Item = Line>) -> Option<(Folder, Stag
     } });
     fs::create_dir_all(folder.path().join("home/.claude")).unwrap();
     fs::write(folder.path().join("home/.claude/settings.json"), settings.to_string()).unwrap();
+    // The core refuses an account without its login. The agent goes by the token above.
+    fs::write(folder.path().join("home/.claude/.credentials.json"), "{}").unwrap();
     Some((folder, stage))
 }
 
@@ -93,8 +94,12 @@ impl Scene {
 
     async fn reply(&self, asked: &questions::Question, option_ids: &[&str], text: Option<&str>) {
         let option_ids = option_ids.iter().map(ToString::to_string).collect();
-        let answer = questions::QuestionAnswer { option_ids, text: text.map(str::to_string), value: None };
-        let params = questions::AnswerParams { thread_id: self.thread.id, question_id: asked.id, answer };
+        let answer = questions::QuestionAnswer {
+            option_ids,
+            text: text.map(str::to_string),
+            ..questions::QuestionAnswer::default()
+        };
+        let params = questions::AnswerParams::new(self.thread.id, asked.id, answer);
         self.core.call::<questions::Answer>(params).await;
     }
 

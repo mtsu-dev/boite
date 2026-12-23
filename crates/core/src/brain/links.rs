@@ -186,7 +186,7 @@ fn is_there(path: &Path) -> bool {
 }
 
 fn leads_to(link: &Path, source: &Path) -> bool {
-    let is_same = || Some(link.canonicalize().ok()? == source.canonicalize().ok()?);
+    let is_same = || Some(host::real(link).ok()? == host::real(source).ok()?);
     fs::read_link(link).is_ok_and(|to| to == source || is_same() == Some(true))
 }
 

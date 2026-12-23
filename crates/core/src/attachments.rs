@@ -14,7 +14,9 @@ mod picture;
 pub use copies::given;
 pub use holds::{all_held, forget_thread, hold, hold_all, hold_too, let_go, name, path, review};
 pub use incoming::{Incoming, forget};
-pub use keep::{copy, write};
+pub use keep::{copy, share, write};
+pub use limits::weight;
+pub use picture::measure;
 
 use holds::{erase, held};
 use keep::store;
@@ -22,6 +24,7 @@ use keep::store;
 use crate::{
     App,
     error::{Error, Result, refuse},
+    messages::Place,
     providers::models,
     router::Routes,
     store::Db,
@@ -31,10 +34,11 @@ use api::{
     accounts::Account,
     attachments::{Append, Begin, Cancel, Images, ImagesParams, LARGEST, Read, Release, Sent, Supported, Upload},
     composer::Named,
-    messages::{Attachment, Kind, Outline},
+    messages::{Attachment, File, Image, Kind, Outline, Part},
     projects::Project,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
+use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -58,7 +62,8 @@ pub fn routes(routes: &mut Routes) {
         view.get::<Project>(project_id)?;
         let provider = view.app.providers.get(&provider_id)?;
         if view.get::<Account>(account_id)?.provider_id != provider.id {
-            return Err(Error::Invalid(format!("accountId: expected an account of {}", provider.name)));
+            let data = json!({ "field": "accountId", "expected": provider.id });
+            return Err(Error::Wrong(format!("accountId: expected an account of {}", provider.name), data));
         }
         Ok(Supported { supported: models::blind(view, &provider, account_id, model.as_deref())?.is_none() })
     });
@@ -128,6 +133,9 @@ fn is_named(data: &str) -> bool {
 
 /// Has the core keep the files of a prompt before it is said: from here on, all of them are named.
 pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String>]) -> Result<()> {
+    if !sent.is_empty() && sent.len() != files.len() {
+        refuse!("attachment upload IDs must align with attachments: expected a string or null for every attachment");
+    }
     for (file, id) in files.iter_mut().zip(sent) {
         let Some(id) = id else { continue };
         let Some(stored) = app.read(|view| Stored::find(view, id))? else {
@@ -215,6 +223,18 @@ pub fn load(files: &mut [agents::Attachment]) -> Result<()> {
         if let agents::Attachment::Image { path, data, .. } = file {
             *data = encoded(Path::new(path))?;
         }
+    }
+    Ok(())
+}
+
+/// Gives a part that names a file the bytes of it, unless they are gone.
+pub fn fill(app: &App, db: &Db, place: Place, part: &mut Part) -> Result<()> {
+    if let Part::Image(Image { data, outline, .. }) | Part::File(File { data, outline, .. }) = part
+        && outline.data_deferred == Some(true)
+        && let Some(file) = held(db, place)?.filter(|file| file.bytes() <= LARGEST)
+        && let Ok(bytes) = encoded(&file.path(app))
+    {
+        (*data, *outline) = (bytes, Outline::default());
     }
     Ok(())
 }

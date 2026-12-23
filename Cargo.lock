@@ -577,6 +577,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "jiff",
  "ring",
  "rusqlite",
  "serde",
@@ -617,6 +618,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "if-addrs",
  "if-watch",
  "image",
  "jiff",
@@ -649,6 +651,7 @@ dependencies = [
  "base64",
  "bytes",
  "getrandom 0.4.4",
+ "libc",
  "libloading",
  "rustix 1.1.6",
  "serde",
@@ -3694,6 +3697,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

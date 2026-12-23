@@ -13,7 +13,7 @@ use crate::{
 };
 use api::{
     MessageId, ThreadId, Time,
-    messages::{List, ListParams, Part, Role},
+    messages::{Light, List, ListParams, Part, Role},
     questions::{QuestionAnswer, QuestionOption},
     threads::Thread,
 };
@@ -59,8 +59,8 @@ impl Export {
 
     /// Reads what comes before that message, or the last ones.
     pub fn read(mut self, link: &Link, before: Option<MessageId>) {
-        let limit = Some(PAGE);
-        let params = ListParams { thread_id: self.thread, before, after: None, from: None, limit, max_bytes: None };
+        let (thread_id, limit, light) = (self.thread, Some(PAGE), Light::default());
+        let params = ListParams { thread_id, before, after: None, from: None, limit, max_bytes: None, light };
         link.ask::<List>(params, move |answer| {
             self.messages.splice(0..0, page(&answer.messages));
             News::Exported(Box::new(self), answer.before)
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn a_question_is_said_with_its_answer() {
         let option = |id: &str, label: &str| QuestionOption { id: id.into(), label: label.into(), description: None };
-        let answer = QuestionAnswer { option_ids: vec!["b".into()], text: Some("soon".into()), value: None };
+        let answer = QuestionAnswer { option_ids: vec!["b".into()], text: Some("soon".into()), ..Default::default() };
         let text = asked(Words::of("en"), "Which one?", &[option("a", "This"), option("b", "That")], Some(&answer));
         assert_eq!(text, "Which one?\n- This\n- That\nAnswer: That\nsoon");
         assert_eq!(quoted(Words::of("fr"), ERROR, "a <b>\n*c*"), "**Erreur**\n\n> a &lt;b&gt;\n> \\*c\\*");

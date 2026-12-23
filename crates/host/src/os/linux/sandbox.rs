@@ -4,7 +4,7 @@
 use super::filter::filter;
 use crate::{
     command::{Captured, capture, locate},
-    os::{Look, look},
+    os::{Look, look, real},
     sandbox::{Room, overlap},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -60,7 +60,7 @@ impl Walls {
         }
         ensure!(!public(&room.shown_at), "execution.checkout: project must be outside the public system toolchain");
         let bwrap = launcher().context("execution.linux.bwrap: bubblewrap >= 0.13.1 is required; install the userspace helper described in docs/internals/contacts.md")?;
-        let bwrap = bwrap.canonicalize().context("execution.linux.bwrap: the launcher cannot be found")?;
+        let bwrap = real(bwrap).context("execution.linux.bwrap: the launcher cannot be found")?;
         let (seen, mode) = (look(&bwrap)?, fs::metadata(&bwrap)?.permissions().mode());
         if !seen.is_file() || mode & 0o111 == 0 || mode & 0o6000 != 0 {
             bail!("execution.linux.bwrap: expected an executable without setuid/setgid permissions");
@@ -97,7 +97,7 @@ impl Walls {
         command.arg("--clearenv");
         for path in PUBLIC.map(Path::new) {
             // A system whose `/bin` is a link keeps it so.
-            match path.canonicalize() {
+            match real(path) {
                 Ok(real) if real == path => command.arg("--ro-bind").args([path, path]),
                 Ok(real) => command.arg("--symlink").args([real.as_path(), path]),
                 Err(_) => continue,

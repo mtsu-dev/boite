@@ -7,7 +7,7 @@ use crate::{
     error::{Error, Result},
     group,
     hub::{Frame, Outgoing, To},
-    origin,
+    origin, turns,
 };
 use api::{
     PROTOCOL, Request as Call, close,
@@ -109,8 +109,10 @@ async fn converse(
     let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
         let (client, outgoing) = hub.join(caller, key.clone(), is_sealed);
-        if program.name == "shell" {
-            hub.is_desktop(client, near);
+        match &*program.name {
+            "shell" => hub.is_desktop(client, near),
+            "plugin" if caller == crate::Caller::Owner => hub.is_plugin(client),
+            _ => {}
         }
         if let Some(origin) = hub.origin(client) {
             *origin = origin::of(caller, &program, near);
@@ -153,6 +155,7 @@ async fn converse(
         }
     }
     server.app.hub.lock().leave(client);
+    turns::show(server.app, client, None, false);
     group::presence(server.app, caller);
     attachments::forget(server.app, client);
     server.app.news.notify_one();

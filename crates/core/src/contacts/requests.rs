@@ -2,7 +2,7 @@
 //! an agent here asks goes to the contact at once, and what became of it comes back as a letter. One of a contact waits
 //! here until the owner decided.
 
-use super::{Known, answers, call, changed, dashed, find, get, list, mail, reach, relations, repository, tier};
+use super::{Known, call, changed, dashed, find, list, mail, notice::tell_asker, reach, relations, repository, tier};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -12,10 +12,7 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    contacts::{
-        AskParams, DECIDED, DecideParams, Decider, Direction, FollowUp, IdParams, Outcome, Project, Request, Taken,
-        Target, Want,
-    },
+    contacts::{AskParams, DECIDED, Direction, FollowUp, Outcome, Request, Target, Want},
     is_false,
     letters::{Address, Correspondent, Letter, LetterStatus, Origin},
     none,
@@ -72,7 +69,7 @@ impl Kept {
     }
 
     /// What is shown of it. Nobody but the owner settles one here.
-    fn view(self) -> Request {
+    pub fn view(self) -> Request {
         let is_theirs = self.shown.direction == Direction::In && self.shown.status == Outcome::Pending;
         Request { stage: self.shown.stage.filter(|_| !is_theirs), ..self.shown }
     }
@@ -353,67 +350,7 @@ pub fn late(tx: &mut Tx) -> Result<()> {
     if let Some(next) = next {
         timers::set(tx, &timers::Timer::Asks, next)?;
     }
-    over.iter().try_for_each(|request| answers::tell_asker(tx, request, &[]))
-}
-
-pub fn cancel(tx: &mut Tx, IdParams { id }: IdParams) -> Result<Taken> {
-    let is_it = |request: &Kept| request.shown.id == id && request.shown.direction == Direction::Out;
-    let Some(before) = all(tx)?.into_iter().find(is_it) else {
-        let why = "id: expected an outgoing request of this machine; see the Contacts page";
-        return Err(Error::Invalid(why.into()));
-    };
-    if before.shown.status != Outcome::Pending {
-        return Ok(Taken { cancelled: false });
-    }
-    let (now, known) = (tx.now, find(tx, &before.shown.core_id)?);
-    edit(tx, &id, |request| {
-        (request.shown.status, request.shown.decided_at) = (Outcome::Cancelled, Some(now));
-        request.shown.stage = None;
-        (request.pending_send, request.pending_cancel) = (false, known.is_some());
-    })?;
-    if let Some(known) = known {
-        say(tx, &known)?;
-    }
-    Ok(Taken { cancelled: true })
-}
-
-/// The owner answers one of a contact: with a project, or not.
-pub fn decide(tx: &mut Tx, asked: DecideParams) -> Result<Request> {
-    let DecideParams { id, accept, project_id, thread_id, reason } = asked;
-    if accept {
-        super::check(tx)?;
-    }
-    let is_it = |request: &Kept| request.shown.id == id && request.shown.direction == Direction::In;
-    let before = all(tx)?.into_iter().find(is_it).filter(|request| request.shown.status == Outcome::Pending);
-    let Some(before) = before else {
-        return Err(Error::Invalid("id: expected a pending request from a contact".into()));
-    };
-    let known = get(tx, &before.shown.core_id)?;
-    let (mut project, mut why) = (None, None);
-    if !accept {
-        let reason = reason.filter(|reason| !reason.is_empty()).map(|reason| words::text("reason", &reason, 500, true));
-        why = Some(reason.transpose()?.unwrap_or_else(|| "The owner declined this request.".into()));
-    } else if thread_id.is_some() {
-        // A mochi puts them in touch, and the owner in its place.
-        let why = "contacts.decide.threadId: expected a request for a thread, on a core with a Contacts mochi";
-        return Err(Error::Invalid(why.into()));
-    } else {
-        let Some(id) = project_id else {
-            return Err(Error::Invalid("projectId: expected the unarchived project to open".into()));
-        };
-        let opened = reach::grant(tx, &known.core_id, &id, None)?;
-        project = Some(Project { id, name: words::start(&opened.name, 200) });
-    }
-    let now = tx.now;
-    let request = edit(tx, &id, |request| {
-        request.shown.status = if accept { Outcome::Accepted } else { Outcome::Refused };
-        (request.shown.decided_by, request.shown.decided_at) = (Some(Decider::Owner), Some(now));
-        (request.shown.project, request.shown.reason) = (project, why);
-        (request.shown.stage, request.shown.plan) = (None, None);
-        request.pending_send = true;
-    })?;
-    say(tx, &known)?;
-    Ok(request.unwrap_or(before).view())
+    over.iter().try_for_each(|request| tell_asker(tx, request, &[]))
 }
 
 /// The owner calls the contact something else.

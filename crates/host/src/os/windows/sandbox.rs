@@ -4,7 +4,7 @@
 use super::wide;
 use crate::{
     command::{Captured, capture},
-    os::{Look, look},
+    os::{Look, look, real},
     sandbox::{Room, overlap},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -41,7 +41,7 @@ impl Walls {
 
     pub async fn raise(room: &Room) -> Result<Self> {
         let helper = program().context("execution.windows.helper: protected-tool.exe is required; build the userspace helper described in docs/internals/contacts.md")?;
-        let helper = helper.canonicalize().context("execution.windows.helper: the helper cannot be found")?;
+        let helper = real(helper).context("execution.windows.helper: the helper cannot be found")?;
         let seen = look(&helper)?;
         ensure!(seen.is_file(), "execution.windows.helper: expected a canonical native helper executable");
         let windows = windows()?;
@@ -111,7 +111,7 @@ impl Walls {
             path = room.folder.join(inside);
         }
         let is_exe = path.extension().is_some_and(|end| end.eq_ignore_ascii_case("exe"));
-        let found = path.canonicalize().map(|found| plain(&found)).unwrap_or_default();
+        let found = real(path).unwrap_or_default();
         let is_public = found.starts_with(&system) || found.starts_with(plain(&room.folder));
         if !is_exe || !is_public || !look(&found)?.is_file() {
             bail!(
@@ -170,7 +170,7 @@ impl Walls {
 pub fn place(wanted: &Path) -> Result<PathBuf> {
     let windows = windows()?;
     let drive = windows.components().next();
-    let is_near = |path: &PathBuf| path.canonicalize().is_ok_and(|real| plain(&real).components().next() == drive);
+    let is_near = |path: &PathBuf| real(path).is_ok_and(|real| real.components().next() == drive);
     let local = env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("Temp"));
     let places = [Some(wanted.to_path_buf()), Some(env::temp_dir()), local];
     let place = places.into_iter().flatten().find(is_near);
@@ -179,7 +179,7 @@ pub fn place(wanted: &Path) -> Result<PathBuf> {
 
 fn windows() -> Result<PathBuf> {
     let folder = env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), PathBuf::from);
-    Ok(plain(&folder.canonicalize()?))
+    Ok(real(folder)?)
 }
 
 /// A path as programs write it: the system puts a mark before one it was asked to make plain.
