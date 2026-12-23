@@ -127,6 +127,30 @@ async fn a_prompt_that_waited_behind_long_work_is_sent() {
     core.stop().await;
 }
 
+/// As a crash leaves it, or a copy that somebody took meanwhile: nothing says that it was cut.
+#[tokio::test]
+async fn a_turn_that_nobody_cut_is_taken_up() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [thread, other] = [1, 2].map(|number| before.thread(number, 900 - number));
+    let cut = before.turn(thread, 1, "running", "long work");
+    before.turn(other, 2, "running", "more of it");
+    before.turn(other, 3, "queued", "and then this");
+    before.left();
+    let core = Core::start(&folder).await;
+    let goes_on = |count: usize| {
+        move |turns: &[api::turns::Turn]| {
+            turns.len() == count && turns.iter().skip(1).all(|turn| turn.status == TurnStatus::Done)
+        }
+    };
+    let taken_up = until(&core, thread, "it goes on", goes_on(2)).await;
+    assert_eq!(taken_up[0].id, cut);
+    let said = core.messages(thread).await.iter().map(|said| words(&said.parts)).collect::<String>();
+    assert!(said.contains("Verify interrupted commands and resume where you stopped."), "{said}");
+    until(&core, other, "so does the other, and what waited behind it", goes_on(3)).await;
+    core.stop().await;
+}
+
 /// It has no routine that is due, whose turn would tell it.
 #[tokio::test]
 async fn a_mochi_is_told_what_waited_for_it() {

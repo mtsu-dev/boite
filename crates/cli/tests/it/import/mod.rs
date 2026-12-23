@@ -5,6 +5,7 @@ mod first;
 mod kept;
 mod next;
 mod person;
+mod trash;
 mod work;
 
 use crate::core::{Core, Folder, PIXEL, words};
