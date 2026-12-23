@@ -122,7 +122,8 @@ counted. What is sent, and how a person turns it off, is in
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
-| Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, or as the way out of the local one | `dictation` |
+| Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, the other one after it where the person allowed that | `dictation` |
+| A model of dictation and what runs it (`speech/install.rs`) | when the owner picks one or gives a link | `dictation` |
 
 Programs go out by themselves: the agents to their models, `gh` for pull requests
 (`pullRequests`) and for a report (`issueReports`), `git` to the remotes of a
@@ -596,12 +597,33 @@ signature of the archive makes any of it true (`sign.rs`).
 ## Dictation
 
 `speech/` turns a recording into text and keeps neither. Who listens is a
-program the person named, `whisper-server` or `whisper-cli` (`local.rs`), or a
-service that has a key (`cloud.rs`). The sound reaches a program in memory, and
-leaves the machine in one function, `cloud::hear`, which asks the rule
+program of this machine (`engine.rs`) or a service that has a key (`cloud.rs`).
+The sound leaves the machine in one function, `cloud::hear`, which asks the rule
 `dictation` of the administrator first. The choice and the keys are in
-`speech.json` alone. A server keeps its model for two and a half minutes after
-the last request.
+`speech.json` alone. The models are in `speech/` of the data folder, in the
+places where the Boite before this one had them: nobody downloads one twice.
+
+- `catalogue.rs` has the models and what runs them, each file with its size and
+  digest. `install.rs` brings them one at a time. An unfinished one goes on from
+  where it stopped, unless a person gave it up. A link leads to a file of
+  whisper.cpp: how it begins is looked at before the rest is fetched.
+- Parakeet, Cohere and Nemotron run on sherpa-onnx, a library of 32 MB that comes
+  with the first of them. The core never loads it. `boite speech` does
+  (`crates/host/src/speech.rs`), a process of our own program that is asked in
+  frames, sound included, over its input. One runs at a time, it reads its model
+  once, and it ends two and a half minutes after the last request, or with the
+  core. The structures of its C interface are in `os/sherpa.rs`, for version
+  1.13.8 and no other: `const` assertions hold them to what a C compiler says.
+- whisper.cpp runs as `whisper-server`, which stays as long, or `whisper-cli`,
+  which reads its model for each recording. Both get the sound in memory.
+- Whistle's own program only takes a file. That one is in a folder of this user,
+  for as long as the program runs. A core that starts removes what a killed one
+  left.
+- A recording that is written down while it is made (`streams.rs`) goes to
+  Nemotron in pieces that have numbers. It holds the one place there is until its
+  end, a word of its owner, the end of their connection, or three minutes.
+- Giving up a transcription leaves the model where it is. The process looks
+  between two pieces whether anybody still waits.
 
 ## What it cost and what went wrong
 

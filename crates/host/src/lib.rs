@@ -9,6 +9,7 @@
 //! - [`machine`] is what the whole machine is and uses.
 //! - [`desktop`] is a screen nobody sees, for the programs of an agent.
 //! - [`windows`] are what the programs of this machine show, and pictures of them.
+//! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
 //! - [`command`] runs a short command such as `git status`, directly, with no host involved.
 //! - `os` is the only place that differs from one system to another.
 
@@ -20,6 +21,7 @@ pub mod machine;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
 pub mod server;
+pub mod speech;
 pub mod windows;
 
 pub use client::{Child, Host, Output};
