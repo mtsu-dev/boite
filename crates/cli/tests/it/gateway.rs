@@ -264,7 +264,10 @@ async fn a_refused_key_says_where_to_change_it() {
     let own = core.account("codex").await.unwrap();
     let params = json!({ "providerId": "codex", "accountId": own.id });
     let problem = core.refused::<providers::Probe>(params).await;
-    assert!(problem.message.contains("Settings > Providers") && !problem.message.contains("key-one"), "{problem:?}");
+    assert!(
+        problem.message.contains("subscription proxy settings") && !problem.message.contains("key-one"),
+        "{problem:?}"
+    );
 
     let thread = core.thread_with(&set.folder, "codex").await;
     core.change(thread.id, json!({ "model": "gpt-stage" })).await;

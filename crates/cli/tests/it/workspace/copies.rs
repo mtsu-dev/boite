@@ -3,7 +3,7 @@
 use super::{add_project, converse};
 use crate::{
     attachments::emptied,
-    core::{Core, Folder, git, repository, script, sh, write},
+    core::{Core, Folder, git, repository, script, sh, soon, write},
 };
 use api::{
     ThreadId, TurnId,
@@ -139,6 +139,10 @@ async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
     let project = add_project(&core, &path).await;
     let source = converse(&core, &project, json!({ "title": "One", "worktree": {} })).await.unwrap();
     core.turn(source.id, "hello").await;
+    // Its branch gets a name meanwhile, and nobody can commit to it then.
+    let named = "SELECT NOT data ->> '$.branchNamingPending' FROM threads WHERE id = ?1";
+    let named = async || folder.journal().query_row(named, [source.id], |row| row.get(0)).unwrap();
+    soon("its branch has a name", named).await;
     write(Path::new(&source.cwd), "work.txt", "committed");
     git(Path::new(&source.cwd), &["add", "."]);
     git(Path::new(&source.cwd), &["commit", "-q", "-m", "work"]);

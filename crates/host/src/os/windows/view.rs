@@ -245,7 +245,12 @@ mod tests {
         View, list,
     };
     use crate::windows::Trouble;
-    use std::{process, ptr::null, ptr::null_mut, thread};
+    use std::{
+        process,
+        ptr::{null, null_mut},
+        thread,
+        time::{Duration, Instant},
+    };
     use windows_sys::Win32::{
         Graphics::Gdi::UpdateWindow,
         System::StationsAndDesktops::SetThreadDesktop,
@@ -309,9 +314,20 @@ mod tests {
             UpdateWindow(id);
             id
         };
-        let picture = compositor::picture(id).unwrap();
-        assert_eq!((picture.width, picture.height), (200, 100));
-        assert!(picture.pixels.iter().all(|part| *part == 255));
+        let start = Instant::now();
+        loop {
+            let picture = compositor::picture(id).unwrap();
+            assert_eq!((picture.width, picture.height), (200, 100));
+            let other = picture.pixels.chunks(3).enumerate().filter(|(_, color)| *color != [255; 3]);
+            let other: Vec<_> = other.map(|(at, color)| (at % 200, at / 200, color)).collect();
+            if other.is_empty() {
+                break;
+            }
+            // The system puts the windows together some times a second.
+            let (many, some) = (other.len(), &other[..other.len().min(9)]);
+            assert!(start.elapsed() < Duration::from_secs(5), "{many} points are not white: {some:?}");
+            thread::sleep(Duration::from_millis(50));
+        }
         // SAFETY: the window is ours.
         unsafe { DestroyWindow(id) };
     }

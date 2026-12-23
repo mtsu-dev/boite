@@ -31,12 +31,17 @@ async fn files_that_change_together_are_told_together() {
     };
     assert_eq!(listens(&mut core, "src/on.rs").await, json!({ "kind": "file", "paths": ["src/on.rs"] }));
 
-    // It is silent for a second, and what comes meanwhile is gathered.
+    // It is silent for a second, and what comes meanwhile is gathered. A machine with much to do may be past it by now.
+    let before = the(&snapshot(&core).await, &trigger).last_outcome_at;
     write(&at, "src/deep/new/b.rs", "x");
     for name in ["src/target/no.rs", "src/secret.rs", "src/no.txt", "deep/no.md"] {
         write(&at, name, "x");
     }
-    came_to(&mut core, &trigger, Outcome::Queued).await;
+    until(&mut core, |shown| {
+        let now = the(shown, &trigger);
+        now.last_outcome == Some(Outcome::Queued) || now.last_outcome_at > before
+    })
+    .await;
     fs::rename(at.join("src/first.rs"), at.join("src/second.rs")).unwrap();
     write(&at, "a.md", "x");
     let mut paths = told(&mut core, thread).await.1["paths"].as_array().unwrap().clone();

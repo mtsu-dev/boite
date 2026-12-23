@@ -8,6 +8,7 @@ use crate::{
     internet::Internet,
 };
 use api::plugins::{Accounts, Add, Cancel, CheckUpdates, Dev, Inspect, Install, List, Uninstall};
+use std::env::consts::EXE_SUFFIX;
 
 const HERE: &str = if cfg!(target_arch = "x86_64") { "x64" } else { "arm64" };
 
@@ -189,9 +190,10 @@ async fn a_record_that_no_longer_holds_is_shown_and_can_go() {
     let folder = Folder::new();
     let core = start(&folder).await;
     let put = |id: &str, schema: u8, providers: Value| {
-        let file = format!("plugins/{id}/{id}");
+        let file = format!("plugins/{id}/{id}{EXE_SUFFIX}");
         write(&folder.data(), &file, "program");
-        let platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map(|platform| {
+        let platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"];
+        let platforms = platforms.map(|platform| {
             (platform.to_string(), json!({ "url": "https://example.com/it", "sha256": "0".repeat(64) }))
         });
         let manifest = json!({ "schema": schema, "id": id, "name": id, "description": "It.", "version": "1.0.0",
