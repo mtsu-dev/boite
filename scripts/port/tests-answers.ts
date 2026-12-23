@@ -83,12 +83,16 @@ function answers(far: Far): Answers {
     }
   };
   /** Changes the rows of the journal behind the back of the core, as a test does with the one it has in its own process. */
+  let open: Database | undefined;
   const change = <T>(work: (journal: Database) => T): T => {
+    if (open !== undefined) return work(open);
     const journal = new Database(join(far.dataDir, 'boite.db'));
     try {
       journal.run('PRAGMA busy_timeout = 5000');
+      open = journal;
       return journal.transaction(work).immediate(journal);
     } finally {
+      open = undefined;
       journal.close();
     }
   };
@@ -253,6 +257,8 @@ function answers(far: Far): Answers {
     'group.rename': (name) => now('group.rename', { name }),
     'group.view': () => now('group.get', {}),
     info: () => far.info,
+    // What a test does in it are the changes of this list, all of them at once.
+    'journal.db.transaction': (work) => () => change(() => work() as unknown),
     'journal.getAccount': (id) => accounts().find((one) => one.id === id) ?? null,
     'journal.getMessage': (id) => {
       const [row] = rows<Message>('SELECT data FROM messages WHERE id = ?', id);
