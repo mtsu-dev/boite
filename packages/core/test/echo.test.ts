@@ -7,7 +7,7 @@ import { thrown } from './settle.ts';
 import { spawn } from 'node:child_process';
 import { echoDriver } from '../src/drivers/echo.ts';
 import { assertDriverRunnable, setDriver } from '../src/drivers/index.ts';
-import type { TurnContext } from '../src/drivers/types.ts';
+import { REQUEST_MARK, type TurnContext } from '../src/drivers/types.ts';
 
 let harness: TestCore;
 
@@ -82,7 +82,7 @@ describe('echo driver', () => {
 
   test('what Boite writes before the request comes in large pieces, the words asked at typing pace', async () => {
     const { client, threadId } = await openEchoThread(harness);
-    const guide = `${'What Boite tells a new session. '.repeat(125)}User request:\n`, asked = 'the words asked, sixteen characters at a time';
+    const guide = `${'What Boite tells a new session. '.repeat(125)}${REQUEST_MARK}`, asked = 'the words asked, sixteen characters at a time';
     const pieces: string[] = [];
     const restore = setDriver('echo', { ...echoDriver, startTurn: ctx => echoDriver.startTurn({
       ...ctx, prompt: guide + asked, emit: { ...ctx.emit, delta(messageId, partIndex, text) { pieces.push(text); ctx.emit.delta(messageId, partIndex, text); } },

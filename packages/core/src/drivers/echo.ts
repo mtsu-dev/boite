@@ -1,15 +1,13 @@
 import type { ImageAttachment, AgentCommand, MessageId, ToolDocument, Usage } from '@boite/contracts';
 import { newId } from '../ids.ts';
 import { answerText } from '../attachments.ts';
-import type { Driver, TitleContext, TurnContext, TurnHandle, TurnResult } from './types.ts';
+import { REQUEST_MARK, type Driver, type TitleContext, type TurnContext, type TurnHandle, type TurnResult } from './types.ts';
 import { EchoProcess } from './echo-process.ts';
 
 const CHUNK_SIZE = 16;
 const CHUNK_DELAY_MS = 5;
 /** A mochi's text comes in at most this many chunks: its first prompt, echoed whole 16 characters at a time, took 4 s. */
 const MOCHI_CHUNKS = 100;
-/** What a composed prompt writes between Boite's own text and the request (`threads/turn-context.ts`). */
-const REQUEST_MARK = 'User request:\n';
 /** Boite's own text comes in pieces this large: a new session's guide, 16 characters at a time, is some 250 waits, which a busy runner stretches past 5 s. */
 const GUIDE_CHUNK_SIZE = 512;
 const TOOL_DELAY_MS = 5;
