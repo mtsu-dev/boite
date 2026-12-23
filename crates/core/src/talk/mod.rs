@@ -234,11 +234,13 @@ pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
         return Ok(!config.paused && config.mode != Mode::Off && contacts::is_open(db, letter, &to)?);
     }
     let from = letter.from.thread_id.thread();
+    // A mochi reaches what it looks after, whatever that one allows to agents.
+    if letter.origin == Origin::Resident {
+        return from.map_or(Ok(false), |from| mochis::leads(db, from, &to));
+    }
     // The start of a conversation was allowed, and its answer is no new contact.
     let answers = from.is_some_and(|from| letter.id == crate::agent::note_letter(from));
-    let is_led = from.map(|from| mochis::leads(db, from, &to)).transpose()?.unwrap_or(false);
-    let is_on = config.mode != Mode::Off || is_led;
-    Ok(!config.paused && is_on && (answers || kept_out(db, letter, &to)?.is_none()))
+    Ok(!config.paused && config.mode != Mode::Off && (answers || kept_out(db, letter, &to)?.is_none()))
 }
 
 /// What the other end of a letter is to a conversation.
@@ -253,6 +255,8 @@ fn relation(db: &Db, own: &Thread, core: &str, other: Option<ThreadId>) -> Resul
         Relation::Parent
     } else if peer.as_ref().is_some_and(|peer| peer.parent_thread_id == Some(own.id)) {
         Relation::Child
+    } else if mochis::leads(db, other, own)? {
+        Relation::Resident
     } else if peer.is_some_and(|peer| peer.project_id == own.project_id) {
         Relation::Project
     } else {

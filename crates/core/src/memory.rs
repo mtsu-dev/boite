@@ -11,8 +11,11 @@
 //! protected on a system that does not say what a process uses, and what runs on after a turn is looked at only while
 //! some other turn works.
 
+mod noted;
 mod throttle;
 mod words;
+
+pub use noted::{before_prompt, of};
 
 use crate::{
     App,
@@ -297,6 +300,7 @@ impl Guard {
             bytes: None,
             state,
             at: Time::now(),
+            anchor: None,
             what: MemoryNews::Pressure,
         });
     }
@@ -312,6 +316,7 @@ fn told(app: &'static App, run: &Run, process: Option<&Process>, bytes: u64, wha
         bytes: Some(bytes),
         state: MemoryState::Critical,
         at: Time::now(),
+        anchor: None,
         what,
     };
     let Some((message, data, text)) = said(&event) else { return Ok(()) };
@@ -320,6 +325,7 @@ fn told(app: &'static App, run: &Run, process: Option<&Process>, bytes: u64, wha
     app.write(|tx| {
         tx.emit(&event);
         let works = tx.find::<Run>(thread)?.is_some_and(|now| now.child == run.child && now.turn.is_some());
+        noted::note(tx, thread, event, (!works).then(|| text.clone()))?;
         if works {
             tell(tx, thread, &Command::Steer(Prompt { text, attachments: vec![], added: None }))?;
         }

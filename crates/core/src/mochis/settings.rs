@@ -5,7 +5,7 @@
 //! mochi before its card is drawn, so that nobody is asked for what cannot be.
 
 use super::{
-    Mochi, all, alone, of_thread, pass, pictures, profile, route_named, routines, schedule,
+    Mochi, all, allowed, alone, builtin, of_thread, pass, pictures, profile, route_named, routines, schedule,
     words::{start, text},
 };
 use crate::{
@@ -136,6 +136,9 @@ impl State {
             Key::AutoMemory => return self.set(tx, Config { auto_memory: read_as(key, wanted)?, ..config }),
             Key::NightlyTidy => return self.set(tx, Config { nightly_tidy: read_as(key, wanted)?, ..config }),
             Key::Projects | Key::EventWakes => refuse!("{}", key.retired().unwrap_or_default()),
+            Key::AddProjects if self.mochi.profile.builtin.is_some() => {
+                refuse!("addProjects: a built-in mochi adds no projects")
+            }
             Key::AddProjects => return self.set(tx, Config { add_projects: read_as(key, wanted)?, ..config }),
             Key::DailyBudget => return self.set(tx, Config { daily_budget_usd: read_as(key, wanted)?, ..config }),
             Key::Subagents => {
@@ -143,6 +146,7 @@ impl State {
                 return self.set(tx, Config { subagents, ..config });
             }
         };
+        builtin::refuse_words(&self.mochi, &own)?;
         self.mochi.profile.own = profile::checked(tx, own, Some(&self.mochi))?;
         Ok(self)
     }
@@ -157,7 +161,7 @@ impl State {
     /// On another model. That its person applies the card is that they allow it.
     fn on(mut self, tx: &Tx, route: Selection) -> Result<Self> {
         let name = named(&route);
-        if !profile::is_granted(tx, self.mochi.profile.id, &route)? {
+        if !allowed::is_granted(tx, self.mochi.profile.id, route.account_id)? {
             refuse!("model: {name} runs on an account the owner has not granted {}", self.mochi.name());
         }
         let Some(mut config) = self.mochi.config.clone() else {
@@ -165,7 +169,7 @@ impl State {
             self.mochi.profile.own = profile::checked(tx, own, Some(&self.mochi))?;
             return Ok(self);
         };
-        if !profile::allows(tx, &self.mochi, &config, &route)? {
+        if !allowed::allows(tx, &self.mochi, &config, &route)? {
             let is_free = |id: &String| config.allowed_routes.iter().all(|known| known.id != *id);
             let ids = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name}-{n}")));
             let id = ids.into_iter().find(is_free).unwrap_or_default();
@@ -269,7 +273,7 @@ fn propose(tx: &mut Tx, asked: RequestParams, id: MochiId, route: Option<Selecti
     }
     let is_same = |ask: &Ask| ask.agent_id == id && ask.key == key;
     if asks::questions(tx, Some(thread_id))?.iter().filter_map(|open| open.agent_setting.as_ref()).any(is_same) {
-        refuse!("a card asking about {name}'s {word} is already open in this thread");
+        refuse!({ "field": "key" }, "a card asking about {name}'s {word} is already open in this thread");
     }
     let model_refs = (key == Key::Model).then_some(true);
     let setting = Ask { agent_id: id, agent_name: name, key, value, previous, model_refs };
@@ -314,7 +318,10 @@ fn asked_on(db: &Db, asked: &ApplyParams) -> Result<Ask> {
     let card = open.into_iter().find(|question| question.id == asked.question_id);
     match card.and_then(|question| question.agent_setting) {
         Some(ask) => Ok(ask),
-        None => refuse!("{} is no open card about a mochi in {}", asked.question_id, asked.thread_id),
+        None => {
+            let why = format!("{} is no open agent setting card of thread {}", asked.question_id, asked.thread_id);
+            Err(Error::Gone(why, json!({ "field": "questionId" })))
+        }
     }
 }
 

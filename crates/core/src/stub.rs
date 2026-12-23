@@ -16,9 +16,6 @@ const ANSWERS: &[(&str, &str)] = &[("drafts.media", "{}"), ("sharedProjects.list
 /// What a client expects of a conversation's row and this core does not keep yet.
 pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;
 
-/// The same, of one that it opens.
-pub const SNAPSHOT: &str = r#"{"memoryEvents":[]}"#;
-
 pub fn answer(method: &str) -> Result<&'static RawValue> {
     let Some((_, answer)) = ANSWERS.iter().find(|(name, _)| *name == method) else {
         log!("missing: {method}");

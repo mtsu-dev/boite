@@ -13,8 +13,8 @@ pub enum Error {
     Refused(String),
     /// The same, for a client that acts on it: the JSON says which refusal it is.
     Because(String, Value),
-    /// The same, for one that reads as if the parameter made no sense, while it is what it names that does not allow it.
-    Unmet(String, Value),
+    /// The same, whatever its first words are.
+    Plain(String, Option<Value>),
     NotFound(String),
     /// The same, for a client that acts on it.
     Gone(String, Value),
@@ -72,10 +72,7 @@ impl Error {
     /// What says that a parameter is wrong, as a plain refusal.
     pub fn as_refusal(&self) -> Option<Self> {
         let Problem { code: code::INVALID_PARAMS, message, data } = self.problem() else { return None };
-        Some(match data {
-            Some(data) => Self::Because(message, data),
-            None => Self::Refused(message),
-        })
+        Some(Self::Plain(message, data))
     }
 
     /// For the few places that end the process on an error.
@@ -93,7 +90,7 @@ impl Error {
             {
                 (code::INVALID_PARAMS, message.as_str())
             }
-            Self::Refused(message) | Self::Because(message, _) | Self::Unmet(message, _) => {
+            Self::Refused(message) | Self::Because(message, _) | Self::Plain(message, _) => {
                 (code::REFUSED, message.as_str())
             }
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
@@ -116,11 +113,11 @@ impl Error {
         };
         let data = match self {
             Self::Because(_, data)
-            | Self::Unmet(_, data)
             | Self::Gone(_, data)
             | Self::Closed(_, data)
             | Self::Wrong(_, data)
             | Self::Away(_, data) => Some(data.clone()),
+            Self::Plain(_, data) => data.clone(),
             Self::Refused(message) | Self::Invalid(message) => named(message),
             _ => None,
         };
@@ -248,8 +245,13 @@ mod tests {
         );
         let because = Error::Because("client.id: expected digits".into(), json!({ "field": "client" })).problem();
         assert_eq!((because.code, because.data), (code::INVALID_PARAMS, Some(json!({ "field": "client" }))));
-        let unmet = Error::Unmet("toThreadId must be a child".into(), json!({ "field": "toThreadId" })).problem();
+        let unmet = Error::Plain("toThreadId must be a child".into(), Some(json!({ "field": "toThreadId" }))).problem();
         assert_eq!((unmet.code, unmet.data), (code::REFUSED, Some(json!({ "field": "toThreadId" }))));
+        let plain = Error::Refused("limit: expected 1 to 200".into()).as_refusal().unwrap().problem();
+        assert_eq!(
+            (plain.code, plain.data),
+            (code::REFUSED, Some(json!({ "field": "limit", "expected": "1 to 200" })))
+        );
         assert_eq!(data(Error::missing("conversation", "thr_x")), Some(json!({ "threadId": "thr_x" })));
         assert_eq!(data(Error::missing("file", "notes.md")), None);
     }

@@ -2,7 +2,7 @@
 
 use crate::{
     brain,
-    core::{Core, Folder, sh, words},
+    core::{Core, Folder, sh, soon, words},
     mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
     team::alone,
 };
@@ -12,9 +12,10 @@ use api::{
     mochis::{GetBrain, NewSession, PassStatus, Save, Snapshot, Who},
     notebooks::{ListTidies, Note, TidyStatus, UndoTidy},
     routines::{Checkpoints, Noticed, Outcome, Routine, Run, Save as SaveRoutine},
-    threads::Thread,
+    threads::{Archive, Thread},
     turns::{Finished, Operation},
 };
+use client::Client;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -108,6 +109,42 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
     core.stop().await;
 }
 
+/// One over the memory reads what others wrote and has to call nothing: whoever has its token gets in no more than a
+/// stranger, now and once a person brought its conversation back.
+#[tokio::test]
+async fn the_token_of_a_pass_that_only_answers_opens_nothing() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let look = script(&folder, "printenv BOITE_AGENT_TOKEN > said; mv said token");
+    let look = apart(&core, id, &look).await;
+    core.ask::<Run>(run(&look, "one")).await;
+    let thread = snapshot(&core).await.status.remove(0).passes.remove(0).thread_id;
+    let path = folder.path().join("token");
+    soon("a token", async || path.exists()).await;
+    let token = fs::read_to_string(path).unwrap().trim().to_string();
+    // It looks around. The same one, if it only answered:
+    let seal = |sealed: bool| {
+        let sql = "UPDATE documents SET data = json_set(data, '$.sealed', json(?1)) WHERE id = 'child/' || ?2";
+        assert_eq!(folder.journal().execute(sql, [sealed.to_string(), thread.to_string()]).unwrap(), 1);
+    };
+    for sealed in [false, true] {
+        seal(sealed);
+        assert_eq!(Client::connect(&core.url, &token, "boite").await.is_err(), sealed);
+    }
+    go(&folder);
+    until(&mut core, |shown| shown.status[0].passes.is_empty()).await;
+
+    core.ask::<Archive>(json!({ "threadId": thread, "archived": false })).await;
+    core.subscribe(thread).await;
+    let token = core.answer(thread, "/run printenv BOITE_AGENT_TOKEN").await.trim().to_string();
+    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "it stays shut");
+    seal(false);
+    let told = core.answer(thread, "/run boite ask Really? 2>&1").await;
+    assert!(told.contains("nobody answers a pass"), "{told}");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_pass_that_fails_is_told_once_and_one_that_is_stopped_never() {
     let folder = Folder::new();
@@ -183,7 +220,7 @@ async fn a_brief_is_prepared_apart_and_said_by_the_mochi() {
     core.ask::<api::notebooks::AddItem>(json!({ "agentId": id, "text": "Order toner", "waits": "user" })).await;
     let found = routine(&core, id, json!({ "kind": "interval", "everyMinutes": 60 }), "/say The ink is low.").await;
     let turn = core.ask::<Run>(run(&found, "one")).await.turn_id;
-    core.finished(turn).await;
+    assert_eq!(core.finished(turn).await.execution.defer_notification, Some(true), "it waits for the brief");
     core.ask::<api::threads::MarkRead>(json!({ "threadId": thread })).await;
 
     core.unsubscribe(thread).await;
@@ -249,6 +286,8 @@ async fn its_memory_learns_from_what_was_said_and_keeps_only_the_words_it_was_to
     // It has no tool, and nobody is asked: its conversation is put away.
     let child: Thread = serde_json::from_value(core.open(last.thread_id).await).unwrap();
     assert!(child.archived && child.context_mode.is_some_and(|mode| mode.tools == Some(vec![])));
+    let sealed = format!("SELECT data ->> '$.sealed' FROM documents WHERE id = 'child/{}'", last.thread_id);
+    assert_eq!(count(&folder, &sealed), 1);
 
     // One that forgets nearly everything is refused, and one that is too long is asked for less, once.
     let long = "The tray is grey. ".repeat(100);

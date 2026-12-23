@@ -5,13 +5,14 @@ use crate::{
     App, Caller, asks, background, contacts,
     error::{Error, Result},
     hub::{ClientId, Live, Piece},
+    memory,
     messages::{
         self,
         pages::{At, Reader, Size},
         proofs,
     },
     store::{Db, Row, Tx, View},
-    stub, tasks,
+    tasks,
 };
 use api::{
     Audience::Watchers,
@@ -112,11 +113,12 @@ fn snapshot((app, db): (&'static App, &Db), live: &Live, asked: GetParams) -> Re
         background_history: [background::ended(db, thread)?, running].concat(),
         activity: tasks::activity(db, thread)?,
         suggestion: tasks::suggestion(db, thread)?,
+        memory_events: memory::of(db, thread)?,
         opened: asked.open.map(|open| waiting(db, thread, &open)).transpose()?,
     };
     let hold = serde_json::to_string(&contacts::hold(db, thread)?)?;
     let row = merge(&shown(&row, live.get(thread)), &hold);
-    Ok(Json::trusted(merge(&merge(stub::SNAPSHOT, &row), &serde_json::to_string(&opened)?)))
+    Ok(Json::trusted(merge(&row, &serde_json::to_string(&opened)?)))
 }
 
 /// What its agent asks and nobody answered.
