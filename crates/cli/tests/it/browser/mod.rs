@@ -225,6 +225,11 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     core.hear::<Changed>(is_open).await;
     assert_eq!(typed.say(&["get", "title"]).await, "Second");
     typed.say(&["close"]).await;
+    // Its address is known before the site answers.
+    typed.say(&["eval", "window.open('/slow', 'other') !== null"]).await;
+    let at = core.call::<Status>(ThreadParams { thread_id: typed.thread }).await.tabs;
+    assert!(at.iter().any(|tab| tab.active && tab.url.ends_with("/slow")), "{at:?}");
+    typed.say(&["close"]).await;
 
     let began = typed.say(&["click", "-q", "text=Notes"]).await;
     let id = download(&began);

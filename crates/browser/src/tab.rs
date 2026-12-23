@@ -6,6 +6,7 @@ use crate::{
     dialogs::Answers,
     hears::{prepare, say},
     kit::{Evaluated, Frame},
+    masks::is_address,
     net::Calls,
     passkeys::{Asks, hold},
     program::Identity,
@@ -55,6 +56,8 @@ pub struct Tab {
     /// The frames that have a process of their own.
     pub(crate) apart: Mutex<HashMap<String, Session>>,
     pub(crate) identity: Mutex<Option<Identity>>,
+    /// Where the window that its page opens now leads.
+    pub(crate) opens: Mutex<Option<String>>,
     /// How the questions of the page are answered.
     pub(crate) answers: Mutex<Answers>,
     pub(crate) seen: Mutex<Seen>,
@@ -88,6 +91,8 @@ pub struct Page {
     pub title: String,
     /// Counts the documents it had.
     pub document: u64,
+    /// The one that said its title by itself.
+    pub(crate) titled: Option<u64>,
     /// And the times it went elsewhere in the same one.
     pub moves: u64,
     /// And the times that whoever watches was to be shown it again.
@@ -177,6 +182,7 @@ impl Tab {
             framed: AtomicU32::default(),
             apart: Mutex::default(),
             identity: Mutex::default(),
+            opens: Mutex::default(),
             answers: Mutex::default(),
             seen: Mutex::default(),
             fitted: Mutex::default(),
@@ -328,10 +334,13 @@ impl Tab {
 
     pub(crate) fn is_at(self: &Arc<Self>, url: &str, title: &str) {
         self.change(|page| {
+            // Chrome names a document by its address until it hears its title, and can say so once the page said its own.
+            let is_known = page.url == url && page.titled == Some(page.document) && is_address(title, url);
+            let title = if is_known { page.title.clone() } else { title.to_string() };
             let moved = page.url != url || page.title != title;
             // Nobody else says that a view of the app is at another place of the same document.
             page.moves += u64::from(self.is_hosted && page.url != url);
-            (page.url, page.title) = (url.into(), title.into());
+            (page.url, page.title) = (url.into(), title);
             moved
         });
     }
