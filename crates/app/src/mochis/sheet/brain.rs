@@ -6,7 +6,7 @@ use crate::{
     app::Order,
     form::{Field, Form},
     sheet::Look,
-    texts::Text,
+    texts::{DONE, MEMORY, OPEN_LIST, Text},
 };
 use api::{
     mochis::{Brain, GetBrain, MochiParams, SaveBrain, SaveBrainParams, Who},
@@ -23,18 +23,15 @@ const FILES_HINT: Text = Text(
 );
 const WAYS: Text = Text("Ways of working", "Façons de travailler");
 const WAYS_HINT: Text = Text("AGENTS.md in the brain folder.", "AGENTS.md dans le dossier du cerveau.");
-pub const MEMORY: Text = Text("Memory", "Mémoire");
 const MEMORY_HINT: Text = Text(
     "MEMORY.md in the brain folder: what it keeps between conversations. It rewrites it after a turn you saw, and notes facts as it learns them.",
     "MEMORY.md dans le dossier du cerveau\u{a0}: ce qu'il garde d'une conversation à l'autre. Il la réécrit après une réponse que vous avez vue, et y note ce qu'il apprend.",
 );
-const OPEN: Text = Text("Open list", "Liste de suivi");
 const OPEN_HINT: Text = Text(
     "What it has not finished. It reads this list at each wake.",
     "Ce qu'il n'a pas fini. Il relit cette liste à chaque réveil.",
 );
 const ADD: Text = Text("Add something to follow", "Ajouter un suivi");
-const CLOSE: Text = Text("Done", "Terminé");
 const WAITS_YOU: Text = Text("waits for you", "vous attend");
 const WAITS_OTHER: Text = Text("waits for someone else", "attend quelqu'un d'autre");
 const DUE: Text = Text("due {}", "pour le {}");
@@ -58,7 +55,7 @@ pub fn show(form: &mut Form, here: &Here) {
         Some(Ok(brain)) => files(form, here, brain),
     });
     let who = Who { agent_id: Some(here.profile.id), thread_id: None };
-    form.card(words.say(OPEN), |form| open(form, who));
+    form.card(words.say(OPEN_LIST), |form| open(form, who));
     if let Some(shelf) = facts.known::<List>().filter(|shelf| !shelf.notebooks.is_empty()) {
         form.card(words.say(NOTEBOOKS), |form| {
             for notebook in &shelf.notebooks {
@@ -113,7 +110,7 @@ fn one(form: &mut Form, who: Who, item: &Item) {
     };
     let due = item.due.as_ref().map(|due| words.fill(DUE, due));
     let under = [waits, due, item.blocked_by.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
-    if form.does(&item.text, &under, words.say(CLOSE)) {
+    if form.does(&item.text, &under, words.say(DONE)) {
         form.orders.push(Order::change::<CloseItem>(CloseItemParams { who, id: item.id.clone(), reason: None }));
     }
     let edited = form.prose("", "", &item.text, "");

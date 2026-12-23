@@ -250,7 +250,9 @@ impl Screen<'_, '_> {
 
     /// Copies what is selected, if something is.
     pub fn copy(&mut self) -> bool {
-        let Some(text) = self.live.screen.selection_to_string().filter(|text| !text.is_empty()) else { return false };
+        let Some(text) = self.live.screen.selection_to_string().filter(|text| !text.is_empty()) else {
+            return false;
+        };
         let text = text.chars().filter(|letter| !(READY..=FAILED).contains(letter)).collect();
         self.orders.push(Order::Copy(text));
         self.live.screen.selection = None;

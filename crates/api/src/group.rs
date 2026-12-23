@@ -183,6 +183,3 @@ pub struct Enrolled {
     pub id: String,
     pub group: Group,
 }
-
-// For the callers that have not moved yet.
-pub type DeviceParams = ById;

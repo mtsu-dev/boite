@@ -7,7 +7,7 @@ use crate::{
     markdown, menu,
     sheet::spinner,
     store::News,
-    texts::Text,
+    texts::{FORK_HERE, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -83,7 +83,7 @@ impl Aside {
         }
         right.x -= 30.0;
         if matches!(self.answer, Some(Ok(_)))
-            && menu::small(ui, set, Id::unique("fork aside"), right, icon::FORK, words.fork_here()).clicked()
+            && menu::small(ui, set, Id::unique("fork aside"), right, icon::FORK, words.say(FORK_HERE)).clicked()
         {
             orders.push(Order::fork::<ForkAside>(self.about.clone()));
         }

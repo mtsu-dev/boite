@@ -23,6 +23,9 @@ pub struct Display {
     pub done: bool,
     /// The projects stand as the person ordered them, not by what goes on in them.
     pub own_order: bool,
+    /// They stand in the categories the person put them in. The list says so: this is not what a person chose.
+    #[serde(skip)]
+    pub categories: bool,
 }
 
 /// How a conversation stands.
@@ -69,6 +72,8 @@ pub struct Row {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Card {
     pub project: Option<ProjectId>,
+    /// The category it is in, among those there are.
+    pub category: Option<String>,
     pub rows: Vec<Row>,
     /// Those a person put away, the ones that were done first.
     pub done: Vec<Row>,
@@ -215,16 +220,22 @@ impl Listing {
             away.sort_by_key(|(thread, _)| Reverse(thread.done_at.or(thread.archived_at)));
             let (done, archived): (Vec<_>, Vec<_>) = away.into_iter().partition(|(thread, _)| thread.done_at.is_some());
             let rows = |list: Vec<&(&Thread, Row)>| list.into_iter().map(|(_, row)| *row).collect();
-            Card { project: Some(project.id), rows: listed(&own), done: rows(done), archived: rows(archived) }
+            let known = |id: &String| store.categories.iter().any(|category| category.id == *id);
+            let category = project.category.clone().filter(|id| display.categories && known(id));
+            Card { project: Some(project.id), category, rows: listed(&own), done: rows(done), archived: rows(archived) }
         });
         let is_idle = |card: &Card| card.rows.iter().all(|row| matches!(row.state, State::Rests));
         let (idle, cards) = cards.partition(|card| display.group_idle && is_idle(card));
         Self { cards, idle, crews }
     }
 
-    /// The projects in this order. One that is not in it comes last.
-    pub fn sort(&mut self, order: &[ProjectId]) {
-        let place = |card: &Card| order.iter().position(|id| Some(*id) == card.project).unwrap_or(order.len());
+    /// The projects in this order, by category when they are in some. One that is not in it comes last.
+    pub fn sort(&mut self, order: &[ProjectId], store: &Store) {
+        let place = |card: &Card| {
+            let category = store.categories.iter().position(|category| Some(&category.id) == card.category.as_ref());
+            let project = order.iter().position(|id| Some(*id) == card.project);
+            (category.unwrap_or(usize::MAX), project.unwrap_or(order.len()))
+        };
         self.cards.sort_by_key(place);
         self.idle.sort_by_key(place);
     }
@@ -236,7 +247,9 @@ impl Listing {
         let place = |id: &Option<ProjectId>| places.iter().position(|known| known == id).unwrap_or(places.len());
         self.cards.sort_by_key(|card| place(&card.project));
         for card in &mut self.cards {
-            let Some(known) = before.cards.iter().find(|known| known.project == card.project) else { continue };
+            let Some(known) = before.cards.iter().find(|known| known.project == card.project) else {
+                continue;
+            };
             let place = |row: &Row| known.rows.iter().position(|old| old.thread == row.thread);
             card.rows.sort_by_key(|row| place(row).unwrap_or(known.rows.len()));
         }
@@ -246,10 +259,11 @@ impl Listing {
 
 /// The subagents of each conversation: those of what the person last asked for, and those still at work.
 fn crews(store: &Store) -> HashMap<ThreadId, Vec<Row>> {
-    let known: HashMap<_, _> = store.threads.iter().map(|thread| (thread.id, thread)).collect();
     let mut crews = HashMap::<ThreadId, Vec<Row>>::new();
     for thread in store.threads.iter().filter(|thread| !thread.archived) {
-        let Some(parent) = thread.parent_thread_id.and_then(|parent| known.get(&parent)) else { continue };
+        let Some(parent) = thread.parent_thread_id.and_then(|parent| store.thread(parent)) else {
+            continue;
+        };
         let row = Row::of(thread, &[]);
         if row.state.is_busy() || row.state.needs() || thread.created_at >= spoken(parent) {
             crews.entry(parent.id).or_default().push(row);

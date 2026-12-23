@@ -97,7 +97,8 @@ fn a_person_talks_to_a_mochi() {
 
 #[test]
 fn a_mochi_has_its_head_its_menu_and_its_side() {
-    let Some(core) = Core::start("mochi-side") else { return };
+    // It says all that it is told first, and then reads it again to remember: that is over soon.
+    let Some(core) = Core::paced("mochi-side", 1) else { return };
     let id = core.mochi("Olive", None);
     let followed = core.conversation("The kitchen", "/say Painted.");
     core.call::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": followed, "watched": true }));
@@ -141,7 +142,8 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
 
 #[test]
 fn a_person_takes_back_what_a_mochi_tidied() {
-    let Some(core) = Core::start("mochi-night") else { return };
+    // A pass begins after the one that runs, which has all of the first answer to say again.
+    let Some(core) = Core::paced("mochi-night", 1) else { return };
     let id = core.mochi("Olive", None);
     let brain = || core.call::<GetBrain>(json!({ "agentId": id }));
     let mut window = core.window();

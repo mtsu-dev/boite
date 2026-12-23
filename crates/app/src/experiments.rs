@@ -11,6 +11,8 @@ pub enum Experiment {
     Wave,
     /// A team as a line of work for each of its agents, on the same clock.
     Score,
+    /// The projects in categories that the person names, in their own order.
+    Categories,
 }
 
 /// Those that are on.

@@ -301,6 +301,3 @@ pub enum Applies {
     TurnEnd,
     Now,
 }
-
-// For the callers that have not moved yet.
-pub type OwnParams = ThreadParams;

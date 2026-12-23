@@ -76,7 +76,9 @@ impl Team {
 
     /// One more thing that one of them did.
     pub fn step(&mut self, Stepped { thread_id, turn_id, step }: Stepped) {
-        let Some(member) = self.members.iter_mut().find(|member| member.thread == thread_id) else { return };
+        let Some(member) = self.members.iter_mut().find(|member| member.thread == thread_id) else {
+            return;
+        };
         self.revision += 1;
         let id = |step: &steps::Step| (step.message_id, step.part_index);
         match member.turns.iter_mut().find(|turn| turn.turn_id == turn_id) {

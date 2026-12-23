@@ -329,6 +329,3 @@ pub struct HeldChanged {
     pub thread_id: ThreadId,
     pub held: Vec<SecretHeld>,
 }
-
-// For the callers that have not moved yet.
-pub use crate::threads::AboutParams;

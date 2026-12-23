@@ -168,6 +168,3 @@ pub struct KillTreeAnswer {
     /// How many processes there were.
     pub killed: u32,
 }
-
-// For the callers that have not moved yet.
-pub type KillTreeParams = ThreadParams;

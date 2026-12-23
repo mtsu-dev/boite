@@ -1,6 +1,6 @@
 //! How the window says when something was, and how long it took.
 
-use crate::words::Words;
+use crate::{texts::Text, words::Words};
 use api::turns::TurnStatus;
 use chrono::{DateTime, Datelike, Days, Local};
 
@@ -88,11 +88,16 @@ impl Words {
         )
     }
 
+    /// The time on a clock.
+    pub fn clock(&self, at: api::Time) -> String {
+        let at = local(at);
+        self.either(at.format("%-I:%M %p").to_string(), at.format("%H:%M").to_string())
+    }
+
     /// The time of a message, with its day when it is not of today.
     pub fn moment(&self, at: api::Time) -> String {
-        let at = local(at);
+        let (at, time) = (local(at), self.clock(at));
         let day = at.weekday().num_days_from_monday() as usize;
-        let time = self.either(at.format("%-I:%M %p").to_string(), at.format("%H:%M").to_string());
         match (at.date_naive() == Local::now().date_naive(), self.french) {
             (true, _) => time,
             (false, false) => format!("{} {time}", DAYS[day]),
@@ -115,7 +120,7 @@ impl Words {
     pub fn ago(&self, at: api::Time) -> String {
         let minutes = (api::Time::now().0 - at.0) / 60_000;
         match minutes {
-            ..1 => self.now.into(),
+            ..1 => self.say(Text("now", "à l'instant")).into(),
             1..60 => self.either(format!("{minutes}m"), format!("{minutes} min")),
             60..1440 => self.either(format!("{}h", minutes / 60), format!("{} h", minutes / 60)),
             1440..2880 => self.either("1d".into(), "hier".into()),

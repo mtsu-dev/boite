@@ -4,6 +4,7 @@ use crate::{
     app::{Order, View},
     choices, menu,
     sheet::{Look, press},
+    texts::Text,
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
@@ -13,6 +14,9 @@ use api::{
 };
 use egui::{Rect, Response, StrokeKind, Ui, pos2, vec2};
 
+const LIMIT: Text = Text("Usage limit reached", "Limite d'usage atteinte");
+const NO_RETRY: Text = Text("Don't resume", "Ne pas reprendre");
+const OTHER_MODEL: Text = Text("Resume with another model", "Reprendre avec un autre modèle");
 const TALL: f32 = 76.0;
 
 /// Until when the plan holds a conversation, and whether it goes on by itself then.
@@ -24,14 +28,16 @@ fn held(thread: &Thread) -> Option<(Time, bool)> {
 
 /// Draws it on what is below. Says how much room it takes.
 pub fn show(ui: &Ui, view: &View, thread: &Thread, below: Rect, orders: &mut Vec<Order>) -> f32 {
-    let Some((until, retries)) = held(thread) else { return 0.0 };
+    let Some((until, retries)) = held(thread) else {
+        return 0.0;
+    };
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let place =
         Rect::from_min_max(pos2(below.left(), below.top() - 8.0 - TALL), pos2(below.right(), below.top() - 8.0));
     ui.painter().rect(place, RADIUS_LG, theme.card, Theme::hairline(theme.border), StrokeKind::Inside);
     let mark = set.icon(icon::CLOCK, 16.0, theme.live);
     ui.painter().galley(pos2(place.left() + 14.0, place.top() + 13.0), mark, theme.live);
-    let title = set.line(words.limit, Theme::text(Face::Title, TEXT_BODY, theme.foreground), f32::INFINITY);
+    let title = set.line(words.say(LIMIT), Theme::text(Face::Title, TEXT_BODY, theme.foreground), f32::INFINITY);
     ui.painter().galley(pos2(place.left() + 39.0, place.top() + 10.5), title, theme.foreground);
     let about = if retries { words.goes_on(until) } else { words.is_back(until) };
     let about = set.line(about, Theme::text(Face::Text, TEXT_META, theme.subtle), place.width() - 53.0);
@@ -47,7 +53,7 @@ pub fn show(ui: &Ui, view: &View, thread: &Thread, below: Rect, orders: &mut Vec
         let models = view.store.provider(&thread.provider_id).map_or(&[][..], |provider| &provider.models);
         let others: Vec<_> = models.iter().filter(|model| !model.legacy && Some(&model.id) != current).collect();
         if !others.is_empty() {
-            menu::under(&button(ui, view, &mut right, words.other_model, Look::Primary), |ui| {
+            menu::under(&button(ui, view, &mut right, words.say(OTHER_MODEL), Look::Primary), |ui| {
                 for model in others {
                     if menu::item(ui, set, icon::ARROW_RIGHT, &model.name) {
                         let (thread_id, model) = (thread.id, Some(Some(model.id.clone())));
@@ -59,7 +65,7 @@ pub fn show(ui: &Ui, view: &View, thread: &Thread, below: Rect, orders: &mut Vec
             });
         }
     }
-    if thread.retry.is_some() && button(ui, view, &mut right, words.no_retry, Look::Outline).clicked() {
+    if thread.retry.is_some() && button(ui, view, &mut right, words.say(NO_RETRY), Look::Outline).clicked() {
         orders.push(Order::tell::<CancelRetry>(ThreadParams { thread_id: thread.id }));
     }
     TALL + 8.0

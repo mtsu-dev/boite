@@ -1,7 +1,10 @@
 //! The one thread that talks to the core. The window asks through it, and it hands over what the core says as [`News`]
 //! already decoded, in the order it was said.
 
-use crate::{panel, store::News, terminal::Shells};
+use crate::{
+    store::{Change, News},
+    terminal::Shells,
+};
 use anyhow::Result;
 use api::{Method, Problem, code};
 use client::{Client, Events, Told};
@@ -73,6 +76,15 @@ impl Link {
         self.try_ask::<M>(params, |answer| News::or_refused(answer, news));
     }
 
+    /// The same for what only the store has to know.
+    pub fn keep<M: Method<Params: Send + 'static>>(
+        &self,
+        params: M::Params,
+        change: impl FnOnce(M::Answer) -> Change + Send + 'static,
+    ) {
+        self.ask::<M>(params, |answer| change(answer).into());
+    }
+
     /// The same when there is something else to do about a refusal.
     pub fn try_ask<M: Method<Params: Send + 'static>>(
         &self,
@@ -114,7 +126,7 @@ async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller, sh
             if talk(&client, events, &mut asks, &news, &shells).await.is_none() {
                 return;
             }
-            news.tell(News::Lost);
+            news.tell(Change::Lost.into());
             wait = SOON;
         }
         let again = Instant::now() + wait;
@@ -167,10 +179,8 @@ async fn talk(
                         if draws {
                             (news.wake)();
                         }
-                    } else if let Some(heard) = News::hear(&told) {
+                    } else if let Some(heard) = News::hear(told) {
                         news.tell(heard);
-                    } else if panel::follows(&told) {
-                        news.tell(News::Told(told));
                     }
                 }
             }
