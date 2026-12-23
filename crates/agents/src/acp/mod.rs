@@ -312,6 +312,8 @@ impl Codec for Acp {
             spent: None,
             summary: None,
             strict: false,
+            // An agent that it started may still be there, unseen, and would go with this process.
+            stamp: if self.launches.is_empty() { session.stamp.clone() } else { String::new() },
             ..session.clone()
         };
         let takes = launch(from) == launch(to) && fixed(from) == fixed(to);

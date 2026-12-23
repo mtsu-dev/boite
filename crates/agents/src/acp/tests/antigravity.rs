@@ -137,6 +137,9 @@ fn a_silent_end_is_looked_for_in_its_files() {
 fn the_agents_it_starts_are_told_as_one() {
     let mut talk = open();
     talk.command(prompt("hello"));
+    let from = session(PROGRAM, &["--uid="]);
+    let updated = Session { stamp: "another".into(), ..from.clone() };
+    assert!(!talk.adapt(&from, &updated), "its program changed");
     let started = |events: &[Event]| {
         let [Event::Tool(tool)] = events else { panic!("{events:?}") };
         tool.native_agents.clone().map(|all| all.into_iter().map(|one| (one.status, one.task, one.result)).collect())
@@ -145,6 +148,7 @@ fn the_agents_it_starts_are_told_as_one() {
     let text = || Some(String::from("Two readers"));
     let running = Some(vec![(NativeStatus::Running, text(), None)]);
     assert_eq!(started(&talk.says(call("a", "Running invoke_subagent", "completed"))), running);
+    assert!(talk.adapt(&from, &updated), "what it started would go with it");
     let failed = Some(vec![(NativeStatus::Error, None, text())]);
     assert_eq!(started(&talk.says(call("b", "Running start_subagent", "failed"))), failed);
     let mut other = call("c", "Running invoke_subagent", "completed");
