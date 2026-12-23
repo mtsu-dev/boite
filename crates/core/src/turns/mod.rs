@@ -318,6 +318,7 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     if turn.status != TurnStatus::Running || !is_for_it {
         return Ok(Steered { accepted: false });
     }
+    moves::said(tx, &thread)?;
     let from = origin::here(tx);
     say_in(tx, &turn, asked.prompt, asked.attachments, from)?;
     remember_saying(tx, Some(&request), turn.id, Some(&said))?;
