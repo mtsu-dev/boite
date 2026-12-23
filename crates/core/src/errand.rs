@@ -112,13 +112,15 @@ impl Errand {
         self.patience = patience;
     }
 
-    /// Ends it as its drop does, and waits until it is gone.
-    pub async fn over(mut self) {
+    /// Ends it as its drop does, and waits until it is gone. Gives what nobody heard of it.
+    pub async fn over(mut self) -> VecDeque<Said> {
         if !self.is_over
             && let Some(child) = self.child.take()
         {
-            finish(child, self.leaves.take(), self.patience.unwrap_or_default()).await;
+            let rest = finish(child, self.leaves.take(), self.patience.unwrap_or_default()).await;
+            self.read(0, &rest);
         }
+        std::mem::take(&mut self.said)
     }
 
     pub fn id(&self) -> ChildId {
@@ -200,24 +202,30 @@ fn end(child: Child) {
 }
 
 /// Lets a program end by itself, unless it takes too long or its account has to go.
-async fn finish(mut child: Child, mut leaves: Option<watch::Receiver<bool>>, patience: Duration) {
+async fn finish(mut child: Child, mut leaves: Option<watch::Receiver<bool>>, patience: Duration) -> Vec<u8> {
     child.close_input();
+    let mut rest = vec![];
     let is_over = select! {
-        () = over(&mut child) => true,
+        () = over(&mut child, &mut rest) => true,
         () = has_left(&mut leaves) => false,
         () = sleep(patience) => false,
     };
     if !is_over {
         child.kill(Duration::ZERO);
-        over(&mut child).await;
+        over(&mut child, &mut rest).await;
     }
     child.forget();
+    rest
 }
 
-async fn over(child: &mut Child) {
+/// Puts what it still writes at the end of the `rest`.
+async fn over(child: &mut Child, rest: &mut Vec<u8>) {
     loop {
         match child.next().await {
-            Output::Wrote { at, bytes, .. } => child.ack(at + bytes.len() as u64),
+            Output::Wrote { at, bytes, .. } => {
+                child.ack(at + bytes.len() as u64);
+                rest.extend_from_slice(&bytes);
+            }
             Output::Exited(_) | Output::Lost(_) => return,
             Output::Started { .. } | Output::Errors(_) => {}
         }

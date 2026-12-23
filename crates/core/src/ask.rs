@@ -122,9 +122,15 @@ impl Apart {
         self.codec.command(command, &mut self.out);
     }
 
-    /// Lets it go, and waits until nothing of it writes any more.
-    pub async fn over(self) {
-        self.agent.over().await;
+    /// Lets it go, and waits until nothing of it writes any more. Gives what nobody heard of it.
+    pub async fn over(mut self) -> VecDeque<Event> {
+        for said in self.agent.over().await {
+            if let Said::Line(line) = said {
+                self.codec.line(&line, &mut self.out);
+            }
+        }
+        self.said.extend(self.out.events);
+        self.said
     }
 
     fn lacks_model(&self, why: &Error) -> bool {

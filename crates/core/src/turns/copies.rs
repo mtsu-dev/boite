@@ -343,7 +343,13 @@ async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwanted
     };
     // It writes in its file until it is gone, and makes it again if it has to.
     if let Some(agent) = agent {
-        agent.over().await;
+        for event in agent.over().await {
+            if let Event::Session { id, .. } = event
+                && id != of.session
+            {
+                name = Some(id);
+            }
+        }
     }
     let file = name.and_then(|name| file::of(app, &of, &name));
     let made = match made {
