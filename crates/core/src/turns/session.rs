@@ -8,6 +8,7 @@ pub(super) mod agent;
 mod due;
 pub mod look;
 mod over;
+pub mod prepared;
 
 use super::{
     Turn, active, copies,
@@ -32,12 +33,12 @@ use api::{
     ThreadId, TurnId,
     accounts::Account,
     threads::{BackgroundEnd, Thread},
-    turns::TurnStatus,
+    turns::{Execution, TurnStatus},
 };
 use due::Due;
 use futures_util::FutureExt;
 use host::Status;
-use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{collections::HashMap, mem::take, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{
     sync::Notify,
     task::AbortHandle,
@@ -102,6 +103,7 @@ pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             followed.leave();
             app.mcp.leave(thread);
         }
+        tokio::spawn(prepared::discard(app, thread));
     });
     lost(tx, thread, "This conversation was deleted.", Again::IfAsked)?;
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
@@ -219,6 +221,17 @@ pub(super) fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Pr
     let turn = active(db, thread.id)?.into_iter().next();
     let its = left::session(db, &thread, turn.as_ref())?;
     let execution = turn.map_or_else(|| execution(&thread), |turn| turn.execution);
+    outfit(app, db, thread, execution, (its.session, its.resume_at))
+}
+
+/// The same for what was chosen, whether the conversation is there or not, in the session it goes on from.
+fn outfit(
+    app: &'static App,
+    db: &Db,
+    thread: Thread,
+    execution: Execution,
+    (resume, resume_at): (Option<String>, Option<String>),
+) -> Result<(Protocol, Session, Env)> {
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
@@ -228,8 +241,8 @@ pub(super) fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Pr
         effort: execution.effort,
         speed: execution.speed,
         permission_mode: execution.permission_mode,
-        resume: its.session,
-        resume_at: its.resume_at,
+        resume,
+        resume_at,
         instructions,
         private,
         context: thread.context_mode.clone(),
@@ -301,6 +314,13 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
     };
     let Some(mut agent) = agent else { return Ok(()) };
     agent.hand_over()?;
+    let unread = take(&mut agent.unread);
+    if !unread.is_empty() {
+        for output in unread {
+            agent.hear(output).await?;
+        }
+        agent.digest().await?;
+    }
     while agent.exit.is_none() {
         let (at, due) = agent.next_due();
         // One that is kept for no time ends with its turn, whatever it still writes.

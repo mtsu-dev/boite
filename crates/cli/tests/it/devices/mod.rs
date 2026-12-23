@@ -148,7 +148,17 @@ impl Phone {
 
 fn nobody() -> Hello {
     let client = Named { name: "phone".into(), version: "1".into(), device: None };
-    Hello { token: None, grant: None, nonce: None, device: None, ticket: None, protocol_version: PROTOCOL, client }
+    let accepts = vec![];
+    Hello {
+        token: None,
+        grant: None,
+        nonce: None,
+        device: None,
+        ticket: None,
+        protocol_version: PROTOCOL,
+        client,
+        accepts,
+    }
 }
 
 /// A phone that came in with a link.

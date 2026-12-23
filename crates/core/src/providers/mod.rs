@@ -39,7 +39,7 @@ use api::{
 pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
 pub use find::behind;
 use find::{Unsure, Version, Versions};
-pub use installs::{Shelf, bring, names, tidy, unpack};
+pub use installs::{Shelf, bring, names, tidy, unpack, unzip};
 use loaded::Loaded;
 use parking_lot::Mutex;
 pub use provider::Provider;

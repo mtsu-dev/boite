@@ -3,19 +3,37 @@
 html { background: {ground}; }
 body { margin: 0; }
 iframe { position: absolute; top: 0; height: 800px; border: 0; }
-</style><body>{frames}<script>
-var frames = document.querySelectorAll("iframe"), found = { errors: [], frames: [null, null] };
+</style><body>{frames}<iframe hidden></iframe><script>
+var [wide, narrow, held] = document.querySelectorAll("iframe"), frames = [wide, narrow];
+var found = { errors: [], frames: [null, null] }, waiting = new Set(frames);
+/* The browser writes down what it sees once everything here is loaded: this document is, when the frames have said all. */
+held = held.contentDocument;
+held.open();
+function done(frame) {
+  waiting.delete(frame);
+  if (!waiting.size) held.close();
+}
 function tell() { document.body.setAttribute("data-found", btoa(unescape(encodeURIComponent(JSON.stringify(found))))); }
 tell();
+setTimeout(function () { frames.forEach(done); }, {patience});
+/* What loaded and is not our page went elsewhere, and says nothing more. */
+var ours = new Set();
+frames.forEach(function (frame) {
+  frame.onload = function () {
+    setTimeout(function () { if (!ours.delete(frame)) done(frame); }, 1000);
+  };
+});
 window.onmessage = function (event) {
-  var at = event.source === frames[0].contentWindow ? 0 : 1, said = event.data;
+  var at = event.source === wide.contentWindow ? 0 : 1, said = event.data;
   if (!said || !said.boiteCheck) return;
-  if (said.error) {
+  if (said.loaded) ours.add(frames[at]);
+  else if (said.error) {
     if (found.errors.length < 8 && found.errors.indexOf(said.error) < 0) found.errors.push(said.error);
   } else {
     found.frames[at] = said;
     frames[at].style.height = said.height + "px";
   }
   tell();
+  if (said.height !== undefined) done(frames[at]);
 };
 </script>

@@ -20,6 +20,7 @@ use crate::{
     artifacts::views,
     browser, contacts, desktop,
     disk::write_private,
+    drafts,
     error::{Error, log},
     gateway,
     group::{
@@ -211,6 +212,7 @@ fn same_file(one: &Path, other: &Path) -> bool {
 async fn close(app: &'static App, ending: Ending, here: Listening) {
     // No door lets anybody in from here on.
     app.ending.send_replace(Some(ending));
+    drafts::ready::close(app).await;
     app.hub.lock().close();
     app.secrets.wipe();
     browser::stop(app).await;
@@ -323,7 +325,8 @@ impl Server {
                 answer
             }
             (&Method::GET, path) if path.starts_with(views::ROUTE) => {
-                views::answer(self.app, &path[views::ROUTE.len()..]).await.unwrap_or_else(too_old)
+                let is_packed = assets::reads(request.headers(), "gzip");
+                views::answer(self.app, &path[views::ROUTE.len()..], is_packed).await.unwrap_or_else(too_old)
             }
             (&Method::GET | &Method::HEAD, _) => assets::answer(&self.ui, &request).await,
             _ => reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." })),

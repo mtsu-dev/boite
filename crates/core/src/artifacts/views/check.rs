@@ -18,6 +18,8 @@ const WIDTHS: [u32; 2] = [816, 330];
 const BLEED: u32 = 4;
 /// How tall a frame may be.
 const HEIGHTS: (u32, u32) = (24, 2400);
+/// How long the page and the script of the check have at most.
+const PATIENCE: Duration = Duration::from_secs(12);
 /// A slow browser never holds an answer back.
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -54,8 +56,7 @@ pub async fn attempt(app: &'static App, page: String, script: Option<String>, sc
     let mut command = Command::new(browser);
     command
         .args(["--headless=new", "--disable-gpu", "--mute-audio", "--hide-scrollbars", "--no-first-run"])
-        // The frames share the clock of the page around them, which runs ahead of ours: 8 s of theirs are over at once.
-        .args(["--disable-features=IsolateSandboxedIframes", "--virtual-time-budget=8000"])
+        .arg("--disable-features=IsolateSandboxedIframes")
         .args(["--no-default-browser-check", "--disable-extensions", "--disable-background-networking"])
         // No name and no address is found: a browser knocks at one before it looks at the policy of the page.
         .arg("--host-resolver-rules=MAP * ~NOTFOUND")
@@ -132,6 +133,7 @@ fn framed(page: &str, script: Option<&str>, scheme: Scheme) -> String {
     };
     let whole = include_str!("check.html").replace("{policy}", POLICY);
     let whole = whole.replace("{scheme}", scheme).replace("{ground}", ground);
+    let whole = whole.replace("{patience}", &PATIENCE.as_millis().to_string());
     whole.replace("{frames}", &(frame(wide, 0) + &frame(narrow, wide)))
 }
 

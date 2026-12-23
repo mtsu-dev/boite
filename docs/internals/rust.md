@@ -762,8 +762,19 @@ merges.
 - A conversation that is free never has a queue that could go. Whoever takes
   away what a queue waits for calls `pump`, or holds the queue (`drafts::pause`).
 - A prompt that is refused stays first, says why, and holds the others.
+- While the first message is being written, the client may have the conversation
+  prepared (`drafts/ready.rs`): its folder or worktree is made, and its agent
+  starts (`turns/session/warm.rs`), under an id that no list shows. Sending
+  takes both. A connection has one at a time, for ten minutes at most, and it
+  goes with the connection. Nothing depends on it: a conversation that finds
+  none is made as usual.
 
 ## Folders
+
+- A folder or a worktree that is made for a conversation is noted first
+  (`threads/place.rs`), and the note goes in the change that creates the
+  conversation. What a core that was cut off leaves noted is taken away at the
+  next start, unless a conversation or a project is in it by then.
 
 - Git is run by `git.rs` alone: away from the hooks of the person, in English,
   with `-z`, paths as bytes.

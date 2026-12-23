@@ -13,7 +13,7 @@ pub use clear::{clear, settle, tidy, uninstall};
 pub use offer::{FRESH, Offers, fresh, is_current, offer, refresh};
 pub use shelf::remove;
 pub use shelf::{Release, Shelf};
-pub use unpack::{names, unpack, unpack_one};
+pub use unpack::{names, unpack, unpack_one, unzip};
 
 use super::{Provider, file::Install, file::is_plain, reload, updates};
 use crate::{
