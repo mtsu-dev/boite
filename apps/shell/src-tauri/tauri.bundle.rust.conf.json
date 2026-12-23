@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "externalBin": ["binaries/boite-core"],
+    "resources": {
+      "binaries/artifact-retention-worker.js": null,
+      "binaries/linux-tcp-worker.js": null,
+      "binaries/jobs-worker.js": null,
+      "binaries/guard-worker.js": null,
+      "binaries/core": null
+    }
+  }
+}
