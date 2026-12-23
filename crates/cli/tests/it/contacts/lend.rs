@@ -1,0 +1,234 @@
+//! Work that the agent of one owner has done on the machine of the other.
+
+use super::{Person, closed::has_walls, letters::Desk, meet, shared::associate};
+use crate::{
+    core::{git, repository},
+    group::AsItIs,
+    mcp::Agent,
+    workflows::when,
+};
+use api::{
+    Problem, ThreadId,
+    questions::Asked,
+    shared::{CancelJob, Changed, Configure, GetJob, Host, HostOf, Jobs, Models, SendJob, StartJob, Threads},
+    workflows::{self, RunStatus},
+};
+use client::Client;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// Where both have the project from.
+const ORIGIN: &str = "https://example.com/ada/shed.git";
+
+/// A machine that is lent, and the agent of somebody else who has work for it.
+struct Loan {
+    ada: Desk,
+    bob: Desk,
+    id: String,
+    /// The last commit that both have.
+    base: String,
+}
+
+impl Loan {
+    async fn new(host: Person, mut guest: Person) -> Self {
+        let project = repository(&host.folder);
+        git(&project, &["remote", "add", "origin", ORIGIN]);
+        let copy = guest.folder.path().join("project");
+        git(&copy, &["clone", "-q", project.to_str().unwrap(), "."]);
+        git(&copy, &["remote", "set-url", "origin", ORIGIN]);
+        let base = git(&copy, &["rev-parse", "HEAD"]);
+        let (host, [host_id, guest_id]) = meet(host, &mut guest).await;
+        let mut ada = Desk::new(host, &host_id, "I paint the shed").await;
+        let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+        let id = associate(&mut ada, &mut bob).await;
+        bob.listens(&id).await;
+        Self { ada, bob, id, base }
+    }
+
+    /// Ada lets Bob's agents take one of hers, or no longer.
+    async fn lend(&mut self, enabled: bool) {
+        let compute = json!({ "enabled": enabled, "profiles": ["conversation"], "permissionMode": "default",
+            "maxConcurrent": 1 });
+        let asked = json!({ "sharedProjectId": self.id, "compute": compute, "computeThreadId": self.ada.thread });
+        self.ada.core().ask::<AsItIs<Configure>>(asked).await;
+        let is_lent = |access: &Value| access["compute"]["enabled"] == true;
+        self.bob.finds(|one| one["shared"]["access"].as_array().unwrap().iter().any(is_lent) == enabled).await;
+    }
+
+    fn scope(&self, more: Value) -> Value {
+        let mut all = json!({ "threadId": self.bob.thread, "sharedProjectId": self.id });
+        all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        all
+    }
+
+    /// Bob's conversation asks for something.
+    async fn start(&self, name: &str, task: &str, more: Value) -> Result<Value, Problem> {
+        let mut asked = self.scope(json!({ "requestId": name, "host": self.ada.place(), "profileId": "conversation",
+            "task": task, "baseCommit": self.base }));
+        asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        self.bob.core().attempt::<AsItIs<StartJob>>(asked).await
+    }
+
+    /// A job as Bob's side knows it, once `status` is what became of it.
+    async fn became(&mut self, job: &Value, status: &str) -> Value {
+        loop {
+            let all = self.bob.core().ask::<AsItIs<Jobs>>(self.scope(json!({}))).await;
+            let found = all.as_array().unwrap().iter().find(|it| it["id"] == job["id"]).unwrap().clone();
+            if found["status"] == status {
+                return found;
+            }
+            assert!(!["done", "failed"].contains(&found["status"].as_str().unwrap()), "not {status}: {found}");
+            self.bob.person.core.hear::<Changed>(|_| true).await;
+        }
+    }
+
+    /// The same as Ada's side knows it.
+    async fn here(&self, job: &Value) -> Value {
+        let scope = json!({ "threadId": self.ada.thread, "sharedProjectId": self.id });
+        let all = self.ada.core().ask::<AsItIs<Jobs>>(scope).await;
+        all.as_array().unwrap().iter().find(|it| it["id"] == job["id"]).unwrap().clone()
+    }
+}
+
+async fn is_lent(host: Person, guest: Person) {
+    let mut loan = Loan::new(host, guest).await;
+    let models = loan.scope(json!({ "host": loan.ada.place() }));
+    loan.bob.core().refused::<Models>(models.clone()).await;
+    let early = loan.start("early", "Paint the door", json!({})).await.unwrap_err();
+    assert_eq!(early.message, "compute: the remote host has not offered this profile");
+
+    loan.lend(true).await;
+    let of = json!({ "sharedProjectId": loan.id });
+    let Host { thread_id } = loan.ada.core().ask::<HostOf>(of).await;
+    assert_eq!(thread_id, Some(loan.ada.thread));
+    let routes = loan.bob.core().ask::<AsItIs<Models>>(models).await;
+    let route = &routes[0];
+    assert_eq!((&route["profileId"], &route["providerId"]), (&json!("conversation"), &json!("echo")));
+    assert_eq!(route["protection"], json!({ "supported": true, "boundary": "no-tools" }));
+    loan.start("other", "Paint the door", json!({ "profileId": "other" })).await.unwrap_err();
+    loan.start("nowhere", "Paint the door", json!({ "baseCommit": "0".repeat(40) })).await.unwrap_err();
+
+    // It is done once, however often it is asked for, and git says what came of it.
+    let job = loan.start("door", "Paint the door", json!({})).await.unwrap();
+    let again = loan.start("door", "Paint the door", json!({})).await.unwrap();
+    assert_eq!(again["id"], job["id"]);
+    loan.start("door", "Paint the roof", json!({})).await.unwrap_err();
+    let done = loan.became(&job, "done").await;
+    let result = &done["result"];
+    assert!(result["text"].as_str().unwrap().contains("Paint the door"), "{result}");
+    assert_eq!((&result["commit"], &result["dirty"]), (&json!(loan.base), &json!(false)));
+    assert!(result["branch"].as_str().unwrap().starts_with("boite/sub-"));
+    assert_eq!(loan.here(&job).await["result"], *result);
+    // Nobody finds the one that did it among those who work there. One that did not change yet names it.
+    let found = loan.bob.core().ask::<AsItIs<Threads>>(loan.scope(json!({}))).await;
+    let worker = &done["worker"]["threadId"];
+    let is_found = found["threads"].as_array().unwrap().iter().any(|one| one["ref"]["threadId"] == *worker);
+    assert_eq!(is_found, loan.ada.person.is_shipped, "{found}");
+
+    // One that is done takes more.
+    let more = loan.scope(json!({ "jobId": job["id"], "text": "And the roof", "requestId": "roof" }));
+    loan.bob.core().ask::<AsItIs<SendJob>>(more).await;
+    let done = loan.became(&job, "done").await;
+    assert!(done["result"]["text"].as_str().unwrap().contains("And the roof"), "{done}");
+
+    // A step of a workflow is done there too, and what it says goes into the next one.
+    let steps = json!([
+        { "id": "gate", "task": "Paint the gate", "compute": {
+            "sharedProjectId": loan.id, "host": loan.ada.place(), "profileId": "conversation",
+            "baseCommit": loan.base } },
+        { "id": "next", "task": "After {{gate}}" },
+    ]);
+    let plan = |steps: &Value| {
+        json!({ "threadId": loan.bob.thread, "requestId": "paint",
+        "plan": { "name": "Paint", "steps": steps } })
+    };
+    let mut other = steps.clone();
+    other[0]["compute"]["profileId"] = json!("other");
+    let why = loan.bob.core().refused::<workflows::Start>(plan(&other)).await.message;
+    assert_eq!(why, "compute.profileId: step gate must use an explicitly offered host profile");
+    let run = loan.bob.core().ask::<workflows::Start>(plan(&steps)).await;
+    let run = when(&mut loan.bob.person.core, &run, |run| run.status != RunStatus::Running).await;
+    assert_eq!((run.status, &run.error), (RunStatus::Done, &None));
+    let gate = &run.nodes[0].instances[0];
+    let lent = gate.compute.as_ref().unwrap();
+    assert_eq!((gate.thread_id, &lent.result.as_ref().unwrap().commit), (None, &loan.base));
+    assert!(run.nodes[1].instances[0].task.as_ref().unwrap().contains("Paint the gate"));
+
+    // No more than the owner allows at once, and one that is given up stops there too.
+    let held = loan.start("held", "[question]", json!({})).await.unwrap();
+    let full = loan.start("full", "Paint the fence", json!({})).await.unwrap_err();
+    assert!(full.message.contains("compute.maxConcurrent"), "{full:?}");
+    let named = loan.scope(json!({ "jobId": held["id"], "requestId": "cancel" }));
+    let ended = loan.bob.core().ask::<AsItIs<CancelJob>>(named).await;
+    assert_eq!((&ended["status"], &ended["result"]), (&json!("cancelled"), &Value::Null));
+    assert_eq!(loan.here(&held).await["status"], "cancelled");
+    let seen = loan.bob.core().ask::<AsItIs<GetJob>>(loan.scope(json!({ "jobId": held["id"] }))).await;
+    assert_eq!(seen["status"], "cancelled");
+
+    // Nothing goes on that the owner no longer lends.
+    let held = loan.start("last", "[question]", json!({})).await.unwrap();
+    loan.lend(false).await;
+    loan.became(&held, "revoked").await;
+    // One that did not change yet first waits for its agent to stop.
+    while loan.ada.person.is_shipped && loan.here(&held).await["status"] == "uncertain" {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(loan.here(&held).await["status"], "revoked");
+    loan.start("late", "Paint the fence", json!({})).await.unwrap_err();
+}
+
+#[tokio::test]
+async fn an_agent_has_work_done_on_the_machine_of_somebody_else() {
+    is_lent(Person::new("Ada").await, Person::new("Bob").await).await;
+}
+
+#[tokio::test]
+async fn a_machine_that_did_not_change_yet_is_lent() {
+    let Some(shipped) = Person::shipped("Ada").await else { return };
+    is_lent(shipped, Person::new("Bob").await).await;
+}
+
+#[tokio::test]
+async fn a_machine_is_lent_to_one_that_did_not_change_yet() {
+    let Some(shipped) = Person::shipped("Bob").await else { return };
+    is_lent(Person::new("Ada").await, shipped).await;
+}
+
+/// The worker commits what it made in its closed room, on a branch of its own.
+#[tokio::test]
+async fn what_was_made_for_somebody_else_is_a_commit() {
+    if !has_walls() {
+        return;
+    }
+    let mut loan = Loan::new(Person::new("Ada").await, Person::new("Bob").await).await;
+    loan.lend(true).await;
+    let project = loan.ada.person.folder.path().join("project");
+    git(&project, &["config", "user.name", "Ada"]);
+    git(&project, &["config", "user.email", "ada@example.com"]);
+    let task = "[spawn:printenv BOITE_AGENT_TOKEN] [question]";
+    let asked = loan.scope(json!({ "requestId": "door", "host": loan.ada.place(), "profileId": "conversation",
+        "task": task, "baseCommit": loan.base }));
+    // Bob's agent asks for it here, with what it was given to speak for its conversation.
+    let agent = Agent::new(&mut loan.bob.person.core, loan.bob.thread).await;
+    let (hand, ..) = Client::connect(&loan.bob.core().url, &agent.token, "boite").await.unwrap();
+    let job = hand.call::<AsItIs<StartJob>>(&serde_json::from_value(asked).unwrap()).await.unwrap();
+    let worker = loan.became(&job, "running").await["worker"]["threadId"].clone();
+    loan.ada.thread = serde_json::from_value::<ThreadId>(worker).unwrap();
+    let asked = loan.ada.person.core.hear::<Asked>(|_| true).await.0;
+    assert_eq!(asked.thread_id, loan.ada.thread);
+    let said = loan.ada.core().last_words(loan.ada.thread).await;
+    let is_token =
+        |word: &&str| word.len() > 30 && word.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    let agent = Agent::of(loan.ada.core(), said.split_whitespace().find(is_token).unwrap());
+
+    loan.ada.runs(&agent, "echo blue > door.txt").await.unwrap();
+    let commit = loan.ada.uses(&agent, "boite_commit", json!({ "message": "Paint the door" })).await.unwrap();
+    loan.ada.core().reply(&asked, "yes").await;
+    let done = loan.became(&job, "done").await;
+    let result = &done["result"];
+    assert_eq!((&result["commit"], &result["dirty"]), (&json!(commit), &json!(false)));
+    assert_eq!(result["baseCommit"], loan.base);
+    assert_eq!(git(&project, &["show", &format!("{commit}:door.txt")]), "blue");
+    assert_eq!(git(&project, &["rev-parse", &format!("{commit}^")]), loan.base);
+    assert_eq!(git(&project, &["rev-parse", result["branch"].as_str().unwrap()]), commit);
+}

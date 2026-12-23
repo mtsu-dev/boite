@@ -69,21 +69,25 @@ fn log(folder: &Folder) -> Vec<String> {
 }
 
 /// The test as the agent of a conversation, which has its token.
-struct Agent {
+pub struct Agent {
     url: String,
-    token: String,
+    pub token: String,
 }
 
 impl Agent {
     /// The turn stays open, with a question that nobody answers.
-    async fn new(core: &mut Core, thread: ThreadId) -> Self {
+    pub async fn new(core: &mut Core, thread: ThreadId) -> Self {
         core.prompt(thread, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
         core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await;
-        Self { url: core.url.clone(), token: core.last_words(thread).await.trim().into() }
+        Self::of(core, core.last_words(thread).await.trim())
+    }
+
+    pub fn of(core: &Core, token: &str) -> Self {
+        Self { url: core.url.clone(), token: token.into() }
     }
 
     /// The answer of a server to one request.
-    async fn ask(&self, server: &str, method: &str, params: Value) -> Value {
+    pub async fn ask(&self, server: &str, method: &str, params: Value) -> Value {
         let asked = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
         let headers = [("authorization", format!("Bearer {}", self.token))];
         let (status, _, body) = post(&format!("{}/mcp/{server}", self.url), headers, &asked.to_string()).await;

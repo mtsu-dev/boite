@@ -33,7 +33,7 @@ async fn control(core: &Core, run: &Run, action: &str, step: Option<&str>) -> Ru
 }
 
 /// The run, once it is as `wanted`.
-async fn when(core: &mut Core, run: &Run, wanted: impl Fn(&Run) -> bool) -> Run {
+pub async fn when(core: &mut Core, run: &Run, wanted: impl Fn(&Run) -> bool) -> Run {
     loop {
         let now = core.ask::<workflows::Get>(json!({ "threadId": run.root_thread_id, "runId": run.id })).await;
         if wanted(&now) {

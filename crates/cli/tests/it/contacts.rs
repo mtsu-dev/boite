@@ -1,7 +1,10 @@
 //! The Boites of two people. Each exchange also runs with the Boite that this one takes over from at either end: the
 //! machines of two people do not change on the same day.
 
+mod closed;
+mod lend;
 mod letters;
+mod shared;
 
 use crate::{
     core::{Core, Folder},
@@ -32,8 +35,13 @@ struct Person {
 
 impl Person {
     async fn new(name: &str) -> Self {
-        let folder = Folder::new();
-        Self { core: Core::start_with(&folder, tailnet(&folder, name)).await, folder, is_shipped: false }
+        Self::with(Folder::new(), name, []).await
+    }
+
+    /// One whose machine has more in it than the others.
+    async fn with(folder: Folder, name: &str, env: impl IntoIterator<Item = (&'static str, String)>) -> Self {
+        let env = tailnet(&folder, name).into_iter().chain(env);
+        Self { core: Core::start_with(&folder, env).await, folder, is_shipped: false }
     }
 
     /// One whose Boite did not change yet, where it is installed.

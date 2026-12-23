@@ -14,16 +14,16 @@ use api::{
 use serde_json::{Value, json};
 
 /// Somebody at work: a conversation in a project.
-struct Desk {
-    person: Person,
-    id: String,
-    thread: ThreadId,
-    project: String,
+pub struct Desk {
+    pub person: Person,
+    pub id: String,
+    pub thread: ThreadId,
+    pub project: String,
 }
 
 impl Desk {
     /// The first thing that is said there is `about`.
-    async fn new(mut person: Person, id: &str, about: &str) -> Self {
+    pub async fn new(mut person: Person, id: &str, about: &str) -> Self {
         // Its owner lets agents write to other machines, and the model of the tests write to people.
         person.core.set(json!({ "coordinationReach": "group" })).await;
         person.core.ask::<AsItIs<Configure>>(json!({ "settings": { "minTier": 3 } })).await;
@@ -33,11 +33,11 @@ impl Desk {
         Self { person, id: id.into(), thread: thread.id, project }
     }
 
-    fn core(&self) -> &Core {
+    pub fn core(&self) -> &Core {
         &self.person.core
     }
 
-    fn at(&self) -> ThreadParams {
+    pub fn at(&self) -> ThreadParams {
         ThreadParams { thread_id: self.thread }
     }
 
@@ -46,7 +46,7 @@ impl Desk {
     }
 
     /// What is told of the contacts, once it is as it should be.
-    async fn until(&mut self, mut wanted: impl FnMut(&Value) -> bool) -> Value {
+    pub async fn until(&mut self, mut wanted: impl FnMut(&Value) -> bool) -> Value {
         loop {
             let state = self.state().await;
             if wanted(&state) {
@@ -56,14 +56,14 @@ impl Desk {
         }
     }
 
-    async fn send(&self, to: &Self, text: &str) -> Value {
+    pub async fn send(&self, to: &Self, text: &str) -> Value {
         let to = json!({ "coreId": to.id, "threadId": to.thread });
         let asked = json!({ "threadId": self.thread, "to": to, "text": text, "replyTo": null, "requestId": text });
         self.person.core.ask::<AsItIs<talk::Send>>(asked).await
     }
 
     /// A letter that this one wrote, once it is no longer on its way.
-    async fn became(&mut self, letter: &Value) -> Value {
+    pub async fn became(&mut self, letter: &Value) -> Value {
         let at = self.at();
         loop {
             let talk = self.person.core.call::<AsItIs<talk::Get>>(at).await;
@@ -77,7 +77,7 @@ impl Desk {
     }
 
     /// Everything its agent was told, once `wanted` is in it.
-    async fn hears(&mut self, wanted: &str) -> String {
+    pub async fn hears(&mut self, wanted: &str) -> String {
         loop {
             let all = self.person.core.first_messages(self.thread).await;
             if let Some(found) = all.iter().map(|one| words(&one.parts)).find(|text| text.contains(wanted)) {
@@ -87,7 +87,7 @@ impl Desk {
         }
     }
 
-    async fn open(&self, to: &Self, reads: bool) {
+    pub async fn open(&self, to: &Self, reads: bool) {
         let asked = json!({ "coreId": to.id, "projectId": self.project, "readThreads": reads });
         let known = self.person.core.ask::<AsItIs<OpenProject>>(asked).await;
         assert_eq!(known["grants"][0]["readThreads"], reads);
