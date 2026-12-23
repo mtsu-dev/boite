@@ -4,7 +4,7 @@ use crate::core::{Core, Folder, script};
 use api::{
     logs::{
         ExportFile, IssueParams, Level, Line, Login, LogsParams, NoChoice, Origin, Query, Read as ReadLog, Report,
-        ReportParams, SummaryParams,
+        SummaryParams,
     },
     settings,
     threads::{Thread, Update},
@@ -39,7 +39,7 @@ async fn failed(folder: &Folder) -> (Core, Thread) {
     core.call::<Update>(title).await;
     let file = folder.path().join("project").join("notes.txt");
     let turn = core.prompt(thread.id, &format!("broken\n/fail {KEY} is no key for {}", file.display())).await;
-    let line = core.hear::<Line>(|line| line.source == "turns").await;
+    let line = core.hear::<Line>(|line| line.event == "turn.failed").await;
     assert_eq!((line.level, line.thread_id, line.turn_id), (Level::Error, Some(thread.id), Some(turn.id)));
     assert!(line.message.contains("notes.txt") && !line.message.contains("BBBB"), "{}", line.message);
     (core, thread)
@@ -52,15 +52,17 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     let home = folder.path().display().to_string();
     let said = json!({ "records": [{ "level": "warn", "at": 1, "source": "ui.page", "event": "crashed",
         "message": format!("it broke in {home}/project/a.ts with token={KEY}"), "threadId": thread.id,
-        "data": { "status": 500, "password": "hunter2hunter2" } }] });
-    let accepted = core.call::<Report>(serde_json::from_value::<ReportParams>(said).unwrap()).await.accepted;
-    assert_eq!(accepted, 1);
+        "data": { "status": 500, "password": "hunter2hunter2" } },
+        { "level": "debug", "at": 1, "source": "ui.page", "event": "opened", "message": "m", "threadId": "thr_invented" }] });
+    assert_eq!(core.ask::<Report>(said).await.accepted, 2);
     core.stop().await;
 
     let core = Core::start(&folder).await;
     let warnings = Query { min_level: Some(Level::Warn), thread_id: Some(thread.id), ..Query::default() };
     let kept = core.call::<ReadLog>(warnings.clone()).await;
-    let [page, turn] = &kept[..] else { panic!("two lines: {kept:?}") };
+    let names: Vec<_> = kept.iter().map(|kept| &*kept.line.event).collect();
+    assert_eq!(names, ["crashed", "turn.failed", "turn.finished", "turn.attempt.finished"]);
+    let (page, turn) = (&kept[0], &kept[1]);
     assert_eq!((page.origin, turn.origin, turn.provider_id.as_deref()), (Origin::Ui, Origin::Core, Some("echo")));
     assert!(page.line.message.contains(&home), "the owner reads it as it is: {}", page.line.message);
     let text = serde_json::to_string(&kept).unwrap();
@@ -71,9 +73,10 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     assert!(!text.contains(&home) && text.contains("<project:") && text.contains("a.ts"), "{text}");
     let summary = core.call::<api::logs::Summarize>(SummaryParams::default()).await;
     let kinds: Vec<_> = summary.problems.iter().map(|it| (&*it.source, &*it.event, it.count)).collect();
-    assert!(kinds.contains(&("turns", "finished", 1)) && kinds.contains(&("ui.page", "crashed", 1)), "{kinds:?}");
+    assert!(kinds.contains(&("echo", "turn.failed", 1)) && kinds.contains(&("ui.page", "crashed", 1)), "{kinds:?}");
     let mentioned = summary.threads.iter().find(|it| it.thread_id == thread.id).unwrap();
-    assert_eq!((mentioned.errors, mentioned.warnings), (1, 1));
+    // The end of the turn and why, and how its only attempt ended beside what the page said.
+    assert_eq!((mentioned.errors, mentioned.warnings), (2, 2));
 
     let file = core.call::<ExportFile>(NoChoice {}).await;
     let host = core.url.trim_start_matches("http://");
@@ -86,12 +89,12 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
 
     let id = thread.id.to_string();
     let listed = boite(&folder, &["logs", "--level", "error", "--thread", &id, "--since", "1h"]);
-    assert!(listed.lines().count() == 1 && listed.contains(" ERROR core  turns/finished ["), "{listed}");
+    assert!(listed.lines().count() == 2 && listed.contains(" ERROR core  turns/turn.finished ["), "{listed}");
     let stands = boite(&folder, &["doctor"]);
     let told = ["\nNothing here can keep this computer awake", "\nagent echo - available\n", "\nagent muse - "];
     assert!(told.iter().all(|told| stands.contains(told)), "{stands}");
     let problems = boite(&folder, &["logs", "problems"]);
-    assert!(problems.contains("1x Error core/turns/finished, last "), "{problems}");
+    assert!(problems.contains("1x Error core/turns/turn.finished, last "), "{problems}");
     let exported = boite(&folder, &["logs", "export", "--out", "given.txt"]);
     assert!(exported.contains("\nwritten: given.txt") && folder.path().join("given.txt").exists(), "{exported}");
     assert!(boite(&folder, &["logs", "--since", "yesterday"]).starts_with("error: --since takes 30m, 2h or 1d"));
@@ -112,7 +115,7 @@ async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
     core.turn(agent.id, "hello").await;
     core.turn(agent.id, &mine).await;
     let said = core.last_words(agent.id).await;
-    assert!(said.contains(&format!("turns/finished [{} echo", agent.id)), "{said}");
+    assert!(said.contains(&format!("turns/turn.finished [{} echo", agent.id)), "{said}");
     assert!(!said.contains(&other.id.to_string()) && said.contains("no records match"), "{said}");
     assert!(said.contains("--level, --turn and --anonymize are the owner's"), "{said}");
     assert!(said.contains("draft for mtsu-dev/boite, not sent: Broken") && said.contains("cannot publish"), "{said}");
@@ -127,7 +130,7 @@ async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
     };
     let drafted = core.call::<api::logs::Issue>(draft).await;
     assert_eq!((drafted.gh, drafted.url.as_deref()), (Login::Unauthenticated, None));
-    assert!(!drafted.body.contains("BBBB") && drafted.body.contains("turns/finished"), "{}", drafted.body);
+    assert!(!drafted.body.contains("BBBB") && drafted.body.contains("turns/turn.finished"), "{}", drafted.body);
     assert!(drafted.prefill_url.len() < 4000, "{}", drafted.prefill_url.len());
 
     let closed = json!({ "agentLogAccess": false });
@@ -137,5 +140,32 @@ async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
     assert!(said.contains("does not let agents read its log"), "{said}");
     let asked = LogsParams { thread_id: Some(agent.id), ..LogsParams::default() };
     assert!(!core.call::<api::logs::Logs>(asked).await.is_empty(), "its owner still does");
+    core.stop().await;
+}
+
+/// What somebody wrote in the journal by hand is found, and nothing it holds is said.
+#[tokio::test]
+async fn the_journal_is_looked_through_a_page_at_a_time() {
+    let folder = Folder::new();
+    let (core, thread) = failed(&folder).await;
+    let whole = boite(&folder, &["journal-check"]);
+    assert!(whole.starts_with("checked: ") && whole.contains("; issues: 0; more: no"), "{whole}");
+    let journal = folder.journal();
+    let id = thread.id.to_string();
+    let source = json!({ "threadId": id, "messageId": null, "turnId": null, "mode": "seeded" }).to_string();
+    journal
+        .execute("UPDATE threads SET data = json_set(data, '$.forkOrigin', json(?1)) WHERE id = ?2", [&source, &id])
+        .unwrap();
+    journal.execute("UPDATE messages SET data = json_set(data, '$.state', 'streaming')", []).unwrap();
+    let told = boite(&folder, &["journal-check", "--limit", "1"]);
+    let lines: Vec<_> = told.lines().collect();
+    assert_eq!(lines[0], "checked: 1; issues: 1; more: yes");
+    assert!(lines[1].starts_with("threads row 1: invalid-fork-origin (fork_origin: a source"), "{told}");
+    let [_, _, next] = &lines[..] else { panic!("{told}") };
+    let next: Vec<_> = next.strip_prefix("next: boite ").unwrap().split(' ').collect();
+    let told = boite(&folder, &next);
+    assert!(told.contains("terminal-streaming-message (state: ") && !told.contains(&id), "{told}");
+    let wrong = core.refused::<api::journal::Inspect>(json!({ "limit": 501 })).await;
+    assert_eq!(wrong.message, "limit: expected an integer from 1 to 500");
     core.stop().await;
 }

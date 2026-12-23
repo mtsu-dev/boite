@@ -3,7 +3,7 @@
 //! It writes much of its own under the name of the person: the body of a skill, what a command printed, the summary of
 //! a compaction. None of that is a prompt. A command is one, as the person typed it.
 
-use super::stream::{diffs, output};
+use super::message::{diffs, output};
 use crate::{
     past::{Exchange, Past, Reader, image},
     read::{list, string, words},

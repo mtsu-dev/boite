@@ -50,6 +50,8 @@ pub enum Reason {
     ProviderDisabled,
     AccountUnavailable,
     Archived,
+    /// It is that of a mochi.
+    AgentSession,
     Busy,
     NotRunning,
     NoSession,

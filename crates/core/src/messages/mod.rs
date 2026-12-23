@@ -58,7 +58,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 /// Where a part is: the place of its message in the journal, then its own in the message.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub message: i64,
     pub index: usize,
@@ -282,6 +282,11 @@ pub fn calls(db: &Db, message: i64) -> Result<Vec<(usize, Tool)>> {
     found.into_iter().map(|(index, head)| Ok((index as usize, serde_json::from_str(&head)?))).collect()
 }
 
+/// The last call of a turn that has yet to end.
+pub fn at_work(db: &Db, turn: TurnId) -> Result<Option<Tool>> {
+    Ok(whole_calls(db, "turn = ?1 AND head ->> 'status' = 'running'", turn)?.pop())
+}
+
 /// Every call of a conversation that did what it was for, whole.
 pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
     whole_calls(db, "thread = ?1 AND head ->> 'status' = 'done'", thread)
@@ -290,6 +295,17 @@ pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
 /// The calls of a message that ran to their end, well or not.
 pub fn ended(db: &Db, message: i64) -> Result<Vec<Tool>> {
     whole_calls(db, "messages.seq = ?1 AND head ->> 'status' IN ('done', 'error')", message)
+}
+
+/// The calls of a conversation that give work to an agent inside its agent or tell of one, whole, and their turns.
+pub fn native_calls(db: &Db, thread: ThreadId) -> Result<Vec<(TurnId, Tool)>> {
+    // As the index `parts_native` says it.
+    let sql = "SELECT turn, head, body FROM parts JOIN messages ON message = messages.seq
+                WHERE thread = ?1 AND head ->> 'type' = 'tool'
+                  AND (lower(head ->> 'name') IN ('agent', 'task', 'subagent') OR head ->> 'nativeAgents' IS NOT NULL)
+                ORDER BY messages.seq, idx";
+    let found = db.all(sql, [thread], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)))?;
+    found.into_iter().map(|(turn, head, body)| Ok((turn, unpack(&head, body)?))).collect()
 }
 
 fn whole_calls(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Tool>> {

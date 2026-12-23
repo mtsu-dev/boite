@@ -13,6 +13,9 @@ mod artifacts;
 mod attachments;
 mod brain;
 mod browser;
+#[cfg(unix)]
+mod builtins;
+mod children;
 mod choices;
 mod claude;
 mod codex;
@@ -29,8 +32,11 @@ mod drafts;
 mod echo;
 mod far;
 mod gateway;
+#[cfg(unix)]
+mod given;
 mod goals;
 mod group;
+mod guide;
 mod import;
 mod incidents;
 mod installs;
@@ -40,9 +46,14 @@ mod limits;
 mod links;
 mod live;
 mod logs;
+#[cfg(unix)]
+mod mail;
 mod mcp;
+#[cfg(unix)]
+mod merges;
 mod mochis;
 mod mochis_cards;
+mod mochis_held;
 #[cfg(unix)]
 mod mochis_mail;
 mod mochis_passes;
@@ -53,6 +64,7 @@ mod muse;
 mod outside;
 mod panel_apps;
 #[cfg(unix)]
+mod permissions;
 mod plugins;
 mod policy;
 mod presence;
@@ -63,9 +75,12 @@ mod reading;
 mod refusals;
 mod resources;
 mod restarts;
+#[cfg(target_os = "linux")]
+mod root;
 mod search;
 mod secrets;
 mod settings;
+mod shell;
 mod ship;
 mod small;
 mod speech;
@@ -74,6 +89,7 @@ mod state;
 mod steps;
 mod talk;
 mod team;
+mod telemetry;
 mod terminals;
 mod threads;
 mod titles;

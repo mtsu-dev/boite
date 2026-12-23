@@ -32,7 +32,7 @@ use crate::{
 };
 use api::{
     Json, ThreadId, Time, TurnId,
-    team::{Child, FolderState, Machine, Need, ResultRef},
+    team::{Child, FolderState, Machine, Need},
     threads::{Asking, Thread, ThreadStatus, Working},
     turns::TurnStatus,
 };
@@ -164,14 +164,14 @@ impl Away {
         let (Some(state), Some(Ok(thread))) = (self.state.clone(), self.thread()) else {
             return Err(Error::Unavailable(format!("{} did not say yet how this subagent stands.", self.name)));
         };
-        let over = state.last_turn.as_ref().filter(|_| !super::is_at_work(&thread));
-        let result_ref = over.map(|turn| ResultRef { agent_id: thread.id, turn_id: turn.id });
+        let last = state.last_turn.as_ref();
+        let (result_ref, settlement) = (super::result_ref(&thread, last), super::settlement(&thread, last));
         Ok(Child {
             thread: state.thread,
             profile_id: self.profile.clone(),
             task: self.task.clone(),
-            result: state.result.filter(|_| over.is_some()),
-            settlement: super::settlement(state.last_turn.is_some(), over.is_some()),
+            result: state.result.filter(|_| last.is_some_and(|turn| turn.finished_at.is_some())),
+            settlement,
             result_ref,
             needs_input: state.needs_input,
             worktree: state.worktree,
@@ -370,7 +370,7 @@ fn state(view: &View, guest: &Guest) -> Result<State> {
     let project = projects::of(view, &thread)?.map(|project| project.name);
     if let (Some(own), Some(turn)) = (&mut worktree, &last_turn)
         && own.state == FolderState::Kept
-        && timers::waits(view, &Timer::Result(turn.id))?
+        && timers::is_set(view, &Timer::Result(turn.id))?
     {
         // Nobody looked yet at what the turn left there.
         own.state = FolderState::Active;

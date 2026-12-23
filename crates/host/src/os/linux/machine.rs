@@ -13,6 +13,18 @@ pub fn label() -> Option<String> {
     Some(line(&fs::read_to_string("/etc/os-release").ok()?, "PRETTY_NAME=")?.trim_matches('"').into())
 }
 
+/// Its name and its version, in the words that a distribution cannot choose freely. One that has no versions says none.
+pub fn release() -> Option<String> {
+    let text = ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|file| fs::read_to_string(file).ok())?;
+    let is_plain = |word: &&str| {
+        let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte);
+        (1..=24).contains(&word.len()) && word.bytes().all(is_plain)
+    };
+    let word = |name| line(&text, name).map(|word| word.trim_matches(['"', '\''])).filter(is_plain);
+    let Some(name) = word("ID=") else { return Some("linux".into()) };
+    Some(word("VERSION_ID=").map_or_else(|| name.into(), |version| format!("{name} {version}")))
+}
+
 /// Where an administrator writes what they decide for everyone.
 pub fn policy() -> PathBuf {
     "/etc/boite/policy.json".into()

@@ -16,6 +16,7 @@ use crate::{
     accounts, background,
     error::{Error, Result, log, refuse},
     goals, messages,
+    mochis::{self, Source},
     providers::models,
     store::{Db, Document, Tx},
     team,
@@ -184,8 +185,16 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(thread)? else { return Ok(()) };
     let Some(retry) = thread.retry.clone() else { return Ok(()) };
     let turn = tx.get::<Turn>(retry.turn_id)?;
-    if retry.kind == RetryKind::UsageLimit {
-        return if limited::still_waits(tx, &thread, &turn)? { Ok(()) } else { limited::back(tx, &thread, &turn) };
+    let is_limit = retry.kind == RetryKind::UsageLimit;
+    if is_limit && limited::still_waits(tx, &thread, &turn)? {
+        return Ok(());
+    }
+    if retry.kind != RetryKind::Capacity && mochis::holds(tx, thread.id, Source::Resume)? {
+        give_up(tx, thread.id)?;
+        return left(tx, &turn);
+    }
+    if is_limit {
+        return limited::back(tx, &thread, &turn);
     }
     give_up(tx, thread.id)?;
     let (lead, label) = match retry.kind {
@@ -246,6 +255,7 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     say(tx, &turn, Role::System, &parts)?;
     tx.put(&turn)?;
     remember(tx, Some(&key), turn.id)?;
+    mochis::taken_up(tx, cut.id, turn.id)?;
     tx.edit(thread.id, |thread: &mut Thread| {
         (thread.retry, thread.recovery) = (None, None);
         if matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error) {
@@ -352,8 +362,14 @@ pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<C
 pub fn stay(tx: &mut Tx, turn: TurnId) -> Result<()> {
     let turn = tx.get::<Turn>(turn)?;
     give_up(tx, turn.thread_id)?;
-    team::ended(tx, &turn)?;
+    left(tx, &turn)?;
+    goals::stopped(tx, turn.thread_id)
+}
+
+/// A turn does not go on after all: whoever waited for its end hears of it.
+fn left(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    team::ended(tx, turn)?;
     read_letters(tx, turn.thread_id)?;
     pump(tx, turn.thread_id)?;
-    goals::stopped(tx, turn.thread_id)
+    mochis::rested(tx, turn)
 }

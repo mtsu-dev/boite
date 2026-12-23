@@ -1,8 +1,8 @@
 //! A command at work, and what it answers.
 
-use crate::args::Args;
+use crate::{args::Args, usage};
 use anyhow::{Context, Result, anyhow, bail};
-use api::{Method, ThreadId};
+use api::{Method, Problem, ThreadId, core::Principal};
 use client::Client;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -32,28 +32,50 @@ impl Said {
 pub struct Boite {
     pub args: Args,
     pub client: Client,
+    /// The words that called it.
+    pub called: String,
+    /// Who the core takes it for.
+    pub principal: Principal,
     /// The conversation it speaks for, when an agent runs it.
     pub agent: Option<ThreadId>,
+    /// The same, or the one its owner named.
+    pub thread: Option<ThreadId>,
 }
 
 impl Boite {
     pub async fn call<M: Method>(&self, params: M::Params) -> Result<M::Answer> {
-        self.client.call::<M>(&params).await.map_err(|problem| anyhow!(problem.message))
+        self.ask::<M>(&params).await.map_err(|problem| anyhow!(problem.message))
     }
 
-    /// The conversation a command is about when it names none: that of the agent, or the one the owner gave.
+    /// The same for whoever does something else when the core says no.
+    pub async fn ask<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
+        self.client.call::<M>(params).await
+    }
+
+    /// A method of which this command reads only a part, or prints all.
+    pub async fn raw(&self, method: &str, params: Value) -> Result<Value> {
+        self.client.raw(method, &params).await.map_err(|problem| anyhow!(problem.message))
+    }
+
+    pub fn is_owner(&self) -> bool {
+        self.agent.is_none()
+    }
+
+    /// The conversation a command is about when it names none.
     pub fn thread(&self) -> Result<ThreadId> {
-        match self.args.value("--thread")? {
-            Some(given) if self.agent.is_some_and(|own| own != given) => {
-                bail!("an agent speaks for its own thread only")
-            }
-            given => given.or(self.agent).context("not inside a Boite thread: pass --thread <id>"),
-        }
+        self.thread.with_context(|| no_thread(&self.args, &self.called))
+    }
+
+    pub fn owner_only(&self, what: &str) -> Result<()> {
+        if self.is_owner() { Ok(()) } else { bail!("{what} is the owner's; ask the user") }
     }
 
     /// The word at a place, or what is missing there.
     pub fn word(&self, index: usize, what: &str) -> Result<&str> {
-        self.args.words.get(index).map(String::as_str).with_context(|| format!("this needs {what}"))
+        match self.args.words.get(index) {
+            Some(word) if !word.is_empty() => Ok(word),
+            _ => usage!("{} needs {what}", self.called),
+        }
     }
 
     /// Every word from a place on, for a text typed without quotes.
@@ -61,9 +83,18 @@ impl Boite {
         self.word(index, what).map(|_| self.args.words[index..].join(" "))
     }
 
+    /// The same, for a command with a sentence of its own when there is none.
+    pub fn text(&self, index: usize, missing: &str) -> Result<String> {
+        let text = self.args.words.get(index..).unwrap_or_default().join(" ");
+        if text.trim().is_empty() {
+            usage!("{missing}");
+        }
+        Ok(text)
+    }
+
     /// The conversation that its first word names.
     pub fn named_thread(&self) -> Result<ThreadId> {
-        self.word(0, "a thread id: boite threads lists them")?.parse().map_err(anyhow::Error::msg)
+        self.word(0, "a thread id (boite threads lists them)")?.parse().map_err(anyhow::Error::msg)
     }
 
     /// The name of what it asks for, so that asking twice does it once: the one that was typed, or a new one.
@@ -73,8 +104,22 @@ impl Boite {
     }
 
     pub fn no_more_than(&self, count: usize) -> Result<()> {
-        self.args.words.get(count).map_or(Ok(()), |word| bail!("what is {word:?} for?"))
+        match self.args.words.get(count) {
+            Some(word) => usage!("{} does not take {word:?}", self.called),
+            None => Ok(()),
+        }
     }
+}
+
+pub fn no_thread(args: &Args, called: &str) -> String {
+    match args.has("--core") {
+        true => format!("pass --thread <id> with --core for {}", family(called)),
+        false => "not inside a Boite thread (BOITE_THREAD_ID is not set); pass --thread <id>".into(),
+    }
+}
+
+pub fn family(called: &str) -> &str {
+    called.split(' ').next().unwrap_or_default()
 }
 
 /// The word that a value of a few is on the wire.

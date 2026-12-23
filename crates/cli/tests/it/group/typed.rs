@@ -58,5 +58,5 @@ async fn a_machine_without_a_window_joins_from_its_terminal() {
         assert_eq!(welcome.principal, role);
     }
     let why = typed(&Folder::new(), &["pair"], "").unwrap_err();
-    assert!(why.starts_with("boite-core pair: no core has run here: "), "{why}");
+    assert!(why.starts_with("boite-core pair: no core has run on "), "{why}");
 }

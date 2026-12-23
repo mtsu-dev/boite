@@ -222,9 +222,9 @@ pub fn let_go(tx: &mut Tx, mochi: MochiId) -> Result<()> {
         return Ok(());
     }
     let who = tx.get::<Mochi>(mochi)?;
-    let is_spent = wakes::is_awake(tx, &who)? && wakes::is_spent(tx, &who, tx.now)?;
+    let is_spent = wakes::is_awake(tx, &who)? && wakes::is_spent(tx, &who)?;
     if is_spent {
-        wakes::say_spent(tx, &who)?;
+        wakes::say_spent(tx, &who, "a trigger")?;
     }
     let is_held = is_spent || !wakes::is_awake(tx, &who)?;
     for key in due {

@@ -9,10 +9,10 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
-    goals, import, incognito, letters, messages, moves, plugins, secrets,
+    goals, import, incognito, letters, messages, mochis, moves, plugins, secrets,
     settings::settings,
     store::{Tx, View},
-    team::far,
+    team::{self, far},
     terminals,
     timers::{self, Timer},
     transcripts, turns, usage, windows, workflows, worktrees,
@@ -43,14 +43,16 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         only_if_idle = true;
     }
     let (now, archived) = (tx.now, asked.archived.unwrap_or(true));
-    let all = if archived { family(tx, thread_id)? } else { vec![thread_id] };
+    let before = tx.get::<Thread>(thread_id)?;
+    let all = if archived { family(tx, thread_id)? } else { left_with(tx, &before)? };
     if only_if_idle {
         all.iter().try_for_each(|id| refuse_at_work(tx, thread_id, &tx.get(*id)?))?;
     }
-    let before = tx.get::<Thread>(thread_id)?;
     if archived {
         moves::refuse_leaving(&before)?;
         moves::drop_wish(tx, thread_id)?;
+    } else {
+        mochis::bring_back(tx, thread_id)?;
     }
     if archived && before.incognito {
         delete(tx, thread_id)?;
@@ -74,7 +76,10 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     }
     if archived {
         for id in all {
+            team::left(tx, id)?;
+            asks::always::forget(tx, id)?;
             far::retire(tx, id)?;
+            mochis::put_away(tx, id)?;
             contacts::left(tx, id)?;
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
@@ -84,6 +89,9 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             close_all(tx, id)?;
         }
     } else {
+        if before.archived && before.parent_thread_id.is_some() {
+            team::keep(tx, thread_id)?;
+        }
         turns::read_letters(tx, thread_id)?;
     }
     tidy(tx)?;
@@ -91,8 +99,34 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     row(tx, &thread)
 }
 
+/// A conversation and those that were put away with it: they come back as they were. One that was done before stays so.
+fn left_with(tx: &Tx, thread: &Thread) -> Result<Vec<ThreadId>> {
+    let mut all = vec![thread.id];
+    for id in family(tx, thread.id)?.into_iter().filter(|id| *id != thread.id) {
+        let child = tx.get::<Thread>(id)?;
+        if child.archived_at == thread.archived_at {
+            all.push(id);
+        }
+    }
+    Ok(all)
+}
+
+/// A child is over: it is done, and its agent leaves the machine.
+pub fn finish(tx: &mut Tx, child: &Thread) -> Result<()> {
+    let (id, now) = (child.id, tx.now);
+    let child = tx.edit(id, |child: &mut Thread| {
+        (child.archived, child.archived_at, child.done_at) = (true, Some(now), Some(now));
+    })?;
+    if child.branch.is_some() {
+        timers::set(tx, &Timer::Worktree(id), now + worktrees::REGRET)?;
+    }
+    counted(tx, &child);
+    turns::review(tx, id);
+    close_all(tx, id)
+}
+
 /// Nothing that still goes on is put away as done, in those a conversation started either.
-fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
+pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
     let id = thread.id;
     let counts = |sql: &str| Ok::<_, Error>(tx.one::<i64>(sql, [id])?.is_some());
     let reason = if !turns::is_free(tx, id)? {
@@ -151,6 +185,9 @@ pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<D
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.parent_thread_id.is_some() {
         refuse!({ "threadId": thread_id }, "This conversation belongs to another one. Delete that one instead.");
+    }
+    if thread.agent_session_id.is_some() {
+        refuse!("A mochi's thread goes when the mochi is archived.");
     }
     moves::refuse_leaving(&thread)?;
     delete(tx, thread_id)?;

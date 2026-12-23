@@ -4,7 +4,7 @@
 use super::{start::Asked, words};
 use crate::{
     App,
-    error::{Error, Result},
+    error::Result,
     providers::models,
     store::View,
     team::{self, Ready, Wanted},
@@ -81,9 +81,13 @@ fn missing(known: &Models, route: &str) -> String {
     if let Some(away) = known.unavailable.iter().find(|away| away.provider_id == provider) {
         return format!("{provider}: {}", away.reason);
     }
+    let wanted = route.to_lowercase();
+    if let Some(near) = known.all().map(label).find(|name| name.to_lowercase().contains(&wanted)) {
+        return format!("{provider} does not offer it; the nearest is {near}");
+    }
     let own: Vec<_> = known.choices.iter().filter(|choice| choice.provider_id == provider).map(label).collect();
     if own.is_empty() {
-        return format!("{provider}: not installed");
+        return format!("{route}: {provider} is not installed");
     }
     format!("{provider} does not offer {route}; it has {}", own.join(", "))
 }
@@ -105,12 +109,11 @@ pub async fn seats(app: &'static App, parent: &Thread, asked: &Asked) -> Result<
         let route = |member: &Member| (member.provider_id.clone(), member.model.clone(), member.effort.clone());
         if let Some(other) = members.iter().position(|(other, _)| route(other) == route(&member)) {
             let level = member.effort.map(|effort| format!(" at {effort}")).unwrap_or_default();
-            return Err(Error::Invalid(format!(
-                "{}: {}/{}{level} is already models[{other}]; the same model sits twice only at two efforts",
-                asked.what(at),
-                member.provider_id,
-                member.model
-            )));
+            let taken = format!(
+                "{}/{}{level} is already models[{other}]; the same model sits twice only at two efforts",
+                member.provider_id, member.model
+            );
+            return Err(asked.unfit(at, &taken, None));
         }
         let ready = team::prepare(app, parent, wanted).await;
         members.push((member, ready.map_err(|error| asked.never(at, &error.problem().message))?));
@@ -143,7 +146,7 @@ fn seat(
         warnings.push(format!("{route} is not offered here, so {} takes its seat.", choice.name));
     }
     let effort = effort(choice, own, shared, warnings)
-        .map_err(|why| Error::Invalid(format!("{}: {why}. Nothing was started.", asked.what(at))))?;
+        .map_err(|why| asked.unfit(at, &format!("{why}. Nothing was started."), Some(&choice.efforts)))?;
     let provider = app.providers.get(&choice.provider_id)?;
     let (read_only, mode) = match (provider.can("planMode"), provider.can("approvals")) {
         (true, _) => (ReadOnly::Native, PermissionMode::Plan),
@@ -235,13 +238,16 @@ mod tests {
             efforts: efforts.split_whitespace().map(String::from).collect(),
             default_effort: None,
             speeds: vec![],
+            aliases: vec![],
+            media: vec![],
             current: false,
         }
     }
 
     #[test]
     fn a_member_is_the_very_model_that_was_asked_for() {
-        let choices = vec![choice("claude", "opus", ""), choice("codex", "gpt", ""), choice("codex", "gpt:free", "")];
+        let mut choices: Vec<_> = ["gpt", "gpt:free"].map(|model| choice("codex", model, "")).into();
+        choices.extend([choice("claude", "opus", ""), choice("gateway", "maker/one", "")]);
         let unavailable = vec![Unavailable { provider_id: "muse".into(), reason: "no logged-in account".into() }];
         let known = Models { any_model: true, choices, older: vec![], unavailable };
         for (asked, expected) in [
@@ -254,9 +260,12 @@ mod tests {
             assert_eq!(split(&known, asked), expected, "{asked}");
         }
         for (asked, expected) in [
-            ("claude/opu", "claude does not offer claude/opu; it has claude/opus"),
+            ("claude/opu", "claude does not offer it; the nearest is claude/opus"),
+            ("claude/fable", "claude does not offer claude/fable; it has claude/opus"),
+            // A gateway may list a model by the name of its maker.
+            ("maker/one", "maker does not offer it; the nearest is gateway/maker/one"),
             ("muse/one", "muse: no logged-in account"),
-            ("grok/one", "grok: not installed"),
+            ("grok/one", "grok/one: grok is not installed"),
             ("opus", "opus is not a provider/model of boite delegate models"),
         ] {
             assert_eq!(missing(&known, asked), expected);

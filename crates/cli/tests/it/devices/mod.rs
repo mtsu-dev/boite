@@ -1,8 +1,10 @@
 //! Who may talk to a core, and for how long.
 
+mod door;
 mod push;
+mod reads;
 
-pub use push::{Browser, delivery};
+pub use push::{Browser, delivery, posted};
 
 use crate::{
     core::{Core, Folder, record, script, shut_down, soon},
@@ -34,7 +36,6 @@ use serde_json::json;
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream, UdpSocket},
-    path::PathBuf,
 };
 use tokio::task::{JoinSet, spawn_blocking};
 
@@ -237,11 +238,15 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
     let (laptop, welcome, mut events) = Client::connect(&core.url, &again.token, "laptop").await.unwrap();
     assert_eq!(welcome.principal, Principal::Owner);
     let own = laptop.call::<Pair>(&PairParams { role: Role::Owner }).await.unwrap();
-    let files = std::fs::read_dir(folder.data()).unwrap().map(|file| file.unwrap().path());
-    // Not the locks, which hold nothing and which nobody else may read on Windows.
-    let is_a_lock = |path: &PathBuf| ["-shm", "core.lock"].iter().any(|end| path.to_string_lossy().ends_with(end));
-    for file in files.filter(|path| path.is_file() && !is_a_lock(path)) {
-        let kept = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+    for file in std::fs::read_dir(folder.data()).unwrap().map(|file| file.unwrap().path()).filter(|path| path.is_file())
+    {
+        // Windows lets nobody read what the core holds a lock on.
+        let kept = match std::fs::read(&file) {
+            Ok(kept) => kept,
+            Err(_) if cfg!(windows) => continue,
+            Err(error) => panic!("{}: {error}", file.display()),
+        };
+        let kept = String::from_utf8_lossy(&kept);
         assert!(!kept.contains(&again.token) && !kept.contains(&link.grant), "{}", file.display());
     }
     core.call::<Revoke>(RevokeParams { session_id: again.id }).await;
@@ -324,8 +329,8 @@ async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
         (there.as_str(), 4001),
         ("https://box.example", 4001),
         ("https://other.example", 4001),
-        ("https://evil.example", 4003),
-        (&format!("http://evil.example:{port}"), 4003),
+        ("https://evil.example", 403),
+        (&format!("http://evil.example:{port}"), 403),
     ] {
         assert_eq!(knock(&address, &format!("Host: {address}\r\nOrigin: {origin}")), code, "{origin}");
     }

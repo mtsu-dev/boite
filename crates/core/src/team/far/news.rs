@@ -246,7 +246,7 @@ fn post(tx: &mut Tx, away: &Away, child: ThreadId, said: Said) -> Result<()> {
         return Ok(());
     }
     let thread = away.thread().transpose()?;
-    let letter = letters::new(tx, name(child, &request_id), origin, &parent, &parent, text);
+    let letter = letters::of_team(tx, name(child, &request_id), origin, &parent, &parent, text)?;
     let from = Correspondent {
         core_id: away.machine.clone(),
         machine: away.name.clone(),

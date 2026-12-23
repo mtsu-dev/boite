@@ -184,6 +184,9 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     let app = tx.app;
     let face = contacts::face(tx)?;
     tx.put_document(DOCUMENT, &roster)?;
+    if let Some(roster) = roster {
+        links::end_with(tx, roster)?;
+    }
     if contacts::face(tx)? != face {
         contacts::tell_all(tx)?;
     }

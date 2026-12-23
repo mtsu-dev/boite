@@ -13,6 +13,8 @@ use super::{
     ask::Operation,
     bridge, card, member, others, own_name,
     readers::{self, allow},
+    roster::Roster,
+    visits,
 };
 use crate::{
     App, contacts,
@@ -137,6 +139,8 @@ fn trust(tx: &mut Tx, asked: Peer) -> Result<Peer> {
     };
     links.push(link.clone());
     tx.put_document(DOCUMENT, &links)?;
+    // What waits for it may have waited for this address.
+    visits::call(tx, &id)?;
     Ok(link)
 }
 
@@ -167,6 +171,16 @@ fn untrust(tx: &mut Tx, id: &str) -> Result<Done> {
     mail::settle(tx)?;
     tx.then(bridge::settle);
     Ok(DONE)
+}
+
+/// A machine that comes into the group is linked by hand no longer: its link would outlive its stay. Its agents read here
+/// what they could.
+pub(super) fn end_with(tx: &mut Tx, roster: &Roster) -> Result<()> {
+    let (over, left) = list(tx)?.into_iter().partition::<Vec<_>, _>(|link| roster.member(&link.core_id).is_some());
+    for link in &over {
+        allow(tx, &link.core_id, Some(link.read_threads == Some(true)))?;
+    }
+    if over.is_empty() { Ok(()) } else { tx.put_document(DOCUMENT, &left) }
 }
 
 /// Goes on with the links of the Boite that this core takes the place of.

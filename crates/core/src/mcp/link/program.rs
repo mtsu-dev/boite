@@ -1,74 +1,28 @@
-//! A server that is a program of this machine. It says one message on each line, and ends by itself once nobody has asked
-//! it anything for a while.
+//! A server that is a program of this machine, which says one message on each line. It lives as long as somebody holds it.
 
-use super::{Answer, Ear, Trouble, lines::Lines, reply};
+use super::{Answer, Ear, Trouble, answer, lines::Lines};
 use crate::{
     App,
-    mcp::{links, safe::Own},
-    secrets::mask::Mask,
+    mcp::{cover::Cover, launch::Launch},
     words::keep_end,
 };
-use agents::{
-    Out,
-    rpc::{self, Message, Rpc},
-};
-use api::mcp::{Failure, Server};
+use api::mcp::Failure;
 use host::{Child, Host, Output, Spec};
 use serde_json::{Value, json};
-use std::{collections::HashMap, env, time::Duration};
+use std::{collections::HashMap, time::Duration};
 use tokio::{
     sync::{
         mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
         oneshot,
     },
-    time::{Instant, sleep_until},
+    time::timeout,
 };
 
-/// How long it stays with nothing to do.
-const IDLE: Duration = Duration::from_secs(10 * 60);
-
-/// What a program finds of the variables of the core, which may hold keys that are none of its business.
-const VARIABLES: [&str; 39] = [
-    "ALL_PROXY",
-    "APPDATA",
-    "COMMONPROGRAMFILES",
-    "COMSPEC",
-    "HOME",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "LANG",
-    "LANGUAGE",
-    "LC_ALL",
-    "LC_CTYPE",
-    "LOCALAPPDATA",
-    "NODE_EXTRA_CA_CERTS",
-    "NO_PROXY",
-    "NPM_CONFIG_REGISTRY",
-    "PATH",
-    "PATHEXT",
-    "PIP_INDEX_URL",
-    "PROGRAMDATA",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
-    "SYSTEMDRIVE",
-    "SYSTEMROOT",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "TZ",
-    "USER",
-    "USERPROFILE",
-    "UV_INDEX_URL",
-    "WINDIR",
-    "XDG_CACHE_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-];
+/// How long a program has to leave once it was told to.
+const FORCE: Duration = Duration::from_secs(2);
+/// What is kept of its complaints, and what is said of them.
+const COMPLAINT: usize = 2000;
+const TOLD: usize = 500;
 
 /// What its task is told.
 pub struct Program(UnboundedSender<Order>);
@@ -76,12 +30,10 @@ pub struct Program(UnboundedSender<Order>);
 enum Order {
     Ask {
         number: u64,
-        method: String,
-        params: Value,
-        ear: Option<Ear>,
-        answer: oneshot::Sender<Answer>,
+        message: Value,
+        to: oneshot::Sender<Answer>,
     },
-    Tell(&'static str),
+    Tell(Value),
     /// Nobody waits for this answer any more.
     Leave(u64),
     End,
@@ -97,32 +49,20 @@ impl Drop for Left<'_> {
 }
 
 impl Program {
-    /// Starts the program of a server in a folder.
+    /// Starts it in a folder. It has some time to leave once nobody has it any more.
     pub fn start(
         app: &'static App,
-        server: &Server,
-        (command, args): (&str, &[String]),
-        own: Own,
-        cwd: &str,
+        launch: Launch,
+        (cwd, grace): (&str, Duration),
+        cover: Cover,
+        ear: Ear,
     ) -> Result<Self, Trouble> {
-        let Some(program) = host::locate(command) else {
-            let text = format!("{command} is not installed on this machine.");
-            return Err(Trouble::new(Failure::CommandMissing, text));
-        };
-        let is_kept = |name: &str| VARIABLES.contains(&&*name.to_uppercase());
-        let others = env::vars_os().filter_map(|(name, _)| name.into_string().ok());
-        let others = others.filter(|name| !is_kept(name)).map(|name| (name, None));
-        let given = server.env.clone().into_iter().chain(own.env).map(|(name, value)| (name, Some(value)));
-        let spec = Spec {
-            program: program.to_string_lossy().into(),
-            args: args.to_vec(),
-            env: others.chain(given).collect(),
-            cwd: cwd.into(),
-            ..Spec::default()
-        };
+        let Launch { program, args, env } = launch;
+        let spec = Spec { program, args, env, cwd: cwd.into(), ..Spec::default() };
         let child = Host::new_child().map_err(|error| Trouble::new(Failure::Exited, error.to_string()))?;
         let (orders, asked) = unbounded_channel();
-        tokio::spawn(serve(app, server.id.clone(), app.host.spawn(child, spec), asked));
+        let work = Work { child: app.host.spawn(child, spec), grace, cover, ear, waiting: HashMap::new() };
+        tokio::spawn(work.serve(asked));
         Ok(Self(orders))
     }
 
@@ -134,105 +74,115 @@ impl Program {
         let _ = self.0.send(Order::End);
     }
 
-    pub fn tell(&self, method: &'static str) {
-        let _ = self.0.send(Order::Tell(method));
+    pub fn tell(&self, message: Value) {
+        let _ = self.0.send(Order::Tell(message));
     }
 
-    pub async fn ask(&self, number: u64, method: &str, params: Value, ear: Option<Ear>) -> Answer {
-        let (answer, answered) = oneshot::channel();
+    pub async fn ask(&self, number: u64, message: Value) -> Answer {
+        let (to, answered) = oneshot::channel();
         let _left = Left(&self.0, number);
-        let _ = self.0.send(Order::Ask { number, method: method.into(), params, ear, answer });
+        let _ = self.0.send(Order::Ask { number, message, to });
         answered.await.unwrap_or_else(|_| Err(Trouble::cut()))
     }
 }
 
-/// What somebody waits for.
-struct Waiting {
-    /// The name of the request, as the program knows it.
-    id: u64,
-    ear: Option<Ear>,
-    answer: oneshot::Sender<Answer>,
+struct Work {
+    child: Child,
+    grace: Duration,
+    cover: Cover,
+    ear: Ear,
+    /// Those who wait for an answer, by its number.
+    waiting: HashMap<u64, oneshot::Sender<Answer>>,
 }
 
-/// Follows a program until it ends, or has had nothing to do for long enough.
-async fn serve(app: &'static App, server: String, mut child: Child, mut orders: UnboundedReceiver<Order>) {
-    let (mut rpc, mut waiting) = (Rpc::<u64>::default(), HashMap::<u64, Waiting>::new());
-    let (mut lines, mut complaint, mut mask) = (Lines::default(), String::new(), Mask::default());
-    let mut rests = Instant::now();
-    let why = loop {
-        let mut out = Out::default();
-        tokio::select! {
-            output = child.next() => match output {
-                Output::Started { .. } => {}
-                Output::Wrote { at, bytes, .. } => {
-                    child.ack(at + bytes.len() as u64);
-                    if let Err(trouble) = lines.push(&bytes) {
-                        break trouble;
-                    }
-                    while let Some(line) = lines.next() {
-                        match rpc.read(&app.secrets.known.over(&line)) {
-                            Some(Message::Answer { to, result }) => {
-                                if let Some(waiting) = waiting.remove(&to) {
-                                    let _ = waiting.answer.send(result.map_err(Trouble::Said));
-                                }
-                            }
-                            Some(Message::Notice { method, params }) => {
-                                waiting.values().flat_map(|one| &one.ear).for_each(|ear| ear.hear(&method, &params));
-                                links::noticed(app, &server, &method);
-                            }
-                            Some(Message::Request { id, method, .. }) => reply(&mut out, &id, &method),
-                            // Many a program greets a person first.
-                            None => {}
+impl Work {
+    /// Follows the program until it ends, or nobody has it any more.
+    async fn serve(mut self, mut orders: UnboundedReceiver<Order>) {
+        let (mut lines, mut complaint, mut said) = (Lines::default(), Vec::<u8>::new(), 0);
+        let why = loop {
+            tokio::select! {
+                output = self.child.next() => match output {
+                    Output::Started { .. } => {}
+                    Output::Wrote { at, bytes, .. } => {
+                        self.child.ack(at + bytes.len() as u64);
+                        if let Err(trouble) = lines.push(&bytes) {
+                            break trouble;
+                        }
+                        while let Some(line) = lines.next() {
+                            self.hear(&line);
                         }
                     }
-                }
-                Output::Errors(bytes) => {
-                    complaint += &mask.over(&app.secrets.known, String::from_utf8_lossy(&bytes));
-                    keep_end(&mut complaint, 700);
-                }
-                Output::Exited(exit) => {
-                    child.forget();
-                    complaint += &mask.rest(&app.secrets.known);
-                    let how = exit.code.map_or_else(|| "a signal".into(), |code| format!("code {code}"));
-                    let text = format!("The MCP server ended with {how}. {}", complaint.trim());
-                    return leave(waiting, &Trouble::new(Failure::Exited, text.trim()));
-                }
-                Output::Lost(error) => {
-                    let text = format!("The MCP server could not run: {error}");
-                    return leave(waiting, &Trouble::new(Failure::Exited, text));
-                }
-            },
-            order = orders.recv() => match order {
-                Some(Order::Ask { number, method, params, ear, answer }) => {
-                    let id = rpc.ask(&mut out, &method, params, number);
-                    waiting.insert(number, Waiting { id, ear, answer });
-                }
-                Some(Order::Tell(method)) => rpc::notify(&mut out, method, json!({})),
-                Some(Order::Leave(number)) => {
-                    if let Some(waiting) = waiting.remove(&number) {
-                        rpc::notify(&mut out, "notifications/cancelled", json!({ "requestId": waiting.id }));
+                    Output::Errors(bytes) => {
+                        said += bytes.len();
+                        complaint.extend_from_slice(&bytes);
+                        // More than is said of it, so that a key is covered before it is cut.
+                        let long = complaint.len().saturating_sub(16 * COMPLAINT);
+                        complaint.drain(..long);
                     }
-                }
-                Some(Order::End) | None => break Trouble::cut(),
-            },
-            () = sleep_until(rests + IDLE), if waiting.is_empty() => break Trouble::cut(),
+                    Output::Exited(_) => {
+                        self.child.forget();
+                        let mut last = self.cover.text(&String::from_utf8_lossy(&complaint)).trim().to_string();
+                        keep_end(&mut last, TOLD);
+                        return leave(self.waiting, &Trouble::Gone { last, is_whole: said <= COMPLAINT });
+                    }
+                    Output::Lost(error) => {
+                        let why = Trouble::new(Failure::Exited, format!("The MCP server could not run: {error}"));
+                        return leave(self.waiting, &why);
+                    }
+                },
+                order = orders.recv() => match order {
+                    Some(Order::Ask { number, message, to }) => {
+                        self.waiting.insert(number, to);
+                        self.say(&message);
+                    }
+                    Some(Order::Tell(message)) => self.say(&message),
+                    Some(Order::Leave(number)) => {
+                        if self.waiting.remove(&number).is_some() {
+                            let params = json!({ "requestId": number });
+                            self.say(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": params }));
+                        }
+                    }
+                    Some(Order::End) | None => break Trouble::cut(),
+                },
+            }
+        };
+        // From here on whoever comes starts another.
+        drop(orders);
+        leave(self.waiting, &why);
+        end(self.child, self.grace).await;
+    }
+
+    fn say(&mut self, message: &Value) {
+        self.child.write(format!("{message}\n"));
+    }
+
+    fn hear(&mut self, line: &str) {
+        // Many a program greets a person first.
+        let Ok(mut message @ Value::Object(_)) = serde_json::from_str::<Value>(line) else { return };
+        self.cover.message(&mut message);
+        if message["method"].is_string() {
+            if let Some(reply) = (self.ear)(message) {
+                self.say(&reply);
+            }
+        } else if let Some(to) = message["id"].as_u64().and_then(|number| self.waiting.remove(&number)) {
+            let _ = to.send(answer(&mut message));
         }
-        if !waiting.is_empty() {
-            rests = Instant::now();
-        }
-        if !out.stdin.is_empty() {
-            child.write(out.stdin);
-        }
-    };
-    // From here on whoever comes starts another.
-    drop(orders);
-    leave(waiting, &why);
+    }
+}
+
+/// Closing its input says goodbye to a program. One that stays is ended.
+async fn end(mut child: Child, grace: Duration) {
+    async fn over(child: &mut Child) {
+        while !matches!(child.next().await, Output::Exited(_) | Output::Lost(_)) {}
+    }
     child.close_input();
-    child.kill(Duration::from_secs(2));
-    while !matches!(child.next().await, Output::Exited(_) | Output::Lost(_)) {}
+    if timeout(grace, over(&mut child)).await.is_err() {
+        child.kill(FORCE);
+        over(&mut child).await;
+    }
     child.forget();
 }
 
-fn leave(waiting: HashMap<u64, Waiting>, why: &Trouble) {
-    waiting.into_values().for_each(|one| drop(one.answer.send(Err(why.clone()))));
+fn leave(waiting: HashMap<u64, oneshot::Sender<Answer>>, why: &Trouble) {
+    waiting.into_values().for_each(|to| drop(to.send(Err(why.clone()))));
 }

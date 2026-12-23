@@ -5,7 +5,7 @@ use crate::{
     error::{Result, refuse},
 };
 use api::AccountId;
-use host::{Child, Host, Output, Spec};
+use host::{Child, ChildId, Host, Output, Spec};
 use parking_lot::Mutex;
 use std::{
     collections::{HashMap, VecDeque},
@@ -87,6 +87,10 @@ impl Errand {
         let mut errand = Self::start(app, spec)?;
         errand.leaves = Some(leaves);
         Ok(errand)
+    }
+
+    pub fn id(&self) -> ChildId {
+        self.child.as_ref().expect("held until dropped").id
     }
 
     pub fn write(&mut self, text: String) {

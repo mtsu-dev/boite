@@ -57,6 +57,8 @@ fn features() -> Map<String, serde_json::Value> {
         "botMove",
         "botMoveQueue",
         "botMoveBrain",
+        "botMerge",
+        "botDomains",
         "threadMachineMove",
         "revealMachines",
         "messageSearch",
@@ -110,7 +112,7 @@ mod tests {
 
     /// What the TypeScript core says it can do and this one cannot yet: whoever adds it names it above, and takes it
     /// from here.
-    const NOT_YET: [&str; 3] = ["botDomains", "botMerge", "draftPreparation"];
+    const NOT_YET: [&str; 1] = ["draftPreparation"];
 
     /// The clients show a part of the interface only to a core that says it has it, so nothing fails without the word.
     #[test]

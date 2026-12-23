@@ -1,6 +1,6 @@
 //! What a client or an agent asks of the runs of a conversation.
 
-use super::{StepOf, advance, at_work, change, control, find, graph, launch, plan, values};
+use super::{StepOf, advance, at_work, change, control, find, graph, launch, plan, templates, values};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -18,6 +18,7 @@ use api::{
         RunStatus, StartParams, Step,
     },
 };
+use serde_json::json;
 use std::{collections::HashMap, time::Duration};
 
 /// How many runs of a conversation can be on their way.
@@ -127,13 +128,18 @@ async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) 
 }
 
 pub async fn start(ctx: Ctx, asked: StartParams) -> Result<Run> {
-    let StartParams { thread_id, plan, request_id } = asked;
-    let request = Request::new(thread_id, &request_id, &plan)?;
+    let StartParams { thread_id, plan, request_id, template_id } = asked;
+    let request = Request::new(thread_id, &request_id, &json!([plan, template_id]))?;
     if let Some(run) = ctx.app.read(|view| request.before(view))? {
         return begun(ctx.app, thread_id, &run).await;
     }
     let (root, profiles) = ctx.app.read(|view| may_start(view, thread_id))?;
     let (plan, after, limits) = plan::check(&plan, &profiles).map_err(Error::Invalid)?;
+    if let Some(template) = &template_id
+        && !ctx.app.read(|view| templates::is_kept(view, template))?
+    {
+        return Err(Error::Invalid(format!("templateId: no template {template}")));
+    }
     can_run(ctx.app, &root, &plan.steps, "steps").await?;
     let by = if ctx.caller.is_agent() { LaunchedBy::Agent } else { LaunchedBy::User };
     let id = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
@@ -142,7 +148,7 @@ pub async fn start(ctx: Ctx, asked: StartParams) -> Result<Run> {
             return Ok(run);
         }
         may_start(tx, thread_id)?;
-        let run = new_run(thread_id, plan, after, limits, by, tx.now);
+        let run = Run { template_id, ..new_run(thread_id, plan, after, limits, by, tx.now) };
         let id = run.id;
         request.remember(tx, id)?;
         change(tx, run)?;

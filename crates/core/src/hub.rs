@@ -85,7 +85,8 @@ impl Client {
     /// Whether it hears of an event that is for `audience`, among those who may.
     fn hears(&self, event: &str, audience: Audience, hearers: Callers) -> bool {
         // What everybody hears is not about the conversation of an agent.
-        let open = audience == Audience::Everyone && !matches!(self.caller, Caller::Agent(_));
+        let open =
+            matches!(audience, Audience::Everyone | Audience::Members(_)) && !matches!(self.caller, Caller::Agent(_));
         (open || self.is_plugin || self.watched.contains(&audience))
             && match self.caller {
                 Caller::Plugin(plugin) => plugin.granted.meets(Permissions::hearing(event)),

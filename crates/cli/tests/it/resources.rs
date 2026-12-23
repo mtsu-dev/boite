@@ -87,11 +87,16 @@ async fn an_agent_at_work_shows_what_it_uses_and_can_be_ended() {
     let all = core.call::<resources::List>(api::Empty {}).await;
     let [row] = &*all else { panic!("one agent: {all:?}") };
     assert_eq!((row.thread_id, row.live[0].thread_id), (thread.id, thread.id));
-    let usage = core.call::<resources::Usage>(resources::UsageParams {}).await;
-    assert_eq!(usage.agents[0].provider_id, "echo");
+    let usage = core.call::<resources::Usage>(resources::UsageParams { watch: true }).await;
+    let [agent] = &*usage.agents else { panic!("one agent: {usage:?}") };
+    assert_eq!((&*agent.provider_id, agent.thread_id.clone()), ("echo", thread.id.to_string()));
+    let coverage = if cfg!(target_os = "linux") { "partial" } else { "unavailable" };
+    assert_eq!((&*agent.disk.coverage, &*agent.network.coverage), (coverage, "unavailable"));
+    assert!(agent.load_available.memory && agent.load.memory_bytes > 0, "{agent:?}");
     let memory = core.call::<resources::Memory>(api::Empty {}).await;
     assert!(memory.limits.budget_mb > 0 && memory.agent_bytes >> 20 < memory.limits.budget_mb, "{memory:?}");
     let machine = core.call::<resources::Machine>(api::Empty {}).await;
+    assert_eq!(machine.gpus.is_some(), cfg!(target_os = "linux"), "no card is not the same as nothing known");
     assert!(machine.cpu.cores > 0 && machine.memory.total_bytes > 0 && !machine.volumes.is_empty(), "{machine:?}");
 
     let killed = core.call::<resources::KillTree>(api::threads::ThreadParams { thread_id: thread.id }).await.killed;
@@ -193,19 +198,33 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     // One line without an end, which `tail` has to keep whole. What an agent starts first counts as itself.
     let hog = "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1";
     let line = runs(&folder, "hog", hog, "");
-    let turn = core.prompt(thread.id, &format!("/alone\n{line}")).await;
+    // It has said something by then, so that the note has a place in its answer.
+    let turn = core.prompt(thread.id, &format!("/alone\n/tool Ready\n{line}")).await;
 
     let stopped = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure).await;
     let limit = trace::MemoryNews::Killed { reason: trace::Limit::ThreadQuota, limit_bytes: 100 << 20 };
     assert_eq!((stopped.what, stopped.thread_id), (limit, Some(thread.id)));
     assert!(stopped.bytes > Some(50 << 20) && stopped.exe.is_some(), "{stopped:?}");
+    let lines = core.ask::<api::logs::Read>(serde_json::json!({ "threadId": thread.id })).await;
+    let line = lines.iter().find(|it| it.line.event == "memory.killed").expect("the log says so too");
+    assert_eq!(line.line.source, "memory-guard");
+    let noted = core.hear::<trace::Noted>(|_| true).await.0;
+    let shown = core.open(thread.id).await;
+    let (kept, answer) = (&shown["memoryEvents"], shown["messages"].as_array().unwrap().last().unwrap());
+    assert_eq!((kept, &kept[0]["pid"]), (&serde_json::json!([noted]), &serde_json::json!(stopped.pid)));
+    assert_eq!(kept[0]["anchor"]["messageId"], answer["id"], "it has its place in the answer");
     let status = core.call::<resources::Memory>(api::Empty {}).await;
     assert_eq!(status.limits.thread_memory_cap_mb, 100);
     core.finished(turn.id).await;
     // The echo was told to hear nothing while it works, so its next prompt begins with it.
     core.turn(thread.id, "and now?").await;
     let said = core.last_words(thread.id).await;
-    assert!(said.contains("[Boite memory guard] Boite stopped") && said.trim().ends_with("and now?"), "{said}");
+    assert!(
+        said.contains("[Boite memory guard] Stopped ")
+            && said.contains("exceeded its memory quota (100 MB). Do not rerun")
+            && said.trim().ends_with("and now?"),
+        "{said}"
+    );
     let calm = async {
         loop {
             let told = events.next().await.expect("the core still runs");

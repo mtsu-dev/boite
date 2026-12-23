@@ -6,6 +6,7 @@ pub mod machine;
 mod network;
 mod tree;
 pub mod view;
+pub mod work;
 
 pub use changes::Changes;
 pub use network::adapters;

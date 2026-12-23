@@ -193,7 +193,7 @@ fn believed(tx: &Tx, known: &Known, to: &Thread, letter: Letter) -> Result<Lette
             tier::check_heard(tx, from.agent.as_deref())?;
             from
         }
-        Origin::User | Origin::Result | Origin::Question | Origin::Contact => {
+        Origin::User | Origin::Result | Origin::Question | Origin::Resident | Origin::Contact => {
             refuse!("letter.origin: expected contact agent or attested contact-human")
         }
     };

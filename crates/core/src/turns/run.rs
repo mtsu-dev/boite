@@ -4,6 +4,9 @@
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
 mod memory;
+mod parts;
+mod phase;
+mod requests;
 mod writing;
 
 use super::{
@@ -27,11 +30,13 @@ use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
-    messages::ToolStatus,
-    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    messages::{Part, ToolStatus},
+    threads::{BackgroundEnd, BackgroundRecord, CommandsChanged, Context, Phase, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
+pub use phase::progress;
+use requests::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::mem::take;
@@ -73,7 +78,13 @@ pub struct Run {
     /// What it left running, which keeps it open.
     #[serde(default)]
     pub background: Vec<BackgroundRecord>,
+    /// What it will start by itself, which keeps it open too.
+    #[serde(default)]
+    pub jobs: Vec<String>,
     writing: Option<Writing>,
+    /// What it asked its model last, the oldest first.
+    #[serde(default)]
+    requests: Vec<Request>,
     usage: Option<Usage>,
     context: Option<Context>,
     /// The context its conversation shows.
@@ -91,6 +102,9 @@ pub struct Run {
     /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
+    /// It has started what nobody wants any more, and nothing of that is shown.
+    #[serde(skip)]
+    pub unwanted: bool,
 }
 
 /// The conversation an agent opened [ahead](super::ahead) of its first prompt, and what it runs on. Neither is worth
@@ -129,7 +143,7 @@ impl Run {
             generation,
             protocol,
             account: Some(thread.account_id),
-            session: Session { resume: None, resume_at: None, ..session },
+            session: session.running(),
             env: hash(env),
             codec,
             read: 0,
@@ -142,7 +156,10 @@ impl Run {
             interrupted: false,
             starts_over: false,
             background: vec![],
+            jobs: vec![],
+            unwanted: false,
             writing: None,
+            requests: vec![],
             usage: None,
             context: None,
             context_shown: 0,
@@ -161,7 +178,7 @@ impl Run {
         (protocol, session, env): (Protocol, Session, Env),
         out: &mut Out,
     ) -> bool {
-        let wanted = Session { resume: None, resume_at: None, ..session };
+        let wanted = session.running();
         let is_near = protocol == self.protocol && hash(&env) == self.env;
         let takes = is_near && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
@@ -190,23 +207,28 @@ impl Run {
             }
             (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
             (Event::Over { id, state }, _) => background::over(tx, thread_id, &mut self.background, &id, state),
-            (Event::Begin { text, label }, None) => {
+            (Event::Jobs(jobs), _) => {
+                self.jobs = jobs;
+                Ok(())
+            }
+            (Event::Begin { is_wake: true, .. }, None) if tx.get::<Thread>(thread_id)?.wake.is_none() => {
+                self.unwanted = true;
+                Ok(())
+            }
+            (Event::Begin { text, label, .. }, None) => {
                 self.turn = Some(alone::begun(tx, thread_id, text, label)?);
                 Ok(())
             }
             (Event::Begin { .. }, Some(_)) => Ok(()),
             (Event::Tasks(tasks), _) => tasks::set(tx, thread_id, tasks).map(drop),
-            (Event::Untold(message), _) => {
-                let thread = tx.get::<Thread>(thread_id)?;
-                // Nobody is left to say it to, or another agent was told already.
-                let is_over = thread.archived || thread.session_generation != self.generation;
-                if is_over { Ok(()) } else { give_back(tx, thread_id, message) }
-            }
+            (Event::Untold(message), _) => self.untold(tx, message),
             (Event::Suggestion(text), _) => {
                 let last = last_begun(tx, thread_id)?;
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            // It is no part of an answer, and starts nothing.
+            (Event::Part(part), None) if matches!(part.0, Part::Notice { .. }) => alone::note(tx, thread_id, part.0),
             (Event::Models(offered), _) => {
                 let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
                 account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
@@ -237,6 +259,11 @@ impl Run {
                 Ok(())
             }
             (Event::Part(part), _) => self.part(tx, part.0),
+            (Event::Request(id), _) => self.asks_again(tx, id),
+            (Event::TakeBack(id), _) => self.take_back(tx, &id),
+            (Event::Apart, _) => self.settle(tx, false),
+            (Event::Aloud, _) => self.aloud(tx),
+            (Event::Label { tool_ids, text }, _) => self.label(tx, &tool_ids, &text),
             (Event::Ask(ask), Some(turn)) => self.ask(tx, turn, *ask),
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
@@ -271,6 +298,13 @@ impl Run {
         }
     }
 
+    fn untold(&self, tx: &mut Tx, message: i64) -> Result<()> {
+        let thread = tx.get::<Thread>(self.thread)?;
+        // Nobody is left to say it to, or another agent was told already.
+        let is_over = thread.archived || thread.session_generation != self.generation;
+        if is_over { Ok(()) } else { give_back(tx, self.thread, message) }
+    }
+
     /// It has a prompt to work on.
     pub fn takes_up(&mut self, tx: &mut Tx, turn: Option<&Turn>) -> Result<()> {
         self.turn = turn.map(|turn| turn.id);
@@ -296,25 +330,11 @@ impl Run {
         Ok(())
     }
 
-    /// What its words and its tools say it is at, for few agents tell it themselves.
-    fn shows(&mut self, tx: &mut Tx, phase: Phase, detail: Option<String>) {
-        if self.phase.as_ref().is_none_or(|(before, known, _)| (before, known) != (&phase, &detail)) {
-            self.is_at(tx, phase, detail);
-        }
-    }
-
-    fn is_at(&mut self, tx: &mut Tx, phase: Phase, detail: Option<String>) {
-        let since = self.phase.as_ref().filter(|(before, ..)| *before == phase).map_or(tx.now, |(.., since)| *since);
-        self.phase = Some((phase, detail.clone(), since));
-        if let Some(turn) = self.turn {
-            progress(tx, self.thread, turn, phase, detail, since);
-        }
-    }
-
     /// The process has nothing more to say in this turn, whether it said so or not.
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
         self.leave_calls(tx)?;
         self.writing = None;
+        self.requests.clear();
         self.show_context(tx)?;
         self.keep_cache(tx)?;
         let thread = tx.get::<Thread>(self.thread)?;
@@ -352,6 +372,11 @@ impl Run {
         end(tx, turn, how, self.usage.take())
     }
 
+    /// The process is over, and with it what it left running and what it would have started.
+    pub fn lose_work(&mut self, tx: &mut Tx, why: BackgroundEnd) -> Result<()> {
+        background::lose(tx, self.thread, &mut self.background, &take(&mut self.jobs), why)
+    }
+
     /// The process is over.
     pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         if tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread])?.is_some() {
@@ -361,11 +386,4 @@ impl Run {
         }
         Ok(())
     }
-}
-
-/// Says what the agent of a turn is busy with.
-pub fn progress(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, phase: Phase, detail: Option<String>, since: Time) {
-    let progress = Progress { turn_id, phase, detail, at: tx.now, since };
-    tx.emit(&ProgressChanged { thread_id, progress: progress.clone() });
-    tx.live(move |live| live.edit(thread_id).progress = Some(progress));
 }

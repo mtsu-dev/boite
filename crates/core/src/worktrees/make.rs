@@ -8,7 +8,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx},
     team::far,
-    token, words,
+    token, words, workflows,
 };
 use api::{projects::Project, settings::WorktreeStorage, threads::Thread, worktrees::Start};
 use std::{
@@ -21,6 +21,8 @@ use super::CHECKOUT;
 
 /// A conversation starts within this, whatever its remote does.
 pub(super) const REMOTE: Duration = Duration::from_millis(2500);
+/// What Boite keeps in the folder of a project.
+const OWN: &str = ".boite";
 /// The longest branch name a person may choose.
 const LONGEST: usize = 48;
 
@@ -83,9 +85,10 @@ async fn make(app: &'static App, project: &Project, New { branch, title, start }
 
 /// Where the worktree of a branch goes.
 pub async fn place(app: &'static App, project: &Project, branch: &str) -> Result<PathBuf> {
-    let mut path = storage(app, project).await?.join(slug(branch));
+    let name = slug(branch.strip_prefix("boite/").unwrap_or(branch));
+    let mut path = stored(app, project).await?.join(&name);
     if fs::try_exists(&path).await? {
-        path.set_file_name(format!("{}-{}", slug(branch), random()));
+        path.set_file_name(format!("{name}-{}", random()));
     }
     Ok(path)
 }
@@ -148,18 +151,22 @@ fn slug(text: &str) -> String {
 }
 
 /// The folder that has the worktrees of a project, as the settings say.
-async fn storage(app: &'static App, project: &Project) -> Result<PathBuf> {
-    if let WorktreeStorage::Shared { directory } = app.read(|view| settings(view))?.worktree_storage {
-        let name = Path::new(&project.path).file_name().unwrap_or_default().to_string_lossy();
-        let folder = Path::new(&directory.0).join(format!("{}-{}", slug(&name), project.id));
-        fs::create_dir_all(&folder).await?;
-        return Ok(folder);
+pub fn storage(storage: &WorktreeStorage, project: &Project) -> PathBuf {
+    let path = Path::new(&project.path);
+    if let WorktreeStorage::Shared { directory } = storage {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Path::new(&directory.0).join(format!("{}-{}", slug(&name), project.id));
     }
-    let own = Path::new(&project.path).join(".boite");
-    let folder = own.join("worktrees");
+    path.join(OWN).join("worktrees")
+}
+
+/// The same, made if it was not there.
+async fn stored(app: &'static App, project: &Project) -> Result<PathBuf> {
+    let folder = storage(&app.read(|view| settings(view))?.worktree_storage, project);
     fs::create_dir_all(&folder).await?;
+    let own = Path::new(&project.path).join(OWN);
     // Nothing under it shows in the status of the project.
-    if !fs::try_exists(own.join(".gitignore")).await? {
+    if folder.starts_with(&own) && !fs::try_exists(own.join(".gitignore")).await? {
         fs::write(own.join(".gitignore"), "*\n").await?;
     }
     Ok(folder)
@@ -182,12 +189,12 @@ async fn newest(git: &Git) -> Result<Start> {
     if let Some(remote) = remote
         && let Ok(Some(commit)) = fetched(&git.clone().within(REMOTE), remote).await
     {
-        return Ok(Start { commit, fallback: None });
+        return Ok(Start { commit, fallback: None, diverged: None });
     }
     let Some((name, commit)) = default_branch(git, remote).await? else {
         refuse!("This repository has no commit yet: a worktree starts from one.");
     };
-    Ok(Start { commit, fallback: remote.map(|_| name) })
+    Ok(Start { commit, fallback: remote.map(|_| name), diverged: None })
 }
 
 /// The remote that counts: `origin`, or the first when none is called that.
@@ -241,16 +248,29 @@ pub async fn default_branch(git: &Git, remote: Option<&str>) -> Result<Option<(S
     Ok(None)
 }
 
+enum From {
+    Commit(String),
+    /// What this folder is at.
+    Folder(String),
+}
+
 /// Where a new branch of a subagent starts, at its first turn or after one that left nothing: with what its parent has
-/// now, or what the project has here if that works in another one or on another machine.
-fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<String>> {
-    Ok(match thread.parent_thread_id {
+/// now, or what the project has here if that works in another one or on another machine. A step of a workflow that is
+/// tried again starts from where it did.
+fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<From>> {
+    if thread.worktree_start.is_none()
+        && let Some(commit) = workflows::start_before(db, thread.id)?
+    {
+        return Ok(Some(From::Commit(commit)));
+    }
+    let folder = match thread.parent_thread_id {
         Some(parent) => {
             let parent = db.get::<Thread>(parent)?;
             Some(if parent.project_id == thread.project_id { parent.cwd } else { project.path.clone() })
         }
         None => far::guest(db, thread.id)?.map(|_| project.path.clone()),
-    })
+    };
+    Ok(folder.map(From::Folder))
 }
 
 /// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the
@@ -268,8 +288,12 @@ pub(super) async fn back(
     if exists {
         args.extend([&*thread.cwd, branch]);
     } else if let Some(from) = app.read(|view| base(view, project, thread))? {
-        let Some(head) = head(app, project, &from).await? else { return Ok(None) };
-        let head = start.insert(head);
+        let from = match from {
+            From::Commit(commit) => Some(commit),
+            From::Folder(folder) => head(app, project, &folder).await?,
+        };
+        let Some(from) = from else { return Ok(None) };
+        let head = start.insert(from);
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.

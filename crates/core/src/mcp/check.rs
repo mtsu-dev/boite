@@ -1,4 +1,4 @@
-//! What a person may save as a server. A mistake is said with the field it is in.
+//! What a person may save as a server. A mistake is said with the field it is in, in the order the form has them.
 
 use crate::{
     error::{Error, Result},
@@ -7,9 +7,11 @@ use crate::{
 };
 use api::{
     ProjectId,
-    mcp::{OAuth, Patch, SaveParams, Scope, Server, Values, Way},
+    mcp::{OAuth, Patch, SaveParams, Scope, Server, Transport, Values, Way},
 };
 use hyper::Uri;
+use std::collections::BTreeSet;
+use unicode_normalization::UnicodeNormalization;
 
 /// Headers that the protocol sets itself.
 const RESERVED: [&str; 12] = [
@@ -27,6 +29,11 @@ const RESERVED: [&str; 12] = [
     "upgrade",
 ];
 const RESERVED_STARTS: [&str; 2] = ["mcp-param-", "proxy-"];
+/// Headers that open something, whatever is in them.
+const OPENS: [&str; 3] = ["authorization", "cookie", "x-api-key"];
+/// The most names in a map, and the longest value.
+const MOST: usize = 64;
+const LONGEST: usize = 8192;
 
 fn wrong<T>(field: &str, expected: &str) -> Result<T> {
     Err(Error::Invalid(format!("{field} must be {expected}")))
@@ -36,49 +43,69 @@ fn wrong<T>(field: &str, expected: &str) -> Result<T> {
 pub fn server(asked: SaveParams, others: &[Server], has: impl Fn(ProjectId) -> bool) -> Result<Server> {
     let before = asked.id.as_ref().map(|id| others.iter().find(|server| server.id == *id));
     let Some(before) = before.map_or(Some(None), |found| found.map(Some)) else {
-        return wrong("id", "the id of a server that is there");
+        return wrong("id", "an installed MCP server id");
     };
-    let name = text("name", &asked.name, 80)?;
+    let name = text("name", &asked.name, 80)?.nfc().collect::<String>();
     let slug = slug(&name);
     if slug.is_empty() {
-        return wrong("name", "a name with a Latin letter or a digit");
+        return wrong("name", "a name containing a Latin letter or digit");
     }
     let id = before.map_or(slug, |before| before.id.clone());
     let same = |other: &Server| other.id == id || other.name.to_lowercase() == name.to_lowercase();
     if others.iter().any(|other| before.is_none_or(|before| before.id != other.id) && same(other)) {
-        return wrong("name", "one that no other server has");
+        return wrong("name", "a unique server name and slug");
     }
     let Some(enabled) = asked.enabled.or(before.map(|before| before.enabled)) else {
-        return wrong("enabled", "true or false");
+        return wrong("enabled", "a boolean");
     };
-    let mut project_ids = asked.project_ids;
-    project_ids.sort_unstable();
-    project_ids.dedup();
-    match asked.scope {
-        Scope::Global if !project_ids.is_empty() => return wrong("projectIds", "empty for a global server"),
-        Scope::Projects if project_ids.is_empty() || !project_ids.iter().all(|id| has(*id)) => {
-            return wrong("projectIds", "one or more projects that are not archived");
-        }
-        _ => {}
-    }
-    let is_program = matches!(asked.way, Way::Stdio { .. });
-    values("env", &asked.env, &asked.secret_env, is_variable)?;
-    values("headers", &asked.headers, &asked.secret_headers, is_header)?;
-    let way = match asked.way {
-        Way::Stdio { command, args } => {
-            if args.len() > 128 || args.iter().any(|arg| !is_text(arg, 8192)) {
-                return wrong("args", "up to 128 arguments of up to 8192 characters each");
-            }
-            Way::Stdio { command: text("command", &command, 4096)?, args }
-        }
-        Way::Http { url, oauth } => Way::Http { url: address(&url)?, oauth: oauth.map(sign_in).transpose()? },
+    let project_ids = projects(asked.scope, &asked.project_ids, has)?;
+    names("secretEnv", asked.secret_env.keys(), &VARIABLES)?;
+    secrets("secretEnv", &asked.secret_env, &VARIABLES)?;
+    names("secretHeaders", asked.secret_headers.keys(), &HEADERS)?;
+    secrets("secretHeaders", &asked.secret_headers, &HEADERS)?;
+    values("env", &asked.env, &VARIABLES)?;
+    values("headers", &asked.headers, &HEADERS)?;
+    let way = match asked.transport {
+        Transport::Http => address(asked.url.as_deref().unwrap_or_default())?,
+        // What it runs is looked at last.
+        Transport::Stdio => String::new(),
     };
-    let secret_env_keys = keys(before.map_or(&[], |before| &before.secret_env_keys), &asked.secret_env, str::to_string);
+    let secret_env_keys = kept(before.map_or(&[], |before| &before.secret_env_keys), &asked.secret_env, VARIABLES.same);
     // A key is for the server it was given for.
-    let stays = before.is_some_and(|before| origin(&before.way) == origin(&way));
-    let saved: &[_] = before.filter(|_| stays).map_or(&[], |before| &before.secret_header_keys);
-    let secret_header_keys = keys(saved, &asked.secret_headers, str::to_lowercase);
-    let server = Server {
+    let moved = asked.transport == Transport::Http && before.is_none_or(|before| origin(&before.way) != place(&way));
+    let saved: &[_] = before.filter(|_| !moved).map_or(&[], |before| &before.secret_header_keys);
+    let secret_header_keys = kept(saved, &asked.secret_headers, HEADERS.same);
+    let meets = |open: &Values, secret: &[String], same: fn(&str) -> String| {
+        open.keys().any(|key| secret.iter().any(|other| same(other) == same(key)))
+    };
+    if meets(&asked.env, &secret_env_keys, VARIABLES.same) {
+        return wrong("env", "keys distinct from secretEnv");
+    }
+    if meets(&asked.headers, &secret_header_keys, HEADERS.same) {
+        return wrong("headers", "keys distinct from secretHeaders");
+    }
+    if asked.headers.keys().any(|key| OPENS.contains(&&*key.to_lowercase())) {
+        return wrong("headers", "Authorization, Cookie and X-API-Key in secretHeaders");
+    }
+    let way = match asked.transport {
+        Transport::Stdio => {
+            if !(asked.headers.is_empty() && secret_header_keys.is_empty() && asked.url.is_none()) {
+                return wrong("headers", "empty for stdio");
+            }
+            if asked.oauth.is_some() {
+                return wrong("oauth", "absent for stdio: only an HTTP server signs in");
+            }
+            program(asked.command.as_deref().unwrap_or_default(), asked.args)?
+        }
+        Transport::Http => {
+            if !(asked.env.is_empty() && secret_env_keys.is_empty() && asked.command.is_none() && asked.args.is_none())
+            {
+                return wrong("env", "empty for HTTP");
+            }
+            site(way, asked.oauth, &secret_header_keys)?
+        }
+    };
+    Ok(Server {
         id,
         name,
         way,
@@ -92,52 +119,108 @@ pub fn server(asked: SaveParams, others: &[Server], has: impl Fn(ProjectId) -> b
         secret_env_keys,
         secret_header_keys,
         agents: before.map(|before| before.agents.clone()).unwrap_or_default(),
-    };
-    if is_program && !(server.header_keys.is_empty() && server.secret_header_keys.is_empty()) {
-        return wrong("headers", "empty for a program");
-    }
-    if !is_program && !(server.env_keys.is_empty() && server.secret_env_keys.is_empty()) {
-        return wrong("env", "empty for an address");
-    }
-    if server.env_keys.iter().any(|key| server.secret_env_keys.contains(key)) {
-        return wrong("env", "without the names that secretEnv has");
-    }
-    let is_secret = |key: &str| server.secret_header_keys.iter().any(|other| other.eq_ignore_ascii_case(key));
-    if server.header_keys.iter().any(|key| is_secret(key)) {
-        return wrong("headers", "without the names that secretHeaders has");
-    }
-    if server.header_keys.iter().any(|key| ["authorization", "cookie", "x-api-key"].contains(&&*key.to_lowercase())) {
-        return wrong("headers", "without Authorization, Cookie and X-API-Key, which go in secretHeaders");
-    }
-    if let Way::Http { url, oauth } = &server.way {
-        if !(is_sealed(url) || server.secret_header_keys.is_empty() && oauth.is_none()) {
-            return wrong("url", "an HTTPS address, or one of this machine, for a server that gets a key");
-        }
-        if oauth.is_some() && is_secret("authorization") {
-            return wrong("secretHeaders", "without Authorization for a server where you sign in");
-        }
-    }
-    Ok(server)
+    })
 }
 
-/// The names that are kept once some are given or taken away. `same` makes two of them alike.
-fn keys(saved: &[String], patch: &Patch, same: fn(&str) -> String) -> Vec<String> {
+fn projects(scope: Scope, asked: &[String], has: impl Fn(ProjectId) -> bool) -> Result<Vec<ProjectId>> {
+    let ids = asked.iter().filter_map(|id| id.parse().ok()).filter(|id| has(*id)).collect::<Vec<_>>();
+    let is_once = ids.iter().collect::<BTreeSet<_>>().len() == asked.len();
+    match scope {
+        Scope::Global if !asked.is_empty() => wrong("projectIds", "empty for global scope"),
+        Scope::Projects if asked.is_empty() || !is_once => wrong("projectIds", "distinct active project ids"),
+        _ => Ok(ids),
+    }
+}
+
+fn program(command: &str, args: Option<Vec<String>>) -> Result<Way> {
+    let command = text("command", command, 4096)?;
+    let Some(args) = args.filter(|args| args.len() <= 128) else {
+        return wrong("args", "an array of up to 128 arguments");
+    };
+    for (place, arg) in args.iter().enumerate() {
+        any_text(&format!("args[{place}]"), arg, LONGEST)?;
+    }
+    Ok(Way::Stdio { command, args })
+}
+
+fn site(url: String, oauth: Option<OAuth>, secrets: &[String]) -> Result<Way> {
+    if !secrets.is_empty() && !is_sealed(&url) {
+        return wrong("url", "HTTPS or loopback HTTP when using secret headers");
+    }
+    let sign_in = |OAuth { client_id, scope }| {
+        Ok::<_, Error>(OAuth {
+            client_id: client_id.map(|id| text("oauth.clientId", &id, 512)).transpose()?,
+            scope: scope.map(|scope| text("oauth.scope", &scope, 1024).map(|scope| line(&scope))).transpose()?,
+        })
+    };
+    let oauth = oauth.map(sign_in).transpose()?;
+    if oauth.is_some() && !is_sealed(&url) {
+        return wrong("url", "HTTPS or loopback HTTP when signing in with OAuth");
+    }
+    if oauth.is_some() && secrets.iter().any(|key| key.eq_ignore_ascii_case("authorization")) {
+        return wrong("secretHeaders", "no Authorization header when the server signs in with OAuth");
+    }
+    Ok(Way::Http { url, oauth })
+}
+
+/// The names that are kept once some are given or taken away.
+fn kept(saved: &[String], patch: &Patch, same: fn(&str) -> String) -> Vec<String> {
     let stays = |key: &&String| !patch.keys().any(|other| same(other) == same(key));
     let given = patch.iter().filter(|(_, value)| value.is_some()).map(|(key, _)| key);
     saved.iter().filter(stays).chain(given).cloned().collect()
 }
 
-fn values(field: &str, open: &Values, secret: &Patch, is_name: fn(&str) -> bool) -> Result<()> {
-    let secret = secret.iter().filter_map(|(key, value)| Some((key, value.as_ref()?)));
-    for (key, value) in open.iter().chain(secret) {
-        if !is_name(key) {
-            return wrong(field, &format!("made of names that a server may be given, which {key:?} is not"));
-        }
-        if !is_text(value, 8192) || field == "headers" && !value.is_ascii() {
-            return wrong(&format!("{field}.{key}"), "up to 8192 characters, all of them on one line");
+/// What the names of a map stand for.
+struct Names {
+    what: &'static str,
+    is_name: fn(&str) -> bool,
+    /// What makes two of them the same.
+    same: fn(&str) -> String,
+}
+
+const VARIABLES: Names = Names { what: "environment variable", is_name: is_variable, same: variable };
+const HEADERS: Names = Names { what: "HTTP header", is_name: is_header, same: str::to_lowercase };
+
+/// Windows does not tell `Path` from `PATH`.
+pub fn variable(name: &str) -> String {
+    if cfg!(windows) { name.to_uppercase() } else { name.into() }
+}
+
+fn names<'a>(field: &str, keys: impl ExactSizeIterator<Item = &'a String>, names: &Names) -> Result<()> {
+    let (count, mut seen) = (keys.len(), BTreeSet::new());
+    if count > MOST {
+        return wrong(field, "a map with at most 64 keys");
+    }
+    for key in keys {
+        if !(names.is_name)(key) || !seen.insert((names.same)(key)) {
+            return wrong(field, &format!("distinct, valid {} names outside Boite’s reserved keys", names.what));
         }
     }
-    if open.len() > 64 { wrong(field, "64 values at most") } else { Ok(()) }
+    Ok(())
+}
+
+fn values(field: &str, values: &Values, kind: &Names) -> Result<()> {
+    names(field, values.keys(), kind)?;
+    for (key, value) in values {
+        any_text(&format!("{field}.{key}"), value, LONGEST)?;
+        printable(field, key, value, kind)?;
+    }
+    Ok(())
+}
+
+fn secrets(field: &str, values: &Patch, kind: &Names) -> Result<()> {
+    for (key, value) in values.iter().filter_map(|(key, value)| Some((key, value.as_ref()?))) {
+        text(&format!("{field}.{key}"), value, LONGEST)?;
+        printable(field, key, value, kind)?;
+    }
+    Ok(())
+}
+
+fn printable(field: &str, key: &str, value: &str, kind: &Names) -> Result<()> {
+    if kind.what == HEADERS.what && !value.chars().all(|letter| (' '..='~').contains(&letter)) {
+        return wrong(&format!("{field}.{key}"), "a printable ASCII HTTP header value");
+    }
+    Ok(())
 }
 
 fn is_variable(name: &str) -> bool {
@@ -156,22 +239,24 @@ fn is_header(name: &str) -> bool {
         && !RESERVED_STARTS.iter().any(|start| name.starts_with(start))
 }
 
-fn is_text(text: &str, most: usize) -> bool {
-    text.chars().count() <= most && !text.contains(char::is_control)
-}
-
+/// One line that says something, without the spaces around it.
 fn text(field: &str, text: &str, most: usize) -> Result<String> {
-    if !is_text(text, most) || text.trim().is_empty() {
-        return wrong(field, &format!("a text of one line, of up to {most} characters"));
+    if text.trim().is_empty() || !is_line(text, most) {
+        let expected = format!("a non-empty Unicode string of up to {most} characters without control characters");
+        return wrong(field, &expected);
     }
     Ok(text.trim().into())
 }
 
-fn sign_in(OAuth { client_id, scope }: OAuth) -> Result<OAuth> {
-    Ok(OAuth {
-        client_id: client_id.map(|id| text("oauth.clientId", &id, 512)).transpose()?,
-        scope: scope.map(|scope| text("oauth.scope", &scope, 1024).map(|scope| line(&scope))).transpose()?,
-    })
+fn any_text(field: &str, text: &str, most: usize) -> Result<()> {
+    if is_line(text, most) {
+        return Ok(());
+    }
+    wrong(field, &format!("a Unicode string of up to {most} characters without control characters"))
+}
+
+fn is_line(text: &str, most: usize) -> bool {
+    text.encode_utf16().count() <= most && !text.contains(char::is_control)
 }
 
 fn slug(name: &str) -> String {
@@ -182,20 +267,32 @@ fn slug(name: &str) -> String {
 
 /// An address as every client writes it.
 fn address(url: &str) -> Result<String> {
-    let expected = "an address that starts with https:// or http://, without a login or a fragment";
     let url = text("url", url, 4096)?;
-    let Ok(uri) = url.parse::<Uri>() else { return wrong("url", expected) };
-    let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else { return wrong("url", expected) };
-    if !["http", "https"].contains(&scheme) || authority.as_str().contains('@') || url.contains('#') {
-        return wrong("url", expected);
+    let place = url.parse::<Uri>().ok().and_then(|uri| {
+        let scheme = uri.scheme_str()?.to_lowercase();
+        let path = uri.path_and_query().map_or("/", |path| path.as_str()).to_string();
+        Some((scheme, uri.authority()?.as_str().to_lowercase(), path))
+    });
+    let Some((scheme, authority, path)) = place else { return wrong("url", "an absolute HTTP or HTTPS URL") };
+    let usual = match &*scheme {
+        "http" => ":80",
+        "https" => ":443",
+        _ => "@",
+    };
+    if usual == "@" || authority.contains('@') || url.contains('#') {
+        return wrong("url", "an absolute HTTP or HTTPS URL without credentials or a fragment");
     }
-    let path = uri.path_and_query().map_or("/", |path| path.as_str());
-    Ok(format!("{scheme}://{}{path}", authority.as_str().to_lowercase()))
+    let authority = authority.strip_suffix(usual).unwrap_or(&authority);
+    Ok(format!("{scheme}://{authority}{path}"))
 }
 
 /// Whom a key goes to.
 pub fn origin(way: &Way) -> Option<(String, String, u16)> {
     let Way::Http { url, .. } = way else { return None };
+    place(url)
+}
+
+fn place(url: &str) -> Option<(String, String, u16)> {
     let uri = url.parse::<Uri>().ok()?;
     let usual = if uri.scheme_str() == Some("http") { 80 } else { 443 };
     Some((uri.scheme_str()?.into(), uri.host()?.into(), uri.port_u16().unwrap_or(usual)))
@@ -206,7 +303,6 @@ pub fn is_sealed(url: &str) -> bool {
     let here = |uri: Uri| uri.host().is_some_and(|host| crate::server::LOOPBACK.contains(&host));
     url.starts_with("https://") || url.parse().is_ok_and(here)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,8 +311,13 @@ mod tests {
     fn saved(change: Value, others: &[Server]) -> Result<Server, String> {
         let mut asked = json!({ "name": "One", "transport": "stdio", "command": "one", "args": [], "enabled": true,
             "scope": "global", "projectIds": [] });
-        asked.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
-        server(serde_json::from_value(asked).unwrap(), others, |_| true).map_err(|error| error.problem().message)
+        let asked = asked.as_object_mut().unwrap();
+        if change["transport"] == "http" {
+            asked.retain(|name, _| !["command", "args"].contains(&name.as_str()));
+        }
+        asked.extend(change.as_object().unwrap().clone());
+        server(serde_json::from_value(asked.clone().into()).unwrap(), others, |_| true)
+            .map_err(|error| error.problem().message)
     }
 
     #[test]

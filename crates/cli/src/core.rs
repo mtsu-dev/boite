@@ -56,15 +56,11 @@ fn read<'a>(typed: &[&'a str]) -> Result<(PathBuf, Start<'a>)> {
     Ok((client::folder::data(folder, start.channel == "dev")?, start))
 }
 
-/// The data folder of the core that has these options.
-pub fn folder(typed: &[&str]) -> Result<PathBuf> {
-    read(typed).map(|(folder, _)| folder)
-}
-
 pub fn run(typed: &[&str]) -> Result<()> {
     let (folder, start) = read(typed)?;
     update::begin(&folder, typed)?;
     host::share_memory();
+    host::name_locale();
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
     let program = env::current_exe()?;

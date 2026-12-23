@@ -12,8 +12,18 @@ pub struct Profile {
     pub revision: u64,
     pub created_at: Time,
     pub updated_at: Time,
+    /// It comes with Boite, which says what it is for. Its person names it, and it is never put away.
+    #[serde(default, skip_serializing_if = "none")]
+    pub builtin: Option<Builtin>,
     #[serde(flatten)]
     pub own: Draft,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Builtin {
+    /// It carries what other people's agents ask, and what they are asked.
+    Contacts,
 }
 
 /// All of a profile that its person writes.

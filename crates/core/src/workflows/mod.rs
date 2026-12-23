@@ -16,16 +16,16 @@ mod notices;
 mod open;
 mod plan;
 mod reading;
+mod summary;
 mod templates;
 pub mod there;
 mod values;
 
-pub use notices::GUIDE;
 pub use templates::take_over as take_over_templates;
 
 use crate::{
     error::{Error, Result},
-    messages,
+    messages, mochis,
     router::Routes,
     store::{Db, Row, Tx},
     team::{self, far},
@@ -78,6 +78,9 @@ impl Row for Run {
             tx.emit(&Changed { thread_id, run_id: self.id });
         });
         team::changed(tx, self.root_thread_id);
+        if self.status == RunStatus::Done {
+            executions(self).filter_map(|one| one.thread_id).for_each(|step| tx.look_at(step));
+        }
     }
 }
 
@@ -86,6 +89,15 @@ impl Row for Run {
 pub struct StepOf {
     pub run: RunId,
     pub key: String,
+}
+
+/// The commit that the worktree of a step was made from the last time it was tried.
+pub fn start_before(db: &Db, child: ThreadId) -> Result<Option<String>> {
+    let Some(StepOf { run, key }) = team::step(db, child)? else { return Ok(None) };
+    let Some(run) = db.find::<Run>(run)? else { return Ok(None) };
+    let before = executions(&run).find(|one| one.key == key).and_then(|one| one.previous_attempts.last());
+    let before = before.map(|before| db.find::<Thread>(before.thread_id)).transpose()?.flatten();
+    Ok(before.and_then(|before| before.worktree_start).map(|start| start.commit))
 }
 
 /// Writes a run after something happened to it, with all that follows from that.
@@ -150,28 +162,47 @@ pub fn resume(tx: &mut Tx, root: ThreadId) -> Result<Vec<RunId>> {
     Ok(resumed)
 }
 
-/// Runs whose end the conversation has not heard of.
-const UNTOLD: &str = "WHERE thread = ?1 AND state IN ('done', 'failed') AND NOT data ->> 'delivered'";
+/// Whether a conversation has a run that is not over.
+pub fn has_open(db: &Db, root: ThreadId) -> Result<bool> {
+    let open = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused') LIMIT 1";
+    Ok(db.one::<i64>(open, [root])?.is_some())
+}
 
-pub fn has_news(db: &Db, root: ThreadId) -> Result<bool> {
-    Ok(db.one::<i64>(&format!("SELECT 1 FROM workflows {UNTOLD} LIMIT 1"), [root])?.is_some())
+/// Whether a run of a conversation works now. A paused one waits for nobody but a person, and ends with the conversation.
+pub fn is_at_work(db: &Db, root: ThreadId) -> Result<bool> {
+    let running = "SELECT 1 FROM workflows WHERE thread = ?1 AND state = 'running' LIMIT 1";
+    Ok(db.one::<i64>(running, [root])?.is_some())
+}
+
+/// Whether a conversation is one of a run that somebody paused.
+pub fn is_paused(db: &Db, child: ThreadId) -> Result<bool> {
+    let Some(step) = team::step(db, child)? else { return Ok(false) };
+    Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.status == RunStatus::Paused))
+}
+
+/// The first run that has something to say to a conversation that may hear it.
+fn teller(db: &Db, root: ThreadId) -> Result<Option<(Run, notices::News)>> {
+    let runs = "WHERE thread = ?1 AND state IN ('running', 'done', 'failed') AND NOT data ->> 'delivered'";
+    let mut runs = db.rows::<Run>(runs, [root])?.into_iter();
+    let Some(told) = runs.find_map(|run| notices::news(&run).map(|news| (run, news))) else { return Ok(None) };
+    let is_held = db.get::<Thread>(root)?.archived || team::paused(db, root)?.is_some();
+    Ok((!is_held).then_some(told))
+}
+
+pub fn tells(db: &Db, root: ThreadId) -> Result<bool> {
+    Ok(teller(db, root)?.is_some())
 }
 
 /// What a conversation at rest has to hear of one of its runs, and what a person sees in place of that. It counts as
 /// heard from here on.
 pub fn news(tx: &mut Tx, root: ThreadId) -> Result<Option<(String, String)>> {
-    let runs = "WHERE thread = ?1 AND state IN ('running', 'done', 'failed') AND NOT data ->> 'delivered'";
-    for mut run in tx.rows::<Run>(runs, [root])? {
-        let Some(news) = notices::news(&run) else { continue };
-        let Thread { archived, retry, .. } = tx.get(root)?;
-        if archived || retry.is_some() || team::paused(tx, root)?.is_some() {
-            return Ok(None);
-        }
-        let said = notices::tell(&mut run, news);
-        tx.put(&run)?;
-        return Ok(Some(said));
+    let Some((mut run, news)) = teller(tx, root)? else { return Ok(None) };
+    if tx.get::<Thread>(root)?.retry.is_some() || mochis::holds(tx, root, mochis::Source::Team)? {
+        return Ok(None);
     }
-    Ok(None)
+    let said = notices::tell(&mut run, news);
+    tx.put(&run)?;
+    Ok(Some(said))
 }
 
 /// A core starts. Its runs go on, unless somebody closed the last one or it was long ago.
@@ -263,6 +294,16 @@ fn is_later(run: &Run, step: &StepOf, turn: &Turn) -> bool {
     });
     let over = over.find(|(thread, _)| *thread == Some(turn.thread_id)).and_then(|(_, at)| at);
     over.is_some_and(|at| turn.queued_at >= at)
+}
+
+/// Whether the last turn of the conversation of a step came after the step was over: it answers the parent.
+pub fn was_sent_back(db: &Db, step: &StepOf, last: Option<&Turn>) -> Result<bool> {
+    let (Some(run), Some(last)) = (db.find::<Run>(step.run)?, last) else { return Ok(false) };
+    Ok(is_later(&run, step, last))
+}
+
+pub fn is_done(db: &Db, step: &StepOf) -> Result<bool> {
+    Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.status == RunStatus::Done))
 }
 
 /// What a step had left running ended without waking it: that is all it will say. Says whether it is one at work.

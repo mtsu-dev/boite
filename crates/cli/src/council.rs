@@ -3,34 +3,54 @@
 use crate::{
     args::listed,
     boite::{Boite, Said},
-    delegate::{elapsed, one_line},
+    delegate::one_line,
+    usage,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use api::{
     Time,
-    council::{Again, AgainParams, Council, Member, OwnParams, REQUEST, Start, StartParams, Status, Stop, Table},
+    council::{
+        Again, AgainParams, Council, LONGEST, MEMBERS, Member, OwnParams, REQUEST, ROLE, Start, StartParams, Status,
+        Stop, Table,
+    },
 };
 use serde_json::json;
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, fs, path};
 
+pub const USAGE: &str = "boite delegate council \"<request>\"|--request-file <path> \
+    [--models <provider/model>[:<effort>],<provider/model>[:<effort>][,...]] [--effort <level>] \
+    [--role <member>=<text>]... [--timeout <minutes per round>]; \
+    boite delegate council again <id> [\"<what changed>\"] [--send-changes] [--request-file <path>]; \
+    boite delegate council table <id>";
+const AGAIN: &str = "delegate council again needs a council id: boite delegate council again <id> \
+    [\"<what changed>\"] [--send-changes] [--request-file <path>]";
 const FOLLOWS: &str = "The user follows it in the salon. The answers come back to you as one message: keep working or \
     end your turn; do not poll.";
 
 pub async fn start(boite: Boite) -> Result<Said> {
     let typed = boite.args.words.join(" ").trim().to_string();
     let request = match (typed.is_empty(), file(&boite)?) {
-        (false, Some(_)) => bail!("delegate council takes the request as text or as --request-file, not both"),
-        (true, None) => bail!("delegate council needs a request, as text or as --request-file <path>"),
+        (false, Some(_)) => usage!("delegate council takes the request as text or as --request-file, not both"),
+        (true, None) => usage!("delegate council needs a request: {USAGE}"),
         (true, Some(request)) => request,
         (false, None) => typed,
     };
+    let count = request.chars().count();
+    if count > REQUEST {
+        usage!("the request holds {count} characters; the limit is {REQUEST}");
+    }
+    let models: Option<Vec<_>> = boite.args.text("--models").map(|models| listed(models).map(String::from).collect());
+    if models.as_ref().is_some_and(|models| !MEMBERS.contains(&models.len())) {
+        let (least, most) = (MEMBERS.start(), MEMBERS.end());
+        usage!("--models needs {least} to {most} routes from boite delegate models, comma-separated");
+    }
     let asked = StartParams {
         thread_id: boite.thread()?,
         request,
-        models: boite.args.text("--models").map(|models| listed(models).map(String::from).collect()),
+        models,
         effort: boite.args.text("--effort").map(String::from),
         roles: roles(boite.args.all("--role"))?,
-        timeout_minutes: boite.args.value("--timeout")?,
+        timeout_minutes: minutes(&boite)?,
         request_id: Some(boite.request_id()),
     };
     let council = boite.call::<Start>(asked).await?;
@@ -54,11 +74,14 @@ pub async fn start(boite: Boite) -> Result<Said> {
 }
 
 pub async fn again(boite: Boite) -> Result<Said> {
-    let council_id = boite.word(0, "a council id: boite delegate council again <id>")?.to_string();
+    let Some(council_id) = boite.args.words.first().cloned() else { usage!("{AGAIN}") };
     let changes = Some(boite.args.words[1..].join(" ").trim().to_string()).filter(|changes| !changes.is_empty());
     let send_changes = boite.args.has("--send-changes");
     if send_changes && changes.is_none() {
-        bail!("--send-changes sends the members what changed: say it after the council id");
+        usage!("--send-changes sends the members what changed: say it after the council id");
+    }
+    if let Some(count) = changes.as_ref().map(|changes| changes.chars().count()).filter(|count| *count > REQUEST) {
+        usage!("what changed holds {count} characters; the limit is {REQUEST}");
     }
     let (thread_id, request, request_id) = (Some(boite.thread()?), file(&boite)?, Some(boite.request_id()));
     let new = if request.is_some() { ", on the new request" } else { "" };
@@ -70,8 +93,10 @@ pub async fn again(boite: Boite) -> Result<Said> {
 }
 
 pub async fn table(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let council_id = boite.word(0, "a council id: boite delegate council table <id>")?.to_string();
+    let [council_id] = &boite.args.words[..] else {
+        usage!("delegate council table needs a council id: boite delegate council table <id>");
+    };
+    let council_id = council_id.clone();
     let scores = boite.call::<Table>(OwnParams { council_id, thread_id: Some(boite.thread()?) }).await?;
     Said::new([scores.table.clone()], &scores)
 }
@@ -95,20 +120,36 @@ pub fn row(council: &Council, now: Time) -> String {
     format!(
         "{} council {state} {} {} {}",
         council.id,
-        elapsed(council.created_at, council.finished_at.unwrap_or(now)),
+        // Rounded, as a round is counted in minutes.
+        format_args!("{}m", ((council.finished_at.unwrap_or(now).0 - council.created_at.0).max(0) + 30_000) / 60_000),
         council.members.iter().map(member).collect::<Vec<_>>().join(","),
-        json!(one_line(&council.request, 120))
+        json!(one_line(&council.request, usize::MAX).chars().take(120).collect::<String>())
     )
 }
 
 /// A request that is kept in a file.
 fn file(boite: &Boite) -> Result<Option<String>> {
     let Some(path) = boite.args.text("--request-file") else { return Ok(None) };
-    let text = fs::read_to_string(path).with_context(|| format!("--request-file {path}"))?;
+    let file = path::absolute(path).unwrap_or_else(|_| path.into());
+    let file = file.display();
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => usage!("--request-file {file}: {error}"),
+    };
+    let Ok(text) = String::from_utf8(bytes) else { usage!("--request-file {file}: expected UTF-8 text") };
     match text.trim().chars().count() {
-        0 => bail!("--request-file {path}: the file is empty"),
-        count if count > REQUEST => bail!("--request-file {path}: {count} characters; the limit is {REQUEST}"),
+        0 => usage!("--request-file {file}: the file is empty"),
+        count if count > REQUEST => usage!("--request-file {file}: {count} characters; the limit is {REQUEST}"),
         _ => Ok(Some(text.trim().into())),
+    }
+}
+
+/// How long a round may take.
+fn minutes(boite: &Boite) -> Result<Option<u32>> {
+    let Some(typed) = boite.args.text("--timeout") else { return Ok(None) };
+    match typed.parse() {
+        Ok(minutes) if (1..=LONGEST).contains(&minutes) => Ok(Some(minutes)),
+        _ => usage!("--timeout needs a whole number from 1 to {LONGEST}, got {typed}"),
     }
 }
 
@@ -119,11 +160,15 @@ fn roles<'a>(typed: impl Iterator<Item = &'a str>) -> Result<Option<BTreeMap<Str
         let (member, text) =
             role.split_once('=').map(|(member, text)| (member.trim(), text.trim())).unwrap_or_default();
         if member.is_empty() || text.is_empty() {
-            bail!("--role needs <member>=<text>, the member as --models writes it; got {role}");
+            usage!("--role needs <member>=<text>, the member as --models writes it; got {role}");
         }
-        if roles.insert(member.to_lowercase(), text.to_string()).is_some() {
-            bail!("--role names {member} twice");
+        if roles.keys().any(|named: &String| named.eq_ignore_ascii_case(member)) {
+            usage!("--role names {member} twice");
         }
+        if text.chars().count() > ROLE {
+            usage!("--role {member}: {} characters; the limit is {ROLE}", text.chars().count());
+        }
+        roles.insert(member.into(), text.into());
     }
     Ok(Some(roles).filter(|roles| !roles.is_empty()))
 }

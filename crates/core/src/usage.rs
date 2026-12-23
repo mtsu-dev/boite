@@ -7,6 +7,7 @@ mod past;
 mod sums;
 
 use crate::{
+    App,
     error::{Error, Result},
     prices::{self, Table},
     router::{Ctx, Routes},
@@ -51,6 +52,16 @@ pub fn keep(tx: &mut Tx, thread: ThreadId) -> Result<()> {
                        'execution', json_object('providerId', provider, 'model', model))
                  WHERE thread = ?1 AND finished IS NOT NULL";
     tx.execute(bare, [thread]).map(drop)
+}
+
+/// What a conversation and all that work for it cost since a moment.
+pub fn cost_since(app: &App, db: &Db, thread: ThreadId, since: Time) -> Result<f64> {
+    let family = "finished >= ?2 AND thread IN (WITH RECURSIVE family (id) AS (
+        SELECT ?1 UNION SELECT threads.id FROM threads JOIN family ON parent = family.id) SELECT id FROM family)";
+    let (mut models, mut sums, prices) = (Models::default(), Sorted::new(), prices::known(app));
+    over(db, family, (thread, since), |turn| add(&mut sums, models.number(turn), turn.used))?;
+    let costs = sums.iter().zip(&models.0).map(|(sums, (_, model))| sums.priced(&prices, model.as_deref()).0.cost());
+    Ok(costs.sum())
 }
 
 struct Spending<'a> {

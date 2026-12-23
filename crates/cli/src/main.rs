@@ -5,27 +5,35 @@ mod ask;
 mod boite;
 mod browser;
 mod commands;
-mod contacts;
 mod core;
 mod council;
 mod delegate;
 mod design;
 mod desktop;
+mod help;
 mod logs;
+mod mcp;
 mod mochi;
+mod msys;
 mod owner;
 mod panel_apps;
+mod pending;
 mod place;
 mod plugins;
 mod projects;
 mod pulls;
+mod reach;
 mod report;
-mod resident;
+mod route;
+mod rows;
 mod secrets;
+mod send;
+mod server;
 mod settings;
 mod show;
 mod state;
 mod talk;
+mod thread;
 mod threads;
 mod todos;
 mod transcripts;
@@ -49,22 +57,25 @@ Usage: boite <command>, or boite help for those of agents and their owner
     --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
     --take-identity     and as the machine it was, for its phones and its group: that one must not run any more
     --channel <name>    as stable, or as dev beside the one of every day
-  core pair           a link that lets one device in; with --owner, another computer of yours
-  core group [status|create <name>|invite|join|leave]
-                      the group of this machine; join reads the invitation on its standard input
-  core tailscale [status|on|off]
-                      HTTPS for this machine in its tailnet; --replace takes the address from what has it
+  core pair           a link that lets a phone or a browser in, once; --owner lets in a computer of yours
+  core accounts       who the agents are signed in as; --refresh looks again, --json is for a script
+  core group <what>   status, create <name>, invite, join (reads the invitation on its input) or leave
+  core tailscale      whether the tailnet reaches this core; on and off, --replace takes the address
   host <folder>       runs the agents of a core, which starts it itself
   echo                an agent that repeats what it is told, for the tests";
 
 fn main() -> ExitCode {
-    let typed: Vec<_> = env::args().collect();
+    let typed: Vec<_> = env::args_os().map(|word| word.to_string_lossy().into_owned()).collect();
     let args: Vec<_> = typed.iter().skip(1).map(String::as_str).collect();
     // The app, the services and the scripts beside it start `boite-core`, and mean the core.
     let is_core = typed.first().is_some_and(|own| Path::new(own).file_stem().is_some_and(|own| own == "boite-core"));
+    let own = args.strip_prefix(&["core"]).or(is_core.then_some(&args[..]));
+    if let Some([name, options @ ..]) = own
+        && let Some(code) = owner::run(name, options)
+    {
+        return code;
+    }
     let done = match args[..] {
-        ["core", command @ ("pair" | "group" | "tailscale"), ref typed @ ..] => return owner::run(command, typed),
-        [command @ ("pair" | "group" | "tailscale"), ref typed @ ..] if is_core => return owner::run(command, typed),
         ["core", ref options @ ..] => core::run(options),
         ["change", ref options @ ..] => core::change(options),
         ["try", folder] => update::try_out(Path::new(folder)),

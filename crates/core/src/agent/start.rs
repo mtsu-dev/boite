@@ -16,7 +16,7 @@ use crate::{
 use api::{
     ProjectId, ThreadId, Time,
     agent::{SpawnThreadParams, Spawned, ThreadLink},
-    letters::{Address, HERE, Letter, Mode, Origin},
+    letters::{Address, Letter, Mode, Origin},
     messages::{Part, Text},
     mochis as api_mochis, none,
     projects::Project,
@@ -88,7 +88,11 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
     }
     let (from, project) = app.read(|view| {
         let project = threads::project(view, &asked.project)?;
-        Ok((may_start(view, source, Some(project.id))?, project))
+        let from = may_start(view, source, Some(project.id))?;
+        if from.agent_session_id.is_some() && mochis::closed(&project).is_some() {
+            refuse!("agent.spawn.project: expected an open project other than Drafts");
+        }
+        Ok((from, project))
     })?;
     let chosen = team::choose_for(app, &from, asked.model, asked.effort, asked.speed).await?;
     let is_same = (&chosen.provider_id, &chosen.model) == (&from.provider_id, &from.model);
@@ -248,7 +252,7 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
     Ok(Spawned {
         thread: threads::one(view, id)?,
         turn_id,
-        address: Address { core_id: HERE.into(), thread_id: id.into() },
+        address: Address { core_id: view.app.keys.id.clone(), thread_id: id.into() },
         project: project.map(|project| project.name).unwrap_or_default(),
         machine: None,
     })

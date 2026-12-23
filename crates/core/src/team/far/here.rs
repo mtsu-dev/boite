@@ -15,6 +15,7 @@ use crate::{
     store::{Db, Document, Tx, View},
     team::{
         asking::give,
+        chosen::Chosen,
         ends::LONGEST,
         is_at_work, models,
         spawn::{self, For},
@@ -182,7 +183,7 @@ pub fn stand_in(view: &View, provider: &str, cwd: String) -> Result<Thread> {
 
 /// The account and the model of this machine that are what was asked. What an agent chose from the list of this machine
 /// is had as it was, or not at all; the choices of its parent are had as far as they are here.
-pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &str) -> Result<models::Chosen> {
+pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &str) -> Result<Chosen> {
     let Route { provider_id, model, effort, speed, strict } = asked;
     let is_it =
         |choice: &&api::team::ModelChoice| choice.provider_id == *provider_id && Some(&choice.model) == model.as_ref();
@@ -196,7 +197,7 @@ pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &s
     if !is_there || app.read(|view| view.find::<Account>(stand_in.account_id))?.is_none() {
         refuse!("{provider_id} is not signed in on {here}; name a model of {here} with --model: {}", labels());
     }
-    let chosen = models::Chosen {
+    let chosen = Chosen {
         profile_id: CONVERSATION.into(),
         provider_id: provider_id.clone(),
         account_id: stand_in.account_id,
@@ -222,7 +223,7 @@ pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &s
         })
     });
     let effort = level.or_else(|| choice.default_effort.clone());
-    Ok(models::Chosen { effort, speed: tier.transpose()?, ..chosen })
+    Ok(Chosen { effort, speed: tier.transpose()?, ..chosen })
 }
 
 /// What could run here for a conversation of another machine.
@@ -315,7 +316,7 @@ pub async fn letter(app: &'static App, from: Member, words: Words) -> Result<Rec
         if to.archived {
             refuse!("delegation messages require unarchived threads");
         }
-        let letter = letters::new(tx, name, origin, &to, &to, text);
+        let letter = letters::of_team(tx, name, origin, &to, &to, text)?;
         let from = Correspondent {
             core_id: guest.machine,
             machine: guest.name,

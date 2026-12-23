@@ -31,6 +31,9 @@ pub struct File {
     #[serde(default)]
     pub env: Values,
     pub auth: Auth,
+    /// Folders that are all its own, logins and all.
+    #[serde(default)]
+    pub roots: Vec<String>,
     pub login: Option<Login>,
     #[serde(default)]
     pub isolation: Isolation,
