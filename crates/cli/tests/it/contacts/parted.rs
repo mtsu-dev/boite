@@ -152,15 +152,6 @@ async fn what_an_operator_was_not_told_it_hears_at_the_other_machine() {
 #[tokio::test]
 async fn a_spare_operator_serves_who_did_not_move_yet() {
     let (mut ada, mut bob) = operated(Person::new("Ada").await, Person::new("Bob").await).await;
-    let barn = desk(Person::with("Barn", NAMED, vec![]).await, "I mix the paint").await;
-    let mut barn = Side::over(barn).await;
-    enter(&mut ada.person, &mut barn.person).await;
-    let barn_id = barn.id.clone();
-    home(&barn_id, &mut [&mut ada.desk.person, &mut barn.desk.person]).await;
-    let why = put_away(&ada).await.unwrap_err().message;
-    holds(&why, &["agents.profile.save: Operator still serves Bob (unreachable: "]);
-    holds(&why, &["), which did not move to Barn yet; it stays until they do"]);
-
     // Her owner has two cards to answer: one of a request, one of the chat.
     ada.open(&bob, false).await;
     bob.agent(&["threads ask --contact Ada --new Paint a door"]).await;
@@ -170,6 +161,15 @@ async fn a_spare_operator_serves_who_did_not_move_yet() {
     let look = bob.mentions(&mut ada, "Can you look?").await;
     ada.settles(&[&format!("contacts work {} {look} project Look at the roof", bob.id)]).await;
     holds(&ada.card().await.text, &["Look at the roof"]);
+
+    let barn = desk(Person::with("Barn", NAMED, vec![]).await, "I mix the paint").await;
+    let mut barn = Side::over(barn).await;
+    enter(&mut ada.person, &mut barn.person).await;
+    let barn_id = barn.id.clone();
+    home(&barn_id, &mut [&mut ada.desk.person, &mut barn.desk.person]).await;
+    let why = put_away(&ada).await.unwrap_err().message;
+    holds(&why, &["agents.profile.save: Operator still serves Bob (unreachable: "]);
+    holds(&why, &["), which did not move to Barn yet; it stays until they do"]);
 
     // Once it is where Bob finds it, he goes there, and the spare is put away.
     let status = barn.person.folder.path().join("tailscale.status");
