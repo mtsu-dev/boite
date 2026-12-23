@@ -8,7 +8,8 @@ use crate::{
     stage::Say,
 };
 use api::{
-    ThreadId, accounts,
+    ThreadId,
+    accounts::{self, Account},
     imports::Run,
     projects, settings, threads,
     transcripts::{CompactUnlinked, Failures, List, Open, Preview, Progress},
@@ -39,15 +40,19 @@ fn unpacked(pack: &Path) -> String {
     String::from_utf8(zstd::decode_all(fs::File::open(pack).unwrap()).unwrap()).unwrap()
 }
 
+/// Where Claude Code keeps what it had in a folder.
+fn project_home(account: &Account, project: &Path) -> PathBuf {
+    let name = project.to_string_lossy().replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+    Path::new(account.isolation_dir.as_ref().unwrap()).join("projects").join(name)
+}
+
 /// Where Claude Code keeps its files of an account that Boite made, one for each of `sessions`, and the conversation
 /// that goes on from it. One that is `loose` has none.
 async fn kept(folder: &Folder, core: &Core, sessions: &[&'static str]) -> (PathBuf, HashMap<&'static str, ThreadId>) {
     let path = folder.path().join("project");
     let project = core.ask::<projects::Add>(json!({ "path": path })).await.id;
     let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
-    let cwd = path.to_string_lossy().into_owned();
-    let name = cwd.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
-    let home = Path::new(account.isolation_dir.as_ref().unwrap()).join("projects").join(name);
+    let (cwd, home) = (path.to_string_lossy().into_owned(), project_home(&account, &path));
     let mut of = HashMap::new();
     for session in sessions {
         write(&home.join(format!("{session}.jsonl")), &claude(&cwd));
@@ -98,9 +103,9 @@ async fn old_ones_are_packed_and_erased_as_the_person_chose() {
     let left = journal.query_row("SELECT count(*) FROM trash", [], |row| row.get::<_, i64>(0)).unwrap();
     assert_eq!((left, core.messages(of["idle"]).await.len()), (0, 3), "one leaves the app, the other stays whole");
     for (one, goes_on_from) in [("idle", None), ("copy", Some("shared"))] {
-        let thread = core.ask::<threads::Get>(json!({ "threadId": of[one] })).await;
-        let thread = serde_json::to_value(thread).unwrap();
-        assert_eq!(thread["thread"].get("sessionId").and_then(Value::as_str), goes_on_from);
+        let session = "SELECT data ->> 'sessionId' FROM threads WHERE id = ?1";
+        let session = journal.query_row(session, [of[one].to_string()], |row| row.get::<_, Option<String>>(0)).unwrap();
+        assert_eq!(session.as_deref(), goes_on_from);
     }
 
     let custom =
@@ -125,7 +130,7 @@ async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
     write(&home.join("before/subagents/agent-1.jsonl"), &[json!({ "beside": true })]);
     let journal = folder.journal();
     // It began in one session, a turn of it can go back to another that is the start of a copy, and it is in a third.
-    let turns = "UPDATE turns SET thread = ?1, data = json_set(data, '$.threadId', ?1) WHERE thread = ?2";
+    let turns = "UPDATE turns SET data = json_set(data, '$.threadId', ?1) WHERE thread = ?2";
     journal.execute(turns, [of["now"].to_string(), of["before"].to_string()]).unwrap();
     let back = r#"UPDATE turns SET data = json_set(data, '$.checkpoint', json('{"sessionId":"shared","entry":"u1"}'))
         WHERE thread = ?1"#;
@@ -154,7 +159,7 @@ async fn what_is_packed_is_read_line_by_line() {
     let path = folder.path().join("project");
     let project = core.ask::<projects::Add>(json!({ "path": path })).await.id;
     let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
-    let home = Path::new(account.isolation_dir.as_ref().unwrap()).join("projects/a-project");
+    let home = project_home(&account, &path);
     let mut lines = claude(&path.to_string_lossy());
     let source = json!({ "type": "base64", "media_type": "image/png", "data": PIXEL });
     let content = json!([{ "type": "text", "text": "No such folder" }, { "type": "image", "source": source }]);
@@ -173,12 +178,15 @@ async fn what_is_packed_is_read_line_by_line() {
     let found = core.ask::<List>(json!({ "query": "LISTING" })).await;
     let [one] = &found[..] else { panic!("{found:?}") };
     assert_eq!((one.thread_id.clone(), one.title.as_str(), one.sessions), (id.to_string(), "Folder listing", 2));
-    assert!(one.deleted_at.is_some() && one.failures == 1 && one.records > lines.len() as u64);
+    assert!(one.deleted_at.is_some());
+    assert_eq!((one.failures, one.records > lines.len() as u64), (2, true), "the journal has it too");
     assert_eq!(one.project_path.as_deref(), path.to_str());
     assert!(core.ask::<List>(json!({ "query": "nowhere" })).await.is_empty());
 
     let wrong = core.ask::<Failures>(json!({ "conversation": id, "query": "bash" })).await;
-    let [wrong] = &wrong[..] else { panic!("{wrong:?}") };
+    let [wrong] = &wrong.iter().filter(|wrong| wrong.session_id == "one").collect::<Vec<_>>()[..] else {
+        panic!("{wrong:?}")
+    };
     let place = (wrong.session_id.as_str(), wrong.line, wrong.at.unwrap().iso());
     assert_eq!(place, ("one", 4, "2026-09-10T08:00:03Z".into()));
     assert_eq!((wrong.kind.as_str(), wrong.text.as_str()), ("tool", "No such folder"));
@@ -212,9 +220,9 @@ async fn what_is_packed_is_read_line_by_line() {
     }
 
     let said = boite(&folder, &["transcripts"]).unwrap();
-    assert!(said.starts_with(&format!("{id}  ")) && said.contains(", 1 failures  Folder listing"), "{said}");
+    assert!(said.starts_with(&format!("{id}  ")) && said.contains(", 2 failures  Folder listing"), "{said}");
     let said = boite(&folder, &["transcripts", "failures"]).unwrap();
-    assert_eq!(said, format!("2026-09-10T08:00:03Z  {id} one:4  tool Bash: No such folder"));
+    assert!(said.contains(&format!("2026-09-10T08:00:03Z  {id} one:4  tool Bash: No such folder")), "{said}");
     let words = id.to_string();
     let said = boite(&folder, &["transcripts", "read", &words, "--session", "one", "--after", "8"]).unwrap();
     assert!(said.starts_with("9\t{") && said.ends_with("\nend of session one; --session journal is another"), "{said}");

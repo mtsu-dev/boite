@@ -17,6 +17,13 @@ pub fn move_from(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Result<
     tx.execute(said, (from, seq, to)).map(drop)
 }
 
+/// Gives a new message its place, after all that is there. Never one below zero, though nothing else may be there yet:
+/// what an older Boite had is still to take those.
+pub fn place(tx: &mut Tx, head: &Head) -> Result<i64> {
+    let sql = "INSERT INTO messages (seq, data) VALUES ((SELECT max(0, coalesce(max(seq), 0)) + 1 FROM messages), ?1)";
+    tx.insert(sql, [serde_json::to_string(head)?])
+}
+
 pub fn remove_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let files = attachments::all_held(tx, "message IN (SELECT seq FROM messages WHERE thread = ?1)", thread)?;
     for table in ["messages", "turns"] {
@@ -45,7 +52,7 @@ pub fn copy_through(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Resu
         let state = if head.state == MessageState::Streaming { MessageState::Complete } else { head.state };
         let turn_id = *turns.entry(head.turn_id).or_insert_with(TurnId::new);
         let head = Head { id: MessageId::new(), thread_id: to, turn_id, state, ..head };
-        let copy = tx.insert("INSERT INTO messages (data) VALUES (?1)", [serde_json::to_string(&head)?])?;
+        let copy = place(tx, &head)?;
         let parts =
             "INSERT INTO parts (message, idx, head, body) SELECT ?2, idx, head, body FROM parts WHERE message = ?1";
         tx.execute(parts, (seq, copy))?;

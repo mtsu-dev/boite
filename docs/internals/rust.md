@@ -5,9 +5,9 @@ This page is the map of `crates/` and the rules its code follows. The
 TypeScript core still ships, and nothing here replaces it yet.
 
 The new core speaks the contract of `packages/contracts`, so the current
-interface and the phones connect to it unchanged. It keeps its own journal in
-its own data folder, and only ever reads the one of the current Boite, when it
-is told to [take over](#taking-over).
+interface and the phones connect to it unchanged. It keeps a journal of its own,
+beside the one of the current Boite when it [takes over](#taking-over) its data
+folder, and only ever reads that one.
 
 ```sh
 cargo run -p boite-cli -- core     # BOITE_UI_DIR=packages/ui/dist serves the interface, BOITE_ECHO=1 adds the test agent
@@ -268,6 +268,9 @@ the document (`schema.sql`).
   index is one more file of SQL at the end of the list. A step is one transaction,
   changes nothing but the journal, and leaves each document readable by the
   structs of the day. A journal newer than the program is refused.
+- What is erased leaves room in the file, which the next records take. Past 16 MB
+  of it the file gives the rest back to the disk, a piece at a time, on the
+  thread that empties the log.
 - What has to happen at a given moment is a row of `timers` (`timers.rs`), set
   in the change that makes it necessary. One task sleeps until the next one. A
   core that was away fires what is overdue before anybody connects.
@@ -289,7 +292,8 @@ In the order in which it happens:
 2. Before the core serves (`machine.rs`, `lists.rs`, `next.rs`): accounts,
    projects, those that were taken off the list, settings, devices with their
    tokens and notifications, the keys, the group, mochis with their routines,
-   MCP servers, and a row for every conversation, with its turns.
+   MCP servers, and a row for every conversation, with its turns. What an
+   incognito conversation left on the disk goes now if that Boite had no time to.
 3. Then, on a thread of its own, what was said in each: first those with
    something under way, then the last ones to move. A request that names a
    conversation which is still to come has it brought in at once, and waits
@@ -299,6 +303,9 @@ In the order in which it happens:
    a workflow, a council, a watch or a planned wake goes on. If that Boite
    ended more than an hour ago, or somebody had closed it, this is the same as
    after [any long absence](#a-turn): what waited waits for a person.
+5. The conversations that were packed come last (`archive.rs`). Their files get a
+   second name in `packed/`, or a copy on a disk that has no such thing, so
+   erasing one here leaves the old archive whole.
 
 The document `imported:<id>` says how far each is: `0` is a row without words.
 So a core that is cut anywhere goes on at the next start, and one that has it
@@ -322,8 +329,9 @@ back, stop this core and start the old version in the same folder. What is lost
 then is what happened here: conversations, answers and settings since the
 change, which stay in `boite.db` and are there again after the next change.
 Devices that were let in here have to be let in again there, and one that was
-removed here is still let in there. For 30 days no transcript is packed, so the
-old Boite finds the files that its agents left.
+removed here is still let in there. For 30 days nothing is packed by itself, so
+the old Boite finds the files that its agents left. What a person has packed or
+erased here before that is gone for both.
 
 Terminals of the old core end, and so do its agents: their turns go on in new
 ones. A pull request that is watched tells a failed check once more. What does
@@ -619,7 +627,16 @@ serves is read, and nothing is served yet.
 - `transcripts/` packs the files of old conversations, then erases them, as the
   person chose. It looks once a day (`Timer::Pack`) and touches only files that
   an account of this core made for one conversation at rest. A file leaves once
-  its pack was read back and it did not change since.
+  its pack was read back and it did not change since. Whoever has not chosen has
+  no packs: these files go when a deleted conversation is forgotten (`gone.rs`).
+  Either way those of a session that another conversation names stay, with the
+  sessions that only its turns name.
+- A pack is a folder, `packed/<conversation>/`, with the lines as the agent wrote
+  them. `about.json` says what it is about and which sessions it has,
+  `failures.json` what went wrong in them, so there is no index to keep right.
+  `transcripts.list`, `transcripts.failures` and `transcripts.read` read them for
+  the owner and for an agent, and `boite transcripts` prints them. A page has at
+  most 500 lines or 256 KB, without the images.
 
 ## Dictation
 

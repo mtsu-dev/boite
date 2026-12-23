@@ -12,11 +12,12 @@ use api::{
     MessageId, QuestionId, ThreadId, Time, TurnId,
     messages::{Head, MessageState, Part, Role},
     mochi_settings,
-    questions::{AskAnswer, AskParams, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption},
+    questions::{AskAnswer, AskParams, Asked, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption},
     settings::SettingAsk,
     threads::Thread,
     turns::Turn,
 };
+use rusqlite::Row;
 use serde_json::to_value;
 
 /// What a question has, whoever asks it.
@@ -135,6 +136,24 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
     raise(tx, Held { asked, ask: String::new(), place })?;
     threads::count_asks(tx, thread_id)?;
     Ok(id)
+}
+
+/// A question that an older Boite had open, in a conversation whose words are here. It waits where it is drawn, and says
+/// nothing again: whoever has to know heard of it there.
+pub fn take_over(tx: &mut Tx, asked: Question) -> Result<()> {
+    let sql = "SELECT message, idx FROM parts WHERE head ->> 'questionId' = ?2
+        AND message IN (SELECT seq FROM messages WHERE turn = ?1)";
+    let place = |row: &Row| Ok(Place { message: row.get(0)?, index: row.get::<_, i64>(1)? as usize });
+    let Some(place) = tx.all(sql, (asked.turn_id, asked.id), place)?.pop() else { return Ok(()) };
+    messages::edit(tx, place, |part| {
+        if let Part::Question { answer, .. } = part {
+            *answer = None;
+        }
+    })?;
+    let thread = asked.thread_id;
+    tx.emit(&Asked(asked.clone()));
+    tx.put(&Held { asked, ask: String::new(), place })?;
+    threads::count_asks(tx, thread)
 }
 
 /// What a question was about is settled without its answer.

@@ -189,7 +189,7 @@ fn on_disk(app: &'static App) -> Result<HashMap<Owned, Vec<Seen>>> {
 
 fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
     let mut disk = on_disk(app)?;
-    let bytes = disk.values().map(|files| weight(files)).sum();
+    let bytes = disk.values().map(weight).sum();
     let (open, gone, mut own, named) = app.read(|view| {
         let gone =
             view.all("SELECT data, at FROM trash", [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Time>(1)?)))?;
@@ -247,7 +247,7 @@ async fn preview(ctx: Ctx, PreviewParams { policy }: PreviewParams) -> Result<Fo
             freed_bytes: erase.bytes + images.bytes + packed,
             unlinked: Unlinked {
                 sessions: plan.unlinked.len() as u32,
-                bytes: plan.unlinked.values().map(|files| weight(files)).sum(),
+                bytes: plan.unlinked.values().map(weight).sum(),
             },
             policy,
             compact,

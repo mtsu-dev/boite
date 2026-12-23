@@ -3,7 +3,7 @@
 
 use super::{Old, is_due, mark};
 use crate::{
-    attachments, council, drafts,
+    asks, attachments, council, drafts,
     error::{Error, Result},
     goals, letters,
     mochis::{self, Former},
@@ -22,6 +22,7 @@ use api::{
     messages::Attachment,
     moves::Notice,
     pulls::LinkedPullRequest,
+    questions::Question,
     team::Config,
     threads::Thread,
     workflows::Run,
@@ -83,6 +84,12 @@ const POSTS: &str = "
       'text', text, 'to', to_id, 'inReplyTo', in_reply_to, 'createdAt', debate_posts.created_at)
     FROM debate_posts JOIN debates ON debates.id = debate_id WHERE parent_thread_id = ?1 ORDER BY debate_id, seq";
 
+/// The questions that no agent waited for: those stay open after their turn, until their conversation is put away. What
+/// a conversation runs on is asked anew.
+const ASKED: &str = "
+    SELECT payload FROM pending_questions WHERE thread_id = ?1 AND payload ->> 'modelSwitch' IS NULL
+      AND (SELECT NOT archived FROM threads WHERE id = ?1) ORDER BY rowid";
+
 pub struct Beside {
     /// Why nothing of it goes on here, if nothing does.
     why: Option<&'static str>,
@@ -94,6 +101,7 @@ pub struct Beside {
     moved: Option<moves::Former>,
     move_note: Option<Notice>,
     links: Vec<LinkedPullRequest>,
+    asked: Vec<Question>,
     activity: Option<Activity>,
     config: Option<Config>,
     given: Option<team::Given>,
@@ -133,6 +141,7 @@ impl Old {
             moved: self.kept("thread-machine-out", id)?,
             move_note: self.kept("move-note", id)?,
             links: self.kept("linked-pull-requests", id)?,
+            asked: self.beside(format!("a question of {id}"), ASKED, [id])?,
             activity: self.kept("activity", id)?,
             config: self.kept("delegation", id)?,
             given: self.beside(format!("the task of {id}"), GIVEN, [id])?.pop(),
@@ -192,6 +201,7 @@ impl Beside {
         self.mochi.map_or(Ok(()), |mochi| mochis::take_over(tx, mochi, false))?;
         moves::take_over(tx, id, self.moved, self.move_note, why)?;
         pulls::take_over(tx, id, self.links, self.watches)?;
+        self.asked.into_iter().try_for_each(|asked| asks::take_over(tx, asked))?;
         self.talk.map_or(Ok(()), |(config, is_paused)| talk::take_over(tx, id, config, is_paused))?;
         self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, why))?;
         team::take_over(tx, id, self.config, self.given)?;

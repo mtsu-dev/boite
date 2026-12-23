@@ -294,7 +294,7 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
         port: u16,
         token: String,
     }
-    let file = client::data_dir(args.text("--data-dir").as_deref(), "stable")?.join("core.json");
+    let file = client::data_dir(args.text("--data-dir"), "stable")?.join("core.json");
     let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
     let Record { port, token } =
         serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;

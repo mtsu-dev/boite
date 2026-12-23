@@ -9,7 +9,7 @@ use crate::{
 use api::{
     Empty, ThreadId, Time, TurnId, accounts, composer,
     messages::Role,
-    mochis, projects, push, settings, threads, transcripts,
+    mochis, projects, push, settings, threads,
     turns::{Turn, TurnStatus},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
@@ -19,31 +19,15 @@ use ring::{
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
 };
 use rusqlite::params;
-use serde_json::{Value, json};
-use std::{fs, path::Path, process::Stdio};
+use serde_json::json;
+use std::{fs, process::Stdio};
 use tokio::{process::Command, time::timeout};
 
-const MINUTE: i64 = 60_000;
-
-/// The index of what the old Boite packed, with one conversation.
-const PACKED: &str = "
-    CREATE TABLE threads (id TEXT PRIMARY KEY, title, project_path, provider, model, created_at, updated_at, deleted_at,
-      compacted_at, erased_at, images_erased_at);
-    CREATE TABLE sessions (thread_id, id, file, records, first_at);
-    CREATE TABLE failures (thread_id, session_id, line, at, kind, tool, text);
-    CREATE TABLE blobs (sha256 TEXT PRIMARY KEY, ext);
-    CREATE TABLE blob_refs (sha256, thread_id);
-    INSERT INTO threads VALUES ('thr_00000000000000000009', 'Long gone', '/here', 'claude', 'opus', 1, 2, 4, 5, NULL, NULL),
-      ('thr_00000000000000000008', 'Erased', '/here', 'claude', 'opus', 1, 2, 4, 5, 6, NULL);
-    INSERT INTO sessions VALUES ('thr_00000000000000000009', 'one',
-      'sessions/thr_00000000000000000009/one.jsonl.zst', 2, 5);
-    INSERT INTO failures VALUES ('thr_00000000000000000009', 'one', 2, 6, 'tool', 'Bash', 'no such file');
-    INSERT INTO blobs VALUES ('abcd', 'png');
-    INSERT INTO blob_refs VALUES ('abcd', 'thr_00000000000000000009');";
+pub(super) const MINUTE: i64 = 60_000;
 
 impl Before {
     /// In the folder that the core gets, which that Boite left a minute ago.
-    fn in_place(folder: &Folder) -> Self {
+    pub(super) fn in_place(folder: &Folder) -> Self {
         let before = Self::at(folder, folder.data());
         before
             .db
@@ -65,7 +49,7 @@ impl Before {
     }
 
     /// Something that was said and answered, or not yet.
-    fn turn(&self, thread: ThreadId, number: i64, status: &str, words: &str) -> TurnId {
+    pub(super) fn turn(&self, thread: ThreadId, number: i64, status: &str, words: &str) -> TurnId {
         self.say(thread, number, "user", &text(words));
         let (id, at) = (format!("trn_{number:020}"), Time::now().0 - MINUTE);
         let sql = "UPDATE turns SET status = ?2, queued_at = ?3, started_at = iif(?2 = 'queued', NULL, ?3),
@@ -75,7 +59,7 @@ impl Before {
     }
 
     /// Lets go of the journal, and gives its bytes.
-    fn left(self) -> Vec<u8> {
+    pub(super) fn left(self) -> Vec<u8> {
         let journal = self.folder.join("journal.db");
         self.db.close().unwrap();
         fs::read(journal).unwrap()
@@ -98,7 +82,7 @@ fn to_come(folder: &Folder) -> i64 {
     folder.journal().query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
-async fn all_here(folder: &Folder) {
+pub(super) async fn all_here(folder: &Folder) {
     let sql = "SELECT count(*) FROM documents WHERE id = 'imported'";
     let done = || folder.journal().query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap() == 1;
     soon("all of it comes in", async || done()).await;
@@ -122,7 +106,7 @@ async fn what_was_under_way_goes_on() {
     let [queued, cut, again, stopped] = [1, 2, 3, 4].map(|number| before.thread(number, 900 - number));
     before.turn(queued, 1, "done", "first");
     before.turn(queued, 2, "queued", "what waited");
-    let was = before.turn(cut, 3, "interrupted", "what was cut");
+    let was = before.turn(cut, 3, "stopped", "what was cut");
     let cuts = json!([{ "turnId": was, "threadId": cut, "was": "running" }]);
     before.keep("restart-handoff", &json!({ "at": Time::now(), "turns": cuts }));
     before.turn(again, 4, "done", "go on");
@@ -131,15 +115,27 @@ async fn what_was_under_way_goes_on() {
     let activity = json!({ "goal": null, "loop": course, "tasks": [], "tasksDismissed": false });
     before.keep(&format!("activity:{again}"), &activity);
     let over = before.turn(stopped, 5, "stopped", "never mind");
+    // Sent while the agent worked, and sent as the first prompt of a conversation that does not exist yet.
+    let input = |text: &str| {
+        json!({ "input": { "text": "", "attachments": [], "queued": [{ "id": text, "text": text, "attachments": [] }],
+            "paused": false },
+            "draft": { "projectId": "prj_00000000000000000001", "worktree": false },
+            "choice": { "providerId": "echo", "accountId": ACCOUNT, "permissionMode": "default", "model": null,
+                "effort": null } })
+    };
+    before.write("inputs", queued, 5, &input("after that"));
+    before.write("drafts", "draft", 5, &input("a new one"));
     let old = before.left();
 
     let mut core = Core::start(&folder).await;
     let done = |count: usize| {
         move |turns: &[Turn]| turns.len() == count && turns.iter().all(|turn| turn.finished_at.is_some())
     };
-    let sent = until(&core, queued, "what waited is sent", done(2)).await;
-    assert_eq!(sent[1].status, TurnStatus::Done);
-    assert!(core.last_words(queued).await.ends_with("what waited\n"));
+    let sent = until(&core, queued, "what waited is sent", done(3)).await;
+    assert_eq!((sent[1].status, sent[2].status), (TurnStatus::Done, TurnStatus::Done));
+    let said = core.messages(queued).await.iter().map(|message| words_of(&message.parts)).collect::<String>();
+    assert!(said.find("what waited") < said.find("after that"), "{said}");
+    soon("the draft is a conversation", async || core.threads().await.len() == 5).await;
     let resumed = until(&core, cut, "the turn that was cut is taken up", done(2)).await;
     assert_eq!((resumed[0].id, resumed[1].status), (was, TurnStatus::Done));
     let looped = until(&core, again, "the loop goes on", done(2)).await;
@@ -153,8 +149,23 @@ async fn what_was_under_way_goes_on() {
     core.stop().await;
     assert!(fs::read(folder.data().join("journal.db")).unwrap() == old, "that Boite finds its journal as it left it");
     let core = Core::start(&folder).await;
-    assert_eq!(turns(&core, queued).await.len(), 2, "each of them once");
+    assert_eq!(turns(&core, queued).await.len(), 3, "each of them once");
     assert_eq!(turns(&core, stopped).await.len(), 2, "what was said here stays");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_was_closed_on_purpose_waits_for_a_person() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 900);
+    before.turn(thread, 1, "running", "what was cut");
+    before.keep("auto-continue-stopped", &json!(Time::now()));
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let [turn] = &turns(&core, thread).await[..] else { panic!("it is not taken up") };
+    assert_eq!(turn.status, TurnStatus::Error);
     core.stop().await;
 }
 
@@ -189,8 +200,7 @@ async fn the_machine_is_the_one_that_it_was() {
     before.keep("web-push.keys", &json!({ "publicKey": public, "privateKey": BASE64_URL.encode(private) }));
     before.keep("web-push.subscriptions", &json!({ session: Browser::new().subscription() }));
     before.keep("settings", &json!({ "shortAnswers": false, "quotaOrder": [ACCOUNT] }));
-    let queue = json!([{ "id": "waits", "text": "later", "attachments": [] }]);
-    let input = json!({ "input": { "text": "half a thought", "attachments": [], "queued": queue, "paused": false },
+    let input = json!({ "input": { "text": "half a thought", "attachments": [], "queued": [], "paused": false },
         "draft": { "projectId": "prj_00000000000000000001", "worktree": false } });
     before.write("drafts", "draft", 5, &input);
     before.left();
@@ -210,8 +220,7 @@ async fn the_machine_is_the_one_that_it_was() {
     assert_eq!(project.auto_remove_worktrees, None, "nothing is held back");
     assert!(!core.call::<mochis::Get>(mochis::GetParams::default()).await.limits.paused);
     let key = composer::Key { section: composer::Section::Drafts, id: "draft".into() };
-    let input = core.call::<composer::Get>(key).await.value.unwrap().input;
-    assert_eq!((&*input.text, input.paused), ("half a thought", false));
+    assert_eq!(core.call::<composer::Get>(key).await.value.unwrap().input.text, "half a thought");
     core.stop().await;
 }
 
@@ -252,6 +261,9 @@ async fn a_start_that_is_cut_goes_on_with_what_is_left() {
     is_whole(&core, last, threads.len() - 1, WORDS as usize).await;
     assert!(to_come(&folder) > 0, "it came before the others, for whoever asked");
     assert_eq!(core.threads().await.len(), threads.len(), "all of them are on the list");
+    // What is said meanwhile takes the place of nothing that is to come.
+    let new = core.thread(&folder).await.id;
+    core.ask::<api::turns::Start>(json!({ "threadId": new, "prompt": "said meanwhile" })).await;
     core.crash().await;
 
     let left = to_come(&folder);
@@ -261,6 +273,7 @@ async fn a_start_that_is_cut_goes_on_with_what_is_left() {
     for (at, thread) in threads.iter().enumerate() {
         is_whole(&core, *thread, at, WORDS as usize).await;
     }
+    assert_eq!(words_of(&core.messages(new).await[0].parts), "said meanwhile");
     core.stop().await;
     assert!(fs::read(folder.data().join("journal.db")).unwrap() == old);
 }
@@ -334,120 +347,4 @@ async fn two_cores_are_never_in_one_folder() {
     let shipped = Core::shipped(&folder).await.unwrap();
     assert!(refused(&folder).await.contains("another core is already running"));
     shipped.stop().await;
-}
-
-/// The files that the Boite before this one has in its folder, and what is in each.
-fn files(folder: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut found = vec![];
-    let mut left = vec![folder.to_path_buf()];
-    while let Some(folder) = left.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                left.push(path)
-            } else {
-                found.push((path.to_string_lossy().into(), fs::read(path).unwrap()))
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
-/// From the Boite of today to this one, and back, where that one is installed.
-#[tokio::test]
-async fn a_person_can_go_back() {
-    let folder = Folder::new();
-    let Some(mut core) = Core::shipped(&folder).await else { return };
-    let thread = core.thread(&folder).await.id;
-    core.turn(thread, "said there").await;
-    let whole = async |core: &Core| core.ask::<AsItIs<threads::Get>>(json!({ "threadId": thread })).await;
-    // Its test agent repeats all that it was told.
-    let last = async |core: &Core| {
-        let said = whole(core).await["messages"].as_array().unwrap().last().unwrap()["parts"].clone();
-        said.as_array().unwrap().iter().filter_map(|part| part["text"].as_str()).collect::<String>()
-    };
-    let (token, row, said) = (core.token.clone(), whole(&core).await, last(&core).await);
-    assert!(said.contains("said there"), "{said}");
-    core.stop().await;
-    let old = files(&folder.data());
-
-    let mut core = Core::start(&folder).await;
-    assert_eq!(core.token, token);
-    let shown = |row: &Value| json!([row["title"], row["accountId"], row["cwd"], row["createdAt"]]);
-    assert_eq!(shown(&whole(&core).await), shown(&row));
-    assert_eq!(last(&core).await, said);
-    core.turn(thread, "said here").await;
-    let here = last(&core).await;
-    assert!(here.contains("said here"), "{here}");
-    all_here(&folder).await;
-    core.stop().await;
-    let changed = files(&folder.data());
-    for (name, bytes) in &old {
-        let is_ours = ["core.json", "core.lock", "journal.db-shm", ".log"].iter().any(|end| name.ends_with(end));
-        let now = changed.iter().find(|(other, _)| other == name);
-        assert!(is_ours || now.is_some_and(|(_, now)| now == bytes), "{name} is not as it was");
-    }
-
-    let mut core = Core::shipped(&folder).await.unwrap();
-    assert_eq!(last(&core).await, said, "without what was said here");
-    core.turn(thread, "said there again").await;
-    core.stop().await;
-    let core = Core::start(&folder).await;
-    assert_eq!(last(&core).await, here, "it went on in both: each keeps its own");
-    core.stop().await;
-}
-
-/// What the old Boite packed is read here too, and what this one erases of it stays there.
-#[tokio::test]
-async fn what_was_packed_is_not_copied_and_not_lost() {
-    let folder = Folder::new();
-    let before = Before::in_place(&folder);
-    before.thread(1, 1);
-    let there = folder.data().join("transcripts");
-    let gone = "thr_00000000000000000009";
-    let (file, image) = (there.join("sessions").join(gone).join("one.jsonl.zst"), there.join("blobs/ab/abcd.png"));
-    for file in [&file, &image] {
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-    }
-    let lines = "{\"k\":\"user\",\"t\":5,\"text\":\"hello\"}\n{\"k\":\"result\",\"t\":6,\"error\":true}\n";
-    fs::write(&file, zstd::encode_all(lines.as_bytes(), 3).unwrap()).unwrap();
-    fs::write(&image, b"an image").unwrap();
-    let index = rusqlite::Connection::open(there.join("index.db")).unwrap();
-    index.execute_batch(PACKED).unwrap();
-    index.close().unwrap();
-    before.keep("settings", &json!({ "transcriptStorage": { "mode": "classic" } }));
-    let whole = files(&there);
-    drop(before);
-
-    let mut core = Core::start(&folder).await;
-    all_here(&folder).await;
-    let packed = async || core.ask::<transcripts::List>(json!({})).await.pop();
-    soon("what was packed is here", async || packed().await.is_some()).await;
-    let one = packed().await.unwrap();
-    assert_eq!((one.thread_id.as_str(), one.title.as_str(), one.sessions), (gone, "Long gone", 1));
-    assert_eq!((one.records, one.failures, one.deleted_at), (2, 1, Some(Time(4))));
-    let wrong = core.ask::<transcripts::Failures>(json!({ "query": "no such" })).await.pop().unwrap();
-    assert_eq!((wrong.line, wrong.tool.as_deref()), (2, Some("Bash")));
-    let page = core.ask::<transcripts::Open>(json!({ "conversation": gone, "kinds": ["user"] })).await;
-    assert_eq!((page.records.len(), &page.records[0].record["text"]), (1, &json!("hello")));
-    let here = folder.data().join("packed").join(gone);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let place = |file: &Path| fs::metadata(file).unwrap().ino();
-        assert_eq!(place(&here.join("one.jsonl.zst")), place(&file), "it takes its room once");
-    }
-
-    // By its age it is due for all of it.
-    let policy =
-        json!({ "idleCompactDays": null, "deletedCompactDays": null, "deletedEraseDays": 1, "imagesEraseDays": null });
-    core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "custom", "custom": policy } })).await;
-    core.hear::<transcripts::Progress>(|progress| !progress.running).await;
-    assert!(!here.exists() && files(&there) == whole);
-    core.stop().await;
-
-    let core = Core::start(&folder).await;
-    assert!(core.ask::<transcripts::List>(json!({})).await.is_empty(), "what was erased does not come back");
-    core.stop().await;
 }

@@ -106,7 +106,8 @@ impl Coming {
         let mut now = self.now.lock();
         now.under_way.clear();
         now.wanted.clear();
-        now.order.push(id);
+        // It may be this one alone that does not come in: the others go first.
+        now.order.insert(0, id);
         now.stops = (now.stops.0 + 1, why);
         self.bell.notify_all();
         let until = Instant::now() + pause;

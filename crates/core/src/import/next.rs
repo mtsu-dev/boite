@@ -113,7 +113,7 @@ impl Old {
         let cut = handoff.turns.into_iter().filter(|cut| handoff.at > old && cut.admitted_turn_id.is_none());
         Ok(Left {
             is_recent,
-            is_closed: self.setting("auto-continue-stopped")?,
+            is_closed: self.setting::<Option<Time>>("auto-continue-stopped")?.is_some(),
             cut: cut.map(|cut| (cut.turn_id, cut.was)).collect(),
             snoozes: self.by_thread("thread-snoozes")?,
             wakes: self.by_thread("scheduled-wakes")?,
