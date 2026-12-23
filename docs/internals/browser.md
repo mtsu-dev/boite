@@ -1149,11 +1149,11 @@ size while the page still reports the fitted or pinned dimensions. The core
 checks the screencast surface against the tab's viewport before delivering
 a picture. Chromium announces the surface it has when the picture leaves, which
 on a busy machine is not always the one it was drawn on, so a picture of other
-proportions than its announced surface is a mismatch too. For stills it uses the JPEG dimensions before shrinking, divided
-by the rendering scale. Viewers drop mismatches and share a screen turn to
-reapply the current viewport. A pull asks for a fresh frame. A push requests
-a still and reconnects if no matching picture arrives within the first-frame
-timeout.
+proportions than its announced surface is a mismatch too. For stills it uses
+the JPEG dimensions before shrinking, divided by the rendering scale. Viewers
+drop mismatches and share a screen turn to reapply the current viewport. A pull
+asks for a fresh frame. A push requests a still and reconnects if no matching
+picture arrives within the first-frame timeout.
 
 A size, an address, history or a reload sent from a view retires on the
 agent's machine every frame of the tab that came before; the page comes again
@@ -1269,11 +1269,11 @@ busy machine can need after the page drew: the viewer asks again. A screencast
 that has sent nothing yet never answers it: its first picture is waited for,
 and it is started again when none comes. So a new app on an old core, and an
 old app or an installed phone app on a new core, both show the page the way
-they did before 2026-11-11. A tab the desktop app hosts has one DevTools session, the agent's,
-and no second one to stream on: `browser.remoteStream` answers `pull` for it,
-and its viewers get one capture per request, shared within 150 ms. That
-webview is the desktop's own and keeps its GPU; the options above are those of
-the core's Chromium only.
+they did before 2026-11-11. A tab the desktop app hosts has one DevTools
+session, the agent's, and no second one to stream on: `browser.remoteStream`
+answers `pull` for it, and its viewers get one capture per request, shared
+within 150 ms. That webview is the desktop's own and keeps its GPU; the options
+above are those of the core's Chromium only.
 A computer drives the page itself, with nothing under it; the page's tooltip
 says how, and a copy shows a short note over the page. A click on the page gives it the keyboard until a click or a focus lands
 elsewhere: characters, Enter, Tab, Escape, the arrows, Home, End, Page Up and
