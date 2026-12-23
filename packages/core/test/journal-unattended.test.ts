@@ -201,6 +201,8 @@ test('work put off by a lock runs once, in order, off the event loop, and a long
     // Only a lock is waited for: anything else still reaches the caller, or stops the core.
     expect(() => work.run('broken', () => { throw new Error('not a lock'); })).toThrow('not a lock');
   } finally {
+    // Windows removes no folder that holds a file still open.
+    other.close();
     db.close();
     rmSync(dir, { recursive: true, force: true });
   }
