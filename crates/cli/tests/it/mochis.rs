@@ -5,7 +5,7 @@ use crate::{
     team::alone,
 };
 use api::{
-    MochiId, ThreadId, Time, code,
+    MochiId, ThreadId, Time, capabilities, code,
     mochis::{
         Approve, Brain, Changed, Configure, Create, CreateAnswer, Get, GetBrain, GetConfig, GetParams, MochiParams,
         NewSession, PutOnDesk, Save, SaveBrain, SetLimits, Snapshot, Tell, WatchState, Who,
@@ -193,6 +193,20 @@ async fn a_check_wakes_it_only_for_what_is_new() {
     until(&mut core, |snapshot| of(snapshot).last_outcome == Some(Outcome::Nothing)).await;
     let ran = "SELECT count(*) FROM turns WHERE data ->> '$.execution.operation' = 'routine'";
     assert_eq!(count(&folder, ran), 1, "the same again costs no turn");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn its_conversation_has_no_copy() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let can = core.ask::<capabilities::Get>(json!({ "threadId": thread })).await.fork;
+    assert_eq!((can.seeded.reason, can.native.available), (Some(capabilities::Reason::AgentSession), false));
+    let last = core.messages(thread).await.pop().unwrap().head.id;
+    let copied = json!({ "threadId": thread, "messageId": last, "worktree": false });
+    let why = core.refused::<api::branches::Fork>(copied).await;
+    assert!(why.message.contains("no project to fork into"), "{why:?}");
     core.stop().await;
 }
 

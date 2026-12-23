@@ -293,6 +293,12 @@ fn copy_to(
             "An incognito conversation cannot be forked: the copy would outlive it."
         );
     }
+    if source.agent_session_id.is_some() {
+        refuse!(
+            { "threadId": source.id, "field": "threadId", "expected": "a conversation of a project" },
+            "The conversation of a mochi has no project to fork into."
+        );
+    }
     let from = source.id;
     let mode = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
     let (session_id, session_resume_at) = checkpoint.unzip();
