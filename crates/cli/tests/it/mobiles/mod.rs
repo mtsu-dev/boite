@@ -195,7 +195,7 @@ async fn an_agent_starts_an_emulator_and_a_person_watches_it() {
     assert_eq!((framed.width, framed.height, framed.unchanged), (108, 240, None));
     assert!(framed.base64.unwrap().starts_with("/9j/"), "it is a JPEG");
     let shot = ran(&mut core, thread, "screenshot --output screen.png").await;
-    let file = host::real(folder.path()).unwrap().join("project/screen.png");
+    let file = host::real(folder.path()).unwrap().join("project").join("screen.png");
     holds(&shot, &[&format!("path: {}", file.display()), "size: 108x240 pixels"]);
     assert_eq!(fs::read(&file).unwrap(), fs::read(sdk.0.join("screen.png")).unwrap(), "it is the whole picture");
     fs::write(&file, "mine").unwrap();
