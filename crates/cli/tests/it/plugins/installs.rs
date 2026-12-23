@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{commands::boite, core::soon, installs::sha256, internet::Internet};
-use api::plugins::{Add, Cancel, CheckUpdates, Dev, Inspect, Install, List, Uninstall};
+use api::plugins::{Accounts, Add, Cancel, CheckUpdates, Dev, Inspect, Install, List, Uninstall};
 
 const HERE: &str = if cfg!(target_arch = "x86_64") { "x64" } else { "arm64" };
 
@@ -68,7 +68,10 @@ async fn a_repository_is_shown_then_added_as_it_was_shown() {
     let none = core.refused::<Inspect>(json!({ "url": "https://example.com/owner/none" })).await.message;
     assert!(none.contains("example.com/owner/none"), "{none}");
     let not = core.refused::<Inspect>(json!({ "url": "http://example.com/a/b" })).await.message;
-    assert!(not.starts_with("plugin url must be an https URL of a git repository"), "{not}");
+    assert!(not.starts_with("url must be an https URL of a git repository"), "{not}");
+    // The interface says these two in the language of whoever reads.
+    let away = core.refused::<Inspect>(json!({ "url": "https://git.test/owner/nothing" })).await;
+    assert_eq!((away.code, &away.data.unwrap()["reason"]), (api::code::REFUSED, &json!("unreachable")));
     // The id is that of who had it first.
     published(&folder, "thief/tell", &[("boite-plugin.json", &file)]);
     let shown = core.ask::<Inspect>(json!({ "url": "https://example.com/thief/tell" })).await;
@@ -99,7 +102,7 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     let program = "#!/bin/sh\necho one\n".to_string() + &"#".repeat(300_000);
     internet.stick("dl.test/tell-1", program.as_bytes(), 100_000);
     let mut listed = shipped("tell", "1.0.0", "dl.test/tell-1", program.as_bytes());
-    listed["updates"] = json!({ "url": "https://example.com/owner/tell", "ref": "main" });
+    listed["updates"] = json!({ "repository": "https://example.com/owner/tell", "ref": "main" });
     write(folder.path(), "list.json", json!([listed]).to_string());
     let list = folder.path().join("list.json").to_str().unwrap().to_string();
     let mut core = online(&folder, &internet, Some(("BOITE_RECOMMENDED", list))).await;
@@ -148,5 +151,42 @@ async fn bun_comes_with_the_first_plugin_that_is_a_script() {
     let missing = boite(&folder, &["hello-tell"]).unwrap_err();
     assert!(missing.contains("Bun"), "{missing}");
     assert!(core.call::<List>(Empty {}).await.iter().any(|plugin| plugin.id == "hello"));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_record_that_no_longer_holds_is_shown_and_can_go() {
+    let folder = Folder::new();
+    let core = start(&folder).await;
+    let put = |id: &str, schema: u8, providers: Value| {
+        let file = format!("plugins/{id}/{id}");
+        write(&folder.data(), &file, "program");
+        let platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map(|platform| {
+            (platform.to_string(), json!({ "url": "https://example.com/it", "sha256": "0".repeat(64) }))
+        });
+        let manifest = json!({ "schema": schema, "id": id, "name": id, "description": "It.", "version": "1.0.0",
+            "homepage": "https://example.com/it", "license": "MIT", "executable": id,
+            "artifacts": Value::from_iter(platforms), "provides": { "accountPools": { "providers": providers } } });
+        let record = json!({ "schema": 1, "origin": "url", "installedAt": 1, "manifest": manifest,
+            "source": { "url": "https://example.com/it", "ref": "HEAD", "commit": "c".repeat(40) } });
+        write(&folder.data(), &format!("plugins/{id}/installed.json"), record.to_string());
+    };
+    put("old", 0, json!(["opencode"]));
+    put("retired", 1, json!(["antigravity-cli", "opencode"]));
+    put("unknown", 1, json!(["opencode", "not-an-agent"]));
+    let old = row(&core, "old").await.unwrap();
+    assert_eq!((&old["status"], &old["rejected"]["field"]), (&json!("rejected"), &json!("manifest.schema")), "{old}");
+    assert_eq!(old["rejected"]["expected"], "1 or 2");
+    let retired = row(&core, "retired").await.unwrap();
+    assert_eq!((&retired["status"], &retired["pools"]), (&json!("installed"), &json!(["opencode"])), "{retired}");
+    let unknown = row(&core, "unknown").await.unwrap();
+    assert_eq!(unknown["rejected"]["field"], "manifest.provides.accountPools.providers[1]", "{unknown}");
+
+    let refused = core.refused::<Accounts>(json!({ "id": "old" })).await.message;
+    assert!(refused.contains("old was refused"), "{refused}");
+    let again = core.refused::<Install>(json!({ "id": "old" })).await.message;
+    assert!(again.contains("Remove it, then add it again"), "{again}");
+    core.ask::<Uninstall>(json!({ "id": "old" })).await;
+    assert!(!folder.data().join("plugins/old").exists());
     core.stop().await;
 }

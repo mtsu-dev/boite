@@ -45,7 +45,7 @@ pub struct Asked {
 
 /// Reads an address the way people share a repository: a page of it, `owner/repo` or what they clone.
 pub fn asked(url: &str, at: Option<&str>) -> Result<Asked> {
-    let wrong = |found: &str| Err(Error::Invalid(format!("plugin url must be {ADDRESS}{found}")));
+    let wrong = |found: &str| Err(Error::Invalid(format!("url must be {ADDRESS}{found}")));
     let text = url.trim();
     if text.is_empty() || text.len() > 2048 {
         return wrong("");
@@ -74,7 +74,7 @@ pub fn asked(url: &str, at: Option<&str>) -> Result<Asked> {
     let (at, has_path) = given.or(named).unwrap_or_else(|| ("HEAD".into(), false));
     if !is_commit(&at) {
         let found = json!(at.chars().take(80).collect::<String>());
-        return Err(Error::Invalid(format!("plugin ref must be {COMMIT}, found {found}")));
+        return Err(Error::Invalid(format!("ref must be {COMMIT}, found {found}")));
     }
     Ok(Asked { url: format!("https://{}{path}", host.trim_end_matches(":443")), at, has_path })
 }

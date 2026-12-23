@@ -3,8 +3,13 @@
 use super::Before;
 use crate::{
     core::{Core, Folder, soon},
+    devices::Phone,
     internet::Internet,
-    plugins::{gateway::listed, online, row, settled},
+    plugins::{
+        gateway::listed,
+        installs::{online, settled},
+        row,
+    },
 };
 use api::{
     Empty, panel_apps,
@@ -19,7 +24,7 @@ fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
         let to = to.join(entry.file_name());
-        if entry.path().is_dir() { copy(&entry.path(), &to) } else { drop(fs::copy(entry.path(), to).unwrap()) }
+        if entry.path().is_dir() { copy(&entry.path(), &to) } else { assert!(fs::copy(entry.path(), to).is_ok()) }
     }
 }
 
@@ -32,6 +37,7 @@ async fn left(folder: &Folder, internet: &Internet, own: &(&'static str, String)
     core.stop().await;
 
     let before = Before::new(folder);
+    fs::write(before.folder.join("coordination-key.pem"), Phone::new().pem()).unwrap();
     for name in ["plugins", "douane"] {
         copy(&folder.data().join(name), &before.folder.join(name));
     }

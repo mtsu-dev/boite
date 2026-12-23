@@ -265,8 +265,8 @@ fn answer(mut args: Args) -> Result<Said> {
 
 fn of_plugin(name: &str, args: &[String]) -> Result<Said> {
     runtime()?.block_on(async {
-        let (client, _) = connect(&Args::default()).await?;
-        plugins::run(client, name.into(), args.to_vec()).await
+        let (client, agent) = connect(&Args::default()).await?;
+        plugins::run(client, agent, name.into(), args.to_vec()).await
     })
 }
 

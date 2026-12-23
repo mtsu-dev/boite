@@ -97,8 +97,9 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
 #[tokio::test]
 async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     let folder = Folder::new();
-    let core = start(&folder).await;
+    let mut core = start(&folder).await;
     let place = written(&folder, "hello", greeter(&json!({ "permissions": ["threads.read", "todos"] })));
+    let all = json!({ "threadId": core.thread(&folder).await.id });
     let load = async || core.ask::<Dev>(json!({ "path": place })).await;
     assert_eq!(json!(load().await.permissions), json!(["threads.read", "todos.read", "todos.write"]));
     let run = async || {
@@ -106,7 +107,6 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
         let asked = json!({ "name": "hello-threads", "args": [], "cwd": cwd });
         core.attempt::<Run>(asked).await.map(|ran| token(&ran.stdout)).map_err(|problem| problem.message)
     };
-    let all = json!({ "projectId": null });
     let first = run().await.unwrap();
     let (plugin, _events) = as_plugin(&core, &first).await.unwrap();
     plugin.call::<threads::List>(&threads::ListParams::default()).await.unwrap();

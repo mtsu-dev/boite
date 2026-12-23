@@ -12,6 +12,7 @@ use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
+    os::unix::fs::PermissionsExt,
 };
 
 /// Its program is a line that starts these tests again, for this one alone.
@@ -204,6 +205,8 @@ async fn the_logins_of_this_machine_move_into_it() {
         "openai": { "name": "OpenAI", "api": "https://api.openai.com/v1", "npm": "@ai-sdk/openai" },
     });
     write(folder.path(), "cache/opencode/models.json", catalog.to_string());
+    write(folder.path(), "bin/codex", "#!/bin/sh\n");
+    fs::set_permissions(place("bin/codex"), fs::Permissions::from_mode(0o755)).unwrap();
     let git = ("BOITE_GIT", place("git"));
     let web = ("BOITE_WEB", internet.address.clone());
     let homes = [
@@ -212,6 +215,7 @@ async fn the_logins_of_this_machine_move_into_it() {
         ("XDG_CACHE_HOME", place("cache")),
         ("CODEX_HOME", place("codex")),
         ("HOME", place("home")),
+        ("PATH", format!("{}:/usr/bin:/bin", place("bin"))),
     ];
     let core = Core::start_with(&folder, homes.into_iter().chain([git, web, own])).await;
     let nowhere = core.ask::<MovePlan>(json!({ "target": "plugin" })).await;

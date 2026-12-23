@@ -95,7 +95,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Configure>(configure);
     routes.write::<SetEnabled>(|tx, SetEnabledParams { enabled }| {
         let Some(proxy) = settings(tx)?.subscription_proxy else {
-            refuse!("There is no gateway yet. Set one up in Settings > Providers.");
+            refuse!("no subscription proxy is configured: set one up in Settings > Providers");
         };
         save(tx, &SubscriptionProxy { enabled, ..proxy })
     });
@@ -195,7 +195,7 @@ impl Address {
     /// What to do when it does not take the key.
     pub fn refused(&self) -> String {
         format!(
-            "{} does not accept the key Boite has for it. Give it another one in Settings > Providers.",
+            "{} requires a valid client API key (HTTP 401). Set it in Settings > Providers.",
             self.name()
         )
     }
@@ -223,7 +223,7 @@ impl Address {
             StatusCode::NOT_FOUND => Ok(None),
             status => match serde_json::from_slice(answer.body()) {
                 Ok(said) if status.is_success() => Ok(Some(said)),
-                _ => Err(Error::Unavailable(format!("{name} did not {what} (HTTP {}).", status.as_u16()))),
+                _ => Err(Error::Unavailable(format!("{name} {what} returned HTTP {}.", status.as_u16()))),
             },
         }
     }

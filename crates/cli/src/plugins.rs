@@ -4,7 +4,7 @@
 use crate::boite::{Boite, Said, word};
 use crate::settings::{self, NEXT};
 use anyhow::{Context, Result, anyhow, bail};
-use api::ById;
+use api::{ById, ThreadId};
 use api::plugins::{AppKind, BUILT_IN, Dev, DevParams, InspectParams, Plugin, Run, RunParams, Uninstall};
 use api::settings::{Request, RequestParams, SettingAsk};
 use client::Client;
@@ -16,9 +16,9 @@ pub fn is_name(word: &str) -> bool {
 }
 
 /// Runs it with its words as they were typed, and answers as it did.
-pub async fn run(client: Client, name: String, args: Vec<String>) -> Result<Said> {
+pub async fn run(client: Client, agent: Option<ThreadId>, name: String, args: Vec<String>) -> Result<Said> {
     let cwd = env::current_dir()?.to_string_lossy().into_owned();
-    let asked = RunParams { thread_id: None, name: name.clone(), args, cwd };
+    let asked = RunParams { thread_id: agent, name: name.clone(), args, cwd };
     let mut ran = client.call::<Run>(&asked).await.map_err(|problem| match &*name {
         "council" => anyhow!("unknown command council: it is boite delegate council <request>"),
         _ => anyhow!(problem.message),

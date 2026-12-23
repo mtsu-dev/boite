@@ -54,7 +54,7 @@ impl Gateway {
 
     /// Asks it for its models, and keeps them.
     pub async fn list(&self, app: &'static App) -> Result<()> {
-        let said = self.get("models", "list its models").await?.unwrap_or_default();
+        let said = self.get("models", "model discovery").await?.unwrap_or_default();
         let Some(rows) = said["data"].as_array() else {
             return Err(Error::Unavailable(format!("{} lists no models at its address.", self.name())));
         };

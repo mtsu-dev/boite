@@ -2,7 +2,7 @@
 
 mod adds;
 pub mod gateway;
-mod installs;
+pub mod installs;
 mod pages;
 mod programs;
 

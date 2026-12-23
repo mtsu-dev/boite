@@ -48,7 +48,8 @@ async fn an_interface_reaches_every_screen_as_it_is_now() {
 
     // A file that is gone is the fault of that plugin only, which says so.
     fs::remove_file(place.join("ui/index.js")).unwrap();
-    assert!(shown(&core.client).await.is_empty());
+    let broken = shown(&core.client).await;
+    assert!(broken[0]["error"].as_str().unwrap().contains("index.js is missing"), "{broken:?}");
     core.stop().await;
 }
 
