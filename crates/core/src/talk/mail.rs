@@ -14,7 +14,7 @@ use super::{
 use crate::{
     App,
     error::{Result, refuse},
-    group::{self, Member, ask},
+    group::{self, Member, ask, links},
     letters, projects,
     store::{Db, Tx},
     words::start,
@@ -66,10 +66,10 @@ pub struct Sent {
 
 /// A letter from here to a conversation of another machine, which has no title before that one answered.
 pub fn letter(tx: &Tx, from: &Thread, to: Address, text: String) -> Result<Letter> {
+    let machine = links::machine(tx, &to.core_id)?.card.name;
     if let Some(why) = held(tx, from, &to.core_id)? {
         refuse!("{why}");
     }
-    let machine = group::member(tx, &to.core_id)?.card.name;
     let to_title = to.thread_id.to_string();
     let letter = letters::new(tx, letters::name(), Origin::Agent, from, from, text);
     Ok(Letter { to, to_title, to_machine: machine, status: LetterStatus::Queued, ..letter })
@@ -173,12 +173,12 @@ pub fn unreachable(tx: &mut Tx, machine: &str) -> Result<()> {
     Ok(())
 }
 
-/// Nothing waits any more for a machine that is out of the group, or comes from it.
+/// Nothing waits any more for a machine that is out of the group or linked no longer, or comes from it.
 pub fn settle(tx: &mut Tx) -> Result<()> {
     let open = "WHERE status IN ('queued', 'received', 'uncertain') ORDER BY seq";
     let is_out = |tx: &Tx, letter: &Letter| {
         let mut ends = [&letter.from.core_id, &letter.to.core_id].into_iter().filter(|id| *id != HERE);
-        ends.any(|id| group::member(tx, id).is_err())
+        ends.any(|id| links::machine(tx, id).is_err())
     };
     for letter in letters::all(tx, open, [])? {
         if letter.from.core_id != HERE && is_out(tx, &letter) {

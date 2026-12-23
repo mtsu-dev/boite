@@ -38,6 +38,7 @@ mod installs;
 mod internet;
 mod letters;
 mod limits;
+mod links;
 mod logs;
 #[cfg(unix)]
 mod mcp;

@@ -9,7 +9,12 @@ use crate::{
     brain,
     devices::{self, Paired},
     error::{Result, log},
-    gateway, group, limits, mochis, moves, providers, settings,
+    gateway,
+    group::{
+        self, links,
+        readers::{self, Granted},
+    },
+    limits, mochis, moves, providers, settings,
     store::Tx,
     token, transcripts,
 };
@@ -17,6 +22,7 @@ use api::{
     AccountId, Time,
     brain::{AutoPull, Config},
     mochis::Limits,
+    talk::Peer,
 };
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::BTreeMap, fs};
@@ -110,9 +116,13 @@ impl Old {
         self.rows::<String>(drafts, [])?.iter().try_for_each(|id| self.draft("drafts", id))
     }
 
-    /// The group that the machine is in, which goes on with this core in its place.
+    /// The machines that are linked to this one by hand, and the group that it is in: both go on with this core in its
+    /// place.
     pub(super) fn group(&self) -> Result<()> {
+        let links = self.setting::<Vec<Peer>>("coordination:peers")?;
+        self.app.write(|tx| if is_new(tx, "links")? { links::take_over(tx, links) } else { Ok(()) })?;
         let Some(roster) = self.setting::<Option<group::Roster>>("group")? else { return Ok(()) };
+        let readers = self.setting::<BTreeMap<String, Granted>>("coordination:group-reads")?;
         let answers = "SELECT json_array(key, json(value)) FROM settings
             WHERE key LIKE 'thread-machine-receipt:%' OR key LIKE 'agents:moved-in:%'";
         let answers = self.beside::<(String, Value)>("an answer to a machine", answers, [])?;
@@ -121,6 +131,7 @@ impl Old {
                 return Ok(());
             }
             group::take_over(tx, &roster)?;
+            readers::take_over(tx, readers)?;
             answers.into_iter().try_for_each(|(name, answer)| moves::answered(tx, &name, answer))
         })
     }

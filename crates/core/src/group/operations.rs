@@ -76,7 +76,6 @@ operations! {
     /// A letter for one. Again, for how it stands.
     Deliver = "deliver", Letter => mail::Receipt, mail::receive;
     /// The same for a machine that sends each only once.
-    #[expect(dead_code, reason = "this one sends it again")]
     Stands = "receipt", mail::Sent => mail::Receipt, mail::stands;
 
     /// A child of a conversation here is to work there. Or whether it does.
