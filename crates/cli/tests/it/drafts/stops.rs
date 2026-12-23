@@ -2,7 +2,7 @@
 
 use super::{keep, key, note, put, queue::item, written};
 use crate::core::{Core, Folder, soon, words};
-use api::{composer::Section, threads::ThreadStatus};
+use api::{composer::Section, messages::Role, threads::ThreadStatus, turns::TurnStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::sleep;
@@ -50,4 +50,31 @@ async fn a_queue_goes_on_from_where_its_core_was_cut() {
         is_cut(Duration::from_millis(60)),
         is_cut(Duration::from_millis(150)),
     );
+}
+
+#[tokio::test]
+async fn a_prompt_whose_agent_never_began_goes_before_the_next_one() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let mut first = item("One", "/pause 1500\nOne");
+    first["attachments"] = json!([keep(&core, note("The list")).await]);
+    let mut second = item("Two", "Two");
+    second["choice"] = json!({ "providerId": "echo", "accountId": thread.account_id, "permissionMode": "default",
+        "model": thread.model, "effort": "low" });
+    put(&core.client, &key(Section::Inputs, thread.id), 0, written("", json!([first, second]))).await;
+    let has_begun = "SELECT 1 FROM runs WHERE data ->> '$.turn' IS NOT NULL";
+    soon("its agent has it", async || folder.journal().query_row(has_begun, [], |_| Ok(())).is_ok()).await;
+    core.crash().await;
+    // The core went before the host had heard of the agent that its journal knows.
+    folder.journal().execute("UPDATE runs SET data = json_set(data, '$.child', 1, '$.read', 0)", []).unwrap();
+    let mut core = Core::reopen(&folder, thread.id).await;
+    let (one, two) = (core.next_end(thread.id).await, core.next_end(thread.id).await);
+    assert_eq!([one.status, two.status], [TurnStatus::Done; 2], "{one:?} {two:?}");
+    let answers = core.messages(thread.id).await;
+    let said: Vec<_> =
+        answers.iter().filter(|said| said.head.role == Role::Assistant).map(|said| words(&said.parts)).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].contains("One") && said[0].contains("note.txt") && said[1].contains("Two"), "{said:?}");
+    core.stop().await;
 }
