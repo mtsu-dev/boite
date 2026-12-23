@@ -292,6 +292,8 @@ pub fn shut_down(url: &str, token: &str) -> bool {
         "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
     );
     let mut answer = [0; 12];
+    // One that is stuck as it closes takes the connection, and never answers.
+    stream.set_read_timeout(Some(PATIENCE / 9)).unwrap();
     stream.write_all(request.as_bytes()).is_ok() && stream.read_exact(&mut answer).is_ok() && answer.ends_with(b"202")
 }
 
