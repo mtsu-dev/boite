@@ -406,6 +406,8 @@ mod tests {
         let told = names().map(|name| words.get(name)).chain([INCIDENTS, SKILLS]);
         for told in told.flat_map(|text| text.split(['`', '\n'])).filter_map(|told| told.strip_prefix("boite ")) {
             let line = told.split(" # ").next().unwrap_or(told).trim_end_matches('\\').trim_end();
+            // What stands between brackets may be left out.
+            let line = line.split(" [").next().unwrap_or(line);
             // A line may tell of three commands: `secret write|run|pipe <ref>`.
             let nth = |nth: usize| {
                 line.split(' ').map(|word| word.split('|').take(nth + 1).last().unwrap_or(word).into()).collect()
