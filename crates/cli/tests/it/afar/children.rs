@@ -1,27 +1,30 @@
 //! Work that a mochi gives to another machine, as a child of its own or a step of a workflow.
 
 use super::Pair;
-use crate::{core::soon, mochis::snapshot};
+use crate::{core::soon, mochis::snapshot, turns::turns};
 use api::{
+    ThreadId, Time,
     mochis::{Configure, GetConfig},
     settings,
     team::{self, Child},
+    threads::Snooze,
+    turns::TurnStatus,
     workflows::{self, RunStatus},
 };
 use serde_json::{Value, json};
 
-/// Its person lets a mochi have children.
-async fn may_delegate(pair: &Pair) {
+/// Its person lets a mochi have children, or has them stand still.
+async fn delegation(pair: &Pair, paused: bool) {
     let core = &pair.near.core;
     let mut config = json!(core.ask::<GetConfig>(json!({ "agentId": pair.mochi })).await);
-    (config["subagents"]["enabled"], config["subagents"]["paused"]) = (json!(true), json!(false));
+    (config["subagents"]["enabled"], config["subagents"]["paused"]) = (json!(true), json!(paused));
     let revision = snapshot(core).await.profiles.iter().find(|profile| profile.id == pair.mochi).unwrap().revision;
     core.ask::<Configure>(json!({ "agentId": pair.mochi, "expectedRevision": revision, "config": config })).await;
 }
 
 async fn delegates(near: bool, far: bool) {
     let Some(pair) = Pair::new(near, far).await else { return };
-    may_delegate(&pair).await;
+    delegation(&pair, false).await;
     let task = |project: Option<&str>, request: &str| {
         let mut asked = json!({ "threadId": pair.own, "machine": pair.far.id, "task": "/say The ink is dry.",
             "title": "Ink", "requestId": request });
@@ -86,4 +89,42 @@ async fn a_mochi_has_a_child_on_a_machine_that_did_not_change_yet() {
 #[tokio::test]
 async fn a_mochi_of_a_machine_that_did_not_change_yet_has_a_child_here() {
     delegates(true, false).await;
+}
+
+/// Its plan is known where it runs, and whether it is still to go on where its parent is.
+#[tokio::test]
+async fn a_child_on_another_machine_goes_on_after_its_limit_if_it_is_still_wanted() {
+    let pair = Pair::new(false, false).await.unwrap();
+    let (near, far) = (&pair.near.core, &pair.far.core);
+    delegation(&pair, false).await;
+    pair.lets(true).await;
+    far.set(json!({ "groupThreads": true })).await;
+    let mut limited: Vec<ThreadId> = vec![];
+    for request in ["wanted", "unwanted"] {
+        let asked = json!({ "threadId": pair.own, "machine": pair.far.id, "project": "project", "requestId": request,
+            "task": "half\n/limit 3600000" });
+        let child = near.ask::<team::Spawn>(asked).await.thread.read().unwrap().id;
+        soon("its plan is used up", async || far.row(child).await.retry.is_some()).await;
+        limited.push(child);
+    }
+    // The plan is back. A timer that is set wakes the others.
+    let is_back = async |child: ThreadId| {
+        let sql = "UPDATE timers SET at = 0 WHERE what LIKE '%Retry%' || ?1 || '%'";
+        assert_eq!(pair.far.folder.journal().execute(sql, [child.to_string()]).unwrap(), 1);
+        far.ask::<Snooze>(json!({ "threadId": pair.other, "until": Time::now().0 + 3_600_000 })).await;
+    };
+    is_back(limited[0]).await;
+    soon("it goes on", async || {
+        let turns = turns(far, limited[0]).await;
+        turns.len() == 2 && turns[1].status == TurnStatus::Done
+    })
+    .await;
+    soon("its parent has the result", async || pair.told().await.contains("The subscription limit reset")).await;
+
+    delegation(&pair, true).await;
+    is_back(limited[1]).await;
+    soon("it stays", async || far.row(limited[1]).await.retry.is_none()).await;
+    let why = far.row(limited[1]).await.recovery.unwrap().detail;
+    assert_eq!(why.as_deref(), Some("the parent no longer accepts the subagent resume"));
+    assert_eq!(turns(far, limited[1]).await.len(), 1);
 }
