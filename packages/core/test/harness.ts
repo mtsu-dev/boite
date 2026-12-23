@@ -260,7 +260,7 @@ export function rolledBackArchive(harness: TestCore, threadId: string): unknown 
  * running test on any late rejection, so a wait left behind by a failed test
  * (its predicate now reading a closed journal) would otherwise fail the next test,
  * whose own wait then fails the one after, down the whole file.
- * The limit counts time the test could run: CI runners stand still for seconds.
+ * One pause takes at most `LONGEST_PAUSE_MS` from the limit: CI runners stand still for seconds.
  */
 export function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
   let left = timeoutMs, seen = performance.now();

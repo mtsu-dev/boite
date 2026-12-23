@@ -63,12 +63,12 @@ test('a machine that stands still takes no more than a second from a wait, and a
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
   let ready = false;
-  const event = client.next('thread.updated', thread => thread.id === threadId && thread.title === 'Later', 1_500);
-  const condition = waitFor(() => ready, 1_500);
+  const event = client.next('thread.updated', thread => thread.id === threadId && thread.title === 'Later', 2_500);
+  const condition = waitFor(() => ready, 2_500);
   const renamed = client.call('threads.update', { threadId, title: 'Later' });
   setTimeout(() => setTimeout(() => { ready = true; }, 50), 50);
   // Nothing in this process runs for longer than either wait may last.
-  Bun.sleepSync(2_000);
+  Bun.sleepSync(3_000);
   expect((await event).title).toBe('Later');
   await condition;
   await renamed;
