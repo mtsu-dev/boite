@@ -117,7 +117,7 @@ pub fn diff(ctx: Ctx, thread: ThreadId, cwd: &Path, path: &str) -> Result<AgentD
     files::allowed(ctx, &found.absolute)?;
     match edits(ctx.app, thread, cwd)?.get(&found.relative) {
         Some(edits) => compared(cwd, &found.relative, edits),
-        None => refuse!("No call of this conversation changed {path}."),
+        None => refuse!({ "field": "path" }, "No call of this conversation changed {path}."),
     }
 }
 

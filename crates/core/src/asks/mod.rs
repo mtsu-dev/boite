@@ -74,13 +74,14 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<questions::Answer>(|tx, given| {
         let Question { options, setting, agent_setting, decision, .. } =
             tx.get::<Held<Question>>(given.question_id)?.asked;
-        let chosen = &given.answer.option_ids;
-        if !options.iter().any(|option| *chosen == [&*option.id]) {
+        let QuestionAnswer { option_ids: chosen, text, .. } = &given.answer;
+        let is_one = options.iter().any(|option| *chosen == [&*option.id]);
+        if decision.is_some() && !(is_one && text.as_deref().is_none_or(str::is_empty)) {
+            refuse!("A decision is answered with Go or Not yet, and nothing beside.");
+        }
+        if !is_one {
             if setting.is_some() || agent_setting.is_some() {
                 refuse!("What becomes of a setting is not said here: change it, or refuse to.");
-            }
-            if decision.is_some() {
-                refuse!("A decision is answered with Go or Not yet.");
             }
         }
         answer(tx, given.question_id, Some(given.answer))

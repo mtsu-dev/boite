@@ -66,6 +66,7 @@ fn refuse_taken(db: &Db, name: &str) -> Result<()> {
     let Some(Mochi { profile, .. }) = all(db)?.into_iter().find(is_so) else { return Ok(()) };
     let name = &profile.own.name;
     refuse!(
+        { "field": "name" },
         "a mochi named {name:?} already exists ({}); boite settings mochi --mochi {name:?} reads its settings",
         profile.id
     )
@@ -75,7 +76,7 @@ fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Resul
     let name = &bot.name;
     let open = "SELECT 1 FROM questions WHERE thread = ?1 AND lower(data ->> '$.setting.bot.name') = ?2";
     if tx.one::<i64>(open, (thread, name.to_lowercase()))?.is_some() {
-        refuse!("a card asking to create the mochi \"{name}\" is already open in this thread");
+        refuse!({ "field": "name" }, "a card asking to create the mochi \"{name}\" is already open in this thread");
     }
     let refuse = QuestionOption { id: "refuse".into(), label: "Decline".into(), description: None };
     let text = format!("Create the mochi \"{name}\", which runs with full access to this machine");

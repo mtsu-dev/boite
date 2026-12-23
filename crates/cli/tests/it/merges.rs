@@ -11,6 +11,7 @@ use api::{
     domains::{self, Domain, Problem},
     merges::{Block, Merge, MergeParams, Merged, Plan, Preview, PreviewParams, Previewed, Undo, UndoBlock},
     mochis::{Changed, Configure, Entrust, GetBrain, GetConfig, Profile, PutOnDesk, Save, Snapshot, Standing},
+    moves,
     notebooks::{ListItems, Recall, Write},
     questions::Ask,
     triggers::Outcome,
@@ -130,6 +131,11 @@ async fn mochis_become_one_that_does_what_they_did_and_come_back_as_they_were() 
     let strict = json!({ "alone": ["read"], "ask": ["push", "merge", "commit"], "never": [] });
     assert_eq!(json!(one.rights), strict, "it does alone what each of them did alone");
     assert!(before.profiles.iter().all(|old| own(&shown, old.id).own.status == Standing::Archived));
+    let gone = core.ask::<moves::PreviewMochi>(json!({ "agentId": ops })).await;
+    let problem = "agents.move: Ops is archived; restore it before moving it";
+    assert_eq!((gone.brain.files, gone.plain, gone.problem.as_deref()), (0, true, Some(problem)));
+    let both = json!({ "threadId": was, "agentId": id });
+    assert_eq!(core.refused::<GetBrain>(both).await.data.unwrap()["field"], "agentId", "each speaks for itself");
     let copies: Vec<_> = shown.routines.iter().filter(|routine| routine.agent_id == id).collect();
     assert!(copies.iter().any(|copy| copy.name == "Docs: Look" && copy.prompt == look.prompt && copy.enabled));
     let briefs = copies.iter().filter(|copy| copy.builtin.is_some() && copy.enabled);

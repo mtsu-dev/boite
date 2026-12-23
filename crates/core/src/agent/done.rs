@@ -33,10 +33,10 @@ impl Document for Option<Asked> {
 pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Result<Finished> {
     let (thread, now) = (tx.get::<Thread>(thread_id)?, now == Some(true));
     if team::is_child(tx, &thread)? {
-        refuse!("a sub-thread is put away with its parent once its work is delivered");
+        refuse!({ "field": "threadId", "expected": "a top-level thread" }, "a sub-thread is put away with its parent once its work is delivered");
     }
     if thread.archived {
-        refuse!("this thread is already archived");
+        refuse!({ "field": "threadId", "expected": "a thread that is not archived" }, "this thread is already archived");
     }
     let when = if turns::is_free(tx, thread_id)? {
         if let Some(reason) = held(tx, &thread)? {

@@ -310,7 +310,8 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
     if ids.len() != config.allowed_routes.len() {
         refuse!("allowedRoutes: route ids must be unique");
     }
-    for route in &config.allowed_routes {
+    for route in &mut config.allowed_routes {
+        route.name = text("route.name", &route.name, 100, true)?;
         let selection = Selection {
             provider_id: route.provider_id.clone(),
             account_id: route.account_id,

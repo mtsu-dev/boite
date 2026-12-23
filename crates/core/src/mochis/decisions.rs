@@ -6,7 +6,7 @@
 use super::{alone, of_thread, words::text};
 use crate::{
     asks::{self, Draw},
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     panel,
     store::{Document, Tx},
 };
@@ -17,6 +17,7 @@ use api::{
     threads::Thread,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{path::Path, time::Duration};
 
 const LINES: usize = 6;
@@ -55,7 +56,7 @@ pub fn ask(tx: &mut Tx, asked: AskParams, decision: DecisionAsk) -> Result<Quest
     if !options.is_empty() || multiple {
         refuse!("decision: a decision card offers Go and Not yet only; leave options and --multiple out");
     }
-    let title = text("text", &title, LONGEST, true)?;
+    let title = said("text", &title, LONGEST)?;
     let decision = checked(Path::new(&tx.get::<Thread>(thread_id)?.cwd), decision)?;
     let open = asks::questions(tx, Some(thread_id))?;
     let open = open.iter().find(|open| open.decision.as_ref().is_some_and(|open| is_same(open, &decision)));
@@ -75,12 +76,18 @@ pub fn ask(tx: &mut Tx, asked: AskParams, decision: DecisionAsk) -> Result<Quest
     asks::draw(tx, thread_id, Draw { text: title, options, decision: Some(decision), ..Draw::default() })
 }
 
+/// What a mochi says on a card. One it may not say is refused as the rest of what it asks is, not as a call that is wrong.
+pub fn said(field: &str, given: &str, longest: usize) -> Result<String> {
+    text(field, given, longest, true)
+        .map_err(|error| Error::Because(error.problem().message, json!({ "field": field })))
+}
+
 /// A card as it may be shown.
 fn checked(folder: &Path, DecisionAsk { lines, not_done, review }: DecisionAsk) -> Result<DecisionAsk> {
     if !(1..=LINES).contains(&lines.len()) {
-        refuse!("decision.lines: expected 1 to {LINES} lines, exactly what goes");
+        refuse!({ "field": "decision.lines" }, "decision.lines: expected 1 to {LINES} lines, exactly what goes");
     }
-    let lines = lines.iter().map(|line| text("decision.lines", line, LONGEST, true)).collect::<Result<_>>()?;
+    let lines = lines.iter().map(|line| said("decision.lines", line, LONGEST)).collect::<Result<_>>()?;
     let review = match review {
         Some(Surface::Browser { url, .. }) if url.split('/').nth(2).is_some_and(|host| host.contains('@')) => {
             refuse!("decision.review: an address with a user name or password in it is refused")
@@ -88,10 +95,12 @@ fn checked(folder: &Path, DecisionAsk { lines, not_done, review }: DecisionAsk) 
         Some(review @ (Surface::File { .. } | Surface::Diff { .. } | Surface::Browser { .. })) => {
             Some(panel::checked(folder, review)?)
         }
-        Some(_) => refuse!("decision.review: expected a file, a diff or a browser page"),
+        Some(_) => {
+            refuse!({ "field": "decision.review" }, "decision.review: expected a file, a diff or a browser page")
+        }
         None => None,
     };
-    Ok(DecisionAsk { lines, not_done: text("decision.notDone", &not_done, LONGEST, true)?, review })
+    Ok(DecisionAsk { lines, not_done: said("decision.notDone", &not_done, LONGEST)?, review })
 }
 
 /// What its person made of a card, for the mochi.

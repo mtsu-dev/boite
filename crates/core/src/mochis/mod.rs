@@ -327,6 +327,9 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
         };
     };
     if let Some(mochi) = of_thread(db, pass::reader(db, thread)?)? {
+        if who.agent_id.is_some_and(|id| id != mochi.profile.id) {
+            refuse!({ "field": "agentId" }, "agentId: a mochi acts for itself only");
+        }
         return Ok(mochi);
     }
     if let Some(above) = db.get::<Thread>(thread)?.parent_thread_id

@@ -115,14 +115,19 @@ fn refuse_at_work(db: &Db, thread: ThreadId) -> Result<()> {
     Err(Error::Because(why, about))
 }
 
+fn refuse_archived(mochi: &Mochi) -> Result<()> {
+    if mochi.profile.own.status == Standing::Archived {
+        refuse!({ "field": "agentId" }, "agents.move: {} is archived; restore it before moving it", mochi.name());
+    }
+    Ok(())
+}
+
 /// Writes down that a mochi goes to a machine, or finds that it does.
 fn wish(tx: &mut Tx, asked: MochiMoveParams) -> Result<Move> {
     let mochi = tx.get::<Mochi>(asked.agent_id)?;
     let member = named(tx, tx.app, &asked.machine)?;
+    refuse_archived(&mochi)?;
     let name = mochi.name();
-    if mochi.profile.own.status == Standing::Archived {
-        refuse!("{name} is archived; restore it before moving it");
-    }
     let thread = tx.get::<Thread>(mochi.thread())?;
     let before = tx.find::<Move>(thread.id)?;
     let core_id = member.card.core_id;
@@ -196,7 +201,11 @@ async fn preview(Ctx { app, .. }: Ctx, asked: PreviewParams) -> Result<Preview> 
         let blocked = blocked.or(away::facts(view, asked.agent_id).err().map(|error| error.problem().message));
         Ok((mochi, away::titles(view, asked.agent_id)?, member.and_then(|it| it.card.os), left, blocked))
     })?;
-    let packed = pack(&mochi, os.as_deref()).await;
+    // Nothing of one put away is weighed: it does not go.
+    let packed = match refuse_archived(&mochi) {
+        Ok(()) => pack(&mochi, os.as_deref()).await,
+        Err(archived) => Err(archived),
+    };
     let (brain, plain, problem) = match packed {
         Ok((packed, open)) => (packed.manifest.contents(open), packed.manifest.is_plain(), blocked),
         Err(error) => (Default::default(), true, Some(error.problem().message)),

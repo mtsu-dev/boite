@@ -3,10 +3,7 @@
 //! Its person answers Go to something it asked. It may then propose, once, that this kind of thing needs no Go from
 //! now on: a line for its rights, on a [card](super::settings). One they refuse is never proposed again.
 
-use super::{
-    Mochi, of_thread,
-    words::{line, text},
-};
+use super::{Mochi, decisions, of_thread, words::line};
 use crate::{
     error::{Result, refuse},
     store::{Document, Tx},
@@ -58,15 +55,17 @@ pub fn propose(tx: &mut Tx, thread: ThreadId, mochi: &Mochi, line: &str) -> Resu
     if mochi.thread() != thread {
         let name = mochi.name();
         refuse!(
+            { "field": "key" },
             "alone: only {name} proposes a line for its own Alone list, from its own conversation; the user edits the lists in its settings"
         );
     }
     let proposals = Proposals::of(tx, thread)?;
     if proposals.refused.contains(&plain(line)) {
-        refuse!("alone: the user refused {line:?} for Alone before; it is never proposed again");
+        refuse!({ "field": "value" }, "alone: the user refused {line:?} for Alone before; it is never proposed again");
     }
     if !proposals.go {
         refuse!(
+            { "field": "key" },
             "alone: propose a line for Alone only after the user answered Go to one of your questions, once per Go"
         );
     }
@@ -75,10 +74,10 @@ pub fn propose(tx: &mut Tx, thread: ThreadId, mochi: &Mochi, line: &str) -> Resu
 
 /// One line more. No card changes what the mochi never does.
 pub fn with(own: Draft, given: &str) -> Result<Draft> {
-    let line = text("alone", &line(given), 120, true)?;
+    let line = decisions::said("value", &line(given), 120)?;
     let mut rights = own.rights.clone().unwrap_or_default();
     if rights.never.iter().any(|never| plain(never) == plain(&line)) {
-        refuse!("alone: {line:?} is on the Never list, which no card changes");
+        refuse!({ "field": "value" }, "alone: {line:?} is on the Never list, which no card changes");
     }
     rights.alone.push(line);
     Ok(Draft { rights: Some(rights), ..own })

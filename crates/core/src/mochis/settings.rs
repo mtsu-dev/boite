@@ -235,7 +235,7 @@ fn propose(tx: &mut Tx, asked: RequestParams, id: MochiId, route: Option<Selecti
     }
     let is_same = |ask: &Ask| ask.agent_id == id && ask.key == key;
     if asks::questions(tx, Some(thread_id))?.iter().filter_map(|open| open.agent_setting.as_ref()).any(is_same) {
-        refuse!("a card asking about {name}'s {word} is already open in this thread");
+        refuse!({ "field": "key" }, "a card asking about {name}'s {word} is already open in this thread");
     }
     let model_refs = (key == Key::Model).then_some(true);
     let setting = Ask { agent_id: id, agent_name: name, key, value, previous, model_refs };
