@@ -9,7 +9,7 @@ use super::{
     own_face, relations, remote, repository,
     requests::{self, Kept, MOST, all, edit, keep},
     sync::Heard,
-    tier,
+    taken, tier,
 };
 use crate::{
     App,
@@ -97,7 +97,7 @@ fn check_name(field: &str, id: &str) -> Result<()> {
 
 /// Tells a contact all that waits for it, in the order it needs. Gives whether it heard all of it.
 pub async fn tell(app: &'static App, known: &Known) -> Result<bool> {
-    let id = &known.core_id;
+    let (id, mut is_told) = (&known.core_id, true);
     let queued = |view: &Db| Ok::<_, Error>(all(view)?.into_iter().filter(|one| one.shown.core_id == *id));
     for one in app.read(|view| Ok(queued(view)?.filter(|one| one.pending_send).collect::<Vec<_>>()))? {
         // It may have been taken back while those before it went.
@@ -111,12 +111,21 @@ pub async fn tell(app: &'static App, known: &Known) -> Result<bool> {
                 super::ask::ask::<Answers>(app, known, &answer).await.map(drop)
             }
         };
+        if is_held(&said) {
+            is_told = false;
+            continue;
+        }
         let Some(refusal) = heard(said) else { return Ok(false) };
         app.write(|tx| went(tx, &request, refusal))?;
     }
     for one in app.read(|view| Ok(queued(view)?.filter(|one| one.pending_cancel).collect::<Vec<_>>()))? {
         let name = Named { id: one.shown.id };
-        if heard(super::ask::ask::<Cancel>(app, known, &name).await).is_none() {
+        let said = super::ask::ask::<Cancel>(app, known, &name).await;
+        if is_held(&said) {
+            is_told = false;
+            continue;
+        }
+        if heard(said).is_none() {
             return Ok(false);
         }
         app.write(|tx| edit(tx, &name.id, |request| request.pending_cancel = false))?;
@@ -128,12 +137,22 @@ pub async fn tell(app: &'static App, known: &Known) -> Result<bool> {
         if app.read(|view| Ok(queued(view)?.any(|one| begins(&one))))? {
             continue;
         }
-        if heard(super::ask::ask::<Ends>(app, known, &ended).await).is_none() {
+        let said = super::ask::ask::<Ends>(app, known, &ended).await;
+        if is_held(&said) {
+            is_told = false;
+            continue;
+        }
+        if heard(said).is_none() {
             return Ok(false);
         }
         app.write(|tx| relations::told(tx, id, &ended.id))?;
     }
-    Ok(true)
+    Ok(is_told)
+}
+
+/// Whether this one waits there for another machine of the contact. Those after it may go on.
+fn is_held<T>(said: &Result<T>) -> bool {
+    matches!(said, Err(Error::Unavailable(why)) if why.ends_with(taken::HELD))
 }
 
 /// Whether the contact heard, and what it said against it. An older one that knows nothing of it says so for ever.

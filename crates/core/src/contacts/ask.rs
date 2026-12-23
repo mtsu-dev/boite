@@ -2,7 +2,7 @@
 //! the [link](super::link) that it or this machine keeps open. Whoever calls may ask at the address of the other too,
 //! for a link can fall while an answer is on its way.
 
-use super::{Known, OFF, call, find, is_on, link, operations, through};
+use super::{Known, OFF, call, find, is_on, link, operations, taken, through};
 use crate::{
     App,
     error::{Error, Result, log},
@@ -227,6 +227,11 @@ impl Heard {
             return refuse(StatusCode::BAD_REQUEST, why);
         }
         let operation = &self.asked.operation;
+        match taken::waits(app, &self.from, operation, self.asked.body()) {
+            Ok(false) => {}
+            Ok(true) => return refuse(StatusCode::SERVICE_UNAVAILABLE, taken::HELD.into()),
+            Err(error) => log!("contacts: what {} says does not wait: {error:?}", self.from.core_id),
+        }
         match operations::run(app, self.from.clone(), operation, self.asked.body()).await {
             Ok(result) => self.say(app, StatusCode::OK, Reply { result: Some(result), ..Reply::default() }),
             Err(Error::Internal(error)) => {

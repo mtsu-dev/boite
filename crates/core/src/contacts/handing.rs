@@ -95,7 +95,7 @@ fn may_go(db: &Db, app: &App, known: &Known) -> Result<bool> {
     Ok(!known.lan && can(known, "groupLink") && !(requests::all(db)?.iter().any(waits) && is_linked()))
 }
 
-fn can(known: &Known, what: &str) -> bool {
+pub fn can(known: &Known, what: &str) -> bool {
     known.capabilities.as_ref().is_some_and(|all| all.contains_key(what))
 }
 

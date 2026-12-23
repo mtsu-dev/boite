@@ -87,6 +87,65 @@ async fn go_home(mut ada: Person, mut barn: Person, mut bob: Person, is_called: 
     [ada, barn, bob]
 }
 
+/// Ada and her barn each had Bob as a contact before they were of one group. The barn takes what is Ada's to what it has.
+async fn become_one(before: &[&str]) -> Option<()> {
+    let [mut ada, mut barn, mut bob] = people(before).await?;
+    barn = link(barn, &mut bob).await;
+    ada.core.set(json!({ "contacts": true })).await;
+    let [ada_id, barn_id, bob_id] = [ada.id().await, barn.id().await, bob.id().await];
+    let (host, join_link) = ada.invite().await;
+    ada = host;
+    bob.core.ask::<AsItIs<Join>>(json!({ "link": join_link })).await;
+    bob.linked(&ada_id).await;
+    ada.linked(&bob_id).await;
+    let mut ada = Desk::new(ada, &ada_id, "I count the nails").await;
+    let mut barn = Desk::new(barn, &barn_id, "I paint the shed").await;
+    let mut bob = Desk::new(bob, &bob_id, "I buy the paint").await;
+    ada.open(&bob, true).await;
+    barn.open(&bob, true).await;
+    bob.until(|state| state["contacts"].as_array().unwrap().iter().all(|one| one["offers"][0]["name"] == "project"))
+        .await;
+    write((&mut ada.person, &ada_id), (&mut bob.person, &bob_id)).await;
+    write((&mut bob.person, &bob_id), (&mut barn.person, &barn_id)).await;
+    join(&mut ada.person.core, &mut barn.person.core).await;
+    let first = if ada.person.is_shipped { &barn } else { &ada };
+    first.core().call::<SetBotsHome>(HomeParams { core_id: Some(barn_id.clone()) }).await;
+
+    let has_two = |one: &Value, what: &str| one[what].as_array().is_some_and(|all| all.len() == 2);
+    let state = bob.until(|state| is_home(state, &barn_id) && has_two(&state["contacts"][0], "offers")).await;
+    assert_eq!(state["contacts"][0]["group"], "Home");
+    let state = barn.until(|state| is_home(state, &bob_id) && has_two(&state["contacts"][0], "grants")).await;
+    let grants = state["contacts"][0]["grants"].as_array().unwrap();
+    assert_eq!(grants.iter().filter(|grant| grant["machine"] == *ada_id).count(), 1);
+    ada.until(|state| state["contacts"] == json!([])).await;
+    let all = [said("in", &bob_id, "delivered"), said("out", &ada_id, "delivered")];
+    assert_eq!(barn.person.talk(&bob_id).await, all);
+    write((&mut barn.person, &barn_id), (&mut bob.person, &bob_id)).await;
+
+    let there = json!({ "coreId": barn_id, "threadId": format!("{}~{}", ada.thread, &ada_id[..16]) });
+    let sent = send(&bob, &there, "Is it dry now?").await;
+    ada.hears("Is it dry now?").await;
+    assert_eq!(bob.became(&sent).await["status"], "delivered");
+    bob.send(&barn, "And the door?").await;
+    barn.hears("And the door?").await;
+    Some(())
+}
+
+#[tokio::test]
+async fn one_whom_both_had_is_one() {
+    become_one(&[]).await.unwrap();
+}
+
+#[tokio::test]
+async fn one_of_before_whom_both_had_is_one() {
+    become_one(&["Bob"]).await;
+}
+
+#[tokio::test]
+async fn one_whom_a_machine_of_before_had_too_is_one() {
+    become_one(&["Ada"]).await;
+}
+
 /// Bob is where the barn cannot be reached. He stays with Ada, and nothing changes for the two.
 #[tokio::test]
 async fn one_who_does_not_reach_the_other_machine_stays() {
@@ -108,13 +167,17 @@ async fn one_who_does_not_reach_the_other_machine_stays() {
 }
 
 /// Whoever is named runs the Boite of before.
-async fn go_with(before: &[&str], is_called: bool) -> Option<[Desk; 3]> {
+async fn people(before: &[&str]) -> Option<[Person; 3]> {
     let mut people = vec![];
     for name in ["Ada", "Barn", "Bob"] {
         let person = if before.contains(&name) { Person::shipped(name).await } else { Some(Person::new(name).await) };
         people.push(person?);
     }
-    let [ada, barn, bob] = <[Person; 3]>::try_from(people).ok().unwrap();
+    people.try_into().ok()
+}
+
+async fn go_with(before: &[&str], is_called: bool) -> Option<[Desk; 3]> {
+    let [ada, barn, bob] = people(before).await?;
     Some(go_home(ada, barn, bob, is_called).await)
 }
 

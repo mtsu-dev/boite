@@ -88,6 +88,14 @@ pub fn check_room(count: usize, contact: &str) -> Result<()> {
     Ok(())
 }
 
+/// The same for some that come from another machine of the group, with those that are here.
+pub fn check_more<'a>(db: &Db, contact: &Known, ids: impl Iterator<Item = &'a str>) -> Result<()> {
+    let theirs = all(db)?.into_iter().filter(|one| one.core_id == contact.core_id);
+    let mut names: HashSet<String> = theirs.map(|one| one.id).collect();
+    names.extend(ids.map(str::to_string));
+    check_room(names.len(), &contact.name)
+}
+
 /// Those that come with a contact from another machine of the group. Gives the names of the ones that were not here.
 pub fn take(tx: &mut Tx, contact: &Known, handed: Vec<Touch>) -> Result<Vec<String>> {
     let (mut relations, mut taken) = (all(tx)?, vec![]);

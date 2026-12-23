@@ -4,24 +4,25 @@
 //! stays with the other, and nothing changes for anybody.
 
 use super::{
-    Known, MOST, call, card, change, edit, find, fingerprint,
+    Known, MOST, call, card, find, fingerprint,
     follow::{self, Place},
     free, funnel, hello, invite, keep, list, messages,
     offer::{Answer, Asked, Batch, Of, Offer, Since, Touch},
-    own, reach, relations,
+    own, relations,
     requests::{self, Kept},
     shown,
+    taken::{self, Taken},
 };
 use crate::{
     App,
-    error::{Error, Result, log, refuse},
+    error::{Result, log, refuse},
     group::{self, Member},
     store::{Db, Tx},
     token,
 };
 use api::{
     Time,
-    contacts::{ContactParams, Direction, Grant, Link, Outcome, Role},
+    contacts::{Direction, Link, Outcome, Role},
 };
 use serde::{Deserialize, Serialize};
 use std::{mem, time::Duration};
@@ -29,49 +30,28 @@ use tokio::time::{Instant, timeout};
 
 /// Those that are on their way here.
 pub const COMING: &str = "contacts:incoming";
-/// Those that came, and from whom.
-pub const TAKEN: &str = "contacts:handed";
-const TAKEN_KEPT: usize = 256;
 /// How long one has to come, unless this machine called it already.
 const PATIENCE: Duration = Duration::from_secs(60 * 60);
 /// How long this machine tries to reach one. The machine that asks for it waits a little longer.
-const PROBE: Duration = Duration::from_millis(3500);
+pub const PROBE: Duration = Duration::from_millis(3500);
 /// How long the messages of the owners may take to come after the contact, each time.
 const INBOX: Duration = Duration::from_secs(5 * 60);
-const CLOSED: &str = "No longer shared with this contact";
 
 /// One that is on its way.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Coming {
-    from: String,
+    pub from: String,
     at: Time,
-    contact: Known,
-    requests: Vec<Kept>,
+    pub contact: Known,
+    pub requests: Vec<Kept>,
     #[serde(default, skip_serializing_if = "api::none")]
-    relations: Option<Vec<Touch>>,
+    pub relations: Option<Vec<Touch>>,
     /// This machine is to call it there.
     #[serde(default, skip_serializing_if = "api::none")]
     url: Option<String>,
     /// It did, so the contact may have followed.
     #[serde(default, skip_serializing_if = "api::is_false")]
     dialed: bool,
-}
-
-/// One that came.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Taken {
-    core_id: String,
-    from: String,
-    admission: Time,
-    /// What was open to it there, as far as that machine said.
-    #[serde(default)]
-    grants: Vec<Grant>,
-    #[serde(default)]
-    relation_ids: Vec<String>,
-    /// It was a contact of this machine already, which stays one whatever the other says.
-    #[serde(default, skip_serializing_if = "api::none")]
-    merged_into: Option<Time>,
 }
 
 /// Where the messages of a contact go, for as long as the machine before sends some.
@@ -84,6 +64,16 @@ pub struct Inbox {
 impl Coming {
     fn is(&self, contact: &str, from: &Member) -> bool {
         self.contact.core_id == contact && self.from == from.card.core_id
+    }
+
+    /// An answer that an agent of the machine before waits for would come here, where nobody asked.
+    pub fn check_answers(&self, machine: &str) -> Result<()> {
+        let waits = |request: &Kept| request.shown.direction == Direction::Out && request.waits();
+        if self.requests.iter().any(waits) {
+            let name = &self.contact.name;
+            refuse!("contact.hand: an agent of {machine} waits for an answer of {name}, who comes after that");
+        }
+        Ok(())
     }
 
     fn is_awaited(&self, now: Time) -> bool {
@@ -118,7 +108,7 @@ pub async fn hear(app: &'static App, from: Member, asked: Asked) -> Result<Answe
             app.write(|tx| messages::adopt(tx, &contact, messages))?;
         }
         Asked::Dial(Of { contact }) => dial(app, &from, contact).await?,
-        Asked::Cancel(Since { contact, admission }) => app.write(|tx| cancel(tx, &from, contact, admission))?,
+        Asked::Cancel(Since { contact, admission }) => app.write(|tx| cancel(tx, &from, &contact, admission))?,
         Asked::Pending(Since { contact, admission }) => {
             let known = app.read(|view| find(view, &contact))?;
             let handing = Some(known.is_some_and(|known| known.added_at == admission));
@@ -137,45 +127,32 @@ fn check_home(db: &Db, app: &App) -> Result<()> {
 }
 
 async fn hand(app: &'static App, from: &Member, offer: Offer) -> Result<Answer> {
-    let (id, since, has_seat) = (offer.contact.core_id.clone(), offer.contact.added_at, offer.seat.is_some());
-    let machine = &from.card.name;
-    let (is_held, called) = app.write(|tx| {
+    let (id, has_seat, machine) = (offer.contact.core_id.clone(), offer.seat.is_some(), &from.card.name);
+    // The first versions hand each over once, and let go right away.
+    let is_confirmed = !offer.prepare || taken::is_confirmed(app, from, &offer).await?;
+    let (here, since, called) = app.write(|tx| {
         check_home(tx, tx.app)?;
         let Offer { moved, contact, requests, relations, seat, .. } = offer.checked(tx, tx.app, from)?;
-        if moved.is_some() {
-            refuse!("contact.hand: the merge changed");
-        }
         let (url, from_id) = (seat.map(|seat| seat.url), from.card.core_id.clone());
         let mut coming = Coming { from: from_id, at: tx.now, contact, requests, relations, url, dialed: false };
         if let Some(held) = find(tx, &id)? {
-            let mut taken: Vec<Taken> = tx.document(TAKEN)?;
-            let is_it = |one: &&mut Taken| {
-                one.core_id == id && one.from == from.card.core_id && one.admission == since && held.added_at == since
-            };
-            let Some(one) = taken.iter_mut().find(is_it) else {
-                refuse!("contact.hand: this machine is linked to {} itself; {machine} keeps its own link", held.name);
-            };
-            again(tx, one, coming)?;
-            tx.put_document(TAKEN, &taken)?;
-            return Ok((true, None));
+            let here = taken::take(tx, &held, from, coming, moved.as_deref(), is_confirmed)?;
+            return Ok((Some(here), held.added_at, None));
         }
-        let waits = |request: &Kept| request.shown.direction == Direction::Out && request.waits();
-        if coming.requests.iter().any(waits) {
-            // The answer would come here, where nobody asked.
-            let name = &coming.contact.name;
-            refuse!("contact.hand: an agent of {machine} waits for an answer of {name}, who comes after that");
+        if moved.is_some() {
+            refuse!("contact.hand: the merge changed");
         }
+        coming.check_answers(machine)?;
         let mut all: Vec<Coming> = tx.document(COMING)?;
-        let before = all.iter().find(|one| one.is(&id, from) && one.url == coming.url && one.dialed).is_some();
+        coming.dialed = all.iter().any(|one| one.is(&id, from) && one.url == coming.url && one.dialed);
         all.retain(|one| one.contact.core_id != id && one.is_awaited(tx.now));
         if list(tx)?.len() + all.len() >= MOST {
             let name = &coming.contact.name;
             refuse!("contact.hand: this Mochis host holds {MOST} contacts already; {machine} keeps {name} for now");
         }
-        coming.dialed = before;
         all.push(coming.clone());
         tx.put_document(COMING, &all)?;
-        Ok((false, before.then_some(coming)))
+        Ok((None, coming.contact.added_at, coming.dialed.then_some(coming)))
     })?;
     if let Some(coming) = called {
         // The contact may have followed the call that this machine did not hear the end of.
@@ -188,13 +165,15 @@ async fn hand(app: &'static App, from: &Member, offer: Offer) -> Result<Answer> 
         Ok((card(view, app)?, known.is_some_and(|known| known.link == Link::Connected)))
     })?;
     let signature = app.keys.sign(&follow::signed(&from.card.core_id, &app.keys.id, &id)?);
+    let is_held = here.as_ref().is_some_and(|here| here.is_held);
     Ok(Answer {
         inbox: Some(inbox(app, from, &id, since)),
         card: Some(Place { card, url, internet, proof: Some(1) }),
         signature: Some(signature),
         held: is_held,
         linked: is_held && is_linked,
-        seat: (has_seat && !is_held).then(|| "guest".into()),
+        seat: (has_seat && here.is_none()).then(|| "guest".into()),
+        merge_id: here.and_then(|here| here.merge),
         ..Answer::default()
     })
 }
@@ -210,40 +189,6 @@ fn inbox(app: &App, from: &Member, contact: &str, since: Time) -> String {
     }
     inbox.until = Instant::now() + INBOX;
     inbox.id.clone()
-}
-
-/// The machine before says once more what it handed over: something of it may have changed on the way.
-fn again(tx: &mut Tx, one: &mut Taken, coming: Coming) -> Result<()> {
-    let known = find(tx, &one.core_id)?.ok_or_else(|| Error::Invalid(super::UNKNOWN.into()))?;
-    if let Some(mut handed) = coming.relations {
-        // Those that are left out ended there meanwhile. One that ended here since stays so.
-        let (left, over): (Vec<_>, Vec<_>) =
-            mem::take(&mut one.relation_ids).into_iter().partition(|id| handed.iter().any(|touch| touch.id == *id));
-        relations::over(tx, &known.core_id, &over)?;
-        handed.retain(|touch| !left.contains(&touch.id));
-        one.relation_ids = [left, relations::take(tx, &known, handed)?].concat();
-    }
-    adopt(tx, &known, coming.requests)?;
-    let before = mem::replace(&mut one.grants, coming.contact.shown.grants);
-    if before == one.grants {
-        return Ok(());
-    }
-    change(tx, &known.core_id, |known| {
-        let (as_handed, mut now): (Vec<_>, Vec<_>) =
-            mem::take(&mut known.grants).into_iter().partition(|grant| before.contains(grant));
-        for grant in &one.grants {
-            let is_it = |other: &Grant| (&other.machine, &other.project_id) == (&grant.machine, &grant.project_id);
-            // The owner may have closed it here since.
-            let is_closed = before.iter().any(is_it) && !as_handed.iter().any(is_it);
-            if !is_closed && !now.iter().any(is_it) {
-                now.push(grant.clone());
-            }
-        }
-        known.grants = now;
-        known.sync_pending += 1;
-        Ok(())
-    })?;
-    reach::shut(tx, &known.core_id, CLOSED)
 }
 
 /// This machine calls the contact where the one before did, and is the one that calls it from then on.
@@ -300,27 +245,21 @@ pub fn arrived(tx: &mut Tx, id: &str, since: Option<Time>) -> Result<()> {
     if find(tx, id)?.is_some() {
         return Ok(());
     }
-    let coming = all.remove(place);
+    let mut coming = all.remove(place);
     tx.put_document(COMING, &all)?;
     let mut known = coming.known(tx.app);
     let mut contacts = list(tx)?;
     known.name = free(&contacts, &known.name);
     contacts.push(known.clone());
     keep(tx, &contacts)?;
-    adopt(tx, &known, coming.requests)?;
-    let relation_ids = relations::take(tx, &known, coming.relations.unwrap_or_default())?;
-    let mut taken: Vec<Taken> = tx.document(TAKEN)?;
-    taken.retain(|one| one.core_id != id);
-    let grants = known.grants.clone();
-    let (core_id, admission) = (known.core_id.clone(), known.added_at);
-    taken.push(Taken { core_id, from: coming.from, admission, grants, relation_ids, merged_into: None });
-    taken.drain(..taken.len().saturating_sub(TAKEN_KEPT));
+    adopt(tx, &known, mem::take(&mut coming.requests))?;
+    let relation_ids = relations::take(tx, &known, coming.relations.take().unwrap_or_default())?;
     log!(Info, "contacts: {} came here from another machine of the group", known.name);
-    tx.put_document(TAKEN, &taken)
+    taken::note(tx, Taken::new(&coming, relation_ids))
 }
 
 /// What was asked goes on here. An agent of the other machine that still waits asks again: no answer finds it from here.
-fn adopt(tx: &mut Tx, known: &Known, handed: Vec<Kept>) -> Result<()> {
+pub fn adopt(tx: &mut Tx, known: &Known, handed: Vec<Kept>) -> Result<()> {
     let mut all = requests::all(tx)?;
     for mut request in handed {
         let is_pending = request.shown.status == Outcome::Pending;
@@ -339,19 +278,10 @@ fn adopt(tx: &mut Tx, known: &Known, handed: Vec<Kept>) -> Result<()> {
     call(tx, &known.core_id)
 }
 
-/// The owner removed the contact at the machine that handed it over. It goes here too, however late this comes.
-fn cancel(tx: &mut Tx, from: &Member, id: String, admission: Time) -> Result<()> {
+/// The owner removed the contact at the machine that handed it over, however late this comes.
+fn cancel(tx: &mut Tx, from: &Member, id: &str, admission: Time) -> Result<()> {
     let mut coming: Vec<Coming> = tx.document(COMING)?;
-    coming.retain(|one| !(one.is(&id, from) && one.contact.added_at == admission));
+    coming.retain(|one| !(one.is(id, from) && one.contact.added_at == admission));
     tx.put_document(COMING, &coming)?;
-    let mut taken: Vec<Taken> = tx.document(TAKEN)?;
-    let is_it = |one: &Taken| one.core_id == id && one.from == from.card.core_id && one.admission == admission;
-    let Some(place) = taken.iter().position(is_it) else { return Ok(()) };
-    let one = taken.remove(place);
-    tx.put_document(TAKEN, &taken)?;
-    if one.merged_into.is_none() && find(tx, &id)?.is_some_and(|known| known.added_at == admission) {
-        log!(Info, "contacts: {} removed a contact that came from there: it goes here too", from.card.name);
-        edit::remove(tx, ContactParams { core_id: id })?;
-    }
-    Ok(())
+    taken::take_back(tx, from, id, admission)
 }
