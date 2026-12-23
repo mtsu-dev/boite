@@ -1505,7 +1505,8 @@ test('retrying Stop cleanup keeps the result already owed to a paused parent', a
   expect(saved.accepted).toBe(true);
   held.get(child.id)!({ status: 'stopped', sessionId: `session:${child.id}`, usage: null, queuedInputCancelled: true });
   await waitFor(() => pc.core.journal.getTurn(turn.id)?.execution?.queuedInputSession !== undefined && !pc.core.threads.isBusy(child.id));
-  await pc.core.delegation.remote.flush(deskId);
+  // `flush` returns at once while the timer's own delivery is on its way: where the child stands must have left before reports are held back.
+  await waitFor(() => pc.core.delegation.remote.waiting(deskId).reports === 0);
   expect(desk.core.delegation.remote.busy(threadId)).toBe(true);
 
   const report = pc.core.coordination.request.bind(pc.core.coordination);

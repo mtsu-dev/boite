@@ -118,3 +118,14 @@ test('another thread can publish a part while pending text stays batched on this
   expect(seen).toEqual(['b', 'message.part', 'one two', 'core.log']);
   bus.dispose();
 });
+
+test('what the listeners of an event took is told under its name, a throwing one included', () => {
+  const bus = new Bus();
+  const told: { label: string; ms: number }[] = [];
+  bus.onError = () => {};
+  bus.onTimed = (label, ms) => told.push({ label, ms });
+  bus.onCommitted(() => { Bun.sleepSync(20); throw new Error('late'); });
+  bus.emit('thread.removed', { threadId: 'thr_test' });
+  expect(told.map(entry => entry.label)).toEqual(['event thread.removed', 'event thread.removed']);
+  expect(told[1]!.ms).toBeGreaterThanOrEqual(15);
+});

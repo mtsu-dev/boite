@@ -108,7 +108,7 @@ function pageTools(tools: string[]): string[] {
  * `contact`, as `query` asks. A page fits `TRANSCRIPT_READ_BUDGET` with the contact card, its newest
  * entries kept. Only the rows read are loaded: a long thread's tool output is
  * never loaded whole. `held` gives the current parts of a message still
- * streaming, whose row can be up to 30 seconds behind.
+ * streaming, whose row can be minutes behind.
  */
 export function readTranscript(db: Database, threadId: string, contact: AgentContact, query: TranscriptQuery, held?: Held, sanitize?: (value: string) => string): AgentTranscript {
   return query.entry === undefined ? fitTranscript({ contact, ...transcript(db, threadId, query.limit, query.before, held, sanitize) })
