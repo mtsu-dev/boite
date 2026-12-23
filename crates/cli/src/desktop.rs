@@ -23,7 +23,7 @@ use serde_json::json;
 use std::{
     collections::HashSet,
     env,
-    io::{self, Read as _},
+    io::{self, IsTerminal as _, Read as _},
     path::Path,
     time::Duration,
 };
@@ -196,9 +196,10 @@ async fn drive(boite: &Boite, words: &[String]) -> Result<Said> {
     shared::refuse(session.as_ref().map_or(Kind::X11, |session| session.kind), words)?;
     let tool = match boite.client.call::<Tool>(&asked).await {
         Ok(tool) => tool.path,
-        // Boite could not bring its own, and the agent may have one.
+        // Boite could not bring its own, or is older than it. The agent may have one.
         Err(problem) => {
-            let own = host::locate("agent-desktop").filter(|_| problem.code == code::UNAVAILABLE);
+            let own = host::locate("agent-desktop")
+                .filter(|_| [code::UNAVAILABLE, code::UNKNOWN_METHOD].contains(&problem.code));
             own.with_context(|| problem.message)?
         }
     };
@@ -210,6 +211,9 @@ async fn drive(boite: &Boite, words: &[String]) -> Result<Said> {
     }
     let mut input = vec![];
     if options().any(|word| word == "--stdin") {
+        if io::stdin().is_terminal() {
+            bail!("desktop {} --stdin reads a text that is piped to it, or a file, and not a terminal", words[0]);
+        }
         io::stdin().take(INPUT + 1).read_to_end(&mut input)?;
         if input.len() as u64 > INPUT {
             bail!("--stdin takes at most {INPUT} bytes");
@@ -256,13 +260,13 @@ async fn said_by(tool: &Path, on: &Option<Session>, words: &[String], input: &[u
 }
 
 /// The guides name the tool as if one called it by itself. Only a command is rewritten: in backquotes, in `$(..)`, at
-/// the start of a line, or after `Usage:`.
+/// the start of a line, or after `Usage:`. With `--json` the lines end in a `\n` of two characters.
 fn in_our_words(text: &str) -> String {
     const NAME: &str = "agent-desktop ";
     let mut parts = text.split(NAME);
     let mut said = parts.next().unwrap_or_default().to_string();
     for part in parts {
-        let line = said.rsplit('\n').next().unwrap_or_default();
+        let line = said.rsplit('\n').next().and_then(|line| line.rsplit(r"\n").next()).unwrap_or_default();
         let starts = ["`", "$(", "Usage: "].iter().any(|before| said.ends_with(before)) || line.trim().is_empty();
         let word = part.split(|letter: char| !letter.is_alphanumeric()).next().unwrap_or_default();
         let is_command = part.starts_with(|first: char| first.is_alphanumeric() || "_@<[-".contains(first));
@@ -290,5 +294,8 @@ mod tests {
         let ours =
             "Run `boite desktop snapshot -i`, or agent-desktop mcp.\n  boite desktop click @e1\n`agent-desktop mcp`";
         assert_eq!(in_our_words(guide), ours);
+        let json = r"needs:\n  - agent-desktop\n```\nid=$(agent-desktop session start)\n  agent-desktop click @e1\nagent-desktop mcp";
+        let ours = r"needs:\n  - agent-desktop\n```\nid=$(boite desktop session start)\n  boite desktop click @e1\nagent-desktop mcp";
+        assert_eq!(in_our_words(json), ours);
     }
 }

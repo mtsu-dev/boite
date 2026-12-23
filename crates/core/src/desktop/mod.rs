@@ -39,7 +39,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{task::JoinHandle, time::timeout};
+use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
 /// How long a program has to end by itself.
 const GRACE: Duration = Duration::from_secs(2);
@@ -50,6 +50,8 @@ pub struct Desktops {
     starts: Turnstile<ThreadId>,
     /// What follows each program until it ends.
     followed: Mutex<HashMap<ChildId, JoinHandle<()>>>,
+    /// Whose desktop is ending, once for each.
+    ending: watch::Sender<Vec<ThreadId>>,
     computer: computer::Computer,
     pointer: pointer::Pointer,
 }
@@ -174,7 +176,12 @@ async fn stop(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) ->
         tx.get::<Thread>(thread_id)?;
         close(tx, thread_id, |_| true)
     })?;
-    Ok(Stopped { stopped: computer::stop(app, thread_id).await || is_desktop, pending: None })
+    // Nothing of it runs any more once this says so, whoever stopped it first.
+    let mut ending = app.desktops.ending.subscribe();
+    let is_ending = ending.borrow().contains(&thread_id);
+    let _ = ending.wait_for(|ending| !ending.contains(&thread_id)).await;
+    let is_acting = computer::stop(app, thread_id).await;
+    Ok(Stopped { stopped: is_acting || is_desktop || is_ending, pending: None })
 }
 
 /// The desktop of a conversation. One that was made for the other way to act on it goes: `agent-desktop` must never act
@@ -304,7 +311,16 @@ fn close(tx: &mut Tx, thread: ThreadId, is_it: impl FnOnce(&Desktop) -> bool) ->
     let Some(desktop) = Its::of(tx, thread)?.filter(is_it) else { return Ok(false) };
     Its::forget(tx, thread)?;
     tx.then(move |app| pointer::stop(app, thread));
-    tx.then(move |app| drop(tokio::spawn(end(app, desktop))));
+    tx.then(move |app| {
+        app.desktops.ending.send_modify(|ending| ending.push(thread));
+        tokio::spawn(async move {
+            end(app, desktop).await;
+            app.desktops.ending.send_modify(|ending| {
+                let at = ending.iter().position(|ended| *ended == thread);
+                at.map(|at| ending.swap_remove(at));
+            });
+        });
+    });
     Ok(true)
 }
 

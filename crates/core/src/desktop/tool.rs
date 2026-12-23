@@ -69,21 +69,22 @@ async fn installed(app: &'static App) -> Result<PathBuf> {
     let shelf = Shelf::at(home);
     let folder = shelf.folder(VERSION).join("package").join("bin");
     let program = folder.join(files.last().map_or(NAME, |file| file.2));
-    if program.is_file() {
+    let is_whole = |(_, bytes, here): &Wanted| fs::metadata(folder.join(here)).is_ok_and(|file| file.len() == *bytes);
+    if files.iter().all(is_whole) {
         return Ok(program);
     }
-    if !shelf.folder(VERSION).exists() {
-        let archive = archive(files);
-        let part = shelf.part(SHA256)?;
-        bring::check_room(NAME, &archive, &part)?;
-        bring::download(NAME, &archive, &part, |_| {}).await?;
-        bring::check(NAME, &archive, &part).await?;
-        bring::shelve(shelf, archive, &part).await?;
+    // A file of it was cut short or taken away.
+    if shelf.folder(VERSION).exists() {
+        fs::remove_dir_all(shelf.folder(VERSION))?;
     }
+    let archive = archive(files);
+    let part = shelf.part(SHA256)?;
+    bring::check_room(NAME, &archive, &part)?;
+    bring::download(NAME, &archive, &part, |_| {}).await?;
+    bring::check(NAME, &archive, &part).await?;
+    bring::shelve(shelf, archive, &part).await?;
     for (there, _, here) in files {
-        if !folder.join(here).exists() {
-            fs::rename(folder.join(there), folder.join(here))?;
-        }
+        fs::rename(folder.join(there), folder.join(here))?;
     }
     Ok(program)
 }
