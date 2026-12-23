@@ -5,6 +5,7 @@ use super::{PROGRAM, install};
 use crate::core::{Core, Folder, PIXEL, write};
 use api::{
     Problem, ThreadId,
+    activity::SetActivity,
     attachments::Images,
     branches::{Memory, Rewind},
     capabilities::Get,
@@ -95,6 +96,9 @@ async fn a_picture_is_refused_before_it_is_sent_where_the_model_of_pi_sees_none(
     let expected = json!({ "threadId": thread.id, "field": "images", "providerId": "pi", "model": "default",
         "expected": "a prompt without images" });
     assert_eq!(problem.data, Some(expected));
+    let mut goal = talk.shown();
+    goal["goal"] = json!({ "objective": goal.as_object_mut().unwrap().remove("prompt") });
+    assert_eq!(talk.core.refused::<SetActivity>(goal).await.message, problem.message);
 
     // The folder names another, which counts once pi trusts it. A worktree has none of its files yet.
     settings(&here, "c");

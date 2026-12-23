@@ -48,7 +48,7 @@ pub fn refusal(db: &Tx, thread: ThreadId, choice: Option<&Choice>, files: &[Atta
     }
 }
 
-pub(super) fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
+pub fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
     let has_pictures = sent.iter().any(|attachment| attachment.kind == Kind::Image);
     if has_pictures { models::refuse_pictures(db.app, db, thread) } else { Ok(()) }
 }
