@@ -99,7 +99,8 @@ impl Phone {
 
     /// Comes back once `version` is ready to take the place of this one.
     pub async fn bring(&self, version: &str, dir: &Path) -> Result<Errand> {
-        let id = token::id::<16>("");
+        // The controller takes nothing else for the name of an update: 36 letters of a UUID.
+        let id = token::hex(token::id::<18>(""));
         let errand = Errand(self.root.join(format!(".boite-update-{id}")), id.clone());
         host::private_folder(&errand.0)?;
         let plan = errand.0.join("plan.json");
