@@ -112,6 +112,12 @@ const OPTIONS: &[(&str, bool)] = &[
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];
 
+/// Whether a value follows this word, when it is an option that every command takes.
+pub fn common(word: &str) -> Option<bool> {
+    let known = OPTIONS.iter().find(|(name, _)| *name == word && COMMON.contains(name));
+    known.map(|(_, has_value)| *has_value)
+}
+
 #[derive(Debug, Default)]
 pub struct Args {
     pub words: Vec<String>,

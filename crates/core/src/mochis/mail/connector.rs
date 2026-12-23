@@ -145,7 +145,7 @@ pub async fn give_client(ctx: Ctx, asked: ClientParams) -> Result<ClientGiven> {
         (Some(_), None) => return Ok(ClientGiven { mailbox, redirect_uri: Some(where_to(ctx, &server).await?) }),
         (Some(mochi), Some(download)) => {
             // It holds a secret, so it is gone whatever comes next.
-            let file = app.take_download(mochi.thread(), download, FILE).await?;
+            let file = app.take_download(mochi.thread(), download, FILE)?;
             if gmail::has_client(app, &server) {
                 return Err(held("; the download was deleted"));
             }

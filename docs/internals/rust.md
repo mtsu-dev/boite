@@ -739,6 +739,7 @@ places where the Boite before this one had them: nobody downloads one twice.
 - `memory.rs` ends the heaviest process an agent started once a limit is passed,
   never the agent. Only Windows also holds a conversation to its limit.
 - `awake.rs` holds the machine back from its sleep while a turn works.
+
 ## The browser
 
 - One Chrome a profile, headless, started at the first need, on a pipe: it opens
@@ -746,17 +747,38 @@ places where the Boite before this one had them: nobody downloads one twice.
 - An action is data (`Action`), run by one function with one deadline
   (`browser/src/act.rs`). What it waits for is an event of the page or an answer
   of `page.js`, never a delay.
-- `page.js` is installed in a world of its own in each document, the first time
-  something is asked of it. What a page redefines does not reach it.
+- `page.js` and `act.js` are installed in a world of their own in each document,
+  the first time something is asked of it. What a page redefines does not reach
+  them. An element keeps its number for as long as it is on the page. The frames
+  of another site have numbers from 10000 on, by blocks (`hand.rs`).
+- The statement that reads `tab.page()` ends before the next one that does, and
+  before any `.await`: the page is behind a lock, and one who holds it and asks
+  for it again waits for ever if somebody is to change it in between.
+- What an action raises is the agent's to answer. Any other question of a page is
+  declined (`dialogs.rs`).
+- `Runtime` is on only in pages of this machine and of private networks, on a
+  session of its own. A public page can see that it is on. So each document is
+  held at the network until nobody listens (`console.rs`).
+- A passkey waits in a script of the page (`passkeys.js`), which has no name that
+  the page could look for, and the answer comes through a channel only it holds.
 - Whoever watches has a session of their own (`screen.rs`), and Chrome draws the
   next picture once the last was taken. A frame is bytes on a socket of its own,
-  whose address works once (`core/src/browser/viewers.rs`).
+  whose address works once (`core/src/browser/streams.rs`).
 - A frame id says which page it shows and how large, so an input aimed at a page
   that changed since is refused without anything being remembered.
-- A tab that nobody uses is frozen after 90 seconds, 5 minutes while a turn of its
-  conversation runs. It takes no processor, and wakes for the next action.
-- A download waits in `<data>/browser/downloads` under a name that says nothing,
+- On Windows the desktop app shows the tabs in its own window and answers for a
+  Chrome (`hosted.rs`, `core/src/browser/host.rs`): the same protocol, one session
+  a tab for everybody, and only what a view of it can do.
+- A tab that nobody uses is frozen after 30 seconds, 5 minutes while a turn of its
+  conversation runs. It takes no processor, and wakes for the next action. When
+  the machine lacks memory, the process of the tab asleep longest ends first; it
+  loads again once somebody needs it (`nap.rs`).
+- A recording is encoded by the browser itself, in a page nobody sees
+  (`record.js`): the core has no encoder.
+- A download waits in `<data>/browser-downloads` under a name that says nothing,
   until it is copied out or an hour passed.
+- What each site made necessary is in [the agent's browser](browser.md), which
+  names the files of the TypeScript core.
 
 ## Windows and the desktop
 

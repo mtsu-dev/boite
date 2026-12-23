@@ -44,6 +44,12 @@ pub struct BuiltinProfiles {
     pub default: Option<BuiltinProfile>,
 }
 
+impl BuiltinProfiles {
+    pub fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuiltinProfile {

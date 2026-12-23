@@ -17,8 +17,15 @@ pub struct StreamParams {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct StreamPath {
-    pub path: String,
+#[serde(untagged)]
+pub enum StreamPath {
+    Open {
+        path: String,
+    },
+    /// A tab that the desktop app shows has no stream: its pictures are asked for one by one.
+    Pull {
+        pull: bool,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -155,10 +162,10 @@ pub enum Gesture {
     Viewport {
         width: u32,
         height: u32,
-        #[serde(default, skip_serializing_if = "is_false")]
-        fit: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        follow: bool,
+        #[serde(default, skip_serializing_if = "none")]
+        fit: Option<bool>,
+        #[serde(default, skip_serializing_if = "none")]
+        follow: Option<bool>,
     },
     ResetViewport,
     Key {

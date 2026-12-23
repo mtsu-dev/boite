@@ -1,25 +1,30 @@
 //! The Chrome of each profile: started when a tab needs it, ended when none has for a while.
 
-use super::{TABS, failed, profiles};
+use super::{
+    failed, profiles,
+    queue::Running,
+    tabs::{ALL, Held, TABS},
+};
 use crate::{
     App,
     disk::write_private,
-    error::{Result, log},
+    error::{Error, Result, log, refuse},
+    server::machine_name,
 };
 use ::browser::{Chrome, Tab, Told};
-use api::ThreadId;
+use api::{ThreadId, browser::Step, settings::Engine};
 use futures_util::future::join_all;
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 use tokio::{
-    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{Instant, sleep, sleep_until},
 };
 
@@ -28,12 +33,14 @@ const IDLE: Duration = Duration::from_secs(60);
 /// A page can change its title all the time. Clients are told of it this often.
 const PACE: Duration = Duration::from_millis(100);
 
-/// How long a tab that nobody uses or watches stays awake: what it left moving costs a processor for no one. Longer
-/// than any one command.
-const NAP: Duration = Duration::from_secs(90);
+/// How long a tab that nobody uses or watches stays awake: what it left moving costs a processor for no one.
+const NAP: Duration = Duration::from_secs(30);
 const AT_WORK: Duration = Duration::from_secs(5 * 60);
-/// In the folder of a profile: the cookies that Chrome does not keep.
+/// In the folder of a profile: its cookies. Chrome writes its own late, and never those that pass with it.
 const COOKIES: &str = "boite-cookies.json";
+/// How often they are written down while a tab is open, and how long after a page moved: a sign-in ends on another.
+const KEEPS: Duration = Duration::from_secs(30);
+const SIGNS_IN: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct Chromes(pub Mutex<HashMap<String, Arc<Chrome>>>);
@@ -45,20 +52,59 @@ impl App {
     }
 
     async fn end(&self, profile: &str, chrome: &Chrome) {
-        if profile != profiles::PRIVATE {
-            let kept = async {
-                let cookies = serde_json::to_vec(&chrome.passing_cookies().await?)?;
-                anyhow::Ok(write_private(&self.profile_folder(profile).join(COOKIES), &cookies)?)
-            };
-            if let Err(error) = kept.await {
-                log!("the sign-ins of browser profile {profile} that last as long as it runs are lost: {error:#}");
-            }
-        }
+        self.keep_cookies(profile, chrome).await;
         chrome.end().await;
+    }
+
+    /// Writes down what a profile is signed in to.
+    pub(super) async fn keep_cookies(&self, profile: &str, chrome: &Chrome) {
+        if profile == profiles::PRIVATE {
+            return;
+        }
+        let kept = async {
+            let file = self.profile_folder(profile).join(COOKIES);
+            let cookies = serde_json::to_vec(&chrome.cookies().await?)?;
+            if fs::read(&file).is_ok_and(|before| before == cookies) {
+                return anyhow::Ok(());
+            }
+            Ok(write_private(&file, &cookies)?)
+        };
+        if let Err(error) = kept.await {
+            log!("the cookies of browser profile {profile} could not be saved: {error:#}");
+        }
+    }
+
+    pub(super) async fn keep_sign_ins(&self, profile: &str) {
+        let chrome = self.browsers.chromes.0.lock().get(profile).cloned();
+        if let Some(chrome) = chrome {
+            self.keep_cookies(profile, &chrome).await;
+        }
+    }
+
+    /// Closes a tab, whose sign-ins are kept before anything can end its browser.
+    pub(super) async fn close(&'static self, thread: ThreadId, held: &Held) {
+        self.keep_sign_ins(&held.profile).await;
+        held.tab.close().await;
+        if let Some(of) = self.browsers.of.lock().get_mut(&thread) {
+            of.remove(&held.tab);
+        }
+        self.tabs_changed(thread, false);
+    }
+
+    /// A tab of a profile, on no page yet.
+    pub(super) async fn new_tab(&'static self, profile: &str, running: &Running) -> Result<Arc<Tab>> {
+        running.enter(Step::Start)?;
+        let chrome = self.chrome(profile).await?;
+        running.enter(Step::Attach)?;
+        chrome.open().await.map_err(failed)
     }
 
     /// Lets a tab sleep once nobody uses it. A turn at work comes back to its tab.
     pub(super) fn lull(&'static self, thread: ThreadId, tab: Arc<Tab>) {
+        // The app says when one of its views may.
+        if tab.is_hosted {
+            return;
+        }
         let works = move || {
             let schedule = self.read(|view| crate::turns::schedule(view));
             schedule.is_ok_and(|schedule| schedule.running.iter().any(|turn| turn.thread_id == thread))
@@ -77,39 +123,85 @@ impl App {
         if let Some(chrome) = self.browsers.chromes.0.lock().get(profile) {
             return Ok(chrome.clone());
         }
-        let program = ::browser::find().map_err(failed)?;
-        if profile == profiles::PRIVATE {
-            let _ = fs::remove_dir_all(&folder);
-        }
         host::private_folder(&self.dir.join("browser")).map_err(anyhow::Error::from)?;
-        let agent = profiles::agent(self, profile)?;
         let (told, heard) = unbounded_channel();
-        let chrome = Chrome::start(&program, &folder, &self.downloads_folder()?, agent, told).await.map_err(failed)?;
+        let is_hosted = self.browsers.host.is_attached() && profiles::engine(self, profile)? == Engine::App;
+        let chrome = if is_hosted {
+            // The views keep the cookies of the app. A copy is kept here, so that a sign-in follows the profile whether
+            // the app shows it or not.
+            host::private_folder(&folder).map_err(anyhow::Error::from)?;
+            self.views(profile, told).await?
+        } else {
+            self.start_chrome(profile, &folder, told).await?
+        };
         // One that cannot be read is no reason to do without a browser: a person signs in again.
-        let cookies =
+        let kept =
             fs::read(folder.join(COOKIES)).ok().and_then(|text| serde_json::from_slice::<Vec<Value>>(&text).ok());
-        if let Some(cookies) = cookies {
-            chrome.give_cookies(&cookies).await.map_err(failed)?;
+        if let Some(kept) = kept {
+            let given = if is_hosted { chrome.give_missing(kept).await } else { chrome.give_cookies(&kept).await };
+            if let Err(error) = given {
+                log!("the saved cookies of browser profile {profile} are lost: {error:#}");
+            }
         }
         self.browsers.chromes.0.lock().insert(profile.into(), chrome.clone());
         tokio::spawn(self.follow(profile.into(), chrome.clone(), heard));
         Ok(chrome)
     }
 
+    /// A Chrome of our own on the folder of a profile.
+    async fn start_chrome(
+        &'static self,
+        profile: &str,
+        folder: &Path,
+        told: UnboundedSender<Told>,
+    ) -> Result<Arc<Chrome>> {
+        let machine = machine_name();
+        let program = ::browser::find()
+            .map_err(|reason| Error::Refused(format!("the agent browser cannot start on {machine}: {reason:#}")))?;
+        if profile == profiles::PRIVATE {
+            let _ = fs::remove_dir_all(folder);
+        }
+        let agent = profiles::agent(self, profile)?;
+        let started = Chrome::start(&program, folder, &self.downloads_folder()?, agent, told).await;
+        let chrome = match started {
+            Ok(chrome) => chrome,
+            Err(error) => refuse!("the agent browser could not start on {machine}: {error:#}"),
+        };
+        *self.browsers.brand.lock() = chrome.brand().map(|brand| (program, brand));
+        Ok(chrome)
+    }
+
     /// Passes on what happens in a Chrome by itself, and ends it when it is of no use any more.
     async fn follow(&'static self, profile: String, chrome: Arc<Chrome>, mut heard: UnboundedReceiver<Told>) {
         let (mut changed, mut told) = (BTreeSet::new(), Instant::now());
+        let mut keeps = Instant::now() + KEEPS;
         loop {
             tokio::select! {
                 told = heard.recv() => match told {
-                    Some(told) => changed.extend(self.told(&profile, &chrome, told)),
-                    None => break,
+                    Some(Told::Ended) | None => {
+                        for thread in self.browsers.without_lost() {
+                            self.tabs_changed(thread, false);
+                        }
+                        break;
+                    }
+                    Some(told) => {
+                        if matches!(told, Told::Changed(_)) {
+                            keeps = keeps.min(Instant::now() + SIGNS_IN);
+                        }
+                        changed.extend(self.told(&profile, &chrome, told));
+                    }
                 },
                 () = sleep_until(told + PACE), if !changed.is_empty() => {
                     for thread in std::mem::take(&mut changed) {
                         self.tabs_changed(thread, false);
                     }
                     told = Instant::now();
+                }
+                () = sleep_until(keeps) => {
+                    keeps = Instant::now() + KEEPS;
+                    if self.has_tabs(&profile) {
+                        self.keep_cookies(&profile, &chrome).await;
+                    }
                 }
                 () = sleep(IDLE), if changed.is_empty() && !self.has_tabs(&profile) => {
                     let _turn = self.repositories.lock(self.profile_folder(&profile)).await;
@@ -127,6 +219,7 @@ impl App {
         let same = |_: &String, known: &mut Arc<Chrome>| !Arc::ptr_eq(known, &chrome);
         self.browsers.chromes.0.lock().retain(same);
         if profile == profiles::PRIVATE
+            && !chrome.is_hosted()
             && let Err(error) = fs::remove_dir_all(self.profile_folder(&profile))
         {
             log!("the folder of private tabs stays until the next one: {error}");
@@ -143,10 +236,16 @@ impl App {
             Told::Opened { by, tab } => {
                 let thread = self.browsers.owner(&by);
                 let mut of = self.browsers.of.lock();
+                let is_full = of.values().map(|of| of.tabs.len()).sum::<usize>() >= ALL;
                 let conversation = thread.and_then(|thread| of.get_mut(&thread));
-                match conversation.filter(|of| of.tabs.len() < TABS) {
+                match conversation.filter(|of| of.tabs.len() < TABS && !is_full) {
                     Some(conversation) => {
+                        let family = conversation.tabs.iter().find(|held| held.tab.id == by.id);
+                        let family = family.map(|held| held.family.clone());
                         conversation.add(profile, tab.clone());
+                        if let (Some(family), Some(held)) = (family, conversation.tabs.last_mut()) {
+                            held.family = family;
+                        }
                         thread.into_iter().for_each(|thread| self.lull(thread, tab.clone()));
                     }
                     // One too many, or that of a script, which nobody would see.
@@ -159,6 +258,10 @@ impl App {
                 let thread = self.browsers.owner(&tab)?;
                 self.browsers.of.lock().get_mut(&thread)?.remove(&tab);
                 Some(thread)
+            }
+            Told::Crashed(tab) => {
+                log!("a browser tab's process ended: its page loads again when it is next watched or driven");
+                self.browsers.owner(&tab)
             }
             Told::Begun(by, begun) => {
                 self.download_begun(by.and_then(|by| self.browsers.owner(&by)), chrome, begun);

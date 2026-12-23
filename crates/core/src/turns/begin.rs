@@ -8,7 +8,7 @@ use super::{
 use crate::{
     App, agent,
     attachments::for_agent,
-    background, checkpoints, drafts,
+    background, browser, checkpoints, drafts,
     error::{Result, log},
     guide,
     import::is_coming,
@@ -118,6 +118,7 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     agent::moved(tx, turn.thread_id)?;
     tasks::suggest(tx, turn.thread_id, None)?;
     mochis::began(tx, turn.thread_id)?;
+    browser::turn_begins(tx, turn.thread_id);
     tx.emit(&Started(turn.clone()));
     Ok(turn)
 }
