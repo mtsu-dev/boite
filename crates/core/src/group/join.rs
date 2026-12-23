@@ -7,7 +7,7 @@
 use super::{
     Entering,
     ask::{LIMIT, PEER, first, is_sealed, named, read, sealed, send, whole_body},
-    card, ensure, for_owner, keep, roster, roster as list,
+    card, for_owner, keep, required, roster, roster as list,
     roster::{Admission, Card, Device, Member, Roster},
     seal::{self, Way},
 };
@@ -19,7 +19,7 @@ use crate::{
     store::Tx,
     token,
 };
-use anyhow::ensure as must;
+use anyhow::ensure;
 use api::{
     Time,
     group::{Group, Invitation, JoinParams},
@@ -108,7 +108,7 @@ impl Invite {
 }
 
 pub fn invite(tx: &mut Tx) -> Result<Invitation> {
-    let roster = ensure(tx)?;
+    let roster = required(tx)?;
     let (own, grant, expires_at) = (&tx.app.keys, token::new(), tx.now + GOOD_FOR);
     let mut addresses = roster.addresses(&own.id);
     addresses.truncate(8);
@@ -218,9 +218,9 @@ async fn present(app: &App, invite: &Invite, core: Card) -> anyhow::Result<Reply
         let (_, text) = send(request.header(NAMED, id_of(&invite.t)).body(body.clone())?, answer, LIMIT).await?;
         let (_, body) = text.split_once('\n').unwrap_or_default();
         let reply: Reply = serde_json::from_str(body)?;
-        must!(token::hash(&reply.public_key) == invite.c.0, "another machine answers");
+        ensure!(token::hash(&reply.public_key) == invite.c.0, "another machine answers");
         read(&reply.public_key, KIND, &text)?;
-        must!(reply.nonce == *nonce, "it answers another question");
+        ensure!(reply.nonce == *nonce, "it answers another question");
         anyhow::Ok(reply)
     });
     first(tries.collect(), Duration::ZERO).await.unwrap_or_else(|| Err(anyhow::anyhow!("it has no address")))
@@ -274,7 +274,7 @@ fn secret(app: &'static App, invite: &str, from: &str) -> Option<[u8; 32]> {
 }
 
 fn admit(tx: &mut Tx, invite: &str, Plea { group, core, .. }: Plea) -> Result<Roster> {
-    let mut roster = super::required(tx)?;
+    let mut roster = required(tx)?;
     if group != roster.id {
         refuse!("The invitation is for another group.");
     }

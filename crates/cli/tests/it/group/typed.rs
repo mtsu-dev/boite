@@ -34,6 +34,8 @@ async fn a_machine_without_a_window_joins_from_its_terminal() {
     let [near, far] = [Core::start(&folders[0]).await, Core::start(&folders[1]).await];
     let [here, there] = [&folders[0], &folders[1]];
     assert_eq!(typed(here, &["group"], "").unwrap(), "this machine belongs to no group");
+    let why = typed(here, &["group", "invite"], "").unwrap_err();
+    assert_eq!(why, "boite-core group: This machine belongs to no group.");
     let made = typed(here, &["group", "create", "Home"], "").unwrap();
     assert!(made.starts_with("group Home, 1 machine, 0 devices\n  * "), "{made}");
     let invite = typed(here, &["group", "invite"], "").unwrap();

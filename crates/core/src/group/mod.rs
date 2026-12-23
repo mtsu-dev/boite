@@ -126,7 +126,7 @@ pub fn routes(routes: &mut Routes) {
         entrust(tx, core_id, |roster| (&mut roster.bots_home, &mut roster.bots_home_rev))
     });
     routes.call::<Leave, _>(leave);
-    routes.call::<Invite, _>(|ctx, _| begin(ctx, join::invite));
+    routes.write::<Invite>(|tx, _| join::invite(tx));
     routes.call::<Join, _>(join::enter);
     clients::routes(routes);
     links::routes(routes);
