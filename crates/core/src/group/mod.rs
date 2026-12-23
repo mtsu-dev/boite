@@ -11,6 +11,7 @@
 //! Two machines that are in no group are [linked](links) by hand, for their agents alone.
 
 pub mod ask;
+mod begin;
 mod bridge;
 mod clients;
 mod join;
@@ -27,6 +28,7 @@ mod view;
 mod visits;
 
 pub use ask::{ROUTE as ASK, first, hear};
+pub use begin::is_entering;
 pub use clients::{admit, end, refuse_removed, sign_in};
 pub use join::{ROUTE as JOIN, unknown, welcome};
 pub use notify::{away, forward, subscribed};
@@ -53,6 +55,7 @@ use api::{
     },
     rules::{Items, MachineId, Origin},
 };
+use begin::{Entering, begin, create, ensure};
 use bridge::Carriers;
 use futures_util::future::join_all;
 use parking_lot::Mutex;
@@ -62,7 +65,7 @@ use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     env,
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    sync::atomic::AtomicUsize,
     time::Duration,
 };
 use tokio::{sync::watch, time::timeout};
@@ -87,35 +90,6 @@ pub struct Live {
     carriers: Carriers,
     /// Rung when a machine or a device may have been sent away.
     changed: watch::Sender<()>,
-}
-
-/// Whatever takes this machine into a group holds one. The doors of a group are open meanwhile, for what the others hear
-/// first of a machine is where they find it.
-struct Entering(&'static App);
-
-impl Entering {
-    fn new(app: &'static App) -> Self {
-        app.group.entering.fetch_add(1, Relaxed);
-        Self(app)
-    }
-}
-
-impl Drop for Entering {
-    fn drop(&mut self) {
-        self.0.group.entering.fetch_sub(1, Relaxed);
-        self.0.reach.asked.notify_one();
-    }
-}
-
-pub fn is_entering(app: &App) -> bool {
-    app.group.entering.load(Relaxed) > 0
-}
-
-/// Does what starts a group where there is none.
-async fn begin<T>(ctx: Ctx, write: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
-    let _entering = Entering::new(ctx.app);
-    ctx.app.reach.opened().await;
-    ctx.app.write_for(ctx.caller, Some(ctx.client), write)
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -192,35 +166,6 @@ fn group_name(name: &str) -> Result<String> {
         return Err(Error::Invalid("name: expected 1 to 80 characters".into()));
     }
     Ok(name.into())
-}
-
-/// Starts a group of this machine alone: the only one that ever lets itself in.
-fn create(tx: &mut Tx, name: String) -> Result<Roster> {
-    let (keys, id) = (&tx.app.keys, roster::new_id());
-    let own = MachineId(keys.id.clone());
-    let admit = Admission::new(keys, &roster::admits_machine(&id, &own.0, 1));
-    let member = Member { card: card(tx, tx.app)?, epoch: 1, admit, rev: 1, removed: false };
-    let roster = Roster {
-        id,
-        name,
-        name_rev: None,
-        settings_home: None,
-        settings_home_rev: None,
-        bots_home: None,
-        bots_home_rev: None,
-        founder: own.clone(),
-        cores: BTreeMap::from([(own.0, member)]),
-        devices: BTreeMap::new(),
-        device_keys: BTreeMap::new(),
-        origins: BTreeMap::new(),
-    };
-    keep(tx, Some(&roster))?;
-    Ok(roster)
-}
-
-/// The list of this machine, which has one from now on.
-fn ensure(tx: &mut Tx) -> Result<Roster> {
-    roster(tx)?.map_or_else(|| create(tx, roster::named(&server::machine_name(), 80, "Boite")), Ok)
 }
 
 /// Changes the list in the name of this machine. `change` is told the count of what it writes.
