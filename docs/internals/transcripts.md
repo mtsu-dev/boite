@@ -77,8 +77,8 @@ Under `<data dir>/transcripts/`:
   writes to it, it has a WAL checkpointed from a Worker, as the journal does;
   closed, it is one file with a rollback journal again. Reads open it
   read-only until something is archived: a preview leaves no file beside it.
-  One its core did not close is opened to write at the first read, which mends
-  it.
+  One that its core did not close is opened to write at the first read, which
+  mends it.
 
 A record is `{ "k": <kind>, "t": <time when the source gives one>, ... }`.
 The kinds include `user`, `assistant`, `reasoning`, `call`, `result`, `usage`,

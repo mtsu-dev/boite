@@ -177,8 +177,8 @@ export class TranscriptStore {
   }
 
   /**
-   * The index to read from: opened read-only until something is written, so a preview changes nothing on disk. One its
-   * core did not close, or that a power cut left without its tables, is opened to write instead, which mends it:
+   * The index to read from: opened read-only until something is written, so a preview changes nothing on disk. One that
+   * its core did not close, or a power cut left without its tables, is opened to write instead, which mends it:
    * Apple's SQLite cannot read an index in WAL mode whose WAL is gone. Call after `exists()`.
    */
   get read(): Database {

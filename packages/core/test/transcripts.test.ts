@@ -449,12 +449,23 @@ test('Classic compacts a deleted conversation after 7 days, keeps its usage, and
   await harness.core.transcripts.run();
   expect(harness.core.transcripts.progress()).toMatchObject({ compacted: 0, erased: 0, lastError: null });
 
+  const { store } = harness.core.transcripts;
+  const before = ['index.db', 'index.db-wal'].map(name => ({ path: join(store.dir, name), bytes: readFileSync(join(store.dir, name)) }));
+
   // Delete mode erases what is compacted 7 days after the deletion; the turns stay in the index.
   await client.call('settings.set', { transcriptStorage: { mode: 'delete' } });
   await harness.core.transcripts.run();
   expect(await client.call('transcripts.list', {})).toEqual([]);
   expect((await client.call('transcripts.read', { conversation: threadId })).records).toEqual([]);
   expect(readdirSync(join(harness.dataDir, 'transcripts', 'sessions'))).toEqual([]);
+
+  // A power cut can undo what the index says of it, its files gone: the next pass erases it again.
+  store.close();
+  for (const { path, bytes } of before) writeFileSync(path, bytes);
+  expect(await client.call('transcripts.list', {})).toHaveLength(1);
+  await harness.core.transcripts.run();
+  expect(harness.core.transcripts.progress()).toMatchObject({ erased: 1, lastError: null });
+  expect(await client.call('transcripts.list', {})).toEqual([]);
   const db = index();
   try {
     const turns = db.query('SELECT usage FROM turns WHERE thread_id = ?').all(threadId) as { usage: string | null }[];

@@ -19,7 +19,10 @@ export function blobPath(dir: string, sha: string, ext: string): string {
   return join(dir, sha.slice(0, 2), `${sha}.${ext}`);
 }
 
-/** Resolves once the disk has a file, under the name it has now. The wait is off this thread. */
+/**
+ * Resolves once the disk has a file, waited for off this thread. Called after a rename, it keeps the new name, and a
+ * folder just made for it, without a sync of that folder: checked on ext4 and btrfs.
+ */
 export async function syncFile(path: string): Promise<void> {
   const file = await open(path, 'r+');
   try { await file.sync(); } finally { await file.close(); }
