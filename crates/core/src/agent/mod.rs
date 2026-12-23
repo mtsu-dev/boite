@@ -67,6 +67,12 @@ pub fn command(app: &App, path: OsString) -> Result<Env> {
     Ok(vec![("PATH".into(), text(&path)), (env::CORE.into(), text(app.program.as_os_str()))])
 }
 
+/// The program of an agent for the host. The echo is this very program, and the host starts what it runs itself: no
+/// installer has to replace that one.
+pub fn on_host(app: &App, program: String) -> String {
+    if *app.program.as_os_str() == *program { String::new() } else { program }
+}
+
 fn place(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Place> {
     let thread = view.get::<Thread>(thread_id)?;
     let project = crate::projects::of(view, &thread)?;

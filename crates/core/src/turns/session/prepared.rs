@@ -74,13 +74,14 @@ impl Begun {
             scratch: accounts::scratch(&session.quirks, session.home.as_deref()),
             ..Spec::default()
         };
-        let spec = match protocol {
+        let mut spec = match protocol {
             Protocol::Dsh => dsh::enclose(app, tx, thread, session, spec)?,
             _ => spec,
         };
         write_all(&launch.files, |text| text.contains(TOKEN).then(|| text.replace(TOKEN, &token)))?;
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let program = (spec.program.clone(), line);
+        spec.program = agent::on_host(app, spec.program);
         Ok(Self {
             id,
             token,

@@ -4,7 +4,7 @@
 //! kept. It ends with the answer, or as soon as nobody waits for one.
 
 use crate::{
-    App, accounts, attachments,
+    App, accounts, agent, attachments,
     errand::{Errand, Said, patience},
     error::{Error, Result, refuse},
     gateway,
@@ -83,6 +83,7 @@ fn launch(
     let Launch { program, args, env, .. } = protocol.launch(&session);
     let scratch = accounts::scratch(&session.quirks, session.home.as_deref());
     let env = [env, own].concat();
+    let program = agent::on_host(app, program);
     let spec = Spec { program, args, env, cwd: session.cwd.clone(), scratch, ..Spec::default() };
     let mut errand = Errand::with(app, account.id, spec)?;
     // It renews a login as it starts, and may have answered before that is done.
