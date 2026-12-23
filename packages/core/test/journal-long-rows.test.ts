@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message, Turn } from '@boite/contracts';
-import { answerBefore, saidBetween } from '../src/agents/said.ts';
+import { replyBefore } from '../src/agents/memory.ts';
+import { saidBetween } from '../src/agents/said.ts';
 import { transcript, transcriptAhead, type Place } from '../src/coordination-lookup.ts';
 import { Journal } from '../src/journal.ts';
 import { compactedMessages } from '../src/journal/thread-stats.ts';
@@ -102,14 +103,14 @@ test('entries with the same date keep their row order, and `before` leaves out i
 
 test('the answer a user replied to is found without reading the turns before it', () => {
   longThread(hour => hour < 8);
-  expect(answerBefore(journal.db, 'thr_a', 0)).toBeNull();
+  expect(replyBefore(journal.db, 'thr_a', 0)).toBeNull();
   say('picture', 'trn_8', 8 * HOUR + 900, '', { parts: [{ type: 'file', name: 'a.txt', mimeType: 'text/plain', data: 'aGk=' }] });
   breakOld();
-  expect(answerBefore(journal.db, 'thr_a', 9 * HOUR)?.created_at).toBe(8 * HOUR + 500);
+  expect(replyBefore(journal.db, 'thr_a', 9 * HOUR)?.created_at).toBe(8 * HOUR + 500);
   // Queued while the turn before was still answering: only what was written by then counts.
   turn('trn_queued', 9 * HOUR + 400, { startedAt: 9 * HOUR + 1_000 });
   say('ask_queued', 'trn_queued', 9 * HOUR + 400, 'and this?', { role: 'user' });
-  expect(answerBefore(journal.db, 'thr_a', 9 * HOUR + 400)?.created_at).toBe(8 * HOUR + 500);
+  expect(replyBefore(journal.db, 'thr_a', 9 * HOUR + 400)?.created_at).toBe(8 * HOUR + 500);
 });
 
 test('the night reads the messages of its hours, quiet turns and compactions left out', () => {

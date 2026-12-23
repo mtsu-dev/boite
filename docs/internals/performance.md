@@ -244,9 +244,7 @@ On a 17 GB journal whose disk took 10 to 15 ms per page, the length of a stall
 is the number of 4 KiB pages one tick reads. On 2026-12-23, counting them on a
 synthetic 157 MB journal (heavy rows up to 10 MB, 4 expired families) named the
 work that read the most in one go: the purge of the 4 families (13,806 pages in
-one transaction), an incremental vacuum tick (4,066), a mochi's memory pass,
-which looked for the answer before its turn by date and so read its whole
-thread twice after each turn (3,322 on a 6.4 MB thread), the pass that moves old
+one transaction), an incremental vacuum tick (4,066), the pass that moves old
 pictures (2,598 for a 10 MB row), the statistics of the search index's own
 tables (2,465), and requests that read a whole conversation. Each now reads
 less, goes in slices or has its rows [read ahead by a
@@ -259,7 +257,6 @@ cache on a Windows machine, the longest the loop was held went:
 | Incremental vacuum, one tick | 2,714 ms | 70 ms |
 | Old pictures, a 2.4 MB row | 970 ms | 24 ms |
 | Planner statistics | 286 ms | 31 ms |
-| Memory pass, the answer before | 190 ms | 3 ms |
 | Page of another agent's conversation | 185 ms | 4 ms |
 | `threads.stats`, first count | 174 ms | 10 ms |
 | `files.changes` | 141 ms | 18 ms |

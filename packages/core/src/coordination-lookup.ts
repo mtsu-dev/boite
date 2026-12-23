@@ -183,6 +183,7 @@ export function transcript(db: Database, threadId: string, limit: number, before
   }
   return { entries: entries.reverse(), more: entries.length === limit && next < places.length };
 }
+
 /** Up to `TRANSCRIPT_ENTRY_PAGE` characters of one entry's text from `offset`, its whole `length`, and `next` while some remain. */
 function transcriptEntry(db: Database, threadId: string, id: string, offset: number, held?: Held, sanitize?: (value: string) => string): { entries: AgentTranscriptEntry[]; more: boolean } {
   const row = db.query('SELECT id, role, parts, created_at FROM messages WHERE id = ? AND thread_id = ?').get(id, threadId) as Row | null;

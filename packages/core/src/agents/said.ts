@@ -1,15 +1,14 @@
 /**
- * What a memory pass and a tidy read of a mochi's conversation. A mochi keeps
- * one thread for months, hundreds of MB of tool output, and the date of a
- * message sits behind its parts: asked by date alone, SQLite read the whole
- * thread, twice, after each of its turns. Only the user's messages have an
- * index by date, so the answers are found through their turns, newest first
- * (`turns_by_thread_queue`), and the turns further back are never opened.
+ * What a tidy reads of a mochi's conversation. A mochi keeps one thread for
+ * months, hundreds of MB of tool output, and the date of a message sits behind
+ * its parts: asked by date alone, SQLite reads the whole thread. Only the
+ * user's messages have an index by date, so the answers are found through
+ * their turns, newest first (`turns_by_thread_queue`), and the turns further
+ * back are never opened.
  */
 import type { Database } from 'bun:sqlite';
 
-interface Answer { parts: string; created_at: number }
-interface SaidRow extends Answer { role: 'user' | 'assistant' }
+interface SaidRow { role: 'user' | 'assistant'; parts: string; created_at: number }
 
 /** A picture or an artifact can still join a turn this long after it ended. */
 const LATE_MS = 3_600_000;
@@ -21,17 +20,6 @@ function turnsBack(db: Database, threadId: string, far: (turnId: string) => bool
   try {
     for (const { id } of turns.iterate(threadId) as Iterable<{ id: string }>) if (far(id)) return;
   } finally { turns.finalize(); }
-}
-
-/** The last answer written before `at`, pictures and artifacts published alone left out. */
-export function answerBefore(db: Database, threadId: string, at: number): Answer | null {
-  const last = db.query(`SELECT parts, created_at FROM messages
-    WHERE thread_id = ? AND turn_id = ? AND role = 'assistant' AND created_at < ?
-    AND NOT (json_array_length(parts) = 1 AND json_extract(parts, '$[0].type') IN ('artifact', 'file'))
-    ORDER BY created_at DESC, rowid DESC LIMIT 1`);
-  let answer: Answer | null = null;
-  turnsBack(db, threadId, id => (answer = last.get(threadId, id, at) as Answer | null) !== null);
-  return answer;
 }
 
 /** What the user and the mochi said from `since` to `until`, newest first, its quiet turns and its compactions left out. */
