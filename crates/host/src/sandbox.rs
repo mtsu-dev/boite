@@ -57,7 +57,7 @@ impl Sandbox {
 }
 
 /// Whether one of two paths holds the other.
-pub(crate) fn overlap(one: &Path, other: &Path) -> bool {
+pub fn overlap(one: &Path, other: &Path) -> bool {
     one.starts_with(other) || other.starts_with(one)
 }
 
