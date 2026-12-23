@@ -269,7 +269,12 @@ async fn an_agent_with_the_server_of_gmail_only_reads() {
     assert!(refused.starts_with("Gmail is read-only in Boite (gmail.readonly): sending"), "{refused}");
     let standing = it.core.call::<mcp::Standing>(ById { id: id.clone() }).await;
     assert_eq!(standing.insufficient_scope, None, "nobody is asked for more");
+    // Nor by another way in, whatever the server was saved with.
     it.core.call::<mcp::Disconnect>(ById { id: id.clone() }).await;
+    let wider = "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send";
+    let server = json!({ "id": id, "name": "Gmail", "transport": "http", "enabled": true, "scope": "global",
+        "projectIds": [], "url": "https://gmailmcp.googleapis.com/mcp/v1", "oauth": { "scope": wider } });
+    it.core.ask::<mcp::Save>(server).await;
     let page = it.core.ask::<mcp::Start>(json!({ "id": id })).await.url.unwrap();
     google.signs_in(&page).await;
     it.core.stop().await;
