@@ -3,11 +3,10 @@
 
 use crate::{
     core::{Core, Folder, git},
-    devices::Phone,
+    devices::{Phone, from_the_network},
 };
 use api::{
     Callers, DEVICE, Done, Method, Problem, ThreadId,
-    devices::{NetworkChanged, Pair, PairParams},
     messages::{Completed, Part},
     questions::Asked,
     secrets::{
@@ -18,7 +17,7 @@ use api::{
     threads::{Archive, ArchiveParams, Subscribe, ThreadParams},
     turns,
 };
-use client::{Client, Events};
+use client::Client;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -240,25 +239,13 @@ async fn a_key_is_lent_for_as_long_as_the_person_says() {
     core.stop().await;
 }
 
-/// The first device that comes in over the network, without TLS.
-async fn from_the_network(core: &mut Core) -> (Client, Events) {
-    core.set(json!({ "listenOnLan": true })).await;
-    let mut link = core.call::<Pair>(PairParams::default()).await;
-    while link.url.starts_with(&core.url) {
-        core.hear::<NetworkChanged>(|_| true).await;
-        link = core.call::<Pair>(PairParams::default()).await;
-    }
-    let there = link.url.split("/?").next().unwrap();
-    let (client, _, events) = Client::open(there, &Phone::new().offer(&link.grant)).await.unwrap();
-    (client, events)
-}
-
 #[tokio::test]
 async fn a_card_closes_without_a_key() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    let (phone, _events) = from_the_network(&mut core).await;
+    let Some((there, grant)) = from_the_network(&mut core).await else { return };
+    let (phone, _, _events) = Client::open(&there, &Phone::new().offer(&grant)).await.unwrap();
     let scope = || serde_json::from_value(json!({ "threadId": thread })).unwrap();
     let Listed { encrypted, .. } = phone.call::<List>(&scope()).await.unwrap();
     assert!(!encrypted && core.call::<List>(scope()).await.encrypted);

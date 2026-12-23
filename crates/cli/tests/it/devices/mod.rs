@@ -29,7 +29,7 @@ use ring::{
 use serde_json::json;
 use std::{
     io::{Read, Write},
-    net::TcpStream,
+    net::{SocketAddr, TcpStream, UdpSocket},
 };
 use tokio::task::{JoinSet, spawn_blocking};
 
@@ -241,20 +241,36 @@ pub fn knock(address: &str, headers: &str) -> u16 {
     }
 }
 
+/// Where the network reaches a core that listens to it, and what lets a device in there. A core leaves link-local
+/// addresses out: on a machine that has no other, there is nothing to test, and it says so.
+pub async fn from_the_network(core: &mut Core) -> Option<(String, String)> {
+    // Nothing is sent: the system picks the address that it would speak from.
+    let own = UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
+        socket.connect("192.0.2.1:9")?;
+        socket.local_addr()
+    });
+    if !matches!(own, Ok(SocketAddr::V4(own)) if !own.ip().is_link_local() && !own.ip().is_loopback()) {
+        eprintln!("skipped: this machine is on no network");
+        return None;
+    }
+    core.set(json!({ "listenOnLan": true })).await;
+    loop {
+        let link = core.call::<Pair>(PairParams::default()).await;
+        if !link.url.starts_with(&core.url) {
+            return Some((link.url.split("/?").next().unwrap().into(), link.grant));
+        }
+        core.hear::<NetworkChanged>(|_| true).await;
+    }
+}
+
 #[tokio::test]
 async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let port = core.url.rsplit_once(':').unwrap().1.to_string();
-    core.set(json!({ "listenOnLan": true })).await;
-    let mut link = core.call::<Pair>(PairParams::default()).await;
-    while link.url.starts_with(&core.url) {
-        core.hear::<NetworkChanged>(|_| true).await;
-        link = core.call::<Pair>(PairParams::default()).await;
-    }
-    let there = link.url.split("/?").next().unwrap().to_string();
+    let Some((there, grant)) = from_the_network(&mut core).await else { return };
     let address = there.strip_prefix("http://").unwrap().to_string();
-    let (_, welcome, mut events) = Client::open(&there, &Phone::new().offer(&link.grant)).await.unwrap();
+    let (_, welcome, mut events) = Client::open(&there, &Phone::new().offer(&grant)).await.unwrap();
     assert_eq!(format!("http://{}:{port}", welcome.core.endpoint.host), there);
 
     assert!(!shut_down(&there, &core.token), "not from there, even with the token of the owner");
