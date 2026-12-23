@@ -11,7 +11,7 @@ mod heard;
 pub use super::operations::*;
 pub use heard::{Said, answered, closed, hear, is_sealed, listen, named, sealed, whole_body};
 
-use super::{bridge, keep, roster, roster::Member, seal, visits};
+use super::{bridge, keep, quota::Turn, roster, roster::Member, seal, visits};
 use crate::{
     App,
     error::{Error, Result, log},
@@ -41,6 +41,8 @@ const LATER: Duration = Duration::from_secs(1);
 /// How far the clocks of two machines may be apart. One that is further is told the time, and says that one.
 const APART: Duration = Duration::from_secs(60);
 const CLOCK: &str = "clock";
+/// What a question comes to that another machine turned away for its [quota](super::quota).
+pub const TOO_MUCH: &str = "this machine asked too much this minute";
 /// How long that is at most, in milliseconds.
 const LONGEST: u64 = 61_000;
 
@@ -126,9 +128,11 @@ impl Asked {
         Time::now().0.abs_diff(self.at.0) <= APART.as_millis() as u64
     }
 
-    /// Whether nobody said this before.
-    pub fn is_first(&self, app: &App) -> bool {
-        app.door.lock().is_new(format!("asked {} {}", self.from, self.nonce), self.at + APART)
+    /// Whether it is heard now, from one that may ask for `most` in a minute.
+    pub fn turn(&self, app: &App, most: u32) -> Turn {
+        // As long as it is fresh, and a second more: that was looked at a moment ago.
+        let long = APART + Duration::from_secs(1);
+        app.group.askers.lock().entry(self.from.clone()).or_default().hear(&self.nonce, self.at, long, most)
     }
 }
 
@@ -136,6 +140,11 @@ impl Reply {
     /// The time here, for a question that is not [fresh](Asked::is_fresh).
     pub fn clock() -> Self {
         Self { error: Some(CLOCK.into()), now: Some(Time::now()), ..Self::default() }
+    }
+
+    /// For one that asked for too much in this minute.
+    pub fn later(wait: Duration) -> Self {
+        Self { error: Some("peer rate limit".into()), retry_ms: Some(wait.as_millis() as u64), ..Self::default() }
     }
 
     /// What the machine with the key `theirs` answers to the question that this nonce names.
@@ -169,7 +178,7 @@ pub async fn ask_within<O: Operation>(
     let (id, name) = (&member.card.core_id, &member.card.name);
     let away = |error| Error::Unavailable(format!("{name} does not answer: {error:#}"));
     let payload = to_raw_value(body)?;
-    for _ in 0..2 {
+    for is_last in [false, true] {
         let payload = payload.clone();
         let said = if member.is_linked() {
             bridge::put(app, member, O::NAME, payload, limit).await
@@ -177,7 +186,7 @@ pub async fn ask_within<O: Operation>(
             put(app, member, O::NAME, payload, limit).await
         };
         let (status, reply) = said.map_err(away)?;
-        if status == StatusCode::TOO_MANY_REQUESTS && limit > LIMIT {
+        if status == StatusCode::TOO_MANY_REQUESTS && limit > LIMIT && !is_last {
             // Nothing was done, and what takes long can wait for the next minute.
             sleep(Duration::from_millis(reply.retry_ms.unwrap_or(LONGEST)).min(Duration::from_millis(LONGEST))).await;
             continue;
@@ -193,10 +202,13 @@ pub async fn ask_within<O: Operation>(
         return match reply.error {
             None => Ok(serde_json::from_str(reply.result.as_deref().map_or("null", RawValue::get))?),
             Some(error) if status == StatusCode::BAD_REQUEST => Err(Error::Refused(error)),
+            Some(_) if status == StatusCode::TOO_MANY_REQUESTS => {
+                Err(Error::Unavailable(format!("{name}: {TOO_MUCH}")))
+            }
             Some(error) => Err(Error::Unavailable(format!("{name}: {error}"))),
         };
     }
-    Err(away(anyhow!("it took this for a question of another time, or for one too many")))
+    Err(away(anyhow!("it took this for a question of another time")))
 }
 
 /// A machine that is still in says that this one is out.

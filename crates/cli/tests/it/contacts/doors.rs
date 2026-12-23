@@ -175,6 +175,22 @@ async fn what_a_contact_said_is_heard_once() {
     assert_eq!(answers[..6], [403; 6]);
 }
 
+/// Whoever heard a question that was turned away could say it again a minute later, and spend that minute for Bob.
+#[tokio::test]
+async fn what_a_contact_asked_too_much_is_not_heard_later() {
+    let (ada, mut bob, road) = over_a_road().await;
+    ada.open(&bob, true).await;
+    bob.until(|state| state["contacts"][0]["offers"].as_array().is_some_and(|all| all.len() == 1)).await;
+    road.cut(&mut bob).await;
+    let mut asked = 0;
+    while list(&bob).await["unavailable"] == json!([]) {
+        asked += 1;
+        assert!(asked <= 120, "he is still answered");
+    }
+    assert!(asked > 80, "he may ask more than {asked} times in a minute");
+    assert_eq!(knock(&ada.core().url, &road.last(ASK)), 403);
+}
+
 /// An agent that names a conversation of its own machine asks no contact for it.
 #[tokio::test]
 async fn an_address_here_costs_a_contact_nothing() {

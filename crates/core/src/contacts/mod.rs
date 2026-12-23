@@ -211,7 +211,6 @@ struct Peer {
     news: Arc<Notify>,
     /// How far its clock is ahead of this one, in milliseconds.
     ahead: i64,
-    often: ask::Often,
     full: Option<messages::Full>,
 }
 

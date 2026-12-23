@@ -174,6 +174,9 @@ one takes over from, so its words and its signed texts change in neither.
   `group/ask.rs` signs and seals it and tries every address with the same nonce,
   so it is done once at most. An answer can get lost, so an operation has to bear
   being asked again.
+- What one may ask in a minute is counted in `group/quota.rs`, for a machine and
+  for a contact alike. Leaving the group or ending the link starts no new minute,
+  and what was turned away is not heard when it is said again.
 - What waits for a machine leaves by `Timer::Visit` (`group/visits.rs`), one row
   a machine, set by `group::call` in the change that makes something wait. A
   visit tells the list, then what waits (`tell`), and takes the row away when

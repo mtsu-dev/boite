@@ -19,7 +19,7 @@ pub mod links;
 mod merge;
 mod notify;
 mod operations;
-mod quota;
+pub mod quota;
 pub mod readers;
 mod roster;
 pub mod seal;
@@ -60,7 +60,7 @@ use begin::{Entering, begin, create, ensure};
 use bridge::Carriers;
 use futures_util::future::join_all;
 use parking_lot::Mutex;
-use quota::Quota;
+use quota::{Asker, Quota};
 use roster::{Admission, Card, Served};
 use serde_json::json;
 use std::{
@@ -83,6 +83,9 @@ const FAREWELL: Duration = Duration::from_secs(6);
 #[derive(Default)]
 pub struct Live {
     pub peers: Mutex<HashMap<String, Peer>>,
+    /// What each machine and each contact asked for lately. Whoever leaves the group stays in it: what they said could
+    /// still be said again.
+    askers: Mutex<HashMap<String, Asker>>,
     invited: Mutex<HashMap<String, join::Invited>>,
     /// How many machines came with an invitation.
     came: Mutex<Quota>,

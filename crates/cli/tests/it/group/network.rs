@@ -1,17 +1,20 @@
 //! Where the machines of a group find one another, and how often one may ask something of another.
 
-use super::{AsItIs, join};
+use super::{AsItIs, join, until};
 use crate::{
+    contacts::doors::{ASK, Road},
     core::{Core, Folder, soon},
-    devices::{Phone, refusal},
+    devices::{Phone, knock, refusal},
+    links::{self, app},
 };
 use api::{
     Empty, code,
     core::Hello,
     group::{Create, GetTicket, Invite, Join, JoinParams, Leave, MachineParams, NameParams, TicketParams},
-    talk::{Check, ListContacts},
+    talk::{Check, ListContacts, Read},
 };
 use client::Client;
+use futures_util::future::join_all;
 use host::network::{Leads, addresses};
 use serde_json::json;
 use std::net::{TcpListener, TcpStream};
@@ -71,35 +74,59 @@ async fn machines_find_one_another_over_ipv6() {
     guest.call::<Check>(MachineParams { core_id: host_id }).await;
 }
 
-/// Whoever asks too much is told so, and is heard again a minute later.
-async fn crowded(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
-    join(&mut far, &mut near).await;
+/// Whoever asks too much is told so, and is heard again a minute later. Its agents hear what it `says` of that.
+async fn crowded(mut near: Core, mut far: Core, folders: &[Folder; 2], says: &str) {
+    let (far_id, _) = join(&mut far, &mut near).await;
     let thread_id = near.thread(&folders[0]).await.id;
     near.set(json!({ "coordinationReach": "group" })).await;
+    // What stands before a machine is one more address of it, once a page was opened there.
+    let road = Road::by("127.0.0.2", &far.url).await.ok();
+    if let Some(Road { url, .. }) = &road {
+        let page = format!("Host: {}\r\nOrigin: {url}", url.strip_prefix("http://").unwrap());
+        far.set(json!({ "browserOrigins": [url] })).await;
+        let [here, there] = [&near, &far].map(|core| core.url.strip_prefix("http://").unwrap().to_string());
+        assert_eq!(knock(&there, &page), 4001);
+        until(&mut near, |_| knock(&here, &page) == 4001).await;
+    }
+
+    let list = json!({ "threadId": thread_id });
     let mut asked = 0;
-    let unheard = loop {
-        let found = near.ask::<AsItIs<ListContacts>>(json!({ "threadId": thread_id })).await;
-        asked += 1;
-        match found["unavailable"].as_array() {
-            Some(names) if !names.is_empty() => break names.len(),
-            _ => assert!(asked <= 120, "it is still answered"),
+    loop {
+        // A few at once, as its agents would.
+        let found = join_all((0..8).map(|_| near.ask::<AsItIs<ListContacts>>(list.clone()))).await;
+        let answered = found.iter().filter(|found| found["unavailable"] == json!([])).count();
+        asked += answered;
+        assert!(asked <= 600, "it is still answered");
+        if answered < found.len() {
+            break;
         }
+    }
+    assert!(asked > 480, "a machine has more than {asked} questions in a minute");
+
+    // It says so for itself, so nobody else is asked to reach it: no other address of it, and no app.
+    let (_app, mut asks) = app(&near, &far_id).await;
+    let before = road.as_ref().map(|road| road.times(ASK));
+    let page = json!({ "threadId": thread_id, "target": { "coreId": far_id, "threadId": thread_id } });
+    let refused = tokio::select! {
+        refused = near.refused::<Read>(page) => refused.message,
+        _ = links::asked(&mut asks) => panic!("the app is asked"),
     };
-    assert_eq!(unheard, 1);
-    assert!(asked > 80, "a machine has more than {asked} questions in a minute");
+    assert!(refused.ends_with(says), "{refused}");
+    assert_eq!(road.as_ref().map(|road| road.times(ASK)), before);
 }
 
 #[tokio::test]
 async fn a_machine_that_asks_too_much_waits() {
     let folders = [Folder::new(), Folder::new()];
-    crowded(Core::start(&folders[0]).await, Core::start(&folders[1]).await, &folders).await;
+    let (near, far) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    crowded(near, far, &folders, ": this machine asked too much this minute").await;
 }
 
 #[tokio::test]
 async fn a_machine_that_did_not_change_yet_waits_too() {
     let folders = [Folder::new(), Folder::new()];
     let Some(shipped) = Core::shipped(&folders[0]).await else { return };
-    crowded(shipped, Core::start(&folders[1]).await, &folders).await;
+    crowded(shipped, Core::start(&folders[1]).await, &folders, " did not answer the read").await;
 }
 
 #[tokio::test]
