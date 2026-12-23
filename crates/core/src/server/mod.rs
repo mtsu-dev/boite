@@ -18,7 +18,7 @@ mod who;
 use crate::{
     App,
     artifacts::views,
-    browser, contacts, desktop,
+    aside, browser, contacts, desktop,
     disk::write_private,
     error::{Error, log},
     gateway,
@@ -442,9 +442,9 @@ impl Server {
         reply(StatusCode::ACCEPTED, &json!({ "ok": true, "pid": self.info.pid }))
     }
 
-    /// Whether a turn runs or waits to, or something that an agent left running does.
+    /// Whether a turn runs or waits to, something that an agent left running does, or a side question is answered.
     fn is_busy(&self) -> bool {
         let is_quiet = self.app.read(|view| Ok(turns::is_quiet(view)? && turns::schedule(view)?.queued.is_empty()));
-        !is_quiet.unwrap_or(false)
+        !is_quiet.unwrap_or(false) || aside::is_asked(self.app)
     }
 }

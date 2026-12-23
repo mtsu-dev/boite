@@ -1,6 +1,9 @@
 //! What a conversation does beside its turns, and between them.
 
-use crate::core::{Core, Folder, script, sh, soon, words};
+use crate::{
+    core::{Core, Folder, script, sh, soon, words},
+    restarts,
+};
 use api::{
     ThreadId,
     activity::{Activity, ActivityChanged, ControlActivity, SetActivity},
@@ -69,7 +72,18 @@ async fn a_side_question_can_fail_or_be_cancelled() {
         let refused = core.client.call::<AskAside>(&aside(thread.id, request, question)).await.unwrap_err();
         assert_eq!((refused.code, refused.data.unwrap()["field"].take()), (code, json!(field)));
     }
+    // It is work too, and ends with its conversation.
+    core.call::<AskAside>(aside(thread.id, "three", "What?\n/aside /slow 60000\n/aside a b")).await;
+    let pid = fs::read(folder.data().join("core.json")).unwrap();
+    let pid = serde_json::from_slice::<Value>(&pid).unwrap()["pid"].clone();
+    let idle = format!("/shutdown-if-idle?pid={pid}");
+    assert_eq!(restarts::told(&core, "POST", &idle, "127.0.0.1", &core.token), 409);
+    let wrong = AsideParams { thread_id: thread.id, request_id: "question-wrong".into() };
+    core.call::<CancelAside>(wrong).await;
     core.ask::<Archive>(json!({ "threadId": thread.id })).await;
+    let told = core.hear::<AsideAnswered>(|_| true).await;
+    let why = told.error.unwrap();
+    assert!(told.request_id == "question-three" && why.contains("cancelled"), "{why}");
     let refused = core.client.call::<AskAside>(&aside(thread.id, "one", "What?")).await.unwrap_err();
     assert_eq!((refused.code, refused.data.unwrap()["field"].take()), (code::REFUSED, json!("archived")));
     core.stop().await;

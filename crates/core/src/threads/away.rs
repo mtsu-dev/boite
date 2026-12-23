@@ -7,7 +7,7 @@ use super::{family, new::created, row, shown};
 use crate::{
     agent::{self, door},
     artifacts::previews,
-    asks, attachments, browser, checkpoints, contacts, council, desktop,
+    aside, asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
     goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
@@ -173,6 +173,7 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
 
 /// Closes what a conversation has open beside its turns.
 fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    aside::put_away(tx, thread)?;
     door::close(tx, thread)?;
     secrets::conversation_over(tx, thread)?;
     terminals::close_all(tx, thread);
@@ -261,7 +262,6 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
 pub(super) fn removed(tx: &mut Tx, id: ThreadId, undoable: Option<bool>) -> Result<()> {
     tx.remove::<Thread>(id)?;
     afar::stir(tx, id)?;
-    tx.then(move |app| drop(app.asides.lock().remove(&id)));
     tx.emit(&Removed { thread_id: id, undoable });
     Ok(())
 }
