@@ -105,14 +105,12 @@ async fn children_run_on_what_the_owner_allows() {
     };
     core.ask::<team::Configure>(config(true)).await;
     let task = |by: &str, name: &str| json!({ "threadId": parent.id, "task": "x", "requestId": name, by: name });
-    for (by, name, profile, model) in [
-        ("title", "x", "conversation", None),
-        ("profileId", "big", "big", Some("echo")),
-        ("model", "ech", "echo/echo", Some("echo")),
-    ] {
+    for (by, name, profile) in
+        [("title", "x", "conversation"), ("profileId", "big", "big"), ("model", "ech", "echo/echo")]
+    {
         let child = core.ask::<team::Spawn>(task(by, name)).await;
         let ran = child.thread.read().unwrap().model;
-        assert_eq!((&*child.profile_id, ran.as_deref()), (profile, model), "{by}");
+        assert_eq!((&*child.profile_id, ran.as_deref()), (profile, Some("echo")), "{by}");
     }
     core.ask::<team::Configure>(config(false)).await;
     let why = core.refused::<team::Spawn>(task("model", "echo")).await.message;
@@ -254,11 +252,11 @@ async fn an_agent_leads_its_team_from_a_terminal() {
     let said = core.answer(parent, &commands(lines)).await;
     let child = core.ask::<team::Get>(json!({ "threadId": parent })).await.agents[0].thread.read().unwrap().id;
     for expected in [
-        &format!("agent: {child}\nmodel: echo/default context=light (this conversation)\nstatus: "),
+        &format!("agent: {child}\nmodel: echo/echo context=light (this conversation)\nstatus: "),
         "\nIts result comes back to you as a message. Keep working or end your turn; do not poll.\nstate: needs_input\n",
         &format!("  asks (blocked): \"now?\"; answer: boite send {child} \"<answer>\"\n"),
         "subagents: on; 1 running, 0 waiting, 0 done, 0 failed, 0 stopped\n",
-        " echo/default context=light \"Helper\"\n",
+        " echo/echo context=light \"Helper\"\n",
         "\nResults arrive as messages: keep working or end your turn, do not poll.\n",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");

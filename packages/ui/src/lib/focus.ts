@@ -104,7 +104,7 @@ export function reachField(event: MouseEvent, card: HTMLElement | undefined, fie
 }
 
 /**
- * A segmented choice is one radio group, as the thread list's view switch (`ViewSwitch.svelte`):
+ * A segmented choice is one radio group, as Settings' `.segmented` tracks:
  * one Tab stop on the value in use, the arrows pick the next one and keep the focus on it.
  * A disabled option is stepped over. With `pick` false the arrows only move the focus, for a
  * choice whose pick starts something heavy, such as a download. Home and End go to the first and the last.

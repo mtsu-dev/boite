@@ -77,14 +77,15 @@ impl Core {
         Self::run(command, folder, env).await
     }
 
-    /// The Boite that this one takes over from, where it is installed: it has to get on with it.
+    /// The Boite that this one takes over from, where it is installed, or where `BOITE_SHIPPED_CORE` says: it has to
+    /// get on with it.
     pub async fn shipped(folder: &Folder) -> Option<Self> {
         Self::shipped_with(folder, []).await
     }
 
     pub async fn shipped_with(folder: &Folder, own: impl IntoIterator<Item = (&str, String)>) -> Option<Self> {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        let program = home.join(".local/lib/boite/boite-core");
+        let installed = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/lib/boite/boite-core"));
+        let program = std::env::var_os("BOITE_SHIPPED_CORE").map(PathBuf::from).or_else(installed)?;
         let nowhere = "http://127.0.0.1:9";
         let mut command = Command::new(&program);
         command.args(["--port", "0"]).env("PATH", "/usr/bin:/bin").env("BOITE_KEEPER", "0");

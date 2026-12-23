@@ -38,7 +38,6 @@
   import MobileThreadRow from './MobileThreadRow.svelte';
   import FoldMore from './FoldMore.svelte';
   import DisplayOptions from './DisplayOptions.svelte';
-  import ViewSwitch from './ViewSwitch.svelte';
   import FilterChips from './FilterChips.svelte';
   import RecentGroup from './RecentGroup.svelte';
   import RecentDone from './RecentDone.svelte';
@@ -140,9 +139,9 @@
   const firstRun = $derived(chatting && !store.openThread && needsAnAI(store));
   /** The bottom bar: on every list and page, the recovery screen too, not in a conversation nor in one a page opened. Only a phone's width draws it. */
   $effect.pre(() => { tabbed = !chatting && store.page !== 'settings' && !(store.page === 'agents' && mobileChrome.detail); });
-  /** What the header names: the page, or the list on screen; the thread list by its view, so Projects and Recent tell apart. */
+  /** What the header names: the page, or the list on screen by its tab's word; the display menu says how the thread list is laid out. */
   const title = $derived(store.page === 'settings' ? strings.settings.heading : store.page === 'agents' ? strings.agents.heading : store.page === 'incidents' ? strings.rightPanel.incidents : store.page === 'home' ? strings.contacts.heading
-      : recover ? 'Boite' : screen === 'activity' ? strings.mobile.activity : screen === 'limits' ? strings.mobile.limits : workspace.view === 'recent' ? strings.sidebar.recentView : strings.sidebar.projectsView);
+      : recover ? 'Boite' : screen === 'activity' ? strings.mobile.activity : screen === 'limits' ? strings.mobile.limits : strings.sidebar.threads);
   let scrollRoot = $state<HTMLElement>();
   /** How far above the foot the list's fade ends at rest, so no row shows half above the tabs (lib/row-cut.ts). */
   let cut = $state(0);
@@ -171,7 +170,7 @@
   const allProjects = $derived(machines.flatMap(machine => machine.store.projects.map(project => ({ machine, project }))));
   let groups = $derived(projectView.sorted(allProjects.filter(({ project }) => !project.archived)));
   const homonyms = $derived(projectHomonyms(allProjects));
-  /** The thread list on screen, with projects to show: its header names its two views. */
+  /** The thread list on screen, with projects to show: its header holds the display menu. */
   let threadViews = $derived(headerList === 'threads' && store.page === 'chat' && !recover && groups.length > 0);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold, as on the desktop. */
   /** With project categories in the custom order, the user's categories replace the sections, as on the desktop. */
@@ -465,9 +464,7 @@
   <div class="identity brand">
     {#if firstRun}{@render connection()}{/if}
     <!-- The first run's screen says what Boite is: the header keeps the machine alone, the way to its settings. -->
-    <!-- The thread list's name is its two views, both in sight, the one on marked; the display menu sits beside the magnifier. -->
-    {#if !firstRun}<strong data-testid="mobile-title">{#if threadViews}<ViewSwitch label={strings.sidebar.displayView} current={workspace.view} onpick={view => workspace.setView(view as 'projects' | 'recent')}
-      options={[{ id: 'projects', label: strings.sidebar.projectsView }, { id: 'recent', label: strings.sidebar.recentView }]} testid="mobile-view-switch" />{:else}{title}{/if}</strong>{/if}
+    {#if !firstRun}<strong data-testid="mobile-title">{title}</strong>{/if}
   </div>
   {#if placeShown && !firstRun && !(tabbed && !recover)}{@render connection()}{/if}
   {#if threadViews}<span class="header-display"><DisplayOptions entries={groups} target={undefined} owner={store} prefix="mobile-" compact filters={filters} {atWork} onaddproject={store.addsProjects ? addProject : undefined} /></span>{/if}
@@ -499,7 +496,7 @@
     <button class="ghost icon gear" data-testid="mobile-settings" data-preload-view="settings" aria-label={gear} title={gear}
       onclick={() => store.showSettings(store.connection === 'ready' && !store.pairingRequired ? 'home' : 'machines')}><Settings size={20} />{#if store.connection !== 'ready' || store.pairingRequired}<span class="dot"></span>{/if}</button>
   {/if}
-  <!-- The filters on, in words on a line of their own: the row above keeps the views, the machine and three squares. -->
+  <!-- The filters on, in words on a line of their own: the row above keeps the title, the machine and three squares. -->
   {#if threadViews && !chatting}<FilterChips entries={groups} owner={store} prefix="mobile-" compact {atWork} />{/if}
   {#if tabbed && !recover && listScreen === 'threads'}<ThreadListNotice {machines} />{/if}
 </header>
@@ -725,19 +722,12 @@
     .chat-heading :global(.launcher span) { display: none; }
     .chat-heading :global(.launcher) { width: 44px; padding: 0; justify-content: center; flex: none; }
     .mobile-header > .icon { flex: none; color: var(--color-muted-foreground); }
-    /* A list's row holds the view switch and up to four finger squares (the machine, the display menu, the search, a
-       new thread): the squares touch, their glyphs still 24 px apart, so the switch keeps its room at 360 px. */
+    /* A list's row holds its title and up to four finger squares (the machine, the display menu, the search, a new
+       thread): the squares touch, their glyphs still 24 px apart, so the title keeps its room at 360 px. */
     .mobile-header:not(.chatting) > :is(.icon, .header-display) { margin-left: -10px; }
-    /* The new thread's button: filled, 40 px drawn inside a 44 px target, 10 px from the glyphs on both sides. At 360 px
-       the row holds the views, three squares and "+ New" once the views' sides give 3 px each, the search reaches 6 px
-       into the display menu's square (glyphs still 18 px apart) and the button and the gear 2 px into the square before
-       them; past 480 px it says "New thread". From 381 px the search keeps to its own square, so a finger on the display
-       menu's edge never opens the search. */
+    /* The new thread's button: filled, 40 px drawn inside a 44 px target, 10 px from the glyphs on both sides, the
+       button and the gear 2 px into the square before them; past 480 px it says "New thread". */
     .mobile-header > .primary.new { position: relative; flex: none; gap: 5px; height: 40px; margin-left: -12px; padding: 0 11px 0 9px; font-size: var(--text-sm); }
-    @media (max-width: 380px) {
-      .mobile-header > .primary.new { gap: 4px; padding: 0 8px 0 6px; }
-      .mobile-header:has(> .primary.new) > [data-testid=mobile-search-open] { margin-left: -16px; }
-    }
     /* Under 360 px the squares close up 6 px more (glyphs still 18 px apart) and "New" gives up its word for a 40 px
        square, so the gear keeps the row's end down to 320 px. */
     @media (max-width: 359px) {
@@ -749,7 +739,6 @@
     /* From inside its 1 px border: 2 px past the drawn 40 px on each side make the 44 px target. */
     .mobile-header > .primary.new::before { content: ''; position: absolute; inset: -3px 0; }
     .new .long { display: none; }
-    .mobile-header:has(> .primary.new) .brand strong :global(.view-switch .side) { padding-inline: 7px; }
     @media (min-width: 480px) { .new .long { display: block; } .new .short { display: none; } }
     /* The filters' line under the row, the whole width. */
     .mobile-header > :global(.filter-chips) { flex-basis: 100%; padding-bottom: 4px; }
@@ -767,8 +756,6 @@
     .back { position: relative; flex: none; }
     /* The page's name, under the machine it reads. */
     .brand strong { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.4px; line-height: 1.15; }
-    /* The view switch's finger-sized targets reach past the line. */
-    .brand strong:has(:global(.view-switch)) { overflow: visible; }
     /* A finger-sized target without growing the header: the line reaches into the header's padding. */
     .connection { position: relative; z-index: 1; display: flex; gap: 5px; height: auto; min-height: var(--touch-target); min-width: var(--touch-target); max-width: 100%; margin: -14px 0 -12px; padding: 0; font-size: var(--text-xs); font-weight: 500; color: var(--color-muted-foreground); }
     .connection > span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -786,22 +773,16 @@
       font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; white-space: nowrap; letter-spacing: 0; font-variant-numeric: tabular-nums;
     }
     /* The thread list's row gains the Contacts square: "New" keeps its "+" alone up to the width that says "New thread".
-       From 380 px down the squares close up as under 360 px (glyphs still 18 px apart) and the views' sides give 2 px
-       more; under 360 px the display menu leaves the row for the search field, where it also sits, so the views, the
-       search, "+", Contacts and the gear hold one row down to 320 px. */
+       From 380 px down the squares close up as under 360 px (glyphs still 18 px apart), and under 340 px the title is
+       a step smaller, so it stays whole beside five squares down to 320 px. */
     @media (max-width: 479px) {
       .mobile-header:has(> .contacts-entry) > .primary.new { width: 40px; padding: 0; justify-content: center; }
       .mobile-header:has(> .contacts-entry) .new .short { display: none; }
     }
-    @media (max-width: 380px) {
-      .mobile-header:not(.chatting):has(> .contacts-entry) { column-gap: 4px; }
-      .mobile-header:has(> .contacts-entry) .brand strong :global(.view-switch .side) { padding-inline: 5px; }
-    }
-    @media (max-width: 359px) { .mobile-header:has(> .contacts-entry) > .header-display { display: none; } }
+    @media (max-width: 380px) { .mobile-header:not(.chatting):has(> .contacts-entry) { column-gap: 4px; } }
+    @media (max-width: 339px) { .mobile-header:has(> .contacts-entry) .brand strong { font-size: var(--text-title); } }
     :is(.connection.icon, .gear) .dot { position: absolute; top: 9px; right: 8px; width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--color-background); }
     .identity { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; flex: 1; }
-    /* The views never shrink under the squares beside them: the squares sit after the switch, never on it. */
-    .identity:has(:global(.view-switch)) { flex: 1 0 auto; }
     .mobile-header > :global(.menu) { flex: none; }
     .header-display { display: flex; flex: none; }
     .header-display :global(.trigger) { width: var(--touch-target); height: var(--touch-target); color: var(--color-muted-foreground); }

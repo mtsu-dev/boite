@@ -64,7 +64,7 @@ export const strings = {
     filter: { label: 'Show requests by type', all: 'All', question: 'Questions', permission: 'Permissions', failed: 'Failures', contacts: 'Contacts' },
     /** In Activity's head: the list foot's middle click on Activity as a button, with how many it reads (finished threads and failures). */
     markFinished: 'Move to Done ({count})',
-    markFinishedHint: 'Marks the threads their agent finished and the failures as read: they leave Activity, the finished ones go to Done. Nothing is archived. A middle click on Activity does the same.',
+    markFinishedHint: 'Marks the conversations their agent finished and the failures as read: they leave Activity, the finished ones go to Done. Nothing is archived. A middle click on Activity does the same.',
     /** Under a text cut at four lines in Activity: it unfolds in place, then folds back. */
     textAll: 'Show all',
     textLess: 'Show less'
