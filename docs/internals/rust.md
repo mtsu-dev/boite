@@ -17,6 +17,7 @@ cargo test -p boite-app            # the window at work: it compiles a graphics 
 cargo clippy --workspace --all-targets
 bun scripts/port/wire.ts           # all that those tests heard, against the TypeScript contract
 bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
+bun scripts/port/tests.ts          # the TypeScript core's own tests on this core
 bun scripts/port/compare.ts        # what an import brought in, against the journal it came from
 bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 ```
@@ -263,9 +264,11 @@ the document (`schema.sql`).
 - A message is a row, its parts are others. A part is stored twice when it is
   large: `head` as a page shows it, `body` whole and compressed, read only when
   someone opens it.
-- Until this core ships, `schema.sql` is edited in place. From its first release on
-  no step of `STEPS` (`store/mod.rs`) changes any more: another column, table or
-  index is one more file of SQL at the end of the list. A step is one transaction,
+- No step of `STEPS` (`store/mod.rs`) changes once a build has published it:
+  another column, table or index is one more file of SQL at the end of the list,
+  an `include_str!` each. A release says how many it has, plus a thousand, and
+  a core refuses to be replaced by one that has fewer
+  ([the next Boite](#the-next-boite)). A step is one transaction,
   changes nothing but the journal, and leaves each document readable by the
   structs of the day. A journal newer than the program is refused.
 - What has to happen at a given moment is a row of `timers` (`timers.rs`), set
@@ -690,6 +693,22 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
   arms in `Protocol`. Tests replay lines recorded from the real program.
 - **A platform difference**: `host/src/os/`. Nothing else names an operating
   system.
+
+## The tests of the TypeScript core
+
+As long as both cores are here, the tests of the first judge the second. No test
+is changed for it: `scripts/port/tests-harness.ts` takes the place of the
+harness that starts a core, and `suite.ts` gives the browser tests this one.
+
+`tests.ts` has a verdict for each test, `suite.ts` for each file. `fail` is a
+bug here, or a sentence that changed on purpose. `missing` names a method that
+is not written yet. `inside` is a test that looks into the TypeScript core
+itself and says nothing of this one: what it protects needs a test of ours.
+`--core ts` runs the same on the TypeScript core, because a test that is red
+there too says nothing.
+
+`rust.yml` runs both on Linux and prints the result in the summary of the job.
+Neither holds a release back.
 
 ## House rules
 

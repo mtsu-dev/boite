@@ -510,6 +510,11 @@ missing, since no agent can then reach the panel or the task list.
 
 The Job Object and focus guard workers are Windows only and are not needed here.
 
+[The Rust core](releasing.md#which-core-is-packed) goes in the same three
+places: `bun apps/shell/scripts/build-core.ts` writes it to
+`packages/core/dist/boite-core`, for the machine it is built on, and the shim is
+`packages/core/shims/boite`.
+
 ## Running it
 
 The core binds `127.0.0.1` unless told otherwise. On a server, give it the
