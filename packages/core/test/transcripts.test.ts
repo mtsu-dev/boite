@@ -235,6 +235,13 @@ test('the index is written without waiting for the disk, and is one file again o
   // A commit that waits for the disk ends in the index itself: these are in its WAL.
   expect(readFileSync(join(dir, 'index.db')).equals(before)).toBe(true);
   await store.synced();
+  // What a power cut leaves of an index just made, its WAL not on the disk yet: nothing archived, and no error.
+  const cut = join(scratch, 'cut');
+  mkdirSync(join(cut, 'transcripts'), { recursive: true });
+  writeFileSync(join(cut, 'transcripts', 'index.db'), before);
+  const empty = new TranscriptStore(cut);
+  expect(empty.deleted()).toEqual([]);
+  empty.close();
   // What a core that was killed leaves behind: the next one reads it, writes to it, and closes it as one file.
   const killed = join(scratch, 'killed');
   mkdirSync(join(killed, 'transcripts'), { recursive: true });
@@ -505,6 +512,27 @@ test.each([
   await transcripts.run();
   expect(transcripts.progress().lastError).toBeNull();
   expect([existsSync(file), held()]).toEqual([false, !deleted]);
+});
+
+test('what was noted of a deleted conversation as it was about to go says nothing once it is restored', async () => {
+  await core();
+  const { threadId, file } = await importedThread();
+  const { journal, transcripts } = harness.core;
+  await client.call('settings.set', { transcriptStorage: { mode: 'delete' } });
+  await transcripts.run();
+  await client.call('threads.remove', { threadId });
+  age(threadId, file, 40);
+  const synced = transcripts.store.synced.bind(transcripts.store);
+  transcripts.store.synced = () => Promise.reject(new Error('the disk does not answer'));
+  await transcripts.run();
+  transcripts.store.synced = synced;
+  await client.call('threads.restore', { threadId });
+  // It went on under another account since: nothing names the session it was imported from.
+  journal.db.query('UPDATE threads SET session_id = NULL WHERE id = ?').run(threadId);
+  journal.db.query('UPDATE turns SET execution = NULL, checkpoint = NULL WHERE thread_id = ?').run(threadId);
+  await transcripts.run();
+  expect([transcripts.progress().lastError, existsSync(file)]).toEqual([null, true]);
+  expect((await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS.delete })).unlinked.sessions).toBe(1);
 });
 
 test('a restored conversation is not compacted, and a session another thread names keeps its files', async () => {

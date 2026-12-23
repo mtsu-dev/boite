@@ -153,8 +153,9 @@ export class TranscriptStore {
     try {
       // Apple's SQLite keeps a WAL's files past the last close unless told not to.
       db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0);
-      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL');
-      db.exec(SCHEMA);
+      // The tables come first, while a commit still waits for the disk: an index that lost them with its WAL could
+      // not be read, and nothing would write to it again.
+      db.exec(`BEGIN; ${SCHEMA} COMMIT; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL`);
       this.#checkpoints = WalCheckpoints.start(db, this.indexPath, this.#onError);
     } catch (error) {
       db.close();

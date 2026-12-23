@@ -222,7 +222,8 @@ export class Transcripts {
       if (naming === undefined || naming.length === 0) {
         // Files written to as their conversation left the journal are still that conversation's: they follow it.
         const owner = named === undefined ? this.store.leftover(raw.root, raw.id) : null;
-        if (owner !== null && owner.deletedAt !== null) {
+        // One still in the journal was noted for a purge that did not follow.
+        if (owner !== null && owner.deletedAt !== null && !threads.has(owner.id)) {
           // Only what the mode asks: a conversation erased under an earlier mode does not take its late files with it.
           const erase = due(policy.deletedEraseDays, owner.deletedAt, now);
           if (erase || due(policy.deletedCompactDays, owner.deletedAt, now)) steps.push({ kind: 'leftover', raw, thread: owner, erase, keepImages: !owner.imagesErased && !due(policy.imagesEraseDays, owner.deletedAt, now), bytes: raw.bytes });
