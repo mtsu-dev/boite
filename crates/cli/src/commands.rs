@@ -160,7 +160,7 @@ const COMMANDS: &[Command] = commands! {
     "pr unwatch" "[url|number]" [] pulls::unwatch, "stop one watch, or all of this thread";
     "pr review" "<url>" [] pulls::review, "checks, comments and reviews of a linked one (owner only)";
     "secret list" "" [] secrets::list, "the keys this thread holds: reference, name, how long";
-    "secret ask" "<NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]" ["--why" "--placeholder" "--timeout"] secrets::ask, "ask the user for a key on a card and wait: saved <ref>, declined, cancelled or timed_out";
+    "secret ask" "<NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>] [--request-id <id>]" ["--why" "--placeholder" "--timeout" "--request-id"] secrets::ask, "ask the user for a key on a card and wait: saved <ref>, declined, cancelled or timed_out";
     "secret write" "<ref> --env-file <path> --key <VAR> [--allow-unignored]" ["--env-file" "--key" "--allow-unignored"] secrets::write, "put VAR=<value> in a file of this thread that git ignores";
     "secret run" "<ref> --as <VAR> -- <command> [args...]" ["--as"] secrets::run, "run a command with the value in the variable VAR; what it prints is masked";
     "secret pipe" "<ref> [--check <arg>] -- <command> [args...]" ["--check"] secrets::pipe, "run a command that reads the value; --check runs it with <arg> and nothing to read first";

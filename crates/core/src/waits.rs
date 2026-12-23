@@ -9,26 +9,31 @@ use parking_lot::Mutex;
 use std::pin::pin;
 use tokio::sync::Notify;
 
-#[derive(Default)]
-pub struct Waits {
+pub struct Waits<Id = RequestId> {
     /// The cards that are waited for: each as often as somebody does.
-    cards: Mutex<Vec<RequestId>>,
+    cards: Mutex<Vec<Id>>,
     /// Rung when a card closes.
     closed: Notify,
 }
 
-impl Waits {
+impl<Id> Default for Waits<Id> {
+    fn default() -> Self {
+        Self { cards: Mutex::default(), closed: Notify::new() }
+    }
+}
+
+impl<Id: Clone + PartialEq> Waits<Id> {
     /// Waits until `outcome` finds how this card closed, or until `end`. Gives with it whether nobody waits for the
     /// card any more.
     pub async fn wait<T>(
         &self,
         app: &'static App,
-        card: RequestId,
+        card: Id,
         end: impl Future<Output = ()>,
         outcome: impl Fn(&View) -> Result<Option<T>>,
     ) -> Result<(Option<T>, bool)> {
         let mut end = pin!(end);
-        self.cards.lock().push(card);
+        self.cards.lock().push(card.clone());
         let found = loop {
             let mut closed = pin!(self.closed.notified());
             closed.as_mut().enable();

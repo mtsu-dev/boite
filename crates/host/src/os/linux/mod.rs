@@ -12,7 +12,9 @@ pub use tree::{Tree, identity};
 use super::{Process as Shown, Usage};
 use rustix::process::{Pid, Signal, WaitOptions, getpid, kill_process, set_child_subreaper, waitpid};
 use std::{
-    fs, io, process,
+    env, fs, io,
+    path::Path,
+    process,
     sync::{
         OnceLock,
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -37,6 +39,14 @@ pub const AWAKE: &[&[&str]] = &[
     &["systemd-inhibit", "--what=sleep", "--who=Boite", "--why=Agents are working", "--mode=block"],
     &["systemd-inhibit", "--what=idle", "--who=Boite", "--why=Agents are working", "--mode=block"],
 ];
+
+/// What puts a program in the box of a conversation: this core runs beside the boxes of BoiteOS, not in one.
+pub fn launcher() -> Option<&'static str> {
+    let has_shims = |path| env::split_paths(&path).any(|folder| folder == Path::new("/usr/lib/boiteos/agents/bin"));
+    let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
+    let is_beside = is_set("BOITEOS_AGENTS_SOCKET") || env::var_os("PATH").is_some_and(has_shims);
+    (is_beside && !is_set("BOITEOS_THREAD")).then_some("/usr/bin/os")
+}
 
 /// Has the threads of this process share two pools of memory. The C library gives each thread one of its own, and
 /// every pool keeps the most it ever held: a core that has answered for a while would hold twice what it needs.

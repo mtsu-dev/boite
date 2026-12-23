@@ -11,6 +11,7 @@ use crate::{
     files,
     mochis::triggers,
     router::Ctx,
+    secrets,
     store::{Db, Document, Tx},
     threads,
 };
@@ -152,6 +153,7 @@ pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -
     Gone(Some(Away { open, project })).put(tx, path)?;
     contacts::closed(tx, project_id)?;
     tx.remove::<Project>(project_id)?;
+    secrets::project_over(tx, project_id);
     tx.then(triggers::files::follow);
     tx.emit(&Removed { project_id });
     Ok(DONE)

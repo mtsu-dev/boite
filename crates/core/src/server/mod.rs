@@ -7,6 +7,7 @@ mod assets;
 mod lock;
 mod reach;
 mod relay;
+mod sealed;
 mod socket;
 mod strangers;
 mod who;

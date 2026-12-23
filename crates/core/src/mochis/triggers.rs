@@ -68,7 +68,7 @@ pub fn routes(routes: &mut Routes) {
         if trigger.own.source != Source::Webhook {
             refuse!("triggerId: expected a webhook trigger");
         }
-        if check_link(tx.app, tx.client).is_err() {
+        if check_link(tx.app, tx.client, "").is_err() {
             refuse!("triggerId: rotate webhook secrets over HTTPS, Tailscale or the local app");
         }
         Ok(Rotated { trigger, secret: new_secret(tx, trigger_id)? })
@@ -187,7 +187,7 @@ fn refuse_change(tx: &Tx, own: &Draft, before: Option<&Trigger>, seen: Option<u6
             let why = "only the user creates a webhook trigger, in the mochi's settings, as its secret shows once";
             return Err(of_field("source.kind", why));
         }
-        if check_link(tx.app, tx.client).is_err() {
+        if check_link(tx.app, tx.client, "").is_err() {
             refuse!("source.kind: create webhook secrets over HTTPS, Tailscale or the local app");
         }
     }
