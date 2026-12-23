@@ -327,10 +327,8 @@ impl App {
             let named = asked.map_or_else(|| "undefined".into(), |asked| asked.to_string());
             refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {named}");
         }
-        self.read(|view| {
-            mochis::refuse_call(view, own, method)?;
-            contacts::refuse_tool(view, own, method)
-        })
+        self.read(|view| mochis::refuse_call(view, own, method))?;
+        contacts::refuse_tool(self, own, method)
     }
 
     /// Answers one request of a client.
@@ -355,8 +353,7 @@ impl App {
                         .unwrap_or_else(|_| Err(panicked(&request.method)))
                 })
             }),
-            None => stub::answer(&request.method)
-                .map(|answer| self.hub.lock().send(To::Client(client), call.reply.frame(&Ok(answer)))),
+            None => Err(stub::unknown(&request.method)),
         };
         if let Err(error) = done {
             self.hub.lock().send(To::Client(client), call.reply.frame(&Err::<(), _>(error)));

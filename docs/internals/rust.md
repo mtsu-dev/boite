@@ -1163,13 +1163,58 @@ Android Studio and Xcode. A device paired with Boite is another thing:
 - The tests bring an `adb` and an `emulator` of their own
   (`cli/tests/it/mobiles/`), shell scripts that keep their state in files.
 
+## What works for somebody else
+
+A conversation that works for a person who is not at this machine is bound (`protected::Bound`): to a checkout, to a
+branch when its work ends in one, and to the few files that look like secrets and are lent all the same, each for a
+time. Parts of the core that let others in write that record. Nothing else is needed: what follows happens to whatever
+is bound.
+
+- **The agent is held in.** `agents::protected::dress` changes how it starts: its own tools, hooks, plugins, servers and
+  memory are off, it finds a folder of its own instead of the person's, and its one server is ours. What each agent
+  needs for that is in `agents/src/<agent>/protected.rs`. An agent that cannot be held in, or not in the asked mode, is
+  refused before anything starts, and so is a release that was never verified where the agent says which one it is.
+- **It has two tools.** `boite_exec` runs a program and `boite_commit` keeps what was made. They are at the
+  [MCP door](../../crates/core/src/mcp/door.rs) under a name no server of a person can have
+  (`protected/door.rs`), and they ask the person where the conversation asks.
+- **Its programs run in a closed room.** `host::sandbox` closes it: no network, no other process, nothing of the disk
+  but the system and one folder. Linux needs bubblewrap 0.13.1 or newer (`BOITE_BWRAP_PATH`, or `bwrap` on the path),
+  Windows the helper `protected-tool.exe` (`BOITE_WINDOWS_SANDBOX_PATH`, or next to the core), and macOS has none.
+- **The folder is a copy.** `protected/copy.rs` leaves out what looks like a secret, by its name or by its text, and
+  what leads out of the project. After each command `protected/publish.rs` brings back what changed, all of it or
+  nothing: not over a file that somebody changed meanwhile, and not a secret or a link.
+
+The room is opened before the agent hears anything. Where none can be closed the turn ends with the reason, and the
+tests of the room say `NOT RUN` rather than pass in silence. What may be done is read again before and after each
+command: once the record is gone or another one, the room closes and what runs in it ends.
+
+## Projects of two people that belong together
+
+An association is one row on both sides (`core/src/contacts/shared/`): two projects, and what each owner lets the other
+side do in its own. Each side keeps what only it knows beside that (`Kept`), and every change goes through `Kept::save`,
+which ends what the change no longer allows in the same transaction.
+
+- **Asking the other side** is `queue::ask`: the request goes with the name of the association and with what each owner
+  consented to, over the link of the contact (`contact.project`), and `hear.rs` answers it. A consent that changed
+  meanwhile is another one, so the request is refused rather than answered under the wrong one. What has to arrive is a
+  row in `shared_queue` until it did.
+- **A job** (`work/`) is a row on both sides too. `here.rs` is the machine that does it: a child of the conversation its
+  owner chose, bound from its start, whose end is read from git and not from the agent. `there.rs` is the one that asked:
+  the job is written before it is asked for, and has the same name on both sides, so it is never done twice. A step of a
+  workflow can be a job (`workflows/lent.rs`): each change of the job is told to the step in the same transaction.
+- **Who works for whom** is `closed::bound`: a job, or a conversation that read a letter which came through an
+  association. Both are held in as above, may call only what `closed::may_call` lists, and find only the files that are
+  lent to all they work for (`lent.rs`).
+- **What the other side did** is in `shared_deeds` (`deeds.rs`), with no text, no path and no name of a file. A model of
+  the owner may look at it (`review.rs`). It is told nothing else, has no tools, and what it finds ends an association only
+  if a refusal of this core says the same.
+
 ## Adding something
 
 - **A method**: declare it in `api/src/<domain>.rs`, never in the folder beside
   it, which the test of the contract does not read. Write its function in
-  `core/src/<domain>.rs`, register it in the `routes` of that file. Remove its
-  line from `stub.rs`. Say who may call it, as `packages/contracts/src/access.ts`
-  does.
+  `core/src/<domain>.rs`, register it in the `routes` of that file. Say who
+  may call it, as `packages/contracts/src/access.ts` does.
 - **An event**: a payload in the domain's `events!`, with who hears it.
 - **An agent**: a file in `agents` with `launch`, `open` and a `Codec`, and its
   arms in `Protocol`. Tests replay lines recorded from the real program.

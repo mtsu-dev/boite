@@ -7,7 +7,7 @@ use super::{
     copies, is_on,
     mail::checked,
     operations::{Directory, Read, Search},
-    operator, own_face, reach, relations, relay,
+    operator, own_face, reach, relations, relay, shared,
 };
 use crate::{
     App,
@@ -45,7 +45,7 @@ pub fn veiled(text: String) -> String {
     if SECRET.is_match(&text) { WITHHELD.into() } else { text }
 }
 
-fn veil(contact: Contact) -> Contact {
+pub fn veil(contact: Contact) -> Contact {
     Contact {
         title: veiled(contact.title),
         resources: veiled(contact.resources),
@@ -122,7 +122,10 @@ pub fn of_project(db: &Db, app: &App, known: &Known, project: &str) -> Result<Ve
 }
 
 pub async fn listed(app: &'static App, from: Known, asked: Asked) -> Result<Listed<Contact>> {
-    let found = app.read(|view| open(view, app, &copies::again(view, &from)?))?;
+    let found = app.read(|view| {
+        shared::refuse_plain(view, &from.core_id)?;
+        open(view, app, &copies::again(view, &from)?)
+    })?;
     let mut found: Vec<_> = found.into_iter().map(|(_, contact)| contact).collect();
     let (there, silent) = if from.through.is_none() { relay::directory(app, &from).await? } else { (vec![], 0) };
     if !there.is_empty() {
@@ -135,6 +138,7 @@ pub async fn listed(app: &'static App, from: Known, asked: Asked) -> Result<List
 pub async fn searched(app: &'static App, from: Known, asked: Asked) -> Result<Listed<Match>> {
     let words = directory::words(&asked.words.as_deref().unwrap_or_default().join(" "))?;
     let mut found = app.read(|view| {
+        shared::refuse_plain(view, &from.core_id)?;
         let known = copies::again(view, &from)?;
         let (readable, closed): (Vec<_>, Vec<_>) =
             open(view, app, &known)?.into_iter().partition(|(thread, _)| reach::may_read(&known, thread));
@@ -156,6 +160,7 @@ pub async fn shown(app: &'static App, from: Known, asked: read::Query) -> Result
         return Ok(there);
     }
     app.read(|view| {
+        shared::refuse_plain(view, &from.core_id)?;
         let known = copies::again(view, &from)?;
         let found = open(view, app, &known)?.into_iter().find(|(thread, _)| asked.thread_id == thread.id);
         let Some((thread, contact)) = found else {
@@ -183,6 +188,7 @@ pub fn theirs(core_id: &str, name: &str, there: Contact) -> Result<Contact> {
         project: there.project,
         agent: Some(there.agent),
         branch: there.branch,
+        shared_thread: None,
     };
     let card = checked(core_id, name, card)?;
     Ok(Contact {
@@ -194,6 +200,7 @@ pub fn theirs(core_id: &str, name: &str, there: Contact) -> Result<Contact> {
         project: card.project,
         agent: card.agent.unwrap_or_default(),
         branch: card.branch,
+        shared_thread: None,
         ..there
     })
 }
@@ -288,8 +295,12 @@ where
 pub async fn directory(app: &'static App, thread: ThreadId) -> Result<(Vec<Contact>, Vec<String>)> {
     let contacts = app.read(|view| browsed(view, thread))?;
     let asked = Asked { partial: Some(1), words: None };
-    let Found { said, mut unavailable } = everywhere::<Directory, Contact>(app, thread, &asked, contacts).await?;
-    let mut agents = vec![];
+    let (by_one, contacts) = app.read(|view| shared::parted(view, contacts))?;
+    let others = everywhere::<Directory, Contact>(app, thread, &asked, contacts);
+    let (others, by_one) = tokio::join!(others, shared::directory(app, thread, &by_one));
+    let Found { said, mut unavailable } = others?;
+    let (mut agents, away) = by_one?;
+    unavailable.extend(away);
     for (known, entries) in &said {
         match entries.iter().map(|one| theirs(&known.core_id, &known.name, one.clone())).collect::<Result<Vec<_>>>() {
             Ok(theirs) => agents.extend(theirs),
@@ -305,9 +316,10 @@ pub async fn directory(app: &'static App, thread: ThreadId) -> Result<(Vec<Conta
     Ok((agents, unavailable))
 }
 
-pub fn check_match(found: &Match) -> Result<()> {
-    let is_short = found.excerpts.len() <= 3 && found.excerpts.iter().all(|it| it.chars().count() <= EXCERPT);
-    if !is_short || found.matched.iter().any(|field| !FIELDS.contains(&field.as_str())) {
+/// Whether a contact shows no more of what it found than it may.
+pub fn check_match(one: &Match) -> Result<()> {
+    let is_short = one.excerpts.len() <= 3 && one.excerpts.iter().all(|it| it.chars().count() <= EXCERPT);
+    if !is_short || one.matched.iter().any(|field| !FIELDS.contains(&field.as_str())) {
         refuse!("match.excerpts: expected up to three short excerpts");
     }
     Ok(())
@@ -320,8 +332,12 @@ pub async fn search(app: &'static App, thread: ThreadId, words: &[String]) -> Re
         return Ok((vec![], vec![]));
     }
     let asked = Asked { partial: Some(1), words: Some(words.to_vec()) };
-    let Found { said, mut unavailable } = everywhere::<Search, Match>(app, thread, &asked, contacts).await?;
-    let mut matches = vec![];
+    let (by_one, contacts) = app.read(|view| shared::parted(view, contacts))?;
+    let others = everywhere::<Search, Match>(app, thread, &asked, contacts);
+    let (others, by_one) = tokio::join!(others, shared::search(app, thread, words, &by_one));
+    let Found { said, mut unavailable } = others?;
+    let (mut matches, away) = by_one?;
+    unavailable.extend(away);
     for (known, entries) in said {
         let checked = entries.into_iter().map(|one| {
             check_match(&one)?;
@@ -353,6 +369,9 @@ pub async fn look(app: &'static App, thread: ThreadId, core_id: &str, asked: rea
         let known = copies::met(view, core_id)?.ok_or_else(|| Error::Invalid(UNKNOWN.into()))?;
         Ok(known.asked_by(thread))
     })?;
+    if app.read(|view| shared::has_one(view, core_id))? {
+        return shared::read(app, thread, core_id, asked).await;
+    }
     let wanted = asked.thread_id.clone();
     let found = ask::<Read>(app, &known, &asked).await.map_err(|error| match error {
         Error::Refused(why) => Error::Refused(format!("{} ({why}) did not answer the read", known.name)),

@@ -122,7 +122,7 @@ impl Codex {
     }
 
     /// The person's servers that are on, each turned off.
-    fn servers_off(&self) -> Value {
+    pub(super) fn servers_off(&self) -> Value {
         let on = self.servers.iter().filter(|(_, is_on)| **is_on);
         on.map(|(name, _)| (name.clone(), json!({ "enabled": false }))).collect()
     }

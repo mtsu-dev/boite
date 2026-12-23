@@ -93,6 +93,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
             project: None,
             agent: None,
             branch: None,
+            shared_thread: None,
         },
         to: Address { core_id, thread_id: to.id.into() },
         to_title: to.title.clone(),
@@ -107,6 +108,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
         answered: None,
         contact: None,
         is_let_in: false,
+        shared_project_id: None,
     }
 }
 
@@ -245,7 +247,7 @@ pub fn ready(tx: &Tx, reader: &Thread) -> Result<Vec<Letter>> {
     let mut ready = vec![];
     for letter in all(tx, waiting, [reader.id])? {
         let is_ready =
-            if is_family(&letter) { !held } else { letter.expires_at > tx.now && talk::is_open(tx, &letter)? };
+            if is_family(&letter) { !held } else { letter.expires_at > tx.now && talk::is_open(tx, tx.app, &letter)? };
         if is_ready {
             ready.push(letter);
         }

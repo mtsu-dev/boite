@@ -2,9 +2,11 @@
 //! machines of two people do not change on the same day.
 
 mod chats;
+mod closed;
 mod former;
 mod held;
 mod holders;
+mod lend;
 mod letters;
 mod machines;
 mod mailboxes;
@@ -12,6 +14,7 @@ mod network;
 mod operator;
 mod relay;
 mod settled;
+mod shared;
 
 use crate::{
     core::{Core, Folder},
@@ -83,7 +86,11 @@ impl Person {
 
     /// One of whom Tailscale says this.
     async fn with(name: &str, status: &str, env: Env) -> Self {
-        let folder = Folder::new();
+        Self::within(Folder::new(), name, status, env).await
+    }
+
+    /// One whose machine has something in it already.
+    async fn within(folder: Folder, name: &str, status: &str, env: Env) -> Self {
         let env = [tailnet(&folder, name, status), env].concat();
         Self { core: Core::start_with(&folder, env.clone()).await, folder, is_shipped: false, env }
     }

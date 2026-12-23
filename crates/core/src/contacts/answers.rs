@@ -206,6 +206,7 @@ pub fn bare(core_id: String, thread_id: End, title: String) -> Correspondent {
         project: None,
         agent: None,
         branch: None,
+        shared_thread: None,
     }
 }
 

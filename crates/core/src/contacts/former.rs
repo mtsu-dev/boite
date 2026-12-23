@@ -105,7 +105,7 @@ impl Heard {
         };
         let any = self.tools_held.unwrap_or_else(|| self.trusted_at.map_or(!self.peers.is_empty(), read_since));
         let from = if self.legacy { self.holders.unwrap_or(self.peers) } else { vec![] };
-        if any || !from.is_empty() { Read { any, from }.put(tx, thread) } else { Ok(()) }
+        if any || !from.is_empty() { Read { any, from, ..Read::default() }.put(tx, thread) } else { Ok(()) }
     }
 }
 

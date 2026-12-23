@@ -7,7 +7,7 @@ use super::{
 use crate::{
     App,
     error::{Result, refuse},
-    store::Document,
+    store::{Db, Document},
 };
 use api::{
     AccountId,
@@ -66,6 +66,12 @@ pub fn choose_among(config: &Config, parent: &Thread, wanted: &Wanted, known: &M
         chosen.speed = Some(speed_of(choice.map(|(choice, _)| choice), &chosen, speed.trim(), known)?);
     }
     Ok(chosen)
+}
+
+/// The route that a conversation offers its children under this name.
+pub fn profile(db: &Db, parent: &Thread, id: &str) -> Result<Chosen> {
+    let wanted = Wanted { profile_id: Some(id.into()), ..Wanted::default() };
+    route(&Config::of(db, parent.id)?, parent, &wanted, &Models::default())
 }
 
 /// The route of a request, before the effort and the speed it names.

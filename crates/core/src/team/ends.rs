@@ -2,7 +2,7 @@
 
 use super::{Given, Left, Parent, awaits_its_work, far, is_held, post, view};
 use crate::{
-    App, asks, background, council,
+    App, asks, background, contacts, council,
     error::{Result, log},
     letters, mochis,
     store::{Document, Tx},
@@ -102,6 +102,10 @@ pub fn settle(tx: &mut Tx, turn: TurnId) -> Result<()> {
 
 async fn look(app: &'static App, turn: TurnId) -> Result<()> {
     let thread = app.read(|view| view.get::<Thread>(view.get::<Turn>(turn)?.thread_id))?;
+    if app.read(|view| Given::of(view, thread.id))?.job {
+        contacts::work_ended(app, turn).await?;
+        return app.write(|tx| timers::unset(tx, &Timer::Result(turn)));
+    }
     let left = worktrees::leave(app, &thread).await;
     app.write(|tx| {
         timers::unset(tx, &Timer::Result(turn))?;
@@ -125,6 +129,9 @@ pub fn recover(app: &'static App) -> Result<()> {
 fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
     let given = Given::of(tx, child.id)?;
+    if given.job {
+        return Ok(());
+    }
     let folder = view::folder(child, &given);
     let Given { step, council, pass, .. } = given;
     if pass {

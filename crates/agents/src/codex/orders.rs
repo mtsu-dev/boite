@@ -1,6 +1,6 @@
 //! What Codex is told, and when: a conversation, its turns, and what changes while one runs.
 
-use super::{Asked, Change, Codex, State, settings};
+use super::{Asked, Change, Codex, State, protected, settings};
 use crate::{Command, Out, Prompt, Session};
 use serde_json::{Value, json};
 use std::mem::{discriminant, take};
@@ -20,6 +20,9 @@ impl Codex {
         }
         if self.session.bare {
             (thread["approvalPolicy"], thread["sandbox"]) = (json!("never"), json!("read-only"));
+        }
+        if let Some(held) = &self.session.protected {
+            protected::hold(held, &self.session.servers, &self.servers_off(), &mut thread);
         }
         let method = match &self.thread {
             Some(id) => {
@@ -121,7 +124,7 @@ impl Codex {
         let Session { effort, speed, permission_mode, .. } = &self.session;
         let mut turn = json!({ "threadId": self.thread, "input": self.input(prompt), "model": self.session.asked_model(),
             "effort": effort, "serviceTier": speed.as_deref().unwrap_or("default") });
-        if self.moved {
+        if self.moved && self.session.protected.is_none() {
             let (approval, sandbox) = settings::policy(*permission_mode);
             turn["approvalPolicy"] = json!(approval);
             turn["sandboxPolicy"] = self.sandbox(sandbox);

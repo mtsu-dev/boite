@@ -54,11 +54,16 @@ impl Set {
         Some(Self { folder, stage })
     }
 
-    pub async fn core(&self) -> Core {
+    /// What its core is started with.
+    pub fn env(&self) -> impl Iterator<Item = (&'static str, String)> {
         let path = |name: &str| self.folder.path().join(name).to_string_lossy().into_owned();
         // Codex does not want its home in the folder for temporary files.
         let env = [("CODEX_HOME", path("codex")), ("HOME", path("")), ("TMPDIR", path("tmp"))];
-        let core = Core::start_with(&self.folder, env.into_iter().chain([("STAGE_KEY", "key".into())])).await;
+        env.into_iter().chain([("STAGE_KEY", "key".into())])
+    }
+
+    pub async fn core(&self) -> Core {
+        let core = Core::start_with(&self.folder, self.env()).await;
         core.keep_agents().await;
         core
     }

@@ -4,7 +4,7 @@
 
 use super::{
     Known, UNKNOWN, ask, changed, copies, flags, held, mailboxes, notice, operations::Deliver, operator, own_face,
-    reach, relay, tell::AGAIN, tier,
+    reach, relay, shared, tell::AGAIN, tier,
 };
 use crate::{
     App,
@@ -62,6 +62,7 @@ pub fn letter(tx: &mut Tx, from: &Thread, to: Address, text: String, origin: Ori
             }
         }
     }
+    let shared_project_id = shared::address(tx, from, &to, None)?;
     reach::wrote(tx, from.id, &to.core_id)?;
     changed(tx);
     let is_long = match &known.through {
@@ -81,6 +82,7 @@ pub fn letter(tx: &mut Tx, from: &Thread, to: Address, text: String, origin: Ori
         status: LetterStatus::Queued,
         to,
         expires_at,
+        shared_project_id,
         ..letter
     })
 }
@@ -141,7 +143,7 @@ async fn give(app: &'static App, known: &Known, asked: &mut HashSet<String>) -> 
         let answer = ask::ask::<Deliver>(app, known, &sent).await;
         let goes_on = app.write(|tx| match answer {
             Ok(receipt) => mail::stand(tx, &letter.id, receipt).map(|()| true),
-            Err(Error::Refused(why)) => letters::reject(tx, &letter, &why).map(|()| true),
+            Err(Error::Refused(why)) => refused(tx, &letter, &why).map(|()| true),
             Err(_) => mail::unreachable(tx, id).map(|()| false),
         })?;
         if !goes_on {
@@ -151,12 +153,25 @@ async fn give(app: &'static App, known: &Known, asked: &mut HashSet<String>) -> 
     Ok(true)
 }
 
+/// A contact does not take a letter. It is for a conversation of another of its projects, perhaps, and goes by that then.
+fn refused(tx: &mut Tx, letter: &Letter, why: &str) -> Result<()> {
+    let last = letter.shared_project_id.as_deref().filter(|_| why == shared::ELSEWHERE);
+    if let Some(last) = last
+        && let Some(from) = letter.from.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten()
+        && let Ok(next @ Some(_)) = shared::address(tx, &from, &letter.to, Some(last))
+    {
+        letters::take_over(tx, &Letter { shared_project_id: next, ..letter.clone() })?;
+        return super::call(tx, &letter.to.core_id);
+    }
+    letters::reject(tx, letter, why)
+}
+
 /// A letter as it leaves: with what its conversation is now, and nothing of what this owner calls anybody.
 fn leaving(tx: &mut Tx, known: &Known, letter: &Letter) -> Result<Option<Letter>> {
     let Some(from) = mail::sender(tx, letter)? else { return Ok(None) };
     let agent = from.agent.filter(|_| letter.origin != Origin::ContactHuman);
     let machine = own_face(tx)?;
-    let from = Correspondent { agent, machine, ..from };
+    let from = shared::sender(tx, letter, Correspondent { agent, machine, ..from })?;
     Ok(Some(Letter { from, contact: None, to_machine: known.machine.clone(), ..letter.clone() }))
 }
 
@@ -268,6 +283,7 @@ pub fn writer(db: &Db, known: &Known, letter: &Letter) -> Result<Correspondent> 
 
 /// A letter as this machine keeps it.
 fn believed(tx: &Tx, known: &Known, to: &Thread, letter: Letter) -> Result<Letter> {
+    shared::admit(tx, known, to, &letter)?;
     let from = writer(tx, known, &letter)?;
     let project = projects::of(tx, to)?;
     Ok(Letter {
@@ -308,13 +324,17 @@ pub fn kept_out(db: &Db, letter: &Letter, to: &Thread) -> Result<Option<&'static
         return Ok(Some(why));
     }
     let Some(known) = copies::met(db, contact)? else { return Ok(Some(abroad::REVOKED)) };
+    if shared::is_over(db, letter)? {
+        return Ok(Some("The two projects belong together no longer"));
+    }
     let reaches = reach::may_reach(db, &known, to, &letter.from.thread_id)?;
     Ok((!reaches).then_some("Project closed to this contact"))
 }
 
 /// Whether the agent of a conversation may read a letter of a contact now.
-pub fn is_open(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
-    Ok(super::is_on(db) && kept_out(db, letter, to)?.is_none() && !held::waits(db, letter, to)?)
+pub fn is_open(db: &Db, app: &App, letter: &Letter, to: &Thread) -> Result<bool> {
+    let is_let_in = super::is_on(db) && kept_out(db, letter, to)?.is_none() && !held::waits(db, letter, to)?;
+    Ok(is_let_in && held::may_enter(db, app, letter, to)?)
 }
 
 /// What two conversations in touch wrote to each other, the last first when a page is asked for `before`.

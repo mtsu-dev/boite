@@ -39,6 +39,40 @@ use tokio::{
 /// Whether to look into a folder, by its path in the one that is watched.
 pub type Enters = Box<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// What is at a path, or behind an open file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub kind: Kind,
+    /// Under how many names it is there.
+    pub links: u64,
+    /// The disk it is on, and its number there.
+    pub id: [u64; 2],
+    pub size: u64,
+    /// When its bytes were written, and when anything of it changed: nanoseconds since 1970.
+    pub written: i128,
+    pub changed: i128,
+    /// Who may do what with it, where the system says so.
+    pub mode: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Folder,
+    /// A link, a pipe, a device.
+    Other,
+}
+
+impl Look {
+    pub fn is_file(&self) -> bool {
+        self.kind == Kind::File
+    }
+
+    pub fn is_folder(&self) -> bool {
+        self.kind == Kind::Folder
+    }
+}
+
 /// A child that has just started, with pipes or in a terminal.
 pub struct Started {
     pub pid: u32,

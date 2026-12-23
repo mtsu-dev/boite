@@ -32,6 +32,14 @@ pub struct Scene {
 
 /// `None` where there is no Claude Code to test.
 pub async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
+    let (folder, stage) = set(script).await?;
+    let core = start(&folder, &stage).await;
+    let thread = core.thread_with(&folder, "claude").await;
+    Some(Scene { folder, stage, core, thread })
+}
+
+/// Its folder, and the model it asks.
+pub async fn set(script: impl IntoIterator<Item = Line>) -> Option<(Folder, Stage)> {
     let claude = installed("claude")?;
     let (folder, stage) = (Folder::new(), Stage::open(script).await);
     folder.brings(&claude);
@@ -44,9 +52,7 @@ pub async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
     fs::write(folder.path().join("home/.claude/settings.json"), settings.to_string()).unwrap();
     // The core refuses an account without its login. The agent goes by the token above.
     fs::write(folder.path().join("home/.claude/.credentials.json"), "{}").unwrap();
-    let core = start(&folder, &stage).await;
-    let thread = core.thread_with(&folder, "claude").await;
-    Some(Scene { folder, stage, core, thread })
+    Some((folder, stage))
 }
 
 pub async fn start(folder: &Folder, stage: &Stage) -> Core {
@@ -54,6 +60,11 @@ pub async fn start(folder: &Folder, stage: &Stage) -> Core {
 }
 
 async fn start_with(folder: &Folder, stage: &Stage, key: &str) -> Core {
+    Core::start_with(folder, env(folder, stage, key)).await
+}
+
+/// What its core is started with.
+pub fn env(folder: &Folder, stage: &Stage, key: &str) -> impl Iterator<Item = (&'static str, String)> {
     let home = folder.path().join("home");
     let config = home.join(".claude").to_string_lossy().into_owned();
     let home = home.to_string_lossy().into_owned();
@@ -62,7 +73,7 @@ async fn start_with(folder: &Folder, stage: &Stage, key: &str) -> Core {
     let none = [("ANTHROPIC_API_KEY", key), ("ANTHROPIC_AUTH_TOKEN", ""), ("ANTHROPIC_CUSTOM_HEADERS", "")];
     let none = none.map(|(name, value)| (name, value.to_string()));
     let model = [("ANTHROPIC_BASE_URL", stage.url.clone()), ("DISABLE_AUTOUPDATER", "1".into())];
-    Core::start_with(folder, mine.into_iter().chain(none).chain(model)).await
+    mine.into_iter().chain(none).chain(model)
 }
 
 impl Scene {

@@ -2,7 +2,7 @@
 
 use super::{
     GONE, Known, change, check, flags, get, held, invite, keep, lan, link, list, machines, mail, messages, operator,
-    reach, relations, requests, shown,
+    reach, relations, requests, shared, shown,
 };
 use crate::{
     error::{Error, Result},
@@ -108,6 +108,7 @@ pub fn remove(tx: &mut Tx, ContactParams { core_id: id }: ContactParams) -> Resu
     reach::forget(tx, &id, |_, _| Ok(true))?;
     reach::shut(tx, &id, GONE)?;
     mail::forget(tx, &id)?;
+    shared::forget(tx, &id)?;
     tx.then(move |app| link::close(app, &id));
     machines::look(tx)?;
     Ok(DONE)

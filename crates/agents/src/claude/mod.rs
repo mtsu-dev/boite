@@ -18,6 +18,7 @@ mod models;
 mod notices;
 mod past;
 mod pictures;
+pub mod protected;
 mod stream;
 
 use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, uuid};

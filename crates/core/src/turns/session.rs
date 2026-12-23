@@ -19,7 +19,7 @@ use super::{
 use crate::{
     App, accounts, background,
     error::{Error, Result, log},
-    guide, mcp, mochis,
+    guide, mcp, mochis, protected,
     providers::{claude, codex, dsh, pi},
     store::{Db, Tx},
 };
@@ -127,6 +127,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
         app.mcp.leave(thread);
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
+        app.protected.close(thread);
         let waits = closed.and_then(|()| app.read(|view| is_waiting(view, thread)));
         match waits.map(|waits| waits || app.ahead.lock().asks(thread)) {
             Ok(true) => wake(app, thread),
@@ -238,6 +239,8 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
         Protocol::Muse => session.release = app.providers.get(&account.provider_id)?.version().map(Into::into),
         _ => {}
     }
+    // The last word: one that is held in has nothing of all that.
+    protected::hold(app, db, &mut session, protocol, &thread)?;
     Ok((protocol, session, env))
 }
 

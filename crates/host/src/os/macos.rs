@@ -7,11 +7,13 @@ mod events;
 mod fence;
 pub mod machine;
 mod processes;
+mod sandbox;
 pub mod view;
 
 pub use changes::{Changes, Tree};
 pub use fence::fence;
 pub use processes::*;
+pub use sandbox::Walls;
 
 use std::{future::pending, io, path::PathBuf};
 

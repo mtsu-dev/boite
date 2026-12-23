@@ -79,7 +79,7 @@ async fn append(client: &Client, id: &str, offset: usize, piece: &[u8]) -> Resul
 }
 
 fn begin(bytes: usize) -> BeginParams {
-    BeginParams { name: "../a film.bin".into(), mime_type: "video/mp4".into(), bytes: bytes as u64 }
+    BeginParams { thread_id: None, name: "../a film.bin".into(), mime_type: "video/mp4".into(), bytes: bytes as u64 }
 }
 
 /// How much memory a process has, or had at most, in bytes.

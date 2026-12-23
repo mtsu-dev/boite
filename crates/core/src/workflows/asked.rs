@@ -2,7 +2,7 @@
 
 use super::{StepOf, advance, at_work, change, control, find, graph, launch, plan, templates, values};
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     requests::Request,
     router::Ctx,
@@ -117,6 +117,10 @@ async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) 
             if root.agent_session_id.is_some() && step.project.is_none() {
                 return Err(Error::Invalid(format!("{at}.project: a mochi must name the project on {machine}")));
             }
+            continue;
+        }
+        if let Some(compute) = &step.compute {
+            app.read(|view| contacts::check_offer(view, app, root.id, &step.id, compute))?;
             continue;
         }
         let is_plain = matches!(step, Step { model: None, effort: None, context: None, project: None, .. });

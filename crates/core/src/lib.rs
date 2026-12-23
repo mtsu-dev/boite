@@ -67,6 +67,7 @@ mod presence;
 mod prices;
 mod processes;
 mod projects;
+mod protected;
 mod providers;
 mod pulls;
 mod push;
@@ -214,6 +215,8 @@ pub struct App {
     /// Conversations being made, by the name of what asked for them.
     creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
+    /// Where what others ask for runs.
+    protected: protected::Rooms,
     brain: brain::Brain,
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
@@ -321,6 +324,7 @@ impl App {
             handing: tokio::sync::Mutex::default(),
             creating: Turnstile::default(),
             asides: Mutex::default(),
+            protected: protected::Rooms::default(),
             brain: brain::Brain::default(),
             waiting: Mutex::default(),
             naming: Mutex::default(),
@@ -369,6 +373,7 @@ impl App {
         let survivors = providers::updates::recover(self, survivors)?;
         asks::always::start(self)?;
         root::start(self)?;
+        protected::start(self);
         turns::recover(self, survivors)?;
         agent::distrust(self)?;
         secrets::recover(self)?;

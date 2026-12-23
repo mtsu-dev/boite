@@ -7,6 +7,7 @@ pub mod own;
 pub mod root;
 
 pub use cards::{Draw, agreed, answer_alone, asked, draw, take_back, take_over};
+pub use own::allowed;
 
 use crate::{
     agent, contacts,

@@ -116,9 +116,6 @@ pub fn check_steps(
                  drop machine or compute"
             );
         }
-        if has("compute") {
-            wrong!("{at}.compute: this version of Boite has no shared projects: leave it out");
-        }
         if let Some(unknown) = step.keys().find(|key| !FIELDS.contains(&&***key)) {
             wrong!("{at}.{unknown}: not a step field; expected one of {}", FIELDS.join(", "));
         }

@@ -1,25 +1,18 @@
-//! Methods this core does not have yet, with the answer that lets a client do without them.
+//! What clients know of and this core does not have yet.
 //!
-//! A line leaves when its domain arrives. A method that is not here either is unknown, which a client takes as it
-//! takes an older core. These stay unknown on purpose:
+//! A method that is not here is unknown, which a client takes as it takes an older core. These stay unknown on purpose:
 //! - `drafts.prepare` and `drafts.release`: a conversation and its worktree of 2,000 files take 100 ms, so nothing is
 //!   made before it is asked for. No client asks without the feature `draftPreparation`.
 //! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
 //!
 //! `hooks.changed` is never told: each agent runs its hooks by itself, and says nothing of a run.
 
-use crate::error::{Error, Result, log};
-use serde_json::value::RawValue;
-
-const ANSWERS: &[(&str, &str)] = &[("sharedProjects.list", "[]")];
+use crate::error::{Error, log};
 
 /// What a client expects of a conversation's row and this core does not keep yet.
 pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;
 
-pub fn answer(method: &str) -> Result<&'static RawValue> {
-    let Some((_, answer)) = ANSWERS.iter().find(|(name, _)| *name == method) else {
-        log!("missing: {method}");
-        return Err(Error::Unknown(method.into()));
-    };
-    Ok(serde_json::from_str(answer)?)
+pub fn unknown(method: &str) -> Error {
+    log!("missing: {method}");
+    Error::Unknown(method.into())
 }

@@ -100,10 +100,17 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     let ready = |app, asked: &mut StartParams| {
         worktrees::present(app, asked.thread_id)?;
-        settle(app, &mut asked.attachments, &asked.attachment_ids)
+        settle(app, &mut asked.attachments, &asked.attachment_ids)?;
+        contacts::check_files(app, asked.thread_id, &asked.attachments)
     };
     routes.write_after::<Start>(ready, start_now);
-    routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
+    routes.write_after::<Steer>(
+        |app, asked| {
+            settle(app, &mut asked.attachments, &[])?;
+            contacts::check_files(app, asked.thread_id, &asked.attachments)
+        },
+        steer,
+    );
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
@@ -231,6 +238,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     }
     threads::refuse_accountless(db, thread)?;
     contacts::refuse_turn(db, thread)?;
+    contacts::refuse_work(db, thread.id)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 

@@ -47,7 +47,7 @@ done
 "#;
 
 /// The program above, as a person sets it up.
-async fn notes(core: &Core, folder: &Folder) -> Server {
+pub async fn notes(core: &Core, folder: &Folder) -> Server {
     let program = script(&folder.path().join("notes"), PROGRAM);
     let log = folder.path().join("notes.log");
     save(
@@ -66,7 +66,7 @@ async fn save(core: &Core, asked: Value) -> Server {
 }
 
 /// What the program wrote down.
-fn log(folder: &Folder) -> Vec<String> {
+pub fn log(folder: &Folder) -> Vec<String> {
     let log = fs::read_to_string(folder.path().join("notes.log")).unwrap_or_default();
     log.lines().map(str::to_string).collect()
 }
@@ -74,7 +74,7 @@ fn log(folder: &Folder) -> Vec<String> {
 /// The test as the agent of a conversation, which has its token.
 pub struct Agent {
     url: String,
-    token: String,
+    pub token: String,
     /// Its session with each server, once it said who it is.
     sessions: Mutex<HashMap<String, String>>,
 }
@@ -84,8 +84,11 @@ impl Agent {
     pub async fn new(core: &mut Core, thread: ThreadId) -> Self {
         core.prompt(thread, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
         core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await;
-        let token = core.last_words(thread).await.trim().into();
-        Self { url: core.url.clone(), token, sessions: Mutex::default() }
+        Self::of(core, core.last_words(thread).await.trim())
+    }
+
+    pub fn of(core: &Core, token: &str) -> Self {
+        Self { url: core.url.clone(), token: token.into(), sessions: Mutex::default() }
     }
 
     /// What opens a server, in its session if there is one.
@@ -96,7 +99,7 @@ impl Agent {
     }
 
     /// The answer of a server to one request. A status that is none is an error with that number.
-    async fn ask(&self, server: &str, method: &str, params: Value) -> Value {
+    pub async fn ask(&self, server: &str, method: &str, params: Value) -> Value {
         let asked = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
         let url = format!("{}/mcp/{server}", self.url);
         let (status, headers, body) = post(&url, self.headers(server), &asked.to_string()).await;

@@ -9,10 +9,12 @@ use super::macos as system;
 pub use system::{mouse, work};
 pub(super) mod family;
 mod files;
+mod look;
 
 pub use family::Table;
 pub use files::*;
-pub use system::{SIMULATORS, computer, desktop, view};
+pub use look::{look, look_at, make_file, open_itself};
+pub use system::{SIMULATORS, Walls, computer, desktop, view};
 
 use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
@@ -75,6 +77,11 @@ pub const NO_BROWSER: &str = "true";
 pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Error> {
     // SAFETY: the caller's promise.
     unsafe { libloading::Library::new(path) }
+}
+
+/// A folder for the closed rooms, which may be anywhere.
+pub fn place(wanted: &Path) -> Result<PathBuf> {
+    Ok(wanted.into())
 }
 
 /// Goes on as another program, in this very process. Comes back only with why it cannot.

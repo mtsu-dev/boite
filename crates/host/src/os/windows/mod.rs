@@ -9,8 +9,10 @@ mod firewall;
 mod frames;
 mod git;
 mod group;
+mod look;
 pub mod machine;
 mod processes;
+mod sandbox;
 mod screen;
 mod tree;
 pub mod view;
@@ -23,8 +25,10 @@ pub use files::{
 pub use firewall::{Firewall, adapters};
 pub use git::git;
 pub use group::{Group, Orphans, Table};
+pub use look::{look, look_at, make_file, open_itself};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process, programs};
+pub use sandbox::{Walls, place};
 pub use screen::{Screen, conpty, open};
 pub use tree::Tree;
 

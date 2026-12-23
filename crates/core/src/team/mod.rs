@@ -22,16 +22,17 @@ mod spawn;
 mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
-pub use chosen::{Chosen, choose_for};
+pub use chosen::{Chosen, choose_for, profile};
 pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
 pub use guide::{guide, is_wanted, reminder};
 pub use models::{known, levels};
 pub use over::{back, keep, look, sweep};
 pub use pause::{go_on, left, let_read, stopped, take_up, unpause, wrote_since};
-pub use spawn::{For, OFF, Ready, Wanted, born, prepare};
+pub use spawn::{For, OFF, Ready, Wanted, born, prepare, ready};
 pub use view::{Used, answer, folder, result_ref, settlement, used};
 
 use crate::{
+    contacts,
     error::{Result, refuse},
     letters,
     router::Routes,
@@ -99,6 +100,9 @@ pub struct Given {
     /// Whether it has a worktree of its own: one that shares the folder of its parent has the branch of that one.
     #[serde(default)]
     apart: bool,
+    /// Whether it works for [somebody else](crate::contacts), who hears of it another way.
+    #[serde(default)]
+    job: bool,
     /// What its worktree had that was new, when it last ended.
     left: Option<Left>,
     /// When its owner brought it back, after it had been put away as done.
@@ -176,7 +180,7 @@ pub fn profiles(db: &Db, root: ThreadId) -> Result<Vec<String>> {
 fn put_config(tx: &mut Tx, root: ThreadId, config: &Config) -> Result<()> {
     config.put(tx, root)?;
     changed(tx, root);
-    Ok(())
+    contacts::team_changed(tx, root)
 }
 
 /// Takes over what a conversation of the core before this one has as a parent, and as a child.
@@ -244,7 +248,12 @@ pub fn awaits_its_work(child: &Thread) -> bool {
 /// Whether children other than those that wrote these letters will write soon.
 pub fn others_work(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> {
     let wrote: HashSet<_> = letters.iter().filter_map(|letter| letter.from.thread_id.thread()).collect();
-    Ok(children(db, root)?.iter().any(|child| is_at_work(child) && !wrote.contains(&child.id)))
+    for child in children(db, root)?.iter().filter(|child| is_at_work(child) && !wrote.contains(&child.id)) {
+        if !Given::of(db, child.id)?.job {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether an agent is not to be woken by its team.

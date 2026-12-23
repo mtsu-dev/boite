@@ -1,7 +1,7 @@
 //! Files that go with a prompt: sent ahead of it, whole or in pieces, and read back from the message that holds them.
 
 use crate::{
-    AccountId, ById, DEVICE, Done, ProjectId,
+    AccountId, ById, DEVICE, Done, ProjectId, ThreadId,
     artifacts::CopyParams,
     call::methods,
     messages::{Attachment, PartParams},
@@ -39,6 +39,9 @@ methods! {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginParams {
+    /// The conversation it is for, if there is one already.
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
     pub name: String,
     pub mime_type: String,
     pub bytes: u64,

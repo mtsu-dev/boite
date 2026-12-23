@@ -14,6 +14,7 @@ mod limits;
 mod opening;
 mod orders;
 mod past;
+pub mod protected;
 mod settings;
 #[cfg(test)]
 mod tests;

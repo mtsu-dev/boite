@@ -174,6 +174,11 @@ pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String
     Ok(())
 }
 
+/// What a file of a prompt says.
+pub fn bytes(app: &'static App, file: &Attachment) -> Result<Vec<u8>> {
+    Ok(fs::read(app.read(|view| Stored::named(view, &file.data))?.path(app))?)
+}
+
 /// Has the core keep one file, unless an upload just did, and gives the id for something to name it by.
 pub fn receive(app: &'static App, file: &Attachment) -> Result<String> {
     limits::check(std::slice::from_ref(file))?;

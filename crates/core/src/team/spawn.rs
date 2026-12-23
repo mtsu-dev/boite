@@ -61,6 +61,8 @@ pub enum For {
     Pass {
         sealed: bool,
     },
+    /// Somebody else, on another machine.
+    Job,
 }
 
 /// What it will have, once somebody made sure that it can.
@@ -196,14 +198,15 @@ pub fn born(
         ..threads::blank(tx.now, &account, cwd)
     };
     threads::open_new(tx, &child)?;
+    let is_job = matches!(answers, For::Job);
     let (step, council, pass, sealed) = match answers {
-        For::Parent | For::Elsewhere => (None, None, false, false),
+        For::Parent | For::Elsewhere | For::Job => (None, None, false, false),
         For::Step(step) => (Some(step), None, false, false),
         For::Council(council) => (None, Some(council), false, false),
         For::Pass { sealed } => (None, None, true, sealed),
     };
-    let given =
-        Given { task, profile_id: chosen.profile_id, step, council, pass, sealed, apart, left: None, kept: None };
+    let profile_id = chosen.profile_id;
+    let given = Given { task, profile_id, step, council, pass, sealed, job: is_job, apart, left: None, kept: None };
     given.put(tx, id)?;
     if is_here {
         changed(tx, parent.id);

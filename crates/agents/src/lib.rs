@@ -21,6 +21,7 @@ mod hooks;
 pub mod muse;
 pub mod past;
 pub mod pi;
+pub mod protected;
 mod read;
 pub mod rpc;
 mod session;
@@ -30,9 +31,10 @@ use api::threads::PermissionMode;
 pub use command::{Attachment, Command, Prompt, Reply};
 pub use deeds::describe;
 pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
+pub use protected::Machine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use session::{Bridge, Compaction, Env, Launch, Server, Session, TOKEN};
+pub use session::{Bridge, Compaction, Env, Launch, Protected, Server, Session, TOKEN};
 use std::time::Duration;
 
 /// One conversation with one agent process.

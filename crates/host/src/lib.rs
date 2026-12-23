@@ -9,6 +9,7 @@
 //! - [`machine`] is what the whole machine is and uses, and [`network`] where its addresses lead.
 //! - [`desktop`] is a screen nobody sees, for the programs of an agent.
 //! - [`windows`] are what the programs of this machine show, and pictures of them.
+//! - [`sandbox`] is a closed room for the commands of somebody who is not at this machine.
 //! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
 //! - [`command`] runs a short command such as `git status`, directly, with no host involved.
 //! - [`hand`] gives a secret to a program where the system keeps each conversation in a box.
@@ -25,6 +26,7 @@ pub mod network;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
 mod removal;
+pub mod sandbox;
 pub mod server;
 pub mod speech;
 pub mod windows;
@@ -36,10 +38,11 @@ pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
-    Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, SIMULATORS, Tree, android_sdk, browsers, can_write,
-    chat_apps, conpty, dial, documents, drive, fence, git, graphics, hold, identity, identity_of, is_at, is_only_name,
-    is_private_file, keepers, launcher, link_file, link_folder, make_program, name_locale, new_file, open_file,
-    path_of, private_file, private_folder, real, room, share_memory, shell, stamp, start_key, trade, turn_into,
+    Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, Kind, Look, SIMULATORS, Tree, android_sdk, browsers,
+    can_write, chat_apps, conpty, dial, documents, drive, fence, git, graphics, hold, identity, identity_of, is_at,
+    is_only_name, is_private_file, keepers, launcher, link_file, link_folder, look, look_at, make_file, make_program,
+    name_locale, new_file, open_file, open_itself, path_of, place, private_file, private_folder, real, room,
+    share_memory, shell, stamp, start_key, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

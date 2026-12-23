@@ -12,7 +12,7 @@
 //! What a contact [reaches](reach) is a project that was opened to it, or a conversation that one of its own was put in
 //! [touch](relations) with. The rest it [asks](requests) for. Its [letters](mail) wait for the owner, and what an agent
 //! read of them [holds](held) the tools of the owner back. What they ask is settled by a [mochi](operator), when there is
-//! one.
+//! one. Two of their projects can also [belong together](shared).
 
 mod answers;
 mod ask;
@@ -49,6 +49,7 @@ mod repository;
 mod requests;
 pub mod route;
 mod rules;
+mod shared;
 mod shares;
 mod state;
 mod sync;
@@ -74,6 +75,10 @@ pub use reach::closed;
 pub use relations::left;
 pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
+pub use shared::{
+    base, bound, caught, check_files, check_offer, drop_job, end_job, ended as work_ended, job, refuse_pieces,
+    refuse_turn as refuse_work, take_job, team_changed,
+};
 pub use shares::KEY;
 use state::{own, port, shown, state};
 
@@ -97,7 +102,7 @@ use api::{
     },
     policy::Rule,
     talk::{Ask, People},
-    threads::TrustContactHistory,
+    threads::{Thread, TrustContactHistory},
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -162,6 +167,7 @@ pub struct Live {
     peers: Mutex<HashMap<String, Peer>>,
     /// Those this machine is going to: each has its place among the contacts already.
     joining: Mutex<HashSet<String>>,
+    shared: shared::Live,
     /// What Tailscale said last of this machine, and when.
     own: tokio::sync::Mutex<Option<(Instant, tailscale::Own)>>,
     shares: shares::Live,
@@ -219,6 +225,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<People>(remote::people);
     routes.call::<Ask, _>(requests::ask);
     operator::routes(routes);
+    shared::routes(routes);
 }
 
 /// The core starts: the contacts are called again, and find it where they did.
@@ -227,6 +234,7 @@ pub fn start(app: &'static App) -> Result<()> {
         due(tx)?;
         operator::resume(tx)?;
         machines::settle(tx)?;
+        shared::start(tx)?;
         tx.then(link::settle);
         tx.then(funnel::settle);
         tx.then(mirror::settle);
@@ -306,6 +314,13 @@ pub fn knows(db: &Db, id: &str) -> Result<bool> {
     Ok(copies::met(db, id)?.is_some())
 }
 
+/// A conversation is not what it was, for the contacts that look at its project.
+pub fn thread_changed(tx: &mut Tx, thread: &Thread) {
+    if let Err(error) = shared::thread_changed(tx, thread) {
+        log!("contacts: a change of {} is not told: {error:?}", thread.id);
+    }
+}
+
 /// There is something new to see of the contacts.
 pub fn changed(tx: &mut Tx) {
     tx.emit(&Updated {});
@@ -326,7 +341,8 @@ fn keep(tx: &mut Tx, list: &[Known]) -> Result<()> {
     tx.put_document(DOCUMENT, &list)?;
     changed(tx);
     tx.then(link::settle);
-    mailboxes::settle(tx)
+    mailboxes::settle(tx)?;
+    shared::settle(tx)
 }
 
 fn change(tx: &mut Tx, id: &str, change: impl FnOnce(&mut Known) -> Result<()>) -> Result<Known> {

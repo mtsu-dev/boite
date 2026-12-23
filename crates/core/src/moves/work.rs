@@ -63,7 +63,7 @@ fn commit(name: &str) -> Result<Commit> {
 }
 
 /// `host/owner/name` of its `origin`, or of its first remote.
-async fn remote(git: &Git) -> Result<Option<String>> {
+pub async fn remote(git: &Git) -> Result<Option<String>> {
     let known = git.ask(["config", "--local", "--get-regexp", r"^remote\..*\.url$"]).await?.unwrap_or_default();
     let mut remotes: Vec<_> = known.lines().filter_map(|line| line.split_once(' ')).collect();
     remotes.sort_by_key(|(name, _)| *name != "remote.origin.url");

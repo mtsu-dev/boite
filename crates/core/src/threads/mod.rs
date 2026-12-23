@@ -23,7 +23,7 @@ pub use shelf::{shelve, unshelve};
 pub use update::{refuse_accountless, update};
 
 use crate::{
-    agent,
+    agent, contacts,
     error::{Error, Result, refuse},
     hub::Running,
     messages, mochis, moves,
@@ -63,6 +63,7 @@ impl Row for Thread {
     fn written(&self, json: String, tx: &mut Tx) {
         tx.thread_changed(self.id, json);
         mochis::thread_changed(self, tx);
+        contacts::thread_changed(tx, self);
         turns::changed(tx, self);
     }
 }

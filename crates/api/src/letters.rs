@@ -1,6 +1,6 @@
 //! Letters: what one agent writes to another, and what the core tells a parent of its children.
 
-use crate::{ThreadId, Time, contacts::Outside, is_false, none, threads::ThreadStatus};
+use crate::{ThreadId, Time, contacts::Outside, is_false, none, shared::ThreadRef, threads::ThreadStatus};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -40,6 +40,9 @@ pub struct Letter {
     /// The other end is somebody else's: what they are called, and whose machine it is.
     #[serde(default, skip_serializing_if = "none")]
     pub contact: Option<Outside>,
+    /// The [association](crate::shared) that it goes by.
+    #[serde(default, skip_serializing_if = "none")]
+    pub shared_project_id: Option<String>,
     /// The owner read it and let it in.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_let_in: bool,
@@ -163,6 +166,9 @@ pub struct Correspondent {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub branch: Option<String>,
+    /// Where it is, for one of a [shared project](crate::shared).
+    #[serde(default, skip_serializing_if = "none")]
+    pub shared_thread: Option<Box<ThreadRef>>,
 }
 
 /// How much agents may say to each other.

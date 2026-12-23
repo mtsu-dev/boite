@@ -50,6 +50,7 @@ pub fn in_touch(view: &View, thread: ThreadId) -> Result<Vec<Contact>> {
                 project: None,
                 agent: None,
                 branch: None,
+                shared_thread: None,
             };
             found.push(met(known.name.clone(), there, known.added_at));
         }
@@ -75,5 +76,6 @@ fn met(machine: String, there: Correspondent, active_at: Time) -> Contact {
         last_completed_at: None,
         project_archived: false,
         paused: false,
+        shared_thread: None,
     }
 }

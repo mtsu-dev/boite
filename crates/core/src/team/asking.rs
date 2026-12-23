@@ -1,6 +1,6 @@
 //! What a child asks, brought to its parent, and what the two write to each other.
 
-use super::{Parent, changed, ends::LONGEST, far, over, post};
+use super::{Given, Parent, changed, ends::LONGEST, far, over, post};
 use crate::{
     asks,
     error::{Error, Result, refuse},
@@ -35,6 +35,10 @@ fn letter_id(asked: impl std::fmt::Display) -> String {
 pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
     let Some((child, parent)) = pair(tx, question.thread_id)? else { return Ok(()) };
     let id = child.id;
+    // Who works for somebody else asks the person here, and costs no turn of theirs.
+    if Given::of(tx, id)?.job {
+        return parent.sees(tx, id);
+    }
     let form = form(question);
     let options = question.options.iter().map(|option| json!(option.label).to_string());
     let options = options.collect::<Vec<_>>().join(" | ");
@@ -68,6 +72,9 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
 pub fn permission_waits(tx: &mut Tx, id: RequestId) -> Result<()> {
     let Some(asked) = asks::permission(tx, id)? else { return Ok(()) };
     let Some((child, parent)) = pair(tx, asked.thread_id)? else { return Ok(()) };
+    if Given::of(tx, child.id)?.job {
+        return Ok(());
+    }
     let about = asked.description.map(|about| format!(": {}", start(&about, 1500))).unwrap_or_default();
     let text = format!(
         "{} ({}) waits for the user's approval to use {}{about}.\nOnly the user can approve it, in that subagent's \

@@ -1,7 +1,7 @@
 //! Worktrees that are made: where, on which branch, from which commit.
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     git::Git,
     projects,
@@ -350,9 +350,9 @@ pub(super) async fn back(
     if exists {
         args.extend([&*thread.cwd, branch]);
     } else if let Some(from) = app.read(|view| base(view, project, thread))? {
-        let from = match from {
-            From::Commit(commit) => Some(commit),
-            From::Folder(folder) => commit(&Git::at(folder), "HEAD").await?,
+        let from = match (app.read(|view| contacts::base(view, thread.id))?, from) {
+            (Some(commit), _) | (None, From::Commit(commit)) => Some(commit),
+            (None, From::Folder(folder)) => commit(&Git::at(folder), "HEAD").await?,
         };
         let Some(from) = from else { return Ok(None) };
         let head = start.insert(from);

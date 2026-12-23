@@ -11,6 +11,7 @@ mod items;
 mod launch;
 mod notices;
 mod orders;
+pub mod protected;
 
 use crate::{
     Codec, Command, Event, Failure, Out, Outcome, Prompt, Session,
@@ -162,6 +163,9 @@ impl Muse {
         match (to, result) {
             (Asked::Hello, Ok(told)) => match told["schema"]["version"].as_u64() {
                 Some(SPOKEN) => {
+                    if let (Some(_), Err(message)) = (&self.session.protected, protected::admit(&told)) {
+                        return self.shut(Outcome::Failed { why: Failure::Other, message }, out);
+                    }
                     self.home = text(&told["museHome"]);
                     rpc::notify(out, "initialized", json!({}));
                     self.enter(out);
@@ -188,6 +192,11 @@ impl Muse {
                 let opened = &told["session"];
                 let id = text(&opened["sessionId"]);
                 (self.model, self.mode) = (text(&opened["modelId"]), text(&opened["approvalMode"]["mode"]));
+                let mode = posture(self.session.permission_mode).0;
+                let held = self.session.protected.as_ref().map(|_| protected::confirm(&self.session, opened, mode));
+                if let Some(Err(message)) = held {
+                    return self.shut(Outcome::Failed { why: Failure::Other, message }, out);
+                }
                 (self.state, self.name, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
                 out.event(Event::Session { id, resume_at: None });
                 self.rpc.ask(out, "model/list", json!({}), Asked::Models);

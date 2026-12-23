@@ -11,7 +11,7 @@ use crate::{
     error::{Error, Result, refuse},
     goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
-    moves, plugins, pulls, secrets,
+    moves, plugins, protected, pulls, secrets,
     settings::settings,
     store::{Tx, View},
     team::{self, far},
@@ -354,6 +354,8 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     far::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
     moves::forget(tx, thread)?;
+    protected::erase(tx, thread);
+    contacts::team_changed(tx, thread)?;
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;

@@ -30,7 +30,7 @@ use crate::{
     App,
     error::{Error, Result, log},
     mochis::{self, Mochi},
-    policy,
+    policy, protected,
     router::{Ctx, Routes},
     secrets::check_link,
     shared::Shared,
@@ -189,9 +189,14 @@ fn has(app: &'static App, thread: ThreadId, server: &str, edition: u64, asked: b
     has.unwrap_or(false)
 }
 
+/// Whether a conversation is one with servers. They run outside of a [closed room](protected).
+fn may_have_any(db: &Db, thread: &Thread) -> Result<bool> {
+    Ok(thread.context_mode.as_ref().is_none_or(|context| context.mcp) && !protected::is_bound(db, thread.id)?)
+}
+
 /// The servers that are there for a conversation at this moment.
 fn within_reach(db: &Db, thread: &Thread) -> Result<Vec<Server>> {
-    if policy::forbids(Rule::Mcp) || thread.context_mode.as_ref().is_some_and(|context| !context.mcp) {
+    if policy::forbids(Rule::Mcp) || !may_have_any(db, thread)? {
         return Ok(vec![]);
     }
     let mochi = whose(db, thread)?;

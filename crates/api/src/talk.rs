@@ -9,6 +9,7 @@ use crate::{
     group::MachineParams,
     letters::{Address, End, Letter, Mode},
     none,
+    shared::ThreadRef,
     threads::{ThreadParams, ThreadStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -224,6 +225,9 @@ pub struct Contact {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent: String,
     pub branch: Option<String>,
+    /// Where it is, for one of a [shared project](crate::shared).
+    #[serde(default, skip_serializing_if = "none")]
+    pub shared_thread: Option<ThreadRef>,
     #[serde(default, skip_serializing_if = "none")]
     pub active_at: Option<Time>,
     pub last_completed_at: Option<Time>,

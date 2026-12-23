@@ -5,10 +5,14 @@
 //! A letter waits for the owner unless the contact is trusted, the two conversations were put in touch, or the owner let
 //! that one in. An agent that has no tools at all reads it all the same, and nobody goes on in that conversation then.
 
-use super::{changed, copies, flags, get, mail, notice, operator};
+use super::{
+    changed, copies, flags, get, mail, notice, operator,
+    shared::{self, Side},
+};
 use crate::{
+    App,
     error::{Error, Result, log, refuse},
-    letters,
+    letters, protected,
     store::{Db, Document, Tx},
     threads, turns,
 };
@@ -37,6 +41,9 @@ pub struct Read {
     /// Those whose letters nobody let in. Nothing goes on with them there.
     #[serde(default)]
     pub from: Vec<String>,
+    /// Those it works for since it read a letter of an association, in a closed room. The owner does not end that.
+    #[serde(default)]
+    pub shared: Vec<Side>,
 }
 
 impl Document for Read {
@@ -58,12 +65,14 @@ struct Whose {
     contacts: Vec<String>,
 }
 
-/// A conversation, and those whose story it continues.
+/// A conversation, and those whose story it continues. That of a job knows nothing of the one it was made from.
 fn story(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
     let (mut all, mut next) = (vec![], Some(thread));
     while let Some(id) = next.filter(|id| !all.contains(id)) {
         all.push(id);
-        next = db.find::<Thread>(id)?.and_then(|thread| thread.parent_thread_id);
+        if shared::job_of(db, id)?.is_none() {
+            next = db.find::<Thread>(id)?.and_then(|thread| thread.parent_thread_id);
+        }
     }
     Ok(all)
 }
@@ -71,17 +80,27 @@ fn story(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
 fn read_in(db: &Db, thread: ThreadId) -> Result<Read> {
     let mut all = Read::default();
     for id in story(db, thread)? {
-        let Read { any, from } = Read::of(db, id)?;
+        let Read { any, from, shared: sides } = Read::of(db, id)?;
         all.any |= any;
         all.from.extend(from);
+        for side in sides.into_iter().chain(shared::job_of(db, id)?) {
+            if !all.shared.iter().any(|known| known.shared == side.shared) {
+                all.shared.push(side);
+            }
+        }
     }
     all.from.sort();
     all.from.dedup();
     Ok(all)
 }
 
+/// Those a conversation works for, in a closed room.
+pub fn sides(db: &Db, thread: ThreadId) -> Result<Vec<Side>> {
+    Ok(read_in(db, thread)?.shared)
+}
+
 pub fn hold(db: &Db, thread: ThreadId) -> Result<Hold> {
-    let Read { any, from } = read_in(db, thread)?;
+    let Read { any, from, .. } = read_in(db, thread)?;
     let known = copies::everybody(db)?;
     let name = |id: &String| {
         let known = known.iter().find(|known| known.core_id == *id);
@@ -106,7 +125,8 @@ fn has_no_tools(thread: &Thread) -> bool {
     thread.provider_id.as_str() == "echo" && thread.permission_mode == PermissionMode::Default
 }
 
-/// Whether nobody has to look at a letter before it is read.
+/// Whether nobody has to look at a letter before it is read. One of an association never needs the owner: a closed room
+/// is what it takes.
 fn is_cleared(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
     let from = &letter.from;
     if flags::holds(db, &letter.id)? {
@@ -114,7 +134,11 @@ fn is_cleared(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
     }
     let known = copies::met(db, &from.core_id)?;
     let is_open = |known: &super::Known| known.trusted || copies::joins(known, to.id, &from.thread_id);
-    if letter.contact.is_none() || letter.is_let_in || known.as_ref().is_some_and(is_open) {
+    if letter.contact.is_none()
+        || letter.shared_project_id.is_some()
+        || letter.is_let_in
+        || known.as_ref().is_some_and(is_open)
+    {
         return Ok(true);
     }
     if letter.origin == Origin::Contact {
@@ -128,36 +152,57 @@ pub fn waits(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
     Ok(!is_cleared(db, letter, to)? && (flags::holds(db, &letter.id)? || !has_no_tools(to)))
 }
 
+/// Whether an agent can read a letter now. One of an association is read in a closed room only, so it waits for the end
+/// of a turn that has none, and for an agent that such a room holds.
+pub fn may_enter(db: &Db, app: &App, letter: &Letter, to: &Thread) -> Result<bool> {
+    let Some(id) = &letter.shared_project_id else { return Ok(true) };
+    if has_no_tools(to) || read_in(db, to.id)?.shared.iter().any(|side| side.shared == *id) {
+        return Ok(true);
+    }
+    Ok(protected::can_hold(app, to)? && turns::active(db, to.id)?.is_empty())
+}
+
 /// The agent of a conversation reads these letters.
 pub fn read(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
     let mut read = Read::of(tx, reader.id)?;
-    let before = (read.any, read.from.len());
+    let before = (read.any, read.from.len(), read.shared.len());
     for letter in letters {
         let Some(contact) = &letter.contact else { continue };
         read.any = true;
+        if let Some(side) = Side::of(letter) {
+            if !read.shared.iter().any(|known| known.shared == side.shared) {
+                read.shared.push(side);
+            }
+            continue;
+        }
         if !is_cleared(tx, letter, reader)? && !read.from.contains(&contact.core_id) {
             read.from.push(contact.core_id.clone());
         }
     }
-    if before == (read.any, read.from.len()) {
+    if before == (read.any, read.from.len(), read.shared.len()) {
         return Ok(());
     }
     read.put(tx, reader.id)?;
     tell(tx, reader.id)
 }
 
-/// What an agent may not call, because of what it read.
-pub fn refuse_tool(db: &Db, thread: ThreadId, method: &str) -> Result<()> {
+/// What an agent may not call, because of what it read or for whom it works.
+pub fn refuse_tool(app: &'static App, thread: ThreadId, method: &str) -> Result<()> {
     let is_owners = method == "collaboration.unarchive" || TOOLS.iter().any(|of| method.starts_with(of));
-    let Read { any, from } = read_in(db, thread)?;
-    if any && is_owners {
-        let (by, letter) = holder(db, thread)?;
+    let (Read { from, shared: sides, .. }, holder) = app.read(|view| {
+        let read = read_in(view, thread)?;
+        let holder = if read.any && is_owners { Some(holder(view, thread)?) } else { None };
+        Ok((read, holder))
+    })?;
+    if let Some((by, letter)) = holder {
         log!("{thread}: contacts.tool-refused: {method}, for {by} read {letter}");
         refuse!(
             "{method}: this conversation is handling contact instructions; this tool is reserved for the owner's requests"
         );
     }
-    if !from.is_empty() && !LEFT.contains(&method) && !method.starts_with(TASKS) {
+    let is_shut = !from.is_empty() && !LEFT.contains(&method) && !method.starts_with(TASKS);
+    if is_shut || !sides.is_empty() && !shared::may_call(method) {
+        shared::strayed(app, thread)?;
         refuse!("{SHUT}");
     }
     Ok(())
@@ -175,15 +220,23 @@ fn holder(db: &Db, thread: ThreadId) -> Result<(ThreadId, String)> {
     Ok((thread, "no letter".into()))
 }
 
-/// Its agent writes to those whose letters it read, and to nobody else.
+/// Its agent writes to those whose letters it read or whose work it does, and to nobody else.
 pub fn refuse_letter(db: &Db, thread: ThreadId, to: &str) -> Result<()> {
-    let from = read_in(db, thread)?.from;
-    if from.is_empty() || from.iter().any(|contact| contact == to) { Ok(()) } else { refuse!("{SHUT}") }
+    let Read { from, shared: sides, .. } = read_in(db, thread)?;
+    let is_free = from.is_empty() && sides.is_empty();
+    let is_theirs = from.iter().chain(sides.iter().map(|side| &side.contact)).any(|contact| contact == to);
+    if is_free || is_theirs { Ok(()) } else { refuse!("{SHUT}") }
 }
 
-/// Nothing goes on where letters were read that nobody let in, except with an agent that can do no harm.
-pub fn refuse_turn(db: &Db, thread: &Thread) -> Result<()> {
-    if has_no_tools(thread) || read_in(db, thread.id)?.from.is_empty() { Ok(()) } else { refuse!("{SHUT}") }
+/// Nothing goes on where letters were read that nobody let in, or that take a closed room its agent cannot be held in.
+/// An agent that can do no harm goes on.
+pub fn refuse_turn(tx: &Tx, thread: &Thread) -> Result<()> {
+    if has_no_tools(thread) {
+        return Ok(());
+    }
+    let Read { from, shared: sides, .. } = read_in(tx, thread.id)?;
+    let is_held = sides.is_empty() || protected::can_hold(tx.app, thread)?;
+    if from.is_empty() && is_held { Ok(()) } else { refuse!("{SHUT}") }
 }
 
 /// The owner says that all a conversation read of contacts is fine. What comes later is looked at again.
@@ -191,11 +244,11 @@ pub fn trust(tx: &mut Tx, ThreadParams { thread_id: thread }: ThreadParams) -> R
     tx.get::<Thread>(thread)?;
     let story = story(tx, thread)?;
     for id in &story {
-        let Read { any, from } = Read::of(tx, *id)?;
+        let Read { any, from, shared } = Read::of(tx, *id)?;
         if !any && from.is_empty() {
             continue;
         }
-        Read::default().put(tx, *id)?;
+        Read { shared, ..Read::default() }.put(tx, *id)?;
         for letter in waiting(tx, "reader = ?1", id.to_string())? {
             if from.contains(&letter.from.core_id) && !flags::holds(tx, &letter.id)? {
                 let_in(tx, &letter)?;

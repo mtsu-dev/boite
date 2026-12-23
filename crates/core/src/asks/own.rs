@@ -24,6 +24,8 @@ use tokio::{
 
 /// How Boite calls its own, which no agent does.
 const MARK: &str = "boite:";
+/// How long one of our tools waits for a person's word: as long as an agent waits for the tool.
+const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A card that stands for as long as this does.
 pub struct Own {
@@ -108,6 +110,12 @@ impl Drop for Own {
             log!("a card of Boite stays open: {error:?}");
         }
     }
+}
+
+/// Whether a person lets one of Boite's own tools go on. The agent waits for the tool and knows nothing of the question.
+pub async fn allowed(app: &'static App, thread: ThreadId, tool: &str, input: Value, why: &str) -> Result<bool> {
+    let Some(mut own) = Own::ask(app, thread, tool, input, why, PATIENCE)? else { return Ok(false) };
+    Ok(own.answer().await == Said::Allowed)
 }
 
 fn close(tx: &mut Tx, held: &Held<Permission>) -> Result<()> {

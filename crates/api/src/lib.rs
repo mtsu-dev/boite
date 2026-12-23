@@ -84,6 +84,7 @@ pub mod scheduler;
 pub mod search;
 pub mod secrets;
 pub mod settings;
+pub mod shared;
 pub mod speech;
 pub mod steps;
 pub mod talk;
