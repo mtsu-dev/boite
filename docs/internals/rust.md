@@ -128,6 +128,7 @@ is in [network flows](network.md).
 | The API of Tailscale (`contacts/shares.rs`) | with a key of the owner: at an invitation, and while somebody looks at contacts | `network.contacts` |
 | The servers of names of `ts.net`, and who says where they are (`contacts/public.rs`) | while an invitation through the internet waits to be reachable, and when the system does not know a contact's name | `network.contacts` |
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
+| A Dexter server of the owner (`desktop/pointer/link.rs`) | while it carries out an instruction of `boite desktop point` | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, at a click, and before a token ends | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
 | The mail of a mochi (`mochis/mail/`) | every 15 seconds while a trigger reads a mailbox | `mailTriggers`, `mcp` |
@@ -958,6 +959,22 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
   between finds children that no document names, and ends them.
 - `agent-desktop` is a program of somebody else: one release, checked against the
   digest in `core/src/desktop/tool.rs`, in `<data>/tools`.
+
+## Dexter pointer
+
+`boite desktop point` has a Dexter server of the owner move the mouse of a Linux
+desktop (`core/src/desktop/pointer/`). It is an experiment of Dev builds.
+
+- `mod.rs` says who may, keeps the key in its own file and knows which
+  conversations play. `play.rs` is one instruction from its first word to the last
+  button that goes up, `player.rs` turns the rows of the model into motions,
+  `wire.rs` has the messages and `link.rs` the way to the server.
+- `host/src/os/linux/mouse.rs` is the only code that moves a mouse, and only that of
+  a display whose cookie it was given. When it is dropped, for whatever reason,
+  every button goes up.
+- The mouse has a thread of its own. A picture that finds no room on the way to the
+  server is not sent: the model needs what is there now.
+- The tests play the server (`cli/tests/it/pointer.rs`) on a real display.
 
 ## Codex Computer Use
 

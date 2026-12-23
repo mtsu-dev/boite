@@ -79,9 +79,13 @@ pub fn png(picture: &RgbImage) -> Result<Vec<u8>> {
 }
 
 pub fn jpeg(picture: &RgbImage, quality: u8) -> Result<String> {
+    Ok(BASE64_STANDARD.encode(jpeg_bytes(picture, quality)?))
+}
+
+pub fn jpeg_bytes(picture: &RgbImage, quality: u8) -> image::ImageResult<Vec<u8>> {
     let mut bytes = vec![];
     picture.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, quality))?;
-    Ok(BASE64_STANDARD.encode(bytes))
+    Ok(bytes)
 }
 
 pub fn thumbnail(picture: RgbImage) -> Result<Thumbnail> {

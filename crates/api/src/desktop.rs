@@ -3,17 +3,23 @@
 
 pub mod computer;
 
-use crate::{AGENT, Stopped, ThreadId, Time, call::methods, none, threads::ThreadParams, windows::Support};
+use crate::{
+    AGENT, OWNER, Stopped, ThreadId, Time, call::methods, none, rules::given, threads::ThreadParams, windows::Support,
+};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, ops::RangeInclusive, path::PathBuf};
 
 /// The shortest and the longest side of a screen, in pixels.
-pub const SIDES: std::ops::RangeInclusive<u32> = 320..=3840;
+pub const SIDES: RangeInclusive<u32> = 320..=3840;
 /// The screen when nobody says one.
 pub const USUAL: (u32, u32) = (1280, 800);
 /// How many words a command has at most, and how long each is.
 pub const WORDS: usize = 256;
 pub const LONGEST: usize = 32 << 10;
+
+/// How many characters say what the mouse is to do, and how many seconds that takes at most.
+pub const INSTRUCTION: usize = 500;
+pub const POINTING: RangeInclusive<f64> = 1.0..=120.0;
 
 /// Every program of a desktop has it in its environment.
 pub const MARK: &str = "BOITE_DESKTOP_ID";
@@ -30,6 +36,10 @@ methods! {
     Tool = "desktop.tool" (ThreadParams) -> ToolAnswer, AGENT;
     /// One action of Codex Computer Use. The first in a program waits for a person to allow it.
     ComputerUse = "desktop.computerUse" (computer::Params) -> computer::Did, AGENT;
+    /// A Dexter server of the owner moves the mouse of the desktop until it did what it was told.
+    Point = "desktop.point" (PointParams) -> Pointed, AGENT;
+    /// Keeps the key of that server, forgets it, or says whether there is one. Nothing gives it back.
+    PointerKey = "desktop.pointerKey" (PointerKeyParams) -> PointerKeyAnswer, OWNER;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +72,19 @@ pub struct StatusAnswer {
     /// Only while its setting is on: until then nothing of the ChatGPT app is looked at.
     #[serde(default, skip_serializing_if = "none")]
     pub computer_use: Option<computer::Status>,
+    /// Only while its setting is on.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pointer: Option<PointerStatus>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointerStatus {
+    #[serde(flatten)]
+    pub support: Support,
+    /// Where the server is, for its owner alone.
+    pub url: Option<String>,
+    pub key_saved: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -134,4 +157,65 @@ pub struct Ran {
 pub struct ToolAnswer {
     pub path: PathBuf,
     pub version: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointParams {
+    pub thread_id: ThreadId,
+    /// One line, such as `Click the Save button`.
+    pub instruction: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub timeout_seconds: Option<f64>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub until: Option<Until>,
+}
+
+/// When the mouse has done what it was told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Until {
+    /// Once the server says so.
+    #[default]
+    Done,
+    /// Once a button goes up.
+    Release,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Pointed {
+    pub end: End,
+    /// How often the model said what comes next.
+    pub steps: u32,
+    /// How many pictures of the screen it was sent.
+    pub frames: u32,
+    pub seconds: f64,
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+}
+
+/// How the mouse came to rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum End {
+    Complete,
+    /// The model finds no way to do it.
+    Impossible,
+    Released,
+    #[serde(rename = "timed out")]
+    TimedOut,
+    Stopped,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct PointerKeyParams {
+    /// `null` forgets the one there is, and without it that one stays.
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
+    pub key: Option<Option<String>>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointerKeyAnswer {
+    pub key_saved: bool,
 }

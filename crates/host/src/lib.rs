@@ -36,9 +36,9 @@ pub use hand::{Handed, Recipient, hand};
 pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, Firewall, SIMULATORS, Tree, android_sdk, browsers, can_write, chat_apps, conpty,
-    dial, drive, graphics, hold, identity, is_at, is_only_name, keepers, launcher, link_file, link_folder,
-    make_program, name_locale, path_of, private_file, private_folder, real, room, share_memory, shell, start_key,
-    trade, turn_into,
+    dial, drive, graphics, hold, identity, is_at, is_only_name, is_private_file, keepers, launcher, link_file,
+    link_folder, make_program, name_locale, path_of, private_file, private_folder, real, room, share_memory, shell,
+    start_key, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

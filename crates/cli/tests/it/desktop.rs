@@ -13,7 +13,7 @@ use api::{
 use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
 
 /// Whether this machine can make a desktop. A test that cannot run says so.
-fn is_here(more: &[&str]) -> bool {
+pub fn is_here(more: &[&str]) -> bool {
     // The last is not for a person to start, so it is seldom where programs are.
     let away =
         |name: &str| ["/usr/libexec", "/usr/lib/at-spi2-core"].iter().all(|to| !Path::new(to).join(name).is_file());

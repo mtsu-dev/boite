@@ -181,6 +181,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         story::finished(&ended);
         app.providers.ended.notify_waiters();
         desktop::computer::rest(app, thread);
+        // The agent that asked for it hears no more of it.
+        desktop::pointer::stop(app, thread);
     });
     let (app, ended) = (tx.app, turn.clone());
     tx.live(move |_| _ = app.telemetry.count(&Fact::Turn(&ended)));

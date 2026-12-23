@@ -6,6 +6,7 @@
 
 mod alone;
 pub mod computer;
+pub mod pointer;
 mod programs;
 mod tool;
 mod x11;
@@ -22,8 +23,8 @@ use crate::{
 use api::{
     Stopped, ThreadId, Time,
     desktop::{
-        Backend, ComputerUse, DesktopSupport, Kind, LONGEST, MARK, Ran, Run, RunParams, SIDES, Session, Start,
-        StartParams, Started, Status, StatusAnswer, Stop, Tool, USUAL, WORDS, computer::System,
+        Backend, ComputerUse, DesktopSupport, Kind, LONGEST, MARK, Point, PointerKey, Ran, Run, RunParams, SIDES,
+        Session, Start, StartParams, Started, Status, StatusAnswer, Stop, Tool, USUAL, WORDS, computer::System,
     },
     policy::Rule,
     threads::{Thread, ThreadParams},
@@ -50,6 +51,7 @@ pub struct Desktops {
     /// What follows each program until it ends.
     followed: Mutex<HashMap<ChildId, JoinHandle<()>>>,
     computer: computer::Computer,
+    pointer: pointer::Pointer,
 }
 
 /// A desktop that runs, for the core that comes next too.
@@ -116,6 +118,8 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Stop, _>(stop);
     routes.call::<Tool, _>(tool::tool);
     routes.call::<ComputerUse, _>(computer::call);
+    routes.call::<Point, _>(pointer::point);
+    routes.call::<PointerKey, _>(pointer::keep_key);
 }
 
 /// What a desktop is made of here, or what stands in the way. `system` is that of the [Codex Computer Use](computer)
@@ -153,13 +157,16 @@ async fn needed(app: &'static App) -> Result<(Kind, Vec<PathBuf>)> {
     found.ok_or_else(|| Error::Refused(format!("There is no desktop on this machine: {why}.")))
 }
 
-async fn status(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<StatusAnswer> {
+async fn status(Ctx { app, caller, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<StatusAnswer> {
     app.read(|view| view.get::<Thread>(thread_id))?;
     let computer_use = computer::status(app, thread_id).await?;
     let system = computer_use.as_ref().and_then(|status| status.support.platform);
     let backend = if system.is_some() { Backend::CodexComputerUse } else { Backend::AgentDesktop };
     let session = known(app, thread_id, system)?.map(|desktop| desktop.session());
-    Ok(StatusAnswer { support: support(system).0, session, backend, computer_use })
+    let support = support(system).0;
+    let kind = session.as_ref().map(|session| session.kind);
+    let pointer = pointer::status(app, !caller.is_agent(), kind, support.support.reason.as_deref())?;
+    Ok(StatusAnswer { support, session, backend, computer_use, pointer })
 }
 
 async fn stop(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Stopped> {
@@ -296,6 +303,7 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 fn close(tx: &mut Tx, thread: ThreadId, is_it: impl FnOnce(&Desktop) -> bool) -> Result<bool> {
     let Some(desktop) = Its::of(tx, thread)?.filter(is_it) else { return Ok(false) };
     Its::forget(tx, thread)?;
+    tx.then(move |app| pointer::stop(app, thread));
     tx.then(move |app| drop(tokio::spawn(end(app, desktop))));
     Ok(true)
 }

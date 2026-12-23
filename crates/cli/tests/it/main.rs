@@ -28,6 +28,7 @@ mod core;
 mod council;
 mod designs;
 mod desktop;
+mod desktop_shared;
 mod devices;
 mod drafts;
 mod echo;
@@ -66,6 +67,7 @@ mod outside;
 mod panel_apps;
 #[cfg(unix)]
 mod plugins;
+mod pointer;
 mod policy;
 mod presence;
 mod projects;

@@ -4,6 +4,7 @@ mod changes;
 pub mod computer;
 pub mod desktop;
 pub mod machine;
+pub mod mouse;
 mod tree;
 pub mod view;
 pub mod work;

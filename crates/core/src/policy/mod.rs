@@ -45,6 +45,7 @@ const CLOSED: &[(&str, Rule)] = &[
     ("contacts.join", Rule::NetworkContacts),
     ("contacts.message", Rule::NetworkContacts),
     ("contacts.sendHuman", Rule::NetworkContacts),
+    ("desktop.point", Rule::AgentDesktop),
     ("desktop.run", Rule::AgentDesktop),
     ("desktop.start", Rule::AgentDesktop),
     ("desktop.tool", Rule::AgentDesktop),
@@ -105,6 +106,7 @@ fn look(app: &'static App) -> Result<Policy> {
             tx.then(contacts::switched);
             if now.forbids(Rule::AgentDesktop) {
                 tx.then(desktop::computer::end_all);
+                tx.then(desktop::pointer::stop_all);
             }
             settings::ruled(tx, &before, &now)?;
             mochis::mail::look_again(tx)

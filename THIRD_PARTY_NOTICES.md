@@ -60,6 +60,12 @@ server, into `boite desktop point` (the `dexter-pointer` experiment):
 - `packages/core/src/desktop/pointer/player.ts` (from `vla_client/screen.py` and `vla_client/session.py`)
 - `packages/core/src/desktop/pointer/client.ts` (from the ThinSession flow of `vla_client/session.py`)
 
+Ported to Rust in the same way:
+
+- `crates/core/src/desktop/pointer/wire.rs` (from `vla_protocol`, protocol 106)
+- `crates/core/src/desktop/pointer/player.rs` (from `vla_client/screen.py` and `vla_client/session.py`)
+- `crates/core/src/desktop/pointer/link.rs` and `play.rs` (from the ThinSession flow of `vla_client/session.py`)
+
 ```text
                                  Apache License
                            Version 2.0, January 2004

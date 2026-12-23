@@ -22,7 +22,7 @@ tokio = { workspace = true, features = ["io-std"] }
 rustix = { version = "1", features = ["fs", "param", "process", "pty", "termios"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", default-features = false, features = ["composite", "image", "res"] }
+x11rb = { version = "0.13", default-features = false, features = ["composite", "image", "res", "xfixes", "xtest"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

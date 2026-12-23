@@ -9,6 +9,13 @@ boite desktop <command> [args]   backend: agent-desktop
   env                            Linux: export lines for one command of yours, in a
                                  subshell: (eval "$(boite desktop env)"; bun test)
   stop                           stop the desktop and every app on it
+  point "<instruction>" [--timeout <s>] [--until done|release]
+                                 Linux, with the owner's Dexter pointer on: a Dexter-1
+                                 server moves the mouse until the instruction is done,
+                                 for a target with no @ref or a ref action that failed
+                                 ("Drag the Apple card to the Basket box"). Clicks,
+                                 right-clicks, double-clicks and drags; not scrolling,
+                                 which stays with agent-desktop scroll / scroll-to
   <agent-desktop command>        anything else runs agent-desktop on the desktop:
     list-apps                              the names --app takes, not always the program's
     snapshot --app <name> -i --compact     the accessibility tree with @refs

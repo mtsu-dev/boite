@@ -188,6 +188,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     if !settings.codex_computer_use {
         tx.then(desktop::computer::end_all);
     }
+    if !settings.dexter_pointer {
+        tx.then(desktop::pointer::stop_all);
+    }
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;
     threads::tidy(tx)?;

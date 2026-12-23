@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     Empty, Method, Refresh, ThreadId,
-    desktop::Run,
+    desktop::{Point, Run},
     gateway::SetEnabled,
     group::Create,
     installs::{Install, Update, Updates},
@@ -118,10 +118,12 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
         refused::<SetEnabled>(&core, json!({ "enabled": true })).await,
         refused::<Create>(&core, json!({ "name": "Home" })).await,
         refused::<Run>(&core, json!({ "threadId": ThreadId::new(), "command": ["true"], "cwd": "/" })).await,
+        refused::<Point>(&core, json!({ "threadId": ThreadId::new(), "instruction": "Click OK" })).await,
     ];
     let named = refusals.map(|(_, data)| data["policy"].as_str().unwrap().to_string());
     let gateway = "gateway.allowedBaseUrls";
-    assert_eq!(named, ["network.lan", "updates.app", gateway, gateway, "network.groups", "agentDesktop"]);
+    let desktop = "agentDesktop";
+    assert_eq!(named, ["network.lan", "updates.app", gateway, gateway, "network.groups", desktop, desktop]);
 
     // A client that gives back what it was told changes nothing of what the person chose.
     core.call::<settings::Set>(set(json!({ "autoInstallUpdates": false, "focusGuard": false }))).await;

@@ -205,6 +205,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     app.hub.lock().close();
     app.secrets.wipe();
     browser::stop(app).await;
+    desktop::pointer::close(app).await;
     desktop::computer::close(app).await;
     if ending == Ending::All {
         turns::abandon(app);

@@ -59,6 +59,12 @@ pub fn private_file(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
+/// Whether it is a file that nobody but this user can read or write.
+pub fn is_private_file(path: &Path) -> io::Result<bool> {
+    let about = fs::symlink_metadata(path)?;
+    Ok(about.is_file() && about.permissions().mode() & 0o077 == 0)
+}
+
 /// A folder that is another one, elsewhere.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(from, to)

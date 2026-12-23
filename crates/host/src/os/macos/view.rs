@@ -153,6 +153,7 @@ mod tests {
     use rustix::process::{Pid, Signal, kill_process};
     use std::{
         env,
+        fmt::Debug,
         process::Command,
         thread::sleep,
         time::{Duration, Instant},
@@ -167,7 +168,10 @@ mod tests {
             assert!(Command::new("/usr/bin/open").args(["-n", "-a", name]).status().unwrap().success());
             let is_new = |window: &Window| before.iter().all(|old| old.id != window.id) && !window.is_minimized;
             let part = format!("/{name}.app/");
-            Self(soon(name, || list().unwrap().into_iter().find(|one| one.path.contains(&part) && is_new(one))))
+            Self(soon(name, || {
+                let all = list().unwrap();
+                all.iter().find(|one| one.path.contains(&part) && is_new(one)).cloned().ok_or(all)
+            }))
         }
 
         fn end(&self) {
@@ -181,15 +185,21 @@ mod tests {
         }
     }
 
-    fn soon<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    /// What `look` finds in the end. Until then it gives what there is in its place.
+    fn soon<T, E: Debug>(what: &str, mut look: impl FnMut() -> Result<T, E>) -> T {
         let until = Instant::now() + Duration::from_secs(30);
         loop {
-            if let Some(found) = look() {
-                return found;
+            match look() {
+                Ok(found) => return found,
+                Err(there) => assert!(Instant::now() < until, "{what} never came, there is {there:?}"),
             }
-            assert!(Instant::now() < until, "{what} never came");
             sleep(Duration::from_millis(50));
         }
+    }
+
+    fn fails(view: &mut View, trouble: &Trouble) -> Result<(), Option<Trouble>> {
+        let seen = view.picture().err();
+        if seen.as_ref() == Some(trouble) { Ok(()) } else { Err(seen) }
     }
 
     /// How much of the first is not in the second, in hundredths.
@@ -219,10 +229,10 @@ mod tests {
 
         let away = "tell application \"System Events\" to set visible of process \"Calculator\" to false";
         assert!(Command::new("/usr/bin/osascript").args(["-e", away]).status().unwrap().success());
-        soon("it is away", || (view.picture().err() == Some(Trouble::Minimized)).then_some(()));
+        soon("it is away", || fails(&mut view, &Trouble::Minimized));
         assert!(list().unwrap().iter().any(|one| one.id == below.0.id && one.is_minimized));
         below.end();
-        soon("it is gone", || (view.picture().err() == Some(Trouble::Gone)).then_some(()));
+        soon("it is gone", || fails(&mut view, &Trouble::Gone));
         assert_eq!(View::open(below.0.id).err(), Some(Trouble::Gone));
     }
 }

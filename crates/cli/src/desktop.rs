@@ -2,6 +2,7 @@
 
 mod aim;
 mod computer;
+mod point;
 mod shared;
 
 use crate::{
@@ -30,7 +31,7 @@ use tokio::process::Command;
 
 pub const HELP: &str = include_str!("desktop/help.txt");
 /// Those of Boite. Every other one is a command of `agent-desktop`.
-const OURS: [&str; 6] = ["help", "status", "start", "run", "env", "stop"];
+const OURS: [&str; 7] = ["help", "status", "start", "run", "env", "stop", "point"];
 /// What `agent-desktop` says of itself, which takes no desktop.
 const GUIDES: [&str; 6] = ["skills", "version", "--help", "-h", "--version", "-V"];
 /// No command of `agent-desktop` waits longer.
@@ -51,6 +52,7 @@ pub async fn desktop(boite: Boite) -> Result<Said> {
         ("start", rest) => start(&boite, rest).await,
         ("run", rest) => run(&boite, rest).await,
         ("env", []) => variables(&boite).await,
+        ("point", rest) => point::point(&boite, rest).await,
         ("stop", []) => {
             let answer = boite.call::<Stop>(ThreadParams { thread_id: boite.thread()? }).await?;
             Said::new([if answer.stopped { "desktop stopped" } else { "no desktop was running" }.into()], &answer)
@@ -75,6 +77,7 @@ fn acting(StatusAnswer { backend, computer_use, .. }: &StatusAnswer) -> Option<S
 async fn status(boite: &Boite) -> Result<Said> {
     let answer = boite.call::<Status>(ThreadParams { thread_id: boite.thread()? }).await?;
     let mut lines = backend(&answer);
+    lines.extend(answer.pointer.as_ref().map(point::told));
     if acting(&answer).is_none() {
         lines.extend(refusal(&answer.support));
     }

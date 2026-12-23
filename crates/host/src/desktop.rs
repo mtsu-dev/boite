@@ -2,6 +2,7 @@
 
 pub use crate::os::{
     desktop::{app, way},
+    mouse::Mouse,
     programs,
 };
 use anyhow::Result;
@@ -16,6 +17,25 @@ pub enum Way {
     Hidden,
     /// It is that of the person, and the [apps](app) [open](run) behind what they do.
     Behind,
+}
+
+/// A part of a screen, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// What a mouse does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Motion {
+    pub to: (i32, i32),
+    /// Whether the left button is down there, and the right one.
+    pub down: [bool; 2],
+    /// How far the wheel turns, upwards if positive.
+    pub notches: i32,
 }
 
 /// The numbers of these programs and of all that they started, among [all](programs).

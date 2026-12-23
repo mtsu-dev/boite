@@ -6,7 +6,7 @@ use super::linux as system;
 use super::macos as system;
 
 #[cfg(target_os = "linux")]
-pub use system::work;
+pub use system::{mouse, work};
 pub(super) mod family;
 mod files;
 

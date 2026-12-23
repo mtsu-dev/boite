@@ -274,8 +274,8 @@ mod tests {
         System::StationsAndDesktops::SetThreadDesktop,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, GCLP_HBRBACKGROUND, RegisterClassW, SW_SHOWMINNOACTIVE,
-            SW_SHOWNOACTIVATE, SetClassLongPtrW, ShowWindow, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
-            WS_OVERLAPPEDWINDOW,
+            SW_SHOWNOACTIVATE, SetClassLongPtrW, ShowWindow, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+            WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
         },
     };
 
@@ -337,7 +337,8 @@ mod tests {
                 ..Default::default()
             };
             assert_ne!(RegisterClassW(&raw const about), 0);
-            let (class, name, more) = (class.as_ptr(), name.as_ptr(), more | WS_EX_NOACTIVATE);
+            // Without the second, one that is never active is no window of a program for whoever captures them.
+            let (class, name, more) = (class.as_ptr(), name.as_ptr(), more | WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
             let id = CreateWindowExW(more, class, name, style, at, at, 360, 260, none, none, none, null());
             ShowWindow(id, SW_SHOWNOACTIVATE);
             UpdateWindow(id);
