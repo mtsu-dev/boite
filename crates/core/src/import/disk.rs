@@ -13,11 +13,11 @@ const ROOM: u64 = 200 << 20;
 const SPARE: u64 = 5 << 30;
 
 impl Old {
-    /// Whether the disk has room for what nobody waits for.
-    pub(super) fn has_spare(&self) -> bool {
+    /// How many bytes the disk lacks for what nobody waits for.
+    pub(super) fn lacks(&self) -> u64 {
         let chosen = update::debug("BOITE_SPARE_DISK").and_then(|bytes| bytes.parse().ok());
         let spare = |total: u64| chosen.unwrap_or(SPARE.max(total / 20));
-        host::room(&self.app.dir).is_none_or(|(free, total)| free >= spare(total))
+        host::room(&self.app.dir).map_or(0, |(free, total)| spare(total).saturating_sub(free))
     }
 
     pub(super) fn room(&self) -> Result<()> {

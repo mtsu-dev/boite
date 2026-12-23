@@ -57,6 +57,8 @@ pub struct Firewall {
 }
 
 impl Firewall {
+    /// Whether a program that listens has to be let through one.
+    pub const IS_THERE: bool = true;
     /// What `allow` ends with when the person refuses.
     pub const REFUSED: i32 = 77;
 
@@ -89,4 +91,9 @@ fn script(script: &str) -> Command {
     let mut command = Command::new(shell());
     command.args(arguments(script));
     command
+}
+
+/// Whether an adapter is on the network that this machine is on, by its name alone. `is_made` knows the others.
+pub fn adapters(is_made: fn(&str) -> bool) -> Box<dyn Fn(&str) -> bool> {
+    Box::new(move |name| !is_made(name))
 }

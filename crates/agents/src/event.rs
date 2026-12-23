@@ -4,10 +4,11 @@ use crate::Prompt;
 use api::{
     accounts::Limits,
     hooks::Ran,
+    logs::Level,
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, BackgroundState, Phase},
+    threads::{self, BackgroundKind, BackgroundState, Breakdown, PermissionMode, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,9 @@ pub enum Event {
         id: String,
         resume_at: Option<String>,
     },
+    /// The file the conversation is in now that the turn is over. Its last line says where to [go on
+    /// from](crate::Session::resume_at).
+    Wrote(String),
     /// More of the answer.
     Text(String),
     /// More of the reasoning.
@@ -77,12 +81,39 @@ pub enum Event {
     },
     /// Anything else a message shows: an image, a compaction, a notice, an error.
     Part(Box<PartEvent>),
+    /// The model is asked again: what comes answers the request of that name.
+    Request(String),
+    /// Nothing of the answer to that request counts: it was cut and comes again, or another model takes it over.
+    TakeBack(String),
+    /// What comes next is a part of its own, though it is of the same kind.
+    Apart,
+    /// The thoughts that came last were words for the person.
+    Aloud,
+    /// What a few calls did together, in a few words.
+    Label {
+        tool_ids: Vec<String>,
+        text: String,
+    },
     /// A hook of the person ran, or was passed over.
     Hook(Ran),
     /// The agent waits for an answer: [`Command::Answer`](crate::Command::Answer) with the same `id`.
     Ask(Box<Ask>),
+    /// The same for a file it wants to write, which the person allows without being asked as long as it is one of the
+    /// folder. Where its path leads is for the core to see.
+    Edit {
+        ask: Box<Ask>,
+        path: String,
+    },
+    /// It asks and works on: the answer is a prompt.
+    Question {
+        text: String,
+        options: Vec<QuestionOption>,
+    },
     /// It no longer waits for that one.
     Withdraw(String),
+    /// It does not take the permission mode that it was [asked to](crate::Codec::allow) after all. It stops, and its turn
+    /// goes on with the mode of a new prompt.
+    StartsOver,
     /// What it is busy with.
     Progress {
         phase: Phase,
@@ -90,19 +121,42 @@ pub enum Event {
     },
     /// What the turn used so far, in total.
     Usage(Usage),
+    /// What was not in it yet when the turn before this moment ended.
+    Late(Usage),
     /// How full the window is.
     Context {
         tokens: u64,
         window: Option<u64>,
+        breakdown: Option<Breakdown>,
     },
+    /// It counts what a conversation costs from zero again when another process goes on with it.
+    CountsAnew,
+    /// It summed up the conversation, and says later how full the window is now.
+    Emptied,
+    /// It summed up the conversation because it was asked to: another one goes on with this in the place of what was said.
+    Summed(String),
+    /// What the conversation has used, said while nothing tells how full its window is: the next process knows an old
+    /// count by it.
+    Billed(u64),
     /// A request of the conversation wrote in the prompt cache of its provider, or only read it. A read keeps it for as
     /// long again as what wrote it.
     Cached(Option<Cached>),
     /// The model that answers, when it is not the one asked for.
     Model(String),
+    /// How hard the turn thinks from here on, as it was [asked to](crate::Codec::retune).
+    Effort(Option<String>),
+    /// The same for its speed.
+    Speed(Option<String>),
+    /// It took the permission mode that it was asked to [allow](crate::Codec::allow), or `None` when it did not.
+    Mode(Option<PermissionMode>),
     Commands(Vec<threads::Command>),
     /// The models it offers this account, when its provider's file does not say.
     Models(Vec<Model>),
+    /// What it lets a new conversation of the account choose, for one it goes on with and says nothing of:
+    /// [`Session::known`](crate::Session::known). Only its codec reads it.
+    Offers(Value),
+    /// Something went another way than it was asked to, and whoever reads the log has to know.
+    Log(Level, String),
     /// How much of the plan is used.
     Limits(Limits),
     /// The agent's own to-do list, whole each time.
@@ -114,14 +168,21 @@ pub enum Event {
         id: String,
         state: BackgroundState,
     },
+    /// What it will start by itself, each in its own words, whole each time. Its process alone knows of them, so they
+    /// keep it open.
+    Jobs(Vec<String>),
     /// What the person might ask next.
     Suggestion(String),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
     Untold(i64),
+    /// What only the log of this core has to say.
+    Warning(String),
     /// The agent starts a turn by itself, because something it left running ended.
     Begin {
         text: String,
         label: Option<String>,
+        /// It had asked for this one, and may no longer be wanted.
+        is_wake: bool,
     },
     /// The turn is over. Nothing but a new prompt or [`Event::Begin`] starts another.
     Done(Outcome),
@@ -181,8 +242,19 @@ pub struct Ask {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum About {
-    Permission { tool: String, input: Value, description: Option<String> },
-    Question { text: String, options: Vec<QuestionOption>, allow_text: bool, multiple: bool },
+    /// `path` is the one file it reaches, where the agent lets a whole folder be allowed.
+    Permission {
+        tool: String,
+        input: Value,
+        description: Option<String>,
+        path: Option<String>,
+    },
+    Question {
+        text: String,
+        options: Vec<QuestionOption>,
+        allow_text: bool,
+        multiple: bool,
+    },
 }
 
 /// How a turn ended.
@@ -204,10 +276,15 @@ pub enum Failure {
     SignedOut,
     /// Waiting for the plan's limit to reset, at that time in milliseconds when the agent said it.
     Limit { resets_at: Option<i64> },
+    /// The same, for as many milliseconds from now.
+    LimitFor { millis: i64 },
     /// Trying again in a moment.
     Busy,
     /// Telling it again what was said: it no longer has the conversation it was to resume.
     Lost,
+    /// Trying once more to open the conversation: it may be gone, or only out of reach. The second time in a row, it is
+    /// gone.
+    Unsure,
     /// A smaller context: what every request carries fills it, and it would fail the same way again.
     Full,
     /// Reading the message.

@@ -10,6 +10,7 @@ use crate::{
 use api::{
     Empty,
     contacts::{CancelInvites, FunnelStatus, Get, Invite, Join, Reachable, Share, State, TailscaleKey, Updated, Via},
+    devices::{FirewallState, FirewallStatus},
     policy,
 };
 use serde_json::{Value, json};
@@ -21,7 +22,7 @@ use std::{
 };
 
 /// What Tailscale says of a machine that others may reach by its name.
-const NAMED: &str = r#"{"BackendState":"Running","Self":{"DNSName":"box.tail0.ts.net.","TailscaleIPs":["100.64.0.7"]},"CertDomains":["box.tail0.ts.net"]}"#;
+pub const NAMED: &str = r#"{"BackendState":"Running","Self":{"DNSName":"box.tail0.ts.net.","TailscaleIPs":["100.64.0.7"]},"CertDomains":["box.tail0.ts.net"]}"#;
 const PAGE: &str = "https://login.tailscale.com/admin/invite/i1";
 
 /// The internet, with the servers of names and the one of Tailscale.
@@ -217,9 +218,24 @@ async fn share_a_table(mut host: Person, mut guest: Person) {
     assert_eq!(guest.talk(&ids[0]).await[1], said("out", "good-day", "delivered"));
 }
 
+/// Whether this machine lets anybody in: Windows keeps a network shut that it takes for a public one.
+async fn is_open(person: &Person) -> bool {
+    let state = person.core.call::<FirewallStatus>(Empty {}).await.state;
+    let is_open = matches!(state, FirewallState::Ready | FirewallState::Unsupported);
+    if !is_open {
+        eprintln!("skipped: the firewall of this machine is shut ({state:?})");
+    }
+    is_open
+}
+
 #[tokio::test]
+#[cfg_attr(windows, ignore = "the firewall keeps the door closed until somebody allows this program")]
 async fn two_people_meet_on_the_local_network() {
-    share_a_table(Person::new("Ada").await, Person::new("Bob").await).await;
+    let ada = Person::new("Ada").await;
+    if !is_open(&ada).await {
+        return;
+    }
+    share_a_table(ada, Person::new("Bob").await).await;
     let Some(shipped) = Person::shipped("Bob").await else { return };
     share_a_table(Person::new("Ada").await, shipped).await;
     share_a_table(Person::shipped("Ada").await.unwrap(), Person::new("Bob").await).await;
@@ -236,11 +252,15 @@ fn status(at: &str, path: &str) -> Option<u16> {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "the firewall keeps the door closed until somebody allows this program")]
 async fn the_door_on_the_local_network_is_for_contacts_and_the_administrator_shuts_it() {
     let office = Folder::new();
     let rules = office.path().join("policy.json");
     let env = vec![("BOITE_POLICY_FILE", rules.to_string_lossy().into_owned())];
     let mut ada = Person::with("Ada", NEAR, env).await;
+    if !is_open(&ada).await {
+        return;
+    }
     ada.core.set(json!({ "contacts": true })).await;
     let Some(url) = ada.core.call::<Get>(Empty {}).await.lan.url else { return };
     let at = url.strip_prefix("http://").unwrap().to_string();

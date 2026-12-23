@@ -8,13 +8,17 @@ mod attempt;
 mod back;
 mod talk;
 
-use super::{connect, look, prepare, status};
+use super::{
+    connect, linked, look, prepare, scratch,
+    standing::{standing, status},
+};
 use crate::{
     App,
     errand::Errand,
     error::{Error, Result, log, refuse},
     providers::{self, Provider, behind, models},
     router::{Ctx, Routes},
+    store::View,
     terminals,
 };
 use agents::Env;
@@ -24,7 +28,7 @@ use api::{
     terminals::TerminalId,
 };
 use attempt::Attempt;
-use host::Spec;
+use host::{ChildId, Spec};
 use serde_json::json;
 use std::{collections::HashMap, env, iter, sync::Arc};
 use talk::Talk;
@@ -37,6 +41,7 @@ pub struct Followed {
     /// The last thing it said.
     news: Login,
     orders: mpsc::UnboundedSender<Order>,
+    child: ChildId,
 }
 
 enum Order {
@@ -59,6 +64,11 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<accounts::SignInTerminal>(terminals::sign_in, |view, asked| {
         terminals::state(view, TerminalId::SignIn(asked.account_id))
     });
+}
+
+/// The programs that sign an account in now.
+pub fn signing_in(view: &View) -> Vec<(ChildId, AccountId)> {
+    view.app.logins.lock().iter().map(|(account, login)| (login.child, *account)).collect()
 }
 
 /// Ends the sign-in of an account, if one runs, and waits until it is over.
@@ -101,6 +111,12 @@ pub fn in_terminal(app: &'static App, id: AccountId) -> Result<(Vec<String>, Env
     let account = app.read(|view| view.get::<Account>(id))?;
     let provider = app.providers.get(&account.provider_id)?;
     provider.is_on()?;
+    let person = || env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
+    if linked::is_it(&account) {
+        // It has a menu for that.
+        let program = app.read(|view| linked::needed(view, &provider))?;
+        return Ok((vec![program], linked::env(), person()));
+    }
     let Some(login) = provider.login.as_ref().filter(|login| login.terminal) else {
         refuse!(
             { "accountId": id, "providerId": provider.id, "field": "login.terminal", "expected": true },
@@ -112,8 +128,7 @@ pub fn in_terminal(app: &'static App, id: AccountId) -> Result<(Vec<String>, Env
     }
     prepare(app, &provider, &account);
     let folder = account.isolation_dir.as_deref();
-    let home = || env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
-    Ok((command(&provider, login)?, env(&provider, login, folder), folder.map_or_else(home, String::from)))
+    Ok((command(&provider, login)?, env(&provider, login, folder), folder.map_or_else(person, String::from)))
 }
 
 /// The shell an account signed in from has ended. If it can work now, it may be as someone else, unless the sign-in was
@@ -123,7 +138,10 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
         // It may have been removed meanwhile, with its folder.
         let Some(account) = tx.find::<Account>(id)? else { return Ok(None) };
         let provider = app.providers.get(&account.provider_id)?;
-        let found = status(&provider, account.isolation_dir.as_deref());
+        let found = match linked::is_it(&account) {
+            true => standing(tx, &provider, None)?,
+            false => status(&provider, account.isolation_dir.as_deref()),
+        };
         if cancelled || found == AccountStatus::Unauthenticated {
             look(tx, id, false)?;
             return Ok(None);
@@ -184,6 +202,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
         }
     };
     let env = env(&provider, login, Some(&folder));
+    let scratch = scratch(&provider.quirks, Some(&folder));
 
     let (orders, hears) = mpsc::unbounded_channel();
     let news = Login { account_id: id, state: Running, output: String::new(), url: None, exit_code: None };
@@ -191,8 +210,8 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
     if logins.contains_key(&id) {
         return Err(running(&account));
     }
-    let mut errand = Errand::start(app, Spec { program: path, args, env, cwd: folder, ..Spec::default() })?;
-    logins.insert(id, Followed { news: news.clone(), orders });
+    let mut errand = Errand::start(app, Spec { program: path, args, env, cwd: folder, scratch, ..Spec::default() })?;
+    logins.insert(id, Followed { news: news.clone(), orders, child: errand.id() });
     drop(logins);
     app.hub.lock().emit(&news);
     log!(Info, "Login started for account {id} of {}", provider.id);

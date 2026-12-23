@@ -16,7 +16,7 @@ mod selection;
 mod shelf;
 mod update;
 
-pub use away::{archive, erase_incognito, forget, take_over, take_over_deleted, tidy};
+pub use away::{archive, erase_incognito, finish, forget, refuse_at_work, take_over, take_over_deleted, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
 pub use new::{as_asked, blank, check, create, open_new};
@@ -25,7 +25,7 @@ pub use shelf::{shelve, unshelve};
 pub use update::{refuse_accountless, update};
 
 use crate::{
-    agent,
+    agent, contacts,
     error::{Error, Result, refuse},
     hub::Running,
     messages, mochis, moves,
@@ -40,9 +40,9 @@ use api::{
     capabilities::Get as Capabilities,
     merge,
     threads::{
-        Archive, BackgroundWait, Command, Create, CreateFromPrompt, Get, List, ListChanges, ListParams, MarkRead,
-        MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats, StatsAnswer, Subscribe,
-        Thread, ThreadParams, ThreadStatus, Unsubscribe, Update, Updated,
+        Archive, BackgroundWait, Command, CommandsChanged, Create, CreateFromPrompt, Get, List, ListChanges,
+        ListParams, MarkRead, MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats,
+        StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, Unsubscribe, Update, Updated,
     },
     trash::{Deleted, Restore},
 };
@@ -65,6 +65,7 @@ impl Row for Thread {
     fn written(&self, json: String, tx: &mut Tx) {
         tx.thread_changed(self.id, json);
         mochis::thread_changed(self, tx);
+        contacts::thread_changed(tx, self);
         turns::changed(tx, self);
     }
 }
@@ -134,7 +135,7 @@ fn list(view: &View, ListParams { project_id, include_archived }: ListParams) ->
 
 /// The slash commands an agent said it has.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Slash(pub Vec<Command>);
+pub struct Slash(Vec<Command>);
 
 impl Document for Slash {
     const NAME: &'static str = "commands";
@@ -143,6 +144,17 @@ impl Document for Slash {
 
 pub fn commands(db: &Db, thread: ThreadId) -> Result<Vec<Command>> {
     Ok(Slash::of(db, thread)?.0)
+}
+
+/// The agent says what it has now. Whoever has the conversation open hears only of a change.
+pub fn offers(tx: &mut Tx, thread_id: ThreadId, told: Vec<Command>) -> Result<()> {
+    // One that has none said so all the same, the first time.
+    if commands(tx, thread_id)? != told || !Slash::is_there(tx, thread_id)? {
+        let slash = Slash(told);
+        slash.put(tx, thread_id)?;
+        tx.emit(&CommandsChanged { thread_id, commands: slash.0 });
+    }
+    Ok(())
 }
 
 /// A row as the clients receive it.

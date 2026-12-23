@@ -10,7 +10,7 @@ pub mod ready;
 mod terminal;
 
 pub use launch::{back, start};
-pub use queue::{join, next, pause, waits};
+pub use queue::{is_due, join, next, pause, waits};
 
 use crate::{
     App,
@@ -29,7 +29,6 @@ use api::{
         PutParams, Record, Release, Revised, Section, Updated, Value,
     },
     messages::Attachment,
-    threads::Thread,
 };
 use serde_json::json;
 use std::collections::HashSet;
@@ -179,10 +178,10 @@ fn refuse_deleted(tx: &Tx, key: &Key) -> Result<()> {
 
 /// Somebody asks for more in a conversation: it does not leave for another machine.
 fn stay(tx: &mut Tx, key: &Key) -> Result<()> {
-    let Ok(thread) = key.id.parse::<ThreadId>() else { return Ok(()) };
-    let Some(thread) = tx.find::<Thread>(thread)?.filter(|_| key.section == Section::Inputs) else { return Ok(()) };
-    moves::refuse_leaving(&thread)?;
-    moves::said(tx, &thread)
+    match (key.section, key.id.parse()) {
+        (Section::Inputs, Ok(thread)) => moves::queued(tx, thread),
+        _ => Ok(()),
+    }
 }
 
 /// Refuses what could not be kept, or not be sent later.

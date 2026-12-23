@@ -1,23 +1,32 @@
 //! Settings. The journal keeps only what a person chose: the rest follows [the values](Settings) of the build.
 
+pub mod apps;
 pub mod asked;
 mod check;
 pub mod experiments;
 pub mod there;
 
 use crate::{
-    browser, contacts,
+    bounds, browser, contacts, desktop,
     error::{Error, Result, refuse},
-    gateway, plugins,
+    gateway, guide,
+    logs::story,
+    mobiles, plugins,
     policy::{self, Rules},
+    providers::updates,
     router::Routes,
     store::{Db, Tx},
     threads, transcripts, turns,
 };
 use agents::Protocol;
 use api::{
+    policy::Rule,
     rules::SyncKey,
-    settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated},
+    settings::{
+        CompactionPolicy, Follow, FollowParams, Get, Instruct, InstructParams, ModelFavorite, ModelFavorites,
+        ProxyMode, Set, Settings, Updated,
+    },
+    threads::Thread,
 };
 use serde_json::{Map, Value, json};
 use std::{path::Path, time::Duration};
@@ -54,7 +63,13 @@ pub fn routes(routes: &mut Routes) {
         if patch.is_empty() { settings(tx) } else { set(tx, patch) }
     });
     routes.write::<Instruct>(|tx, InstructParams { id, text }| {
-        let mut blocks = settings(tx)?.boite_instructions;
+        if !guide::names().any(|name| name == id) {
+            return Err(Error::Wrong(
+                format!("boiteInstructions.{id} must be {}", check::a_block()),
+                json!({ "field": "id" }),
+            ));
+        }
+        let mut blocks = settings(tx)?.boite_instructions.unwrap_or_default();
         blocks.remove(&id);
         blocks.extend(text.map(|text| (id, text)));
         set(tx, Map::from_iter([("boiteInstructions".into(), json!(blocks))]))
@@ -66,6 +81,28 @@ pub fn routes(routes: &mut Routes) {
 /// The settings in force.
 pub fn settings(db: &Db) -> Result<Settings> {
     under(db, &policy::read())
+}
+
+/// The rules for a conversation that is full: those of its kind, or else those of all.
+pub fn compaction(settings: &Settings, thread: &Thread) -> CompactionPolicy {
+    let by_type = &settings.compaction_by_type;
+    let own = match (thread.parent_thread_id, thread.agent_session_id) {
+        (Some(_), _) => &by_type.subagent,
+        (None, Some(_)) => &by_type.bot,
+        (None, None) => &by_type.agent,
+    };
+    let mut rules = own.clone().unwrap_or_else(|| CompactionPolicy {
+        auto_compact: settings.auto_compact.clone(),
+        background_compaction: settings.background_compaction,
+        compaction_summary: settings.compaction_summary.clone(),
+    });
+    rules.compaction_summary = rules.compaction_summary.filter(|focus| !focus.trim().is_empty());
+    rules
+}
+
+/// How many tokens they let a conversation hold.
+pub fn limit(rules: &CompactionPolicy) -> Option<u64> {
+    rules.auto_compact.as_ref()?.tokens.as_ref().map(|tokens| tokens.0.into())
 }
 
 /// The settings in force with these rules. A value that this version refuses waits in the journal for one that takes it.
@@ -92,6 +129,14 @@ fn under(db: &Db, rules: &Rules) -> Result<Settings> {
 fn refused(wrong: check::Wrong) -> Error {
     let name = wrong.field.split(['.', '[']).next().unwrap_or_default();
     Error::Wrong(wrong.message, json!({ "field": name }))
+}
+
+/// Which of two lists of favorites stays: the greater.
+fn rank(list: &ModelFavorites) -> Result<(u64, String)> {
+    let named = |one: &ModelFavorite| {
+        (one.provider_id.clone(), one.model.id.clone(), one.model.name.clone(), one.account.clone())
+    };
+    Ok((list.at, serde_json::to_string(&list.items.0.iter().map(named).collect::<Vec<_>>())?))
 }
 
 pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
@@ -123,8 +168,8 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     }
     tx.then(|app| app.panel_apps.ring());
     let before = settings(tx)?;
-    // Two machines may change the list at once: the later one stays.
-    if wanted.model_favorites.at < before.model_favorites.at {
+    // Two machines may change the list at once: the later one stays, and of two of the same time the same everywhere.
+    if rank(&wanted.model_favorites)? < rank(&before.model_favorites)? {
         change.remove("modelFavorites");
     }
     let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
@@ -134,7 +179,11 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
         let is_on = |value: &Value| *value == true || value["enabled"] == true;
         // What a client gives back of it is not what the person chose.
         if change.remove(name).is_some_and(|asked| is_on(&asked) != is_on(&value)) {
-            return Err(rules.refusal(rule));
+            return Err(match (&value, rule) {
+                (Value::Bool(is_on), _) => rules.refusal_about(rule, &format!("{name} stays {is_on}")),
+                (_, Rule::Gateway) => rules.refusal(rule),
+                (gateway, _) => rules.refusal_about(rule, gateway["baseUrl"].as_str().unwrap_or_default()),
+            });
         }
     }
     for name in change.into_iter().map(|(name, _)| name) {
@@ -163,10 +212,30 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     if settings.subscription_proxy != before.subscription_proxy {
         gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
     }
+    if settings.auto_update_harnesses != before.auto_update_harnesses {
+        updates::chosen(tx);
+    }
     tx.emit(&Updated(settings.clone()));
-    tx.then(|app| app.reach.asked.notify_one());
+    let wanted = settings.clone();
+    tx.then(move |app| {
+        app.reach.asked.notify_one();
+        bounds::chosen(app, &wanted);
+    });
+    if let (Value::Object(before), Value::Object(now)) = (json!(before), json!(settings)) {
+        tx.then(move |_| story::settings_changed(&before, &now));
+    }
     if settings.contacts != before.contacts {
+        contacts::catch_up(tx)?;
         tx.then(contacts::switched);
+    }
+    if !settings.device_stream {
+        tx.then(mobiles::stop_films);
+    }
+    if !settings.codex_computer_use {
+        tx.then(desktop::computer::end_all);
+    }
+    if !settings.dexter_pointer {
+        tx.then(desktop::pointer::stop_all);
     }
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;

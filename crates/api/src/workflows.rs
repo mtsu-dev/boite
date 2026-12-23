@@ -1,7 +1,9 @@
 //! Workflows: a plan of steps that wait for each other, each done by a subagent of the conversation that runs it.
 
+mod elsewhere;
 mod plan;
 
+pub use elsewhere::*;
 pub use plan::*;
 
 use crate::{
@@ -11,6 +13,7 @@ use crate::{
     call::{events, methods},
     context::ContextMode,
     none,
+    shared::{Outcome, Place, ThreadRef},
     team::{OwnFolder, PauseOrigin},
     text::words,
     threads::ThreadParams,
@@ -85,6 +88,23 @@ pub struct Instance {
     pub finished_at: Option<Time>,
     #[serde(default, skip_serializing_if = "none")]
     pub worktree: Option<OwnFolder>,
+    /// Its child on another machine, for a step that names one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<Elsewhere>,
+    /// The job that it is on the machine of somebody else. It has no conversation here then.
+    #[serde(default, skip_serializing_if = "none")]
+    pub compute: Option<Lent>,
+}
+
+/// What is known here of a step that is done elsewhere.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lent {
+    pub request_id: String,
+    pub job_id: String,
+    pub host: Place,
+    pub worker: Option<ThreadRef>,
+    pub result: Option<Outcome>,
 }
 
 /// A step of a run.
@@ -212,6 +232,9 @@ pub struct StartParams {
     pub thread_id: ThreadId,
     pub plan: Value,
     pub request_id: String,
+    /// The template that the plan came from, which the run then names.
+    #[serde(default, skip_serializing_if = "none")]
+    pub template_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

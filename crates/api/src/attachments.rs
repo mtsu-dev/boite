@@ -32,19 +32,19 @@ methods! {
     Read = "messages.attachment" (ReadParams) -> Bytes, DEVICE;
     /// Whether the first prompt of a conversation may carry images.
     Images = "drafts.images" (ImagesParams) -> Supported, DEVICE;
-    /// The sounds and videos that a model hears and sees itself.
-    Media = "drafts.media" (MediaParams) -> Heard, DEVICE;
+    /// Which sounds a model listens to, so that a recording can be one.
+    Hears = "drafts.media" (HearsParams) -> Heard, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginParams {
+    /// The conversation it is for, if there is one already. Some take nothing but what comes inside a message.
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
     pub name: String,
     pub mime_type: String,
     pub bytes: u64,
-    /// The conversation it is for. Some take nothing but what comes inside a message.
-    #[serde(default, skip_serializing_if = "none")]
-    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -129,24 +129,22 @@ pub struct ImagesParams {
     pub incognito: bool,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Supported {
+    pub supported: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MediaParams {
+pub struct HearsParams {
     pub provider_id: String,
     pub account_id: AccountId,
     pub model: Option<String>,
 }
 
-/// The endings of the files it takes, of each kind it takes at all.
+/// The ends of the names of its files. Nothing for a model that listens to none.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Heard {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub video: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Supported {
-    pub supported: bool,
 }

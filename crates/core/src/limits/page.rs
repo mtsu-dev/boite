@@ -4,11 +4,13 @@ use crate::{
     error::{Result, refuse},
     web,
 };
+use api::{Time, accounts::Window};
 use bytes::Bytes;
 use hyper::{
     Request, Response, StatusCode,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
 };
+use jiff::Timestamp;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
 use std::time::Duration;
@@ -55,4 +57,16 @@ pub fn form(address: &str, fields: &[(&str, &str)]) -> Result<Request<Vec<u8>>> 
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(ACCEPT, "application/json");
     Ok(request.body(body.join("&").into_bytes())?)
+}
+
+/// A window as most providers tell of one: its end in seconds, in milliseconds or as a date.
+pub fn window(id: &str, label: &str, used: f64, end: &Value) -> Window {
+    let resets_at = match end {
+        Value::Number(at) => at.as_f64().map(|at| if at < 1e12 { at * 1000.0 } else { at } as i64),
+        Value::String(at) => at.parse::<Timestamp>().ok().map(Timestamp::as_millisecond),
+        _ => None,
+    };
+    let used_percent = used.clamp(0.0, 100.0);
+    let (id, label, resets_at) = (id.into(), label.into(), resets_at.map(Time));
+    Window { id, label, used_percent, resets_at, primary: None, outside_percent: None }
 }

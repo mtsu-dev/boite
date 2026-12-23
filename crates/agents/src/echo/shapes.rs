@@ -1,10 +1,18 @@
 //! What the test agent shows: its calls, its steps and its own commands.
 
+use super::Output;
 use api::{
     messages::{Document, Tool},
     threads::{Command, Task, TaskStatus},
 };
 use serde_json::{Value, json};
+
+/// How full its window is once it compacted it.
+pub const COMPACTED: u64 = 300;
+
+pub fn compacted(after: Option<u64>, asked: bool) -> Output {
+    Output::Compacted { before: Some(1800), after, asked }
+}
 
 pub fn call(tool_id: String, name: &str, input: Value) -> Tool {
     Tool { tool_id, name: name.into(), input, ..Tool::default() }

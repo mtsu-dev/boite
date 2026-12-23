@@ -6,8 +6,14 @@ use crate::{
     providers::{Provider, models},
     store::Db,
 };
-use agents::Protocol;
-use api::{AccountId, accounts::Account, agent::Pick, providers::Model, threads::Thread};
+use agents::{Protocol, acp};
+use api::{
+    AccountId,
+    accounts::Account,
+    agent::Pick,
+    providers::{Efforts, Model, resolve, tier},
+    threads::Thread,
+};
 use serde_json::{Value, json};
 
 /// The models an account lists.
@@ -41,16 +47,25 @@ pub fn check(db: &Db, provider: &Provider, account: AccountId, pick: Pick, held:
             && kept(&pick.effort, &thread.effort)
             && kept(&pick.speed, &thread.speed)
     };
-    match offer.find(wanted) {
-        Some(model) => offer.on(model, pick),
-        None if held.filter(is_held).is_some() => Ok(pick),
+    match resolve(&offer.models, wanted) {
+        // Its other name may say how hard it thinks.
+        Some((model, alias)) => {
+            let effort = pick.effort.or_else(|| alias?.effort.clone());
+            offer.on(model, Pick { model: Some(model.id.clone()), effort, speed: pick.speed })
+        }
+        None if held.filter(is_held).is_some() || pick.effort.is_none() && offer.had(wanted) => Ok(pick),
         None => Err(offer.no_model(wanted)),
     }
 }
 
 impl Offer<'_> {
-    fn find(&self, id: &str) -> Option<&Model> {
-        self.models.iter().find(|model| model.id == id)
+    /// Whether Antigravity listed a model under this name once, which says a level of one it still lists.
+    fn had(&self, id: &str) -> bool {
+        let is_its_own = self.provider.quirks.iter().any(|quirk| quirk == "antigravity");
+        let Some((family, level)) = acp::leveled(id).filter(|_| is_its_own) else { return false };
+        let model = self.models.iter().find(|model| model.id == family);
+        let has = |efforts: &Efforts| efforts.levels.iter().any(|known| known.id == level);
+        model.is_some_and(|model| model.effort.as_ref().is_none_or(has))
     }
 
     /// A level or a speed without a model is one of the model that this account starts on.
@@ -61,14 +76,19 @@ impl Offer<'_> {
         }
     }
 
-    fn on(&self, model: &Model, pick: Pick) -> Result<Pick> {
+    fn on(&self, model: &Model, mut pick: Pick) -> Result<Pick> {
         let levels = model.effort.iter().flat_map(|effort| &effort.levels).map(|level| &*level.id).collect::<Vec<_>>();
-        // An agent of this protocol says the levels of a model only once it runs on it.
-        let is_untold = self.provider.protocol == Some(Protocol::Acp) && model.effort.is_none();
-        if let Some(effort) = pick.effort.as_deref().filter(|effort| !is_untold && !levels.contains(effort)) {
+        // The level that an agent of this protocol starts on had this name.
+        let is_its_own = self.provider.protocol == Some(Protocol::Acp) && !levels.contains(&"default");
+        pick.effort.take_if(|effort| is_its_own && effort == "default");
+        if let Some(effort) = pick.effort.as_deref().filter(|effort| !levels.contains(effort)) {
             let message = match &*levels {
                 [] => format!("effort: {} has no level of reasoning.", model.name),
-                levels => format!("effort: {} has no level {effort}. It has {}.", model.name, levels.join(", ")),
+                levels => format!(
+                    "effort: the model does not offer this reasoning effort, {effort}. {} has {}.",
+                    model.name,
+                    levels.join(", ")
+                ),
             };
             return Err(self.refusal(message, "effort", &pick, json!(levels)));
         }
@@ -77,9 +97,9 @@ impl Offer<'_> {
             let is_it = |tier: &&api::providers::Choice| {
                 tier.id == *asked || tier.id.eq_ignore_ascii_case(asked) || tier.label.eq_ignore_ascii_case(asked)
             };
-            let Some(tier) = model.speeds.iter().find(is_it) else {
+            let Some(tier) = model.speeds.iter().find(is_it).or_else(|| tier(&model.speeds, asked)) else {
                 let known = model.speeds.iter().map(|tier| &*tier.id).collect::<Vec<_>>();
-                let message = format!("speed: {} does not run at the speed {asked}.", model.name);
+                let message = String::from("speed: the model does not offer this speed.");
                 return Err(self.refusal(message, "speed", &pick, json!(known)));
             };
             speed = Some(tier.id.clone());
@@ -113,19 +133,37 @@ impl Offer<'_> {
     }
 }
 
-/// Has an agent that never listed its models do so, for a choice among them.
-pub async fn learn(app: &'static App, account: AccountId, model: Option<&str>) -> Result<()> {
-    if model.is_none() {
-        return Ok(());
-    }
-    let unread = app.read(|view| {
+/// Has an agent say what a choice needs: its models when it never listed any, and the levels of one when it only says
+/// them of the model it is on.
+pub async fn learn(app: &'static App, account: AccountId, pick: &Pick) -> Result<()> {
+    let Some(model) = pick.model.as_deref() else { return Ok(()) };
+    let asked = app.read(|view| {
         let Some(account) = view.find::<Account>(account)? else { return Ok(None) };
         let provider = app.providers.get(&account.provider_id)?;
-        let is_known = models::offered(view, &provider, account.id)?.is_some() || provider.runnable().is_err();
-        Ok((!is_known).then_some(account))
+        let listed = models::offered(view, &provider, account.id)?;
+        Ok(provider.runnable().is_ok().then_some((account, provider, listed)))
     })?;
-    let Some(account) = unread else { return Ok(()) };
-    if let Err(error) = models::read(app, account, false).await {
+    let Some((account, provider, listed)) = asked else { return Ok(()) };
+    // Its own file may say enough of the choice.
+    let says_enough = |named: &Model| {
+        let says_all = pick.effort.is_none() || named.effort.is_some();
+        named.id == model && says_all && (pick.speed.is_none() || !named.speeds.is_empty())
+    };
+    let told = async {
+        let listed = match listed {
+            Some(listed) => listed,
+            None if provider.models.iter().any(says_enough) => return Ok(()),
+            None => models::read(app, account.clone(), false).await?.models.read()?,
+        };
+        let named = resolve(&listed, model).map(|(model, _)| model);
+        if let Some(model) = named.filter(|model| pick.effort.is_some() && model.effort.is_none())
+            && provider.protocol == Some(Protocol::Acp)
+        {
+            models::hold(app, &account, &model.id).await?;
+        }
+        Ok::<_, Error>(())
+    };
+    if let Err(error) = told.await {
         log!("models for a choice: {}", error.problem().message);
     }
     Ok(())

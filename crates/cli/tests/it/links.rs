@@ -7,8 +7,9 @@ use crate::{
 };
 use api::{
     Empty, code,
-    group::MachineParams,
+    group::{MachineParams, Remove},
     messages::{Message, Role},
+    panel::Reveal,
     talk::{
         Carried, Carry, Check, Forward, ForwardParams, Identity, Peer, Peers, Read, Register, RegisterParams, Reply,
         ReplyParams, Send, Trust, TrustParams, Untrust,
@@ -36,12 +37,17 @@ async fn live(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
     write((&mut far, &ends[1]), (&mut near, &ends[0]), "It is green.").await;
     near.call::<Check>(MachineParams { core_id: far_id.clone() }).await;
     assert_eq!(near.call::<Peers>(Empty {}).await.len(), 1);
+    // A window here opens what is there.
+    let target = json!({ "kind": "thread", "threadId": ends[1].thread, "coreId": far_id });
+    assert_eq!(near.ask::<Reveal>(json!({ "target": target })).await.delivered, 1);
 
     far.call::<Untrust>(MachineParams { core_id: near_id.clone() }).await;
     assert_eq!(far.call::<Peers>(Empty {}).await.len(), 0);
     let page = json!({ "threadId": ends[0].thread, "target": ends[1].address() });
     let refused = near.refused::<Read>(page).await;
-    assert!(refused.message.contains("unknown peer"), "{}", refused.message);
+    // The Boite before this one says less of why.
+    let is_said = ["unknown peer", "did not answer the read"].iter().any(|why| refused.message.contains(why));
+    assert!(is_said, "{}", refused.message);
     near.refused::<Check>(json!({ "coreId": far_id })).await;
 
     // What waits for a machine is given up with the link to it.
@@ -240,4 +246,26 @@ async fn an_app_carries_within_a_group_when_nothing_else_does() {
     };
     let (read, _guest) = tokio::join!(host.client.call::<Read>(&page), brought);
     assert_eq!(read.unwrap().entries[0].text, "I paint the shed");
+}
+
+/// What two machines had by hand would outlive their group, so the group takes its place, and what each may read with it.
+#[tokio::test]
+async fn a_link_ends_once_its_machine_is_in_the_group() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut near, mut far) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let [_, far_id] = link(&near, &far, |card| card).await;
+    let peer = Peer { read_threads: Some(true), ..far.call::<Identity>(Empty {}).await };
+    near.call::<Trust>(TrustParams { peer }).await;
+    let (near_id, _) = join(&mut near, &mut far).await;
+    for core in [&near, &far] {
+        assert!(core.call::<Peers>(Empty {}).await.is_empty());
+    }
+    let ends = [End::new(&mut near, &folders[0], &near_id).await, End::new(&mut far, &folders[1], &far_id).await];
+    let page = |from: usize, of: usize| json!({ "threadId": ends[from].thread, "target": ends[of].address() });
+    assert_eq!(far.ask::<Read>(page(1, 0)).await.entries[0].text, "I paint the shed");
+    let refused = near.refused::<Read>(page(0, 1)).await.message;
+    assert!(refused.contains("not allowed to read"), "{refused}");
+
+    near.call::<Remove>(MachineParams { core_id: far_id }).await;
+    far.refused::<Read>(page(1, 0)).await;
 }

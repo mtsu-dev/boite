@@ -9,7 +9,7 @@ mod mark;
 use crate::{
     disk::write_whole,
     error::{Result, log},
-    providers::Provider,
+    providers::{AuthKind, Provider},
 };
 use api::hooks::Missed;
 use mark::Mark;
@@ -17,6 +17,9 @@ use std::{
     env,
     path::{Path, PathBuf},
 };
+
+/// What the variables begin with that move a folder of all programs.
+const SHARED: &str = "XDG_";
 
 /// Where an agent keeps what a variable moves, for someone who never set that variable. The first that exists.
 const HOMES: [(&str, &str); 13] = [
@@ -49,6 +52,12 @@ pub fn home(provider: &Provider, variable: &str) -> Option<PathBuf> {
     set(provider, None, variable).filter(|set| !set.is_empty()).map(Into::into).or_else(|| usual(variable))
 }
 
+/// What it stands for in an account of its own, whose folder is `folder`.
+pub fn own(provider: &Provider, folder: &Path, variable: &str) -> Option<PathBuf> {
+    let place = provider.profile.isolation.get(variable)?;
+    Some(place.replace("{isolationDir}", &folder.to_string_lossy()).into())
+}
+
 /// The folder that a variable stands for on this machine.
 pub fn usual(variable: &str) -> Option<PathBuf> {
     if let Some(set) = env::var(variable).ok().filter(|set| !set.is_empty()) {
@@ -58,6 +67,60 @@ pub fn usual(variable: &str) -> Option<PathBuf> {
     let known: Vec<_> =
         HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| under(&home, inside)).collect();
     known.iter().find(|folder| folder.exists()).or(known.last()).cloned()
+}
+
+/// Where the logins of an agent are, for the person's own account.
+pub struct Logins {
+    /// The folder that its login is looked for in.
+    pub home: PathBuf,
+    /// All in these is the agent's.
+    pub folders: Vec<PathBuf>,
+    /// The files that hold the login, wherever they are.
+    pub files: Vec<PathBuf>,
+}
+
+pub fn logins(provider: &Provider) -> Logins {
+    let person = env::home_dir().unwrap_or_default();
+    // A root with something unknown in it, such as the folder of an account, is no place yet.
+    let roots = provider.roots.iter().filter_map(|root| provider.places.fill(root)).map(PathBuf::from);
+    let mut folders: Vec<_> = roots.filter(|root| root.is_absolute()).collect();
+    let mut variables = provider.profile.isolation.keys();
+    let first = variables.clone().find_map(|variable| Some((variable, home(provider, variable)?)));
+    let is_shared = first.as_ref().is_some_and(|(variable, _)| variable.starts_with(SHARED));
+    let home_of_it = first.map_or_else(|| person.join(format!(".{}", provider.id)), |(_, home)| home);
+    if provider.auth.kind == AuthKind::None {
+        return Logins { home: home_of_it, folders, files: vec![] };
+    }
+    // Every program has its folder in one that a variable of the desktop moves: only that of the agent is a login.
+    let moved = variables.by_ref().filter_map(|variable| {
+        let to = home(provider, variable)?;
+        if !variable.starts_with(SHARED) {
+            return Some(vec![to]);
+        }
+        let (_, inside) = HOMES.iter().find(|(name, _)| name == variable)?;
+        let usual = under(&person, inside);
+        let own = folders.iter().filter_map(|root| root.strip_prefix(&usual).ok()).filter(|own| *own != Path::new(""));
+        Some(own.map(|own| to.join(own)).collect())
+    });
+    let moved: Vec<_> = moved.flatten().collect();
+    folders.extend(moved);
+    if !is_shared {
+        folders.push(home_of_it.clone());
+    }
+    let own = provider.profile.session.as_ref().filter(|files| !files.is_empty());
+    let mut files: Vec<_> = own.unwrap_or(&provider.auth.session).iter().map(|file| home_of_it.join(file)).collect();
+    if let Some(base) = &provider.auth.sqlite {
+        let base = home_of_it.join(&base.file);
+        let base = [host::real(&base).ok(), Some(base)].into_iter().flatten();
+        files.extend(base.flat_map(|base| {
+            ["", "-wal", "-shm", "-journal"].map(|end| {
+                let mut file = base.clone().into_os_string();
+                file.push(end);
+                PathBuf::from(file)
+            })
+        }));
+    }
+    Logins { home: home_of_it, folders, files }
 }
 
 /// A folder in another, as the system writes it: its path is looked for in files, and given to agents.
@@ -76,13 +139,10 @@ pub fn prepare(provider: &Provider, folder: &Path) -> Vec<Missed> {
     if let Err(error) = seed(provider, folder) {
         return vec![missed("", error.problem().message)];
     }
-    let (before, own) = (Mark::read(folder), |variable: &str| {
-        let place = provider.profile.isolation.get(variable)?;
-        Some(PathBuf::from(place.replace("{isolationDir}", &folder.to_string_lossy())))
-    });
+    let before = Mark::read(folder);
     let (mut mark, mut problems) = (before.clone(), vec![]);
     for shared in &provider.shared {
-        let Some(to) = own(&shared.variable) else { continue };
+        let Some(to) = own(provider, folder, &shared.variable) else { continue };
         let from = home(provider, &shared.variable);
         for path in &shared.paths {
             let taken = match &from {
@@ -98,7 +158,7 @@ pub fn prepare(provider: &Provider, folder: &Path) -> Vec<Missed> {
         }
     }
     for shared in &provider.shared_keys {
-        let Some(to) = own(&shared.variable) else { continue };
+        let Some(to) = own(provider, folder, &shared.variable) else { continue };
         let moved = env::var_os(&shared.variable).is_some_and(|set| !set.is_empty());
         let beside = shared.home.as_ref().and_then(|path| Some(env::home_dir()?.join(path.strip_prefix("~/")?)));
         let from = beside.filter(|_| !moved).or_else(|| Some(home(provider, &shared.variable)?.join(&shared.path)));

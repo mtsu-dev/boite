@@ -11,6 +11,7 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     path::Path,
+    process::Command,
 };
 
 #[tokio::test]
@@ -25,8 +26,7 @@ async fn an_agent_outlives_its_core() {
     core.crash().await;
 
     let mut core = Core::start(&folder).await;
-    core.subscribe(thread.id).await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, words, "every word, once");
     core.stop().await;
 }
@@ -47,17 +47,71 @@ async fn a_question_still_waits_after_a_restart() {
     core.stop().await;
 }
 
+/// A service that stops ends all that its programs started, and the desktop starts Boite as one.
+#[cfg(target_os = "linux")]
 #[tokio::test]
-async fn an_agent_whose_core_never_comes_back_ends() {
+async fn an_agent_outlives_the_service_of_its_core() {
+    let systemd = |words: &[&str]| Command::new("systemctl").arg("--user").args(words).output().unwrap().status;
+    if !Command::new("systemctl").args(["--user", "show-environment"]).output().is_ok_and(|it| it.status.success()) {
+        return eprintln!("skipped: whoever runs this has no systemd");
+    }
     let folder = Folder::new();
-    let mut core = Core::start_with(&folder, [("BOITE_HOST_ALONE", "1".into())]).await;
+    let unit = format!("--unit=boite-test-{}", std::process::id());
+    let told = ["BOITE_DATA_DIR", "BOITE_ECHO", "BOITE_KEEP_AWAKE", "BOITE_TAILNET", "BOITE_WEB", "HOME", "PATH"];
+    let told = told.map(|name| format!("--setenv={name}"));
+    let words = ["--user", "--quiet", "--collect", "--pipe", "--wait", "--property=CPUWeight=70", &unit];
+    let boite = [env!("CARGO_BIN_EXE_boite"), "core", "--port", "0"];
+    let words = words.into_iter().chain(told.iter().map(String::as_str)).chain(boite).collect::<Vec<_>>();
+    let mut core = Core::called(Path::new("systemd-run"), &folder, &words, []).await;
     let thread = core.thread(&folder).await;
-    core.prompt(thread.id, "/ask forever?").await;
-    core.hear::<questions::Asked>(|_| true).await;
+    let turn = core.prompt(thread.id, "/ask still there?").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
     let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+    assert!(systemd(&["stop", unit.trim_start_matches("--unit=")]).success());
     core.crash().await;
 
-    soon("nobody asks for it any more", async || !runs(agent)).await;
+    let groups = std::fs::read_to_string(format!("/proc/{agent}/cgroup")).expect("it still runs");
+    let own = groups.trim().rsplit('/').next().unwrap();
+    assert!(own.starts_with("boite-host-"), "{groups}");
+    let shown = Command::new("systemctl").args(["--user", "show", own, "--property=CPUWeight"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&shown.stdout).trim(), "CPUWeight=70", "the limits of the service");
+    let mut core = Core::start(&folder).await;
+    core.reply(&asked, "yes").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    core.stop().await;
+}
+
+/// A service restarts, and a person who ends Boite in a terminal wants all of it to end. Windows has no signals.
+#[cfg(unix)]
+#[tokio::test]
+async fn whoever_ends_it_says_what_becomes_of_its_agents() {
+    for (signal, stays) in [("-TERM", true), ("-INT", false), ("-HUP", false)] {
+        let folder = Folder::new();
+        let mut core = Core::start(&folder).await;
+        let thread = core.thread(&folder).await;
+        core.prompt(thread.id, "/ask forever?").await;
+        core.hear::<questions::Asked>(|_| true).await;
+        let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+        assert!(Command::new("kill").args([signal, &core.pid().to_string()]).status().unwrap().success());
+        core.ended().await;
+        assert_eq!(runs(agent), stays, "after {signal}");
+        Core::start(&folder).await.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn an_agent_whose_core_never_comes_back_ends() {
+    for wish in [("BOITE_HOST_ALONE", "1".into()), ("BOITE_KEEPER", "0".into())] {
+        let folder = Folder::new();
+        let mut core = Core::start_with(&folder, [wish]).await;
+        let thread = core.thread(&folder).await;
+        core.prompt(thread.id, "/ask forever?").await;
+        core.hear::<questions::Asked>(|_| true).await;
+        let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+        core.crash().await;
+
+        soon("nobody asks for it any more", async || !runs(agent)).await;
+    }
 }
 
 #[tokio::test]

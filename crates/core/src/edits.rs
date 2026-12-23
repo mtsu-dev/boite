@@ -4,9 +4,8 @@
 use crate::{
     App,
     error::{Result, refuse},
-    files::{self, Side},
+    files::{self, Reader, Side},
     messages,
-    router::Ctx,
 };
 use api::{
     ThreadId,
@@ -49,7 +48,7 @@ fn compared(cwd: &Path, path: &str, edits: &Edits) -> Result<AgentDiff> {
     let side = files::side(&cwd.join(path))?;
     let now = if let Side::Some(bytes) = &side { String::from_utf8_lossy(bytes).into_owned() } else { String::new() };
     let before = undone(edits, &now);
-    let partial = before.is_none();
+    let (partial, is_gone) = (before.is_none(), matches!(side, Side::None));
     let (old, new) = match before {
         Some(old) => (if old.is_empty() { Side::None } else { Side::Some(old.into()) }, side),
         None => {
@@ -59,7 +58,7 @@ fn compared(cwd: &Path, path: &str, edits: &Edits) -> Result<AgentDiff> {
     };
     let status = match (&old, &new) {
         (Side::None, _) => GitChangeStatus::Added,
-        (_, Side::None) => GitChangeStatus::Deleted,
+        _ if is_gone => GitChangeStatus::Deleted,
         _ => GitChangeStatus::Modified,
     };
     Ok(AgentDiff { diff: files::compare(path.into(), None, status, old, new), partial })
@@ -94,12 +93,12 @@ fn counted(old: &str, new: &str) -> Option<(u32, u32)> {
 pub fn changes(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Changed> {
     let mut changes = vec![];
     for (path, edits) in edits(app, thread, cwd)? {
-        let AgentDiff { diff, .. } = compared(cwd, &path, &edits)?;
+        let AgentDiff { diff, partial } = compared(cwd, &path, &edits)?;
         if diff.old_text == diff.new_text && !diff.binary {
             continue;
         }
         let [old, new] = [&diff.old_text, &diff.new_text].map(|text| text.as_deref().unwrap_or_default());
-        let counts = if diff.binary || diff.truncated { None } else { counted(old, new) };
+        let counts = if diff.binary || diff.truncated || partial { None } else { counted(old, new) };
         changes.push(GitChange {
             path,
             status: diff.status,
@@ -112,12 +111,15 @@ pub fn changes(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Change
     Ok(Changed { changes })
 }
 
-pub fn diff(ctx: Ctx, thread: ThreadId, cwd: &Path, path: &str) -> Result<AgentDiff> {
-    let found = files::inside(cwd, path)?;
-    files::allowed(ctx, thread, &found.absolute)?;
-    match edits(ctx.app, thread, cwd)?.get(&found.relative) {
+pub fn diff(app: &'static App, reader: &Reader, thread: ThreadId, cwd: &Path, path: &str) -> Result<AgentDiff> {
+    let found = files::inside(cwd, ("files.changeDiff path", path))?;
+    reader.may(&found.absolute)?;
+    match edits(app, thread, cwd)?.get(&found.relative) {
         Some(edits) => compared(cwd, &found.relative, edits),
-        None => refuse!({ "field": "path" }, "No call of this conversation changed {path}."),
+        None => refuse!(
+            { "field": "path", "path": path, "expected": "a path files.changes lists" },
+            "files.changeDiff: no call of this thread changed {path}"
+        ),
     }
 }
 

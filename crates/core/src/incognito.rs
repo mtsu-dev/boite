@@ -4,7 +4,8 @@
 use crate::{
     App,
     error::{Result, log, refuse},
-    store::Db,
+    router::Ctx,
+    store::{Db, Tx},
     threads,
 };
 use api::{
@@ -76,11 +77,23 @@ pub fn refuse_shared(db: &Db, thread: &Thread, family: &[ThreadId]) -> Result<()
 
 /// Erases the folder of one that is gone before whoever put it away is answered. What a process still holds is for
 /// [`erase`].
-pub async fn erase_first(app: &'static App, folder: &str) {
+async fn erase_first(app: &'static App, folder: &str) {
     let folder = PathBuf::from(folder);
     if is_ours(app, &folder) {
         let _ = threads::erase_folder(folder).await;
     }
+}
+
+/// Does what may put a conversation away for good, and has its folder gone before anybody hears of it.
+pub async fn folder_first<T>(ctx: Ctx, id: ThreadId, change: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
+    let before = ctx.app.read(|view| view.find::<Thread>(id))?;
+    let done = ctx.app.write_for(ctx.caller, Some(ctx.client), change)?;
+    if let Some(before) = before.filter(|before| before.incognito)
+        && ctx.app.read(|view| view.find::<Thread>(id))?.is_none()
+    {
+        erase_first(ctx.app, &before.cwd).await;
+    }
+    Ok(done)
 }
 
 /// Erases the folder of one that is gone, and never another.

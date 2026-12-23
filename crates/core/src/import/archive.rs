@@ -88,7 +88,7 @@ impl Old {
     }
 
     fn share(&self, from: &Path, to: &Path) -> io::Result<()> {
-        share(from, to, || self.has_spare())
+        share(from, to, || self.lacks() == 0)
     }
 }
 

@@ -2,6 +2,7 @@
 
 use crate::{
     core::{Core, Folder, commands, soon, words},
+    group::join,
     workspace::{fetch, head},
 };
 use api::{
@@ -69,7 +70,7 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     for expected in [
         "attached: film.mp4\n",
         "place: ![](film.mp4) alone on a line",
-        "secret.txt leaves the folder of this conversation.",
+        "error: artifacts.publish path leaves the thread's working directory: ",
         "no tool output of this thread has the line \"failed\"",
         "```\necho passed\npassed\n```\n\nthe-rest",
     ] {
@@ -163,9 +164,41 @@ async fn an_agent_opens_the_panel_of_its_conversation() {
     let shown = core.call::<panel::Reveal>(params(json!({ "target": { "kind": "thread", "threadId": thread } }))).await;
     assert_eq!(shown.delivered, 1);
     core.hear::<Revealed>(|_| true).await;
-    let unknown = params(json!({ "target": { "kind": "thread", "threadId": ThreadId::new() } }));
-    assert!(core.client.call::<panel::Reveal>(&unknown).await.is_err());
+    // Only what this core knows, on a machine it knows.
+    let stranger = "a".repeat(64);
+    for (target, field) in [
+        (json!({ "kind": "thread", "threadId": ThreadId::new() }), "target.threadId"),
+        (json!({ "kind": "thread", "threadId": thread, "coreId": stranger }), "target.coreId"),
+        (json!({ "kind": "agent", "agentId": "agent-1", "coreId": stranger }), "target.coreId"),
+        (json!({ "kind": "agent", "agentId": "agent-1", "coreId": "laptop" }), "target.coreId"),
+    ] {
+        let problem = core.refused::<panel::Reveal>(json!({ "target": target })).await;
+        assert_eq!(problem.data.unwrap()["field"], field, "{}", problem.message);
+    }
     core.stop().await;
+}
+
+#[tokio::test]
+async fn what_another_machine_has_is_shown_with_the_name_of_that_machine() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut near, mut far) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (own, machine) = join(&mut near, &mut far).await;
+    let (away, agent) = (ThreadId::new(), json!({ "kind": "agent", "agentId": "agent-1", "coreId": machine }));
+    for (target, shown) in [
+        (json!({ "kind": "thread", "threadId": away, "coreId": machine }), None),
+        (agent, None),
+        // What is here is shown as it was before there were other machines.
+        (
+            json!({ "kind": "agent", "agentId": "agent-1", "coreId": own }),
+            Some(json!({ "kind": "agent", "agentId": "agent-1" })),
+        ),
+    ] {
+        assert_eq!(near.ask::<panel::Reveal>(json!({ "target": target })).await.delivered, 1);
+        let Revealed { target: told } = near.hear(|_: &Revealed| true).await;
+        assert_eq!(json!(told), shown.unwrap_or(target));
+    }
+    near.stop().await;
+    far.stop().await;
 }
 
 /// It says the same with a browser on this machine and without one, but for what only a browser knows.

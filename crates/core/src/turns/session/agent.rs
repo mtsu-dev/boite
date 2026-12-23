@@ -1,27 +1,27 @@
-//! An agent process: what it is started with, what it is told, and what is made of its output.
+//! An agent process: what it is started with, what it is told, and how it ends.
+
+mod reading;
 
 use super::{
-    OPENING, is_waiting,
-    over::note_files,
-    retell, wanted,
-    warm::{self, Begun},
+    OPENING, beginning, is_waiting,
+    prepared::{self, Begun},
+    remind, retell, wanted,
 };
 use crate::{
     App, accounts,
-    agent::door,
-    artifacts::answers,
-    attachments, background, drafts,
-    error::{Error, Result},
+    agent::{self, door},
+    attachments, background,
+    error::Result,
+    logs::story,
     moves, plugins, processes,
     providers::updates,
     secrets::mask::Mask,
-    store::Tx,
-    turns::{active, alone::slip_letters, left, live, pause, run::Run},
+    turns::{active, alone::slip_letters, left, live, run::Run, work_replaced},
     words,
 };
-use agents::{Codec, Command, Event, Out, TOKEN};
-use api::{ThreadId, threads::Thread, turns::ToolCompleted};
-use bytes::{Bytes, BytesMut};
+use agents::{Codec, Command, Out, TOKEN};
+use api::{ThreadId, threads::Thread};
+use bytes::BytesMut;
 use host::{Child, Exit, Output, Status};
 use std::mem::{replace, take};
 use tokio::time::Instant;
@@ -55,9 +55,16 @@ pub struct Agent {
     pub digested: Instant,
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
+    /// What it has yet to answer before its first turn, and until when that is waited for.
+    pub opening: Option<(String, Instant)>,
     pub kill_at: Option<Instant>,
+    pub wake_at: Option<Instant>,
+    /// It had something running since its last answer, of which it may have to tell.
+    pub lingers: bool,
     /// It was made ready for whoever has its conversation on a screen.
     pub is_ahead: bool,
+    /// It had a turn.
+    pub has_worked: bool,
     /// Its input is closed: it takes no other prompt.
     pub closed: bool,
 }
@@ -65,7 +72,7 @@ pub struct Agent {
 impl Agent {
     /// Starts a process for the prompt that waits, or [ahead](ahead) of one that a person may write, unless one is there.
     pub fn start(app: &'static App, thread: ThreadId) -> Result<Option<Self>> {
-        let mut warm = warm::take_one(app, thread);
+        let mut prepared = prepared::take_one(app, thread);
         let started = app.write(|tx| {
             // Whatever comes before a prompt was for an agent that is already gone.
             let opening = format!("SELECT min(seq) FROM ready WHERE thread = ?1 AND {OPENING}");
@@ -84,16 +91,18 @@ impl Agent {
                 && about.session_id.is_some()
             {
                 retell(tx, thread, first)?;
+            } else if let Some(first) = first {
+                remind(tx, thread, first)?;
             }
-            let wanted = wanted(app, tx, thread)?;
-            let mut begun = match warm.take_if(|warm| warm.serves(app, &wanted)) {
-                Some(warm) => warm.begun,
-                None => Begun::new(app, tx, thread, &wanted)?,
+            let wanted = beginning(app, tx, thread, first)?;
+            let mut begun = match prepared.take_if(|prepared| prepared.serves(app, &wanted)) {
+                Some(prepared) => prepared.begun,
+                None => Begun::new(app, tx, &tx.get(thread)?, &wanted)?,
             };
-            let (protocol, session, env) = wanted;
             let (about, next) = (tx.get(thread)?, active(tx, thread)?.into_iter().next());
-            let generation = left::session(tx, &about, next.as_ref())?.generation;
-            let mut run = Run::new(&about, generation, begun.id, (protocol, session, &env), begun.codec.save());
+            let its = left::session(tx, &about, next.as_ref())?;
+            let (protocol, session, env) = wanted;
+            let mut run = Run::new(&about, its.generation, begun.id, (protocol, session, &env), begun.codec.save());
             (run.written, run.unsure, run.read) = (begun.told.len() as u64, begun.told.clone(), begun.read);
             // It will not say again what it said before it had a conversation.
             take(&mut begun.out.events).into_iter().try_for_each(|event| run.apply(tx, event))?;
@@ -101,15 +110,25 @@ impl Agent {
             tx.put(&run)?;
             Ok(Some((run, begun)))
         });
-        if let Some(warm) = warm {
-            tokio::spawn(warm.discard());
+        if let Some(prepared) = prepared {
+            tokio::spawn(prepared.discard());
         }
         let Some((run, begun)) = started? else { return Ok(None) };
+        // Its servers are there before it asks for them.
+        app.mcp.begin(run.thread, begun.env);
         let child = begun.child.unwrap_or_else(|spec| app.host.spawn(run.child, spec));
         let mut agent = Self::new(app, run, child, begun.token, Err(begun.program), begun.codec);
         (agent.unread, agent.line) = (begun.said, begun.line);
         agent.commit(|_, _, _| Ok(begun.out))?;
         Ok(Some(agent))
+    }
+
+    /// The servers of a process that the last core started. It may ask one before anybody follows it again.
+    pub fn has_servers(app: &'static App, run: &Run) -> Result<()> {
+        let own = run.protocol.launch(&run.session).env;
+        let token = app.write(|tx| door::open(tx, run.thread))?;
+        app.mcp.begin(run.thread, agent::env(app, run.thread, &token, own)?);
+        Ok(())
     }
 
     /// Takes back a process the last core started.
@@ -156,14 +175,24 @@ impl Agent {
             digested: Instant::now(),
             show_at: None,
             close_at: None,
+            opening: None,
             kill_at: None,
+            wake_at: None,
+            lingers: false,
             is_ahead: false,
+            has_worked: false,
             closed: false,
         }
     }
 
     /// Gives the agent what waits for it.
     pub fn hand_over(&mut self) -> Result<()> {
+        self.give(false)
+    }
+
+    /// The same. A prompt goes to an agent that has not said yet whether it is [fit](Codec::is_fit) for it only when
+    /// it says nothing more: its turn then ends as the agent does.
+    pub(super) fn give(&mut self, is_last: bool) -> Result<()> {
         let (app, mut full) = (self.app, self.closed);
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
@@ -181,11 +210,24 @@ impl Agent {
             let stays = !run.background.is_empty() && thread.cwd != run.session.cwd;
             full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some();
             full = full || is_old && !stays;
-            // The update waits for a turn that began before it.
-            full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
+            // The update waits for a turn that began before it, and only for so long for what was left running.
+            let is_replaced = !full && run.turn.is_none() && updates::is_held(tx.app, &thread.provider_id);
+            if is_replaced && !is_waiting(tx, run.thread)? {
+                full = true;
+                if !run.background.is_empty() {
+                    background::replaced(tx, run.thread, &mut run.background)?;
+                    work_replaced(tx, run.thread)?;
+                }
+            }
             full = full || rests && plugins::is_held(tx, tx.app, thread.account_id)?;
             // Turned off, or of an account that is gone.
             full = full || rests && !accounts::is_usable(tx, &thread)?;
+            if rests && codec.is_fit() == Some(false) {
+                full = true;
+                if app.ahead.lock().shows(run.thread) {
+                    app.ahead.lock().ask(run.thread);
+                }
+            }
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
@@ -193,12 +235,20 @@ impl Agent {
                 let mut command = serde_json::from_str(&data)?;
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
-                        full = full || is_old || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                        full = full || is_old || codec.is_spent();
+                        full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
                             break;
                         }
+                        if codec.is_fit().is_none() && !is_last {
+                            // It says soon whether it can have it.
+                            break;
+                        }
                         let turn = active(tx, run.thread)?.into_iter().next();
+                        if let Some(turn) = &turn {
+                            story::attempted(turn, &thread, serde_json::to_value(run.protocol)?);
+                        }
                         run.takes_up(tx, turn.as_ref())?;
                     }
                     Command::Interrupt if run.turn.is_none() => {
@@ -206,6 +256,7 @@ impl Agent {
                         full = true;
                         tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
                         background::cancel(tx, run.thread, &mut run.background)?;
+                        run.jobs.clear();
                         continue;
                     }
                     Command::Interrupt => (run.interrupted, run.starts_over) = (true, false),
@@ -214,7 +265,7 @@ impl Agent {
                     Command::Steer(_) | Command::Answer { .. } => {}
                 }
                 if let Command::Prompt(prompt) | Command::Steer(prompt) = &mut command {
-                    attachments::load(&mut prompt.attachments)?;
+                    attachments::load(&mut prompt.attachments, codec.widest())?;
                 }
                 codec.command(command, &mut out);
                 tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
@@ -224,11 +275,8 @@ impl Agent {
             {
                 codec.command(letters, &mut out);
             }
-            if let Some(turn) = run.turn.filter(|_| !full && !run.interrupted)
-                && live::follow(tx, run, codec, turn, &mut out)?
-            {
-                codec.command(Command::Interrupt, &mut out);
-                (run.interrupted, run.starts_over) = (true, true);
+            if !full {
+                live::follow(run, codec, tx, &mut out)?;
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {
@@ -243,6 +291,15 @@ impl Agent {
             self.close();
         }
         Ok(())
+    }
+
+    /// Tells the codec that it waited as long as it wanted.
+    pub fn wake(&mut self) -> Result<()> {
+        self.commit(|_, codec, _| {
+            let mut out = Out::default();
+            codec.woken(&mut out);
+            Ok(out)
+        })
     }
 
     pub async fn hear(&mut self, output: Output) -> Result<()> {
@@ -271,87 +328,5 @@ impl Agent {
             }
         }
         Ok(())
-    }
-
-    /// Reads every whole line the agent wrote.
-    pub async fn digest(&mut self) -> Result<()> {
-        self.digested = Instant::now();
-        let newline = |byte: &u8| *byte == b'\n';
-        loop {
-            let fresh = &self.line[self.scanned..];
-            // As many lines as make a mouthful, or one that is longer by itself.
-            let near = fresh[..fresh.len().min(MOUTHFUL)].iter().rposition(newline);
-            let Some(end) = near.or_else(|| fresh.iter().position(newline)) else { break };
-            let lines = self.line.split_to(self.scanned + end + 1).freeze();
-            self.scanned = 0;
-            self.read(&lines).await?;
-        }
-        self.scanned = self.line.len();
-        // The host holds only so much before the agent has to wait, and it would wait for ever.
-        if self.scanned > host::AHEAD / 2 {
-            return Err(Error::Refused("The agent wrote a line that never ends.".into()));
-        }
-        Ok(())
-    }
-
-    /// Has the codec read some lines, and does what they say.
-    pub(super) async fn read(&mut self, lines: &Bytes) -> Result<()> {
-        let (mut out, known) = (Out::default(), &self.app.secrets.known);
-        for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-            // Before anything reads it. What is cut between two lines is masked where the pieces come together.
-            self.codec.line(&known.over(&String::from_utf8_lossy(line)), &mut out);
-        }
-        self.run.read += lines.len() as u64;
-        if out.events.iter().any(|event| matches!(event, Event::Done(_))) {
-            note_files(self.app, self.run.turn).await;
-        }
-        self.run.pictures = answers::pictures(self.app, &self.run, &out.events).await;
-        self.commit(|_, _, _| Ok(out))
-    }
-
-    /// Makes what the codec answers true: in the journal, for the clients, then for the agent.
-    fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
-        let (app, acked) = (self.app, self.acked);
-        let Self { run, codec, .. } = self;
-        let (saved, stdin) = app.write(|tx| {
-            let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
-            events.into_iter().try_for_each(|event| run.apply(tx, event))?;
-            if let Some(boundary) = run.between.take()
-                && let Some(turn_id) = run.turn
-            {
-                run.last = codec.steers().then(|| (turn_id, boundary.clone()));
-                tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
-                let goes_on = !run.interrupted;
-                // What it left running would go with its process.
-                if goes_on && !run.is_calling() && run.background.is_empty() && pause::begin(tx, turn_id)? {
-                    let mut out = Out::default();
-                    codec.command(Command::Interrupt, &mut out);
-                    run.interrupted = true;
-                    out.events.into_iter().try_for_each(|event| run.apply(tx, event))?;
-                    stdin += &out.stdin;
-                } else if goes_on && codec.steers() {
-                    drafts::join(tx, turn_id)?;
-                }
-            }
-            run.written += stdin.len() as u64;
-            run.unsure += &stdin;
-            // Text that only grows is not worth a write: the host still has it, and a core that restarts reads it again.
-            let far = run.read - acked > host::AHEAD as u64 / 4;
-            let save = tx.wrote || far || !stdin.is_empty();
-            if save {
-                run.codec = codec.save();
-                run.seen = tx.now;
-                tx.put(run)?;
-            }
-            Ok((save, stdin))
-        })?;
-        if !stdin.is_empty() {
-            self.child.write(stdin.replace(TOKEN, &self.token));
-        }
-        if saved {
-            self.acked = self.run.read;
-            self.child.ack(self.acked);
-        }
-        self.settle()
     }
 }

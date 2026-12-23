@@ -1,7 +1,8 @@
-//! The windows of this session, and pictures of them by `PrintWindow`: each window draws itself, so one that lies under
-//! another is whole, and one that is not asked for is never in it.
+//! The windows of this session, and pictures of them: what the system [has](frames) of the window, or what the window
+//! draws when it is asked to by `PrintWindow`. One that lies under another is whole both ways, and one that is not asked
+//! for is never in it.
 
-use super::checked;
+use super::{checked, frames::Frames};
 use crate::windows::{Picture, Trouble, Window};
 use std::{
     collections::HashMap,
@@ -128,24 +129,25 @@ fn size(rect: &RECT) -> (u32, u32) {
 }
 
 /// A window that is looked at.
-pub struct View(u64);
+pub struct View {
+    id: u64,
+    /// `None` once it is better asked to draw itself.
+    frames: Option<Frames>,
+}
 
 impl View {
     pub fn open(id: u64) -> Result<Self, Trouble> {
-        let view = Self(id);
-        view.look().map(|_| view)
+        let mut view = Self { id, frames: None };
+        view.frames = Frames::open(view.look()?).ok();
+        Ok(view)
     }
 
     fn look(&self) -> Result<HWND, Trouble> {
-        let id = self.0 as usize as HWND;
+        let id = self.id as usize as HWND;
         // SAFETY: these take any number.
-        let (is_there, is_minimized, hangs) =
-            unsafe { (IsWindow(id) != 0, IsIconic(id) != 0, IsHungAppWindow(id) != 0) };
-        match (is_there, is_minimized, hangs) {
-            (false, ..) => Err(Trouble::Gone),
-            (_, true, _) => Err(Trouble::Minimized),
-            // It draws itself when it is asked to, and whoever asks waits for it.
-            (.., true) => Err(Trouble::Failed("it does not respond".into())),
+        match unsafe { (IsWindow(id) != 0, IsIconic(id) != 0) } {
+            (false, _) => Err(Trouble::Gone),
+            (_, true) => Err(Trouble::Minimized),
             _ => Ok(id),
         }
     }
@@ -153,18 +155,46 @@ impl View {
     /// What it shows now.
     pub fn picture(&mut self) -> Result<Picture, Trouble> {
         let (_pixels, id) = (Pixels::new(), self.look()?);
-        let (Some(outer), Some(frame)) = (outer(id), frame(id)) else { return Err(Trouble::Gone) };
-        let whole = size(&outer);
-        let canvas = Canvas::new(whole).map_err(|error| Trouble::Failed(error.to_string()))?;
-        // SAFETY: the canvas is as large as the window was.
-        checked(unsafe { PrintWindow(id, canvas.context, PW_RENDERFULLCONTENT) })
-            .map_err(|error| Trouble::Failed(error.to_string()))?;
-        let inset = |from: i32, to: i32| u32::try_from(to - from).unwrap_or(0);
-        let (left, top) = (inset(outer.left, frame.left), inset(outer.top, frame.top));
-        let (width, height) = size(&frame);
-        let (width, height) = (width.min(whole.0.saturating_sub(left)), height.min(whole.1.saturating_sub(top)));
-        Ok(Picture { width, height, pixels: canvas.cut(left, top, width, height) })
+        let Some(seen) = self.frames.as_mut().map(Frames::picture) else { return printed(id) };
+        let seen = match seen {
+            Ok(seen) if !seen.is_black() => return Ok(seen),
+            seen => seen,
+        };
+        self.look()?;
+        match (seen, printed(id)) {
+            // A game or a film that keeps itself from the one way can be there the other way.
+            (Ok(seen), Err(_)) => Ok(seen),
+            (Ok(seen), Ok(printed)) if printed.is_black() => Ok(seen),
+            (_, Ok(printed)) => {
+                self.frames = None;
+                Ok(printed)
+            }
+            (Err(seen), Err(Trouble::Failed(why))) => {
+                Err(Trouble::Failed(format!("the system says {}, and the window {why}", seen.message())))
+            }
+            (_, Err(trouble)) => Err(trouble),
+        }
     }
+}
+
+/// What the window draws now that it is asked to.
+fn printed(id: HWND) -> Result<Picture, Trouble> {
+    // SAFETY: it takes any number.
+    if unsafe { IsHungAppWindow(id) } != 0 {
+        // Whoever asks waits for it.
+        return Err(Trouble::Failed("it does not respond".into()));
+    }
+    let failed = |error: io::Error| Trouble::Failed(error.to_string());
+    let (Some(outer), Some(frame)) = (outer(id), frame(id)) else { return Err(Trouble::Gone) };
+    let whole = size(&outer);
+    let canvas = Canvas::new(whole).map_err(failed)?;
+    // SAFETY: the canvas is as large as the window was.
+    checked(unsafe { PrintWindow(id, canvas.context, PW_RENDERFULLCONTENT) }).map_err(failed)?;
+    let inset = |from: i32, to: i32| u32::try_from(to - from).unwrap_or(0);
+    let (left, top) = (inset(outer.left, frame.left), inset(outer.top, frame.top));
+    let (width, height) = size(&frame);
+    let (width, height) = (width.min(whole.0.saturating_sub(left)), height.min(whole.1.saturating_sub(top)));
+    Ok(Picture { width, height, pixels: canvas.cut(left, top, width, height) })
 }
 
 /// Pixels in memory that a window can draw on.
@@ -228,17 +258,30 @@ impl Drop for Canvas {
 #[cfg(test)]
 mod tests {
     use super::{
-        super::{desktop::Desktop, wide},
-        View, list,
+        super::{desktop::Desktop, frames::Frames, wide},
+        View, list, printed,
     };
-    use crate::windows::Trouble;
-    use std::{process, ptr::null, ptr::null_mut, thread};
+    use crate::windows::{Picture, Trouble, Window};
+    use std::{
+        process,
+        ptr::{null, null_mut},
+        thread,
+        time::{Duration, Instant},
+    };
     use windows_sys::Win32::{
+        Foundation::HWND,
+        Graphics::Gdi::{CreateSolidBrush, InvalidateRect, UpdateWindow},
         System::StationsAndDesktops::SetThreadDesktop,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, ShowWindow, WS_OVERLAPPEDWINDOW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GCLP_HBRBACKGROUND, RegisterClassW, SW_SHOWMINNOACTIVE,
+            SW_SHOWNOACTIVATE, SetClassLongPtrW, ShowWindow, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+            WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
         },
     };
+
+    fn known(title: &str) -> Option<Window> {
+        list().unwrap().into_iter().find(|window| window.title == title)
+    }
 
     #[test]
     fn a_window_is_listed_until_it_closes() {
@@ -255,27 +298,92 @@ mod tests {
                 CreateWindowExW(0, class.as_ptr(), name.as_ptr(), style, 10, 10, 400, 300, none, none, none, null())
             };
             assert!(!id.is_null());
-            let known = || list().unwrap().into_iter().find(|window| window.title == title);
-            assert!(known().is_none(), "nobody sees it yet");
+            assert!(known(&title).is_none(), "nobody sees it yet");
 
             // SAFETY: the window is ours and there.
             unsafe { ShowWindow(id, SW_SHOWNOACTIVATE) };
-            let window = known().expect("it is on the list");
+            let window = known(&title).expect("it is on the list");
             assert_eq!((window.pid, window.is_minimized), (process::id(), false));
             assert!(window.path.ends_with(".exe") && window.width > 0 && window.height > 0, "{window:?}");
-            let mut view = View::open(window.id).unwrap();
-            let picture = view.picture().unwrap();
+            let picture = printed(id).unwrap();
             assert_eq!((picture.width, picture.height), (window.width, window.height));
             assert_eq!(picture.pixels.len(), (picture.width * picture.height * 3) as usize);
 
+            let mut view = View::open(window.id).unwrap();
+            // The system refuses to follow what no screen shows, so the window draws itself.
+            assert!(view.frames.is_none());
+            let drawn = view.picture().unwrap();
+            assert_eq!((drawn.width, drawn.height, drawn.is_black()), (window.width, window.height, false));
             // SAFETY: the same.
             unsafe { ShowWindow(id, SW_SHOWMINNOACTIVE) };
             assert_eq!(view.picture().err(), Some(Trouble::Minimized));
-            assert!(known().unwrap().is_minimized);
+            assert!(known(&title).unwrap().is_minimized);
             // SAFETY: the same, and it is not used after.
             unsafe { DestroyWindow(id) };
             assert_eq!(view.picture().err(), Some(Trouble::Gone));
         });
         hidden.join().unwrap();
+    }
+
+    const RED: u32 = 0x00_00ff;
+    const BLUE: u32 = 0xff_0000;
+
+    /// A window of one color, which takes nothing of whoever works on this machine.
+    fn colored(title: &str, color: u32, at: i32, more: u32) -> HWND {
+        let (class, name) = (wide(title), wide(title));
+        let (style, none) = (WS_OVERLAPPEDWINDOW, null_mut());
+        // SAFETY: the texts end with a zero and outlive the calls, and the brush is for the class alone.
+        unsafe {
+            let about = WNDCLASSW {
+                lpfnWndProc: Some(DefWindowProcW),
+                hbrBackground: CreateSolidBrush(color),
+                lpszClassName: class.as_ptr(),
+                ..Default::default()
+            };
+            assert_ne!(RegisterClassW(&raw const about), 0);
+            // Without the second, one that is never active is no window of a program for whoever captures them.
+            let (class, name, more) = (class.as_ptr(), name.as_ptr(), more | WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
+            let id = CreateWindowExW(more, class, name, style, at, at, 360, 260, none, none, none, null());
+            ShowWindow(id, SW_SHOWNOACTIVATE);
+            UpdateWindow(id);
+            id
+        }
+    }
+
+    /// How much of a picture is of one color.
+    fn share(picture: &Picture, wanted: [u8; 3]) -> f64 {
+        let pixels = picture.pixels.as_chunks::<3>().0;
+        pixels.iter().filter(|pixel| **pixel == wanted).count() as f64 / pixels.len() as f64
+    }
+
+    #[test]
+    fn a_window_under_another_is_followed_as_it_changes() {
+        let title = format!("Boite red {}", process::id());
+        let red = colored(&title, RED, 40, 0);
+        let above = colored(&format!("Boite blue {}", process::id()), BLUE, 40, WS_EX_TOPMOST);
+        let window = known(&title).unwrap();
+
+        let mut frames = Frames::open(red).unwrap();
+        let picture = frames.picture().unwrap();
+        assert_eq!((picture.width, picture.height), (window.width, window.height));
+        assert!(share(&picture, [255, 0, 0]) > 0.6 && share(&picture, [0, 0, 255]) < 0.05, "it is the red one");
+        let again = frames.picture().unwrap();
+        assert!(again.pixels == picture.pixels, "nothing changed");
+
+        // SAFETY: the window is ours, and so is the brush.
+        unsafe {
+            SetClassLongPtrW(red, GCLP_HBRBACKGROUND, CreateSolidBrush(BLUE) as isize);
+            InvalidateRect(red, null(), 1);
+            UpdateWindow(red);
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        while share(&frames.picture().unwrap(), [0, 0, 255]) < 0.6 {
+            assert!(Instant::now() < until, "it is blue now");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(share(&View::open(window.id).unwrap().picture().unwrap(), [0, 0, 255]) > 0.6);
+        assert!(share(&printed(red).unwrap(), [0, 0, 255]) > 0.6);
+        // SAFETY: they are ours, and nobody uses them after.
+        unsafe { _ = [red, above].map(|id| DestroyWindow(id)) };
     }
 }

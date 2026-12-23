@@ -4,10 +4,16 @@ mod answers;
 mod copies;
 mod refused;
 
-use crate::core::{Core, Folder, PIXEL, soon};
+use crate::{
+    core::{Core, Folder, PIXEL, memory, soon},
+    providers::describe,
+};
 use api::{
     ById, MessageId, ThreadId,
-    attachments::{Append, AppendParams, Appended, Begin, BeginParams, Cancel, Images, Read, Upload, UploadParams},
+    attachments::{
+        Append, AppendParams, Appended, Begin, BeginParams, Cancel, Hears, HearsParams, Images, Read, Upload,
+        UploadParams,
+    },
     branches::{self, ForkParams, PointParams},
     messages::{Attachment, Image, Kind, Part, PartParams, Role},
     threads::{self, ThreadParams},
@@ -77,15 +83,7 @@ async fn append(client: &Client, id: &str, offset: usize, piece: &[u8]) -> Resul
 }
 
 fn begin(bytes: usize) -> BeginParams {
-    BeginParams { name: "../a film.bin".into(), mime_type: "video/mp4".into(), bytes: bytes as u64, thread_id: None }
-}
-
-/// How much memory a process has, or had at most, in bytes.
-#[cfg(target_os = "linux")]
-fn memory(pid: u32, which: &str) -> usize {
-    let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
-    let line = status.lines().find_map(|line| line.strip_prefix(which)).unwrap();
-    line.trim_matches(|letter: char| !letter.is_ascii_digit()).parse::<usize>().unwrap() << 10
+    BeginParams { thread_id: None, name: "../a film.bin".into(), mime_type: "video/mp4".into(), bytes: bytes as u64 }
 }
 
 #[tokio::test]
@@ -95,14 +93,17 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let (files, incoming) = (folder.data().join("files"), folder.data().join("incoming"));
-    #[cfg(target_os = "linux")]
-    let before = memory(core.pid(), "VmRSS:");
+    let before = memory(core.pid());
+    let mut most = before;
 
     let piece = |index: usize| vec![index as u8; MB];
     let id = core.call::<Begin>(begin(PIECES * MB)).await.id;
     for index in 0..PIECES - 1 {
         let answer = append(&core.client, &id, index * MB, &piece(index)).await.unwrap();
         assert_eq!((answer.offset, answer.file.is_none()), (((index + 1) * MB) as u64, true));
+        if index % 6 == 0 {
+            most = most.max(memory(core.pid()));
+        }
     }
     assert!(inside(&files).is_empty(), "nobody sees a file that is not whole");
     assert_eq!(
@@ -113,12 +114,9 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     let named = format!("upload:{}:{}", last.id, PIECES * MB);
     let film = core.call::<Append>(last).await.file.expect("it is whole");
     assert_eq!(film.data, named, "a client knows the name of it from the start");
-    #[cfg(target_os = "linux")]
-    {
-        let more = memory(core.pid(), "VmHWM:").saturating_sub(before);
-        // 15 for this one, and 18 for one of 240: what a few pieces weigh on their way, whatever the size.
-        assert!(more < 20 * MB, "it took {} MB", more / MB);
-    }
+    let more = most.max(memory(core.pid())) - before;
+    // 15 for this one, and 18 for one of 240: what a few pieces weigh on their way, whatever the size.
+    assert!(more < 20 * MB, "it took {} MB", more / MB);
 
     core.attach(thread, vec![film.clone()], vec![]).await;
     let path = given(&core.last_words(thread).await);
@@ -252,5 +250,29 @@ async fn a_file_that_cannot_go_is_refused_in_words() {
     let elsewhere = core.incognito("echo").await;
     let refused = core.refused::<Images>(asked(("threadId", json!(elsewhere.id)))).await;
     assert!(refused.message.starts_with("drafts.images.threadId: "), "{refused:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_model_that_listens_says_to_which_sounds() {
+    let folder = Folder::new();
+    let more = json!({ "protocol": "codex-appserver" });
+    describe(&folder, "listens", json!([{ "kind": "path", "value": "sh" }]), more);
+    let core = Core::start(&folder).await;
+    let account_id = core.thread_with(&folder, "listens").await.account_id;
+    // As Codex lists them.
+    let models = json!([{ "id": "ear", "name": "Ear", "media": ["audio"] }, { "id": "deaf", "name": "Deaf" }]);
+    let kept = json!({ "catalog": { "models": models, "probedAt": 1 } }).to_string();
+    let put = "INSERT INTO documents (id, data) VALUES ('models/' || ?1, ?2)";
+    folder.journal().execute(put, [account_id.to_string(), kept]).unwrap();
+    let sounds = async |model: Option<&str>| {
+        let asked = HearsParams { provider_id: "listens".into(), account_id, model: model.map(Into::into) };
+        core.call::<Hears>(asked).await.audio
+    };
+    assert_eq!(sounds(Some("ear")).await, ["wav", "mp3", "m4a", "webm", "ogg"]);
+    assert!(sounds(Some("deaf")).await.is_empty() && sounds(None).await.is_empty());
+    let other = json!({ "providerId": "echo", "accountId": account_id, "model": "ear" });
+    let refused = core.refused::<Hears>(other).await;
+    assert_eq!(refused.message, "drafts.media.accountId: expected an account of this provider");
     core.stop().await;
 }

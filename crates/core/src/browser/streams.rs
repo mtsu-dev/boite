@@ -77,11 +77,7 @@ pub fn upgrade(
         let Ok(mut socket) = socket.await else { return };
         // Another tab has the name when its profile was changed meanwhile.
         let (code, reason) = match app.browsers.held(ticket.thread, Some(&ticket.tab)) {
-            Ok(held) => {
-                let why = push(app, &ticket, &held, &mut socket, door).await;
-                held.tab.let_go().await;
-                why
-            }
+            Ok(held) => push(app, &ticket, &held, &mut socket, door).await,
             Err(_) => GONE,
         };
         let _ = socket.send(WebFrame::close(CloseCode::from(code), reason)).await;

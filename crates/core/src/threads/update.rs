@@ -2,7 +2,9 @@
 
 use super::{Slash, row, selection};
 use crate::{
-    App, context,
+    App,
+    asks::always,
+    context,
     error::{Error, Result},
     moves,
     providers::Provider,
@@ -21,10 +23,14 @@ use tokio::runtime::Handle;
 /// Has the agent list its models when one is chosen that nobody could check. It holds the client that chooses, as its
 /// picker would, and so its changes stay in their order.
 pub(super) fn learn(app: &'static App, asked: &mut UpdateParams) -> Result<()> {
-    let own = || app.read(|view| Ok(view.get::<Thread>(asked.thread_id)?.account_id));
-    let account = asked.account_id.map_or_else(own, Ok)?;
-    let model = asked.model.as_ref().and_then(Option::as_deref);
-    Handle::current().block_on(selection::learn(app, account, model))
+    let (effort, speed) = (asked.effort.clone().flatten(), asked.speed.clone().flatten());
+    if asked.model.is_none() && effort.is_none() && speed.is_none() {
+        return Ok(());
+    }
+    let own = app.read(|view| view.get::<Thread>(asked.thread_id))?;
+    let account = asked.account_id.unwrap_or(own.account_id);
+    let model = asked.model.clone().unwrap_or_else(|| own.model.filter(|_| account == own.account_id));
+    Handle::current().block_on(selection::learn(app, account, &Pick { model, effort, speed }))
 }
 
 pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
@@ -48,6 +54,9 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     let has_moved = choices(&thread) != choices(&before);
     if has_moved {
         thread.selection_version += 1;
+    }
+    if thread.permission_mode != before.permission_mode {
+        always::forget(tx, thread.id)?;
     }
     tx.put(&thread)?;
     if has_moved {
@@ -107,8 +116,10 @@ fn go_to(tx: &mut Tx, thread: &mut Thread, account: &Account, provider: &Provide
         return Err(Error::Because(message.into(), data));
     }
     provider.runnable()?;
-    if let Some(context) = &thread.context_mode {
-        context::check(provider, context)?;
+    if account.provider_id != thread.provider_id {
+        let from = tx.app.providers.get(&thread.provider_id);
+        let from = from.map_or_else(|_| thread.provider_id.clone(), |known| known.name.clone());
+        thread.context_mode = context::on(provider, thread.context_mode.take(), &from)?;
     }
     let go_on = turns::moves(tx, thread, account)?;
     // The next agent says which ones it has.

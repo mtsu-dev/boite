@@ -7,10 +7,11 @@ use crate::{
 };
 use api::{
     Empty, Method, Refresh, ThreadId,
-    desktop::Run,
+    desktop::{Point, Run},
     gateway::SetEnabled,
     group::Create,
     installs::{Install, Update, Updates},
+    plugins::Inspect,
     policy::{self, Policy, Rule},
     providers, settings, turns,
     update::Everything,
@@ -49,8 +50,10 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     );
     let prompt = json!({ "threadId": thread.id, "prompt": "again" });
     let (message, data) = refused::<turns::Start>(&core, prompt.clone()).await;
-    assert!(message.starts_with("one is blocked by your organization's policy"), "{message}");
-    assert_eq!(data, json!({ "disabled": true, "policy": "providers.allow", "file": at("policy.json") }));
+    let told = at("policy.json");
+    assert_eq!(message, format!("one is blocked by your organization's policy, key providers.allow in {told}"));
+    let kept = json!({ "providerId": "one", "disabled": true, "policy": "providers.allow", "file": told });
+    assert_eq!(data, kept);
     let Policy { locked, values, problems, .. } = core.call::<policy::Get>(Empty {}).await;
     assert_eq!(locked, [Rule::UpdatesApp, Rule::UpdatesAgents, Rule::ProvidersAllow]);
     assert_eq!(
@@ -65,13 +68,17 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
 
     // No switch and no button goes around it.
     let one = json!({ "providerId": "one", "enabled": true });
-    assert_eq!(refused::<providers::SetEnabled>(&core, one).await.1["policy"], "providers.allow");
+    let (message, data) = refused::<providers::SetEnabled>(&core, one).await;
+    let blocked = format!("blocked by your organization's policy, key providers.allow in {told}");
+    assert_eq!(message, format!("This provider (one): {blocked}"));
+    assert_eq!(data, json!({ "policy": "providers.allow", "file": told }));
     assert_eq!(refused::<Install>(&core, json!({ "providerId": "three" })).await.1["policy"], "providers.allow");
     assert_eq!(refused::<Update>(&core, json!({ "providerId": "two" })).await.1["policy"], "updates.agents");
     let everything = async |what: Value| refused::<Everything>(&core, what).await.1["policy"].clone();
     assert_eq!(everything(json!({ "agents": ["two"], "app": "9.9.9" })).await, "updates.agents");
     assert_eq!(everything(json!({ "agents": [], "app": "9.9.9" })).await, "updates.app");
-    let rows = core.call::<Updates>(Refresh { refresh: true }).await;
+    assert_eq!(refused::<Updates>(&core, json!({ "refresh": true })).await.1["policy"], "updates.agents");
+    let rows = core.call::<Updates>(Refresh { refresh: false }).await;
     assert_eq!(rows.iter().map(|row| (&*row.provider_id, row.checked_at)).collect::<Vec<_>>(), [("two", None)]);
 
     // A file that is broken allows nothing. One that is gone allows everything.
@@ -99,7 +106,7 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
     // Nobody has to ask for it to count.
     let rules = json!({
         "updates": { "app": "check" }, "gateway": { "allowedBaseUrls": ["https://gw.example"] },
-        "network": { "groups": false, "lan": false }, "agentDesktop": false,
+        "network": { "groups": false, "lan": false }, "agentDesktop": false, "plugins": { "install": false },
     });
     fs::write(&file, rules.to_string()).unwrap();
     let is_on = |settings: &settings::Settings| {
@@ -113,10 +120,14 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
         refused::<SetEnabled>(&core, json!({ "enabled": true })).await,
         refused::<Create>(&core, json!({ "name": "Home" })).await,
         refused::<Run>(&core, json!({ "threadId": ThreadId::new(), "command": ["true"], "cwd": "/" })).await,
+        refused::<Inspect>(&core, json!({ "url": "https://example.test/plugin.git" })).await,
+        refused::<Point>(&core, json!({ "threadId": ThreadId::new(), "instruction": "Click OK" })).await,
     ];
     let named = refusals.map(|(_, data)| data["policy"].as_str().unwrap().to_string());
     let gateway = "gateway.allowedBaseUrls";
-    assert_eq!(named, ["network.lan", "updates.app", gateway, gateway, "network.groups", "agentDesktop"]);
+    let (gate, plugins) = ("agentDesktop", "plugins.install");
+    let keys = ["network.lan", "updates.app", gateway, gateway, "network.groups", gate, plugins, gate];
+    assert_eq!(named, keys);
 
     // A client that gives back what it was told changes nothing of what the person chose.
     core.call::<settings::Set>(set(json!({ "autoInstallUpdates": false, "focusGuard": false }))).await;

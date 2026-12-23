@@ -7,18 +7,16 @@ use super::{
     limits,
 };
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     hub::ClientId,
     router::Ctx,
-    store::Db,
     token,
 };
 use api::{
-    ById, DONE, Done, ThreadId,
+    ById, DONE, Done,
     attachments::{AppendParams, Appended, BeginParams, MOST, PIECE, Sent},
     messages::{Attachment, Kind},
-    threads::Thread,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::json;
@@ -66,25 +64,14 @@ pub fn draft(app: &App) -> Result<PathBuf> {
     Ok(folder(app).join(token::id::<24>("")))
 }
 
-/// Refuses what is too large for a message where nothing else is taken. The clients look for the word.
-pub fn refuse_large(db: &Db, thread: ThreadId) -> Result<()> {
-    if db.get::<Thread>(thread)?.is_private() {
-        let why = json!({ "inlineOnly": "incognito" });
-        return Err(Error::Because("incognito conversations require inline files".into(), why));
-    }
-    Ok(())
-}
-
 pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
     let BeginParams { name, mime_type, bytes, thread_id } = asked;
+    thread_id.map_or(Ok(()), |thread| contacts::refuse_pieces(ctx.app, thread))?;
     if name.is_empty() || bytes == 0 {
         return Err(Error::Invalid("attachments.begin: expected a file name and a size above 0".into()));
     }
     let file = Attachment { kind: Kind::File, mime_type, data: String::new(), name: Some(name) };
     limits::check(std::slice::from_ref(&file))?;
-    if let Some(thread) = thread_id {
-        ctx.app.read(|view| refuse_large(view, thread))?;
-    }
     if host::room(&ctx.app.dir).is_some_and(|(free, _)| free < bytes.saturating_add(SPARE)) {
         refuse!("{}: not enough free space on this machine", limits::label(&file, 0));
     }
@@ -108,8 +95,13 @@ fn wait(ctx: Ctx, incoming: &mut HashMap<String, Incoming>, id: String, item: In
     }
 }
 
+/// What a piece had to be. It made sense, but not now or not from here: the form it came from has nothing to mend.
+fn not_so(field: &str, expected: String) -> Error {
+    Error::Because(format!("{field}: expected {expected}"), json!({ "field": field, "expected": expected }))
+}
+
 fn not_here() -> Error {
-    Error::Denied("id: expected an active upload on this connection".into())
+    not_so("id", "an active upload on this connection".into())
 }
 
 pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
@@ -122,16 +114,13 @@ pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
                 incoming.get(&id).filter(|item| item.client == ctx.client && item.is_due()).map(|item| item.received);
             match due {
                 None => return Err(not_here()),
-                Some(due) if due != offset => {
-                    return Err(Error::Denied(format!("offset: expected {due} and no pending write")));
-                }
+                Some(due) if due != offset => return Err(not_so("offset", format!("{due} and no pending write"))),
                 // Whatever fails from here on, the file is gone.
                 Some(_) => incoming.remove(&id).expect("it was there"),
             }
         };
         let Some(piece) = piece.filter(|piece| piece.len() as u64 <= item.bytes - offset) else {
-            let why = "data: expected a nonempty base64 chunk within the remaining size and 1 MiB";
-            return Err(Error::Denied(why.into()));
+            return Err(not_so("data", "a nonempty base64 chunk within the remaining size and 1 MiB".into()));
         };
         match File::options().append(true).open(&item.draft).and_then(|mut draft| draft.write_all(&piece)) {
             Err(error) if error.kind() == io::ErrorKind::StorageFull => {

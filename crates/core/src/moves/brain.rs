@@ -3,14 +3,19 @@
 //! What cannot go is refused before anything is sent, and by the machine it comes to before anything is written: a
 //! path that leaves the folder or that its system cannot write, a file that is not the one of the list.
 
-use crate::error::{Result, refuse};
+use crate::{
+    disk,
+    error::{Result, refuse},
+};
 use api::moves::Contents;
 use serde::{Deserialize, Serialize};
 use std::{
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     fs,
     path::Path,
 };
+use unicode_normalization::UnicodeNormalization;
 
 /// How much it may weigh, one file and all of them, and how many files and folders there may be, how deep.
 pub const FILE: u64 = 1 << 20;
@@ -20,8 +25,10 @@ const DEEP: usize = 12;
 /// The characters of a path and the bytes of a name.
 const PATH: usize = 240;
 const NAME: usize = 255;
+/// The longest path that the programs of Windows open.
+const WINDOWS: usize = 259;
 /// The files every mochi had before the others.
-const PLAIN: [&str; 3] = ["AGENTS.md", "MEMORY.md", "memories-archive.md"];
+pub const PLAIN: [&str; 3] = ["AGENTS.md", "MEMORY.md", "memories-archive.md"];
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -86,6 +93,8 @@ fn walk(folder: &Path, under: &str, all: &mut Manifest) -> Result<()> {
             } else {
                 refuse!("{} is in too many folders", entry.path().display());
             }
+        } else if disk::is_part(name) {
+            continue;
         } else if kind.is_file() {
             all.files.push((path, entry.metadata()?.len(), String::new()));
         } else {
@@ -96,6 +105,10 @@ fn walk(folder: &Path, under: &str, all: &mut Manifest) -> Result<()> {
 }
 
 impl Manifest {
+    pub fn of(files: Vec<(String, u64, String)>) -> Self {
+        Self { v: 1, files, folders: vec![] }
+    }
+
     pub fn read(bytes: &[u8], os: &str) -> Result<Self> {
         let Ok(manifest) = serde_json::from_slice::<Self>(bytes) else {
             refuse!("bot.move.brain: its list is not one this machine reads; update Boite on both machines")
@@ -126,10 +139,19 @@ impl Manifest {
             return Err(format!("{path} weighs more than the {} KB of one file", FILE >> 10));
         }
         if self.bytes() > WHOLE {
-            return Err(format!("it weighs more than {} MB", WHOLE >> 20));
+            let mut files: Vec<_> = self.files.iter().collect();
+            files.sort_by_key(|(_, size, _)| Reverse(*size));
+            let largest: Vec<_> =
+                files.iter().take(3).map(|(path, size, _)| format!("{path} ({} KB)", size >> 10)).collect();
+            return Err(format!("it weighs more than {} MB, most of it in {}", WHOLE >> 20, largest.join(", ")));
         }
         // What is one file for its system, or a file where another path has a folder.
-        let fold = |path: &str| if os == "linux" { path.to_string() } else { path.to_lowercase() };
+        let fold = |path: &str| match os {
+            "linux" => path.to_string(),
+            // An accent is a letter or a mark after one, and both are the same name there.
+            "macos" => path.nfc().collect::<String>().to_lowercase(),
+            _ => path.to_lowercase(),
+        };
         let mut files = HashSet::new();
         if let Some((path, ..)) = self.files.iter().find(|(path, ..)| !files.insert(fold(path))) {
             return Err(format!("{path} is there twice"));
@@ -169,6 +191,13 @@ impl Manifest {
         Contents { files: self.files.len(), bytes: self.bytes(), notebooks, skills, open_items, runs, others }
     }
 
+    /// The first path that is out of reach for the programs of Windows once it is in `folder`.
+    fn too_far(&self, folder: &Path) -> Option<&str> {
+        let long = |text: &str| text.encode_utf16().count();
+        let room = WINDOWS.saturating_sub(long(&folder.to_string_lossy()) + 1);
+        self.files.iter().map(|(path, ..)| path.as_str()).find(|path| long(path) > room)
+    }
+
     /// Whether a Boite that knew no other files could take it.
     pub fn is_plain(&self) -> bool {
         self.files.iter().all(|(path, ..)| PLAIN.contains(&&**path))
@@ -202,6 +231,11 @@ fn is_for_windows(name: &str) -> bool {
 
 /// Writes all of it in a new folder. `blob` gives what a print stands for.
 pub fn unpack(manifest: &Manifest, folder: &Path, blob: impl Fn(&str) -> Result<Vec<u8>>) -> Result<()> {
+    if cfg!(windows)
+        && let Some(path) = manifest.too_far(folder)
+    {
+        refuse!("bot.move.brain: {path} would have a path too long for Windows in {}", folder.display());
+    }
     fs::create_dir_all(folder)?;
     for path in &manifest.folders {
         fs::create_dir_all(folder.join(path))?;
@@ -263,6 +297,25 @@ mod tests {
         for (list, linux, windows) in cases {
             assert_eq!((list.check("linux").is_ok(), list.check("windows").is_ok()), (linux, windows), "{list:?}");
         }
+    }
+
+    #[test]
+    fn what_cannot_go_is_named() {
+        let accents = list(&["caf\u{e9}.md", "cafe\u{301}.md"], &[]);
+        let is_fit = |os| accents.check(os).is_ok();
+        assert_eq!((is_fit("linux"), is_fit("windows"), is_fit("macos")), (true, true, false));
+
+        let mut heavy = list(&["a", "b", "c", "d", "e"], &[]);
+        heavy.files.iter_mut().zip(850..).for_each(|(file, size)| file.1 = size << 10);
+        let why = heavy.check("linux").unwrap_err();
+        assert!(why.ends_with("most of it in e (854 KB), d (853 KB), c (852 KB)"), "{why}");
+
+        heavy.files[1].1 = FILE + 1;
+        assert_eq!(heavy.check("linux").unwrap_err(), "b weighs more than the 1024 KB of one file");
+
+        let long = "a".repeat(200);
+        assert_eq!(list(&["a.md", &long], &[]).too_far(Path::new(&"b".repeat(59))), Some(&*long));
+        assert_eq!(list(&["a.md", &long], &[]).too_far(Path::new(&"b".repeat(58))), None);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::{
     attachments::for_agent,
     error::{Result, log, refuse},
     import, messages,
-    providers::{Provider, models},
+    providers::{Provider, small},
     router::Ctx,
     settings::settings,
     store::{Db, Tx},
@@ -54,7 +54,7 @@ fn cut(line: &str) -> &str {
 pub fn consider(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     // Without an agent that can, the first words stay.
     if let Some(job) = due(tx, thread)?
-        && writer(tx.app, tx, &job.thread)?.is_some()
+        && writer(tx.app, tx, Some(&job.thread))?.is_some()
     {
         tx.then(move |app| follow(app, thread));
     }
@@ -192,7 +192,7 @@ async fn write_or(app: &'static App, job: Job, instead: Option<String>) -> Said 
 /// Asks the model for a name, and gives the branch its own on the way.
 async fn write(app: &'static App, Job { thread, first, initial }: Job) -> Result<Said> {
     let (writer, prompt) = app.read(|view| {
-        let Some(writer) = writer(app, view, &thread)? else { refuse!("no agent here writes titles") };
+        let Some(writer) = writer(app, view, Some(&thread))? else { refuse!("no agent here writes titles") };
         let (asked, files) = messages::prompt_of(view, first)?;
         let answer = if initial { String::new() } else { messages::texts(view, first)?.join("\n\n") };
         let text = request(&asked, &answer, initial, thread.branch_naming_pending);
@@ -218,41 +218,62 @@ async fn write(app: &'static App, Job { thread, first, initial }: Job) -> Result
     Ok(said)
 }
 
-struct Writer {
+pub struct Writer {
     provider: Arc<Provider>,
-    account: AccountId,
-    model: Option<String>,
-    effort: Option<String>,
+    pub account: AccountId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
-/// The one the settings choose, else a small model of the conversation's own account. Another account of the same agent
-/// may be somebody else's: it never reads the conversation.
-fn writer(app: &App, db: &Db, thread: &Thread) -> Result<Option<Writer>> {
+/// The one the settings choose, else a small model of the conversation's own account, else the one it runs on. Another
+/// account of the same agent may be somebody else's: it never reads the conversation. What is of no conversation goes
+/// to whoever is signed in.
+pub fn writer(app: &App, db: &Db, thread: Option<&Thread>) -> Result<Option<Writer>> {
     let chosen = settings(db)?.title_model.map(|chosen| (chosen.provider_id.0, Some(chosen.model.0)));
-    for (provider, model) in chosen.into_iter().chain([(thread.provider_id.clone(), None)]) {
-        let Ok(provider) = app.providers.get(&provider) else { continue };
-        let Some(protocol) = provider.runnable().ok().map(|(protocol, _)| protocol).filter(|it| it.answers_bare())
-        else {
-            continue;
+    let own = thread.map(|thread| (thread.provider_id.clone(), None));
+    for (provider, model) in chosen.into_iter().chain(own) {
+        let account = match thread.filter(|thread| thread.provider_id == provider) {
+            Some(thread) => db
+                .find::<Account>(thread.account_id)?
+                .filter(|account| account.status != AccountStatus::Unauthenticated),
+            None => signed_in(db)?.into_iter().find(|account| account.provider_id == provider),
         };
-        let account = if provider.id == thread.provider_id {
-            db.find::<Account>(thread.account_id)?.filter(|account| account.status != AccountStatus::Unauthenticated)
-        } else {
-            db.rows::<Account>(
-                "WHERE provider = ?1 AND data ->> 'status' = 'ok' ORDER BY rowid LIMIT 1",
-                [&provider.id],
-            )?
-            .pop()
-        };
-        let Some(account) = account else { continue };
-        let model = match model {
-            Some(model) => Some(model),
-            None => models::small(db, &provider, protocol, account.id)?,
-        };
-        let effort = (protocol == Protocol::Codex).then(|| "low".into());
-        return Ok(Some(Writer { provider, account: account.id, model, effort }));
+        if let Some(account) = account
+            && let Some(mut writer) = writer_with(app, db, &account, model)?
+        {
+            // The own model of an agent that has no small one may be of a company the person has no account at.
+            writer.model = writer.model.or_else(|| thread.and_then(|thread| thread.model.clone()));
+            return Ok(Some(writer));
+        }
+    }
+    if thread.is_none() {
+        for account in signed_in(db)? {
+            if let Some(writer) = writer_with(app, db, &account, None)?
+                // The test agent writes only what it is told to.
+                && writer.provider.protocol != Some(Protocol::Echo)
+            {
+                return Ok(Some(writer));
+            }
+        }
     }
     Ok(None)
+}
+
+fn signed_in(db: &Db) -> Result<Vec<Account>> {
+    db.rows::<Account>("WHERE data ->> 'status' = 'ok' ORDER BY rowid", [])
+}
+
+fn writer_with(app: &App, db: &Db, account: &Account, model: Option<String>) -> Result<Option<Writer>> {
+    let Ok(provider) = app.providers.get(&account.provider_id) else { return Ok(None) };
+    let Some(protocol) = provider.runnable().ok().map(|(protocol, _)| protocol).filter(|it| it.answers_bare()) else {
+        return Ok(None);
+    };
+    let model = match model {
+        Some(model) => Some(model),
+        None => small::model(db, &provider, protocol, account.id)?,
+    };
+    let effort = (protocol == Protocol::Codex).then(|| "low".into());
+    Ok(Some(Writer { provider, account: account.id, model, effort }))
 }
 
 fn request(prompt: &str, answer: &str, initial: bool, with_branch: bool) -> String {
@@ -320,7 +341,7 @@ fn read(answer: &str) -> Option<Said> {
 }
 
 /// What stands in the first whole block of code, or all of a text that has none. A block that never ends says nothing.
-fn block(text: &str) -> Option<String> {
+pub fn block(text: &str) -> Option<String> {
     let mut lines = text.trim().lines().map(str::trim);
     let is_fence = |line: &&str| line.starts_with("```") || line.starts_with("~~~");
     let Some(fence) = lines.clone().find(is_fence) else { return Some(text.trim().into()) };

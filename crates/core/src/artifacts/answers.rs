@@ -7,7 +7,7 @@ use crate::{
     error::{Error, Result, log},
     files,
     store::{Db, Tx, View},
-    team::far,
+    team,
     turns::Run,
     words,
 };
@@ -79,8 +79,7 @@ struct Said {
 fn said(view: &View, turn: TurnId) -> Result<Option<Said>> {
     let thread = view.one::<ThreadId>("SELECT thread FROM turns WHERE id = ?1", [turn])?;
     let thread = view.get::<Thread>(thread.ok_or_else(|| Error::missing("turn", turn))?)?;
-    let is_child = thread.parent_thread_id.is_some() || far::guest(view, thread.id)?.is_some();
-    if is_child || thread.is_private() || thread.council_id.is_some() {
+    if team::is_child(view, &thread)? || thread.is_private() || thread.council_id.is_some() {
         return Ok(None);
     }
     let (mut shown, mut answer) = (vec![], String::new());

@@ -13,12 +13,15 @@ use super::{
     ask::Operation,
     bridge, card, member, others, own_name,
     readers::{self, allow},
+    roster::Roster,
+    visits,
 };
 use crate::{
     App, contacts,
     error::{Error, Result, log, refuse},
     keys,
     router::Routes,
+    settings::settings,
     store::{Db, Tx},
     talk::mail,
     words,
@@ -40,7 +43,8 @@ const OPERATIONS: [&str; 5] =
 pub fn routes(routes: &mut Routes) {
     routes.read::<Identity>(|view, _| {
         let card = card(view, view.app)?;
-        let url = card.addresses.0.into_iter().next().map(|address| address.0).unwrap_or_default();
+        // The address of a link made by hand: a machine takes none in clear text but of its own loopback.
+        let url = settings(view)?.public_url.map_or_else(|| view.app.url.clone(), |own| own.0);
         let (core_id, name, public_key) = (card.core_id, card.name, card.public_key);
         Ok(Peer { core_id, name, url, public_key, read_threads: None, via_client: None })
     });
@@ -94,6 +98,7 @@ pub fn check_operation(operation: &str) -> Result<()> {
         "thread.move" => "moves threads here",
         _ if operation.starts_with("delegation.") => "reads its models or runs subagents here",
         _ if operation.starts_with("setting.") => "reads or announces its settings",
+        _ if operation.starts_with("relay.") || operation.starts_with("contact.") => "relays for a contact",
         _ if operation.starts_with("bot.") => "looks after projects here",
         _ => {
             let known = "operation: expected directory, deliver, receipt, search, read, group.sync or group.push";
@@ -110,7 +115,7 @@ fn trust(tx: &mut Tx, asked: Peer) -> Result<Peer> {
     if named != id || id == tx.app.keys.id {
         return Err(wrong("coreId", "expected the other machine public key fingerprint"));
     }
-    if contacts::knows(tx, &id)? {
+    if contacts::is_close(tx, &id)? {
         refuse!("peer.coreId: that core is a contact; contacts are linked in Contacts");
     }
     let name = words::text("peer.name", &asked.name, 100, true)?;
@@ -135,6 +140,8 @@ fn trust(tx: &mut Tx, asked: Peer) -> Result<Peer> {
     };
     links.push(link.clone());
     tx.put_document(DOCUMENT, &links)?;
+    // What waits for it may have waited for this address.
+    visits::call(tx, &id)?;
     Ok(link)
 }
 
@@ -165,6 +172,16 @@ fn untrust(tx: &mut Tx, id: &str) -> Result<Done> {
     mail::settle(tx)?;
     tx.then(bridge::settle);
     Ok(DONE)
+}
+
+/// A machine that comes into the group is linked by hand no longer: its link would outlive its stay. Its agents read here
+/// what they could.
+pub(super) fn end_with(tx: &mut Tx, roster: &Roster) -> Result<()> {
+    let (over, left) = list(tx)?.into_iter().partition::<Vec<_>, _>(|link| roster.member(&link.core_id).is_some());
+    for link in &over {
+        allow(tx, &link.core_id, Some(link.read_threads == Some(true)))?;
+    }
+    if over.is_empty() { Ok(()) } else { tx.put_document(DOCUMENT, &left) }
 }
 
 /// Goes on with the links of the Boite that this core takes the place of.

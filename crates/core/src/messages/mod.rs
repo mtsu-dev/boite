@@ -16,7 +16,7 @@ pub use history::{excerpt, fits, so_far};
 pub use moves::{copy_through, move_from, remove_all, remove_former};
 pub use shown::{live, show, written};
 pub use stopped::is_command;
-pub use told::{handover, prompt, request};
+pub use told::{expanded, handover, prompt, request};
 
 use crate::{
     attachments,
@@ -59,7 +59,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 /// Where a part is: the place of its message in the journal, then its own in the message.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub message: i64,
     pub index: usize,
@@ -262,7 +262,7 @@ pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     unpack(&head, body)
 }
 
-fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
+pub fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
     Ok(match body {
         Some(body) => serde_json::from_slice(&zstd::decode_all(&*body)?)?,
         None => serde_json::from_str(head)?,
@@ -283,6 +283,11 @@ pub fn calls(db: &Db, message: i64) -> Result<Vec<(usize, Tool)>> {
     found.into_iter().map(|(index, head)| Ok((index as usize, serde_json::from_str(&head)?))).collect()
 }
 
+/// The last call of a turn that has yet to end.
+pub fn at_work(db: &Db, turn: TurnId) -> Result<Option<Tool>> {
+    Ok(whole_calls(db, "turn = ?1 AND head ->> 'status' = 'running'", turn)?.pop())
+}
+
 /// Every call of a conversation that did what it was for, whole.
 pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
     whole_calls(db, "thread = ?1 AND head ->> 'status' = 'done'", thread)
@@ -291,6 +296,32 @@ pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
 /// The calls of a message that ran to their end, well or not.
 pub fn ended(db: &Db, message: i64) -> Result<Vec<Tool>> {
     whole_calls(db, "messages.seq = ?1 AND head ->> 'status' IN ('done', 'error')", message)
+}
+
+/// A call that gives work to an agent inside its agent or tells of one, as the index `parts_native` says it.
+const NATIVE: &str = "head ->> 'type' = 'tool'
+    AND (lower(head ->> 'name') IN ('agent', 'task', 'subagent') OR head ->> 'nativeAgents' IS NOT NULL)";
+
+/// Whether this is one.
+pub fn is_native(call: &Tool) -> bool {
+    call.native_agents.is_some() || ["agent", "task", "subagent"].contains(&&*call.name.to_lowercase())
+}
+
+/// Those of a conversation, whole, and their turns.
+pub fn native_calls(db: &Db, thread: ThreadId) -> Result<Vec<(TurnId, Tool)>> {
+    let sql = format!(
+        "SELECT turn, head, body FROM parts JOIN messages ON message = messages.seq
+          WHERE thread = ?1 AND {NATIVE} ORDER BY messages.seq, idx"
+    );
+    let found = db.all(&sql, [thread], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)))?;
+    found.into_iter().map(|(turn, head, body)| Ok((turn, unpack(&head, body)?))).collect()
+}
+
+/// Whether a turn has some.
+pub fn has_native_calls(db: &Db, turn: TurnId) -> Result<bool> {
+    let sql =
+        format!("SELECT 1 FROM parts JOIN messages ON message = messages.seq WHERE turn = ?1 AND {NATIVE} LIMIT 1");
+    Ok(db.one::<i64>(&sql, [turn])?.is_some())
 }
 
 fn whole_calls(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Tool>> {

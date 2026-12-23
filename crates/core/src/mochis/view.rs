@@ -1,7 +1,9 @@
 //! The mochis as their person sees them.
 
 use super::{
-    Household, Mochi, desk, household, mail, memory, pass, remote, root, routines, triggers, wakes,
+    Household, Mochi, afar, desk, given, household, mail, memory, merge, pass, remote, root, routines,
+    state::{activity, problem, state, unread},
+    triggers, wakes,
     words::{line, start},
 };
 use crate::{
@@ -11,20 +13,22 @@ use crate::{
 };
 use api::{
     MochiId, Time,
-    mochis::{GetParams, NextWake, Said, Snapshot, Standing, State, Status, Today},
+    mochis::{GetParams, NextWake, Said, Snapshot, State, Status, Today, Who},
     routines::Routine,
-    threads::{Thread, ThreadStatus},
+    threads::Thread,
     turns::Turn,
 };
 
 pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
     let now = Time::now();
     let mochis = match asked.thread_id {
-        Some(thread) => super::of_thread(view, pass::reader(view, thread)?)?.into_iter().collect(),
+        Some(thread) => vec![super::called(view, Who { agent_id: None, thread_id: Some(thread) })?],
         None => super::all(view)?,
     };
     let Household { limits, grants, .. } = household(view)?;
     let own = asked.thread_id.map(|_| &mochis[..]);
+    let mut entrusted = given::of(view, None)?;
+    entrusted.retain(|one| own.is_none_or(|own| own.iter().any(|mochi| mochi.profile.id == one.agent_id)));
     let mut shown = Snapshot {
         remote_accesses: remote::shown(view, own)?,
         revision: now.0 as u64,
@@ -33,9 +37,9 @@ pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
         routines: vec![],
         status: vec![],
         watches: vec![],
-        account_grants: grants,
+        account_grants: if own.is_some() { vec![] } else { grants },
         limits,
-        entrusted: desk::entrusted(view, None)?,
+        entrusted,
         brain_root: root(view, view.app)?,
         triggers: vec![],
         mailboxes: vec![],
@@ -51,6 +55,8 @@ pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
             for followed in desk::of(view, &mochi, now)? {
                 shown.watches.push(desk::shown(view, mochi.profile.id, followed)?);
             }
+            let there = afar::of(view, &mochi, now)?.into_iter();
+            shown.watches.extend(there.map(|place| afar::shown(view.app, mochi.profile.id, place)));
         }
         shown.profiles.push(mochi.profile);
         shown.sessions.push(mochi.session);
@@ -63,54 +69,23 @@ fn status(view: &View, mochi: &Mochi, routines: &[Routine], all_paused: bool, no
     let next = routines.iter().filter(|routine| routine.enabled).filter_map(|routine| {
         Some(NextWake { at: routine.next_at?, routine_id: routine.id, label: routine.name.clone() })
     });
+    let problem = problem(view, mochi, thread.as_ref())?;
+    let state = state(view, mochi, thread.as_ref(), all_paused, problem.is_some())?;
     Ok(Status {
         agent_id: mochi.profile.id,
         thread_id: thread.as_ref().map(|thread| thread.id),
-        state: state(mochi, thread.as_ref(), all_paused),
-        activity: thread.as_ref().and_then(activity),
-        problem: problem(view, mochi, thread.as_ref())?,
+        state,
+        activity: thread.as_ref().filter(|_| state != State::Archived).map_or(Ok(None), |own| activity(view, own))?,
+        problem,
         next_wake: next.min_by_key(|next| next.at),
-        unread: thread.as_ref().is_some_and(|thread| thread.unread).into(),
+        unread: thread.as_ref().map_or(Ok(0), |thread| unread(view, thread))?,
         last: last(view, mochi)?,
         today: today(view, mochi, now)?,
         memory: memory::last(view, mochi.profile.id)?,
         passes: pass::shown(&pass::of(view, mochi.profile.id)?),
         leaving: moves::leaving(view, mochi.thread())?,
+        merged: merge::origins(view, mochi)?,
     })
-}
-
-fn state(mochi: &Mochi, thread: Option<&Thread>, all_paused: bool) -> State {
-    let status = thread.map(|thread| thread.status);
-    match (mochi.profile.own.status, status) {
-        (Standing::Archived, _) => State::Archived,
-        (_, Some(ThreadStatus::Running)) => State::Working,
-        (_, Some(ThreadStatus::Waiting)) => State::Waiting,
-        (_, Some(ThreadStatus::Queued)) => State::Queued,
-        (Standing::Paused, _) => State::Paused,
-        (Standing::Active, _) if all_paused => State::Paused,
-        (Standing::Active, Some(ThreadStatus::Error)) => State::Error,
-        (Standing::Active, Some(ThreadStatus::Idle) | None) => State::Idle,
-    }
-}
-
-fn activity(thread: &Thread) -> Option<String> {
-    match thread.status {
-        ThreadStatus::Running => Some("Working".into()),
-        ThreadStatus::Waiting => Some("Waits for an answer".into()),
-        ThreadStatus::Queued => Some("Waits for its turn".into()),
-        ThreadStatus::Error | ThreadStatus::Idle => None,
-    }
-}
-
-fn problem(view: &View, mochi: &Mochi, thread: Option<&Thread>) -> Result<Option<String>> {
-    let Some(thread) = thread else {
-        return Ok(Some("Its conversation was deleted. Open it to begin a new one.".into()));
-    };
-    if let Err(error) = view.app.providers.get(&thread.provider_id).and_then(|provider| provider.runnable().map(drop)) {
-        return Ok(Some(error.problem().message));
-    }
-    let is_spent = wakes::is_spent(view, mochi, Time::now())?;
-    Ok(is_spent.then(|| "Its daily budget is spent: it wakes by itself again tomorrow.".into()))
 }
 
 /// The last thing it said that was not for itself.
@@ -126,13 +101,13 @@ fn last(db: &Db, mochi: &Mochi) -> Result<Option<Said>> {
     Ok(None)
 }
 
-fn today(db: &Db, mochi: &Mochi, now: Time) -> Result<Today> {
+fn today(view: &View, mochi: &Mochi, now: Time) -> Result<Today> {
     let sql = "WHERE thread = ?1 AND queued >= ?2 AND data ->> 'startedAt' IS NOT NULL";
-    let turns = db.rows::<Turn>(sql, (mochi.thread(), super::schedule::midnight(now)))?;
+    let turns = view.rows::<Turn>(sql, (mochi.thread(), super::schedule::midnight(now)))?;
     Ok(Today {
         turns: turns.len() as u32,
-        wakes: wakes::woken_today(db, mochi.thread(), now)?,
+        wakes: wakes::woken_today(view, mochi.thread(), now)?,
         quiet: turns.iter().filter(|turn| turn.quiet == Some(true)).count() as u32,
-        cost_usd: wakes::spent_today(db, mochi.thread(), now)?,
+        cost_usd: wakes::spent_today(view.app, view, mochi.thread(), now)?,
     })
 }

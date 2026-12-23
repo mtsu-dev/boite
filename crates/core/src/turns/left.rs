@@ -31,7 +31,7 @@ pub struct Left {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Saved {
+pub struct Saved {
     provider: String,
     session: Option<String>,
     resume_at: Option<String>,
@@ -51,6 +51,9 @@ struct Saved {
 struct Missed {
     generation: u64,
     after: TurnId,
+    /// All that was said until then is a summary now, instead of the session as it was.
+    #[serde(default)]
+    is_summed: bool,
 }
 
 impl Document for Left {
@@ -65,6 +68,8 @@ pub struct Its {
     pub generation: u64,
     /// It is to be told what was said after this turn.
     pub missed: Option<TurnId>,
+    /// What came before that turn was summed up meanwhile.
+    pub is_summed: bool,
     /// Its conversation has moved to another account since.
     pub elsewhere: bool,
 }
@@ -76,13 +81,15 @@ pub fn session(db: &Db, thread: &Thread, turn: Option<&Turn>) -> Result<Its> {
         let saved = left.saved.get(&on.account_id).filter(|saved| saved.generation == on.session_generation);
         let (session, resume_at) = saved.map(|saved| (saved.session.clone(), saved.resume_at.clone())).unzip();
         let (session, resume_at) = (session.flatten(), resume_at.flatten());
-        return Ok(Its { session, resume_at, generation: on.session_generation, missed: None, elsewhere: true });
+        let generation = on.session_generation;
+        return Ok(Its { session, resume_at, generation, missed: None, is_summed: false, elsewhere: true });
     }
     Ok(Its {
         session: thread.session_id.clone(),
         resume_at: thread.session_resume_at.clone(),
         generation: thread.session_generation,
         missed: left.missed(thread),
+        is_summed: left.missed.is_some_and(|missed| missed.is_summed),
         elsewhere: false,
     })
 }
@@ -106,6 +113,31 @@ impl Left {
         let Some(after) = saved.after.filter(|_| is_there) else { return Ok(None) };
         Ok(messages::fits(db, thread.id, after)?.then_some((saved, after)))
     }
+}
+
+/// The sessions of a conversation in the Boite before this one, and after which turn those with a number have not been
+/// told what was said, or whether a summary is all they know of what came before it. The last of them that has the number
+/// of the conversation's own counts.
+pub fn take_over(
+    tx: &mut Tx,
+    id: ThreadId,
+    saved: Vec<(AccountId, Saved)>,
+    missed: Vec<(u64, Option<TurnId>, bool)>,
+) -> Result<()> {
+    let missed = missed.into_iter().max_by_key(|(generation, ..)| *generation);
+    if saved.is_empty() && missed.is_none() {
+        return Ok(());
+    }
+    let since = saved.iter().map(|(_, saved)| saved.generation + 1).max().unwrap_or_default();
+    if let Some((generation, None, _)) = missed
+        && tx.find::<Thread>(id)?.is_some_and(|thread| thread.session_generation == generation)
+    {
+        // It does not know the first turn whole: another one is told all of it.
+        super::lose_session(tx, id)?;
+    }
+    let missed =
+        missed.and_then(|(generation, after, is_summed)| Some(Missed { generation, after: after?, is_summed }));
+    Left { since, saved: saved.into_iter().collect(), missed }.put(tx, id)
 }
 
 /// Whether an account still has a session that this conversation can go on in.
@@ -143,7 +175,7 @@ pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&
     let generation = thread.session_generation + 1;
     left.saved.remove(&to.id);
     left.since = generation;
-    left.missed = found.as_ref().map(|(_, after)| Missed { generation, after: *after });
+    left.missed = found.as_ref().map(|(_, after)| Missed { generation, after: *after, is_summed: false });
     left.put(tx, thread.id)?;
     Ok(move |thread: &mut Thread| {
         forget_session(thread);
@@ -156,6 +188,14 @@ pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&
             }
         }
     })
+}
+
+/// The conversation goes on in a shorter copy of its session, which has yet to be told what was said after a turn, if
+/// that is not in it. No other account has one that could be told all of it.
+pub fn shortened(tx: &mut Tx, thread: ThreadId, generation: u64, after: Option<TurnId>) -> Result<()> {
+    let left = Left::of(tx, thread)?;
+    let missed = after.map(|after| Missed { generation, after, is_summed: true });
+    Left { missed, saved: BTreeMap::new(), ..left }.put(tx, thread)
 }
 
 /// An agent says what its session is called, after its conversation moved away from it.

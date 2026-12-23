@@ -1,11 +1,9 @@
 //! What each turn changed, and files that go back with the messages.
 
 use super::{add_project, converse};
-#[cfg(unix)]
-use crate::core::script;
 use crate::{
     attachments::emptied,
-    core::{Core, Folder, git, repository, write},
+    core::{Core, Folder, git, repository, script, sh, soon, write},
 };
 use api::{
     ThreadId, TurnId,
@@ -139,8 +137,12 @@ async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
     let path = repository(&folder);
     let mut core = Core::start(&folder).await;
     let project = add_project(&core, &path).await;
-    let source = converse(&core, &project, json!({ "title": "One", "worktree": {} })).await.unwrap();
+    let source = converse(&core, &project, json!({ "worktree": { "branch": "one" } })).await.unwrap();
     core.turn(source.id, "hello").await;
+    // Its branch gets a name meanwhile, and nobody can commit to it then.
+    let named = "SELECT NOT data ->> '$.branchNamingPending' FROM threads WHERE id = ?1";
+    let named = async || folder.journal().query_row(named, [source.id], |row| row.get(0)).unwrap();
+    soon("its branch has a name", named).await;
     write(Path::new(&source.cwd), "work.txt", "committed");
     git(Path::new(&source.cwd), &["add", "."]);
     git(Path::new(&source.cwd), &["commit", "-q", "-m", "work"]);
@@ -157,14 +159,14 @@ async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
     core.stop().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn an_agent_that_is_ready_still_waits_for_the_copy_of_the_files() {
     let folder = Folder::new();
     let path = repository(&folder);
     // Git takes a second to find what changed while such a file is there.
-    let slow = "[ ! -e a.slow ] || case \"$*\" in *--modified*) sleep 1;; esac\nPATH=${PATH#*:} exec git \"$@\"";
-    script(&folder.path().join("bin/git"), slow);
+    let git = sh(&host::locate("git").unwrap());
+    let slow = format!("[ ! -e a.slow ] || case \"$*\" in *--modified*) sleep 1;; esac\nexec '{git}' \"$@\"");
+    script(&folder.path().join("bin/git"), &slow);
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     core.turn(thread.id, "hello").await;

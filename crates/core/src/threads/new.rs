@@ -5,10 +5,12 @@ use crate::{
     App, context,
     drafts::ready::{self, Claim},
     error::{Error, Result},
-    plugins,
+    plugins, projects,
     providers::Provider,
     router::Ctx,
     store::{Db, Tx, View},
+    talk,
+    telemetry::Fact,
 };
 use api::{
     Audience::Watchers,
@@ -64,12 +66,17 @@ pub async fn create(
 
 /// The project of a new conversation, once all that was chosen for it fits.
 pub async fn check(ctx: Ctx, asked: &CreateParams, like: Option<&Thread>) -> Result<Project> {
-    selection::learn(ctx.app, asked.account_id, asked.model.as_deref()).await?;
-    ctx.app.read(|view| {
+    let own = || ctx.app.providers.get(&asked.provider_id).ok()?.default_model();
+    let model = asked.model.clone().or_else(own);
+    let pick = Pick { model, effort: asked.effort.clone(), speed: asked.speed.clone() };
+    selection::learn(ctx.app, asked.account_id, &pick).await?;
+    let project = ctx.app.read(|view| {
         let (_, provider, _) = choice(view, view.app, asked, like)?;
         context::resolve(&provider, asked.context.clone())?;
         view.get::<Project>(asked.project_id)
-    })
+    })?;
+    projects::there_is(ctx.app, &project).await?;
+    Ok(project)
 }
 
 fn request(asked: &CreateParams) -> Result<Option<Request>> {
@@ -210,15 +217,19 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
     }
 }
 
-/// Writes a new conversation, and has every sidebar show it.
+/// Writes a new conversation, and has every sidebar show it. A project that was put away is back with it.
 pub fn open_new(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
     tx.put(thread)?;
-    created(tx, thread)
+    let row = created(tx, thread)?;
+    talk::restore_project(tx, thread)?;
+    Ok(row)
 }
 
 /// Has every sidebar show a conversation the journal has.
 pub(super) fn created(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
     let row = row(tx, thread)?;
     tx.emit(&Created(row.clone()));
+    let (app, agent) = (tx.app, thread.provider_id.clone());
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Thread(&agent)));
     Ok(row)
 }

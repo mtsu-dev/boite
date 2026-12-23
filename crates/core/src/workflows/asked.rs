@@ -1,13 +1,13 @@
 //! What a client or an agent asks of the runs of a conversation.
 
-use super::{StepOf, advance, at_work, change, control, find, graph, launch, plan, values};
+use super::{StepOf, advance, at_work, change, control, find, graph, launch, plan, templates, values};
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     requests::Request,
     router::Ctx,
     store::{Db, Tx, View},
-    team,
+    team::{self, far},
 };
 use api::{
     RunId, ThreadId, Time,
@@ -18,6 +18,7 @@ use api::{
         RunStatus, StartParams, Step,
     },
 };
+use serde_json::json;
 use std::{collections::HashMap, time::Duration};
 
 /// How many runs of a conversation can be on their way.
@@ -58,9 +59,12 @@ fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
     let known = |used: &&team::Used| used.known > 0;
     let total = |all: Vec<&team::Used>| all.into_iter().map(|used| used.usage).reduce(|sum, more| sum + more);
     run.usage = total(used.values().filter(known).collect()).unwrap_or_default();
+    let elsewhere = advance::executions(&run).filter(|one| one.machine.is_some()).filter_map(|one| one.usage);
+    run.usage = elsewhere.fold(run.usage, |sum, more| sum + more);
     for node in &mut run.nodes {
         for one in &mut node.instances {
-            one.usage = used.get(&one.key).filter(known).map(|used| used.usage);
+            let own = one.usage.filter(|_| one.machine.is_some());
+            one.usage = own.or_else(|| used.get(&one.key).filter(known).map(|used| used.usage));
         }
         if node.round.is_some() {
             let own = |used: &&team::Used| used.by.split('#').next() == Some(&node.id);
@@ -106,9 +110,21 @@ pub async fn check(ctx: Ctx, asked: CheckParams) -> Result<Checked> {
 /// Refuses a step that names something this machine cannot run it on, before anything starts.
 async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) -> Result<()> {
     for (i, step) in steps.iter().enumerate() {
+        let at = if field == "step" { field.into() } else { format!("{field}[{i}]") };
+        if let Some(machine) = &step.machine {
+            app.read(|view| far::named(view, machine, &at))?;
+            // What it works for has no project of its own.
+            if root.agent_session_id.is_some() && step.project.is_none() {
+                return Err(Error::Invalid(format!("{at}.project: a mochi must name the project on {machine}")));
+            }
+            continue;
+        }
+        if let Some(compute) = &step.compute {
+            app.read(|view| contacts::check_offer(view, app, root.id, &step.id, compute))?;
+            continue;
+        }
         let is_plain = matches!(step, Step { model: None, effort: None, context: None, project: None, .. });
         if !is_plain && let Err(error) = team::prepare(app, root, launch::wanted(step, false)).await {
-            let at = if field == "step" { field.into() } else { format!("{field}[{i}]") };
             return Err(Error::Invalid(format!("{at} ({}): {}", step.id, error.problem().message)));
         }
     }
@@ -116,13 +132,18 @@ async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) 
 }
 
 pub async fn start(ctx: Ctx, asked: StartParams) -> Result<Run> {
-    let StartParams { thread_id, plan, request_id } = asked;
-    let request = Request::new(thread_id, &request_id, &plan)?;
+    let StartParams { thread_id, plan, request_id, template_id } = asked;
+    let request = Request::new(thread_id, &request_id, &json!([plan, template_id]))?;
     if let Some(run) = ctx.app.read(|view| request.before(view))? {
         return begun(ctx.app, thread_id, &run).await;
     }
     let (root, profiles) = ctx.app.read(|view| may_start(view, thread_id))?;
     let (plan, after, limits) = plan::check(&plan, &profiles).map_err(Error::Invalid)?;
+    if let Some(template) = &template_id
+        && !ctx.app.read(|view| templates::is_kept(view, template))?
+    {
+        return Err(Error::Invalid(format!("templateId: no template {template}")));
+    }
     can_run(ctx.app, &root, &plan.steps, "steps").await?;
     let by = if ctx.caller.is_agent() { LaunchedBy::Agent } else { LaunchedBy::User };
     let id = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
@@ -131,7 +152,7 @@ pub async fn start(ctx: Ctx, asked: StartParams) -> Result<Run> {
             return Ok(run);
         }
         may_start(tx, thread_id)?;
-        let run = new_run(thread_id, plan, after, limits, by, tx.now);
+        let run = Run { template_id, ..new_run(thread_id, plan, after, limits, by, tx.now) };
         let id = run.id;
         request.remember(tx, id)?;
         change(tx, run)?;

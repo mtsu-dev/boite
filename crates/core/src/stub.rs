@@ -1,37 +1,15 @@
-//! Methods this core does not have yet, with the answer that lets a client do without them.
+//! What clients know of and this core does not have yet.
 //!
-//! A line leaves when its domain arrives. A method that is not here either is unknown, which a client takes as it
-//! takes an older core. These stay unknown on purpose:
-//! - `journal.inspect`: a tool for whoever repairs Boite, and `boite journal-check` with it.
-//! - `announcements.translate`: the news stay in the language they were written in.
+//! A method that is not here is unknown, which a client takes as it takes an older core.
 //!
-//! `thread.memory`, `process.muted` and `process.focusPushed` are never told: nothing here stops, mutes or moves the
-//! programs of an agent. Neither is `hooks.changed`: each agent runs its hooks by itself, and says nothing of a run.
+//! `hooks.changed` is never told: each agent runs its hooks by itself, and says nothing of a run.
 
-use crate::error::{Error, Result, log};
-use serde_json::value::RawValue;
-
-const ANSWERS: &[(&str, &str)] = &[
-    ("core.desktopUpdateStatus", "null"),
-    ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
-    ("sharedProjects.list", "[]"),
-    // It has nowhere to send anything to, and says so.
-    ("telemetry.configure", TELEMETRY),
-    ("telemetry.state", TELEMETRY),
-];
-
-const TELEMETRY: &str = r#"{"mode":"off","configured":false,"pendingDeletion":false}"#;
+use crate::error::{Error, log};
 
 /// What a client expects of a conversation's row and this core does not keep yet.
 pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;
 
-/// The same, of one that it opens.
-pub const SNAPSHOT: &str = r#"{"memoryEvents":[]}"#;
-
-pub fn answer(method: &str) -> Result<&'static RawValue> {
-    let Some((_, answer)) = ANSWERS.iter().find(|(name, _)| *name == method) else {
-        log!("missing: {method}");
-        return Err(Error::Unknown(format!("This version of Boite has no {method}.")));
-    };
-    Ok(serde_json::from_str(answer)?)
+pub fn unknown(method: &str) -> Error {
+    log!("missing: {method}");
+    Error::Unknown(method.into())
 }

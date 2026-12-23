@@ -5,7 +5,7 @@
 use super::{Asked, Muse};
 use crate::{
     About, Ask, Event, Out, Reply,
-    read::{list, string, text},
+    read::{list, question, string, text},
 };
 use api::{
     questions::QuestionOption,
@@ -13,7 +13,6 @@ use api::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::{Component, Path};
 
 /// What an answer has to say.
 #[derive(Debug, Serialize, Deserialize)]
@@ -47,18 +46,13 @@ impl Muse {
         let choices = params["availableChoices"].as_array().cloned().unwrap_or_default();
         let id = format!("{approval} {}", stage["sourceIndex"]);
         self.turn.asks.insert(id.clone(), Wait::Stage { approval, stage, choices });
-        let is_allowed = match self.session.permission_mode {
-            PermissionMode::Yolo => true,
-            PermissionMode::AcceptEdits => is_edit_inside(params, &self.session.cwd),
-            PermissionMode::Default
-            | PermissionMode::Plan
-            | PermissionMode::BypassPermissions
-            | PermissionMode::DontAsk => false,
+        let ask = Box::new(Ask { id: id.clone(), about: card(params) });
+        let asks = match self.session.permission_mode {
+            PermissionMode::Yolo => return self.reply(&id, Reply::Allow { always: false }, out),
+            PermissionMode::AcceptEdits if let Some(path) = edited(params) => Event::Edit { ask, path },
+            _ => Event::Ask(ask),
         };
-        if is_allowed {
-            return self.reply(&id, Reply::Allow { always: false }, out);
-        }
-        self.ask(id, card(params), out);
+        self.waits(asks, out);
     }
 
     pub(super) fn questions(&mut self, params: &Value, out: &mut Out) {
@@ -74,13 +68,14 @@ impl Muse {
                 QuestionOption { id: label.clone(), label, description }
             };
             let options = list(&asked["options"]).map(option).collect();
-            self.ask(id, About::Question { text: text(&asked["question"]), options, allow_text: true, multiple }, out);
+            let about = About::Question { text: question(asked), options, allow_text: true, multiple };
+            self.waits(Event::Ask(Box::new(Ask { id, about })), out);
         }
     }
 
-    fn ask(&mut self, id: String, about: About, out: &mut Out) {
+    fn waits(&mut self, asks: Event, out: &mut Out) {
         self.turn.writing.stop();
-        out.event(Event::Ask(Box::new(Ask { id, about })));
+        out.event(asks);
         out.event(Event::Progress { phase: Phase::Waiting, detail: None });
     }
 
@@ -137,7 +132,7 @@ fn card(params: &Value) -> About {
     });
     let whole = ["command", "path", "host", "target"].into_iter().find_map(|name| subject[name].as_str());
     let description = stage.or(whole.or(params["rawArgs"].as_str()).map(String::from));
-    About::Permission { tool: tool.into(), input: input.collect(), description }
+    About::Permission { tool: tool.into(), input: input.collect(), description, path: None }
 }
 
 /// The choice an answer stands for: the one that allows the least, or that lasts when it is to.
@@ -153,17 +148,12 @@ fn pick<'a>(choices: &'a [Value], reply: &Reply) -> Option<&'a Value> {
     decisions.iter().chain(&["abort"]).find_map(of)
 }
 
-/// Muse says so of every path it protects, and follows the links of the path before it asks.
-fn is_edit_inside(params: &Value, folder: &str) -> bool {
+/// The file that Muse wants to write, unless it protects that one or its own judge wants a person to see it.
+fn edited(params: &Value) -> Option<String> {
     let subject = &params["subject"];
-    let path = Path::new(subject["path"].as_str().unwrap_or_default());
-    subject["kind"] == "fileAccess"
-        && matches!(subject["access"].as_str(), Some("write" | "readWrite"))
-        && params["protectedWrite"] == false
-        && params["judgeEscalated"] == false
-        && !path.components().any(|part| part == Component::ParentDir)
-        && !path.as_os_str().is_empty()
-        && Path::new(folder).join(path).starts_with(folder)
+    let writes = subject["kind"] == "fileAccess" && matches!(subject["access"].as_str(), Some("write" | "readWrite"));
+    let is_guarded = params["protectedWrite"] == true || params["judgeEscalated"] == true;
+    string(&subject["path"]).filter(|_| writes && !is_guarded)
 }
 
 /// What the person answered to one question, if anything.

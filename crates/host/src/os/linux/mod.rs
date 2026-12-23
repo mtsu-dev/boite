@@ -1,22 +1,44 @@
 //! The processes of Linux, as `/proc` shows them.
 
 mod changes;
+pub mod computer;
 pub mod desktop;
+mod fence;
+mod filter;
 pub mod machine;
+pub mod mouse;
+mod network;
+mod sandbox;
+mod service;
+mod traffic;
 mod tree;
 pub mod view;
+mod work;
 
 pub use changes::Changes;
+pub use fence::fence;
+pub use network::adapters;
+pub use sandbox::Walls;
+pub use service::apart;
+pub use traffic::traffic;
 pub use tree::Tree;
 
 use super::{Process as Shown, unix::family::Process};
 use rustix::process::{Pid, WaitOptions, getpid, set_child_subreaper, waitpid};
-use std::{env, fs, io, path::Path, sync::OnceLock, time::Duration};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Duration,
+};
 use tokio::signal::unix::{SignalKind, signal};
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
 pub const FOLLOWS: (&str, &str, &str) =
-    ("poll", "port-failed", "every process of an agent, when the core looks: one between two looks is missed");
+    ("poll", "port-failed", "every process of an agent, at each look: to hear of the shortest too is Windows-only");
+
+/// What counts the bytes of the disks and of the network for an agent, in the words of the contract.
+pub const METERS: [&str; 2] = ["linux-proc-io", "linux-tcp-info"];
 
 /// What holds the machine back from its sleep, the first that is allowed to. To hold back only what follows idleness
 /// is allowed to anybody, but it also keeps the screen from locking.
@@ -33,6 +55,22 @@ pub fn launcher() -> Option<&'static str> {
     (is_beside && !is_set("BOITEOS_THREAD")).then_some("/usr/bin/os")
 }
 
+/// Where this machine keeps the certificates it trusts, for a program that brings its own library for them and looks
+/// where another system would have them. Nothing when a variable already says so.
+pub fn certificates() -> Option<String> {
+    if ["SSL_CERT_FILE", "SSL_CERT_DIR"].iter().any(|name| env::var_os(name).is_some()) {
+        return None;
+    }
+    let places = [
+        "/etc/ssl/certs/ca-bundle.crt",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/cert.pem",
+    ];
+    let mut places = env::var("NIX_SSL_CERT_FILE").into_iter().chain(places.map(String::from));
+    places.find(|path| Path::new(path).is_absolute() && Path::new(path).exists())
+}
+
 /// Has the threads of this process share two pools of memory. The C library gives each thread one of its own, and
 /// every pool keeps the most it ever held: a core that has answered for a while would hold twice what it needs.
 pub fn share_memory() {
@@ -46,6 +84,33 @@ pub fn share_memory() {
         unsafe { mallopt(M_ARENA_MAX, 2) };
     }
 }
+
+/// What a machine that names no language is taken for.
+pub const LANGUAGE: &str = "C.UTF-8";
+
+/// The folder of a person's documents, where the desktop says that it is elsewhere than in `~/Documents`.
+pub fn documents() -> Option<PathBuf> {
+    let home = env::home_dir()?;
+    let told = env::var_os("XDG_CONFIG_HOME").filter(|told| !told.is_empty());
+    let settings = told.map_or_else(|| home.join(".config"), PathBuf::from);
+    documents_in(&fs::read_to_string(settings.join("user-dirs.dirs")).ok()?, &home)
+}
+
+fn documents_in(settings: &str, home: &Path) -> Option<PathBuf> {
+    let value = settings.lines().find_map(|line| line.strip_prefix("XDG_DOCUMENTS_DIR=\"")?.split_once('"'))?.0;
+    let folder = match value.strip_prefix("$HOME") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => value.into(),
+    };
+    // The home folder itself: the desktop has no such folder.
+    (folder.is_absolute() && folder != home).then_some(folder)
+}
+
+/// Only a Mac plays an iPhone.
+pub const SIMULATORS: bool = false;
+
+/// Where Android Studio puts its tools, from the home folder.
+pub const ANDROID_SDK: &str = "Android/Sdk";
 
 pub const BROWSERS: &[&str] =
     &["/opt/google/chrome/chrome", "/opt/google/chrome-beta/chrome", "/opt/google/chrome-unstable/chrome"];
@@ -195,5 +260,22 @@ mod tests {
             (found.parent, found.group, found.busy.as_millis(), found.born, found.dead),
             (7, 40, 180, 24_279_939, true)
         );
+    }
+
+    #[test]
+    fn the_desktop_says_where_documents_are() {
+        let home = Path::new("/home/one");
+        for (value, folder) in [
+            ("$HOME/Dokumente", Some("/home/one/Dokumente")),
+            ("/data/papers", Some("/data/papers")),
+            ("$HOME", None),
+            ("$HOME/", None),
+            ("$HOMELAND/a", None),
+            ("papers", None),
+        ] {
+            let settings = format!("# written by the desktop\nXDG_MUSIC_DIR=\"/m\"\nXDG_DOCUMENTS_DIR=\"{value}\"\n");
+            assert_eq!(documents_in(&settings, home).as_deref(), folder.map(Path::new), "{value}");
+        }
+        assert_eq!(documents_in("#XDG_DOCUMENTS_DIR=\"/a\"", home), None);
     }
 }

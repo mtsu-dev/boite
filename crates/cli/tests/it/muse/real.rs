@@ -213,8 +213,7 @@ async fn a_turn_goes_on_when_the_core_does_not() {
     set.stage.go_on();
 
     let mut core = set.core().await;
-    core.subscribe(thread.id).await;
-    core.done(turn.id).await;
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
     let shown = core.messages(thread.id).await;
     assert_eq!(words(&shown.last().unwrap().parts), format!("One two \n\n{TEXT}"), "every word, once");
     assert_eq!(set.stage.asked().len(), 2, "nothing was asked twice");

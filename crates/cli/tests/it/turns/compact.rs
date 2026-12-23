@@ -133,3 +133,17 @@ async fn neither_a_stop_nor_a_compaction_is_something_to_read() {
     assert!(!is_unread(&core, thread).await);
     core.stop().await;
 }
+
+#[tokio::test]
+async fn a_compaction_that_names_no_size_leaves_it_unknown_until_the_next_answer() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/compact without a size").await;
+    let context = core.row(thread).await.context.unwrap();
+    assert_eq!((context.tokens, context.pending, context.before), (0, Some(true), Some(1800)));
+    core.turn(thread, "hello").await;
+    let context = core.row(thread).await.context.unwrap();
+    assert!(context.tokens > 100 && context.pending.is_none() && context.before.is_none(), "{context:?}");
+    core.stop().await;
+}

@@ -2,17 +2,18 @@
 
 mod files;
 mod light;
+mod news;
 mod pages;
 
 pub use files::*;
 pub use light::*;
+pub use news::*;
 pub use pages::*;
 
 use crate::{
-    Audience::Watchers,
     CouncilId, DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
-    call::{events, methods},
+    call::methods,
     hooks, is_false,
     json::split,
     none,
@@ -144,6 +145,9 @@ pub enum Part {
         post_tokens: Option<u64>,
         #[serde(default, skip_serializing_if = "none")]
         summary: Option<String>,
+        /// It was made while the agent worked on.
+        #[serde(default, skip_serializing_if = "none")]
+        background: Option<bool>,
     },
     Notice {
         notice: Value,
@@ -249,6 +253,35 @@ pub struct Tool {
     /// Only on a command the person ran.
     #[serde(default, skip_serializing_if = "none")]
     pub user_run: Option<UserRun>,
+    /// What this call tells of the agents inside the agent, where it names them.
+    #[serde(default, skip_serializing_if = "none")]
+    pub native_agents: Option<Vec<NativeUpdate>>,
+}
+
+/// What an agent tells of one that runs inside it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NativeUpdate {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+    pub status: NativeStatus,
+    #[serde(default, skip_serializing_if = "none")]
+    pub result: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeStatus {
+    Running,
+    Done,
+    Error,
+    Stopped,
+    /// Nobody tells of it any more.
+    Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -345,42 +378,4 @@ pub struct PartParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ThinkingAnswer {
     pub text: String,
-}
-
-events! {
-    Started = "message.started", |event| Watchers(event.0.head.thread_id), DEVICE;
-    /// Text added at the end of a text or thinking part.
-    Delta = "message.delta", |event| Watchers(event.thread_id), DEVICE;
-    /// A part appeared, or changed as a whole.
-    PartChanged = "message.part", |event| Watchers(event.thread_id), DEVICE;
-    Completed = "message.completed", |event| Watchers(event.thread_id), DEVICE;
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Started(pub Message);
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Delta {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub part_index: usize,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PartChanged {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub part_index: usize,
-    pub part: Json<Part>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Completed {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub state: MessageState,
 }

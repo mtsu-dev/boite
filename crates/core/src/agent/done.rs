@@ -3,12 +3,12 @@
 
 use crate::{
     drafts,
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     moves,
     store::{Db, Document, Tx},
     team,
     threads::{self, archive},
-    turns,
+    turns, workflows,
 };
 use api::{
     ThreadId,
@@ -16,6 +16,8 @@ use api::{
     threads::{ArchiveParams, Thread},
 };
 use serde::{Deserialize, Serialize};
+
+const QUEUED: &str = "the user wrote a message that waits to be sent";
 
 /// What was asked in a turn that still runs: the document `done/<conversation>`.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -31,10 +33,10 @@ impl Document for Option<Asked> {
 pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Result<Finished> {
     let (thread, now) = (tx.get::<Thread>(thread_id)?, now == Some(true));
     if team::is_child(tx, &thread)? {
-        refuse!("a sub-thread is put away with its parent once its work is delivered");
+        refuse!({ "field": "threadId", "expected": "a top-level thread" }, "a sub-thread is put away with its parent once its work is delivered");
     }
     if thread.archived {
-        refuse!({ "field": "threadId" }, "this thread is already archived");
+        refuse!({ "field": "threadId", "expected": "a thread that is not archived" }, "this thread is already archived");
     }
     let when = if turns::is_free(tx, thread_id)? {
         if let Some(reason) = held(tx, &thread)? {
@@ -50,13 +52,17 @@ pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Resul
     Ok(Finished { thread_id, when })
 }
 
-/// A turn is over: its conversation goes if its agent asked for that and nothing holds it.
-pub fn ended(tx: &mut Tx, id: ThreadId) -> Result<()> {
+/// A turn is over: its conversation goes if its agent asked for that and nothing holds it. What its person wrote
+/// meanwhile may have [begun](crate::drafts) the next one by now.
+pub fn ended(tx: &mut Tx, id: ThreadId, is_followed: bool) -> Result<()> {
     let Some(Asked { now }) = Option::<Asked>::of(tx, id)? else { return Ok(()) };
     Option::<Asked>::forget(tx, id)?;
     let thread = tx.get::<Thread>(id)?;
     if thread.archived {
         return Ok(());
+    }
+    if is_followed {
+        return stays(tx, id, QUEUED);
     }
     match held(tx, &thread)? {
         Some(reason) => stays(tx, id, &reason),
@@ -95,18 +101,18 @@ fn stays(tx: &mut Tx, id: ThreadId, reason: &str) -> Result<()> {
 }
 
 /// What still goes on in a conversation or in one it started, as a sentence.
-fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
+pub fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
     if moves::is_locked(thread) {
         return Ok(Some("it is moving to another machine".into()));
     }
     if drafts::waits(db, thread.id)? {
-        return Ok(Some("the user wrote a message that waits to be sent".into()));
+        return Ok(Some(QUEUED.into()));
     }
     for id in threads::family(db, thread.id)? {
         let other = db.get::<Thread>(id)?;
-        if let Some(reason) = goes_on(db, &other)? {
-            let place = if id == thread.id { String::new() } else { format!(" in \"{}\"", other.title) };
-            return Ok(Some(format!("threadId: {reason}{place}; expected an idle conversation family")));
+        match threads::refuse_at_work(db, thread.id, &other) {
+            Err(Error::Because(reason, _)) => return Ok(Some(reason)),
+            told => told?,
         }
     }
     Ok(None)
@@ -124,6 +130,8 @@ pub fn works_on(db: &Tx, thread: &Thread) -> Result<Option<&'static str>> {
         Some("a turn is still running")
     } else if thread.background_work.is_some() {
         Some("background work is still running")
+    } else if workflows::is_at_work(db, thread.id)? {
+        Some("a workflow is still running")
     } else if db.app.asides.lock().contains_key(&thread.id) {
         Some("a side question is still open")
     } else {

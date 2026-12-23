@@ -1,17 +1,19 @@
 //! An agent as a caller: what its process starts with to speak for its conversation, what it asks about itself, and what
 //! it does with the conversation it is in.
 
+mod card;
 mod change;
 mod done;
 pub mod door;
 mod model;
 mod projects;
-mod start;
+pub mod start;
 mod state;
 
-pub use change::{answered, moved, rested};
-pub use done::{ended, goes_on, read, works_on};
-pub use start::{PROMPT, TITLE, answer, begin, note, note_letter, spawned, started_by};
+pub use change::{answered, distrust, holds, moved, put_away, rested, stays};
+pub use done::{ended, goes_on, held, read, works_on};
+pub use projects::told;
+pub use start::{By, PROMPT, TITLE, answer, begin, note, note_letter, spawned, start_with, started_by, started_there};
 
 use crate::{App, error::Result, router::Routes, store::View};
 use agents::Env;
@@ -28,7 +30,7 @@ use std::{
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Where>(place);
-    routes.read::<Projects>(projects::list);
+    routes.open::<Projects>(|app, _, _| crate::projects::look_at(app, None), projects::list);
     routes.call::<AddProject, _>(projects::add);
     routes.write::<Categories>(projects::categories);
     routes.call::<State, _>(state::read);
@@ -40,6 +42,10 @@ pub fn routes(routes: &mut Routes) {
 /// The variables of an agent process: `own`, then the way back to this core.
 pub fn env(app: &App, thread: ThreadId, token: &str, mut own: Env) -> Result<Env> {
     let set = own.iter().rev().find(|(name, _)| name == "PATH").map(|(_, value)| value.clone().map(Into::into));
+    // Where an agent wants it in a variable of its own.
+    for value in own.iter_mut().filter_map(|(_, value)| value.as_mut()) {
+        *value = value.replace(agents::TOKEN, token);
+    }
     own.extend(command(app, set.unwrap_or_else(|| var_os("PATH")).unwrap_or_default())?);
     own.extend([
         (env::URL.into(), Some(app.url.clone())),
@@ -70,6 +76,7 @@ fn place(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Place>
         project_path: project.map(|project| project.path),
         cwd: thread.cwd,
         branch: thread.branch,
+        worktree_start: thread.worktree_start,
         provider_id: thread.provider_id,
         model: thread.model.unwrap_or_else(|| "default".into()),
     })

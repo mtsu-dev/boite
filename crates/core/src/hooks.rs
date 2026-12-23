@@ -80,7 +80,7 @@ pub fn ran(tx: &mut Tx, thread_id: ThreadId, mut ran: Ran) -> Result<()> {
     if from.is_absolute() {
         ran.name = shown(from);
     }
-    ran.message = ran.message.map(|said| words::start(&said, SAID));
+    ran.message = ran.message.map(|said| words::start(said.trim(), SAID)).filter(|said| !said.is_empty());
     let is_news = tx.app.hooks.runs.lock().count(Run { at: tx.now, provider_id, account_id, thread_id, ran });
     if is_news {
         tx.emit(&Changed { at: tx.now });
@@ -106,7 +106,8 @@ fn status(app: &'static App) -> Result<Status> {
             provider_id: provider.id.clone(),
             name: provider.name.clone(),
             runs_hooks,
-            reports: runs_hooks && matches!(provider.protocol, Some(Protocol::Claude | Protocol::Codex)),
+            reports: runs_hooks
+                && matches!(provider.protocol, Some(Protocol::Claude | Protocol::Codex | Protocol::Dsh)),
             sources: provider.hook_sources.iter().filter(|_| runs_hooks).map(|from| source(&provider, from)).collect(),
             accounts,
             counts: counts.get(&provider.id).copied().unwrap_or_default(),

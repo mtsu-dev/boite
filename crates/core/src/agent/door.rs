@@ -5,7 +5,7 @@ use crate::{
     App,
     error::Result,
     store::{Db, Tx},
-    token,
+    team, token,
 };
 use api::{ThreadId, Time, close};
 
@@ -34,9 +34,10 @@ pub fn sweep(tx: &mut Tx) -> Result<()> {
     tx.execute("DELETE FROM doors WHERE thread NOT IN (SELECT id FROM threads)", []).map(drop)
 }
 
-/// The conversation that a [key](crate::devices::Known::key) speaks for.
+/// The conversation that a [key](crate::devices::Known::key) speaks for. A pass that only answers may speak for none.
 pub fn holder(db: &Db, key: &str) -> Result<Option<ThreadId>> {
-    db.one("SELECT thread FROM doors WHERE key = ?1", [key])
+    let Some(thread) = db.one("SELECT thread FROM doors WHERE key = ?1", [key])? else { return Ok(None) };
+    Ok((!team::is_sealed(db, thread)?).then_some(thread))
 }
 
 /// Any core of this folder finds it again without having kept it.

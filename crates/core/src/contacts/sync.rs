@@ -1,7 +1,7 @@
 //! What the two sides tell each other whenever it changes: what they call themselves, what their Boite can do, where
 //! this one answers now, and which projects are open.
 
-use super::{DOCUMENT, Known, change, face, funnel, get, invite, lan, list, own, reach};
+use super::{DOCUMENT, Known, change, face, funnel, get, invite, lan, list, operator, own, reach};
 use crate::{
     App,
     error::{Error, Result},
@@ -18,7 +18,17 @@ const FIELD: &str = "sync.origin";
 const OFFERS: usize = 256;
 /// What this Boite does with a contact. A name says one thing for ever: the other side does without what is not here.
 /// `contactsBot` is a Boite that tells a conversation from a project in what it is asked, with a mochi or without.
-const ABLE: [&str; 4] = ["directMessages", "operatorChat", "humanLetters", "contactsBot"];
+/// With the last three it [follows](super::follow) a contact to another machine of its group.
+const ABLE: [&str; 8] = [
+    "directMessages",
+    "operatorChat",
+    "humanLetters",
+    "contactsBot",
+    "sharedProjects",
+    "groupLink",
+    "guestSeat",
+    "moveCheck",
+];
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct News {
@@ -64,11 +74,12 @@ pub async fn news(app: &'static App, known: &Known) -> Result<News> {
         }),
         Role::Guest => None,
     };
-    let (group, offers) = app.read(|view| Ok((face(view)?, reach::offers(view, &app.keys.id, known)?)))?;
+    let (group, offers, bot) =
+        app.read(|view| Ok((face(view)?, reach::offers(view, &app.keys.id, known)?, operator::shown(view)?)))?;
     Ok(News {
         offers,
         capabilities: ABLE.iter().map(|name| (name.to_string(), 1.into())).collect(),
-        bot: None,
+        bot,
         origin,
         machine: group.is_none().then(group::own_name),
         group,

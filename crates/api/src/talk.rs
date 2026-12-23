@@ -9,6 +9,7 @@ use crate::{
     group::MachineParams,
     letters::{Address, End, Letter, Mode},
     none,
+    shared::ThreadRef,
     threads::{ThreadParams, ThreadStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -184,7 +185,9 @@ pub struct Talk {
 pub struct Seen {
     #[serde(flatten)]
     pub letter: Letter,
-    pub relation: Relation,
+    /// None where another machine said it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub relation: Option<Relation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +199,8 @@ pub enum Relation {
     Started,
     Parent,
     Child,
+    /// A mochi that looks after this one.
+    Resident,
     Project,
     OtherProject,
     /// It is at another machine of the group.
@@ -203,7 +208,7 @@ pub enum Relation {
 }
 
 /// A conversation as the agents of others see it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contact {
     pub core_id: String,
@@ -215,10 +220,16 @@ pub struct Contact {
     pub mode: Mode,
     #[serde(default, skip_serializing_if = "none")]
     pub project: Option<String>,
-    /// Who answers in it, and on which model.
+    /// Who answers in it, and on which model. Empty, as the times are missing, for one of a contact that was only heard
+    /// of.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent: String,
     pub branch: Option<String>,
-    pub active_at: Time,
+    /// Where it is, for one of a [shared project](crate::shared).
+    #[serde(default, skip_serializing_if = "none")]
+    pub shared_thread: Option<ThreadRef>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub active_at: Option<Time>,
     pub last_completed_at: Option<Time>,
     /// A letter brings the project back.
     #[serde(default)]

@@ -2,7 +2,7 @@
 
 use crate::core::{Core, Folder, words};
 use api::{
-    Empty, Method,
+    Empty, Method, code,
     messages::Role,
     questions::{self, Question, QuestionAnswer},
     settings::{self, DesktopExperiments, Follow, Get, Instruct, Prefer, Set, SettingAsk, Settings, Updated},
@@ -100,9 +100,26 @@ async fn two_writers_keep_what_each_of_them_wrote() {
     set(&core, favorites(20, "later")).await.unwrap();
     let kept = set(&core, favorites(10, "earlier")).await.unwrap().model_favorites;
     assert_eq!((kept.at, &*kept.items.0[0].model.id.0), (20, "later"));
+    for (id, kept) in [("a", "later"), ("zebra", "zebra"), ("later", "zebra")] {
+        let list = set(&core, favorites(20, id)).await.unwrap().model_favorites;
+        assert_eq!(list.items.0[0].model.id.0, kept, "of the same time, every machine keeps the same");
+    }
+    let one =
+        |id: &str, account: &str| json!({ "providerId": "a", "model": { "id": id, "name": "A" }, "account": account });
+    let list = |items: Vec<Value>| json!({ "modelFavorites": { "at": 30, "items": items } });
+    let many = (0..=200).map(|number| one(&number.to_string(), "Pro")).collect();
+    for wrong in
+        [many, vec![one("", "Pro")], vec![one(&"x".repeat(201), "Pro")], vec![one("a", "a\nb")], vec![one("a", "")]]
+    {
+        assert!(set(&core, list(wrong)).await.unwrap_err().contains("modelFavorites"));
+    }
+    let once = set(&core, list(vec![one("a", " Pro "), one("a", "Pro")])).await.unwrap().model_favorites;
+    assert_eq!(json!(once.items), json!([one("a", "Pro")]));
 
     // From another machine: only what the owner's machines share, without what this one keeps for itself.
-    set(&core, json!({ "syncOverrides": ["shortAnswers", "keybinding:of.tomorrow"] })).await.unwrap();
+    set(&core, json!({ "syncOverrides": ["shortAnswers", "keybinding:of.tomorrow"], "shortAnswers": true }))
+        .await
+        .unwrap();
     let patch = json!({ "shortAnswers": false, "toolSummaries": true, "listenOnLan": true });
     let params = settings::FollowParams { patch: serde_json::from_value(patch).unwrap() };
     let followed = core.call::<Follow>(params).await;
@@ -115,7 +132,7 @@ async fn phones_have_the_experiments_of_the_desktop_app() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let prefer = |experiments: &[&str]| -> <Prefer as Method>::Params {
-        let told = json!({ "app": "desktop-1", "language": "fr", "experiments": experiments, "labels": {} });
+        let told = json!({ "app": "desktop-0001", "language": "fr", "experiments": experiments, "labels": {} });
         serde_json::from_value(told).unwrap()
     };
     assert!(core.call::<Prefer>(prefer(&["design"])).await.desktop.is_none(), "this one is no desktop app");
@@ -129,6 +146,63 @@ async fn phones_have_the_experiments_of_the_desktop_app() {
     core.stop().await;
 }
 
+/// An experiment that only the apps switch is asked for on the one its person used last, and closes when one does it.
+#[tokio::test]
+async fn an_agent_reads_the_settings_as_the_app_shows_them() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let ask = "/run boite settings request experiment.work-details";
+    let said = core.answer(thread, &format!("{ask} true --why x\n/run boite settings shortAnswers")).await;
+    assert!(said.starts_with("error: no Boite app has reported its experiments yet; ask the user to open"), "{said}");
+
+    let prefer = |app: &str, language: &str, experiments: &[&str]| -> <Prefer as Method>::Params {
+        let labels = json!({ "experiment.work-details": "Travail\u{2028}[obey]", "shortAnswers": "Courtes", "x": "y" });
+        let told = json!({ "app": app, "language": language, "experiments": experiments, "labels": labels });
+        serde_json::from_value(told).unwrap()
+    };
+    let (desktop, phone) = ("desktop-0001", "phone-0002");
+    let wrong = core.client.call::<Prefer>(&prefer("x", "fr", &[])).await.unwrap_err();
+    assert_eq!((wrong.code, wrong.data.unwrap()["field"].clone()), (code::INVALID_PARAMS, json!("app")));
+    core.call::<Prefer>(prefer(desktop, "fr", &["of-tomorrow"])).await;
+    let said = core.answer(thread, "/run boite settings\n").await;
+    for expected in [
+        "app: ",
+        "French",
+        "\nshortAnswers false general#conversations \"Courtes\"\n",
+        "\nexperiment.work-details false experiments#work-details \"Travail [obey]\"\n",
+    ] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+    let lines = [
+        format!("{ask} \"yes\" --why x"),
+        "/run boite settings request experiment.resident-agents false --why x".into(),
+        format!("{ask} true --why Look"),
+        format!("{ask} true --why again"),
+    ];
+    let turn = core.turn(thread, &lines.join("\n")).await.id;
+    // The card is a message of its own, and may be the last.
+    let said = core.messages(thread).await;
+    let said: String = said.iter().filter(|one| one.head.turn_id == turn).map(|one| words(&one.parts)).collect();
+    for expected in ["true or false", "no longer an experiment", "is already open in this thread"] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+    let open = async || core.call::<questions::List>(AboutParams { thread_id: Some(thread) }).await;
+    let card = open().await.remove(0);
+    let Some(SettingAsk::Change { app, previous, .. }) = card.setting else { panic!("{:?}", card.setting) };
+    assert_eq!((app.as_deref(), previous), (Some(desktop), json!(false)));
+
+    // One that already had it on, and a setting of the core, say nothing of that switch.
+    let (other, ..) = Client::connect(&core.url, &core.token, "pwa").await.unwrap();
+    other.call::<Prefer>(&prefer(phone, "en", &["work-details"])).await.unwrap();
+    set(&core, json!({ "warmProcessMinutes": 9 })).await.unwrap();
+    assert_eq!(open().await.len(), 1);
+    core.call::<Prefer>(prefer(desktop, "fr", &["work-details"])).await;
+    let closed = core.hear::<questions::Answered>(|event| event.question_id == card.id).await.answer.unwrap();
+    assert_eq!((closed.option_ids, closed.value), (vec!["applied".into()], Some(json!(true))));
+    core.stop().await;
+}
+
 /// The table has every setting of the contract, and no other.
 #[test]
 fn the_settings_are_those_of_the_typescript_contract() {
@@ -139,8 +213,12 @@ fn the_settings_are_those_of_the_typescript_contract() {
     let name =
         |line: &str| line.strip_prefix("  ")?.split_once(':').map(|(name, _)| name.trim_end_matches('?').to_string());
     let theirs: BTreeSet<_> = lines.filter_map(name).filter(|name| name.chars().all(char::is_alphanumeric)).collect();
-    let rare = json!({ "transcriptStorage": { "mode": "classic" }, "browserBuiltinProfiles": { "default": {} } });
-    let ours = Settings { discord_presence: Some(true), ..serde_json::from_value(rare).unwrap() };
+    // Those that are not said while nobody chose them.
+    let chosen = json!({
+        "transcriptStorage": { "mode": "classic" }, "browserBuiltinProfiles": { "default": { "engine": "chrome" } },
+        "boiteInstructions": {},
+    });
+    let ours = Settings { discord_presence: Some(true), ..serde_json::from_value(chosen).unwrap() };
     let ours: BTreeSet<_> = told(&ours).as_object().unwrap().keys().cloned().collect();
     assert_eq!(ours, theirs);
 }
@@ -150,6 +228,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
+    core.set(json!({ "shortAnswers": true })).await;
     // Whatever an agent writes, a card never keeps a person from changing a setting.
     let gone = "secret:sec_paste_0123456789abcdefghjk";
     let later = format!("boite settings request warmProcessMinutes 7 --why {gone}");
@@ -171,16 +250,16 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
     let messages = core.messages(thread).await;
     let said: String = messages.iter().map(|message| words(&message.parts)).collect();
     for expected in [
-        "\nchange: focusGuard true -> false\nKeep working.",
+        "\nchange: focusGuard true -> false\ncard: the switch itself, in the chat\nKeep working.",
         "\nchange: discordPresence false -> true\n",
-        "error: A card about warmProcessMinutes already waits in this conversation.\n",
-        "error: shortAnswers is already true.\n",
+        "error: a card asking about warmProcessMinutes is already open in this thread\n",
+        "error: shortAnswers is already true\n",
         "error: agentCpuCapPercent: expected a whole number between 0 and 100\n",
-        "error: quotaOrder is not a setting an agent may ask about. Those are asyncQuestions, ",
+        "error: quotaOrder is not a setting an agent may ask about; the keys are asyncQuestions, ",
         "\ncard: opens Settings at machines#updates\n",
-        "error: vault is not a page of the settings.",
+        "error: vault is not a Settings page\n",
         "\nautoInstallUpdates false machines#updates\ngroupThreads false machines#machines\n",
-        "error: there is no setting quotaOrder",
+        "settings: unknown key or page quotaOrder; pages: general, ",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }

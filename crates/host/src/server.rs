@@ -1,18 +1,20 @@
 //! The host process. One task per pipe, and one loop that owns every child.
 
 mod child;
+mod traffic;
 
 use crate::{
     frame::{self, ChildId, Exit, Load, Measure, News, Order, Process, Spec, Status, VERSION},
-    os::{self, Group, Started, Table, Usage},
+    os::{self, Group, Moved, Started, Table, Usage},
+    remove_folder,
 };
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use child::{Child, feed, follow};
 use std::{
-    collections::{HashMap, VecDeque},
-    env,
-    path::Path,
+    collections::{HashMap, HashSet, VecDeque},
+    env, fs, mem,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -23,6 +25,8 @@ use tokio::{
     task::spawn_blocking,
     time::sleep_until,
 };
+pub use traffic::Counts;
+use traffic::Watched;
 
 /// Output a child may be ahead of the core by. Beyond it the child waits, as it would on a slow terminal.
 pub const AHEAD: usize = 32 << 20;
@@ -31,7 +35,7 @@ const ASIDE: usize = 1 << 20;
 /// How long a child has to end by itself when the host is told to stop.
 const GRACE: Duration = Duration::from_secs(2);
 /// How long children go on with nothing to say and no core to say it to. `BOITE_HOST_ALONE` gives another number of
-/// seconds.
+/// seconds. `BOITE_KEEPER=0` gives none: a person who sets it wants nothing to outlive its core.
 const ALONE: Duration = Duration::from_secs(60 * 60);
 
 /// Serves the core of the data folder `dir`. Ends when it is told to, once there is no core and nothing to tell one, or
@@ -40,16 +44,30 @@ pub async fn run(dir: &Path) -> Result<()> {
     let mut listener = os::Listener::bind(dir)?;
     let mut orphans = os::Orphans::adopt()?;
     let (events, mut inbox) = mpsc::channel(64);
-    let alone = env::var("BOITE_HOST_ALONE").ok().and_then(|seconds| Some(Duration::from_secs(seconds.parse().ok()?)));
-    let alone = alone.unwrap_or(ALONE);
+    let keeps = env::var_os("BOITE_KEEPER").is_none_or(|set| set != "0");
+    let alone = if keeps { env::var("BOITE_HOST_ALONE").ok() } else { Some("0".into()) };
+    let alone = alone.and_then(|seconds| seconds.parse().ok()).map_or(ALONE, Duration::from_secs);
+    // Without a limit: the keeper speaks from this loop as well, which cannot wait for itself.
+    let (tell, mut notes) = mpsc::unbounded_channel();
+    let keeper = os::Keeper::new(move |news| drop(tell.send(news)))?;
     let last = Instant::now();
-    let mut host = Host { children: HashMap::new(), core: None, cores: 0, last, stopping: false, events };
+    let mut host = Host {
+        children: HashMap::new(),
+        swept: HashSet::new(),
+        core: None,
+        cores: 0,
+        last,
+        stopping: false,
+        events,
+        keeper,
+    };
     // The core that started it is waiting to connect.
     host.connect(tokio::time::timeout(Duration::from_secs(10), listener.accept()).await??);
     while host.is_needed() {
         tokio::select! {
             core = listener.accept() => host.connect(core?),
             () = orphans.ended() => orphans.bury(&host.running().map(|child| child.status.pid).collect::<Vec<_>>()),
+            Some(news) = notes.recv() => host.tell(news, Bytes::new()),
             Some(event) = inbox.recv() => match event {
                 Event::Order(order, body) => host.obey(order, body),
                 Event::Left(core) if core == host.cores => (host.core, host.last) = (None, Instant::now()),
@@ -73,16 +91,35 @@ enum Event {
     Wrote(ChildId, Bytes),
     /// With the room it takes until the core has it.
     Errors(ChildId, Bytes, OwnedSemaphorePermit),
-    /// What each child uses together, and its processes where they were asked for.
-    Measured(Vec<(ChildId, Option<Usage>, Vec<Process>)>),
+    Measured(Vec<Seen>),
     Exited(ChildId, Exit),
+}
+
+/// What a child uses together, with its processes and what they moved where that was asked for.
+struct Seen {
+    child: ChildId,
+    usage: Option<Usage>,
+    inside: Vec<Process>,
+    moved: Option<Moved>,
 }
 
 /// News for the core with its body, and the room it takes until it is sent.
 type Letter = (News, Bytes, Option<OwnedSemaphorePermit>);
 
+/// The folder where a program unpacks, removed once this is dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let folder = mem::take(&mut self.0);
+        spawn_blocking(move || remove_folder(&folder));
+    }
+}
+
 struct Host {
     children: HashMap<ChildId, Child>,
+    /// The folders that hold those of the programs that unpack, once nothing old is left in them.
+    swept: HashSet<PathBuf>,
     core: Option<mpsc::UnboundedSender<Letter>>,
     /// How many cores connected. The last one is the one that counts.
     cores: u64,
@@ -90,6 +127,7 @@ struct Host {
     last: Instant,
     stopping: bool,
     events: mpsc::Sender<Event>,
+    keeper: os::Keeper,
 }
 
 impl Host {
@@ -154,7 +192,15 @@ impl Host {
             }
             Order::Forget { child } => drop(self.children.remove(&child)),
             Order::Stop => self.stop(),
-            Order::Measure { inside } => self.measure(inside),
+            Order::Bound(bounds) => {
+                self.keeper.hold(bounds);
+                self.running().filter(|child| child.is_agent).for_each(|child| child.group.hold(bounds));
+            }
+            Order::Tidy { child } => self.with(child, |child| {
+                let group = child.group.clone();
+                spawn_blocking(move || group.tidy());
+            }),
+            Order::Measure { inside, traffic } => self.measure(inside, traffic),
             Order::Read { child, from } => self.read(child, from),
             Order::Write { child, at } => self.with(child, |child| child.write(at, body)),
             Order::CloseInput { child } => self.with(child, |child| {
@@ -209,15 +255,20 @@ impl Host {
         if !spec.cwd.is_empty() {
             command.current_dir(&spec.cwd);
         }
+        if spec.alone {
+            command.env_clear();
+        }
         for (name, value) in &spec.env {
             match value {
                 Some(value) => command.env(name, value),
                 None => command.env_remove(name),
             };
         }
+        let scratch =
+            spec.scratch.as_deref().map(|folder| self.scratch(Path::new(folder), &mut command)).transpose()?;
         let Started { pid, group, input: pipe, output, errors, screen, exit } = match spec.terminal {
-            Some(size) => os::open(command, size, spec.memory)?,
-            None => os::spawn(command, spec.memory)?,
+            Some(size) => os::open(command, size)?,
+            None => os::spawn(command, spec.agent.as_deref().map(|whose| (&self.keeper, whose)))?,
         };
         let group = Arc::new(group);
 
@@ -246,6 +297,8 @@ impl Host {
             };
             let _ = tokio::time::timeout(Duration::from_secs(2), drained).await;
             let _ = events.send(Event::Exited(id, exit)).await;
+            // Nobody waits for it: it can hold more than a gigabyte.
+            drop(scratch);
         });
 
         let status = Status { child: id, pid, received: 0, wrote: 0, closed: false, exit: None };
@@ -254,10 +307,13 @@ impl Host {
             Child {
                 status,
                 group,
+                is_agent: spec.agent.is_some(),
                 screen,
                 since: SystemTime::now(),
                 load: Load::default(),
                 measured: (Instant::now(), Duration::ZERO),
+                disk: Watched::default(),
+                network: Watched::default(),
                 input: Some(input),
                 unread: VecDeque::new(),
                 unread_from: 0,
@@ -268,27 +324,46 @@ impl Host {
         Ok(pid)
     }
 
+    /// Makes the folder where a program unpacks. What is beside it was left by a host that did not see its end.
+    fn scratch(&mut self, folder: &Path, command: &mut Command) -> Result<Scratch> {
+        let all = folder.parent().unwrap_or(folder);
+        if self.swept.insert(all.into()) {
+            let left = fs::read_dir(all).into_iter().flatten().flatten();
+            left.for_each(|left| drop(Scratch(left.path())));
+        }
+        fs::create_dir_all(folder)?;
+        for name in ["TMPDIR", "TEMP", "TMP"] {
+            command.env(name, folder);
+        }
+        Ok(Scratch(folder.into()))
+    }
+
     /// Looks at every process there is, which takes a while: no child waits for it.
-    fn measure(&self, inside: Vec<ChildId>) {
+    fn measure(&self, inside: Vec<ChildId>, traffic: bool) {
         let running = self.children.iter().filter(|(_, child)| child.is_running());
         let groups: Vec<_> = running.map(|(id, child)| (*id, child.group.clone())).collect();
         let events = self.events.clone();
         spawn_blocking(move || {
             let table = Table::read();
-            let look = |(id, group): (ChildId, Arc<Group>)| {
-                let inside = if inside.contains(&id) { group.inside(&table) } else { vec![] };
-                (id, group.usage(&table), inside)
+            let all: Vec<&Group> = groups.iter().map(|(_, group)| &**group).collect();
+            let mut moved = if traffic { os::traffic(&all, &table) } else { vec![] }.into_iter();
+            let look = |(child, group): &(ChildId, Arc<Group>)| Seen {
+                child: *child,
+                usage: group.usage(&table),
+                inside: if inside.contains(child) { group.inside(&table) } else { vec![] },
+                moved: moved.next(),
             };
-            let _ = events.blocking_send(Event::Measured(groups.into_iter().map(look).collect()));
+            let _ = events.blocking_send(Event::Measured(groups.iter().map(look).collect()));
         });
     }
 
-    fn measured(&mut self, seen: Vec<(ChildId, Option<Usage>, Vec<Process>)>) {
-        let measure = |(id, usage, inside)| {
+    fn measured(&mut self, seen: Vec<Seen>) {
+        let measure = |Seen { child: id, usage, inside, moved }| {
             let child = self.children.get_mut(&id).filter(|child| child.is_running())?;
             let load = child.load(usage?);
             let since = child.since.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-            Some(Measure { child: id, pid: child.status.pid, since, load, inside })
+            let [disk, network] = moved.map(|moved| child.traffic(moved)).unwrap_or_default();
+            Some(Measure { child: id, pid: child.status.pid, since, load, inside, disk, network })
         };
         let children = seen.into_iter().filter_map(measure).collect();
         self.tell(News::Measured { children }, Bytes::new());

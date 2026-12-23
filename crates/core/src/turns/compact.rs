@@ -5,15 +5,17 @@
 //! the provider still reads the conversation [from its cache](api::threads::PromptCache). What applies is asked [when] a turn ended
 //! well, and again when that moment came, for anything can have changed by then.
 
-use super::{active, alone, check, last_begun, pump};
+use super::{active, alone, check, copies, last_own, pump};
 use crate::{
     App, accounts,
-    error::{Error, Result, log},
+    error::{Error, Result, log, refuse},
     goals, letters,
-    settings::settings,
-    store::{Db, Tx},
+    settings::{compaction, limit, settings},
+    store::{Db, Document, Tx},
+    threads::{Slash, commands},
     timers::{self, Timer},
 };
+use agents::Protocol;
 use api::{
     ThreadId, Time,
     settings::{AutoCompact, Moment},
@@ -25,8 +27,23 @@ use std::time::Duration;
 
 /// A person who goes on at once comes first.
 const PAUSE: Duration = Duration::from_secs(2);
+/// What an agent is asked for that has no `/compact`. The wishes of the person come after it.
+const SUMMARY: &str = "Boite is compacting this conversation. Your session ends after this answer: a new one starts \
+    from the summary you write now, followed by the messages that come after it. Do not call any tool and do not go on \
+    with the work.
+
+Write a detailed summary of the conversation so far, complete enough that the new session can continue without the \
+    earlier messages:
+1. The user's requests and intent, with every explicit instruction, constraint and preference, quoted where the wording \
+    matters.
+2. Key technical concepts, decisions taken and why.
+3. Files and code examined or changed, with their paths and the snippets the next steps need.
+4. Errors met and how they were fixed, and what the user corrected.
+5. What is done, what is left, the work in progress at this moment and the exact next step.
+
+Answer with the summary only.";
 /// What is left of the life of a cache when a conversation is compacted for it.
-const MARGIN: Duration = Duration::from_secs(60);
+pub const MARGIN: Duration = Duration::from_secs(60);
 /// Below this, there is nothing to gain at a moment that is only convenient.
 const WORTH_IT: u64 = 64_000;
 /// The same just before a cache lapses, unless the settings say otherwise.
@@ -42,7 +59,30 @@ pub fn compact(tx: &mut Tx, asked: CompactParams) -> Result<Turn> {
         let why = "this thread has no native session to compact: say something in it first";
         return Err(Error::Because(why.into(), json!({ "threadId": thread.id })));
     }
+    if needs_list(tx, &thread)? {
+        refuse!("this agent has not listed its commands yet");
+    }
     open(tx, thread.id, "Compact context", None)
+}
+
+fn speaks_acp(app: &App, thread: &Thread) -> bool {
+    app.providers.get(&thread.provider_id).is_ok_and(|provider| provider.protocol == Some(Protocol::Acp))
+}
+
+/// An agent of that protocol says which commands it has once its session is ready.
+fn needs_list(tx: &Tx, thread: &Thread) -> Result<bool> {
+    Ok(speaks_acp(tx.app, thread) && !Slash::is_there(tx, thread.id)?)
+}
+
+/// What to ask an agent for that listed its commands without `/compact`.
+pub fn in_words(app: &App, db: &Db, thread: &Thread) -> Result<Option<String>> {
+    if !speaks_acp(app, thread) || !Slash::is_there(db, thread.id)? {
+        return Ok(None);
+    }
+    let has_its_own = commands(db, thread.id)?.iter().any(|command| command.name == "compact");
+    let wishes = compaction(&settings(db)?, thread).compaction_summary;
+    let wishes = wishes.map(|wishes| format!("\n\nThe user's instructions for this summary:\n{wishes}"));
+    Ok((!has_its_own).then(|| SUMMARY.to_string() + &wishes.unwrap_or_default()))
 }
 
 fn open(tx: &mut Tx, thread: ThreadId, label: &str, automatic: Option<bool>) -> Result<Turn> {
@@ -57,7 +97,7 @@ fn open(tx: &mut Tx, thread: ThreadId, label: &str, automatic: Option<bool>) -> 
 
 /// A turn is over: its conversation may be compacted later, if nothing else happens in it.
 pub fn consider(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    match when(tx, &tx.get(thread)?)? {
+    match soonest(tx, &tx.get(thread)?)? {
         Some(at) => timers::set(tx, &Timer::Compact(thread), at),
         None => timers::unset(tx, &Timer::Compact(thread)),
     }
@@ -85,31 +125,45 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     if !active(tx, id)?.is_empty() || goes_on(tx, &thread)? || check(tx, &thread, None).is_err() {
         return Ok(());
     }
-    match when(tx, &thread)? {
+    match soonest(tx, &thread)? {
         Some(at) if at > tx.now => timers::set(tx, &Timer::Compact(id), at),
+        Some(_) if copies::stands_in(tx, &thread)? => Ok(()),
+        // The time of a copy that is none any more says nothing of a turn.
+        Some(_) if when(tx, &thread)?.is_none_or(|at| at > tx.now) => Ok(()),
+        Some(_) if needs_list(tx, &thread)? => Ok(()),
         Some(_) => open(tx, id, "Automatic compaction", Some(true)).map(drop),
         None => Ok(()),
     }
 }
 
+/// The moment to compact it, in a turn or by a copy that is ready: not while a person may go on at once.
+fn soonest(tx: &Tx, thread: &Thread) -> Result<Option<Time>> {
+    let own = when(tx, thread)?;
+    let limit = limit(&compaction(&settings(tx)?, thread));
+    if !copies::is_ripe(tx, thread, limit) {
+        return Ok(own);
+    }
+    let rested = last_own(tx, thread.id)?.and_then(|turn| turn.finished_at).map_or(tx.now, |ended| ended + PAUSE);
+    Ok(Some(own.map_or(rested, |own| own.min(rested))))
+}
+
+/// Whether a conversation at rest is about to be compacted, which comes before keeping it [warm](super::warm).
+pub fn is_planned(tx: &Tx, thread: &Thread) -> Result<bool> {
+    Ok(timers::is_set(tx, &Timer::Compact(thread.id))? && soonest(tx, thread)?.is_some())
+}
+
 /// Whether something is about to begin a turn here by itself, which does not wait for this.
-fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
+pub fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
     let wakes = thread.wake.as_ref().is_some_and(|wake| wake.at <= tx.now);
     Ok(wakes || thread.retry.is_some() || letters::waits(tx, thread.id)? || goals::goes_on(tx, thread.id)?)
 }
 
+/// When a conversation is made shorter.
 fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
-    let settings = settings(db)?;
-    let own = settings.compaction_by_type;
-    let own = match (thread.parent_thread_id, thread.agent_session_id) {
-        (Some(_), _) => own.subagent,
-        (None, Some(_)) => own.bot,
-        (None, None) => own.agent,
-    };
-    Ok(own.map_or(settings.auto_compact, |own| own.auto_compact))
+    Ok(compaction(&settings(db)?, thread).auto_compact)
 }
 
-fn tokens(thread: &Thread) -> Option<u64> {
+pub fn tokens(thread: &Thread) -> Option<u64> {
     thread.context.as_ref().map(|context| context.tokens)
 }
 
@@ -121,18 +175,23 @@ fn when(db: &Db, thread: &Thread) -> Result<Option<Time>> {
     // One that was stopped or failed is for its person to look at, and a compaction that did not free enough would be
     // followed by another for ever.
     let is_done = |turn: &Turn| turn.status == TurnStatus::Done && turn.execution.operation != Some(Operation::Compact);
-    let Some(ended) = last_begun(db, thread.id)?.filter(is_done).and_then(|turn| turn.finished_at) else {
+    let Some(ended) = last_own(db, thread.id)?.filter(is_done).and_then(|turn| turn.finished_at) else {
         return Ok(None);
     };
     let is_now = is_convenient(&rule, tokens(thread), thread.background_work.is_some());
     Ok(if is_now { Some(ended + PAUSE) } else { before_expiry(&rule, thread) })
 }
 
+/// From where on a conversation is near its limit.
+pub fn near(limit: u64) -> u64 {
+    WORTH_IT.max(limit / 5 * 4)
+}
+
 /// Whether a conversation is to be compacted as soon as it rests, with something left running or not.
 fn is_convenient(rule: &AutoCompact, tokens: Option<u64>, left_running: bool) -> bool {
     let limit = rule.tokens.map(|limit| u64::from(limit.0));
     let moment = if left_running { Moment::Background } else { Moment::TurnEnd };
-    let near = limit.map_or(0, |limit| WORTH_IT.max(limit / 5 * 4));
+    let near = limit.map_or(0, near);
     let is_full = limit.is_some_and(|limit| tokens >= Some(limit));
     is_full || rule.moments.0.contains(&moment) && tokens.unwrap_or(0) >= near
 }
@@ -206,7 +265,7 @@ mod tests {
             account_id: account.id,
         };
         thread.prompt_cache = Some(cache.clone());
-        thread.context = Some(Context { tokens: 100_000, window: None, at: now });
+        thread.context = Some(Context { tokens: 100_000, window: None, at: now, ..Context::default() });
         let minutes = |minutes: u64| Some(now + Duration::from_secs(60 * minutes));
         assert_eq!(before_expiry(&chosen, &thread), minutes(59));
 
@@ -215,9 +274,9 @@ mod tests {
             cache_expiry_min_cache_seconds: Some(None),
             ..chosen.clone()
         };
-        thread.context = Some(Context { tokens: 99_999, window: None, at: now });
+        thread.context = Some(Context { tokens: 99_999, window: None, at: now, ..Context::default() });
         assert_eq!((before_expiry(&chosen, &thread), before_expiry(&any, &thread)), (None, minutes(59)));
-        thread.context = Some(Context { tokens: 100_000, window: None, at: now });
+        thread.context = Some(Context { tokens: 100_000, window: None, at: now, ..Context::default() });
         thread.prompt_cache = Some(PromptCache { ttl_seconds: 300, ..cache.clone() });
         assert_eq!((before_expiry(&chosen, &thread), before_expiry(&any, &thread)), (None, minutes(4)));
 

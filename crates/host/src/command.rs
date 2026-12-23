@@ -4,6 +4,7 @@ use crate::os::Group;
 use anyhow::{Context, Result, bail};
 use std::{
     env,
+    ffi::OsStr,
     future::Ready,
     io,
     path::{Path, PathBuf},
@@ -32,18 +33,28 @@ impl Finished {
 
 /// The program a name stands for: the first one `PATH` leads to.
 pub fn locate(name: &str) -> Option<PathBuf> {
-    places(name).next()
+    within(name, &env::var_os("PATH")?).next()
+}
+
+/// The same, on a `PATH` of its own.
+pub fn locate_on(name: &str, path: &OsStr) -> Option<PathBuf> {
+    within(name, path).next()
 }
 
 /// The same for what is started with arguments of its own, which `cmd` would take apart: the scripts that start a
 /// program on Windows are passed over. The error is the first of them, if there is nothing else of that name.
 pub fn locate_program(name: &str) -> Result<PathBuf, Option<PathBuf>> {
-    places(name).find(|path| !crate::os::is_script(path)).ok_or_else(|| locate(name))
+    let path = env::var_os("PATH").unwrap_or_default();
+    within(name, &path).find(|path| !crate::os::is_script(path)).ok_or_else(|| locate(name))
 }
 
-fn places(name: &str) -> impl Iterator<Item = PathBuf> {
-    let folders = env::var_os("PATH").unwrap_or_default();
-    let folders: Vec<_> = env::split_paths(&folders).collect();
+/// All that a name stands for, the first one first.
+pub fn places(name: &str) -> impl Iterator<Item = PathBuf> {
+    within(name, &env::var_os("PATH").unwrap_or_default())
+}
+
+fn within<'a>(name: &'a str, path: &OsStr) -> impl Iterator<Item = PathBuf> + use<'a> {
+    let folders: Vec<_> = env::split_paths(path).collect();
     let all = folders.into_iter().flat_map(move |folder| crate::os::names(name).map(move |name| folder.join(name)));
     all.filter(|path| crate::os::is_program(path))
 }
@@ -111,7 +122,7 @@ pub async fn capture_after(
     let program = command.as_std().get_program().to_string_lossy().into_owned();
     command.stdin(if input.is_empty() && greet.is_none() { Stdio::null() } else { Stdio::piped() });
     command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let (mut child, group) = Group::spawn(&mut command).with_context(|| format!("could not run {program}"))?;
+    let (mut child, group) = Group::spawn(&mut command, None).with_context(|| format!("could not run {program}"))?;
     let mut group = Leash(Some(group));
     started();
     let (out, err) = (child.stdout.take().expect("it is piped"), child.stderr.take().expect("it is piped"));
@@ -168,5 +179,67 @@ async fn keep(mut from: impl AsyncRead + Unpin, kept: &mut Vec<u8>, most: usize)
                 is_cut |= room < read;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, net::TcpStream, process, thread};
+    use tokio::net::TcpListener;
+
+    /// This program again, for one of the tests that others start.
+    fn part(name: &str) -> Command {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.args(["--ignored", "--exact", "--nocapture"]).arg(format!("command::tests::{name}"));
+        command
+    }
+
+    #[tokio::test]
+    async fn at_its_limit_a_command_ends_with_all_it_started() {
+        let door = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut command = part("leaves_a_helper");
+        command.env("DOOR", door.local_addr().unwrap().to_string());
+        let captured = capture(command, b"", Duration::from_secs(4), 4, || {});
+        let (captured, helper) = tokio::join!(captured, door.accept());
+        // It ended at once, and its helper holds its output.
+        let captured = captured.unwrap();
+        assert!(captured.status.is_none() && captured.stdout.len() == 4);
+        let mut helper = helper.unwrap().0;
+        let left = timeout(Duration::from_secs(10), helper.read(&mut [0])).await;
+        assert!(matches!(left, Ok(Ok(0) | Err(_))), "the helper is still there");
+    }
+
+    #[test]
+    #[ignore = "it is what the test above starts"]
+    #[expect(clippy::zombie_processes, reason = "it leaves it behind on purpose")]
+    fn leaves_a_helper() {
+        part("holds_on").as_std_mut().spawn().unwrap();
+    }
+
+    #[test]
+    #[ignore = "it is what the test above starts"]
+    fn holds_on() {
+        let _held = TcpStream::connect(env::var("DOOR").unwrap()).unwrap();
+        thread::sleep(Duration::from_secs(60));
+    }
+
+    #[tokio::test]
+    async fn a_name_stands_for_the_first_program_and_no_folder() {
+        let this = env::current_exe().unwrap();
+        let first = env::temp_dir().join(format!("boite-command-{}", process::id()));
+        fs::create_dir_all(first.join(this.file_name().unwrap())).unwrap();
+        let mut command = part("finds_itself");
+        command.env("PATH", env::join_paths([&*first, this.parent().unwrap()]).unwrap());
+        let found = run(command, b"", Duration::from_secs(20)).await.unwrap();
+        fs::remove_dir_all(first).unwrap();
+        assert!(found.status.success(), "{}", String::from_utf8_lossy(&found.stdout));
+    }
+
+    #[test]
+    #[ignore = "it is what the test above starts"]
+    fn finds_itself() {
+        let this = env::current_exe().unwrap();
+        assert_eq!(locate(this.file_stem().unwrap().to_str().unwrap()), Some(this));
     }
 }

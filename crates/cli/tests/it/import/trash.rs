@@ -2,7 +2,7 @@
 
 use super::{Before, next::all_here};
 use crate::core::{Core, Folder, soon};
-use api::{Empty, ThreadId, settings, talk, threads::AboutParams, transcripts, trash, usage};
+use api::{Empty, ThreadId, Time, settings, talk, threads::AboutParams, transcripts, trash, usage};
 use rusqlite::params;
 use serde_json::json;
 use std::fs;
@@ -138,7 +138,7 @@ async fn a_letter_is_there_whatever_became_of_its_other_end() {
     before.db.execute_batch(sql).unwrap();
     let letter = json!({ "id": "letter", "from": { "coreId": "local", "threadId": writer, "title": "", "machine": "",
         "resources": "", "status": "idle", "mode": "brief" }, "to": { "coreId": "local", "threadId": deleted },
-        "toTitle": "", "toMachine": "", "text": "hello", "replyTo": null, "createdAt": 1, "expiresAt": 2,
+        "toTitle": "", "toMachine": "", "text": "hello", "replyTo": null, "createdAt": Time::now(), "expiresAt": Time::now(),
         "status": "delivered", "error": null });
     let mut nowhere = letter.clone();
     (nowhere["id"], nowhere["text"]) = (json!("other"), json!("from a mochi without a conversation"));

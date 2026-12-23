@@ -1,6 +1,6 @@
 //! The conversations a mochi has on its desk.
 
-use crate::{MochiId, ProjectId, QuestionId, ThreadId, Time};
+use crate::{MochiId, QuestionId, ThreadId, Time, none};
 use serde::{Deserialize, Serialize};
 
 /// A conversation on its desk.
@@ -10,15 +10,25 @@ pub struct Watch {
     pub agent_id: MochiId,
     pub thread_id: ThreadId,
     pub title: String,
-    pub project_id: Option<ProjectId>,
+    /// `<core>/<project>` for one of another machine.
+    pub project_id: Option<String>,
     pub origin: Origin,
     pub since: Time,
-    pub created_at: Time,
+    /// Only of one of this machine.
+    #[serde(default, skip_serializing_if = "none")]
+    pub created_at: Option<Time>,
     pub state: WatchState,
     pub stalled_since: Option<Time>,
     pub last_activity_at: Time,
     pub pull_request: Option<WatchedPull>,
     pub question: Option<WatchedQuestion>,
+    /// The machine it is on, when that is another one, and why that one does not answer.
+    #[serde(default, skip_serializing_if = "none")]
+    pub core_id: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub unreachable: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

@@ -238,7 +238,10 @@ async fn what_is_packed_is_read_line_by_line() {
     assert!(said.contains(&format!("2026-09-10T08:00:03Z  {id} one:4  tool Bash: No such folder")), "{said}");
     let words = id.to_string();
     let said = boite(&folder, &["transcripts", "read", &words, "--session", "one", "--after", "8"]).unwrap();
-    assert!(said.starts_with("9\t{") && said.ends_with("\nend of session one; --session journal is another"), "{said}");
+    assert!(
+        said.starts_with("9\t{") && said.ends_with("\nend of session one; other sessions: --session journal"),
+        "{said}"
+    );
     let agent = core.thread(&folder).await;
     let read = format!("transcripts read {id} --session one --limit 1");
     core.turn(agent.id, &commands([&*read])).await;
@@ -254,7 +257,9 @@ async fn one_whose_files_are_packed_goes_on() {
     let Some(mut scene) = scene(script).await else { return };
     let account = scene.core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
     let home = account.isolation_dir.unwrap();
-    fs::copy(scene.folder.path().join("home/.claude/settings.json"), Path::new(&home).join("settings.json")).unwrap();
+    for name in ["settings.json", ".credentials.json"] {
+        fs::copy(scene.folder.path().join("home/.claude").join(name), Path::new(&home).join(name)).unwrap();
+    }
     let new = json!({ "projectId": scene.thread.project_id, "providerId": "claude", "accountId": account.id, "subscribe": true });
     let thread = scene.core.ask::<threads::Create>(new).await.read().unwrap().id;
     assert_eq!(scene.core.turn(thread, "My name is Ada").await.status, TurnStatus::Done);

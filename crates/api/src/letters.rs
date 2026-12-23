@@ -1,6 +1,6 @@
 //! Letters: what one agent writes to another, and what the core tells a parent of its children.
 
-use crate::{ThreadId, Time, contacts::Outside, is_false, none, threads::ThreadStatus};
+use crate::{ThreadId, Time, contacts::Outside, is_false, none, shared::ThreadRef, threads::ThreadStatus};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -18,6 +18,9 @@ pub struct Letter {
     /// The turn it tells of ended on work that will wake its agent: the result is still to come.
     #[serde(default, skip_serializing_if = "none")]
     pub checkpoint: Option<bool>,
+    /// The child still watches a pull request, and this answers its news: it is shown, and wakes nobody.
+    #[serde(default, skip_serializing_if = "none")]
+    pub quiet: Option<bool>,
     pub from: Correspondent,
     pub to: Address,
     pub to_title: String,
@@ -37,6 +40,9 @@ pub struct Letter {
     /// The other end is somebody else's: what they are called, and whose machine it is.
     #[serde(default, skip_serializing_if = "none")]
     pub contact: Option<Outside>,
+    /// The [association](crate::shared) that it goes by.
+    #[serde(default, skip_serializing_if = "none")]
+    pub shared_project_id: Option<String>,
     /// The owner read it and let it in.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_let_in: bool,
@@ -48,6 +54,8 @@ pub enum Origin {
     User,
     #[default]
     Agent,
+    /// A mochi that looks after the conversation.
+    Resident,
     /// How a turn of a child ended.
     Result,
     /// What a child waits for.
@@ -158,6 +166,9 @@ pub struct Correspondent {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub branch: Option<String>,
+    /// Where it is, for one of a [shared project](crate::shared).
+    #[serde(default, skip_serializing_if = "none")]
+    pub shared_thread: Option<Box<ThreadRef>>,
 }
 
 /// How much agents may say to each other.

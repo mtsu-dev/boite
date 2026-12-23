@@ -3,19 +3,16 @@
 use super::{append, begin, given, inside, text};
 use crate::{
     core::{Core, Folder},
-    providers::describe,
     workspace::head,
 };
 use api::{
-    Time,
-    accounts::{self, AddParams},
-    attachments::{Begin, BeginParams, Media, Read, Upload, UploadParams},
+    attachments::{Begin, BeginParams, Read, Upload, UploadParams},
     code,
     messages::Role,
     threads::{self, ThreadParams},
     turns,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::fs;
 
 #[tokio::test]
@@ -76,31 +73,5 @@ async fn an_incognito_conversation_takes_what_is_in_its_messages() {
     let url = core.ask::<Read>(ask).await.url.unwrap();
     assert_eq!(head(&core.url, &url, "cache-control"), "no-store");
     core.call::<threads::Remove>(ThreadParams { thread_id: secret }).await;
-    core.stop().await;
-}
-
-/// An agent that says it hears, on one of its models.
-#[tokio::test]
-async fn a_client_is_told_what_a_model_hears() {
-    let folder = Folder::new();
-    let models = json!([{ "id": "ears", "name": "Ears", "media": ["audio"] }, { "id": "deaf", "name": "Deaf" }]);
-    describe(&folder, "hears", json!([]), json!({ "protocol": "codex-appserver", "models": [] }));
-    let core = Core::start(&folder).await;
-    let params = AddParams { provider_id: "hears".into(), label: String::new(), use_default_location: true };
-    let account = core.call::<accounts::Add>(params).await.id;
-    // As if the agent had listed them.
-    let listed = json!({ "catalog": { "models": models, "probedAt": Time::now() } }).to_string();
-    let kept = "INSERT OR REPLACE INTO documents (id, data) VALUES (?1, ?2)";
-    folder.journal().execute(kept, [format!("models/{account}"), listed]).unwrap();
-    let ask = |model: Value| json!({ "providerId": "hears", "accountId": account, "model": model });
-    let ears = core.ask::<Media>(ask(json!("ears"))).await;
-    assert_eq!(json!(ears), json!({ "audio": ["wav", "mp3", "m4a", "webm", "ogg"] }));
-    for model in [json!("deaf"), json!("unknown"), Value::Null] {
-        assert_eq!(json!(core.ask::<Media>(ask(model)).await), json!({}));
-    }
-    let mut other = ask(json!("ears"));
-    other["providerId"] = json!("echo");
-    let refused = core.refused::<Media>(other).await;
-    assert_eq!(refused.message, "drafts.media.accountId: expected an account of this provider");
     core.stop().await;
 }

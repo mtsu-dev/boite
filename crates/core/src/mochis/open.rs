@@ -27,12 +27,12 @@ use std::{
 };
 
 pub const FILE: &str = "OPEN.md";
-const HEADER: &str =
+pub const HEADER: &str =
     "# Open items\n\nWhat is in progress or waiting, one line each. Closed items move to memories-archive.md.\n\n";
 /// The most a list keeps.
-const ITEMS: usize = 40;
-const CHARACTERS: usize = 8_000;
-const TEXT: usize = 300;
+pub const ITEMS: usize = 40;
+pub const CHARACTERS: usize = 8_000;
+pub const TEXT: usize = 300;
 const FIELD: usize = 200;
 /// The characters of it that a session begins with.
 const SHOWN: usize = 2_500;
@@ -88,6 +88,12 @@ pub fn close(tx: &mut Tx, asked: CloseItemParams) -> Result<Closed> {
     let archive = folder::put_away(tx, &mochi, &[line])?;
     let (_, count) = list.save(tx, &mochi)?;
     Ok(Closed { item, archive: archive.to_string_lossy().into_owned(), count })
+}
+
+/// The ids of what waits for its person.
+pub fn waiting(folder: &Path) -> Result<Vec<String>> {
+    let items = items(&folder::file(&folder.join(FILE))?);
+    Ok(items.into_iter().filter(|item| item.state == ItemState::WaitsUser).map(|item| item.id).collect())
 }
 
 /// What a session begins with of it: first what is due, then what waits for its person, then for others.
@@ -209,13 +215,8 @@ impl List {
 
     /// One that no item has, nor one that was closed.
     fn new_id(&self) -> Result<String> {
-        let known = format!("{}\n{}", folder::file(&self.path.with_file_name(ARCHIVE))?, self.lines.join("\n"));
-        loop {
-            let id = token::id::<4>("").to_lowercase();
-            if !known.contains(&format!("[{id}]")) {
-                return Ok(id);
-            }
-        }
+        let archive = folder::file(&self.path.with_file_name(ARCHIVE))?;
+        Ok(new_id(&format!("{archive}\n{}", self.lines.join("\n"))))
     }
 
     /// What the file is to hold, if it changes. A list that is full may still get shorter.
@@ -255,6 +256,16 @@ impl List {
             self.path.display(),
             cited.collect::<Vec<_>>().join("; ")
         )
+    }
+}
+
+/// An id that a text does not have.
+pub fn new_id(known: &str) -> String {
+    loop {
+        let id = token::id::<4>("").to_lowercase();
+        if !known.contains(&format!("[{id}]")) {
+            return id;
+        }
     }
 }
 

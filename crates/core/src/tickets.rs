@@ -1,7 +1,7 @@
 //! Files a client fetches over HTTP: a picture, a sound, anything that is not text. A ticket stands for one file and
 //! one caller who was allowed to read it, for a few minutes.
 
-use crate::{App, server::Body, token, words};
+use crate::{App, files, server::Body, store::Tx, token, words};
 use bytes::Bytes;
 use futures_util::stream;
 use http_body_util::{BodyExt, StreamBody};
@@ -15,14 +15,16 @@ use hyper::{
 };
 use std::{
     collections::HashMap,
-    io::SeekFrom,
+    fs,
+    io::{self, SeekFrom},
     ops::Range,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
+    task::spawn_blocking,
 };
 
 /// Where tickets are taken.
@@ -35,9 +37,33 @@ pub type Tickets = HashMap<String, Ticket>;
 #[derive(Clone)]
 pub struct Ticket {
     file: Given,
-    /// Where the file really was when somebody was allowed to read it.
-    real: Option<PathBuf>,
+    /// What the file was when somebody was allowed to read it: it opens no other one, and not what this one becomes.
+    print: Option<Print>,
+    /// It is good for as long as somebody asks.
+    is_lasting: bool,
     until: Instant,
+}
+
+/// What a file is and how it was: where it really is, its identity, its size and its date.
+#[derive(Clone, PartialEq)]
+struct Print(PathBuf, [u64; 2], u64, Option<SystemTime>);
+
+impl Print {
+    fn of(path: &Path, file: &fs::File) -> io::Result<Self> {
+        let found = file.metadata()?;
+        if !found.is_file() {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
+        Ok(Self(host::real(path)?, host::identity_of(file)?, found.len(), found.modified().ok()))
+    }
+
+    /// The file at a path, open, with what it is.
+    fn open(path: &Path) -> io::Result<(fs::File, Self)> {
+        let real = host::real(path)?;
+        let file = host::open_file(&real, false)?;
+        let print = Self::of(&real, &file)?;
+        Ok((file, print))
+    }
 }
 
 /// What a ticket gives.
@@ -55,65 +81,115 @@ pub struct Given {
 pub fn open(app: &'static App, path: PathBuf, mime: &str) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let file = Given { path, mime: mime.into(), name, is_kept: false };
-    issue(&mut app.tickets.lock(), file)
+    let print = Print::open(&file.path).ok().map(|(_, print)| print);
+    issue(&mut app.tickets.lock(), Ticket { file, print, is_lasting: false, until: Instant::now() })
+}
+
+/// The same for a file that somebody has just read: the address gives that one or none.
+pub fn held(app: &'static App, path: PathBuf, name: &str, mime: &str, file: &fs::File) -> String {
+    let print = Print::of(&path, file).ok();
+    let file = Given { path, mime: mime.into(), name: name.into(), is_kept: false };
+    issue(&mut app.tickets.lock(), Ticket { file, print, is_lasting: false, until: Instant::now() })
 }
 
 /// The address of a file that never changes: the one it has, for as long as somebody asks. A browser keeps what it
 /// fetched there, and a player goes on.
 pub fn lasting(app: &'static App, file: Given) -> String {
+    let print = Print::open(&file.path).ok().map(|(_, print)| print);
     let mut tickets = app.tickets.lock();
     let now = Instant::now();
-    match tickets.iter_mut().find(|(_, ticket)| ticket.until > now && ticket.file == file) {
+    let is_it = |ticket: &Ticket| ticket.until > now && ticket.file == file && ticket.print == print;
+    match tickets.iter_mut().find(|(_, ticket)| is_it(ticket)) {
         Some((id, ticket)) => {
             ticket.until = now + VALID;
             format!("{ROUTE}{id}")
         }
-        None => issue(&mut tickets, file),
+        None => issue(&mut tickets, Ticket { file, print, is_lasting: true, until: now }),
     }
 }
 
 /// The address of a file for somebody who may hold one, which is good for longer then.
 pub fn renewed(app: &'static App, file: Given, held: Option<&str>) -> String {
+    let print = Print::open(&file.path).ok().map(|(_, print)| print);
     let mut tickets = app.tickets.lock();
     let now = Instant::now();
     match held.and_then(|id| Some((id, tickets.get_mut(id)?))) {
-        Some((id, ticket)) if ticket.until > now && ticket.file == file => {
+        Some((id, ticket)) if ticket.until > now && ticket.file == file && ticket.print == print => {
             ticket.until = now + VALID;
             format!("{ROUTE}{id}")
         }
-        _ => issue(&mut tickets, file),
+        _ => issue(&mut tickets, Ticket { file, print, is_lasting: false, until: now }),
     }
 }
 
-fn issue(tickets: &mut Tickets, file: Given) -> String {
+fn issue(tickets: &mut Tickets, ticket: Ticket) -> String {
     let id = token::id::<32>("");
     let now = Instant::now();
     tickets.retain(|_, ticket| ticket.until > now);
-    let real = host::real(&file.path).ok();
-    tickets.insert(id.clone(), Ticket { file, real, until: now + VALID });
+    tickets.insert(id.clone(), Ticket { until: now + VALID, ..ticket });
     format!("{ROUTE}{id}")
 }
 
-/// What a ticket that is still good stands for.
-pub fn given(app: &App, id: &str) -> Option<Given> {
-    let Ticket { file, real, .. } =
-        app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).cloned()?;
-    // A folder on its way may be a link to somewhere else by now.
-    (host::real(&file.path).ok() == real).then_some(file)
+/// Somebody was sent away: no address they had opens anything, from the moment they are told so.
+pub fn forget_all(tx: &mut Tx) {
+    let app = tx.app;
+    tx.live(move |_| app.tickets.lock().clear());
 }
 
-/// The file of a ticket, or the bytes of it a player asks for.
+/// No address opens a file of this folder any more. What Boite keeps itself stays.
+pub fn forget_under(tx: &mut Tx, folder: &str) {
+    let forget = |app: &App, folder: &Path| {
+        let is_under = |print: &Print| print.0.starts_with(folder);
+        app.tickets.lock().retain(|_, ticket| !ticket.print.as_ref().is_some_and(is_under));
+    };
+    let (app, folder) = (tx.app, PathBuf::from(folder));
+    let written = folder.clone();
+    tx.live(move |_| forget(app, &written));
+    // Its disk may be slow to say where a link leads, and nothing else waits for that.
+    tx.then(move |app| forget(app, &files::real(&folder)));
+}
+
+/// What a ticket that is still good stands for, open. One whose file is another by now is good for nothing.
+pub async fn given(app: &'static App, id: &str) -> Option<(Given, fs::File)> {
+    let ticket = {
+        let mut tickets = app.tickets.lock();
+        let ticket = tickets.get_mut(id).filter(|ticket| ticket.until > Instant::now())?;
+        if ticket.is_lasting {
+            ticket.until = Instant::now() + VALID;
+        }
+        ticket.clone()
+    };
+    let path = ticket.file.path.clone();
+    let opened = spawn_blocking(move || Print::open(&path)).await.ok()?.ok();
+    match opened.filter(|(_, print)| Some(print) == ticket.print.as_ref()) {
+        Some((file, _)) => Some((ticket.file, file)),
+        None => {
+            app.tickets.lock().remove(id);
+            None
+        }
+    }
+}
+
+/// The file of a ticket, or the bytes of it a player asks for. One that never changes stays with the browser.
 pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
-    let Given { path, mime, name, is_kept } = given(app, id)?;
+    let (Given { mime, name, is_kept, .. }, file) = given(app, id).await?;
     let saved = format!("attachment; filename*=UTF-8''{}", words::escaped(&name));
     let kept = if is_kept { "private, max-age=31536000, immutable" } else { "no-store" };
     let own = [(CONTENT_DISPOSITION, &*saved), (CACHE_CONTROL, kept), (VARY, "Origin")];
-    send(&path, &mime, headers, &own).await
+    stream_of(file.into(), &mime, headers, &own).await
 }
 
 /// A file as it is on the disk, or the bytes of it that these headers ask for, with some headers of its own.
 pub async fn send(path: &Path, mime: &str, headers: &HeaderMap, own: &[(HeaderName, &str)]) -> Option<Response<Body>> {
-    let mut file = File::open(path).await.ok()?;
+    stream_of(File::open(path).await.ok()?, mime, headers, own).await
+}
+
+async fn stream_of(
+    mut file: File,
+    mime: &str,
+    headers: &HeaderMap,
+    own: &[(HeaderName, &str)],
+) -> Option<Response<Body>> {
     let size = file.metadata().await.ok().filter(|metadata| metadata.is_file())?.len();
     let mut response = Response::new(Body::default());
     let asked = headers.get(RANGE).and_then(|range| range.to_str().ok()).and_then(|range| read_range(range, size));

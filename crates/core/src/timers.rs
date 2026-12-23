@@ -9,7 +9,7 @@ use crate::{
     goals, group, letters, limits, mochis, moves,
     providers::updates,
     pulls, secrets, snooze,
-    store::Tx,
+    store::{Db, Tx},
     team, threads, transcripts, turns, update, worktrees,
 };
 use api::{CouncilId, MailboxId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
@@ -35,16 +35,22 @@ pub enum Timer {
     Retry(ThreadId),
     /// A conversation is compacted, if it is still full and at rest.
     Compact(ThreadId),
+    /// A provider is about to forget a conversation that waits for its agents.
+    Warm(ThreadId),
     /// A conversation is no longer put aside.
     Snooze(ThreadId),
     /// An agent asked to go on.
     Wake(ThreadId),
     /// A goal or a loop may go on.
     Activity(ThreadId),
-    /// The worktree of an archived conversation has waited long enough.
-    Worktree(ThreadId),
+    /// Some worktree may have nobody left.
+    Cleanup,
+    /// Some folder for passing work may be old enough to go.
+    Scratch,
     /// Letters have waited long enough for others to be read with them.
     Letters(ThreadId),
+    /// Some letters were done with long ago.
+    OldLetters,
     /// Nobody read a letter in time.
     Stale(String),
     /// A turn of a subagent is over, and its parent does not know how it went yet.
@@ -95,6 +101,10 @@ pub enum Timer {
     Invitations,
     /// A contact of several machines did not hear a request in time.
     Asks,
+    /// The mochi of the contacts may hear again of who asks for it in a chat.
+    Chats,
+    /// A machine of the group did not hear in time of what an agent asked a contact through it.
+    Relays,
 }
 
 impl Timer {
@@ -105,19 +115,19 @@ impl Timer {
             Self::Tidy => threads::tidy(tx),
             Self::Retry(thread) => turns::due(tx, thread),
             Self::Compact(thread) => turns::compact_if_full(tx, thread),
+            Self::Warm(thread) => turns::ping(tx, thread),
             Self::Snooze(thread) => snooze::due(tx, thread),
             Self::Wake(thread) => turns::wake(tx, thread),
             Self::Activity(thread) => goals::due(tx, thread),
             Self::Letters(thread) => turns::read_letters(tx, thread),
+            Self::OldLetters => letters::tidy(tx),
             Self::Stale(letter) => letters::expire(tx, &letter),
             Self::Result(turn) => team::settle(tx, turn),
             Self::Woken(thread) => turns::not_woken(tx, thread),
             Self::Permission(id) => team::permission_waits(tx, id),
             Self::Round(id) => council::due(tx, id),
-            Self::Worktree(thread) => {
-                worktrees::tidy(tx, thread);
-                Ok(())
-            }
+            Self::Cleanup => worktrees::due(tx),
+            Self::Scratch => worktrees::scratch_due(tx),
             Self::Files => attachments::review(tx),
             Self::Pull(url) => pulls::due(tx, url),
             Self::Settled(thread) => pulls::settled(tx, thread),
@@ -141,6 +151,8 @@ impl Timer {
             }
             Self::Invitations => contacts::due(tx),
             Self::Asks => contacts::late(tx),
+            Self::Chats => contacts::catch_up(tx),
+            Self::Relays => contacts::machines::late(tx),
         }
     }
 }
@@ -153,10 +165,21 @@ pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
     Ok(())
 }
 
+pub fn is_set(db: &Db, timer: &Timer) -> Result<bool> {
+    Ok(db.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some())
+}
+
+/// Has one fire no later than this.
+pub fn hasten(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
+    let sql = "INSERT INTO timers (what, at) VALUES (?1, ?2) ON CONFLICT (what) DO UPDATE SET at = min(at, ?2)";
+    tx.execute(sql, (serde_json::to_string(timer)?, at))?;
+    tx.then(|app| app.timers.notify_one());
+    Ok(())
+}
+
 /// Sets one that is not set.
 pub fn set_first(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
-    let is_set = tx.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some();
-    if is_set { Ok(()) } else { set(tx, timer, at) }
+    if is_set(tx, timer)? { Ok(()) } else { set(tx, timer, at) }
 }
 
 /// What a timer was for is done.
@@ -168,7 +191,12 @@ pub fn start(app: &'static App) -> Result<()> {
     fire(app)?;
     tokio::spawn(async move {
         loop {
-            if let Err(error) = wait(app).await.and_then(|()| fire(app)) {
+            let waited = wait(app).await;
+            // Whatever comes due from here on is for the next core.
+            if app.ending.borrow().is_some() {
+                return;
+            }
+            if let Err(error) = waited.and_then(|()| fire(app)) {
                 log!("timers: {error:?}");
                 sleep(LOOK).await;
             }

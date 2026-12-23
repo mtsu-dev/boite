@@ -9,13 +9,14 @@ mod rules;
 mod says;
 
 use crate::{
-    App, contacts,
+    App, announcements, contacts, desktop,
     error::{Result, log},
-    mochis, providers,
+    mcp, mochis, providers,
     router::{Ctx, Routes},
     settings,
 };
 use api::policy::{Changed, Get, Policy, Rule};
+use api::telemetry::Mode;
 use std::{mem, time::Duration};
 use tokio::{
     task::{block_in_place, spawn_blocking},
@@ -24,7 +25,7 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 39] = [
+const CLOSED: &[(&str, Rule)] = &[
     ("agents.mail.access", Rule::MailTriggers),
     ("agents.mail.client", Rule::MailTriggers),
     ("agents.mail.connect", Rule::MailTriggers),
@@ -44,6 +45,7 @@ const CLOSED: [(&str, Rule); 39] = [
     ("contacts.join", Rule::NetworkContacts),
     ("contacts.message", Rule::NetworkContacts),
     ("contacts.sendHuman", Rule::NetworkContacts),
+    ("desktop.point", Rule::AgentDesktop),
     ("desktop.run", Rule::AgentDesktop),
     ("desktop.start", Rule::AgentDesktop),
     ("desktop.tool", Rule::AgentDesktop),
@@ -52,6 +54,7 @@ const CLOSED: [(&str, Rule); 39] = [
     ("group.invite", Rule::NetworkGroups),
     ("group.join", Rule::NetworkGroups),
     ("group.ticket", Rule::NetworkGroups),
+    ("plugins.inspect", Rule::PluginsInstall),
     ("push.subscribe", Rule::NetworkPush),
     ("push.test", Rule::NetworkPush),
     ("quotas.reset", Rule::QuotaReads),
@@ -62,6 +65,8 @@ const CLOSED: [(&str, Rule); 39] = [
     ("speech.warm", Rule::Dictation),
     ("subscriptionProxy.quotas", Rule::Gateway),
     ("tailscale.enable", Rule::NetworkTailscaleServe),
+    ("telemetry.export", Rule::Analytics),
+    ("telemetry.retryForget", Rule::Analytics),
     ("threads.linkPullRequest", Rule::PullRequests),
     ("threads.watchPullRequest", Rule::PullRequests),
 ];
@@ -95,14 +100,29 @@ fn look(app: &'static App) -> Result<Policy> {
     if now != before {
         now.complain();
         providers::reload(app)?;
+        app.telemetry.ruled();
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
+            announcements::ruled(tx)?;
+            contacts::catch_up(tx)?;
             tx.then(contacts::switched);
+            if now.forbids(Rule::AgentDesktop) {
+                tx.then(desktop::computer::end_all);
+                tx.then(desktop::pointer::stop_all);
+            }
             settings::ruled(tx, &before, &now)?;
             mochis::mail::look_again(tx)
         })?;
+        if before.forbids(Rule::Mcp) != now.forbids(Rule::Mcp) {
+            mcp::ruled(app);
+        }
     }
     Ok(now.told())
+}
+
+/// The most that may be told of how Boite is used.
+pub fn analytics() -> Option<Mode> {
+    read().analytics()
 }
 
 pub fn forbids(rule: Rule) -> bool {
@@ -144,7 +164,7 @@ mod tests {
     fn every_closed_method_is_one_of_ours() {
         let routes = crate::routes();
         for (method, rule) in CLOSED {
-            assert_eq!(routes.closed_by(method), Some(rule), "{method}");
+            assert_eq!(routes.closed_by(method), Some(*rule), "{method}");
         }
     }
 }

@@ -4,6 +4,7 @@ use std::{
     env::consts::EXE_SUFFIX,
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU32, Ordering::Relaxed},
 };
 
 /// Writes a program, and says where it is: `.exe` comes after its name on Windows. `$0` never has it.
@@ -13,7 +14,10 @@ pub fn script(path: &Path, text: &str) -> PathBuf {
     let path = PathBuf::from(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     // One that still runs keeps its file on Windows, and not its name.
-    let _ = fs::remove_file(&path);
+    if fs::remove_file(&path).is_err() {
+        static LEFT: AtomicU32 = AtomicU32::new(0);
+        let _ = fs::rename(&path, path.with_extension(format!("old-{}", LEFT.fetch_add(1, Relaxed))));
+    }
     fs::write(&path, program(text)).unwrap();
     host::make_program(&path).unwrap();
     path

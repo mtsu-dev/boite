@@ -1,6 +1,7 @@
-//! The files of Linux and macOS.
+//! The files of Linux and macOS, opened as they were looked at, whatever takes their place meanwhile.
 
 use crate::machine::Disk;
+use rustix::fs::{Mode, OFlags, openat};
 use std::{
     ffi::OsStr,
     fs, io,
@@ -22,9 +23,39 @@ pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
     fs::metadata(folder).map(|found| [found.dev(), found.ino()])
 }
 
+/// Opens a file, or fails: nothing that waits for a writer, and no link that stands in its place.
+pub fn open_file(path: &Path, writing: bool) -> io::Result<fs::File> {
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
+    fs::OpenOptions::new().read(!writing).write(writing).custom_flags(flags).open(path)
+}
+
+/// What tells an open file from another that takes its place.
+pub fn identity_of(file: &fs::File) -> io::Result<[u64; 2]> {
+    file.metadata().map(|found| [found.dev(), found.ino()])
+}
+
+/// Makes a file in a folder that is still the one with this identity, wherever its path leads by now.
+pub fn new_file(folder: &Path, identity: [u64; 2], name: &str) -> io::Result<fs::File> {
+    let folder = open_file(folder, false)?;
+    if identity_of(&folder)? != identity {
+        return Err(io::Error::other("another folder took its place"));
+    }
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(openat(&folder, name, flags, Mode::from_raw_mode(0o666))?.into())
+}
+
+/// What tells a file from the same one after a change: a write moves its dates, and another file in its place has
+/// another number.
+pub fn stamp(path: &Path) -> Option<[i128; 4]> {
+    let about = fs::metadata(path).ok()?;
+    let moment = |seconds: i64, more: i64| i128::from(seconds) * 1_000_000_000 + i128::from(more);
+    let (written, changed) = (moment(about.mtime(), about.mtime_nsec()), moment(about.ctime(), about.ctime_nsec()));
+    Some([about.ino().into(), about.size().into(), written, changed])
+}
+
 /// Whether a path still names this file.
 pub fn is_at(file: &fs::File, path: &Path) -> bool {
-    file.metadata().is_ok_and(|own| identity(path).is_ok_and(|there| there == [own.dev(), own.ino()]))
+    identity_of(file).is_ok_and(|own| identity(path).is_ok_and(|there| there == own))
 }
 
 /// Whether an open file is the one at this path, and has no other name.
@@ -46,7 +77,7 @@ pub fn private_folder(dir: &Path) -> io::Result<()> {
 
 /// A file nobody but this user can read, there already or not. A link is refused, wherever it leads.
 pub fn private_file(path: &Path) -> io::Result<fs::File> {
-    let flags = rustix::fs::OFlags::NOFOLLOW.bits() as i32;
+    let flags = OFlags::NOFOLLOW.bits() as i32;
     let file = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -57,6 +88,12 @@ pub fn private_file(path: &Path) -> io::Result<fs::File> {
         .open(path)?;
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
     Ok(file)
+}
+
+/// Whether it is a file that nobody but this user can read or write.
+pub fn is_private_file(path: &Path) -> io::Result<bool> {
+    let about = fs::symlink_metadata(path)?;
+    Ok(about.is_file() && about.permissions().mode() & 0o077 == 0)
 }
 
 /// A folder that is another one, elsewhere.
@@ -106,6 +143,11 @@ pub fn path_of(bytes: &[u8]) -> PathBuf {
     OsStr::from_bytes(bytes).into()
 }
 
+/// A path as paths are compared. Two that differ in their capitals may be two files here.
+pub fn compared(path: &str) -> String {
+    path.into()
+}
+
 /// Only on Windows does a process keep the folder it works in from being removed.
 pub fn is_held(_error: &io::Error) -> bool {
     false
@@ -129,4 +171,24 @@ pub fn disk(name: String) -> Option<Disk> {
     let found = rustix::fs::statvfs(&name).ok()?;
     let disk = Disk { total: found.f_blocks * found.f_frsize, free: found.f_bavail * found.f_frsize, name };
     (disk.total > 0).then_some(disk)
+}
+
+/// The program to start for `git`.
+pub fn git() -> PathBuf {
+    "git".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remove_folder;
+
+    #[test]
+    fn a_folder_nobody_may_read_goes_too() {
+        let folder = std::env::temp_dir().join(format!("boite-closed-{}", std::process::id()));
+        fs::create_dir_all(folder.join("inside/more")).unwrap();
+        fs::set_permissions(folder.join("inside"), fs::Permissions::from_mode(0o000)).unwrap();
+        remove_folder(&folder).unwrap();
+        assert!(!folder.exists());
+    }
 }

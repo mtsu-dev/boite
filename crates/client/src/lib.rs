@@ -16,7 +16,10 @@ use api::{
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde::de::{DeserializeOwned, Error as _};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -25,6 +28,7 @@ use std::{
     },
 };
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::TcpStream,
     sync::{mpsc, oneshot},
 };
@@ -36,7 +40,8 @@ const LARGEST: usize = 64 << 20;
 /// A connection. Its clones share it, and it closes when the last one is gone.
 #[derive(Clone)]
 pub struct Client {
-    frames: mpsc::UnboundedSender<String>,
+    /// `None` is the end.
+    frames: mpsc::UnboundedSender<Option<String>>,
     waiting: Arc<Waiting>,
 }
 
@@ -94,6 +99,15 @@ impl Client {
             .with_context(|| format!("{url} is not an http address"))?;
         let stream = TcpStream::connect(host).await.with_context(|| format!("no core answers at {url}"))?;
         stream.set_nodelay(true)?;
+        Self::over(stream, url, hello).await
+    }
+
+    /// The same on a way that is already open, such as an encrypted one.
+    pub async fn over<S>(stream: S, url: &str, hello: &Hello) -> Result<(Self, Welcome, Events)>
+    where
+        S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        let host = url.trim_end_matches('/').split_once("://").map_or(url, |(_, host)| host);
         let options = Options::default().with_limits(LARGEST, LARGEST).without_compression();
         let socket = WebSocket::handshake(format!("ws://{host}/rpc").parse()?, stream, options).await?;
 
@@ -102,7 +116,7 @@ impl Client {
         let (tell, told) = mpsc::unbounded_channel();
         let waiting = Arc::new(Waiting { calls: Mutex::new(Some(HashMap::new())), ..Waiting::default() });
         tokio::spawn(async move {
-            while let Some(frame) = sent.recv().await {
+            while let Some(Some(frame)) = sent.recv().await {
                 if to.send(Frame::text(frame)).await.is_err() {
                     return;
                 }
@@ -134,10 +148,25 @@ impl Client {
         read::<M>(error.map_or(Ok(result.unwrap_or_default()), Err))
     }
 
+    /// The same by the name of a method, for a caller that reads only a part of the answer.
+    pub async fn raw(&self, method: &str, params: &Value) -> Result<Value, Problem> {
+        let (answer, answered) = oneshot::channel();
+        self.send(method, to_raw_value(params), Asker::Call(answer))?;
+        let Incoming { result, error, .. } = answered.await.map_err(|_| gone())?;
+        let answer = error.map_or(Ok(result.unwrap_or_default()), Err)?;
+        serde_json::from_str(answer.get()).map_err(|error| strange(method, &error))
+    }
+
     /// Asks without waiting: the answer comes among the events, after what it already tells and before what it does
     /// not. A client that keeps a copy of a conversation needs that order.
     pub fn post<M: Method>(&self, params: &M::Params) -> Result<u64, Problem> {
         self.send(M::NAME, to_raw_value(params), Asker::Post)
+    }
+
+    /// Says goodbye, for a program about to end: a core takes a connection that only stops for one that broke.
+    pub async fn close(&self) {
+        let _ = self.frames.send(None);
+        self.frames.closed().await;
     }
 
     fn send(&self, method: &str, params: serde_json::Result<Box<RawValue>>, asker: Asker) -> Result<u64, Problem> {
@@ -148,7 +177,7 @@ impl Client {
         let request = Request { id: id_sent, method: method.into(), params: Some(&params), progress: false };
         let request = serde_json::to_string(&request).map_err(strange)?;
         self.waiting.calls.lock().as_mut().ok_or_else(gone)?.insert(id, asker);
-        self.frames.send(request).map_err(|_| gone())?;
+        self.frames.send(Some(request)).map_err(|_| gone())?;
         Ok(id)
     }
 }
@@ -169,7 +198,7 @@ impl Waiting {
     fn receive(&self, frame: Incoming, tell: &mpsc::UnboundedSender<Told>) {
         if let Some(name) = frame.method {
             let _ = tell.send(Told { name, answers: None, payload: Ok(frame.params.unwrap_or_default()) });
-        } else if let Some(id) = frame.id.as_ref().and_then(serde_json::Value::as_u64)
+        } else if let Some(id) = frame.id.as_ref().and_then(Value::as_u64)
             && let Some(asker) = self.calls.lock().as_mut().and_then(|calls| calls.remove(&id))
         {
             match asker {

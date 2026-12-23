@@ -1,24 +1,28 @@
 //! The MCP servers of a person: a program the test writes and a site it plays, the agents that call them for real, and
 //! what never comes out of them.
 
+mod offers;
+#[cfg(unix)]
 mod real;
+#[cfg(unix)]
 mod remote;
+mod sessions;
+mod signin;
 pub mod site;
 
-use crate::{
-    core::{Core, Folder, script},
-    mochis::born,
-    team::alone,
-};
+use crate::core::{Core, Folder, script, soon};
+#[cfg(unix)]
+use crate::{mochis::born, team::alone};
 use api::{
     ById, ThreadId,
     mcp::{self, SaveParams, Server, ToggleParams},
+    threads,
 };
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, body::Bytes, client, header::HeaderMap};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
-use std::fs;
+use std::{collections::HashMap, fs, sync::Mutex};
 use tokio::net::TcpStream;
 
 /// What opens the server of a test, and must never be seen.
@@ -43,7 +47,7 @@ done
 "#;
 
 /// The program above, as a person sets it up.
-async fn notes(core: &Core, folder: &Folder) -> Server {
+pub async fn notes(core: &Core, folder: &Folder) -> Server {
     let program = script(&folder.path().join("notes"), PROGRAM);
     let log = folder.path().join("notes.log");
     save(
@@ -62,7 +66,7 @@ async fn save(core: &Core, asked: Value) -> Server {
 }
 
 /// What the program wrote down.
-fn log(folder: &Folder) -> Vec<String> {
+pub fn log(folder: &Folder) -> Vec<String> {
     let log = fs::read_to_string(folder.path().join("notes.log")).unwrap_or_default();
     log.lines().map(str::to_string).collect()
 }
@@ -70,7 +74,9 @@ fn log(folder: &Folder) -> Vec<String> {
 /// The test as the agent of a conversation, which has its token.
 pub struct Agent {
     url: String,
-    token: String,
+    pub token: String,
+    /// Its session with each server, once it said who it is.
+    sessions: Mutex<HashMap<String, String>>,
 }
 
 impl Agent {
@@ -78,21 +84,39 @@ impl Agent {
     pub async fn new(core: &mut Core, thread: ThreadId) -> Self {
         core.prompt(thread, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
         core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await;
-        Self { url: core.url.clone(), token: core.last_words(thread).await.trim().into() }
+        Self::of(core, core.last_words(thread).await.trim())
     }
 
-    /// The answer of a server to one request.
-    async fn ask(&self, server: &str, method: &str, params: Value) -> Value {
+    pub fn of(core: &Core, token: &str) -> Self {
+        Self { url: core.url.clone(), token: token.into(), sessions: Mutex::default() }
+    }
+
+    /// What opens a server, in its session if there is one.
+    fn headers(&self, server: &str) -> Vec<(&'static str, String)> {
+        let session = self.sessions.lock().unwrap().get(server).cloned();
+        let token = ("authorization", format!("Bearer {}", self.token));
+        [token].into_iter().chain(session.map(|session| ("mcp-session-id", session))).collect()
+    }
+
+    /// The answer of a server to one request. A status that is none is an error with that number.
+    pub async fn ask(&self, server: &str, method: &str, params: Value) -> Value {
         let asked = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
-        let headers = [("authorization", format!("Bearer {}", self.token))];
-        let (status, _, body) = post(&format!("{}/mcp/{server}", self.url), headers, &asked.to_string()).await;
-        assert_eq!(status, 200, "{body}");
-        let last = body.lines().rfind(|line| line.starts_with("data: ")).unwrap();
-        serde_json::from_str(&last[6..]).unwrap()
+        let url = format!("{}/mcp/{server}", self.url);
+        let (status, headers, body) = post(&url, self.headers(server), &asked.to_string()).await;
+        if let Some(session) = headers.get("mcp-session-id") {
+            self.sessions.lock().unwrap().insert(server.into(), session.to_str().unwrap().into());
+        } else if status == 404 {
+            self.sessions.lock().unwrap().remove(server);
+        }
+        let last = body.lines().rfind(|line| line.starts_with("data: ")).map_or(&*body, |line| &line[6..]);
+        serde_json::from_str(last).unwrap_or_else(|_| json!({ "error": { "code": status, "message": body } }))
     }
 
-    /// What a tool says, or why it does not.
+    /// What a tool says, or why it does not. The agent says who it is first.
     pub async fn call(&self, server: &str, tool: &str) -> Result<String, String> {
+        if !self.sessions.lock().unwrap().contains_key(server) {
+            self.ask(server, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} })).await;
+        }
         let answer = self.ask(server, "tools/call", json!({ "name": tool, "arguments": { "title": "one" } })).await;
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         match answer.get("error") {
@@ -122,7 +146,7 @@ async fn post<'a>(
 }
 
 #[tokio::test]
-async fn two_agents_share_one_process_and_nobody_sees_its_key() {
+async fn each_agent_has_its_own_process_and_nobody_sees_its_key() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let server = notes(&core, &folder).await;
@@ -130,31 +154,44 @@ async fn two_agents_share_one_process_and_nobody_sees_its_key() {
     let (one, two) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
     let agents = [Agent::new(&mut core, one).await, Agent::new(&mut core, two).await];
     let about = agents[0].ask("notes", "initialize", json!({ "protocolVersion": "2025-03-26" })).await;
-    assert_eq!(about["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(about["result"]["protocolVersion"], "2025-06-18", "the server chooses, not Boite");
+    let known = "SELECT count(*) FROM documents WHERE data LIKE '%read_note%'";
+    soon("its tools are written down", async || folder.journal().query_row(known, (), |row| row.get(0)) == Ok(1)).await;
     assert_eq!(about["result"]["instructions"], "Read the notes first.");
     let tools = agents[1].ask("notes", "tools/list", json!({})).await;
     assert_eq!(tools["result"]["tools"][0]["name"], "read_note");
-    let (said, again) = tokio::join!(agents[0].call("notes", "read_note"), agents[1].call("notes", "read_note"));
-    let said = said.unwrap();
+    assert_eq!(log(&folder), ["start"], "the second one learns it from the first");
+    let said = agents[0].call("notes", "read_note").await.unwrap();
     assert!(said.starts_with("The note says 1789, from "), "{said}");
-    assert_eq!(Ok(&said), again.as_ref(), "the same process answers both");
-    assert_eq!(log(&folder), ["start", "call", "call"]);
+    assert_eq!(agents[0].call("notes", "read_note").await.as_ref(), Ok(&said), "it goes on for its agent");
+    assert_ne!(agents[1].call("notes", "read_note").await.unwrap(), said, "the other one has another");
+    assert_eq!(log(&folder), ["start", "call", "call", "start", "call"]);
+
+    // One that was started without the setup of its person has none, however it asks.
+    let other = core.thread(&folder).await;
+    let asked = json!({ "projectId": other.project_id, "providerId": "echo", "accountId": other.account_id,
+        "context": "light", "subscribe": true });
+    let light = core.ask::<threads::Create>(asked).await.read().unwrap().id;
+    let bare = Agent::new(&mut core, light).await;
+    let given = "SELECT json_array_length(data, '$.session.servers') FROM runs WHERE id = ?1";
+    let given = |thread: ThreadId| folder.journal().query_row(given, [thread.to_string()], |row| row.get(0));
+    assert_eq!((given(one), given(light)), (Ok(1), Ok(0)));
+    let refused = "The MCP server notes is turned off, or not for this conversation.";
+    assert_eq!(bare.call("notes", "read_note").await.unwrap_err(), refused);
 
     // Turned off in the middle of their turns, it is not theirs any more.
     core.call::<mcp::Toggle>(ToggleParams { id: "notes".into(), enabled: false }).await;
-    let refused = agents[0].call("notes", "read_note").await.unwrap_err();
-    assert_eq!(refused, "The MCP server notes is turned off, or not for this conversation.");
+    assert_eq!(agents[0].call("notes", "read_note").await.unwrap_err(), refused);
     core.call::<mcp::Toggle>(ToggleParams { id: "notes".into(), enabled: true }).await;
     assert!(agents[0].call("notes", "read_note").await.unwrap().starts_with("The note says 1789"));
-    assert_eq!(log(&folder), ["start", "call", "call", "start", "call"]);
+    assert_eq!(log(&folder)[5..], ["start", "call"]);
 
     let probe = core.call::<mcp::Test>(ById { id: "notes".into() }).await;
     assert_eq!((probe.ok, probe.server_name.as_deref(), probe.tools.len()), (true, Some("notes"), 1));
     let listed = core.call::<mcp::List>(api::Empty {}).await;
     assert_eq!(listed.servers[0].secret_env_keys, ["KEY"]);
     assert!(!serde_json::to_string(&(&listed, &probe, &said)).unwrap().contains(KEY));
-    let nobody = Agent { url: core.url.clone(), token: "made-up".into() };
-    let (status, ..) = post(&format!("{}/mcp/notes", nobody.url), [("authorization", nobody.token)], "{}").await;
+    let (status, ..) = post(&format!("{}/mcp/notes", core.url), [("authorization", "made-up".into())], "{}").await;
     assert_eq!(status, 401);
     core.stop().await;
     let files = fs::read_dir(folder.data()).unwrap().flatten().filter(|file| file.path().is_file());
@@ -207,6 +244,7 @@ async fn an_agent_without_a_search_finds_a_tool_by_words() {
     assert_eq!(log(&folder), ["start", "call"]);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_mochi_has_the_servers_its_person_chose() {
     let folder = Folder::new();
@@ -221,7 +259,7 @@ async fn a_mochi_has_the_servers_its_person_chose() {
     assert!(agent.call("notes", "read_note").await.is_err());
     let ask = json!({ "id": server.id, "agentId": id, "enabled": true });
     core.ask::<mcp::Connect>(ask).await;
-    let has = core.call::<mcp::Connectors>(api::mochis::MochiParams { agent_id: id }).await.connectors;
+    let has = core.call::<mcp::Connectors>(mcp::ConnectorsParams { agent_id: id.to_string() }).await.connectors;
     assert!(has[0].on && has[0].server.agents.is_empty(), "what it has anyway is no choice");
     assert!(agent.call("notes", "read_note").await.is_ok());
 }

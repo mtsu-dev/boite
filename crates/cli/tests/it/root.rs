@@ -1,0 +1,106 @@
+//! A command that an agent wants run as root, which BoiteOS holds until its person answers.
+
+use crate::core::{Core, Folder};
+use api::{
+    ThreadId,
+    messages::Decision,
+    permissions::{Answer, AnswerParams, List, Permission, Requested, Resolved},
+    threads::{AboutParams, Archive},
+};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+};
+
+/// The part of the system that holds them.
+struct System(BufReader<UnixStream>);
+
+impl System {
+    async fn meets(listener: &UnixListener) -> Self {
+        let mut system = Self(BufReader::new(listener.accept().await.unwrap().0));
+        assert_eq!(system.hears().await, json!({ "op": "root", "root": { "do": "watch" } }));
+        system.says(json!({ "watching": { "held": 0 } })).await;
+        system
+    }
+
+    async fn hears(&mut self) -> Value {
+        let mut line = String::new();
+        self.0.read_line(&mut line).await.unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    async fn says(&mut self, line: Value) {
+        self.0.get_mut().write_all(format!("{line}\n").as_bytes()).await.unwrap();
+    }
+
+    async fn asks(&mut self, id: &str, thread: ThreadId, cwd: &str) {
+        let argv = ["systemctl", "restart", "my unit"];
+        let ask = json!({ "id": id, "boite_thread": thread, "thread": "boite-7", "argv": argv, "cwd": cwd,
+            "cwd_shared": cwd != "/etc", "timeout_secs": 120, "at": 1 });
+        self.says(json!({ "ask": ask })).await;
+    }
+
+    /// The same, and the card it makes.
+    async fn asks_in(&mut self, core: &mut Core, id: &str, thread: ThreadId, cwd: &str) -> Permission {
+        self.asks(id, thread, cwd).await;
+        core.hear::<Requested>(|_| true).await.0
+    }
+}
+
+fn once(asked: &Permission, decision: Decision) -> AnswerParams {
+    AnswerParams { request_id: asked.id, decision, always: false, scope: None }
+}
+
+async fn waiting(core: &mut Core, thread: ThreadId) -> Vec<api::RequestId> {
+    core.call::<List>(AboutParams { thread_id: Some(thread) }).await.iter().map(|asked| asked.id).collect()
+}
+
+#[tokio::test]
+async fn a_command_waits_for_its_person_whatever_the_mode() {
+    let folder = Folder::new();
+    let socket = folder.path().join("agents.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    // A core that is in a box itself puts its agents in none.
+    let env =
+        [("BOITEOS_AGENTS_SOCKET", &*socket.to_string_lossy()), ("BOITE_ROOT_REQUESTS", "1"), ("BOITEOS_THREAD", "x")];
+    let mut core = Core::start_with(&folder, env.map(|(name, value)| (name, value.to_string()))).await;
+    let mut system = System::meets(&listener).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "Hello.").await;
+
+    let first = system.asks_in(&mut core, "r1", thread, "/etc").await;
+    assert_eq!((&*first.tool_name, &first.input["command"]), ("RootCommand", &json!("systemctl restart 'my unit'")));
+    let always = json!({ "requestId": first.id, "decision": "allow", "always": true });
+    let told = core.refused::<Answer>(always).await.message;
+    assert_eq!(told, "a root command is allowed once: always is refused for it");
+    core.change(thread, json!({ "permissionMode": "bypassPermissions" })).await;
+    // It is said again, and another is for a conversation of another core: neither has a card.
+    system.asks("r1", thread, "/etc").await;
+    system.asks("r2", ThreadId::new(), "/etc").await;
+    let second = system.asks_in(&mut core, "r3", thread, "/home/x\u{202e}").await;
+    let about = second.description.clone().unwrap();
+    assert!(about.starts_with("Another account than root can change that folder"), "{about}");
+    assert!(about.contains(r"from $'/home/x\u202e',"), "{about}");
+    assert_eq!(waiting(&mut core, thread).await, [first.id, second.id]);
+    for (asked, id, decision) in [(&first, "r1", Decision::Allow), (&second, "r3", Decision::Deny)] {
+        core.call::<Answer>(once(asked, decision)).await;
+        let allow = decision == Decision::Allow;
+        assert_eq!(system.hears().await, json!({ "answer": { "id": id, "allow": allow } }));
+    }
+
+    // The system lets one go, then goes away itself. Nobody allowed either.
+    let late = system.asks_in(&mut core, "r4", thread, "/etc").await;
+    system.says(json!({ "settled": { "id": "r4", "outcome": "expired" } })).await;
+    assert_eq!(core.hear::<Resolved>(|it| it.request_id == late.id).await.decision, Decision::Deny);
+    let lost = system.asks_in(&mut core, "r5", thread, "/etc").await;
+    drop(system);
+    assert_eq!(core.hear::<Resolved>(|it| it.request_id == lost.id).await.decision, Decision::Deny);
+    let mut system = System::meets(&listener).await;
+    assert!(waiting(&mut core, thread).await.is_empty());
+
+    core.ask::<Archive>(json!({ "threadId": thread, "archived": true })).await;
+    system.asks("r6", thread, "/etc").await;
+    assert_eq!(system.hears().await, json!({ "answer": { "id": "r6", "allow": false } }));
+    core.stop().await;
+}

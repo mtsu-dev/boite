@@ -5,7 +5,7 @@ mod script;
 mod talk;
 mod zip;
 
-pub use folder::{Folder, git, repository, write};
+pub use folder::{Folder, git, install, repository, write};
 pub use script::{program, script, sh};
 pub use talk::{PIXEL, commands, holds, shown, tools, words};
 pub use zip::zip;
@@ -13,7 +13,7 @@ pub use zip::zip;
 use api::{Event, Method, Problem, code, settings};
 use client::{Client, Events, Told};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{Read, Write},
@@ -57,6 +57,8 @@ pub struct Core {
     pub token: String,
     pub client: Client,
     pub events: Events,
+    /// Not the Boite before this one: what that says is not ours to check.
+    is_ours: bool,
 }
 
 impl Core {
@@ -109,17 +111,26 @@ impl Core {
         let mut command = Command::new(&program);
         command.args(["--port", "0"]).env("BOITE_KEEPER", "0");
         let env = nowhere.map(|name| (name, "http://127.0.0.1:9".to_string()));
-        if program.exists() { Some(Self::run(command, folder, env.into_iter().chain(own)).await) } else { None }
+        if !program.exists() {
+            return None;
+        }
+        // Its agents have the commands of this one. On Windows it looks for a script.
+        let commands = Path::new(env!("CARGO_BIN_EXE_boite")).parent().filter(|_| cfg!(unix));
+        let commands = commands.map(|folder| ("BOITE_CLI_DIR", folder.to_string_lossy().into_owned()));
+        let mut core = Self::run(command, folder, env.into_iter().chain(commands).chain(own)).await;
+        core.is_ours = false;
+        Some(core)
     }
 
-    async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
-        let home = folder.path().join("home");
+    /// What it has of the machine: a folder of the test, and nothing of whoever runs it.
+    fn alone<'a>(command: &mut Command, folder: &Folder, env: impl IntoIterator<Item = (&'a str, String)>) {
+        let home = folder.home();
         // Windows finds its folder for the data of programs in there, and Chrome starts for nobody who has none.
         fs::create_dir_all(home.join(if cfg!(windows) { "AppData/Local" } else { "" })).unwrap();
         for name in PROFILES {
             command.env_remove(name);
         }
-        let mut process = command
+        command
             .env("BOITE_DATA_DIR", folder.data())
             .env("BOITE_ECHO", "1")
             .env("BOITE_WEB", "127.0.0.1:9")
@@ -130,25 +141,62 @@ impl Core {
             .env("BOITE_KEEP_AWAKE", "0")
             // Nor worth an address that others reach.
             .env("BOITE_TAILNET", "0")
+            // What the machine of a developer tells its agents is not for these.
+            .env("BOITE_BOITEOS_GUIDE", "")
+            // And neither is a command that somebody else wants run as root.
+            .env("BOITE_ROOT_REQUESTS", "0")
             // How much of the disk is free here says nothing.
             .env("BOITE_SPARE_DISK", "0")
             .envs(env)
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
+            .kill_on_drop(true);
+    }
+
+    async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
+        let is_new = !folder.data().join("boite.db").exists();
+        Self::alone(&mut command, folder, env);
+        let mut process = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
         let ready = timeout(PATIENCE, lines.next_line()).await.expect("a core starts at once").unwrap();
         assert!(ready.expect("it says it is ready").starts_with("boite-core ready http://"));
         let (url, token) = Self::written(folder);
+        if is_new {
+            // The agent of these tests repeats what it is told, which would begin with how to answer.
+            let (client, ..) = Client::connect(&url, &token, "test").await.unwrap();
+            let change = serde_json::from_value(json!({ "shortAnswers": false })).unwrap();
+            client.call::<settings::Set>(&change).await.unwrap();
+        }
         let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
-        Self { process: Some(process), said: lines, url, token, client, events }
+        Self { process: Some(process), said: lines, url, token, client, events, is_ours: true }
+    }
+
+    /// Has the power go `after` so long, wherever the core is then: with it goes all that it started.
+    #[cfg(target_os = "linux")]
+    pub async fn cut(folder: &Folder, after: Duration) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
+        Self::alone(command.args(["core", "--port", "0"]), folder, []);
+        let mut process = command.stdout(Stdio::null()).spawn().unwrap();
+        sleep(after).await;
+        let of_it = format!("BOITE_DATA_DIR={}\0", folder.data().display());
+        let is_of_it = |pid: &String| {
+            fs::read(format!("/proc/{pid}/environ"))
+                .is_ok_and(|env| env.windows(of_it.len()).any(|some| some == of_it.as_bytes()))
+        };
+        loop {
+            let all = fs::read_dir("/proc").unwrap().filter_map(|file| file.unwrap().file_name().into_string().ok());
+            let all = all.filter(is_of_it).collect::<Vec<_>>();
+            if all.is_empty() {
+                break;
+            }
+            std::process::Command::new("kill").arg("-9").args(all).status().unwrap();
+        }
+        process.wait().await.unwrap();
     }
 
     /// Where the core of a folder is, and the token of its owner.
     fn written(folder: &Folder) -> (String, String) {
         let record: Value = serde_json::from_slice(&fs::read(folder.data().join("core.json")).unwrap()).unwrap();
         let host = record["host"].as_str().filter(|host| *host != "0.0.0.0").unwrap_or("127.0.0.1");
+        let host = if host.contains(':') { format!("[{host}]") } else { host.into() };
         (format!("http://{host}:{}", record["port"]), record["token"].as_str().unwrap().into())
     }
 
@@ -178,7 +226,7 @@ impl Core {
 
     async fn send<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
         let answer = self.client.call::<M>(params).await?;
-        record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
+        self.record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
         Ok(answer)
     }
 
@@ -209,6 +257,12 @@ impl Core {
         self.client.call::<Raw<M>>(&params).await.expect_err(M::NAME)
     }
 
+    fn record(&self, kind: &str, name: &str, said: &str) {
+        if self.is_ours {
+            record(kind, name, said);
+        }
+    }
+
     /// Changes the settings that `change` has.
     pub async fn set(&self, change: Value) {
         self.ask::<settings::Set>(change).await;
@@ -219,7 +273,7 @@ impl Core {
         let heard = async {
             loop {
                 let told = self.events.next().await.expect("the core still runs");
-                record("event", &told.name, told.text());
+                self.record("event", &told.name, told.text());
                 if told.is::<E>() {
                     let event = told.read::<E>().unwrap();
                     if wanted(&event) {
@@ -237,13 +291,15 @@ impl Core {
     /// Everything that was said until now.
     pub fn heard(&mut self) -> Vec<Told> {
         let heard: Vec<Told> = std::iter::from_fn(|| self.events.try_next()).collect();
-        heard.iter().for_each(|told| record("event", &told.name, told.text()));
+        heard.iter().for_each(|told| self.record("event", &told.name, told.text()));
         heard
     }
 
     /// Ends the core as a crash would, and leaves everything else.
     pub async fn crash(mut self) {
         self.process.as_mut().expect("it is a child of the test").kill().await.unwrap();
+        // Whoever started a core reads its output to the end, and what outlives it must not hold it open.
+        assert!(timeout(PATIENCE, self.said.next_line()).await.expect("its output ends with it").unwrap().is_none());
     }
 
     /// Ends the core, the host and the agents.
@@ -292,6 +348,8 @@ pub fn shut_down(url: &str, token: &str) -> bool {
         "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
     );
     let mut answer = [0; 12];
+    // One that is stuck as it closes takes the connection, and never answers.
+    stream.set_read_timeout(Some(PATIENCE / 9)).unwrap();
     stream.write_all(request.as_bytes()).is_ok() && stream.read_exact(&mut answer).is_ok() && answer.ends_with(b"202")
 }
 
@@ -307,13 +365,26 @@ pub async fn soon(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
 
 /// Whether a process runs, as the system says. One that ended and that nobody waited for does not.
 pub fn runs(pid: u32) -> bool {
+    let said = told(pid, "-ostat=");
+    if cfg!(windows) { said.contains(&format!(" {pid} ")) } else { said.starts_with(|state: char| state != 'Z') }
+}
+
+/// How many bytes of memory a process has, as the system says.
+pub fn memory(pid: u32) -> usize {
+    let said = told(pid, "-orss=");
+    // Windows says it last, after the number of the process: `12,345 K`.
+    let last = said.split("  ").last().unwrap_or_default();
+    last.chars().filter(char::is_ascii_digit).collect::<String>().parse::<usize>().expect(&said) << 10
+}
+
+/// A line on a process. On Windows it has all there is to know, elsewhere what is asked for.
+fn told(pid: u32, what: &str) -> String {
     let (program, args) = match cfg!(windows) {
         true => ("tasklist", ["/nh".into(), "/fi".into(), format!("pid eq {pid}")]),
-        false => ("ps", ["-ostat=".into(), "-p".into(), pid.to_string()]),
+        false => ("ps", [what.into(), "-p".into(), pid.to_string()]),
     };
     let said = std::process::Command::new(program).args(args).output().unwrap().stdout;
-    let said = String::from_utf8_lossy(&said);
-    if cfg!(windows) { said.contains(&format!(" {pid} ")) } else { said.starts_with(|state: char| state != 'Z') }
+    String::from_utf8_lossy(&said).trim().into()
 }
 
 /// Keeps what the core said for `scripts/port/wire.ts`, which holds it against the contract.

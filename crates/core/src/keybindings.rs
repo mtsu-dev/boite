@@ -93,6 +93,7 @@ fn read(app: &App) -> Keybindings {
         Ok(entries) => {
             for (command, wanted) in entries {
                 match known(&command)
+                    .map_err(|why| format!("{why} (the Keyboard settings list them)"))
                     .and_then(|()| keys(&command, &wanted).map_err(|why| format!("{command:?}: {why}")))
                 {
                     Ok(keys) => drop(now.bindings.insert(command, keys)),
@@ -113,14 +114,12 @@ fn entries(text: &str) -> Result<Map<String, Value>, String> {
 }
 
 fn known(command: &str) -> Result<(), String> {
-    if COMMANDS.split(' ').any(|known| known == command) {
-        return Ok(());
-    }
-    Err(format!("{command:?} is not a command Boite has (the Keyboard settings list them)"))
+    let is_known = COMMANDS.split(' ').any(|known| known == command);
+    if is_known { Ok(()) } else { Err(format!("{command:?} is not a command Boite has")) }
 }
 
 fn set(tx: &mut Tx, SetParams { command, chord }: SetParams) -> Result<Keybindings> {
-    known(&command).map_err(Error::Invalid)?;
+    known(&command).map_err(|why| Error::Invalid(format!("command: {why}")))?;
     let keys = keys(&command, &chord).map_err(|why| Error::Invalid(format!("chord: {why}")))?;
     let keys = serde_json::to_value(keys)?;
     edit(tx, |entries| drop(entries.insert(command, keys)))

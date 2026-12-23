@@ -15,7 +15,7 @@ use api::{
     AccountId,
     accounts::{Account, AccountStatus},
     agent::{Applies, ModelSet, Pick, SetModelParams},
-    providers::Model,
+    providers::{Model, tier},
     threads::Thread,
 };
 
@@ -38,7 +38,10 @@ pub async fn set(ctx: Ctx, asked: SetModelParams) -> Result<ModelSet> {
     let provider = app.providers.get(&account.provider_id)?;
     let mut listed = match app.read(|view| models::offered(view, &provider, account.id))? {
         Some(listed) => listed,
-        None => models::read(app, account.clone(), false).await?.models.read()?,
+        None => {
+            models::read(app, account.clone(), false).await?;
+            app.read(|view| models::known(view, &provider, account.id))?
+        }
     };
     if let (Some(own), Some(_), true) = (&thread.model, &effort, account.id == thread.account_id)
         && let Some(held) = models::hold(app, &account, own).await?
@@ -98,7 +101,16 @@ pub fn picked(thread: &Thread) -> Pick {
 
 pub fn said(thread: &Thread, account: &Account, pick: Pick, when: Applies) -> ModelSet {
     let provider_id = account.provider_id.clone();
-    ModelSet { thread_id: thread.id, provider_id, account_id: account.id, pick, when, running: None, asked: None }
+    ModelSet {
+        thread_id: thread.id,
+        provider_id,
+        account_id: account.id,
+        pick,
+        when,
+        running: None,
+        asked: None,
+        stopping: None,
+    }
 }
 
 /// What a conversation would run on, of what its account lists.
@@ -124,6 +136,6 @@ fn pick(
     if effort.is_some() && !levels.into_iter().any(|level| Some(&level.id) == effort.as_ref()) {
         refuse!("effort: expected a level listed for this model");
     }
-    let speed = thread.speed.clone().filter(|speed| model.speeds.iter().any(|known| known.id == *speed));
+    let speed = thread.speed.as_deref().and_then(|speed| tier(&model.speeds, speed)).map(|tier| tier.id.clone());
     Ok(Pick { model: Some(model.id.clone()), effort, speed })
 }

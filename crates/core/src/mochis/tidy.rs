@@ -45,7 +45,7 @@ const KEPT: usize = 7;
 /// The nights of a mochi.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Nights {
+pub struct Nights {
     /// What was said until then was read.
     until: Time,
     /// The last night that was tried.
@@ -231,6 +231,10 @@ pub fn undo(tx: &mut Tx, asked: UndoParams) -> Result<Undone> {
     }
     if night.note.status != TidyStatus::Done {
         refuse!("that tidy wrote nothing to undo");
+    }
+    if night.edits.is_empty() {
+        let copies = night.note.backup.as_deref().unwrap_or("no folder any more");
+        refuse!("that tidy was made by the Boite before this one: its files as they were are in {copies}");
     }
     let (mut changed, mut restored) = (vec![], BTreeMap::new());
     for Edit { name, before, after } in &night.edits {

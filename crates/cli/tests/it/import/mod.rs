@@ -1,11 +1,18 @@
 //! Taking over from the Boite before this one.
 
 mod again;
+mod agents;
+mod beside;
+#[cfg(target_os = "linux")]
+mod cut;
+mod elsewhere;
 mod first;
+mod habits;
 mod kept;
+mod left;
 mod next;
+mod people;
 mod person;
-#[cfg(unix)]
 mod plugins;
 mod trash;
 mod work;
@@ -15,7 +22,7 @@ use api::{
     Empty, MessageId, ThreadId, accounts,
     attachments::Read,
     incidents,
-    messages::{Message, Part, PartParams, ToolParams, ToolPart},
+    messages::{Message, Part, PartParams, Role, ToolParams, ToolPart},
     mochis, projects,
     pulls::{Linked, LookParams},
     search::{Search, SearchParams},
@@ -55,7 +62,7 @@ const TABLES: &str = "
     CREATE TABLE debate_children (thread_id TEXT PRIMARY KEY, debate_id);
     CREATE TABLE composer_records (section, id, revision, updated_at, value, PRIMARY KEY (section, id));
     CREATE TABLE composer_assets (id TEXT PRIMARY KEY, attachment);
-    CREATE TABLE removed_turn_usage (finished_at, provider_id, model, usage);
+    CREATE TABLE removed_turn_usage (finished_at, provider_id, model, usage, unsure);
     INSERT INTO settings VALUES ('project-categories',
       '{\"categories\":[{\"id\":\"mine\",\"name\":\"Mine\"}],\"placed\":{\"prj_00000000000000000001\":\"mine\"}}');
     INSERT INTO accounts VALUES ('acc_00000000000000000001', 'echo', 'Default', NULL, 'ok', NULL, 1);
@@ -76,7 +83,7 @@ impl Before {
 
     fn at(folder: &Folder, before: PathBuf) -> Self {
         let (project, folder) = (folder.path().join("project"), before);
-        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
         let db = Connection::open(folder.join("journal.db")).unwrap();
         db.execute_batch(TABLES).unwrap();
         let sql = "INSERT INTO projects VALUES ('prj_00000000000000000001', 'here', ?1, 1, 0, 1, NULL)";
@@ -122,7 +129,7 @@ impl Before {
         let (id, turn, thread) = (format!("msg_{number:020}"), format!("trn_{number:020}"), thread.to_string());
         let sql = "INSERT INTO messages VALUES (?1, ?2, ?3, ?4, ?5, 'streaming', ?6)";
         self.db.execute(sql, params![id, thread, turn, role, parts.to_string(), number]).unwrap();
-        let sql = "INSERT INTO turns VALUES (?1, ?2, 'running', ?3, NULL, NULL, NULL, NULL, NULL, NULL)";
+        let sql = "INSERT INTO turns (id, thread_id, status, queued_at) VALUES (?1, ?2, 'running', ?3)";
         self.db.execute(sql, params![turn, thread, number]).unwrap();
         id.parse().unwrap()
     }
@@ -142,6 +149,19 @@ impl Core {
         let all = threads::ListParams { project_id: None, include_archived: true };
         self.call::<threads::List>(all).await.read().unwrap()
     }
+
+    /// How often an agent was told something.
+    async fn was_told(&self, thread: ThreadId, what: &str) -> usize {
+        let said = self.messages(thread).await;
+        let is_it = |said: &&Message| said.head.role != Role::Assistant && words(&said.parts).contains(what);
+        said.iter().filter(is_it).count()
+    }
+}
+
+/// What a core that stopped wrote in its log.
+fn logged(folder: &Folder) -> String {
+    let logs = std::fs::read_dir(folder.data().join("logs")).unwrap();
+    logs.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect()
 }
 
 fn text(text: &str) -> Value {
@@ -157,7 +177,7 @@ async fn all_that_was_said_before_is_here() {
     let folder = Folder::new();
     let before = Before::new(&folder);
     let (recent, old) = (before.thread(1, 900), before.thread(2, 500));
-    before.set(old, "archived = 1, title = 'Old'");
+    before.set(old, "archived = 1, title = 'Old', provider_id = 'claude', model = 'claude/claude-next'");
     before.set(recent, "pinned = 1, session_id = 'session'");
     // These are not for a person to read.
     let hidden = [before.thread(3, 1000), before.thread(4, 1000), before.thread(5, 1000)];
@@ -212,6 +232,7 @@ async fn all_that_was_said_before_is_here() {
 
     let threads = core.threads().await;
     assert_eq!(threads.iter().map(|thread| thread.id).collect::<Vec<_>>(), [recent, old]);
+    assert_eq!(threads[1].model.as_deref(), Some("claude-next"), "the name that its provider lists");
     let thread = &threads[0];
     assert_eq!((thread.account_id, thread.project_id, thread.pinned), (echo[0].id, Some(project.id), true));
     assert_eq!(json!([thread.status, thread.last_user_message_at]), json!(["idle", 2]));
@@ -304,7 +325,11 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
         "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null, "lastScheduledAt": null,
         "check": null });
     before.entity("routine", &routine, ink);
-    let runtime = json!({ "defaultRoute": route, "allowedRoutes": [], "dailyBudgetUsd": 2.5,
+    let mut allowed = route.clone();
+    for (key, value) in [("id", "default"), ("name", "Default"), ("model", "")] {
+        allowed[key] = json!(value);
+    }
+    let runtime = json!({ "defaultRoute": route, "allowedRoutes": [allowed], "dailyBudgetUsd": 2.5,
         "subagents": { "enabled": false, "paused": false, "profiles": [] } });
     before.keep(&format!("agents:runtime:{id}"), &runtime);
     let remote = "agt_remote_00000000000000000001";

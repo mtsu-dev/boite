@@ -3,11 +3,13 @@
 mod after;
 mod clock;
 mod compact;
+mod copies;
 mod left;
 mod live;
 mod requests;
 mod resume;
 mod stopped;
+mod warm;
 
 use crate::core::{Core, Folder, shown, words};
 use api::{
@@ -34,7 +36,7 @@ async fn planned(core: &mut Core) -> Thread {
     shown(&core.hear::<Updated>(|updated| shown(updated).retry.is_some()).await)
 }
 
-async fn turns(core: &Core, thread: ThreadId) -> Vec<Turn> {
+pub async fn turns(core: &Core, thread: ThreadId) -> Vec<Turn> {
     serde_json::from_value(core.open(thread).await["turns"].clone()).unwrap()
 }
 
@@ -147,7 +149,7 @@ async fn a_used_up_plan_is_waited_for() {
     let limited = core.row(thread.id).await;
     let (retry, recovery) = (limited.retry.unwrap(), limited.recovery.unwrap());
     assert_eq!((retry.kind, recovery.kind), (RetryKind::UsageLimit, RecoveryKind::UsageLimit));
-    assert_eq!(retry.resets_at, recovery.resets_at);
+    assert_eq!(Some(retry.resets_at), recovery.resets_at);
 
     core.stop().await;
     wind(&folder);

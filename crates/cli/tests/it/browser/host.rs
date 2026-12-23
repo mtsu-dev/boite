@@ -87,7 +87,8 @@ async fn the_desktop_app_shows_the_tabs_until_it_leaves() {
     let asked = json!({ "threadId": thread_id, "maxWidth": 640 });
     assert!(matches!(core.ask::<browser::Stream>(asked.clone()).await, StreamPath::Pull { pull: true }));
     let FrameAnswer::New(picture) = core.ask::<browser::Frame>(asked).await else { panic!("a picture") };
-    assert_eq!((picture.page.title.as_str(), picture.page.width), ("Second", 1280));
+    let wide = typed.say(&["eval", "innerWidth"]).await;
+    assert_eq!((picture.page.title.as_str(), picture.page.width.to_string()), ("Second", wide));
 
     typed.say(&["close"]).await;
     let mut chrome = app.chrome;

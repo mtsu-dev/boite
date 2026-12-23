@@ -57,7 +57,7 @@ impl Changes {
             asks.ask::<Self, ChangeDiff>(params, move |pane, diff, _| came(pane, key, diff.map(|diff| diff.diff)));
         } else if let Some(path) = key.strip_prefix(NOW) {
             let known = self.status.iter().flat_map(|status| &status.changes).find(|change| change.path == path);
-            let old_path = Some(known.and_then(|change| change.old_path.clone()));
+            let old_path = Some(known.and_then(|change| change.old_path.clone()).into());
             let params = DiffParams { thread_id, path: path.into(), r#ref: None, old_path };
             asks.ask::<Self, Diff>(params, move |pane, diff, _| came(pane, key, diff));
         }

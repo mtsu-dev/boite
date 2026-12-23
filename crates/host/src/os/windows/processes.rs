@@ -1,29 +1,35 @@
 //! The processes of a job, which tells of each as it starts and as it ends.
 
-use super::{checked, wide};
-use crate::frame::{Ended, Process};
+use super::{group::set, keeper::Keeper, wide};
+use crate::{
+    frame::{Ended, News, Process},
+    os::orphans::{Kin, orphans},
+};
 use std::{
     collections::{HashMap, VecDeque},
     io,
     mem::take,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    ptr::{from_ref, null, null_mut},
-    sync::{Arc, Mutex, PoisonError},
+    process,
+    ptr::{null, null_mut},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use windows_sys::{
     Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation},
     Win32::{
-        Foundation::{FILETIME, INVALID_HANDLE_VALUE},
+        Foundation::{FILETIME, INVALID_HANDLE_VALUE, STILL_ACTIVE},
         System::{
-            IO::{CreateIoCompletionPort, GetQueuedCompletionStatus, PostQueuedCompletionStatus},
-            JobObjects::{
-                JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JobObjectAssociateCompletionPortInformation,
-                SetInformationJobObject,
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
             },
+            IO::{CreateIoCompletionPort, GetQueuedCompletionStatus, PostQueuedCompletionStatus},
+            JobObjects::{JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JobObjectAssociateCompletionPortInformation},
             ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
             SystemServices::{
-                JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS, JOB_OBJECT_MSG_EXIT_PROCESS, JOB_OBJECT_MSG_NEW_PROCESS,
+                JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS, JOB_OBJECT_MSG_EXIT_PROCESS, JOB_OBJECT_MSG_JOB_MEMORY_LIMIT,
+                JOB_OBJECT_MSG_NEW_PROCESS,
             },
             Threading::{
                 GetExitCodeProcess, GetProcessIoCounters, GetProcessTimes, INFINITE, IO_COUNTERS, OpenProcess,
@@ -35,88 +41,140 @@ use windows_sys::{
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
 pub const FOLLOWS: (&str, &str, &str) =
-    ("events", "jobs", "every process of an agent is in its job, which tells when one starts and ends");
+    ("events", "jobs", "every process of an agent is in its Job Object, which tells when one starts and ends");
 
 /// How many that ended wait for somebody to ask. A build starts thousands, and the last ones are what one looks for.
 const MOST: usize = 200;
 /// What no job says, for the thread that listens to one: it is over.
 const OVER: u32 = u32::MAX;
 
-/// What a job tells, heard by a thread of its own until this is dropped.
+/// The port that a job tells of its processes. The thread that listens ends with this.
+pub struct Port(Arc<OwnedHandle>);
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        // SAFETY: the port is open, and no address goes with this message.
+        unsafe { PostQueuedCompletionStatus(self.0.as_raw_handle(), OVER, 0, null()) };
+    }
+}
+
+/// Has a thread of its own hear what a job tells, which is to be asked for before the job has a process.
+pub fn hear(job: &OwnedHandle, heard: impl Fn(u32, u32) + Send + 'static) -> io::Result<Port> {
+    // SAFETY: a port with no file yet. A handle that is not null is new, and ours to close.
+    let port = unsafe {
+        let port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, null_mut(), 0, 1);
+        if port.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Arc::new(OwnedHandle::from_raw_handle(port))
+    };
+    let link = JOBOBJECT_ASSOCIATE_COMPLETION_PORT { CompletionKey: null_mut(), CompletionPort: port.as_raw_handle() };
+    set(job, JobObjectAssociateCompletionPortInformation, &link)?;
+    let from = port.clone();
+    thread::Builder::new().name("job".into()).spawn(move || {
+        loop {
+            let (mut what, mut key, mut about) = (0, 0, null_mut());
+            // SAFETY: the port is open for as long as this thread has it, and the three are ours to be written to.
+            let told = unsafe {
+                GetQueuedCompletionStatus(from.as_raw_handle(), &raw mut what, &raw mut key, &raw mut about, INFINITE)
+            };
+            let is_over = told == 0 || what == OVER;
+            // Where another message has an address, that of a job has the number of a process.
+            heard(if is_over { OVER } else { what }, about.addr() as u32);
+            if is_over {
+                return;
+            }
+        }
+    })?;
+    Ok(Port(port))
+}
+
+/// The processes of a job, as it tells of them.
 pub struct Told {
-    port: Arc<OwnedHandle>,
     heard: Arc<Mutex<Heard>>,
+    _port: Port,
 }
 
 #[derive(Default)]
 struct Heard {
     running: HashMap<u32, Known>,
     ended: VecDeque<Process>,
+    /// The last process that had each number.
+    kin: HashMap<u32, Arc<Kin>>,
+    /// Who keeps the agent they are of, and whose it is.
+    keeper: Option<(Keeper, Arc<str>)>,
 }
 
 impl Told {
-    /// To be asked for before the job has a process.
     pub fn by(job: &OwnedHandle) -> io::Result<Self> {
-        // SAFETY: a port with no file yet. A handle that is not null is new, and ours to close.
-        let port = unsafe {
-            let port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, null_mut(), 0, 1);
-            if port.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            Arc::new(OwnedHandle::from_raw_handle(port))
-        };
-        let link =
-            JOBOBJECT_ASSOCIATE_COMPLETION_PORT { CompletionKey: null_mut(), CompletionPort: port.as_raw_handle() };
-        let size = size_of_val(&link) as u32;
-        // SAFETY: the structure is the one this class of information takes, with its size.
-        checked(unsafe {
-            let link = from_ref(&link).cast();
-            SetInformationJobObject(job.as_raw_handle(), JobObjectAssociateCompletionPortInformation, link, size)
-        })?;
         let heard = Arc::<Mutex<Heard>>::default();
-        let (from, to) = (port.clone(), heard.clone());
-        thread::Builder::new().name("job".into()).spawn(move || listen(&from, &to))?;
-        Ok(Self { port, heard })
+        let to = heard.clone();
+        let port = hear(job, move |what, pid| lock(&to).hear(what, pid))?;
+        Ok(Self { heard, _port: port })
     }
 
-    /// Those that run, and those that ended since this was last asked.
-    pub fn processes(&self) -> Vec<Process> {
-        let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-        let ended = take(&mut heard.ended);
-        ended.into_iter().chain(heard.running.values().map(|known| known.process(false))).collect()
+    /// These are of an agent. To be said before there is one.
+    pub fn keep(&self, keeper: &Keeper, whose: &str) {
+        lock(&self.heard).keeper = Some((keeper.clone(), whose.into()));
     }
-}
 
-impl Drop for Told {
-    fn drop(&mut self) {
-        // SAFETY: the port is open, and no address goes with this message.
-        unsafe { PostQueuedCompletionStatus(self.port.as_raw_handle(), OVER, 0, null()) };
+    pub fn running(&self) -> Vec<Process> {
+        lock(&self.heard).running.values().map(|known| known.process(false)).collect()
     }
-}
 
-fn listen(port: &OwnedHandle, heard: &Mutex<Heard>) {
-    loop {
-        let (mut what, mut key, mut about) = (0, 0, null_mut());
-        // SAFETY: the port is open for as long as this thread has it, and the three are ours to be written to.
-        let told = unsafe {
-            GetQueuedCompletionStatus(port.as_raw_handle(), &raw mut what, &raw mut key, &raw mut about, INFINITE)
-        };
-        if told == 0 || what == OVER {
-            return;
+    /// Those that ended since this was last asked.
+    pub fn ended(&self) -> Vec<Process> {
+        take(&mut lock(&self.heard).ended).into()
+    }
+
+    /// Ends what is left with nobody above it. None of those can lend its number to another: it is held here.
+    pub fn tidy(&self) {
+        let heard = lock(&self.heard);
+        let running: Vec<_> = heard.running.keys().filter_map(|pid| heard.kin.get(pid)).cloned().collect();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let since = |pid| Known::open(pid).filter(Known::runs).map(|known| known.process(false).since);
+        for kin in orphans(&running, process::id(), now, since) {
+            end_process(kin.pid);
+            if let Some((keeper, whose)) = &heard.keeper {
+                let (pid, program) = (kin.pid, kin.program.clone());
+                keeper.tell(News::Tidied { whose: whose.to_string(), pid, program });
+            }
         }
-        // Where another message has an address, that of a job has the number of a process.
-        let pid = about.addr() as u32;
-        let mut heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+fn lock(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
+    heard.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Heard {
+    fn hear(&mut self, what: u32, pid: u32) {
         match what {
-            // One that ended before it could be opened is one nobody can say anything about.
-            JOB_OBJECT_MSG_NEW_PROCESS => heard.running.extend(Known::open(pid).map(|known| (pid, known))),
+            JOB_OBJECT_MSG_NEW_PROCESS => {
+                self.keeper.iter().for_each(|(keeper, whose)| keeper.enter(pid, whose));
+                // One that ended before it could be opened is one nobody can say anything about.
+                let Some(known) = Known::open(pid) else { return };
+                self.kin.insert(pid, Arc::new(known.kin(&self.kin)));
+                self.running.insert(pid, known);
+            }
             JOB_OBJECT_MSG_EXIT_PROCESS | JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS => {
-                if let Some(known) = heard.running.remove(&pid) {
-                    if heard.ended.len() == MOST {
-                        heard.ended.pop_front();
-                    }
-                    heard.ended.push_back(known.process(true));
+                self.keeper.iter().for_each(|(keeper, _)| keeper.leave(pid));
+                let Some(process) = self.running.remove(&pid).map(|known| known.process(true)) else { return };
+                if let (Some(kin), Some(Ended { at, code })) = (self.kin.get(&pid), process.ended) {
+                    let _ = kin.ended.set((code, at));
                 }
+                if self.ended.len() == MOST {
+                    self.ended.pop_front();
+                }
+                self.ended.push_back(process);
+                // Long builds start more than anybody asks about. Those that others came from stay with them.
+                if self.kin.len() > MOST + 2 * self.running.len() {
+                    self.kin.retain(|pid, _| self.running.contains_key(pid));
+                }
+            }
+            JOB_OBJECT_MSG_JOB_MEMORY_LIMIT => self.keeper.iter().for_each(|(keeper, _)| keeper.refused(pid, false)),
+            OVER => {
+                self.keeper.iter().for_each(|(keeper, _)| self.running.keys().for_each(|pid| keeper.leave(*pid)));
             }
             _ => {}
         }
@@ -173,6 +231,21 @@ impl Known {
         String::from_utf16_lossy(&name[..if named == 0 { 0 } else { length as usize }])
     }
 
+    /// What those it starts will know of it, among all that are `known`.
+    fn kin(&self, known: &HashMap<u32, Arc<Kin>>) -> Kin {
+        let Process { pid, since, parent: above, program, .. } = self.process(false);
+        let parent = above.and_then(|above| Kin::parent_of(known, above, since));
+        Kin { pid, since, program, above, parent, ..Kin::default() }
+    }
+
+    /// Whether it has not ended: one that somebody holds can be asked long after.
+    fn runs(&self) -> bool {
+        let mut code = 0;
+        // SAFETY: the handle is open, and the number is ours to be written to.
+        let asked = unsafe { GetExitCodeProcess(self.handle.as_raw_handle(), &raw mut code) };
+        asked != 0 && code == STILL_ACTIVE.cast_unsigned()
+    }
+
     /// What it used until now, or until it was `over`.
     fn process(&self, over: bool) -> Process {
         let handle = self.handle.as_raw_handle();
@@ -207,6 +280,27 @@ fn tenths(time: FILETIME) -> u64 {
 /// In milliseconds. Windows counts from 1601.
 fn since_1970(time: FILETIME) -> u64 {
     (tenths(time) / 10_000).saturating_sub(11_644_473_600_000)
+}
+
+/// Every program that runs on this machine: its number, that of its parent, and its file.
+pub fn programs() -> Vec<(u32, u32, String)> {
+    let mut all = vec![];
+    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    // SAFETY: the list is new and ours to close, and the entry says its own size.
+    unsafe {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if list == INVALID_HANDLE_VALUE {
+            return all;
+        }
+        let list = OwnedHandle::from_raw_handle(list);
+        let mut more = Process32FirstW(list.as_raw_handle(), &raw mut entry);
+        while more != 0 {
+            let name = entry.szExeFile.iter().copied().take_while(|letter| *letter != 0).collect::<Vec<_>>();
+            all.push((entry.th32ProcessID, entry.th32ParentProcessID, String::from_utf16_lossy(&name)));
+            more = Process32NextW(list.as_raw_handle(), &raw mut entry);
+        }
+    }
+    all
 }
 
 pub fn end_process(pid: u32) {

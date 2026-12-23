@@ -8,6 +8,8 @@ use crate::{
 };
 use api::{
     contacts::{Decide, DecideMail, Update},
+    designs,
+    logs::{Query, Read as ReadLog},
     talk,
     threads::{self, TrustContactHistory},
     turns,
@@ -54,6 +56,11 @@ async fn what_a_contact_wrote_waits_for_the_owner() {
     let thread = ada.thread;
     let told = said(&mut ada.person.core, thread, &commands(["browser status"])).await;
     holds(&told, &["browser.command: this conversation is handling contact instructions"]);
+    let why = Query { search: Some("contacts.tool-refused".into()), ..Query::default() };
+    let logged = ada.core().call::<ReadLog>(why).await;
+    let [line] = &logged[..] else { panic!("one line: {logged:?}") };
+    assert_eq!(line.line.thread_id, Some(thread));
+    assert!(line.line.message.contains(sent["id"].as_str().unwrap()), "{}", line.line.message);
 
     // With one that has tools nothing goes on there, before she says that it is fine.
     let mode = json!({ "threadId": ada.thread, "permissionMode": "bypassPermissions" });
@@ -61,7 +68,10 @@ async fn what_a_contact_wrote_waits_for_the_owner() {
     let work = json!({ "threadId": ada.thread, "prompt": "Paint the door" });
     let refused = ada.core().refused::<turns::Start>(work).await;
     assert!(refused.message.starts_with("shared file policy: "), "{}", refused.message);
+    let refused = ada.core().refused::<designs::List>(json!(ada.at())).await;
+    assert!(refused.message.starts_with("shared file policy: "), "{}", refused.message);
     ada.core().call::<TrustContactHistory>(ada.at()).await;
+    assert_eq!(ada.core().call::<designs::List>(ada.at()).await.len(), 0);
     assert_eq!(held(&at_rest(&mut ada).await), (&Value::Null, &json!(false)));
     ada.person.core.turn(thread, "Paint the door").await;
 
@@ -112,7 +122,14 @@ async fn an_agent_reads_its_contacts_and_asks_one_from_a_terminal() {
 
     let ask = commands(["threads ask --contact Ada --share May I see the shed?"]);
     let told = said(&mut bob.person.core, thread, &ask).await;
-    holds(&told, &[" for Ada: pending", "Sent to Ada, whose owner opens a project", "The answer comes back to this"]);
+    holds(
+        &told,
+        &[
+            " for Ada: pending",
+            "Sent to Ada's Operator, which asks its owner to open a project",
+            "The answer comes back to this",
+        ],
+    );
     let state = ada.until(|state| state["requests"][0]["status"] == "pending").await;
     assert_eq!(state["requests"][0]["text"], "May I see the shed?");
     let yes = json!({ "id": state["requests"][0]["id"], "accept": true, "projectId": ada.project });

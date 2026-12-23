@@ -1,8 +1,14 @@
 //! The plans whose provider is asked with the login that another agent keeps.
 
 use super::{Machine, look, of, used, write};
-use crate::{accounts::add, core::script};
-use api::{accounts::QuotaStatus, gateway, installs};
+use crate::{
+    accounts::add,
+    core::{script, soon},
+};
+use api::{
+    accounts::{self, QuotaStatus},
+    gateway, installs,
+};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -107,10 +113,32 @@ async fn claude_code_answers_where_it_has_no_file() {
     let core = machine.core().await;
     add(&core, "claude", true).await;
     let quotas = look(&core).await;
-    let is_ready = |quota: &&api::accounts::Quota| quota.provider_id == "claude" && quota.status == QuotaStatus::Ready;
+    let is_ready = |quota: &&accounts::Quota| quota.provider_id == "claude" && quota.status == QuotaStatus::Ready;
     let row = quotas.iter().find(is_ready).unwrap_or_else(|| panic!("{quotas:?}"));
     assert_eq!(used(row), [("5 hours", 9.0)]);
     assert_eq!(machine.asked("/api/oauth"), 0);
+    core.stop().await;
+}
+
+/// The server has renewed the login as it answers, and the old one is worth nothing any more.
+#[tokio::test]
+async fn claude_code_writes_down_a_login_it_was_renewing_before_it_ends() {
+    let machine = Machine::new().await;
+    fs::remove_file(machine.folder.path().join("home/.claude/.credentials.json")).unwrap();
+    let answer = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "cedar_ember",
+        "response": { "rate_limits_available": true, "rate_limits": {} } } });
+    let login = machine.folder.path().join("renewed");
+    let program = format!(
+        r#"while read -r line; do case "$line" in *get_usage*) echo '{answer}';; esac; done
+        sleep 0.5
+        echo new > "{}""#,
+        login.display()
+    );
+    script(&machine.folder.path().join("bin/claude"), &program);
+    let core = machine.core().await;
+    add(&core, "claude", true).await;
+    look(&core).await;
+    soon("the login is written", async || fs::read_to_string(&login).is_ok_and(|text| text.trim() == "new")).await;
     core.stop().await;
 }
 
@@ -130,5 +158,37 @@ async fn a_gateway_that_gives_no_quotas_says_why() {
     // The key goes to no other address than the one its owner gave.
     machine.web.give("/moved/v1/quotas", 302, json!({}));
     assert_eq!(said("http://gateway.example/moved").await, "Douane quotas could not reach the configured API URL.");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_is_read_of_somebody_who_left_is_nobodys() {
+    let machine = Machine::new().await;
+    let home = machine.folder.path().join("home/.codex");
+    let is = |email: &str| write(&home.join("who.json"), &json!({ "account": { "email": email } }));
+    is("one@example.com");
+    let core = machine.core().await;
+    let id = core.account("codex").await.unwrap().id;
+    let check = async || core.ask::<accounts::Check>(json!({ "accountId": id, "refresh": true })).await;
+    let first = check().await;
+
+    // Another person signs in with the agent itself while the plan of the one before is read.
+    fs::write(home.join("hold"), "").unwrap();
+    let client = core.client.clone();
+    let meanwhile = async {
+        soon("the plan is asked for", async || home.join("held").exists()).await;
+        is("two@example.com");
+        let window = json!({ "usedPercent": 7, "windowDurationMins": 300, "resetsAt": 4_070_908_800_i64 });
+        write(&home.join("limits.json"), &json!({ "rateLimits": { "primary": window } }));
+        let second = check().await;
+        fs::remove_file(home.join("hold")).unwrap();
+        second
+    };
+    let params = accounts::QuotasParams::default();
+    let (quotas, second) = tokio::join!(client.call::<accounts::Quotas>(&params), meanwhile);
+    assert_eq!(second.identity.as_deref(), Some("two@example.com"));
+    assert_ne!(first.login_revision, second.login_revision);
+    assert!(used(of(&quotas.unwrap(), "codex")).is_empty(), "nothing is known yet of the new one");
+    assert_eq!(used(of(&look(&core).await, "codex")), [("5 hours", 7.0)]);
     core.stop().await;
 }

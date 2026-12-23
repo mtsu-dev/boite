@@ -54,6 +54,9 @@ async fn a_phone_reads_the_work_and_no_key() {
     };
     idea(&draft).await.unwrap();
     let refused = idea(&hidden).await.unwrap_err();
-    assert!(refused.starts_with("A paired device reads only inside the project"), "{refused}");
+    assert!(
+        refused.starts_with("a paired device reads only inside the thread's project or its worktrees, not "),
+        "{refused}"
+    );
     core.stop().await;
 }

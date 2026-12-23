@@ -16,8 +16,6 @@ const GAP: u32 = 8;
 const LABEL: u32 = 22;
 /// How large a dot of a letter is.
 const DOT: u32 = 2;
-/// A window has something in it once one of these many pixels of it is not black.
-const LOOKED_AT: usize = 65_536;
 
 pub fn size(picture: &RgbImage) -> Size {
     Size { width: picture.width(), height: picture.height() }
@@ -29,12 +27,6 @@ pub fn longest(asked: Option<u32>) -> Result<u32> {
         ..=LARGEST => Ok(asked.unwrap_or(USUAL)),
         _ => Err(Error::Invalid(format!("max: expected 0 to {LARGEST} pixels"))),
     }
-}
-
-/// What a window that the machine draws past us looks like: a game that has the whole screen, a protected film.
-pub fn is_black(picture: &RgbImage) -> bool {
-    let step = (picture.pixels().len() / LOOKED_AT).max(1);
-    picture.pixels().step_by(step).all(|pixel| pixel.0.iter().all(|part| *part <= 8))
 }
 
 /// The size it has once its longest side fits. It never grows, and 0 leaves it as it is.
@@ -87,9 +79,13 @@ pub fn png(picture: &RgbImage) -> Result<Vec<u8>> {
 }
 
 pub fn jpeg(picture: &RgbImage, quality: u8) -> Result<String> {
+    Ok(BASE64_STANDARD.encode(jpeg_bytes(picture, quality)?))
+}
+
+pub fn jpeg_bytes(picture: &RgbImage, quality: u8) -> image::ImageResult<Vec<u8>> {
     let mut bytes = vec![];
     picture.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, quality))?;
-    Ok(BASE64_STANDARD.encode(bytes))
+    Ok(bytes)
 }
 
 pub fn thumbnail(picture: RgbImage) -> Result<Thumbnail> {
@@ -211,13 +207,5 @@ mod tests {
         // Below the last there is a label, and beside it nothing.
         assert!(whole.pixels().any(|pixel| pixel.0 == [235; 3]));
         assert_eq!(middle(5).0, [32; 3]);
-    }
-
-    #[test]
-    fn a_black_window_is_told_from_a_dark_one() {
-        let mut picture = RgbImage::from_pixel(300, 200, Rgb([6; 3]));
-        assert!(is_black(&picture));
-        picture.put_pixel(150, 100, Rgb([40, 0, 0]));
-        assert!(!is_black(&picture));
     }
 }

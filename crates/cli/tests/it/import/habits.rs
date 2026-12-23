@@ -1,0 +1,113 @@
+//! What a mochi had beside its profile: its desk, what its person answered it, its nights, and what it was made of.
+
+use super::{
+    Before,
+    kept::a_mochi,
+    logged,
+    next::{MINUTE, all_here},
+};
+use crate::core::{Core, Folder};
+use api::{
+    Time,
+    merges::Undo,
+    mochis::{Get, GetParams, Origin, Standing},
+    notebooks::{ListTidies, UndoTidy},
+    questions::Ask,
+};
+use serde_json::json;
+
+#[tokio::test]
+async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [own, started, given, gone] = [1, 2, 3, 4].map(|number| before.thread(number, 900 - number));
+    let id = a_mochi(&before, own);
+    let now = Time::now().0;
+    before.turn(own, 1, "done", "good morning");
+    // Nothing wakes it here, so that nothing more is unread.
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    before.keep(&format!("agents:unread:{own}"), &json!(3));
+    let url = "https://github.com/o/r/pull/7";
+    let pull = json!({ "number": 7, "url": url, "state": "open", "checks": "passing" });
+    // The Boite of some time ago only said since when.
+    let desk = json!({
+        (started.to_string()): { "at": 5, "origin": "started", "pr": pull, "below": {} },
+        (given.to_string()): { "at": 6, "origin": "followed", "owner": true, "lent": true, "pr": null, "below": {} },
+        (gone.to_string()): 7,
+    });
+    before.keep(&format!("resident-follow:{id}"), &desk);
+    before.keep("agents:entrusted", &json!([{ "threadId": given, "agentId": id, "objective": "Mend it.", "at": 6 }]));
+    before.db.execute("DELETE FROM threads WHERE id = ?1", [gone.to_string()]).unwrap();
+    let card = json!({ "id": format!("qst_{:020}", 1), "title": "Publish?", "lines": ["site:ink.dev"],
+        "notDone": "The mail.", "answer": "later", "answeredAt": now - MINUTE });
+    before.keep(&format!("agents:decisions:{id}"), &json!({ "decisions": [card], "refusedAlone": ["Send mail"] }));
+    let night = json!({ "at": 9, "status": "done", "note": "Two lines became one.", "files": ["MEMORY.md"],
+        "backup": "/copies/9" });
+    before.keep(&format!("agents:tidy:{id}"), &json!({ "end": 9, "tried": 9, "notes": [night] }));
+    let handoff = json!({ "by": "user", "note": "Look at the ink first", "turnId": null });
+    before.keep(&format!("agents:handoff:{own}"), &handoff);
+    before.left();
+
+    let mut core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let shown = core.call::<Get>(GetParams::default()).await;
+    let on_desk = |thread| shown.watches.iter().find(|watch| watch.thread_id == thread);
+    let (started, given) = (on_desk(started).expect("it started it"), on_desk(given).expect("it was given it"));
+    assert_eq!((started.origin, started.since, given.origin), (Origin::Started, Time(5), Origin::Entrusted));
+    assert_eq!((shown.watches.len(), shown.entrusted.len()), (2, 1));
+    assert_eq!(shown.entrusted[0].objective, "Mend it.");
+    assert_eq!(shown.status[0].unread, 3);
+    let about = json!({ "agentId": id });
+    let nights = core.ask::<ListTidies>(about.clone()).await;
+    assert!(json!(nights).to_string().contains("Two lines became one."), "{nights:?}");
+    let why = core.refused::<UndoTidy>(about).await.message;
+    assert!(why.ends_with("its files as they were are in /copies/9"), "nothing here says what it changed: {why}");
+    let same = json!({ "threadId": own, "text": "Publish?",
+        "decision": { "lines": ["site:ink.dev"], "notDone": "The mail." } });
+    let why = core.refused::<Ask>(same).await.message;
+    assert!(why.contains("the user answered Not yet to this same card"), "{why}");
+
+    core.turn(own, "and now").await;
+    let told = core.last_words(own).await;
+    assert!(told.contains("Look at the ink first"), "its new session is told what it was to be told: {told}");
+    core.stop().await;
+    assert!(logged(&folder).contains("1 conversations left the desks of the mochis"));
+}
+
+/// The one that it was made of is as it was, and has what came on the desk since.
+#[tokio::test]
+async fn a_merge_that_was_made_there_can_be_undone_here() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [own, other, followed] = [1, 2, 3].map(|number| before.thread(number, 900 - number));
+    let id = a_mochi(&before, own);
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    let [old, session] = ["profile", "session"].map(|kind| format!("agt_{kind}_{:020}", 2));
+    let copy = "INSERT INTO agent_entities SELECT kind, ?1, revision, created_at, updated_at,
+        json_set(data, '$.id', ?1, '$.name', 'Bit', '$.status', 'archived') FROM agent_entities WHERE kind = 'profile'";
+    before.db.execute(copy, [&old]).unwrap();
+    before.entity("session", &session, json!({ "agentId": old, "threadId": other }));
+    before.set(other, &format!("agent_session_id = '{session}', archived = 1"));
+    let from = json!({ "agentId": old, "name": "Bit", "status": "active", "threadId": other });
+    let merge = json!({ "v": 1, "at": 5, "agentId": id, "into": old, "from": [from], "triggers": [], "entrusted": [],
+        "follows": [] });
+    before.keep(&format!("agents:merge:{id}"), &merge);
+    let desk =
+        json!({ (followed.to_string()): { "at": 6, "origin": "followed", "owner": true, "pr": null, "below": {} } });
+    before.keep(&format!("resident-follow:{id}"), &desk);
+    before.left();
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let shown = core.call::<Get>(GetParams::default()).await;
+    let merged = shown.status.iter().find(|status| status.agent_id.to_string() == id).unwrap().merged.clone();
+    let merged = merged.expect("it was made of another one");
+    assert_eq!((merged.at, &*merged.from[0].name, merged.undo), (Time(5), "Bit", None));
+    core.ask::<Undo>(json!({ "agentId": id })).await;
+    let shown = core.call::<Get>(GetParams::default()).await;
+    let standing = |id: &String| shown.profiles.iter().find(|own| own.id.to_string() == *id).unwrap().own.status;
+    assert_eq!((standing(&id), standing(&old)), (Standing::Archived, Standing::Active));
+    let mut follow = shown.watches.iter().filter(|place| place.thread_id == followed);
+    assert!(follow.any(|place| place.agent_id.to_string() == old), "{:?}", shown.watches);
+    core.stop().await;
+}

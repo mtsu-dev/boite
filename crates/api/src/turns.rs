@@ -120,6 +120,9 @@ pub struct Execution {
     pub session_id: Option<String>,
     pub session_generation: u64,
     pub selection_version: u64,
+    /// `true` for one that was sent with choices of its own: what the conversation changes to is not for it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub frozen_selection: Option<bool>,
     /// The model that answered, when it is not the one asked for.
     #[serde(default, skip_serializing_if = "none")]
     pub effective_model: Option<String>,
@@ -129,9 +132,22 @@ pub struct Execution {
     /// `true` for a compaction nobody asked for.
     #[serde(default, skip_serializing_if = "none")]
     pub automatic: Option<bool>,
+    /// `true` for news that waits for the morning brief of a persistent agent.
+    #[serde(default, skip_serializing_if = "none")]
+    pub defer_notification: Option<bool>,
     /// `true` when another agent wrote to one at rest. It is a request of its own, whatever its operation says.
     #[serde(default, skip_serializing_if = "none")]
     pub opens_request: Option<bool>,
+    /// `true` for a look at what an agent had left running when it ended.
+    #[serde(default, skip_serializing_if = "none")]
+    pub background_recovery: Option<bool>,
+    /// The conversation of the agent that has what this turn was told, when it stopped it for a message that waited. A
+    /// later process may find that conversation as it was before.
+    #[serde(default, skip_serializing_if = "none")]
+    pub queued_input_session: Option<String>,
+    /// `true` when it was stopped for such a message and did not say that it had been.
+    #[serde(default, skip_serializing_if = "none")]
+    pub queued_input_interrupted: Option<bool>,
     /// The effort and the speed it began with, once others reached it on the way.
     #[serde(default, skip_serializing_if = "none")]
     pub started_on: Option<StartedOn>,
@@ -207,8 +223,9 @@ pub enum RetryKind {
 pub struct Recovery {
     pub turn_id: TurnId,
     pub kind: RecoveryKind,
-    #[serde(default, skip_serializing_if = "none")]
-    pub resets_at: Option<Time>,
+    /// `Some(None)` is a limit that nobody knows the end of.
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
+    pub resets_at: Option<Option<Time>>,
     #[serde(default, skip_serializing_if = "none")]
     pub detail: Option<String>,
 }

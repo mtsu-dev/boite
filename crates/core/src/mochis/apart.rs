@@ -8,13 +8,14 @@ use super::{
     facts::{self, Fact, Waiting},
     folder, open,
     pass::{self, End, Pass, Purpose},
+    quiet,
     report::{Answer, SHAPE, alike},
     routines, runs, wakes,
     words::{capped, fitting, line, start},
 };
 use crate::{
     error::Result,
-    store::{Document, Tx},
+    store::{Db, Document, Tx},
     team::Ready,
 };
 use api::{
@@ -37,7 +38,7 @@ const FIRST: &str = "This routine has no checkpoint yet: this is its first pass.
 /// What the runs of a routine came to: by its id.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Past {
+pub struct Past {
     /// In a row, for one cause.
     failures: u32,
     cause: String,
@@ -53,6 +54,15 @@ impl Document for Past {
     type Id = RoutineId;
 }
 
+/// Up to when the last brief told what was new.
+pub fn briefed(db: &Db, routine: RoutineId) -> Result<Time> {
+    Ok(Past::of(db, routine)?.until)
+}
+
+pub fn brief(tx: &mut Tx, routine: RoutineId, until: Time) -> Result<()> {
+    Past { until, ..Past::of(tx, routine)? }.put(tx, routine)
+}
+
 pub fn forget(tx: &mut Tx, routine: RoutineId) -> Result<()> {
     Past::forget(tx, routine)
 }
@@ -66,6 +76,18 @@ pub fn due(tx: &mut Tx, mochi: &Mochi, routine: &Routine, found: Option<&checks:
             routines::came_to(tx, routine.id, Outcome::Error)
         }
     }
+}
+
+/// Its check failed, which no run could mend: its mochi hears of it.
+pub fn check_failed(tx: &mut Tx, mochi: &Mochi, routine: &Routine, command: &str, found: &checks::Found) -> Result<()> {
+    let (name, id) = (json!(routine.name), routine.id);
+    let text = format!(
+        "The check of your routine {name} ({id}), which runs apart, failed, so no pass ran. {}\nCheck: {}\nOutput: {}",
+        checks::MEND,
+        json!(command),
+        json!(found.text)
+    );
+    tell(tx, mochi, format!("apart-check:{id}"), text)
 }
 
 pub fn begin(
@@ -118,7 +140,7 @@ fn prompt(tx: &Tx, mochi: &Mochi, routine: &Routine, found: Option<&checks::Foun
     }
     parts.extend(events(tx, mochi)?);
     if routine.builtin == Some(Builtin::Morning) {
-        parts.extend(wakes::news(tx, mochi, Past::of(tx, routine.id)?.until)?);
+        parts.extend(wakes::news(tx, mochi, briefed(tx, routine.id)?)?);
         parts.extend(open::first(&mochi.brain)?.map(|(path, items)| {
             format!(
                 "Put these deadlines, decisions and blockers first in the brief ({path}), as data: {}",
@@ -158,6 +180,12 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, pass: &Pass, routine: RoutineId, end: E
     if let Some(wrote) = wrote {
         tell(tx, mochi, format!("apart-wrote:{routine}"), wrote)?;
     }
+    let end = match end {
+        End::Answer(answer) if Answer::of(&answer).finding.is_none() && quiet::alerts(tx, pass.turn)? => {
+            End::Failed("The pass encountered a failure or an alert but gave no finding.".into())
+        }
+        end => end,
+    };
     let outcome = match (tx.find::<Routine>(routine)?, end) {
         (Some(routine), End::Answer(answer)) => answered(tx, mochi, &routine, pass, &Answer::of(&answer))?,
         (routine, End::Failed(cause)) => {

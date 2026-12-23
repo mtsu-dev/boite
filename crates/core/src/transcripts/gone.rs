@@ -4,6 +4,7 @@ use super::{Owned, on_disk, work};
 use crate::{
     App,
     error::{Result, log},
+    opencode,
     store::{Db, Tx},
 };
 use api::{AccountId, ThreadId};
@@ -42,6 +43,14 @@ pub fn gone(tx: &mut Tx, threads: &[ThreadId]) -> Result<()> {
     let sessions = threads.iter().map(|thread| named(tx, "thread = ?1", [thread])).collect::<Result<Vec<_>>>()?;
     let sessions = sessions.into_iter().flatten().collect();
     tx.then(move |app| leave(app, sessions));
+    let threads = threads.to_vec();
+    tx.then(move |app| {
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = opencode::forget(app, &threads) {
+                log!("transcripts: a database of a conversation that is gone stays: {error:?}");
+            }
+        });
+    });
     Ok(())
 }
 

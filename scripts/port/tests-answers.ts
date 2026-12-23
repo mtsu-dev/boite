@@ -3,7 +3,7 @@
  * messages from the rows of the journal, which are what a client receives. What is not here is `inside`.
  */
 import { Database } from 'bun:sqlite';
-import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Attachment, Message, MessagePart, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
@@ -155,8 +155,8 @@ function answers(far: Far): Answers {
   const projects = () => now('projects.list', {});
   const providers = () => now('providers.list', {}).loaded;
   const processes = (threadId: string): ProcessRecord[] => now('trace.get', { threadId }).filter((one) => one.exitedAt === null);
-  /** The agent that a conversation has now, without the one of `FIXTURE`. */
-  const agents = (id: string): number => rows("SELECT data FROM runs WHERE id = ? AND data ->> '$.session.program' != ''", id).length;
+  /** The agent that a conversation has now. */
+  const agents = (id: string): number => rows('SELECT data FROM runs WHERE id = ?', id).length;
   const contacts = () => {
     const state = now('contacts.get', {});
     // The name that `invite` gives a machine leads where the address of the test does.
@@ -461,27 +461,25 @@ export function coreOf(far: Far): unknown {
   return part('');
 }
 
-/** The key that the core signs with, as every library reads it: the secret half alone, after 16 bytes that say its kind. */
-export function keyOf(dataDir: string): KeyObject {
-  const { own } = JSON.parse(readFileSync(join(dataDir, 'keys.json'), 'utf8')) as { own: string };
-  const key = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(own, 'base64').subarray(16, 48)]);
-  return createPrivateKey({ key, format: 'der', type: 'pkcs8' });
-}
+/** What makes 32 bytes the PKCS#8 of an Ed25519 key. */
+const ED25519 = Buffer.from('302e020100300506032b657004220420', 'hex');
 
 /**
- * What lets in the agents of a conversation, made as the core makes it (`crates/core/src/agent/door.rs`): the key is the
- * same for the agent that a test plays and for one that the core starts.
+ * The token of a conversation's agent, as `crates/core/src/agent/door.rs` makes it. A test speaks for agents that
+ * never ran: the door of theirs is opened here, and the core gives the same token to one that runs later.
  */
 function tokenFor(dataDir: string, thread: string): string {
+  const own = Buffer.from((JSON.parse(readFileSync(join(dataDir, 'keys.json'), 'utf8')) as { own: string }).own, 'base64');
+  const seed = own.subarray(own.indexOf(ED25519.subarray(-4)) + 4).subarray(0, 32);
+  const key = createPrivateKey({ key: Buffer.concat([ED25519, seed]), format: 'der', type: 'pkcs8' });
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const tokenOf = (since: number) => hash(sign(null, Buffer.from(`agent ${thread} ${since}`), key).toString('base64'));
   const journal = new Database(join(dataDir, 'boite.db'));
   try {
     journal.run('PRAGMA busy_timeout = 5000');
-    const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
-    const known = journal.query('SELECT since FROM doors WHERE thread = ?1').get(thread) as { since: number } | null;
-    const since = known?.since ?? Date.now();
-    const token = hash(sign(null, Buffer.from(`agent ${thread} ${since}`), keyOf(dataDir)).toString('base64'));
-    if (known === null) journal.query('INSERT INTO doors (thread, key, since) VALUES (?1, ?2, ?3)').run(thread, hash(token), since);
-    return token;
+    const now = Date.now();
+    journal.query('INSERT INTO doors (thread, key, since) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING').run(thread, hash(tokenOf(now)), now);
+    return tokenOf((journal.query('SELECT since FROM doors WHERE thread = ?1').get(thread) as { since: number }).since);
   } finally {
     journal.close();
   }

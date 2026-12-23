@@ -8,19 +8,29 @@
 //! [routine](routines) is a timer that tells it one, and a conversation of its [desk](desk) that ends tells it
 //! another. Where a turn of its own is over, [`ended`](wakes::ended) says what comes of it.
 
+pub mod afar;
+mod allowed;
 mod alone;
 mod apart;
 pub mod away;
+mod builtin;
 mod cards;
 mod checks;
 mod copies;
 mod decisions;
 mod desk;
+mod domains;
 mod facts;
 mod folder;
 mod followed;
+pub mod former;
+mod given;
+mod guide;
+mod held;
+mod household;
 pub mod mail;
 mod memory;
+mod merge;
 pub mod moved;
 mod notebooks;
 mod notes;
@@ -28,6 +38,7 @@ mod open;
 mod pass;
 mod pictures;
 mod profile;
+mod quiet;
 mod quotes;
 pub mod remote;
 mod report;
@@ -39,6 +50,7 @@ mod schedule;
 mod session;
 mod settings;
 mod shelf;
+mod state;
 mod task;
 mod tidy;
 mod told;
@@ -46,22 +58,33 @@ pub mod triggers;
 mod view;
 mod wakes;
 
+pub use allowed::{check as check_route, check_pick, may_run, may_run_afar};
 pub use alone::said_go;
+pub use builtin::{ensure, operator};
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
-pub use facts::Fact;
+pub use facts::{Fact, hears, taken_up, tell, untell, untold};
+pub use given::{End, over as goal_over, put_away};
+pub use guide::guide;
+pub use held::{Source, holds};
+pub use household::{revoke, uses};
+pub use merge::absent;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
-pub use profile::{check_pick, may_run, revoke, set_limits, uses};
+pub use profile::{archive, set_limits};
+pub use resident::closed;
 pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
 pub use told::{before_prompt, compacted};
-pub use wakes::consider;
+pub use wakes::{consider, consider_all};
+
+use household::{Household, household, put_household, root};
 
 use crate::{
-    error::{Error, Result, refuse},
+    App,
+    error::{Error, Result, log, refuse},
     router::Routes,
     store::{Db, Row, Tx},
     words,
@@ -69,9 +92,9 @@ use crate::{
 use api::{
     MochiId, ThreadId, Time, mochi_settings as setting,
     mochis::{
-        Approve, Changed, Config, Configure, Create, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant, Limits,
-        NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Root, Save, SaveBrain, Selection, Session, SetAvatar,
-        SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
+        Approve, Changed, Config, Configure, Create, Draft, Ensure, Entrust, Get, GetBrain, GetConfig, GetPicture,
+        Grant, NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Reset, Save, SaveBrain, Selection, Session,
+        SetAvatar, SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
     },
     notebooks::{self as notebook, Note},
     residents,
@@ -113,6 +136,11 @@ impl Mochi {
         &self.profile.own.name
     }
 
+    /// Its settings, once somebody changed one.
+    fn own_config(&self) -> Option<Config> {
+        self.config.clone()
+    }
+
     pub fn thread(&self) -> ThreadId {
         self.session.thread_id
     }
@@ -147,7 +175,9 @@ fn route_named(id: &str, name: &str, route: &Selection) -> team::Profile {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Get>(view::snapshot);
-    routes.write::<Save>(profile::save);
+    routes.call::<Save, _>(builtin::save);
+    routes.call::<Ensure, _>(ensure);
+    routes.call::<Reset, _>(builtin::reset);
     routes.call::<Create, _>(cards::create);
     routes.write::<Approve>(cards::approve);
     routes.write::<Open>(|tx, asked| profile::open(tx, asked.agent_id));
@@ -163,10 +193,13 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SaveBrain>(folder::save);
     routes.write::<SetRoot>(folder::move_all);
     routes.write::<Note>(folder::note);
-    routes.write::<PutOnDesk>(desk::watch);
-    routes.write::<Entrust>(desk::entrust);
+    routes.call::<PutOnDesk, _>(desk::watch);
+    routes.write::<Entrust>(given::entrust);
     routes.write::<Tell>(facts::from_outside);
     remote::routes(routes);
+    merge::routes(routes);
+    routes.read::<api::domains::List>(domains::list);
+    routes.write::<api::domains::Save>(domains::save);
     triggers::routes(routes);
     mail::routes(routes);
     routes.write::<routine::Save>(routines::save);
@@ -188,10 +221,11 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<setting::Request, _>(settings::request);
     routes.call::<setting::Apply, _>(settings::apply);
     routes.read::<residents::View>(resident::view);
-    routes.read::<residents::List>(resident::list);
-    routes.read::<residents::Read>(resident::read);
+    routes.call::<residents::List, _>(resident::list);
+    routes.call::<residents::Read, _>(resident::read);
     routes.call::<residents::Act, _>(resident::act);
-    routes.write::<residents::Answer>(resident::answer);
+    routes.call::<residents::Answer, _>(resident::answer);
+    routes.call::<residents::Send, _>(afar::send);
 }
 
 /// A turn is over. Whether its person is to hear of it, which is always so for one that no mochi made.
@@ -214,6 +248,7 @@ pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 pub fn rested(tx: &mut Tx, turn: &Turn) -> Result<()> {
     match of_thread(tx, turn.thread_id)? {
         Some(mochi) => {
+            state::count(tx, turn)?;
             tidy::rested(tx, &mochi)?;
             wakes::rested(tx, &mochi)
         }
@@ -223,6 +258,12 @@ pub fn rested(tx: &mut Tx, turn: &Turn) -> Result<()> {
 
 /// A conversation changed. It is shown with the mochi whose it is, or whose desk it is on.
 pub fn thread_changed(thread: &Thread, tx: &mut Tx) {
+    if thread.agent_session_id.is_some()
+        && !thread.unread
+        && let Err(error) = state::read(tx, thread.id)
+    {
+        log!("{}: what was read is not counted: {error:?}", thread.id);
+    }
     let on_desk = "SELECT 1 FROM desk WHERE thread = ?1 LIMIT 1";
     if thread.agent_session_id.is_some() || tx.one::<i64>(on_desk, [thread.id]).is_ok_and(|row| row.is_some()) {
         tx.mochis_changed();
@@ -241,7 +282,22 @@ pub fn reached(tx: &mut Tx, from: ThreadId, to: &Thread, how: Origin) -> Result<
 
 /// Whether one conversation is that of a mochi, which leads the other, whatever that one allows to agents.
 pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
-    Ok(of_thread(db, from)?.is_some() && resident::leads(db, to)?)
+    of_thread(db, from)?.map_or(Ok(false), |mochi| resident::leads(db, &mochi, to))
+}
+
+/// The core starts, and no conversation goes on yet.
+pub fn start(app: &'static App) -> Result<()> {
+    merge::start(app)?;
+    builtin::start(app)
+}
+
+/// The conversation of an archived mochi comes back with it.
+pub fn bring_back(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let is_away = |mochi: &Mochi| mochi.profile.own.status == Standing::Archived && mochi.profile.builtin.is_none();
+    let Some(mochi) = of_thread(tx, thread)?.filter(is_away) else { return Ok(()) };
+    let own = Draft { status: Standing::Active, ..mochi.profile.own.clone() };
+    let config = mochi.own_config();
+    profile::rewrite(tx, mochi, own, config).map(drop)
 }
 
 /// The mochi that lives in a conversation.
@@ -277,6 +333,9 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
         };
     };
     if let Some(mochi) = of_thread(db, pass::reader(db, thread)?)? {
+        if who.agent_id.is_some_and(|id| id != mochi.profile.id) {
+            refuse!({ "field": "agentId" }, "agentId: a mochi acts for itself only");
+        }
         return Ok(mochi);
     }
     if let Some(above) = db.get::<Thread>(thread)?.parent_thread_id
@@ -285,14 +344,6 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
         refuse!("This conversation works for a mochi and speaks only through its answer: put it in your report.");
     }
     refuse!("{thread} is no mochi's thread")
-}
-
-/// The one that an agent names, or its own.
-fn meant(db: &Db, thread: ThreadId, named: Option<&str>) -> Result<Mochi> {
-    match named.filter(|name| !name.trim().is_empty()) {
-        Some(name) => by_name(db, name),
-        None => called(db, Who { thread_id: Some(thread), agent_id: None }),
-    }
 }
 
 /// By its id, or by a name that only one has.
@@ -309,32 +360,6 @@ fn by_name(db: &Db, name: &str) -> Result<Mochi> {
     }
 }
 
-/// What is the same for all of them.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Household {
-    limits: Limits,
-    grants: Vec<Grant>,
-    /// The folder a person chose for their folders.
-    root: Option<PathBuf>,
-}
-
-fn household(db: &Db) -> Result<Household> {
-    db.document("mochis")
-}
-
-fn put_household(tx: &mut Tx, household: &Household) -> Result<()> {
-    tx.mochis_changed();
-    tx.put_document("mochis", household)
-}
-
-fn root(db: &Db, app: &crate::App) -> Result<Root> {
-    let chosen = household(db)?.root;
-    let custom = chosen.is_some();
-    let path = chosen.unwrap_or_else(|| app.dir.join("agent-workspaces"));
-    Ok(Root { path: path.to_string_lossy().into_owned(), custom })
-}
-
 /// One that comes from the Boite before this one.
 pub struct Former {
     pub profile: Profile,
@@ -349,12 +374,14 @@ pub struct Former {
     pub mailboxes: Vec<mail::Former>,
     /// What it was yet to be told.
     pub facts: Vec<Fact>,
+    pub habits: former::Habits,
 }
 
 /// Unless it `goes_on` here, its routines and what wakes it wait for a person to turn them on: that Boite may still run
 /// them.
 pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
-    let Former { profile, session, config, routines, brain, grants, remotes, triggers, mailboxes, facts } = former;
+    let Former { profile, session, config, routines, brain, grants, remotes, triggers, mailboxes, facts, habits } =
+        former;
     let id = profile.id;
     if tx.find::<Mochi>(profile.id)?.is_some() {
         return Ok(());
@@ -363,8 +390,10 @@ pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
     if household.grants.is_empty() {
         put_household(tx, &Household { grants, ..household })?;
     }
-    tx.put(&Mochi { profile, session, config, brain })?;
+    let mochi = Mochi { profile: builtin::beside(tx, profile)?, session, config, brain };
+    tx.put(&mochi)?;
     tidy::arm(tx)?;
+    habits.take_over(tx, &mochi)?;
     remotes.into_iter().try_for_each(|former| remote::take_over(tx, former, goes_on))?;
     triggers.into_iter().try_for_each(|former| triggers::take_over(tx, former, goes_on))?;
     mailboxes.into_iter().try_for_each(|former| mail::take_over(tx, former, goes_on))?;
@@ -374,7 +403,7 @@ pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
         tx.put(&routine)?;
         next_at.map_or(Ok(()), |_| routines::arm(tx, &routine))?;
     }
-    if goes_on { facts.into_iter().try_for_each(|fact| facts::tell(tx, id, fact)) } else { Ok(()) }
+    if goes_on { facts.into_iter().try_for_each(|fact| tell(tx, id, fact)) } else { Ok(()) }
 }
 
 /// What a change tells the clients, once however many mochis it touched.

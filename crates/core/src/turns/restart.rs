@@ -4,13 +4,15 @@
 //! [cut](super::ends::End::Cut), and goes on by itself only if that was an accident, and a recent one.
 
 use super::{
+    check,
     ends::Again,
-    last, prepare, pump, read_letters, resume,
+    has_running, last, prepare, pump, put_prompt, read_letters, resume,
     run::Run,
-    session::{follow, lost, wake},
+    session::{agent::Agent, follow, lost, wake},
+    work_lost,
 };
 use crate::{
-    App,
+    App, background,
     error::{Result, log},
     goals, import, moves, pulls,
     store::Tx,
@@ -19,10 +21,11 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    threads::Thread,
+    threads::{BackgroundEnd, BackgroundRecord, Thread},
     turns::{HoldReason, QueueHold, Retry, Turn},
 };
 use host::Status;
+use serde_json::json;
 use std::{collections::HashMap, time::Duration};
 
 /// A turn waits for a person after an absence this long: what it was about may be long settled.
@@ -40,6 +43,10 @@ pub struct Arrival {
     pub is_closed: bool,
     /// What it had planned for the last turn.
     pub retry: Option<Retry>,
+    /// What a person answered its agent, which never heard it.
+    pub answers: Vec<String>,
+    /// What its agent had running at rest or in a turn.
+    pub work: Vec<BackgroundRecord>,
 }
 
 /// The core ends and its agents with it. The next one finds each conversation as it is now.
@@ -72,6 +79,9 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let again = if recent && !closed { Again::AfterCrash } else { Again::IfAsked };
         match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
             Some((status, run)) => {
+                if let Err(error) = Agent::has_servers(app, &run) {
+                    log!("{thread}: its MCP servers are not known: {error:?}");
+                }
                 app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
             }
             // It had nothing to do. What waits for it starts another.
@@ -98,13 +108,19 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
 
 /// A conversation of the Boite before this one goes on with all that was under way in it, as [after](recover) any other
 /// absence. It is called once the whole of it is here, in the change that says so.
-pub fn came_in(tx: &mut Tx, thread: ThreadId, Arrival { is_recent, is_closed, retry }: Arrival) -> Result<()> {
+pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
+    let Arrival { is_recent, is_closed, retry, answers, mut work } = arrival;
     if !is_recent || is_closed {
         hold_old_prompts(tx, Some(thread))?;
     }
     goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;
     workflows::came_in(tx, thread, is_recent && !is_closed)?;
+    let (left, was_at_rest) = (background::names(&work), !has_running(tx, thread)?);
+    background::lose(tx, thread, &mut work, vec![], BackgroundEnd::CoreRestarted)?;
     lost(tx, thread, UPDATED, if is_recent && !is_closed { Again::AfterCrash } else { Again::IfAsked })?;
+    if was_at_rest && is_recent && !is_closed && !left.is_empty() {
+        work_lost(tx, thread, left)?;
+    }
     if let Some(retry) = retry.filter(|_| !is_closed)
         && let Some(turn) = last(tx, thread)?.filter(|turn| turn.id == retry.turn_id)
     {
@@ -116,7 +132,22 @@ pub fn came_in(tx: &mut Tx, thread: ThreadId, Arrival { is_recent, is_closed, re
     wake.map_or(Ok(()), |wake| timers::set(tx, &Timer::Wake(thread), wake.at))?;
     pulls::back(tx, thread)?;
     read_letters(tx, thread)?;
+    if !answers.is_empty() {
+        unheard(tx, thread, answers.join("\n\n"), is_recent && !is_closed)?;
+    }
     pump(tx, thread)
+}
+
+/// What a person answered goes as a prompt after what is under way, or waits for them to say so.
+fn unheard(tx: &mut Tx, thread: ThreadId, prompt: String, goes: bool) -> Result<()> {
+    if let Err(error) = check(tx, &tx.get(thread)?, None) {
+        log!("import: an answer to the agent of {thread} stays there: {}", error.problem().message);
+        return Ok(());
+    }
+    let asked = serde_json::from_value(json!({ "threadId": thread, "prompt": prompt }))?;
+    let turn = put_prompt(tx, asked, "", None, None)?;
+    let hold = QueueHold { reason: HoldReason::CoreRestarted, since: tx.now };
+    if goes { Ok(()) } else { tx.edit(turn.id, |turn: &mut Turn| turn.queue_hold = Some(hold)).map(drop) }
 }
 
 /// Has a person say whether what waited through a long absence still goes, in `one` conversation or in all that are here.

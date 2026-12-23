@@ -1,5 +1,5 @@
 //! A conversation made ready while its first message is still being written: its folder or its worktree is there by the
-//! time the message is sent, and its [agent](warm) has begun. Nobody sees it before that.
+//! time the message is sent, and its [agent](prepared) has begun. Nobody sees it before that.
 //!
 //! Each connection has at most one, under a name it chose. Another selection replaces it, and it is taken away when the
 //! person thinks better of it, leaves, or does nothing for a while. One that is not there any more costs nothing but
@@ -12,7 +12,7 @@ use crate::{
     router::Ctx,
     threads::{self, Place},
     token,
-    turns::warm,
+    turns::prepared,
 };
 use api::{
     DONE, Done, ThreadId, Time,
@@ -95,7 +95,7 @@ pub async fn prepare(ctx: Ctx, asked: CreateParams) -> Result<Prepared> {
     let place = Place::make(app, &project, &asked).await?;
     let thread_id = place.thread;
     let thread = app.read(|view| threads::as_asked(view, app, Time::now(), (&asked, None), &place));
-    if let Err(error) = thread.and_then(|thread| warm::start(app, &thread)) {
+    if let Err(error) = thread.and_then(|thread| prepared::start(app, &thread)) {
         log!("{thread_id}: its agent starts with the first message: {error:?}");
     }
     let mut one = Some(One { id: id.clone(), choice, place });
@@ -114,7 +114,7 @@ pub async fn prepare(ctx: Ctx, asked: CreateParams) -> Result<Prepared> {
         sleep(LIFETIME).await;
         take_back(app, client, name).await;
         // It was sent, and nothing was said in it since.
-        warm::discard(app, thread_id).await;
+        prepared::discard(app, thread_id).await;
     });
     Ok(Prepared { preparation_id: id, thread_id })
 }
@@ -185,7 +185,7 @@ async fn take_back(app: &'static App, client: ClientId, id: String) {
 /// Nobody will work there.
 pub async fn give_up(app: &'static App, place: Place) {
     // Its folder cannot go under it everywhere.
-    warm::discard(app, place.thread).await;
+    prepared::discard(app, place.thread).await;
     place.give_up(app).await;
 }
 

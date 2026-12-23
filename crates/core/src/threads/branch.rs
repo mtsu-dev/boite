@@ -236,8 +236,8 @@ pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Resul
     let Some(commit) = worktrees::head(ctx.app, &project, &source.cwd).await? else {
         refuse!("{} has no commit to start from.", source.cwd);
     };
-    let start = Some(Start { commit, fallback: None });
-    let new = New { title: Some(source.title), start, branch: None };
+    let start = Some(Start { commit, fallback: None, diverged: None });
+    let new = New { start, branch: None };
     worktrees::add(ctx, &project, new, |tx, made| copy(tx, point, Some(made))).await
 }
 
@@ -291,6 +291,12 @@ fn copy_to(
         refuse!(
             { "threadId": source.id, "field": "threadId", "expected": "a conversation that is not incognito" },
             "An incognito conversation cannot be forked: the copy would outlive it."
+        );
+    }
+    if source.agent_session_id.is_some() {
+        refuse!(
+            { "threadId": source.id, "field": "threadId", "expected": "a conversation of a project" },
+            "The conversation of a mochi has no project to fork into."
         );
     }
     let from = source.id;

@@ -15,16 +15,14 @@ use api::{
     turns::TurnStatus,
 };
 use serde_json::json;
-use std::{env::consts::EXE_SUFFIX, fs, path::PathBuf};
+use std::{env::consts::EXE_SUFFIX, fs};
 
-/// Where Muse puts its programs.
-fn bin(folder: &Folder) -> PathBuf {
-    folder.path().join(if cfg!(windows) { "home/AppData/Local/Programs/muse" } else { "home/.local/bin" })
-}
+/// Where Muse puts itself.
+const BIN: &str = if cfg!(windows) { "home/AppData/Local/Programs/muse" } else { "home/.local/bin" };
 
 /// Puts a release of Muse in the home of the test, beside a launcher that is not to be started.
 fn install(folder: &Folder, release: &str, text: &str) {
-    let bin = bin(folder);
+    let bin = folder.path().join(BIN);
     let launcher = script(&bin.join("muse"), "exit 1");
     if cfg!(windows) {
         fs::rename(launcher, bin.join("muse.cmd")).unwrap();
@@ -85,8 +83,8 @@ done"#;
 
 /// An account of it that listed its models.
 async fn sign_in(core: &mut Core) -> AccountId {
-    let params = accounts::AddParams { provider_id: "muse".into(), label: "Mine".into(), use_default_location: false };
-    let account = core.call::<accounts::Add>(params).await;
+    let params = json!({ "providerId": "muse", "label": "Mine" });
+    let account = core.ask::<accounts::Add>(params).await;
     let of = || accounts::Named { account_id: account.id };
     core.call::<accounts::SignIn>(of()).await;
     let link = Some("https://muse.example/device?code=AB-12");
@@ -133,6 +131,8 @@ async fn the_whole_way_with_a_muse_of_this_test() {
     install(&folder, "1.4.14-R1", HOST);
     let mut core = Core::start(&folder).await;
     sign_in(&mut core).await;
+    let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
+    assert!(started.contains(" --no-session-log --disable-write --disable-shell"), "{started}");
 
     let thread = core.thread_with(&folder, "muse").await;
     let turn = core.prompt(thread.id, "write").await;
@@ -156,7 +156,7 @@ async fn the_whole_way_with_a_muse_of_this_test() {
     // Another release takes the place of the one that was found, while the core runs.
     let mut core = Core::start(&folder).await;
     // What runs on Windows can have another name, and cannot go.
-    let old = bin(&folder).join(format!("muse-bin-1.4.14-R1{EXE_SUFFIX}"));
+    let old = folder.path().join(format!("{BIN}/muse-bin-1.4.14-R1{EXE_SUFFIX}"));
     fs::rename(old, folder.path().join("old")).unwrap();
     install(&folder, "1.4.15-R1", HOST);
     core.subscribe(thread.id).await;

@@ -1,4 +1,4 @@
-//! Files the core writes for others to read.
+//! Files the core writes for others to read, and what a path is known by.
 
 use std::{
     fs::{self, File, Metadata, Permissions},
@@ -30,12 +30,19 @@ pub fn write_lasting(path: &Path, content: &[u8]) -> io::Result<()> {
 /// The same in a folder that is there, for a file that only this user can read.
 pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     let part = part(path);
-    let mut options = File::options();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(&part)?.write_all(content)?;
+    let mut file = host::private_file(&part)?;
+    file.set_len(0)?;
+    file.write_all(content)?;
+    drop(file);
     fs::rename(part, path)
+}
+
+/// Whether a write that was cut left this file, ours or one of the core before this one.
+pub fn is_part(name: &str) -> bool {
+    let Some((before, end)) = name.strip_prefix('.').and_then(|name| name.rsplit_once('.')) else { return false };
+    let is_random =
+        |(_, random): (&str, &str)| random.len() == 24 && random.bytes().all(|byte| byte.is_ascii_hexdigit());
+    end == "part" || (end == "tmp" && before.rsplit_once('.').is_some_and(is_random))
 }
 
 /// The same for a file that may be there: whoever could read it still can, and nobody else.
@@ -44,6 +51,19 @@ pub fn write_like(path: &Path, content: &[u8]) -> io::Result<()> {
     fs::create_dir_all(path.parent().unwrap_or(path))?;
     write_private(path, content)?;
     rights.map_or(Ok(()), |rights| fs::set_permissions(path, rights))
+}
+
+/// Writes the files that a process starts with, unless they are there. One that holds a secret is for this user alone.
+pub fn write_all(files: &[(String, String)], secret: impl Fn(&str) -> Option<String>) -> io::Result<()> {
+    for (path, text) in files {
+        let path = Path::new(path);
+        match secret(text) {
+            Some(text) => write_private(path, text.as_bytes())?,
+            None if fs::read_to_string(path).is_ok_and(|known| known == *text) => {}
+            None => write_whole(path, text)?,
+        }
+    }
+    Ok(())
 }
 
 /// Who may read and write a file. Git writes one anew without them: it only knows who may run it.
@@ -78,6 +98,11 @@ fn but_run_as(before: Permissions, _: &Permissions) -> Permissions {
 
 fn part(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{}.part", path.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// What all the spellings of a path have in common, for a disk that does not tell small letters from capitals.
+pub fn key(path: &str) -> String {
+    if cfg!(windows) { path.to_lowercase() } else { path.into() }
 }
 
 /// Copies a folder with all that is below. A link stays one, and leads where it led.

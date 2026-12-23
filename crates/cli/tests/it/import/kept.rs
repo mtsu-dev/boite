@@ -4,7 +4,10 @@ use super::{
     Before,
     next::{MINUTE, all_here},
 };
-use crate::core::{Core, Folder, soon, words as words_of};
+use crate::{
+    core::{Core, Folder, soon, words as words_of},
+    mochis_mail::google::Google,
+};
 use api::{
     Empty, ThreadId, Time, mochis, projects, questions,
     threads::ThreadParams,
@@ -14,9 +17,6 @@ use api::{
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::fs;
-
-#[cfg(unix)]
-use crate::mochis_mail::google::Google;
 
 const DAY: i64 = 24 * 60 * MINUTE;
 
@@ -83,13 +83,17 @@ async fn a_question_that_nobody_answered_still_waits() {
 pub(super) fn a_mochi(before: &Before, own: ThreadId) -> String {
     let [id, session] = ["profile", "session"].map(|kind| format!("agt_{kind}_{:020}", 1));
     before.set(own, &format!("agent_session_id = '{session}'"));
-    let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": null, "effort": null,
+    let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": "default", "effort": null,
         "permissionMode": "default" });
     let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
         "status": "active", "selection": route });
     before.entity("profile", &id, profile);
     before.entity("session", &session, json!({ "agentId": id, "threadId": own }));
-    before.keep(&format!("agents:runtime:{id}"), &json!({ "defaultRoute": route, "allowedRoutes": [] }));
+    let subagents = json!({ "enabled": true, "paused": false, "profiles": [] });
+    let mut allowed = route.clone();
+    allowed.as_object_mut().unwrap().extend([("id".into(), json!("default")), ("name".into(), json!("Default"))]);
+    let config = json!({ "defaultRoute": route, "allowedRoutes": [allowed], "subagents": subagents });
+    before.keep(&format!("agents:runtime:{id}"), &config);
     let fact = json!({ "key": "turn:1", "text": "The printer was mended.", "at": 1, "notBefore": 1, "urgent": true });
     before.keep(&format!("agents:pending:{id}"), &json!({ "facts": [fact], "events": [] }));
     id
@@ -143,7 +147,6 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
 }
 
 /// A mail that was told there is not told again, and one that waited there is.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_mailbox_is_read_on_from_where_it_was() {
     let (google, folder) = (Google::open().await, Folder::new());
@@ -231,8 +234,14 @@ async fn what_was_put_away_can_come_back() {
     let path = folder.path().join("gone");
     fs::create_dir(&path).unwrap();
     before.db.execute("UPDATE projects SET path = ?1 WHERE removed_at IS NOT NULL", [path.to_string_lossy()]).unwrap();
-    let [away, deleted, helper, old, watches] = [1, 2, 3, 4, 5].map(|number| before.thread(number, 900 - number));
-    before.set(away, "project_id = 'prj_00000000000000000002'");
+    let [away, deleted, helper, old, watches, over, open] =
+        [1, 2, 3, 4, 5, 6, 7].map(|number| before.thread(number, 900 - number));
+    // Whoever takes a project off the list there archives what was open in it, which older versions did not.
+    let removed = "prj_00000000000000000002";
+    for (thread, archived) in [(away, 1), (over, 1), (open, 0)] {
+        before.set(thread, &format!("project_id = '{removed}', archived = {archived}"));
+    }
+    before.keep(&format!("removed-project-open:{removed}"), &json!([away]));
     before.set(helper, &format!("parent_thread_id = '{deleted}'"));
     for (number, thread) in (1..).zip([away, deleted, helper, old, watches]) {
         before.turn(thread, number, "done", &format!("words of {number}"));
@@ -261,10 +270,11 @@ async fn what_was_put_away_can_come_back() {
     let [listed] = &core.call::<projects::List>(Empty {}).await[..] else { panic!("one project") };
     let project = core.ask::<projects::Add>(json!({ "path": path })).await;
     assert_ne!(listed.id, project.id);
-    assert_eq!(project.id.to_string(), "prj_00000000000000000002", "it is the same one again");
+    assert_eq!(project.id.to_string(), removed, "it is the same one again");
     let threads = core.threads().await;
     let find = |id: ThreadId| threads.iter().find(|thread| thread.id == id).unwrap();
     assert_eq!((find(away).archived, &*core.last_words(away).await), (false, "words of 1"));
+    assert!(!find(open).archived && core.row(over).await.archived, "each is as it was");
     let [watched] = &find(watches).pull_request_watches[..] else { panic!("one is watched") };
     assert_eq!((&*watched.url, watched.since), (url, Time(5)));
     core.stop().await;
@@ -297,5 +307,54 @@ async fn what_the_boite_before_left_running_ends() {
 
     let core = Core::start_with(&folder, [place]).await;
     soon("it ends", async || !is_there()).await;
+    core.stop().await;
+}
+
+/// Its core waited for the answer, and that one is gone: nobody goes on with it, and what it had to look at waits for the
+/// next one. A child that a person brought back stays, though all it was asked is done.
+#[tokio::test]
+async fn a_pass_that_was_under_way_is_over_and_what_was_brought_back_stays() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let own = before.thread(1, 900);
+    let id = a_mochi(&before, own);
+    let passes = [("apart-run", 2), ("tidy-run", 3), ("keeper", 4)].map(|(kind, number)| {
+        let pass = before.thread(number, 900 - number);
+        before.set(pass, &format!("parent_thread_id = '{own}'"));
+        let turn = before.turn(pass, number, "stopped", "look at the printer");
+        let read = json!({ "key": "turn:2", "text": "The ink is low.", "at": 1, "notBefore": 1, "urgent": true });
+        let facts = if kind == "apart-run" { json!([read, { "key": 5 }]) } else { json!([]) };
+        before.keep(&format!("agents:{kind}:{pass}"), &json!({ "agentId": id, "facts": facts, "startedAt": 5 }));
+        json!({ "turnId": turn, "threadId": pass, "was": "running" })
+    });
+    before.keep("restart-handoff", &json!({ "at": Time::now(), "turns": passes }));
+    let [done, back] = [5, 6].map(|number| {
+        let child = before.thread(number, 900 - number);
+        before.set(child, &format!("parent_thread_id = '{own}'"));
+        let turn = before.turn(child, number, "done", "mend it");
+        let sql = "INSERT INTO delegated_agents (thread_id, root_id, profile_id, task) VALUES (?1, ?2, 'x', 'mend it')";
+        before.db.execute(sql, [child.to_string(), own.to_string()]).unwrap();
+        let sql = "INSERT INTO delegation_messages VALUES (?1, ?2, 'delivered', 5, ?3)";
+        let result = format!("result:{turn}");
+        let from = json!({ "coreId": "local", "threadId": child, "title": "", "machine": "", "resources": "",
+            "status": "idle", "mode": "team" });
+        let told = json!({ "id": result, "origin": "result", "from": from, "toTitle": "", "toMachine": "",
+            "to": { "coreId": "local", "threadId": own }, "text": "done", "replyTo": null, "createdAt": 5,
+            "status": "delivered", "expiresAt": 9_007_199_254_740_991_i64, "error": null, "turnId": turn });
+        before.db.execute(sql, params![result, own.to_string(), told.to_string()]).unwrap();
+        (child, turn)
+    });
+    before.keep(&format!("delegation-kept:{}", back.0), &json!(back.1));
+    before.left();
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    soon("it hears what the pass was told", async || core.was_told(own, "The ink is low.").await == 1).await;
+    for pass in passes.iter().map(|cut| cut["threadId"].as_str().unwrap().parse().unwrap()) {
+        assert_eq!(super::next::turns(&core, pass).await.len(), 1, "nobody goes on with it");
+        assert!(core.row(pass).await.archived);
+    }
+    soon("the other is put away", async || core.row(done.0).await.archived).await;
+    assert!(!core.row(back.0).await.archived, "a person brought it back");
     core.stop().await;
 }

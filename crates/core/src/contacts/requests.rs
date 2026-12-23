@@ -2,7 +2,15 @@
 //! an agent here asks goes to the contact at once, and what became of it comes back as a letter. One of a contact waits
 //! here until the owner decided.
 
-use super::{Known, call, changed, dashed, find, list, mail, notice::tell_asker, reach, relations, repository, tier};
+use super::{
+    Known, call, changed, find,
+    machines::{self, Relay},
+    mail,
+    notice::tell_asker,
+    operator::{self, Operator},
+    reach, relations, repository, tier,
+    whom::{self, contact, named, target},
+};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -12,24 +20,23 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    contacts::{AskParams, DECIDED, Direction, FollowUp, Outcome, Request, Target, Want},
+    contacts::{AskParams, DECIDED, Decider, Direction, FollowUp, Outcome, Request, Target, Want},
     is_false,
-    letters::{Address, Correspondent, Letter, LetterStatus, Origin},
+    letters::{Address, Correspondent, LetterStatus, Origin},
     none,
     talk::{LONGEST, SendParams},
     threads::Thread,
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, path::Path, time::Duration};
+use std::{cmp::Reverse, collections::BTreeSet, path::Path, time::Duration};
 
-const DOCUMENT: &str = "contacts:requests";
+pub const DOCUMENT: &str = "contacts:requests";
 /// How many wait at once, for each contact and each way.
 pub const MOST: usize = 32;
 /// How long one waits for a contact that is several machines.
 const LONG: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// What the Boite of a contact can do that settles more than projects.
 const MODERN: &str = "contactsBot";
-const NO_BOT: &str = "open Contacts in the app: opening it the first time creates the Contacts mochi";
 
 /// A request as this machine keeps it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,15 +56,18 @@ pub struct Kept {
     /// This core gave it up by itself: what is said of it is no word of the contact.
     #[serde(default, skip_serializing_if = "is_false")]
     pub own_end: bool,
+    #[serde(flatten)]
+    pub relay: Relay,
 }
 
 impl Kept {
     pub fn new(shown: Request) -> Self {
-        Self { shown, pending_send: true, remote_id: None, pending_cancel: false, own_end: false }
+        let relay = Relay::default();
+        Self { shown, pending_send: true, remote_id: None, pending_cancel: false, own_end: false, relay }
     }
 
-    fn waits(&self) -> bool {
-        self.shown.status == Outcome::Pending || self.pending_send || self.pending_cancel
+    pub fn waits(&self) -> bool {
+        self.shown.status == Outcome::Pending || self.pending_send || self.pending_cancel || self.relay.waits()
     }
 
     fn decided_at(&self) -> Time {
@@ -68,10 +78,23 @@ impl Kept {
         self.shown.direction == Direction::Out && self.shown.core_id == contact
     }
 
-    /// What is shown of it. Nobody but the owner settles one here.
-    pub fn view(self) -> Request {
+    /// What is shown of it.
+    pub fn view(self, db: &Db) -> Result<Request> {
+        Ok(self.seen(operator::living(db)?))
+    }
+
+    /// Nobody but the owner settles one of a contact where there is no Operator, though there was one when it came.
+    fn seen(self, operator: Option<Operator>) -> Request {
         let is_theirs = self.shown.direction == Direction::In && self.shown.status == Outcome::Pending;
-        Request { stage: self.shown.stage.filter(|_| !is_theirs), ..self.shown }
+        Request { stage: self.shown.stage.filter(|_| operator.is_some() || !is_theirs), ..self.shown }
+    }
+
+    /// Whether the conversation of the Operator shows it: what it sent on for another one, and what it settled.
+    fn is_of(&self, operator: &Operator) -> bool {
+        match self.shown.direction {
+            Direction::Out => self.shown.forwarded_at.is_some() && self.shown.from.thread_id != operator.thread,
+            Direction::In => self.shown.decided_by == Some(Decider::Bot),
+        }
     }
 }
 
@@ -87,10 +110,12 @@ pub fn keep(tx: &mut Tx, requests: Vec<Kept>) -> Result<()> {
     decided.truncate(DECIDED);
     after.append(&mut decided);
     tx.put_document(DOCUMENT, &after)?;
-    let mut moved = vec![];
+    let (mut moved, operator) = (BTreeSet::new(), operator::living(tx)?);
     for request in after.iter().filter(|request| !before.contains(request)) {
-        let asked = request.shown.from.thread_id.thread();
-        moved.extend(asked.filter(|id| request.shown.direction == Direction::Out && !moved.contains(id)));
+        let Request { from, direction, .. } = &request.shown;
+        let is_asked_here = *direction == Direction::Out && from.core_id == tx.app.keys.id;
+        moved.extend(from.thread_id.thread().filter(|_| is_asked_here));
+        moved.extend(operator.filter(|operator| request.is_of(operator)).map(|operator| operator.thread));
     }
     moved.into_iter().for_each(|thread| talk::changed(tx, thread));
     changed(tx);
@@ -109,49 +134,36 @@ pub fn edit(tx: &mut Tx, id: &str, change: impl FnOnce(&mut Kept)) -> Result<Opt
 
 /// Those that wait, the oldest first, then the last that were decided.
 pub fn shown(db: &Db) -> Result<Vec<Request>> {
+    let operator = operator::living(db)?;
     let is_pending = |request: &Kept| request.shown.status == Outcome::Pending;
     let (mut pending, mut decided): (Vec<_>, Vec<_>) = all(db)?.into_iter().partition(is_pending);
     pending.sort_by_key(|request| request.shown.created_at);
     decided.sort_by_key(|request| Reverse(request.decided_at()));
     decided.truncate(DECIDED);
-    Ok(pending.into_iter().chain(decided).map(Kept::view).collect())
+    Ok(pending.into_iter().chain(decided).map(|request| request.seen(operator)).collect())
 }
 
-/// What a conversation asked, the oldest first.
+/// What a conversation asked, the oldest first. That of the Operator has what it settled too, at the time it did.
 pub fn of_thread(db: &Db, thread: ThreadId) -> Result<Vec<Request>> {
-    let mut requests = all(db)?;
-    requests.retain(|request| request.shown.direction == Direction::Out && request.shown.from.thread_id == thread);
-    requests.sort_by_key(|request| request.shown.created_at);
-    let more = requests.len().saturating_sub(DECIDED);
-    Ok(requests.into_iter().skip(more).map(Kept::view).collect())
-}
-
-/// The request that a letter of this core tells the end of.
-fn of_letter(db: &Db, letter: &Letter) -> Result<Option<Kept>> {
-    let id = letter.from.thread_id.as_str();
-    Ok(all(db)?.into_iter().find(|request| request.shown.id == id && request.shown.core_id == letter.from.core_id))
-}
-
-pub fn told(db: &Db, letter: &Letter) -> Result<bool> {
-    let is_to = |request: &Kept| request.shown.from.thread_id == letter.to.thread_id;
-    let request = of_letter(db, letter)?.filter(|request| request.shown.status != Outcome::Pending && is_to(request));
-    // Without a name on it, it says that these are words of this core alone.
-    Ok(request.is_some_and(|request| letter.contact.is_some() || request.own_end))
-}
-
-/// Whether it put the conversation that the letter is for in touch with another, which it still is.
-pub fn made(db: &Db, letter: &Letter) -> Result<bool> {
-    let id = letter.from.thread_id.as_str();
-    let is_it = |one: &api::contacts::Relation| {
-        one.request_id == id && one.core_id == letter.from.core_id && one.local.thread_id == letter.to.thread_id
+    let operator = operator::living(db)?;
+    let is_own = |one: &Kept| one.shown.direction == Direction::Out && one.shown.from.thread_id == thread;
+    let is_shown = |one: &Kept| {
+        is_own(one) || operator.as_ref().is_some_and(|operator| operator.thread == thread && one.is_of(operator))
     };
-    Ok(relations::all(db)?.iter().any(is_it))
+    let at = |one: &Kept| match one.shown.direction {
+        _ if is_own(one) => one.shown.created_at,
+        Direction::Out => one.shown.forwarded_at.unwrap_or(one.shown.created_at),
+        Direction::In => one.decided_at(),
+    };
+    let mut requests = all(db)?;
+    requests.retain(is_shown);
+    requests.sort_by_key(at);
+    let more = requests.len().saturating_sub(DECIDED);
+    Ok(requests.into_iter().skip(more).map(|request| request.seen(operator)).collect())
 }
-
-// What an agent of this machine asks.
 
 /// Who may ask, as the contact reads it.
-fn asker(db: &Db, app: &App, thread: ThreadId) -> Result<Correspondent> {
+pub fn asker(db: &Db, app: &App, thread: ThreadId) -> Result<Correspondent> {
     super::check(db)?;
     let thread = db.get::<Thread>(thread)?;
     let config = talk::config(db, thread.id)?;
@@ -164,7 +176,7 @@ fn asker(db: &Db, app: &App, thread: ThreadId) -> Result<Correspondent> {
     if config.paused {
         refuse!("coordination paused by the owner");
     }
-    tier::check_sender(db, &thread)?;
+    tier::check_sender(db, None, &thread)?;
     mail::card(db, app, &thread)
 }
 
@@ -174,41 +186,16 @@ pub async fn ask(Ctx { app, .. }: Ctx, asked: AskParams) -> Result<Request> {
         Ok(view.get::<Thread>(asked.thread_id)?.cwd)
     })?;
     let git_remote = repository::remote(Path::new(&cwd));
+    if let Some(home) = app.read(|view| machines::through(view, app))? {
+        return machines::leave(app, &home, asked, git_remote).await;
+    }
     app.write(|tx| {
         let from = asker(tx, app, asked.thread_id)?;
         match follow_up(tx, &asked, &from)? {
             Some(said) => Ok(said),
-            None => file(tx, asked, from, git_remote),
+            None => file(tx, asked, from, git_remote, name()),
         }
     })
-}
-
-/// A contact by its name, whatever its capitals and spaces, or by its id.
-pub fn named(db: &Db, name: &str) -> Result<Option<Known>> {
-    let name = name.trim().to_lowercase();
-    let is_it = |known: &Known| {
-        let own = known.name.to_lowercase();
-        known.core_id == name || own == name || dashed(&own) == name
-    };
-    Ok(list(db)?.into_iter().find(is_it))
-}
-
-fn contact(db: &Db, name: &str) -> Result<Known> {
-    named(db, name)?.ok_or_else(|| {
-        Error::Invalid(format!("contact: {name} is not one of this core's contacts; see boite threads contacts"))
-    })
-}
-
-/// The conversation that `<contact>/<id>` names.
-fn target(db: &Db, asked: &AskParams) -> Result<Option<(Known, Target)>> {
-    let Some(target) = asked.target.as_deref().map(str::trim).filter(|target| !target.is_empty()) else {
-        return Ok(None);
-    };
-    let parts = target.rsplit_once('/').and_then(|(name, id)| Some((name, id.parse().ok()?)));
-    let Some((name, thread_id)) = parts.filter(|(name, _)| !name.is_empty()) else {
-        return Err(Error::Invalid("target: expected <contact>/<thread-id>".into()));
-    };
-    Ok(Some((contact(db, name)?, Target { thread_id, title: None })))
 }
 
 /// The words for a conversation that this one is in touch with are a letter: nobody has to allow them again.
@@ -216,7 +203,7 @@ fn follow_up(tx: &mut Tx, asked: &AskParams, from: &Correspondent) -> Result<Opt
     if asked.want.is_some_and(|want| want != Want::Talk) {
         return Ok(None);
     }
-    let Some((known, to)) = target(tx, asked).ok().flatten() else { return Ok(None) };
+    let Some((known, to)) = target(tx, tx.app, asked).ok().flatten() else { return Ok(None) };
     let is_other = |name: &String| !name.is_empty() && !named(tx, name).is_ok_and(|other| other == Some(known.clone()));
     if asked.contact.as_ref().is_some_and(is_other) {
         return Ok(None);
@@ -246,16 +233,21 @@ fn follow_up(tx: &mut Tx, asked: &AskParams, from: &Correspondent) -> Result<Opt
         follow_up: Some(FollowUp { letter_id: letter.id, status: Some(letter.status) }),
         relation: (!is_refused).then_some(relation),
         decided_at: Some(tx.now),
-        ..new(tx, Direction::Out, &known, from.clone(), text)
+        ..new(tx, Direction::Out, Some(&known), from.clone(), text)
     }))
 }
 
-pub fn new(tx: &Tx, direction: Direction, known: &Known, from: Correspondent, text: String) -> Request {
+fn name() -> String {
+    token::id::<24>("creq_")
+}
+
+/// One that nothing is known of yet but who asks. An agent here can ask without the name of a contact.
+pub fn new(tx: &Tx, direction: Direction, known: Option<&Known>, from: Correspondent, text: String) -> Request {
     Request {
-        id: token::id::<24>("creq_"),
+        id: name(),
         direction,
-        core_id: known.core_id.clone(),
-        contact: known.name.clone(),
+        core_id: known.map(|known| known.core_id.clone()).unwrap_or_default(),
+        contact: known.map(|known| known.name.clone()).unwrap_or_default(),
         want: None,
         target: None,
         stage: None,
@@ -276,10 +268,12 @@ pub fn new(tx: &Tx, direction: Direction, known: &Known, from: Correspondent, te
     }
 }
 
-fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git_remote: Option<String>) -> Result<Request> {
+/// Keeps one under the name that it was given, here or on another machine of the group.
+pub fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git: Option<String>, id: String) -> Result<Request> {
     let mut text = words::text("text", &asked.text, LONGEST, true)?;
-    let target = target(tx, &asked)?;
-    let mut to = asked.contact.as_deref().filter(|name| !name.is_empty()).map(|name| contact(tx, name)).transpose()?;
+    let target = target(tx, tx.app, &asked)?;
+    let mut to =
+        asked.contact.as_deref().filter(|name| !name.is_empty()).map(|name| contact(tx, tx.app, name)).transpose()?;
     if let (Some((named, _)), Some(to)) = (&target, &to)
         && named.core_id != to.core_id
     {
@@ -288,32 +282,45 @@ fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git_remote: Option<S
     to = to.or_else(|| target.as_ref().map(|(known, _)| known.clone()));
     if to.is_none()
         && let Some((first, rest)) = text.split_once(char::is_whitespace)
-        && let Some(known) = named(tx, first)?
+        && let Some(known) = whom::find(tx, tx.app, first)?
     {
         // As it was asked before a contact had an option of its own.
         (to, text) = (Some(known), rest.trim().into());
     }
-    let Some(known) = to else { refuse!("{NO_BOT}") };
+    let want = asked.want.unwrap_or(if target.is_some() { Want::Talk } else { Want::Thread });
+    let target = target.map(|(_, target)| target);
+    let new = new(tx, Direction::Out, to.as_ref(), from, text);
+    let request = Request { id, want: Some(want), target, git_remote: git, ..new };
+    let Some(known) = to else { return operator::left(tx, request) };
+    refuse_full(tx, &known)?;
+    let (relay, mut requests) = (machines::by_holder(tx, tx.app, &known)?, all(tx)?);
+    let request = Kept { pending_send: relay.holder.is_none(), relay, ..Kept::new(request) };
+    requests.push(request.clone());
+    keep(tx, requests)?;
+    set_out(tx, &known, &request.shown.from)?;
+    request.view(tx)
+}
+
+/// What an agent asked is on its way to its contact, or to the machine that is linked to it.
+pub fn set_out(tx: &mut Tx, known: &Known, from: &Correspondent) -> Result<()> {
+    if known.through.is_some() {
+        machines::limit(tx)?;
+    } else if let Some(thread) = from.thread_id.thread().filter(|_| from.core_id == tx.app.keys.id) {
+        reach::wrote(tx, thread, &known.core_id)?;
+    }
+    say(tx, known)
+}
+
+/// Refuses a contact whose Boite would not understand what is asked of it, or that has enough to answer.
+pub fn refuse_full(db: &Db, known: &Known) -> Result<()> {
     if known.capabilities.as_ref().is_none_or(|able| !able.contains_key(MODERN)) {
         refuse!("contact: {} runs an older Boite; ask its owner to update", known.name);
     }
-    let mut requests = all(tx)?;
     let waits = |other: &&Kept| other.is_out_to(&known.core_id) && other.shown.status == Outcome::Pending;
-    if requests.iter().filter(waits).count() >= MOST {
+    if all(db)?.iter().filter(waits).count() >= MOST {
         refuse!("at most {MOST} requests may wait at {}; wait for an answer", known.name);
     }
-    let want = asked.want.unwrap_or(if target.is_some() { Want::Talk } else { Want::Thread });
-    let request = Kept::new(Request {
-        want: Some(want),
-        target: target.map(|(_, target)| target),
-        git_remote,
-        ..new(tx, Direction::Out, &known, from, text)
-    });
-    requests.push(request.clone());
-    keep(tx, requests)?;
-    reach::wrote(tx, asked.thread_id, &known.core_id)?;
-    say(tx, &known)?;
-    Ok(request.view())
+    Ok(())
 }
 
 /// The contact hears it as soon as it can. One that is several machines may take days, and not more.

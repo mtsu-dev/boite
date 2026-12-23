@@ -295,6 +295,9 @@ pub struct AddParams {
     /// The login the agent already uses on this machine, rather than another of its own.
     #[serde(default)]
     pub use_default_location: bool,
+    /// The person's own command line of Antigravity: `agy`, or where it is.
+    #[serde(default, skip_serializing_if = "none")]
+    pub antigravity_cli: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

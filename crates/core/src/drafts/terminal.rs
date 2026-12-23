@@ -5,11 +5,11 @@ use crate::{
     error::{Error, Result},
     moves, origin,
     store::Tx,
-    threads, turns,
+    team, turns,
 };
 use api::{
     composer::{EnqueueParams, Enqueued, Input, Queued, Record, Standing, Value},
-    threads::{ArchiveParams, Thread},
+    threads::Thread,
     turns::{StartParams, Turn, TurnStatus},
 };
 
@@ -24,8 +24,8 @@ pub fn say(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     let own = turns::request_in(thread_id, &asked.client_request_id);
     let sent = turns::made_saying::<String>(tx, Some(&own), &turns::content(&asked.prompt, &[], &[]))?;
     // A subagent that was done with goes on when its owner speaks to it.
-    if thread.archived && thread.parent_thread_id.is_some() && sent.is_none() {
-        threads::archive(tx, ArchiveParams { thread_id, archived: Some(false), only_if_idle: false })?;
+    if thread.archived && sent.is_none() {
+        team::back(tx, thread_id)?;
     }
     let is_empty = record.value.as_ref().is_none_or(|value| value.input.queued.is_empty());
     // Nothing is written down of a private one: its prompt is the next turn from now on.
@@ -87,8 +87,7 @@ fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Re
                 more: Default::default(),
             });
             origin::mark(tx, before.as_ref(), value);
-            let thread = tx.get::<Thread>(thread_id)?;
-            moves::said(tx, &thread)?;
+            moves::queued(tx, thread_id)?;
         }
     }
     let status = if value.input.paused { Standing::Held } else { Standing::Queued };

@@ -138,7 +138,7 @@ texts! {
         let is_id = id.len() <= 64 && id.starts_with(|first: char| first.is_ascii_alphanumeric());
         (is_id && id.chars().all(plain)).then_some(id)
     };
-    ProfileId, "1 to 40 lowercase letters, digits and dashes, other than private", |text| {
+    ProfileId, "1 to 40 lowercase letters, digits and dashes, never private", |text| {
         let plain = |letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-';
         let is_id = (1..=40).contains(&text.len()) && !text.starts_with('-') && text != "private";
         (is_id && text.chars().all(plain)).then(|| text.into())

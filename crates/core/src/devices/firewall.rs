@@ -1,13 +1,14 @@
 //! Whether the firewall of the system lets a phone on the same network in, and having it do so.
 
-use crate::{error::Result, router::Routes};
+use crate::{App, error::Result, router::Routes};
 use api::devices::{
     Firewall, FirewallAllow, FirewallState as State, FirewallStatus, FirewallTrouble as Trouble,
     Network::{self, Domain, Private, Public},
 };
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{env, time::Duration};
+use std::{collections::BTreeSet, env, time::Duration};
 use tokio::process::Command;
 
 const LOOK: Duration = Duration::from_secs(15);
@@ -19,8 +20,26 @@ const BLOCKS: u32 = 0;
 const ALLOWS: u32 = 1;
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<FirewallStatus, _>(|_, _| status());
-    routes.call::<FirewallAllow, _>(|_, _| allow());
+    routes.call::<FirewallStatus, _>(|ctx, _| status(ctx.app));
+    routes.call::<FirewallAllow, _>(|ctx, _| allow(ctx.app));
+}
+
+/// The adapters that others may come in by without the system asking the person: what was last read, and none while
+/// nothing is known. Each change of the network has a number.
+#[derive(Default)]
+pub struct Gate(Mutex<(u64, BTreeSet<String>)>);
+
+impl Gate {
+    /// The network changed, and with it which of its parts are private.
+    pub fn close(&self) {
+        let (network, open) = &mut *self.0.lock();
+        *network += 1;
+        open.clear();
+    }
+
+    pub fn lets(&self, adapter: &str) -> bool {
+        self.0.lock().1.contains(adapter)
+    }
 }
 
 /// What the system says of its firewall.
@@ -44,8 +63,22 @@ struct Adapter {
     category: String,
 }
 
-pub async fn status() -> Result<Firewall> {
-    let nothing = |state, detail| Firewall { state, networks: vec![], allowed: vec![], blocked: vec![], detail };
+pub async fn status(app: &App) -> Result<Firewall> {
+    let network = app.reach.gate.0.lock().0;
+    let (found, open) = read().await?;
+    let mut gate = app.reach.gate.0.lock();
+    if gate.0 == network && gate.1 != open {
+        gate.1 = open;
+        app.reach.asked.notify_one();
+    }
+    Ok(found)
+}
+
+/// What it comes to, and the adapters that it lets others in by.
+async fn read() -> Result<(Firewall, BTreeSet<String>)> {
+    let nothing = |state, detail| {
+        (Firewall { state, networks: vec![], allowed: vec![], blocked: vec![], detail }, BTreeSet::new())
+    };
     let Some(system) = host::Firewall::of(&env::current_exe()?) else { return Ok(nothing(State::Unsupported, None)) };
     Ok(match run(system.look, LOOK).await? {
         (None, _) => nothing(State::Error, Some(Trouble::Timeout)),
@@ -58,12 +91,12 @@ pub async fn status() -> Result<Firewall> {
 }
 
 /// Nobody is asked for what is there already, or for what could not be read.
-async fn allow() -> Result<Firewall> {
-    let before = status().await?;
+async fn allow(app: &App) -> Result<Firewall> {
+    let before = status(app).await?;
     let system = host::Firewall::of(&env::current_exe()?);
     let (Some(system), State::Unset | State::Blocked) = (system, before.state) else { return Ok(before) };
     let (code, _) = run(system.allow, CHANGE).await?;
-    let after = status().await?;
+    let after = status(app).await?;
     if matches!(after.state, State::Ready | State::Error) {
         return Ok(after);
     }
@@ -81,7 +114,7 @@ async fn run(command: Command, limit: Duration) -> Result<(Option<i32>, Vec<u8>)
     Ok((ran.status.map(|status| status.code().unwrap_or(-1)), ran.stdout))
 }
 
-fn judge(seen: &Seen) -> Firewall {
+fn judge(seen: &Seen) -> (Firewall, BTreeSet<String>) {
     let kind = |adapter: &Adapter| match adapter.category.to_lowercase() {
         _ if adapter.adapter.to_lowercase().starts_with("tailscale") => None,
         name if name == "public" => Some(Public),
@@ -89,7 +122,8 @@ fn judge(seen: &Seen) -> Firewall {
         name if name.starts_with("domain") => Some(Domain),
         _ => None,
     };
-    let here: Vec<_> = list::<Adapter>(&seen.networks).iter().filter_map(kind).collect();
+    let adapters = list::<Adapter>(&seen.networks);
+    let here: Vec<_> = adapters.iter().filter_map(kind).collect();
     let networks: Vec<_> = [Public, Private, Domain].into_iter().filter(|kind| here.contains(kind)).collect();
     let has =
         |action| list::<Rule>(&seen.rules).iter().any(|rule| rule.action == action && rule.profiles & PRIVATE != 0);
@@ -104,7 +138,9 @@ fn judge(seen: &Seen) -> Firewall {
     };
     let when = |is_it: bool| -> Vec<Network> { is_it.then_some(Private).into_iter().collect() };
     let (allowed, blocked) = (when(state == State::Ready && !networks.is_empty()), when(state == State::Blocked));
-    Firewall { state, networks, allowed, blocked, detail: None }
+    let private = adapters.iter().filter(|adapter| !allowed.is_empty() && kind(adapter) == Some(Private));
+    let open = private.map(|adapter| adapter.adapter.clone()).collect();
+    (Firewall { state, networks, allowed, blocked, detail: None }, open)
 }
 
 /// The system writes a list of one as the one.
@@ -125,8 +161,10 @@ mod tests {
                 .iter()
                 .map(|(adapter, category)| json!({ "adapter": adapter, "category": category }))
                 .collect();
-            let seen =
+            let (seen, open) =
                 judge(&serde_json::from_value(json!({ "rules": rules, "networks": networks, "off": off })).unwrap());
+            assert_eq!(!open.is_empty(), !seen.allowed.is_empty());
+            assert!(!open.contains("Tailscale"));
             (seen.state, seen.networks, seen.allowed, seen.blocked)
         };
         let (allows, blocks) = (json!({ "action": 1, "profiles": 2 }), json!({ "action": 0, "profiles": 6 }));

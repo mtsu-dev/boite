@@ -9,7 +9,7 @@ use api::{
     MochiId, ThreadId,
     mails::ProposePlan,
     mochis::{Changed, GetBrain, Status},
-    moves, threads, turns,
+    moves, routines, threads, turns,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -83,6 +83,8 @@ async fn send(near: &mut Machine, far: &Machine, id: MochiId) -> moves::MochiMov
 /// It goes, and lives there alone, with all that it had.
 async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId) -> ThreadId {
     let (home, before) = (brain(near, id).await, files(&brain(near, id).await));
+    // What a write that was cut left there is no file of its brain.
+    fs::write(home.join(".MEMORY.md.0123456789abcdef01234567.tmp"), "half").unwrap();
     let moved = send(near, far, id).await;
     assert_eq!((moved.agent_id, &moved.machine), (id, &far.id));
     assert_eq!((has(near, id).await, has(far, id).await), (false, true));
@@ -182,6 +184,14 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     let shown = near.core.ask::<moves::PreviewMochi>(there.clone()).await;
     assert_eq!((shown.brain.files, shown.brain.open_items, shown.problem), (200, 2, None));
     assert_eq!((shown.left.mailboxes, shown.left.decisions), (1, 1), "a card of a mochi keeps it nowhere");
+    #[cfg(unix)]
+    {
+        let link = brain(&near, id).await.join("notebooks/linked");
+        std::os::unix::fs::symlink("/", &link).unwrap();
+        let why = near.core.ask::<moves::PreviewMochi>(there.clone()).await.problem.unwrap();
+        assert!(why.contains("linked is a link"), "{why}");
+        fs::remove_file(link).unwrap();
+    }
     let busy = near.core.prompt(thread, "/ask Which paper?").await.id;
     let why = near.core.refused::<moves::MoveMochi>(there.clone()).await;
     assert!(why.message.contains("Ada has a turn running"), "{}", why.message);
@@ -189,6 +199,8 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     near.core.ask::<moves::QueueMochi>(there.clone()).await;
     let leaving = |status: &Status| status.leaving.clone().map(|leaving| leaving.machine);
     assert_eq!(snapshot(&near.core).await.status.iter().find_map(leaving), Some(far.id.clone()));
+    let now = json!({ "routineId": snapshot(&near.core).await.routines[0].id, "requestId": "now" });
+    assert_eq!(near.core.refused::<routines::Run>(now).await.data.unwrap()["reason"], "moving");
     assert!(near.core.ask::<moves::CancelMochi>(json!({ "agentId": id })).await.cancelled);
     assert_eq!(snapshot(&near.core).await.status.iter().find_map(leaving), None);
     near.core.ask::<moves::QueueMochi>(there).await;
@@ -199,5 +211,19 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     let mailboxes = [snapshot(&near.core).await.mailboxes, snapshot(&far.core).await.mailboxes].concat();
     assert!(mailboxes.is_empty(), "its person agrees anew there: {mailboxes:?}");
     let told = told(&mut far, moved["thread"]["threadId"].as_str().unwrap().parse().unwrap()).await;
-    assert!(told.contains("1 mailbox; 1 decision card") && told.contains("set up again here"), "{told}");
+    assert!(told.contains("1 mailbox and 1 decision card") && told.contains("Set up again here"), "{told}");
+}
+
+/// What was being asked when a core ended can be asked of it again, and the interface knows that by a word.
+#[tokio::test]
+async fn a_mochi_on_its_way_goes_nowhere_else_meanwhile() {
+    let (near, far, id, thread) = pair(false, false).await.unwrap();
+    let journal = near.folder.journal();
+    let attic = json!({ "coreId": "core_attic", "machine": "attic", "projectId": "", "project": "" });
+    let state = json!({ "status": "confirming", "target": attic, "reason": "" }).to_string();
+    let set = "UPDATE threads SET data = json_set(data, '$.machineMove', json(?1)) WHERE id = ?2";
+    let near = near.crash_while(|| assert_eq!(journal.execute(set, (state, thread.to_string())).unwrap(), 1)).await;
+    let why = near.core.refused::<moves::MoveMochi>(json!({ "agentId": id, "machine": far.id })).await;
+    assert!(why.message.contains("is moving to attic"), "{}", why.message);
+    assert_eq!(why.data.unwrap()["reason"], "moving");
 }

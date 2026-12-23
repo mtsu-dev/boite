@@ -1,18 +1,20 @@
 //! A project put on the list or taken off it. One that comes back is what it was, with the conversations it had.
 
 use super::{
-    LONGEST_NAME, edit, find_icon,
-    folders::{drafts_folder, folder, look, unfit},
-    named, not_drafts, one,
+    LONGEST_NAME, edit,
+    folders::{drafts_folder, folder, look},
+    icon, not_drafts, shown,
 };
 use crate::{
-    contacts,
-    error::{Result, log, refuse},
+    App, contacts,
+    disk::key,
+    error::{Result, refuse},
     files,
     mochis::triggers,
     router::Ctx,
     secrets,
     store::{Db, Document, Tx},
+    telemetry::Fact,
     threads,
 };
 use api::{
@@ -21,7 +23,6 @@ use api::{
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
-use tokio::task::spawn_blocking;
 
 /// What the project of a folder comes back with, if it was taken off the list.
 #[derive(Default, Serialize, Deserialize)]
@@ -33,16 +34,37 @@ impl Document for Gone {
     type Id = String;
 }
 
+/// Its conversations wait [on their shelf](threads::shelve).
 #[derive(Serialize, Deserialize)]
 struct Away {
     project: Project,
-    /// The conversations that were open.
+    /// Its conversations that were open.
     open: Vec<ThreadId>,
 }
 
-/// The project of a folder.
+/// The project of a folder, however it is written.
 pub fn at(db: &Db, folder: &str) -> Result<Option<Project>> {
-    Ok(db.rows("WHERE data ->> 'path' = ?1", [folder])?.pop())
+    let all = db.rows::<Project>("", [])?;
+    Ok(all.into_iter().find(|project| key(&project.path) == key(folder)))
+}
+
+/// The one that was taken off the list.
+fn gone(db: &Db, folder: &str) -> Result<Option<Away>> {
+    let paths = "SELECT data ->> '$.project.path' FROM documents WHERE id GLOB 'removed/*'";
+    let paths = db.all(paths, [], |row| row.get::<_, String>(0))?;
+    let path = paths.into_iter().find(|path| key(path) == key(folder));
+    path.map_or(Ok(None), |path| Ok(Gone::of(db, path)?.0))
+}
+
+/// The path of a folder as the list has it, when that leads there through a link. An agent asks with the one that has
+/// none, for this is what the system says of where it is.
+pub fn listed(app: &'static App, folder: &Path) -> Result<String> {
+    let given = folder.to_string_lossy().into_owned();
+    let mut projects = app.read(|view| view.rows::<Project>("", []))?;
+    let Ok(real) = host::real(folder) else { return Ok(given) };
+    projects.retain(|project| project.path == given || host::real(Path::new(&project.path)).is_ok_and(|it| it == real));
+    let is_given = projects.iter().any(|project| project.path == given);
+    Ok(projects.pop().filter(|_| !is_given).map_or(given, |project| project.path))
 }
 
 /// A folder is one project however many times it is added. `also` is what goes with it, or nothing is added.
@@ -51,57 +73,65 @@ pub fn add(
     AddParams { path, name }: AddParams,
     also: impl FnOnce(&mut Tx, &Project) -> Result<()>,
 ) -> Result<Project> {
-    let folder = folder(&path)?;
-    if ctx.caller.is_guest() && files::holds_logins(ctx.app, &folder) {
-        let why = "holds logins of this machine: a paired device adds neither boite's data folder nor another of those";
-        return Err(unfit(&folder, "device-kept", format!("{} {why}", folder.display())));
+    // Whether there is anything at a place that is not for a device stays unsaid.
+    let may_have = |folder: &Path| if ctx.caller.is_guest() { files::refuse_project(ctx.app, folder) } else { Ok(()) };
+    let folder = folder(&path, may_have)?;
+    let name = name.unwrap_or_default();
+    let name = name.trim();
+    if name.encode_utf16().count() > LONGEST_NAME {
+        let expected = format!("a string of up to {LONGEST_NAME} characters after trimming");
+        refuse!({ "field": "name", "expected": expected }, "projects.add.name must be {expected}");
     }
-    let name = name.map(|name| named(&name, LONGEST_NAME)).transpose()?;
-    register(ctx, &folder, name, None, also)
+    register(ctx, &folder, Some(name).filter(|name| !name.is_empty()), None, also)
 }
 
 fn register(
     ctx: Ctx,
     folder: &Path,
-    name: Option<String>,
+    name: Option<&str>,
     kind: Option<ProjectKind>,
     also: impl FnOnce(&mut Tx, &Project) -> Result<()>,
 ) -> Result<Project> {
     let path = folder.to_string_lossy().into_owned();
-    let Looked { repository, .. } = look(folder);
-    let (project, is_new) = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+    // It is there, or nobody would be here.
+    let looked = look(folder, Looked { repository: false, missing: None });
+    ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         if let Some(known) = at(tx, &path)? {
-            return Ok((edit(tx, known.id, |project| project.archived = None)?, false));
+            let was = Looked { repository: known.repository, missing: known.missing };
+            if known.archived.is_none() && was == looked {
+                return shown(tx, known);
+            }
+            return edit(tx, known.id, |project| {
+                (project.archived, project.repository, project.missing) = (None, looked.repository, None);
+            });
         }
-        let (project, is_new) = match Gone::of(tx, path.clone())?.0 {
-            Some(away) => (bring_back(tx, away, repository)?, false),
+        let (project, open) = match gone(tx, &path)? {
+            Some(Away { project, open }) => {
+                let name = name.map_or_else(|| project.name.clone(), Into::into);
+                (Project { name, archived: None, repository: looked.repository, missing: None, ..project }, open)
+            }
             None => {
-                let folder_name = folder.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into());
-                let new = Project { kind, repository, ..blank(tx.now, name.unwrap_or(folder_name), path) };
-                tx.put(&new)?;
-                tx.emit(&Added(new.clone()));
-                (new, true)
+                let own = || folder.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into());
+                let name = name.map_or_else(own, Into::into);
+                (Project { kind, repository: looked.repository, ..blank(tx.now, name, path.clone()) }, vec![])
             }
         };
+        tx.put(&project)?;
+        Gone::forget(tx, project.path.clone())?;
+        threads::unshelve(tx, project.id, &open)?;
+        let project = shown(tx, project)?;
+        tx.emit(&Added(project.clone()));
+        tx.project_told(project.id);
+        let app = tx.app;
+        tx.live(move |_| _ = app.telemetry.count(&Fact::Project));
         also(tx, &project)?;
-        Ok((project, is_new))
-    })?;
-    if is_new && kind.is_none() {
-        // Nobody waits for it.
-        spawn_blocking(move || find_icon(ctx.app, project.id).inspect_err(|error| log!("icon: {error:?}")));
-    }
-    Ok(project)
-}
-
-/// Puts a project back on the list, and opens the conversations that were open.
-fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Result<Project> {
-    let project = Project { archived: None, repository, missing: None, ..project };
-    tx.put(&project)?;
-    tx.emit(&Added(project.clone()));
-    Gone::forget(tx, project.path.clone())?;
-    threads::unshelve(tx, project.id, &open)?;
-    // With its conversations counted.
-    Ok(one(tx, project.id)?.unwrap_or(project))
+        if kind.is_none() {
+            let id = project.id;
+            // Nobody waits for it.
+            tx.then(move |app| icon::look_later(app, vec![id]));
+        }
+        Ok(project)
+    })
 }
 
 /// Takes over a project that was off the list of the core before this one, with the conversations that were open in it.
@@ -139,18 +169,19 @@ fn blank(now: Time, name: String, path: String) -> Project {
 pub fn drafts(ctx: Ctx) -> Result<Project> {
     let Some(folder) = drafts_folder() else { refuse!("This machine has no home folder: set BOITE_DRAFTS_DIR.") };
     if let Err(error) = fs::create_dir_all(&folder) {
-        refuse!("The folder of the drafts, {}, could not be made: {error}.", folder.display());
+        refuse!({ "path": folder }, "the drafts folder cannot be made: {error}");
     }
-    register(ctx, &folder, Some("Drafts".into()), Some(ProjectKind::Drafts), |_, _| Ok(()))
+    register(ctx, &folder, Some("Drafts"), Some(ProjectKind::Drafts), |_, _| Ok(()))
 }
 
 /// Takes a project off the list, its conversations put away. Its folder is not touched, and adding it again brings
 /// all of it back.
 pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -> Result<Done> {
-    let project = not_drafts(tx, project_id, "cannot be removed: a thread with no folder lands in it")?;
+    let project =
+        not_drafts(tx, project_id, "the drafts project cannot be removed: a thread with no folder lands in it")?;
     let open = threads::shelve(tx, project_id)?;
     let path = project.path.clone();
-    Gone(Some(Away { open, project })).put(tx, path)?;
+    Gone(Some(Away { project, open })).put(tx, path)?;
     contacts::closed(tx, project_id)?;
     tx.remove::<Project>(project_id)?;
     secrets::project_over(tx, project_id);

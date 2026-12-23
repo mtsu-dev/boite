@@ -61,7 +61,7 @@ impl Place {
             return place.noted(app);
         };
         refuse_worktree(project, asked)?;
-        let new = New { branch: worktree.branch.clone(), title: asked.title.clone(), start: None };
+        let new = New { branch: worktree.branch.clone(), start: None };
         let made = worktrees::plan(app, project, new).await?;
         let place = at(made.path.clone(), Own::Worktree(made)).noted(app)?;
         if let Some(made) = place.made()
@@ -163,7 +163,7 @@ fn refuse_worktree(project: &Project, asked: &CreateParams) -> Result<()> {
     if project.kind == Some(ProjectKind::Drafts) {
         refuse!({ "projectId": project.id }, "a draft has no worktree: the drafts folder is not a git repository");
     }
-    projects::refuse_gone(project)
+    Ok(())
 }
 
 /// Where a client wants the agent: in the project, for this is what may be worked in, and links do not lead out of it.
@@ -180,7 +180,7 @@ fn within(project: &Project, cwd: &str) -> Result<String> {
         return Err(wrong("is not a folder"));
     }
     let root = host::real(&project.path).map_err(|_| wrong("has no project any more"))?;
-    if real == root || !real.starts_with(root) {
+    if !real.starts_with(root) {
         return Err(wrong("is not inside the project"));
     }
     // As it was named, for an agent finds its sessions by that.

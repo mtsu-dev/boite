@@ -1,6 +1,6 @@
 //! The real agents call a tool.
 
-use super::{KEY, log, notes};
+use super::{KEY, PROGRAM, log, notes};
 use crate::{
     acp,
     claude::{self, Scene},
@@ -9,16 +9,21 @@ use crate::{
     stage::{Say, Stage},
 };
 use api::{ThreadId, turns::TurnStatus};
-
 use serde_json::json;
+use std::fs;
 
-/// A real agent called the tool of the notes, and its model read what the tool said.
+/// A real agent called the tool of the notes, which it had started once, and its model read what the tool said.
 async fn has_read(core: &mut Core, folder: &Folder, stage: &Stage, thread: ThreadId) {
+    reads(core, stage, thread).await;
+    assert_eq!(log(folder), ["start", "call"]);
+}
+
+/// What the tool says reaches the model.
+async fn reads(core: &mut Core, stage: &Stage, thread: ThreadId) {
     core.change(thread, json!({ "permissionMode": "bypassPermissions" })).await;
     let turn = core.turn(thread, "What does the note say?").await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let heard = stage.asked().last().unwrap().to_string();
-    assert_eq!(log(folder), ["start", "call"], "{heard}");
     assert!(heard.contains("The note says 1789, from ") && !heard.contains(KEY), "{heard}");
 }
 
@@ -29,6 +34,23 @@ async fn claude_code_calls_a_tool() {
     let script = [vec![look], vec![Say::Call(tool, json!({ "title": "one" }))], vec![Say::Text("It says 1789.")]];
     let Some(Scene { folder, stage, mut core, thread }) = claude::scene(script).await else { return };
     notes(&core, &folder).await;
+    has_read(&mut core, &folder, &stage, thread.id).await;
+}
+
+/// The program of the notes is in the person's own file of Claude: it goes through this core too, and starts when it is
+/// called.
+#[tokio::test]
+async fn claude_code_calls_a_tool_of_its_own_file() {
+    let read = Say::Call("mcp__my_notes__read_note", json!({ "title": "one" }));
+    let look = Say::Call("ToolSearch", json!({ "query": "select:mcp__my_notes__read_note", "max_results": 1 }));
+    let script = [vec![Say::Text("Hello.")], vec![look], vec![read], vec![Say::Text("It says 1789.")]];
+    let Some(Scene { folder, stage, mut core, thread }) = claude::scene(script).await else { return };
+    let program = folder.path().join("notes.sh");
+    fs::write(&program, PROGRAM).unwrap();
+    let env = json!({ "LOG": folder.path().join("notes.log"), "KEY": KEY });
+    let own = json!({ "mcpServers": { "my notes": { "command": "sh", "args": [program], "env": env } } });
+    fs::write(folder.path().join("home/.claude/.claude.json"), own.to_string()).unwrap();
+    core.turn(thread.id, "Hello").await;
     has_read(&mut core, &folder, &stage, thread.id).await;
 }
 
@@ -44,12 +66,19 @@ async fn codex_calls_a_tool() {
 
 #[tokio::test]
 async fn opencode_calls_a_tool() {
-    // A version that only runs tools from a program of the model's does so with this call too.
-    let read = Say::Call("boite-managed-notes_read_note", json!({ "title": "one" }));
-    let script = [vec![read], vec![Say::Text("It says 1789.")]];
+    // Version 1 has all the servers behind one tool. Version 2 finds the tools of each by itself, and calls them from a
+    // program. Each refuses the other's call.
+    let read = json!({ "server": "notes", "tool": "read_note", "arguments": { "title": "one" } });
+    let program = json!({ "code": r#"return await tools["boite-managed-notes"].read_note({ title: "one" })"# });
+    let calls = [vec![Say::Call("mcp_call", read)], vec![Say::Call("execute", program)]];
+    let script = calls.into_iter().chain([vec![Say::Text("It says 1789.")]]);
     let Some(scene) = acp::Scene::open("opencode", script).await else { return };
     let mut core = scene.core().await;
     notes(&core, &scene.folder).await;
     let thread = scene.thread(&core).await;
-    has_read(&mut core, &scene.folder, &scene.stage, thread).await;
+    reads(&mut core, &scene.stage, thread).await;
+    // Version 2 greets a server in a session that it leaves at once, then in the one it keeps.
+    let mut log = log(&scene.folder);
+    log.dedup();
+    assert_eq!(log, ["start", "call"]);
 }

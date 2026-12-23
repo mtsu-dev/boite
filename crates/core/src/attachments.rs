@@ -1,8 +1,8 @@
 //! Files that go with a prompt.
 //!
 //! Each is stored as `files/<id>/<name>` in the data folder, out of sight until it is complete. The id of one that came
-//! whole comes from its bytes, so that the same is there once. The journal says which part of a message [holds](hold) it: one that nobody holds any more
-//! [leaves](let_go).
+//! whole comes from its bytes, so that the same is there once. The journal says which part of a message [holds](hold)
+//! it: one that nobody holds any more [leaves](let_go).
 
 mod copies;
 mod holds;
@@ -22,25 +22,25 @@ use holds::{erase, held};
 use keep::store;
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     messages::Place,
     providers::models,
     router::Routes,
-    store::{Db, Tx, View},
+    store::{Db, View},
 };
+use agents::Protocol;
 use api::{
-    DONE, ThreadId, TurnId,
+    DONE, ThreadId,
     accounts::Account,
     attachments::{
-        Append, Begin, Cancel, Heard, Images, ImagesParams, LARGEST, Media, MediaParams, Read, Release, Sent,
+        Append, Begin, Cancel, Heard, Hears, HearsParams, Images, ImagesParams, LARGEST, Read, Release, Sent,
         Supported, Upload,
     },
     composer::Named,
     messages::{Attachment, File, Image, Kind, Outline, Part},
     projects::{Project, ProjectKind},
     threads::Thread,
-    turns::{Execution, Turn},
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::json;
@@ -64,11 +64,16 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<Release>(|_, _| Ok(DONE));
     routes.call::<Read, _>(copies::read);
     routes.read::<Images>(images);
-    routes.read::<Media>(|view, MediaParams { provider_id, account_id, model }| {
+    routes.read::<Hears>(|view, HearsParams { provider_id, account_id, model }| {
         if view.get::<Account>(account_id)?.provider_id != provider_id {
             return Err(Error::Invalid("drafts.media.accountId: expected an account of this provider".into()));
         }
-        models::hears(view, &*view.app.providers.get(&provider_id)?, account_id, model.as_deref())
+        let provider = view.app.providers.get(&provider_id)?;
+        let listed = models::known(view, &provider, account_id)?;
+        let hears =
+            listed.iter().any(|one| Some(&one.id) == model.as_ref() && one.media.iter().any(|takes| takes == "audio"));
+        let sounds = provider.protocol.filter(|_| hears).map_or(&[][..], Protocol::sounds);
+        Ok(Heard { audio: sounds.iter().map(|sound| sound.to_string()).collect() })
     });
 }
 
@@ -76,14 +81,15 @@ pub fn routes(routes: &mut Routes) {
 fn images(view: &View, asked: ImagesParams) -> Result<Supported> {
     let ImagesParams { project_id, provider_id, account_id, model, thread_id, worktree, incognito } = asked;
     let project = view.get::<Project>(project_id)?;
-    let provider = view.app.providers.get(&provider_id)?;
+    let (provider, account) = (view.app.providers.get(&provider_id)?, view.get::<Account>(account_id)?);
     let wrong = |field: &str, why: String, expected: &str| {
         Err(Error::Wrong(format!("drafts.images.{field}: {why}"), json!({ "field": field, "expected": expected })))
     };
-    if view.get::<Account>(account_id)?.provider_id != provider.id {
+    if account.provider_id != provider.id {
         return wrong("accountId", format!("expected an account of {}", provider.name), &provider.id);
     }
-    if let Some(thread) = thread_id.map(|id| view.get::<Thread>(id)).transpose()? {
+    let thread = thread_id.map(|id| view.get::<Thread>(id)).transpose()?;
+    if let Some(thread) = &thread {
         if thread.project_id != Some(project.id) {
             let why = format!("{} is not a thread of {}", thread.id, project.id);
             return wrong("threadId", why, &project.id.to_string());
@@ -95,7 +101,8 @@ fn images(view: &View, asked: ImagesParams) -> Result<Supported> {
     if incognito && project.kind != Some(ProjectKind::Drafts) {
         return wrong("incognito", format!("{} is not the drafts project", project.id), "the drafts project");
     }
-    Ok(Supported { supported: models::blind(view, &provider, account_id, model.as_deref())?.is_none() })
+    let on = (model.as_deref(), thread.as_ref().map_or(&*project.path, |thread| &*thread.cwd));
+    Ok(Supported { supported: models::blind(view, &provider, &account, on)?.is_none() })
 }
 
 /// The disk has its own threads.
@@ -185,6 +192,11 @@ pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String
     Ok(())
 }
 
+/// What a file of a prompt says.
+pub fn bytes(app: &'static App, file: &Attachment) -> Result<Vec<u8>> {
+    Ok(fs::read(app.read(|view| Stored::named(view, &file.data))?.path(app))?)
+}
+
 /// Has the core keep one file, unless an upload just did, and gives the id for something to name it by.
 pub fn receive(app: &'static App, file: &Attachment) -> Result<String> {
     check(std::slice::from_ref(file))?;
@@ -230,59 +242,8 @@ pub fn give_back(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<Attac
 }
 
 /// Some conversations take no file but what comes inside a message, where it can be looked at and leaves no trace.
-pub fn refuse_named(db: &Db, thread: ThreadId, files: &[Attachment]) -> Result<()> {
-    if files.iter().any(|file| is_named(&file.data)) { incoming::refuse_large(db, thread) } else { Ok(()) }
-}
-
-/// The files of a turn as its agent gets them, those that its model hears or sees itself marked.
-pub fn for_turn(tx: &Tx, turn: TurnId, files: Vec<Attachment>) -> Result<Vec<agents::Attachment>> {
-    if files.is_empty() {
-        return Ok(vec![]);
-    }
-    let heard = heard(tx, turn)?;
-    let marks = files.iter().map(|file| sent_as(file, &heard).map(String::from)).collect::<Vec<_>>();
-    let mut given = for_agent(tx.app, tx, files)?;
-    for (file, mark) in given.iter_mut().zip(marks) {
-        if let agents::Attachment::File { sent_as, .. } = file {
-            *sent_as = mark;
-        }
-    }
-    Ok(given)
-}
-
-fn heard(tx: &Tx, turn: TurnId) -> Result<Heard> {
-    let Execution { provider_id, account_id, model, effective_model, .. } = tx.get::<Turn>(turn)?.execution;
-    let model = effective_model.or(model);
-    models::hears(tx, &*tx.app.providers.get(&provider_id)?, account_id, model.as_deref())
-}
-
-/// The kind of a file that a model hears or sees itself.
-fn sent_as(file: &Attachment, heard: &Heard) -> Option<&'static str> {
-    let ending = file.name.as_deref()?.rsplit_once('.')?.1.to_lowercase();
-    let kinds = [("audio", &heard.audio), ("video", &heard.video)];
-    let is_it = |(kind, endings): &(&str, &Vec<String>)| {
-        file.mime_type.split('/').next() == Some(kind) && endings.contains(&ending)
-    };
-    kinds.into_iter().find(is_it).map(|(kind, _)| kind)
-}
-
-/// What a turn is about that has files and no words, when its model hears them: a voice note is the request itself.
-pub fn spoken(tx: &Tx, turn: TurnId, files: &[Attachment]) -> Result<Option<String>> {
-    if files.is_empty() {
-        return Ok(None);
-    }
-    let heard = heard(tx, turn)?;
-    let has = |kind| files.iter().any(|file| sent_as(file, &heard) == Some(kind));
-    let (what, verb) = match (has("audio"), has("video")) {
-        (false, false) => return Ok(None),
-        (true, false) => ("voice note", "Listen to it"),
-        (false, true) => ("video", "Watch it"),
-        (true, true) => ("recordings", "Listen to and watch them"),
-    };
-    Ok(Some(format!(
-        "The user's message is the attached {what}, sent without text. {verb}, then answer what it says as their \
-         request, in the language they speak."
-    )))
+pub fn refuse_named(app: &'static App, thread: ThreadId, files: &[Attachment]) -> Result<()> {
+    if files.iter().any(|file| is_named(&file.data)) { contacts::refuse_pieces(app, thread) } else { Ok(()) }
 }
 
 /// The files of a prompt as an agent gets them.
@@ -291,18 +252,20 @@ pub fn for_agent(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<agent
         let file = Stored::named(db, &data)?;
         let path = file.path(app).to_string_lossy().into_owned();
         Ok(match kind {
-            Kind::Image => agents::Attachment::Image { mime_type, path, data: String::new() },
-            Kind::File => agents::Attachment::File { mime_type, path, name, bytes: file.bytes(), sent_as: None },
+            Kind::Image => agents::Attachment::Image { mime_type, path, data: String::new(), name },
+            Kind::File => agents::Attachment::File { mime_type, path, name, bytes: file.bytes() },
         })
     };
     files.into_iter().map(given).collect()
 }
 
-/// Reads the images an agent is about to be given. The journal has only their paths.
-pub fn load(files: &mut [agents::Attachment]) -> Result<()> {
+/// Reads the images an agent is about to be given, within the longest side it can have. The journal has only their
+/// paths.
+pub fn load(files: &mut [agents::Attachment], widest: Option<u32>) -> Result<()> {
     for file in files {
-        if let agents::Attachment::Image { path, data, .. } = file {
-            *data = encoded(Path::new(path))?;
+        if let agents::Attachment::Image { path, data, mime_type, .. } = file {
+            let smaller = widest.and_then(|most| copies::fitted(Path::new(path), mime_type, most));
+            *data = encoded(smaller.as_deref().unwrap_or(Path::new(path)))?;
         }
     }
     Ok(())

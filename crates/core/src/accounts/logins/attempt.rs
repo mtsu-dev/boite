@@ -67,7 +67,14 @@ impl Attempt {
                     }
                     (Said::Line(line) | Said::Complaint(line), _) => self.tell(&line),
                     (Said::Ended { code: Some(0) }, None) => return Ok(()),
-                    (Said::Ended { code }, _) => return Err((take(&mut self.news.output), code.unwrap_or(1).max(1))),
+                    (Said::Ended { code }, talk) => {
+                        let last = take(&mut self.news.output);
+                        let why = match talk {
+                            Some(talk) => talk.gone(code, last),
+                            None => last,
+                        };
+                        return Err((why, code.unwrap_or(1).max(1)));
+                    }
                 },
                 order = self.orders.recv() => match order {
                     Some(Order::Write(text)) => errand.write(text),

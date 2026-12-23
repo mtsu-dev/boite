@@ -11,15 +11,20 @@ use super::{
     active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
-    clock, compact, has_running, left, limited, live, new_turn, pause, pump, resume,
+    clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, resets,
+    resume, warm,
 };
 use crate::{
     accounts::{set_status, signed_out},
-    agent, asks, background, browser, checkpoints,
+    agent, asks, background, bounds, browser, checkpoints, desktop, drafts,
     error::Result,
-    gateway, goals, letters, logs, messages, mochis, moves, pulls, push, secrets,
+    gateway, goals, letters,
+    logs::story,
+    messages, mochis, moves, pulls, push, secrets,
     store::Tx,
-    team, titles,
+    talk, team,
+    telemetry::Fact,
+    titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -27,13 +32,17 @@ use api::{
     accounts::AccountStatus,
     messages::{MessageState, Role},
     threads::{Thread, ThreadStatus},
-    turns::{Finished, Operation, Turn, TurnStatus, Usage},
+    turns::{Finished, Turn, TurnStatus, Usage},
 };
 
 pub enum End {
     Said(Outcome),
     /// It stopped to go on with the same turn, [under other permissions](live::follow).
     StartsOver,
+    /// It was to stop for a message that waits, and failed instead. That message comes next, whatever the reason.
+    GaveWay {
+        why: String,
+    },
     /// The agent is gone, for this reason.
     Cut {
         why: String,
@@ -52,8 +61,9 @@ pub enum Again {
     IfAsked,
 }
 
-pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<()> {
-    let turn = tx.edit(turn, |turn: &mut Turn| {
+/// What the agent used so far in a turn is of that turn.
+pub(super) fn count(tx: &mut Tx, turn: TurnId, usage: Option<Usage>) -> Result<Turn> {
+    tx.edit(turn, |turn: &mut Turn| {
         turn.usage = match (turn.usage.take(), usage) {
             (Some(before), Some(more)) => Some(before + more),
             (before, more) => before.or(more),
@@ -61,8 +71,13 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         if let Some(usage) = &mut turn.usage {
             usage.buckets = Some(1);
         }
-    })?;
+    })
+}
+
+pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<()> {
+    let turn = count(tx, turn, usage)?;
     let account = turn.execution.account_id;
+    story::attempt_ended(&turn, &end);
     match end {
         End::Said(Outcome::Done) => {
             set_status(tx, account, AccountStatus::Ok)?;
@@ -88,8 +103,16 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         End::Said(Outcome::Failed { why, message }) => match why {
             Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
             Failure::Lost if resume::tell_again(tx, &turn)? => leave_open(tx, &turn),
+            Failure::Unsure if was_unsure(tx, &turn, &message)? && resume::tell_again(tx, &turn)? => {
+                leave_open(tx, &turn)
+            }
             Failure::Limit { resets_at } => {
-                limited::after_limit(tx, &turn, resets_at.map(api::Time))?;
+                let resets_at = resets_at.map(api::Time).filter(|at| *at > tx.now);
+                limited::after_limit(tx, &turn, resets_at.or_else(|| resets::read(&message, tx.now)))?;
+                close(tx, turn, TurnStatus::Error, Some(message))
+            }
+            Failure::LimitFor { millis } => {
+                limited::after_limit(tx, &turn, Some(api::Time(tx.now.0 + millis)))?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {
@@ -102,12 +125,18 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 };
                 close(tx, turn, TurnStatus::Error, Some(what))
             }
-            Failure::Busy | Failure::Lost | Failure::Full | Failure::Other => {
+            Failure::Busy | Failure::Lost | Failure::Unsure | Failure::Full | Failure::Other => {
                 let again = if why == Failure::Other { Again::AfterError } else { Again::IfAsked };
                 resume::after_cut(tx, &turn, again, &message)?;
-                close(tx, turn, TurnStatus::Error, Some(message))
+                let folder = tx.get::<Thread>(turn.thread_id)?.cwd;
+                let full = (why == Failure::Full).then(|| full::why(&folder)).flatten();
+                close(tx, turn, TurnStatus::Error, Some(full.unwrap_or(message)))
             }
         },
+        End::GaveWay { why } => {
+            resume::forget(tx, turn.thread_id)?;
+            close(tx, turn, TurnStatus::Error, Some(why))
+        }
         End::Cut { why, again } => {
             resume::after_cut(tx, &turn, again, &why)?;
             close(tx, turn, TurnStatus::Error, Some(why))
@@ -115,10 +144,19 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
     }
 }
 
+/// Whether the turn before failed in the same words, up to the reason they give.
+fn was_unsure(tx: &Tx, turn: &Turn, message: &str) -> Result<bool> {
+    let last =
+        "WHERE thread = ?1 AND id <> ?2 AND data ->> 'startedAt' IS NOT NULL ORDER BY queued DESC, rowid DESC LIMIT 1";
+    let before = tx.rows::<Turn>(last, (turn.thread_id, turn.id))?.pop().and_then(|before| before.error);
+    let words = |message: &str| message.split(" (").next().map(str::to_string);
+    Ok(before.is_some_and(|before| words(&before) == words(message)))
+}
+
 /// Whether a turn that is over left something to read. A stop is the doing of its person, and making room is only
 /// housekeeping.
 fn left_something(turn: &Turn) -> bool {
-    turn.status != TurnStatus::Stopped && turn.execution.operation != Some(Operation::Compact)
+    turn.status != TurnStatus::Stopped && !is_upkeep(turn)
 }
 
 /// The agent is done with what it was told, and the turn is not over.
@@ -168,10 +206,16 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     }
     let ended = turn.clone();
     tx.then(move |app| {
-        logs::turn(&ended);
+        story::finished(&ended);
         app.providers.ended.notify_waiters();
+        desktop::computer::rest(app, thread);
+        // The agent that asked for it hears no more of it.
+        desktop::pointer::stop(app, thread);
     });
+    let (app, ended) = (tx.app, turn.clone());
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Turn(&ended)));
     browser::turn_ends(tx, turn.thread_id);
+    team::native::turn_over(tx, &turn)?;
     tx.emit(&Finished(turn.clone()));
 
     let rest = active(tx, thread)?;
@@ -184,7 +228,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
         thread.status = match status {
             _ if !rest.is_empty() => ThreadStatus::Queued,
-            TurnStatus::Error => ThreadStatus::Error,
+            // Nobody asked for a ping, nor has to see to one.
+            TurnStatus::Error if !is_ping(&turn) => ThreadStatus::Error,
             _ => ThreadStatus::Idle,
         };
         (thread.running_since, thread.waited) = (None, None);
@@ -195,20 +240,30 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
     })?;
     titles::consider(tx, thread)?;
-    compact::consider(tx, thread)?;
+    bounds::rested(tx, thread, turn.id);
+    // Whoever stopped it, letters do not start it again before somebody writes.
+    if status == TurnStatus::Stopped && turn.started_at.is_some() && rest.is_empty() && !is_ping(&turn) {
+        talk::stopped(tx, thread)?;
+    }
+    if !is_ping(&turn) {
+        copies::consider(tx, &turn)?;
+        compact::consider(tx, thread)?;
+    }
+    warm::consider(tx, &turn)?;
     // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
     if agent::rested(tx, &turn)? {
         return Ok(());
     }
     moves::rested(tx, thread)?;
     goals::ended(tx, &turn)?;
+    let is_followed = drafts::waits(tx, thread)?;
     pump(tx, thread)?;
     // The one place where whoever waits for the end of a turn hears of it.
     team::ended(tx, &turn)?;
     agent::answer(tx, &turn)?;
     read_letters(tx, thread)?;
     pulls::rested(tx, thread)?;
-    agent::ended(tx, thread)?;
+    agent::ended(tx, thread, is_followed)?;
     mochis::rested(tx, &turn)
 }
 
@@ -232,7 +287,8 @@ fn carry_over(tx: &mut Tx, thread: ThreadId, how: TurnStatus) -> Result<()> {
         if how == TurnStatus::Stopped && !is_letters {
             continue;
         }
-        let mut next = new_turn(&thread, tx.now, is_letters.then_some(Operation::Delegation));
+        let operation = if is_letters { Some(letters::back(tx, message)?) } else { None };
+        let mut next = new_turn(&thread, tx.now, operation);
         next.queued_at = messages::move_to(tx, message, next.id)?;
         tx.put(&next)?;
     }
@@ -251,7 +307,7 @@ pub fn give_back(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     pump(tx, thread)
 }
 
-/// Whether a person can go on with a turn that failed. Making room is not work to go on with.
+/// Whether a person can go on with a turn that failed.
 pub fn can_resume(turn: &Turn) -> bool {
-    turn.execution.operation != Some(Operation::Compact)
+    !is_upkeep(turn)
 }

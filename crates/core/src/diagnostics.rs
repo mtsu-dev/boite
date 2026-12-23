@@ -1,6 +1,7 @@
 //! What Boite makes of its [log](crate::logs) when something went wrong: what the problems are, a file a developer can
 //! solve them from, and the issue it goes with. All of it passes through the [`Veil`] first.
 
+mod causes;
 mod issue;
 mod summary;
 
@@ -8,7 +9,8 @@ use crate::{
     App, Caller,
     disk::write_whole,
     error::{Error, Result, log, refuse},
-    logs,
+    hub::ClientId,
+    logs::{self, story},
     router::{Ctx, Routes},
     settings::settings,
     store::View,
@@ -18,15 +20,21 @@ use crate::{
 use api::{
     ThreadId, Time,
     logs::{
-        Environment, Export, ExportFile, ExportParams, Exported, ExportedFile, Issue, Logs, LogsParams, NoChoice,
-        Origin, Query, Read, Record, Report, ReportParams, Reported, Scope, Summarize, Summary, SummaryParams,
+        Environment, Export, ExportFile, ExportParams, Exported, ExportedFile, Issue, Level, Logs, LogsParams,
+        NoChoice, Origin, Query, Read, Record, Report, ReportParams, Reported, Scope, Summarize, Summary,
+        SummaryParams,
     },
     threads::Thread,
     trace::Vigil,
 };
 use parking_lot::Mutex;
-use serde_json::Value;
-use std::{collections::HashSet, fs, io, mem::replace, sync::Arc};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs, io,
+    mem::replace,
+    sync::Arc,
+};
 use summary::Told;
 use tokio::task::spawn_blocking;
 
@@ -34,7 +42,7 @@ use tokio::task::spawn_blocking;
 const MOST: usize = 20_000;
 /// How many exports stay in the folder of the log.
 const KEPT: usize = 10;
-/// How many lines all clients together may send in a minute: what they say must not push out what the core says.
+/// How many lines a client may send in a minute: what it says must not push out what the core says.
 const A_MINUTE: usize = 300;
 
 pub fn routes(routes: &mut Routes) {
@@ -154,16 +162,20 @@ fn forget_old(app: &App) -> io::Result<()> {
     files.iter().rev().skip(KEPT).try_for_each(fs::remove_file)
 }
 
-/// The file a developer reads.
+/// The file a developer reads, under the titles that it always had.
 fn report_of(summary: &Summary, vigil: Vigil, records: &[Record]) -> String {
     let Environment { version, channel, platform, os_release, arch, cpus, memory_mb, free_memory_mb, .. } =
         &summary.environment;
     let Environment { pid, started_at, trace, providers, settings, .. } = &summary.environment;
+    let count = |(level, name)| format!("{} {name}", summary.counts.get(&level).copied().unwrap_or_default());
+    let levels = [(Level::Error, "errors"), (Level::Warn, "warnings"), (Level::Info, "info"), (Level::Debug, "debug")];
+    let counts = levels.map(count).join(", ");
     let mut lines = vec![
         "Boite diagnostics".into(),
-        format!("Made {}, of what happened since {}.", summary.generated_at.precise(), summary.since.precise()),
-        "Paths, names, addresses and hosts are placeholders. The ids are real.".into(),
-        "\n## Machine".into(),
+        format!("Generated {} (times are UTC).", summary.generated_at.precise()),
+        format!("Window: since {}, {} records: {counts}.", summary.since.precise(), records.len()),
+        "Anonymized: paths, names, addresses and private hosts are placeholders. The ids are real.".into(),
+        "\n## Environment".into(),
         format!("Boite {version} ({channel}), process {pid}, started {}, processes by {trace}", started_at.precise()),
         format!("{platform} {os_release} {arch}, {cpus} processors, {free_memory_mb} of {memory_mb} MB free"),
         vigil.to_string(),
@@ -173,28 +185,39 @@ fn report_of(summary: &Summary, vigil: Vigil, records: &[Record]) -> String {
     lines.push(format!("\n## Settings\n{}", Value::Object(settings.clone())));
     lines.push(format!("\n## Problems ({} kinds)", summary.problems.len()));
     lines.extend(summary.problems.iter().map(|trouble| trouble.to_string()));
-    lines.push(format!("\n## Conversations ({})", summary.threads.len()));
+    lines.push(format!("\n## Threads ({})", summary.threads.len()));
     lines.extend(summary.threads.iter().map(|it| it.to_string()));
-    lines.push(format!("\n## Log ({} lines, the oldest first)", records.len()));
+    lines.push("\n## Log files".into());
+    lines.extend(summary.log_files.iter().map(|file| format!("{} {} bytes", file.name, file.bytes)));
+    lines.push(format!("\n## Timeline ({} records, oldest first)", records.len()));
     lines.extend(records.iter().rev().map(ToString::to_string));
     lines.join("\n") + "\n"
 }
 
 async fn report(ctx: Ctx, asked: ReportParams) -> Result<Reported> {
-    static SAID: Mutex<(i64, usize)> = Mutex::new((0, 0));
+    // How many each client sent in the minute that runs.
+    static SAID: Mutex<(i64, BTreeMap<ClientId, usize>)> = Mutex::new((0, BTreeMap::new()));
     if !(1..=50).contains(&asked.records.len()) {
         return Err(Error::Invalid("records: expected 1 to 50 of them".into()));
     }
     let now = Time::now();
-    let accepted = {
-        let (minute, count) = &mut *SAID.lock();
+    let (accepted, is_first) = {
+        let (minute, counts) = &mut *SAID.lock();
         if replace(minute, now.0 / 60_000) != now.0 / 60_000 {
-            *count = 0;
+            counts.clear();
         }
+        let count = counts.entry(ctx.client).or_default();
         let accepted = asked.records.len().min(A_MINUTE.saturating_sub(*count));
+        let is_first = accepted < asked.records.len() && *count < A_MINUTE;
         *count += accepted;
-        accepted
+        (accepted, is_first)
     };
+    if is_first {
+        let message =
+            format!("A client sent more than {A_MINUTE} diagnostics in a minute; the rest of this minute is dropped");
+        let data = json!({ "client": ctx.client.to_string() });
+        story::told(Level::Warn, "diagnostics", "diagnostics.report-throttled", message, data);
+    }
     for mut line in asked.records.into_iter().take(accepted) {
         let is_near = line.at - now < logs::LATE && now - line.at < logs::LATE;
         line.at = if is_near { line.at } else { now };

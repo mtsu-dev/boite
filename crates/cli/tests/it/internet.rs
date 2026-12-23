@@ -27,6 +27,8 @@ enum Page {
     Cut(Vec<u8>, usize),
     /// Nothing comes after so many bytes, for as long as this is the page.
     Stuck(Vec<u8>, usize),
+    /// Nothing is answered, for as long as this is the page.
+    Held,
     Moved(String),
     /// Who goes on from the middle is told to come back later, once.
     Busy(Vec<u8>),
@@ -64,6 +66,10 @@ impl Internet {
         self.page(address, Page::Stuck(body.into(), after));
     }
 
+    pub fn hold(&self, address: &str) {
+        self.page(address, Page::Held);
+    }
+
     pub fn busy(&self, address: &str, body: impl Into<Vec<u8>>) {
         self.page(address, Page::Busy(body.into()));
     }
@@ -96,9 +102,13 @@ impl Internet {
         let from = after("range:")
             .map_or(0, |range| range.trim_start_matches("bytes=").trim_end_matches('-').parse::<usize>().unwrap());
         self.asked.lock().unwrap().push((address.clone(), from as u64));
+        let is = |such: fn(&Page) -> bool| self.pages.lock().unwrap().get(&address).is_some_and(such);
+        while is(|page| matches!(page, Page::Held)) {
+            sleep(Duration::from_millis(20)).await;
+        }
         let page = self.pages.lock().unwrap().get(&address).cloned();
         let (body, until) = match page {
-            None => {
+            None | Some(Page::Held) => {
                 stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await.ok()?;
                 return None;
             }
@@ -128,8 +138,7 @@ impl Internet {
         stream.write_all(answer.as_bytes()).await.ok()?;
         stream.write_all(&body[from.min(until)..until]).await.ok()?;
         stream.flush().await.ok()?;
-        let is_stuck = || matches!(self.pages.lock().unwrap().get(&address), Some(Page::Stuck(..)));
-        while is_stuck() {
+        while is(|page| matches!(page, Page::Stuck(..))) {
             sleep(Duration::from_millis(20)).await;
         }
         Some(())

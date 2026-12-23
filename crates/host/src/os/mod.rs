@@ -2,10 +2,18 @@
 
 #[cfg(not(target_os = "linux"))]
 mod came;
+#[cfg(unix)]
+mod grants;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(all(unix, not(target_os = "linux")))]
 mod macos;
+#[cfg(not(target_os = "linux"))]
+pub mod mouse;
+#[cfg(any(windows, test))]
+mod orphans;
+#[cfg(any(windows, test))]
+mod quiet;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -18,11 +26,14 @@ pub use windows::*;
 
 pub mod sherpa;
 
-use crate::frame::{Exit, Process};
+use crate::{
+    frame::{Exit, Process},
+    server::Counts,
+};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
     time::Duration,
@@ -34,6 +45,40 @@ use tokio::{
 
 /// Whether to look into a folder, by its path in the one that is watched.
 pub type Enters = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// What is at a path, or behind an open file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub kind: Kind,
+    /// Under how many names it is there.
+    pub links: u64,
+    /// The disk it is on, and its number there.
+    pub id: [u64; 2],
+    pub size: u64,
+    /// When its bytes were written, and when anything of it changed: nanoseconds since 1970.
+    pub written: i128,
+    pub changed: i128,
+    /// Who may do what with it, where the system says so.
+    pub mode: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Folder,
+    /// A link, a pipe, a device.
+    Other,
+}
+
+impl Look {
+    pub fn is_file(&self) -> bool {
+        self.kind == Kind::File
+    }
+
+    pub fn is_folder(&self) -> bool {
+        self.kind == Kind::Folder
+    }
+}
 
 /// A child that has just started, with pipes or in a terminal.
 pub struct Started {
@@ -64,6 +109,32 @@ impl Driven {
     }
 }
 
+/// An agent that reaches nothing of this machine but its project, its account and what they need, whatever it runs.
+#[derive(Clone, Debug)]
+pub struct Fence {
+    pub program: String,
+    pub args: Vec<String>,
+    /// The folder it works in, and the project whose files these are.
+    pub cwd: PathBuf,
+    pub project: Option<PathBuf>,
+    /// Boite made that folder for it, in its data.
+    pub is_ours: bool,
+    /// Its account, and a folder for what it needs only now.
+    pub home: PathBuf,
+    pub scratch: PathBuf,
+    /// Of Boite: its data, which has the logins of the other agents, and its own program.
+    pub data: PathBuf,
+    pub boite: PathBuf,
+}
+
+/// The same, to start behind its fence.
+#[derive(Clone, Debug)]
+pub struct Fenced {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, Option<String>)>,
+}
+
 /// What the processes of a group use together.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Usage {
@@ -73,11 +144,18 @@ pub struct Usage {
     pub memory: u64,
 }
 
+/// What a group read and wrote on the disks and over the network, or `None` where the system does not say.
+#[derive(Clone, Debug, Default)]
+pub struct Moved {
+    pub disk: Option<Counts>,
+    pub network: Option<Counts>,
+}
+
 impl Group {
     /// Ends one of its processes and what that one started. Another that has its number by now stays.
     pub fn end_one(&self, pid: u32, since: u64) {
-        let all = self.inside(&Table::read());
-        let is_it = |process: &Process| process.pid == pid && process.since == since && process.ended.is_none();
+        let all = self.running();
+        let is_it = |process: &Process| process.pid == pid && process.since == since;
         let mut doomed: Vec<_> = all.iter().filter(|process| is_it(process)).map(|process| process.pid).collect();
         let mut seen = 0;
         while let Some(parent) = doomed.get(seen).copied() {
@@ -90,11 +168,10 @@ impl Group {
     }
 }
 
-/// Starts a child that speaks through pipes. `memory` is the most its group may use.
-pub fn spawn(mut command: Command, memory: Option<u64>) -> io::Result<Started> {
+/// Starts a child that speaks through pipes, as the agent of somebody or as anything else.
+pub fn spawn(mut command: Command, agent: Option<(&Keeper, &str)>) -> io::Result<Started> {
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let (mut child, group) = Group::spawn(&mut command)?;
-    group.limit(memory);
+    let (mut child, group) = Group::spawn(&mut command, agent)?;
     Ok(Started {
         pid: child.id().unwrap_or_default(),
         group,

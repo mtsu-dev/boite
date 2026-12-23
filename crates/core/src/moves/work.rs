@@ -4,6 +4,7 @@
 use super::offer::{Commit, Identity, MOST, Match, ROOTS, Work, too_large};
 use crate::{
     error::{Error, Result, refuse},
+    files,
     git::{Git, records},
     snapshot::Repository,
 };
@@ -63,7 +64,7 @@ fn commit(name: &str) -> Result<Commit> {
 }
 
 /// `host/owner/name` of its `origin`, or of its first remote.
-async fn remote(git: &Git) -> Result<Option<String>> {
+pub async fn remote(git: &Git) -> Result<Option<String>> {
     let known = git.ask(["config", "--local", "--get-regexp", r"^remote\..*\.url$"]).await?.unwrap_or_default();
     let mut remotes: Vec<_> = known.lines().filter_map(|line| line.split_once(' ')).collect();
     remotes.sort_by_key(|(name, _)| *name != "remote.origin.url");
@@ -282,7 +283,8 @@ pub async fn unpack(place: &Place, work: &Work, data: &[u8], scratch: &Path) -> 
 
 /// The folder the agent works in, if it is one inside the worktree.
 pub async fn inside(place: &Place, subdirectory: &str) -> Result<PathBuf> {
-    let (root, cwd) = (host::real(&place.path)?, place.path.join(subdirectory));
+    // Without the slash that joining nothing leaves at the end.
+    let (root, cwd) = (host::real(&place.path)?, files::plain(&place.path.join(subdirectory)));
     match host::real(&cwd) {
         Ok(found) if found.starts_with(&root) && fs::metadata(&cwd).await?.is_dir() => Ok(cwd),
         _ => refuse!("workspace.subdirectory: there is no such folder in the worktree"),

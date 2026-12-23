@@ -13,6 +13,7 @@ mod kinds;
 mod limits;
 mod pages;
 mod passkeys;
+mod presses;
 mod profiles;
 mod queue;
 mod recipes;
@@ -83,6 +84,7 @@ pub struct Browsers {
     downloads: downloads::Downloads,
     tickets: Mutex<Vec<streams::Ticket>>,
     viewers: Mutex<viewers::Viewers>,
+    presses: Mutex<presses::Presses>,
     /// What the program that started last says it is.
     brand: Mutex<Option<(PathBuf, ::browser::Named)>>,
 }
@@ -90,7 +92,7 @@ pub struct Browsers {
 async fn status(Ctx { app, client, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Tabs> {
     app.read(|view| view.get::<Thread>(thread_id).map(drop))?;
     if !app.hub.lock().watches(client, Audience::Watchers(thread_id)) {
-        refuse!({ "field": "threadId" }, "Open the conversation first: its browser shows to those who look at it.");
+        refuse!({ "field": "threadId" }, "subscribe to the active conversation before watching its browser");
     }
     let (live, tabs) = app.tabs(thread_id);
     let found = || ::browser::find().err().map(|error| format!("{error:#}"));

@@ -6,7 +6,7 @@
 
 use crate::{
     error::{Error, Result, log},
-    letters,
+    letters, mochis,
     router::Routes,
     store::{Db, Tx},
     talk, team, turns,
@@ -18,6 +18,7 @@ use api::{
     turns::{Operation, Turn, TurnStatus},
     wakes::{JobWake, JobWakeParams, Outcome},
 };
+use serde::Deserialize;
 
 /// The longest name of a job, and the most that is kept of what it says, in bytes.
 const NAME: usize = 128;
@@ -70,6 +71,22 @@ fn take(tx: &mut Tx, JobWakeParams { thread_id, job, text }: JobWakeParams) -> R
     })
 }
 
+/// A job that ended in the time of the core before this one, whose agent had no moment to hear of it.
+#[derive(Deserialize)]
+pub struct Ended {
+    job: String,
+    text: String,
+}
+
+pub fn take_over(tx: &mut Tx, id: ThreadId, ended: Vec<Ended>) -> Result<()> {
+    let thread = tx.get::<Thread>(id)?;
+    let ended = ended.into_iter().filter(|_| !thread.archived);
+    for Ended { job, text } in ended {
+        letters::write(tx, &letters::new(tx, format!("job:{id}:{job}"), Origin::Result, &thread, &thread, text))?;
+    }
+    Ok(())
+}
+
 fn waiting(db: &Db, thread: ThreadId) -> Result<Vec<Letter>> {
     letters::all(db, "WHERE reader = ?1 AND sender = reader AND status = 'received' ORDER BY seq", [thread])
 }
@@ -79,6 +96,9 @@ pub fn read(tx: &mut Tx, id: ThreadId) -> Result<Option<Turn>> {
     let ended = waiting(tx, id)?;
     let thread = tx.get::<Thread>(id)?;
     if ended.is_empty() || thread.retry.is_some() || !turns::is_free(tx, id)? {
+        return Ok(None);
+    }
+    if mochis::holds(tx, id, mochis::Source::Background)? {
         return Ok(None);
     }
     letters::deliver(tx, &thread, &ended)?;

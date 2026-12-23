@@ -60,9 +60,9 @@ async fn an_agent_and_its_owner_draw_together() {
         "  - cart \"Basket\" 390x800 (frames/cart.html)",
         "tweaks (2): --color-brand=#ff5500, --radius-card=12px",
         "open pins (0):",
-        "design frame link <slug> <from> <to> [--label <text>]\n",
+        "  frame link <slug> <from> <to> [--label text]\n",
         "Files live in .boite/designs/<slug>/",
-        "unknown command design crate",
+        "error: design: unknown action crate",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }

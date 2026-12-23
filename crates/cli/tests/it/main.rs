@@ -8,29 +8,42 @@
 mod accounts;
 mod acp;
 mod activity;
+mod afar;
 mod ahead;
 mod artifacts;
 mod attachments;
+mod bounds;
 mod brain;
 mod browser;
+#[cfg(unix)]
+mod builtins;
+mod capabilities;
+mod children;
 mod choices;
 mod claude;
 mod codex;
 mod commands;
-#[cfg(unix)]
+mod computer;
 mod contacts;
 mod conversations;
 mod core;
 mod council;
 mod designs;
 mod desktop;
+mod desktop_real;
+mod desktop_shared;
 mod devices;
 mod drafts;
+#[cfg(target_os = "linux")]
+mod dsh;
 mod echo;
 mod far;
 mod gateway;
+#[cfg(unix)]
+mod given;
 mod goals;
 mod group;
+mod guide;
 mod import;
 mod incidents;
 mod installs;
@@ -40,10 +53,15 @@ mod limits;
 mod links;
 mod live;
 mod logs;
+#[cfg(unix)]
+mod mail;
 mod mcp;
+#[cfg(unix)]
+mod merges;
+mod mobiles;
 mod mochis;
 mod mochis_cards;
-#[cfg(unix)]
+mod mochis_held;
 mod mochis_mail;
 mod mochis_passes;
 mod mochis_triggers;
@@ -53,7 +71,11 @@ mod muse;
 mod outside;
 mod panel_apps;
 #[cfg(unix)]
+mod permissions;
+#[cfg(unix)]
+mod pi;
 mod plugins;
+mod pointer;
 mod policy;
 mod presence;
 mod projects;
@@ -64,9 +86,12 @@ mod references;
 mod refusals;
 mod resources;
 mod restarts;
+#[cfg(target_os = "linux")]
+mod root;
 mod search;
 mod secrets;
 mod settings;
+mod shell;
 mod ship;
 mod small;
 mod speech;
@@ -75,6 +100,7 @@ mod state;
 mod steps;
 mod talk;
 mod team;
+mod telemetry;
 mod terminals;
 mod threads;
 mod titles;
@@ -83,6 +109,11 @@ mod transcripts;
 mod turns;
 #[cfg(unix)]
 mod update;
+/// Only a service of Linux takes the place of itself. The desktop app is on every system.
+#[cfg(not(unix))]
+mod update {
+    mod window;
+}
 mod updates;
 mod usage;
 mod wakes;

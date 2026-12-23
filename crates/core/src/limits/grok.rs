@@ -1,7 +1,10 @@
 //! What xAI says of the credits of a Grok account, for the login that Grok keeps in its folder. That login lives a few
 //! hours, and is renewed here as Grok itself renews it.
 
-use super::{page, variable, window};
+use super::{
+    page::{self, window},
+    variable,
+};
 use crate::{
     App,
     disk::write_private,

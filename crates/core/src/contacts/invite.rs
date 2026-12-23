@@ -175,7 +175,7 @@ pub fn spend(tx: &mut Tx, hash: &str) -> Result<Option<Open>> {
     Ok(spent)
 }
 
-fn keep(tx: &mut Tx, open: &BTreeMap<String, Open>) -> Result<()> {
+pub fn keep(tx: &mut Tx, open: &BTreeMap<String, Open>) -> Result<()> {
     tx.put_document(DOCUMENT, open)?;
     match open.values().map(|open| open.expires_at).min() {
         Some(at) => timers::set(tx, &Timer::Invitations, at)?,

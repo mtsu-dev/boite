@@ -1,45 +1,33 @@
 //! The service of a plugin: it starts with the core, comes back when it falls, and goes with the plugin.
 
 use super::*;
-use crate::core::soon;
+use crate::core::{runs, soon};
 use api::plugins::{App, Autostart, Dev, SetEnabled, Uninstall};
 
-/// Says that it runs in a file beside it, and stays.
+/// Says that it runs in a file beside it, and stays until it is told to fall.
 const SERVICE: &str = "\
-echo \"$$ $BOITE_TOKEN\" >> \"$BOITE_PLUGIN_DATA/runs\"
+echo \"$BOITE_TOKEN\" >> \"$BOITE_PLUGIN_DATA/runs\"
 echo 'it listens'
-exec sleep 600
+while [ ! -e \"$BOITE_PLUGIN_DATA/falls\" ]; do sleep 0.05; done
+rm \"$BOITE_PLUGIN_DATA/falls\"
+exit 1
 ";
-
-fn runs(folder: &Folder) -> Vec<(i32, String)> {
-    let told = fs::read_to_string(folder.data().join("plugin-data/clock/runs")).unwrap_or_default();
-    let run = |line: &str| line.split_once(' ').map(|(pid, token)| (pid.parse().unwrap(), token.into()));
-    told.lines().filter_map(run).collect()
-}
-
-fn is_alive(pid: i32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-}
 
 async fn state(core: &Core) -> Value {
     row(core, "clock").await.unwrap()["app"].clone()
 }
 
-/// Waits until it was started so many times, and gives the last.
-async fn started(folder: &Folder, count: usize) -> (i32, String) {
-    soon("the service starts", async || runs(folder).len() >= count).await;
-    let runs = runs(folder);
-    assert_eq!(runs.len(), count, "no more than that");
-    runs[count - 1].clone()
+/// Waits until it was started so many times, and gives the process and the token of the last.
+async fn started(core: &Core, folder: &Folder, count: usize) -> (u32, String) {
+    let file = folder.data().join("plugin-data/clock/runs");
+    let tokens = || fs::read_to_string(&file).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
+    soon("the service starts", async || tokens().len() >= count && state(core).await["pid"].is_number()).await;
+    assert_eq!(tokens().len(), count, "no more than that");
+    (state(core).await["pid"].as_u64().unwrap() as u32, tokens()[count - 1].clone())
 }
 
-async fn gone(pid: i32) {
-    soon("it is gone", async || !is_alive(pid)).await;
+async fn gone(pid: u32) {
+    soon("it is gone", async || !runs(pid)).await;
 }
 
 #[tokio::test]
@@ -54,7 +42,7 @@ async fn a_service_runs_as_long_as_its_plugin_does() {
     );
     write(&place, "clock.js", SERVICE);
     core.ask::<Dev>(json!({ "path": place })).await;
-    let (first, key) = started(&folder, 1).await;
+    let (first, key) = started(&core, &folder, 1).await;
     let app = state(&core).await;
     assert_eq!(
         (&app["kind"], &app["status"], app["pid"].is_number()),
@@ -64,12 +52,13 @@ async fn a_service_runs_as_long_as_its_plugin_does() {
     as_plugin(&core, &key).await.unwrap();
 
     // It falls, and comes back.
-    assert!(std::process::Command::new("kill").arg(first.to_string()).status().unwrap().success());
-    let (second, _) = started(&folder, 2).await;
+    write(&folder.data(), "plugin-data/clock/falls", "");
+    let (second, _) = started(&core, &folder, 2).await;
+    gone(first).await;
     // The core falls: the next one has one of its own, whose key is that of this core.
     core.crash().await;
     let core = start(&folder).await;
-    let (third, key) = started(&folder, 3).await;
+    let (third, key) = started(&core, &folder, 3).await;
     gone(second).await;
     as_plugin(&core, &key).await.unwrap();
 
@@ -79,11 +68,11 @@ async fn a_service_runs_as_long_as_its_plugin_does() {
     assert_eq!(stopped["app"]["status"], "stopped", "{stopped}");
     gone(third).await;
     core.ask::<App>(control("start")).await;
-    let (fourth, _) = started(&folder, 4).await;
+    let (fourth, _) = started(&core, &folder, 4).await;
     core.ask::<SetEnabled>(json!({ "id": "clock", "enabled": false })).await;
     gone(fourth).await;
     core.ask::<SetEnabled>(json!({ "id": "clock", "enabled": true })).await;
-    let (fifth, _) = started(&folder, 5).await;
+    let (fifth, _) = started(&core, &folder, 5).await;
 
     // One that does not start with the core.
     core.ask::<Autostart>(json!({ "id": "clock", "autostart": false })).await;
@@ -92,7 +81,7 @@ async fn a_service_runs_as_long_as_its_plugin_does() {
     let core = start(&folder).await;
     assert_eq!(state(&core).await["status"], "stopped");
     core.ask::<App>(control("start")).await;
-    let (sixth, _) = started(&folder, 6).await;
+    let (sixth, _) = started(&core, &folder, 6).await;
     core.ask::<Uninstall>(json!({ "id": "clock" })).await;
     gone(sixth).await;
     core.stop().await;

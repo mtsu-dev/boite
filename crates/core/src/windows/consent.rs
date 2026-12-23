@@ -4,7 +4,7 @@
 //! who allowed a picture did not allow a live view. It closes with an answer, when its time is over, when its
 //! conversation is put away, and when nobody waits for it any more.
 
-use super::{apps, key, process};
+use super::{apps, process};
 use crate::{
     App, artifacts,
     error::{Error, Result, refuse},
@@ -22,7 +22,7 @@ use api::{
     threads::Thread,
     windows::{AllowedApp, Answer, Ask, CaptureKind, ConsentParams, PATIENCE},
 };
-use host::windows::Window;
+use host::{compared, windows::Window};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time::sleep;
@@ -83,7 +83,7 @@ pub fn waiting(db: &Db, thread: ThreadId) -> Result<usize> {
 /// Opens a card, or joins the one that asks the same already.
 fn open(tx: &mut Tx, thread: &Thread, window: &Window, kind: CaptureKind) -> Result<Ask> {
     let mut cards = Vec::<Card>::of(tx, thread.id)?;
-    let asks_it = |ask: &Ask| ask.answer.is_none() && ask.kind == kind && key(&ask.path) == key(&window.path);
+    let asks_it = |ask: &Ask| ask.answer.is_none() && ask.kind == kind && compared(&ask.path) == compared(&window.path);
     if let Some(card) = cards.iter().find(|card| asks_it(&card.ask)) {
         return Ok(card.ask.clone());
     }
@@ -118,7 +118,7 @@ pub fn answer(tx: &mut Tx, asked: ConsentParams) -> Result<Done> {
     };
     if let (Answer::Always, Some(project)) = (answer, tx.get::<Thread>(thread_id)?.project_id) {
         let (Ask { path, process, .. }, mut apps) = (card.ask, apps(tx, project)?);
-        if !apps.iter().any(|app| key(&app.path) == key(&path)) {
+        if !apps.iter().any(|app| compared(&app.path) == compared(&path)) {
             apps.push(AllowedApp { path, process, added_at: tx.now });
             apps.put(tx, project)?;
         }

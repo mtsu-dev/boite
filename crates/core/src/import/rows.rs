@@ -1,5 +1,7 @@
 //! The rows of the old journal, in the shape they have here.
 
+use super::Mode;
+
 pub const ACCOUNTS: &str = "
     SELECT json_object('id', id, 'providerId', provider_id, 'label', label, 'isolationDir', isolation_dir,
       'status', status, 'identity', identity, 'createdAt', created_at)
@@ -30,24 +32,37 @@ pub const PROJECTS: &str = projects!("", " FROM projects WHERE removed_at IS NUL
 pub const GONE: &str = projects!(
     "json_array(",
     ", removed_at, json((SELECT json_group_array(threads.id) FROM threads WHERE project_id = projects.id
-        AND NOT threads.archived AND threads.id NOT IN (SELECT thread_id FROM thread_deletions))))
+        AND (NOT threads.archived OR threads.id IN (SELECT one.value FROM settings, json_each(settings.value) AS one
+          WHERE settings.key = 'removed-project-open:' || projects.id))
+        AND threads.id NOT IN (SELECT thread_id FROM thread_deletions))))
       FROM projects WHERE removed_at IS NOT NULL"
 );
 
-/// The conversations that come in. On a trial those that are put away for good stay there. What a private one, a member
-/// of a former team or a mochi of that Boite's own said comes in with neither.
-pub fn thread_ids(goes_on: bool) -> String {
-    let (is_away, stays) = (
+/// Why one stays that nobody is to know of: not even what it used is told.
+pub const PRIVATE: &str = "what is incognito ends with its Boite";
+
+/// Every conversation of that journal, and why it stays there if it does, in the order in which they are likely to be
+/// wanted. What was put away for good stays on a trial.
+pub fn threads(mode: Mode) -> String {
+    let (is_away, is_trial) = (
         "(removed_at IS NOT NULL OR threads.id IN (SELECT thread_id FROM thread_deletions))",
-        if goes_on { "0" } else { "1" },
+        if mode == Mode::Trial { "1" } else { "0" },
     );
+    let stays = if mode == Mode::Next { "0" } else { is_away };
     format!(
-        "SELECT threads.id FROM threads LEFT JOIN projects ON projects.id = project_id
-         WHERE NOT ({is_away} AND {stays}) AND team_id IS NULL AND NOT coalesce(incognito, 0)
-           AND (agent_session_id IS NULL OR agent_session_id IN (
-             SELECT sessions.id FROM agent_entities AS sessions JOIN agent_entities AS profiles
-               ON profiles.kind = 'profile' AND profiles.id = sessions.data ->> 'agentId'
-             WHERE sessions.kind = 'session' AND profiles.data ->> 'builtin' IS NULL))
+        "SELECT threads.id AS id, CASE
+           WHEN coalesce(incognito, 0) OR parent_thread_id IN (SELECT id FROM threads WHERE incognito)
+             THEN '{PRIVATE}'
+           WHEN team_id IS NOT NULL THEN 'the teams of mochis ended long ago, and no Boite shows what they said since'
+           WHEN project_id IS NOT NULL AND projects.id IS NULL THEN 'that journal does not say what their project was'
+           WHEN {stays} THEN 'they were put away there, and that Boite still has them'
+           WHEN {is_trial} AND agent_session_id IN (
+               SELECT sessions.id FROM agent_entities AS sessions JOIN agent_entities AS profiles
+                 ON profiles.kind = 'profile' AND profiles.id = sessions.data ->> 'agentId'
+               WHERE sessions.kind = 'session' AND profiles.data ->> 'builtin' IS NOT NULL)
+             THEN 'the contacts stay with that Boite, and so does the mochi that speaks with them'
+           END AS why
+         FROM threads LEFT JOIN projects ON projects.id = project_id
          ORDER BY {is_away}, agent_session_id IS NULL, updated_at DESC"
     )
 }
@@ -83,20 +98,32 @@ pub const HELPERS: &str = "
 /// Who ever worked for a conversation.
 pub const CHILDREN: &str = "SELECT json_quote(id) FROM threads WHERE parent_thread_id = ?1";
 
-/// The salon of a council is a child here, of the conversation that started it.
+/// Whether a conversation is a pass that a mochi had going: over its notes, for a routine or to sort a mail. Its core
+/// waited for the answer, which nobody else can read.
+pub const PASS: &str = "
+    SELECT 'true' FROM threads WHERE id = ?1 AND NOT archived AND (EXISTS (SELECT 1 FROM settings
+        WHERE key IN ('agents:apart-run:' || ?1, 'agents:tidy-run:' || ?1, 'agents:keeper:' || ?1))
+      OR EXISTS (SELECT 1 FROM delegated_agents WHERE thread_id = ?1 AND profile_id = 'mail-sort'))";
+
+/// The salon of a council is a child here, of the conversation that started it. A model of Claude once had the name of
+/// its provider in front, which nobody lists any more.
 pub const THREAD: &str = "
     SELECT json_object('id', id, 'projectId', project_id, 'councilId', debate_id, 'parentThreadId',
       coalesce(parent_thread_id, (SELECT parent_thread_id FROM debates WHERE debates.id = debate_id)),
       'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source, 'titleState', json(title_state),
       'agentSessionId', agent_session_id, 'providerId', provider_id,
-      'accountId', account_id, 'model', model, 'effort', effort, 'speed', speed, 'permissionMode', permission_mode,
+      'accountId', account_id,
+      'model', iif(provider_id = 'claude' AND model GLOB 'claude/claude-*', substr(model, 8), model),
+      'effort', effort, 'speed', speed, 'permissionMode', permission_mode,
       'cwd', cwd, 'branch', branch, 'worktreeStart', json(worktree_start),
       'worktreeRemoved', json((SELECT value FROM settings WHERE key = 'worktree-removed:' || id)),
       'createdBy', json((SELECT value FROM settings WHERE key = 'created-by:' || id)),
       'folderGone', json((SELECT value FROM settings WHERE key = 'folder-gone:' || id)),
       'selectionVersion', selection_version, 'sessionId', session_id, 'sessionGeneration', session_generation,
       'sessionResumeAt', session_resume_at, 'status', iif(status = 'error', 'error', 'idle'),
-      'context', json(context), 'contextMode', json(context_mode), 'unread', json(iif(unread, 'true', 'false')),
+      'context', json(context), 'contextMode', json(context_mode), 'promptCache', json(prompt_cache),
+      'unread', json(iif(unread, 'true', 'false')), 'firstUnreadMessageId', iif(unread, first_unread_message_id, NULL),
+      'interruptionReadAt', interruption_read_at,
       'archived', json(iif(archived, 'true', 'false')), 'pinned', json(iif(pinned, 'true', 'false')),
       'doneAt', done_at, 'agentDoneAt', agent_done_at, 'archivedAt', archived_at, 'createdAt', created_at, 'updatedAt', updated_at)
     FROM threads WHERE id = ?1";
@@ -112,7 +139,7 @@ pub fn turns(goes_on: bool) -> String {
            iif(status IN ('queued', 'running') AND NOT is_cut, NULL, coalesce(finished_at, started_at, queued_at)),
            'usage', {usage}, 'error', error, 'execution', json(coalesce(execution, ?2)),
            'checkpoint', json(checkpoint), 'queueHold', json(queue_hold), 'switched', json(switched),
-           'quiet', json(iif(quiet, 'true', 'null')))
+           'quiet', json(iif(quiet, 'true', 'null')), 'waited', waited)
          FROM (SELECT rowid AS place, *, status IN ('queued', 'running') AND {is_over} AS is_cut FROM turns)
          WHERE thread_id = ?1 ORDER BY place"
     )

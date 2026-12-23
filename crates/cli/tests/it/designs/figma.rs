@@ -171,7 +171,7 @@ async fn figma_is_asked_for_a_file_by_its_address() {
     let address = "https://www.figma.com/design/Key1/Shop?node-id=1-2";
     let said = made(&mut core, thread, &[&format!("import {address} --token abc")]).await;
     assert!(said.contains("imported: shop (Shop)\nframes: 1, tokens: 2, assets: 0"), "{said}");
-    assert!(said.contains("warning: other programs can read") && !said.contains("abc\n"), "{said}");
+    assert!(said.contains("warning: Passing --token on the command line") && !said.contains("abc\n"), "{said}");
     let read = core.call::<Get>(params(thread, json!({ "slug": "shop" }))).await;
     let page = read.frames.values().next().unwrap();
     for part in ["left:20px;top:30px;width:800px", "text-align:center", "font-weight:600", ">Hi</p>"] {

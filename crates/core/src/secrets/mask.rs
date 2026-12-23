@@ -15,7 +15,7 @@ use std::{borrow::Cow, mem::take};
 use zeroize::Zeroizing;
 
 /// A shorter value is part of too many innocent words.
-const SHORTEST: usize = 8;
+pub const SHORTEST: usize = 8;
 /// How much of a value its mark has in clear. That tells where one may start, and little of a key: most start with the
 /// name of who made them.
 const START: usize = 4;
@@ -116,9 +116,25 @@ fn forms(value: &str) -> Vec<Zeroizing<String>> {
         // As a terminal ends its lines.
         Zeroizing::new(value.replace("\r\n", "\n").replace('\n', "\r\n")),
         encoded(value),
+        argument(value),
+        argument(&json),
         quoted(&json),
         json,
     ]
+}
+
+/// As in the command line of a process of Windows, which is one text: a quote has a `\` before it, and one more for each
+/// that stood there.
+fn argument(value: &str) -> Zeroizing<String> {
+    let (mut argument, mut slashes) = (Zeroizing::new(String::with_capacity(2 * value.len())), 0);
+    for letter in value.chars() {
+        if letter == '"' {
+            argument.extend(std::iter::repeat_n('\\', slashes + 1));
+        }
+        slashes = if letter == '\\' { slashes + 1 } else { 0 };
+        argument.push(letter);
+    }
+    argument
 }
 
 /// As in an address.
@@ -195,6 +211,9 @@ mod tests {
             twice.trim_matches('"'),
             "sk-Key/9 é\"\\\r\nend+1",
             "sk-Key%2F9%20%C3%A9%22%5C%0Aend%2B1",
+            // In the command line of a process of Windows: as it is, and as a file `.env` has it.
+            "sk-Key/9 é\\\"\\\nend+1",
+            r#"sk-Key/9 é\\\"\\\nend+1"#,
             "abcabcabd",
         ];
         for value in cases {

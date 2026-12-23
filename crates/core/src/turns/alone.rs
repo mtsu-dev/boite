@@ -2,16 +2,18 @@
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
 use super::{
-    active, asked, check, check_images, clock, has_running, new_turn, pump, review, run::Run, running, say, shown_last,
-    started, stop,
+    active, after::is_after_error, asked, check, check_images, clock, has_running, is_ping, new_turn, pump, resume,
+    review, run::Run, running, say, shown_last, started, stop, warm,
 };
 use crate::{
     error::Result,
     goals, import,
     letters::{self, Mail},
-    messages, moves,
+    messages,
+    mochis::{self, Source},
+    moves, pulls,
     store::Tx,
-    threads,
+    talk, threads,
     timers::{self, Timer},
     wakes, workflows,
 };
@@ -19,6 +21,7 @@ use agents::{Command, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
+    letters::{Letter, Origin},
     messages::{Attachment, Head, MessageState, Part, Role, Text},
     threads::{Thread, Wake},
     turns::{Operation, Turn, TurnStatus},
@@ -28,12 +31,17 @@ use std::time::Duration;
 
 /// The call an agent makes to be woken.
 pub const WAKE: &str = "ScheduleWakeup";
-/// How long an agent that still runs has to wake by itself.
+/// How long an agent that still runs has to wake by itself, or to go on once what it left running is over.
 const GRACE: Duration = Duration::from_secs(30);
 
 /// Writes a turn whose first words are not a person's.
 pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<Turn> {
-    let turn = new_turn(&tx.get(thread)?, tx.now, Some(operation));
+    let thread = tx.get::<Thread>(thread)?;
+    if operation == Operation::Delegation && thread.parent_thread_id.is_some() {
+        // Its parent has it go on, which is over a stop as a person's words are.
+        talk::resumed(tx, thread.id)?;
+    }
+    let turn = new_turn(&thread, tx.now, Some(operation));
     say(tx, &turn, Role::System, &[Part::Text(labelled(text, label))])?;
     tx.put(&turn)?;
     Ok(turn)
@@ -104,6 +112,12 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if moves::is_held(tx, thread)? && !has_running(tx, thread)? || import::holds(tx, thread)? {
         return Ok(());
     }
+    if warm::makes_way(tx, thread)? {
+        return Ok(());
+    }
+    if active(tx, thread)?.is_empty() && is_called(tx, thread)? {
+        return resume::due(tx, thread);
+    }
     if active(tx, thread)?.is_empty()
         && let Some((text, label)) = workflows::news(tx, thread)?
     {
@@ -118,14 +132,15 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         return Ok(());
     }
     let reader = tx.get::<Thread>(thread)?;
+    let is_result = |letter: &Letter| letter.origin == Origin::Result;
+    let from = if letters::waiting(tx, thread)?.iter().all(is_result) { Source::Team } else { Source::Letters };
     // One that waits to try again will read them after that.
     let is_new = clock::is_new(tx, &reader)?;
     if reader.retry.is_none()
+        && !mochis::holds(tx, thread, from)?
         && let Some(Mail { said, letters }) = letters::take(tx, &reader, true)?
     {
-        let is_family = letters.iter().any(letters::is_family);
-        let operation = if is_family { Operation::Delegation } else { Operation::Coordination };
-        let mut turn = new_turn(&reader, tx.now, Some(operation));
+        let mut turn = new_turn(&reader, tx.now, Some(letters::operation(&letters)));
         turn.execution.opens_request = is_new.then_some(true);
         let message = say(tx, &turn, Role::System, &[Part::Text(said)])?;
         tx.put(&turn)?;
@@ -135,13 +150,57 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     Ok(())
 }
 
+/// Whether somebody has a word for an agent that waits to go on after an error. A turn about that word alone would drop
+/// what the error cut, so it goes on at once and hears of both.
+fn is_called(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    let reader = tx.get::<Thread>(thread)?;
+    Ok(is_after_error(tx, &reader)? && (workflows::tells(tx, thread)? || letters::calls(tx, &reader)?))
+}
+
+/// The letters that wait for an agent, at the end of what somebody asks of it now.
+pub fn join_letters(tx: &mut Tx, turn: &Turn, prompt: &mut Prompt) -> Result<()> {
+    use Operation::{Compact, Coordination, Delegation, Keepalive};
+    let is_apart = matches!(turn.execution.operation, Some(Compact | Coordination | Delegation | Keepalive));
+    // A command of the agent stands alone.
+    if is_apart || prompt.text.starts_with('/') {
+        return Ok(());
+    }
+    if turn.execution.operation == Some(Operation::Resume)
+        && let Some((news, label)) = workflows::news(tx, turn.thread_id)?
+    {
+        prompt.text = format!("{}\n\n{news}", prompt.text);
+        say(tx, turn, Role::System, &[Part::Text(labelled(news, &label))])?;
+    }
+    let reader = tx.get::<Thread>(turn.thread_id)?;
+    let Some(Mail { said, letters }) = letters::take(tx, &reader, false)? else { return Ok(()) };
+    prompt.text = format!("{}\n{}", prompt.text, said.text);
+    let message = say(tx, turn, Role::System, &[Part::Text(said)])?;
+    letters::give(tx, &reader, &letters, message)?;
+    letters::begun(tx, turn.id)
+}
+
+/// Begins what no turn could be begun for: a wake that is long due, letters, news of pull requests, a goal.
+pub fn take_up_rest(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if tx.get::<Thread>(thread)?.wake.is_some_and(|wake| wake.at <= tx.now) {
+        wake(tx, thread)?;
+    }
+    read_letters(tx, thread)?;
+    pulls::rested(tx, thread)?;
+    goals::look(tx, thread)
+}
+
 /// The letters that wait for an agent in the middle of a turn, as an addition to it.
 pub fn slip_letters(tx: &mut Tx, thread: &Thread, turn: TurnId) -> Result<Option<Command>> {
+    let turn = tx.get::<Turn>(turn)?;
+    // A ping stops for them, and the next turn has them.
+    if is_ping(&turn) {
+        return Ok(None);
+    }
     let Some(Mail { said, letters }) = letters::take(tx, thread, false)? else { return Ok(None) };
-    letters::deliver(tx, thread, &letters)?;
-    let (text, turn) = (said.text.clone(), tx.get::<Turn>(turn)?);
-    let added = Some(say(tx, &turn, Role::System, &[Part::Text(said)])?);
-    Ok(Some(Command::Steer(Prompt { text, added, ..Prompt::default() })))
+    let text = said.text.clone();
+    let added = say(tx, &turn, Role::System, &[Part::Text(said)])?;
+    letters::slip(tx, thread, &letters, added)?;
+    Ok(Some(Command::Steer(Prompt { text, added: Some(added), ..Prompt::default() })))
 }
 
 /// Words of the core, of which a person sees only what they are about.
@@ -182,6 +241,9 @@ pub fn wake(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let grace: Time = at + GRACE;
     if tx.find::<Run>(thread)?.is_some() && tx.now < grace {
         return timers::set(tx, &Timer::Wake(thread), grace);
+    }
+    if mochis::holds(tx, thread, Source::Background)? {
+        return Ok(());
     }
     // Its own word for "go on as you were".
     let text = if prompt.is_empty() || prompt.starts_with("<<autonomous-loop") {

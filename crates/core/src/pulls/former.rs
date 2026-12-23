@@ -3,7 +3,7 @@
 use super::{
     news::{Change, Memory},
     remarks::{Remark, RemarkKind},
-    watch::Told,
+    told::Told,
 };
 use api::{
     Time,
@@ -54,6 +54,29 @@ struct Said {
     state: Option<String>,
 }
 
+/// Which pull requests that were over an agent was asked about, or a person did not want to hear of any more.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Asked {
+    asked: Vec<String>,
+    dismissed: Vec<String>,
+    restored_checkout: Option<Checkout>,
+}
+
+/// What a conversation had at hand when a person brought it back.
+#[derive(Deserialize)]
+struct Checkout {
+    cwd: String,
+    branch: Option<String>,
+}
+
+impl Asked {
+    pub fn split(self) -> (Vec<String>, Option<(String, Option<String>)>) {
+        let Self { asked, dismissed, restored_checkout: restored } = self;
+        ([asked, dismissed].concat(), restored.map(|Checkout { cwd, branch }| (cwd, branch)))
+    }
+}
+
 impl Former {
     /// What the conversation shows, and what it knows.
     pub fn split(self) -> (PullRequestWatch, (String, Told)) {
@@ -61,11 +84,11 @@ impl Former {
         let remarks = pending.into_iter().flat_map(|pending| pending.remarks).map(|said| {
             let Said { id, author, body, url, path, state } = said;
             let (at, kind) = (String::new(), RemarkKind::Comment);
-            Remark { id, author, bot: false, body, url, at, path, line: None, state, kind }
+            Remark { id, author, bot: false, body, url, at, edited: None, path, line: None, state, kind }
         });
         let remarks = remarks.collect::<Vec<_>>();
         let waiting = if remarks.is_empty() { vec![] } else { vec![Change::said(&remarks)] };
-        let told = Told::new(Memory::from(memory), waiting);
+        let told = Told::before(Memory::from(memory), waiting);
         (PullRequestWatch { url: url.clone(), repository, number, since, seen, paused: None }, (url, told))
     }
 }

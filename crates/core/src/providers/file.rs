@@ -31,6 +31,9 @@ pub struct File {
     #[serde(default)]
     pub env: Values,
     pub auth: Auth,
+    /// Folders that are all its own, logins and all.
+    #[serde(default)]
+    pub roots: Vec<String>,
     pub login: Option<Login>,
     #[serde(default)]
     pub isolation: Isolation,
@@ -42,6 +45,9 @@ pub struct File {
     /// Files an account of its own starts with, by path.
     #[serde(default)]
     pub seed_files: Values,
+    /// The files where a person adds models to those it lists.
+    #[serde(default)]
+    pub model_sources: Vec<ModelSource>,
     /// Where it reads the hooks of a person.
     #[serde(default)]
     pub hook_sources: Vec<HookSource>,
@@ -123,6 +129,13 @@ pub struct SharedKeys {
 }
 
 #[derive(Deserialize)]
+pub struct ModelSource {
+    /// Whose folder `path` is in. Without it, `path` starts with `~/`.
+    pub variable: Option<String>,
+    pub path: String,
+}
+
+#[derive(Deserialize)]
 pub struct HookSource {
     /// Whose folder `path` is in. Without it, `path` starts with `~/`.
     pub variable: Option<String>,
@@ -186,6 +199,15 @@ pub struct Update {
     pub latest_npm: Option<String>,
     /// How it says itself which version is the last.
     pub latest_args: Vec<String>,
+    /// What takes the place of a copy that no installer looks after.
+    pub standalone: Option<Standalone>,
+}
+
+/// The package of npm that has the program for this system, and where in there. `{arch}` is the processor.
+#[derive(Deserialize)]
+pub struct Standalone {
+    pub npm: String,
+    pub path: String,
 }
 
 /// Where an executable may be.
@@ -195,6 +217,9 @@ pub struct Place {
     pub value: String,
     /// The only major version it is right for, when the same name has served two programs.
     pub major: Option<u32>,
+    /// What its updater has to find in its environment.
+    #[serde(default, rename = "updateEnv")]
+    pub update_env: Values,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -277,5 +302,91 @@ mod tests {
             assert!(expected.is_empty() || wrong.expected == expected, "{field}: {}", wrong.expected);
         }
         assert_eq!(read("mine.json", "{").err().unwrap().field, "file");
+    }
+
+    #[test]
+    fn what_an_account_shares_and_reads_stays_apart_from_its_login() {
+        let isolation = json!({ "MINE_HOME": "{isolationDir}", "XDG_CONFIG_HOME": "{isolationDir}/config" });
+        let profile = json!({ "executable": [{ "kind": "path", "value": "mine" }], "isolation": isolation });
+        let file = |more: &Value| {
+            let mut file = json!({
+                "schemaVersion": 1, "id": "mine", "name": "Mine", "shortName": "Mine", "protocol": "acp", "models": [],
+                "capabilities": { "approvals": true, "hooks": true, "checkpoint": false, "images": false,
+                    "planMode": false, "resume": true },
+                "auth": { "kind": "oauth-cli", "session": ["auth.json", "config/mine/token.json"] },
+                "seedFiles": { "seeded/settings.json": "{}" }, "roots": ["{isolationDir}"],
+                "profiles": { "windows": profile, "linux": profile, "macos": profile },
+            });
+            file.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            file
+        };
+        let refusal = |more: Value| {
+            let wrong = read("mine.json", &file(&more).to_string()).err().unwrap_or_else(|| panic!("{more} was taken"));
+            (wrong.field, wrong.message)
+        };
+        let of = |variable: &str, path: &str| json!({ "variable": variable, "path": path });
+        let with = |mut source: Value, name: &str, value: Value| {
+            source[name] = value;
+            source
+        };
+        let shares = |variable: &str, path: &str| json!({ "shared": [{ "variable": variable, "paths": [path] }] });
+        let events = |source: Value| json!({ "hookSources": [with(source, "format", json!("events"))] });
+        let models = |source: Value| json!({ "modelSources": [source] });
+        let keys = |source: Value, keys: Value| json!({ "sharedKeys": [with(source, "keys", keys)] });
+
+        let share = json!({ "variable": "MINE_HOME", "paths": ["settings.json", "hooks"],
+            "retarget": { "settings.json": ["hooks"] } });
+        let state = with(of("MINE_HOME", "state.json"), "home", json!("~/.mine.json"));
+        for right in [
+            json!({ "shared": [share] }),
+            events(of("MINE_HOME", "hooks")),
+            events(json!({ "path": "~/.claude/settings.json" })),
+            models(of("MINE_HOME", "config.toml")),
+            models(json!({ "path": "~/.mine/models.json" })),
+            keys(state.clone(), json!(["servers"])),
+        ] {
+            assert!(read("mine.json", &file(&right).to_string()).is_ok(), "{right}");
+        }
+
+        let stray = json!({ "variable": "MINE_HOME", "paths": ["a"], "retarget": { "b": ["a"] } });
+        for (more, field) in [
+            (shares("MINE_HOME", "auth.json"), "shared[0].paths[0]"),
+            // This one is below `config`, where a login is.
+            (shares("XDG_CONFIG_HOME", "mine"), "shared[0].paths[0]"),
+            (shares("MINE_HOME", "seeded"), "shared[0].paths[0]"),
+            (shares("MINE_HOME", "../elsewhere"), "shared[0].paths[0]"),
+            (shares("MINE_HOME", "C:/Users"), "shared[0].paths[0]"),
+            (shares("OTHER_HOME", "x"), "shared[0].variable"),
+            (json!({ "shared": [stray] }), "shared[0].retarget.b"),
+            (events(json!({ "path": "/etc/hooks.json" })), "hookSources[0].path"),
+            (
+                json!({ "hookSources": [with(of("MINE_HOME", "hooks"), "format", json!("yaml"))] }),
+                "hookSources[0].format",
+            ),
+            (models(json!({ "path": "/etc/mine.toml" })), "modelSources[0].path"),
+            (models(of("MINE_HOME", "../config.toml")), "modelSources[0].path"),
+            (models(of("OTHER_HOME", "config.toml")), "modelSources[0].variable"),
+            (models(with(of("MINE_HOME", "config.toml"), "format", json!("events"))), "modelSources[0].format"),
+            (keys(of("MINE_HOME", "auth.json"), json!(["a"])), "sharedKeys[0].path"),
+            (keys(of("OTHER_HOME", "state.json"), json!(["a"])), "sharedKeys[0].variable"),
+            (keys(state.clone(), json!([])), "sharedKeys[0].keys"),
+            (keys(state.clone(), json!(["__proto__"])), "sharedKeys[0].keys[0]"),
+            (keys(with(state, "home", json!("/etc/state.json")), json!(["a"])), "sharedKeys[0].home"),
+        ] {
+            assert_eq!(refusal(more.clone()).0, field, "{more}");
+        }
+
+        let mut outside = file(&shares("MINE_HOME", "settings.json"));
+        outside["profiles"]["linux"]["isolation"]["MINE_HOME"] = json!("~/.mine");
+        let wrong = read("mine.json", &outside.to_string()).err().unwrap();
+        assert_eq!(
+            (&*wrong.field, &*wrong.expected),
+            ("shared[0].variable", "a variable every profile sets under {isolationDir}")
+        );
+        assert!(wrong.message.contains("linux profile sets to ~/.mine"), "{}", wrong.message);
+        let mut deaf = file(&events(of("MINE_HOME", "hooks")));
+        deaf["capabilities"]["hooks"] = json!(false);
+        let wrong = read("mine.json", &deaf.to_string()).err().unwrap();
+        assert_eq!((&*wrong.field, &*wrong.expected), ("hookSources", "capabilities.hooks set to true"));
     }
 }

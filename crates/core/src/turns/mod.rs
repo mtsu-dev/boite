@@ -7,9 +7,12 @@ mod after;
 mod ahead;
 mod alone;
 mod begin;
+mod check;
 mod clock;
 mod compact;
+mod copies;
 mod ends;
+mod full;
 mod left;
 mod limited;
 mod live;
@@ -17,27 +20,31 @@ mod now;
 mod pause;
 mod picked;
 mod requests;
+mod resets;
 mod restart;
 mod resume;
 mod run;
-mod session;
+pub mod session;
 mod stop;
 mod switched;
+mod warm;
 
 pub use after::{not_woken, was_accident};
-use after::{review_loss, work_lost};
+use after::{review_loss, work_lost, work_replaced};
 pub use ahead::{Ahead, changed, show};
-pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
-pub use begin::{begin_waiting, let_go, pump};
+pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
+pub use begin::{begin_waiting, let_go, pump, says_loss};
+pub use check::{check, refusal};
 pub use clock::{rest, stand};
-pub use compact::due as compact_if_full;
-pub use ends::Again;
-pub use left::{can_come_back, moves, session as session_of};
+pub use compact::{MARGIN, due as compact_if_full, in_words};
+pub use copies::{Copies, close as close_copies};
+pub use ends::{Again, End};
+pub use left::{Saved, can_come_back, moves, session as session_of, take_over as sessions_left};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{
-    active, has_running, is_free, is_quiet, last, last_begun, last_call, last_work, programs, running, schedule,
-    shown_last, working,
+    active, has_running, is_free, is_quiet, is_upkeep, last, last_begun, last_call, last_own, last_work, left_running,
+    moving, programs, running, schedule, shown_last, working,
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{
@@ -46,25 +53,24 @@ pub use requests::{
 pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
 pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
-pub use session::{
-    Sessions, cut, lost, review,
-    warm::{self, Warm},
-};
-pub use stop::{drop_queued, make_way, stop, stop_all, stop_background, stop_one};
+pub use session::prepared::{self, Prepared};
+pub use session::{Sessions, cut, expel, lost, review};
+pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_background, stop_one};
+pub use warm::{due as ping, is_ping};
 
 use crate::{
-    App, accounts,
-    attachments::{for_turn, refuse_named, settle},
+    App, accounts, agent,
+    attachments::{for_agent, refuse_named, settle},
     contacts,
     error::{Error, Result, refuse},
-    goals, messages, moves, origin,
-    providers::models,
-    references,
+    goals,
+    logs::story,
+    messages, moves, origin, providers, references,
     router::Routes,
     secrets::pastes,
     snooze,
     store::{Row, Tx},
-    talk,
+    talk, team,
     threads::{self, UNTITLED},
     titles, worktrees,
 };
@@ -72,7 +78,7 @@ use agents::{Command, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     composer::Choice,
-    messages::{Attachment, Head, Kind, MessageState, Part, Role, SentFrom},
+    messages::{Attachment, Head, MessageState, Part, Role, SentFrom},
     scheduler,
     threads::{Compact, Thread, ThreadStatus, TitleSource, TitleState},
     turns::{
@@ -81,6 +87,7 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
+use check::check_images;
 use serde_json::{Value, json};
 
 impl Row for Turn {
@@ -100,13 +107,16 @@ impl Row for Turn {
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     let ready = |app: &'static App, asked: &mut StartParams| {
-        app.read(|view| refuse_named(view, asked.thread_id, &asked.attachments))?;
+        refuse_named(app, asked.thread_id, &asked.attachments)?;
+        providers::known(app, asked.thread_id)?;
         worktrees::present(app, asked.thread_id)?;
-        settle(app, &mut asked.attachments, &asked.attachment_ids)
+        settle(app, &mut asked.attachments, &asked.attachment_ids)?;
+        contacts::check_files(app, asked.thread_id, &asked.attachments)
     };
     let added = |app: &'static App, asked: &mut SteerParams| {
-        app.read(|view| refuse_named(view, asked.thread_id, &asked.attachments))?;
-        settle(app, &mut asked.attachments, &[])
+        refuse_named(app, asked.thread_id, &asked.attachments)?;
+        settle(app, &mut asked.attachments, &[])?;
+        contacts::check_files(app, asked.thread_id, &asked.attachments)
     };
     routes.write_after::<Start>(ready, start_now);
     routes.write_after::<Steer>(added, steer);
@@ -114,7 +124,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
     routes.write::<Resume>(resume::resume);
-    routes.write::<CancelRetry>(resume::cancel);
+    routes.write::<CancelRetry>(stop::cancel);
 }
 
 /// The turn a client asks for now. One that runs already is that client's to wait for, or to add to.
@@ -130,6 +140,7 @@ fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     if tx.app.ending.borrow().is_some() {
         refuse!("the core is stopping; reconnect before sending another prompt");
     }
+    team::back(tx, thread_id)?;
     let thread = tx.get::<Thread>(thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
     if !is_free(tx, thread_id)? {
@@ -169,19 +180,37 @@ fn say_as(
     choice: Option<&Choice>,
     from: Option<SentFrom>,
 ) -> Result<Turn> {
-    let references = references::read(&asked.preview_references, &asked.prompt)?;
-    let request = asked.client_request_id.map(|request| request_in(asked.thread_id, &request));
+    let request = asked.client_request_id.as_ref().map(|request| request_in(asked.thread_id, request));
     let said = content(&asked.prompt, &asked.attachments, &asked.preview_references);
     if let Some(turn) = made_saying(tx, request.as_deref(), &said)? {
         return tx.get(turn);
     }
+    let turn = put_prompt(tx, asked, typed, choice, from)?;
+    remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
+    // As it was sent: an event says that it began.
+    let sent = tx.get(turn.id)?;
+    pump(tx, turn.thread_id)?;
+    Ok(sent)
+}
+
+/// A turn that waits, with its prompt.
+fn put_prompt(
+    tx: &mut Tx,
+    asked: StartParams,
+    typed: &str,
+    choice: Option<&Choice>,
+    from: Option<SentFrom>,
+) -> Result<Turn> {
+    let references = references::read(&asked.preview_references, &asked.prompt)?;
+    team::back(tx, asked.thread_id)?;
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
     if let Some(choice) = choice {
         picked::be_on(tx, &mut thread, choice.clone())?;
     }
     check(tx, &thread, asked.expected_selection_version)?;
     check_images(tx, &thread, &asked.attachments)?;
-    let turn = new_turn(&thread, tx.now, None);
+    let mut turn = new_turn(&thread, tx.now, None);
+    turn.execution.frozen_selection = choice.map(|_| true);
     threads::forget_rewound(tx, thread.id)?;
     self::asked(tx, thread.id, &asked.prompt)?;
     goals::prompted(tx, thread.id, &asked.prompt)?;
@@ -192,9 +221,9 @@ fn say_as(
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
-    remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
-    pump(tx, thread.id)?;
-    tx.get(turn.id)
+    let waits = turn.clone();
+    tx.then(move |_| story::queued(&waits));
+    Ok(turn)
 }
 
 /// A person asks for something. A conversation is called by the first of it until it has a name.
@@ -214,34 +243,6 @@ fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
         }
     };
     tx.edit(thread, change).map(drop)
-}
-
-/// Refuses a turn that could not run.
-pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
-    // One that left is archived too, and nobody writes in it here if it is brought back.
-    moves::refuse_locked(thread)?;
-    if thread.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
-    }
-    if thread.council_id.is_some() {
-        refuse!("a council's salon runs no agent; post to it through council.post");
-    }
-    if seen.is_some_and(|seen| seen != thread.selection_version) {
-        refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
-    }
-    threads::refuse_accountless(db, thread)?;
-    contacts::refuse_turn(db, thread)?;
-    db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
-}
-
-fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
-    if sent.iter().any(|attachment| attachment.kind == Kind::Image)
-        && let provider = db.app.providers.get(&thread.provider_id)?
-        && let Some(blind) = models::blind(db, &provider, thread.account_id, thread.model.as_deref())?
-    {
-        refuse!("{blind} takes no images: send the prompt without them");
-    }
-    Ok(())
 }
 
 fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
@@ -275,11 +276,16 @@ pub fn execution(thread: &Thread) -> Execution {
         session_id: thread.session_id.clone(),
         session_generation: thread.session_generation,
         selection_version: thread.selection_version,
+        frozen_selection: None,
+        started_on: None,
         effective_model: None,
         operation: None,
         automatic: None,
+        defer_notification: None,
         opens_request: None,
-        started_on: None,
+        background_recovery: None,
+        queued_input_session: None,
+        queued_input_interrupted: None,
     }
 }
 
@@ -329,7 +335,7 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     check(tx, &thread, asked.expected_selection_version)?;
     let turn = tx.get::<Turn>(asked.turn_id)?;
     // What a person chose since is for the next one, and so is what they say.
-    let is_for_it = turn.execution.selection_version == thread.selection_version;
+    let is_for_it = !is_upkeep(&turn) && turn.execution.selection_version == thread.selection_version;
     if turn.status != TurnStatus::Running || !is_for_it {
         return Ok(Steered { accepted: false });
     }
@@ -349,23 +355,39 @@ pub fn say_in(
     references: &[Value],
     from: Option<SentFrom>,
 ) -> Result<()> {
+    let typed = prompt.clone();
+    say_in_as(tx, turn, prompt, &typed, attachments, references, from)
+}
+
+/// The same for what a person only `typed` a part of.
+pub fn say_in_as(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    typed: &str,
+    attachments: Vec<Attachment>,
+    references: &[Value],
+    from: Option<SentFrom>,
+) -> Result<()> {
     let references = references::read(references, &prompt)?;
     let thread = tx.get(turn.thread_id)?;
     check_images(tx, &thread, &attachments)?;
-    pastes::send(tx, &thread, turn.id, &prompt)?;
+    pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
     references::attach(&mut parts, &references)?;
     origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
-    add(tx, turn.thread_id, message)
+    agent::moved(tx, thread.id, false)?;
+    add(tx, thread.id, message)
 }
 
 /// Has the agent hear in its turn what a person says in this message.
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
-    let attachments = for_turn(tx, messages::head(tx, message)?.turn_id, attachments)?;
-    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
+    let text = messages::expanded(tx, thread, text)?;
+    let attachments = for_agent(tx.app, tx, attachments)?;
+    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message), ..Prompt::default() }))
 }
 
 /// Leaves something for the agent of a conversation. It is told as soon as this is true, however often the core stops.

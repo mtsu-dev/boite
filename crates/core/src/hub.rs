@@ -39,6 +39,8 @@ pub struct State {
     live: Arc<Live>,
     clients: HashMap<ClientId, Client>,
     joined: ClientId,
+    /// The devices that are taken to another machine, as often as each is.
+    passing: Vec<SessionId>,
     /// Rung when a client joins and when something live changes, for whoever has work only then.
     pub stirred: Arc<Notify>,
     /// Rung when a client leaves, or closes a conversation: whoever works for those who look at it may be alone.
@@ -95,7 +97,8 @@ impl Client {
     /// Whether it hears of an event that is for `audience`, among those who may.
     fn hears(&self, event: &str, audience: Audience, hearers: Callers) -> bool {
         // What everybody hears is not about the conversation of an agent.
-        let open = audience == Audience::Everyone && !matches!(self.caller, Caller::Agent(_));
+        let open =
+            matches!(audience, Audience::Everyone | Audience::Members(_)) && !matches!(self.caller, Caller::Agent(_));
         (open || self.is_plugin || self.watched.contains(&audience))
             && match self.caller {
                 Caller::Plugin(plugin) => plugin.granted.meets(Permissions::hearing(event)),
@@ -275,13 +278,27 @@ impl State {
 
     /// Whether a person may have it before their eyes.
     pub fn is_watched(&self, what: Audience) -> bool {
-        let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_) | Caller::Plugin(_));
+        let person = |client: &&Client| !client.is_plugin && !matches!(client.caller, Caller::Agent(_));
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
     }
 
-    /// Whether a device is connected.
+    /// A client is taken to another machine through this one, or not any more.
+    pub fn passes(&mut self, caller: Caller, is_on: bool) {
+        let Caller::Paired(device, _) = caller else { return };
+        if is_on {
+            self.passing.push(device);
+        } else if let Some(at) = self.passing.iter().position(|it| *it == device) {
+            self.passing.swap_remove(at);
+        }
+    }
+
+    /// Whether a device is connected, here or through this machine to another one.
     pub fn is_here(&self, device: SessionId) -> bool {
-        self.clients.values().any(|client| matches!(client.caller, Caller::Paired(session, _) if session == device))
+        self.passing.contains(&device)
+            || self
+                .clients
+                .values()
+                .any(|client| matches!(client.caller, Caller::Paired(session, _) if session == device))
     }
 
     /// How many connections the owner has, whatever they are made from.

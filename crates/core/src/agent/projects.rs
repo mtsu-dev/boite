@@ -8,6 +8,10 @@ use crate::{
     projects,
     router::Ctx,
     store::{Db, Tx, View},
+    team::{
+        self,
+        far::{self, wire::Folder},
+    },
     threads, turns,
 };
 use api::{
@@ -20,6 +24,7 @@ use api::{
     },
     threads::{Thread, ThreadParams},
 };
+use serde_json::json;
 use tokio::task::spawn_blocking;
 
 pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Known>> {
@@ -29,6 +34,11 @@ pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec
 }
 
 fn known(db: &Db, own: &Thread, project: Project) -> Result<Known> {
+    let current = Some(project.id) == own.project_id;
+    told(db, project, current)
+}
+
+pub fn told(db: &Db, project: Project, current: bool) -> Result<Known> {
     let Project { id, name, path, repository, kind, category, .. } = project;
     let categories: Vec<Category> = db.document(projects::CATEGORIES)?;
     Ok(Known {
@@ -37,7 +47,7 @@ fn known(db: &Db, own: &Thread, project: Project) -> Result<Known> {
         path,
         repository,
         drafts: kind == Some(ProjectKind::Drafts),
-        current: Some(id) == own.project_id,
+        current,
         category: categories.into_iter().find(|one| Some(&one.id) == category.as_ref()).map(|one| one.name),
     })
 }
@@ -45,7 +55,7 @@ fn known(db: &Db, own: &Thread, project: Project) -> Result<Known> {
 /// Only an agent that a person speaks to changes the list. Its mochi, when it is one.
 fn caller(db: &Db, id: ThreadId, what: &str) -> Result<(Thread, Option<Mochi>)> {
     let thread = db.get::<Thread>(id)?;
-    if thread.parent_thread_id.is_some() {
+    if team::is_child(db, &thread)? {
         refuse!("a delegated agent or workflow step cannot {what}; ask its parent");
     }
     if thread.archived {
@@ -58,18 +68,20 @@ fn caller(db: &Db, id: ThreadId, what: &str) -> Result<(Thread, Option<Mochi>)> 
 /// A mochi works in every project that is there, but for the drafts of its person.
 fn refuse_closed(mochi: Option<&Mochi>, project: &Project) -> Result<()> {
     match mochi {
-        Some(mochi) if project.archived == Some(true) || project.kind == Some(ProjectKind::Drafts) => refuse!(
-            "{} is unavailable to {}, which works in the active projects outside drafts",
-            project.name,
-            mochi.name()
-        ),
-        _ => Ok(()),
+        Some(_) => match mochis::closed(project) {
+            Some(why) => refuse!("{why}"),
+            None => Ok(()),
+        },
+        None => Ok(()),
     }
 }
 
 fn may_add(db: &Db, id: ThreadId) -> Result<()> {
     let (thread, mochi) = caller(db, id, "add projects")?;
     match &mochi {
+        Some(mochi) if mochi.profile.builtin.is_some() => {
+            refuse!("{} is a built-in mochi: it adds no projects", mochi.name())
+        }
         Some(mochi) if mochi.config().add_projects != Some(true) => refuse!(
             "the owner has not let {} add projects; ask with boite settings mochi request addProjects true --why \
              <reason>",
@@ -82,17 +94,30 @@ fn may_add(db: &Db, id: ThreadId) -> Result<()> {
 
 pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
     let AddProjectParams { thread_id, path, name, machine } = asked;
-    if machine.is_some() {
-        refuse!("This version of Boite knows no other machine: leave it out.");
+    if let Some(machine) = machine {
+        // The path is one of that machine, which is the one to look at it.
+        ctx.app.read(|view| {
+            if caller(view, thread_id, "add projects")?.1.is_some() {
+                refuse!({ "field": "machine" }, "a mochi adds projects on its own machine only");
+            }
+            may_add(view, thread_id)
+        })?;
+        return far::folders::add(ctx, thread_id, Folder { path, name }, &machine).await;
     }
     spawn_blocking(move || {
-        let folder = projects::folder(&path)?.to_string_lossy().into_owned();
+        let path = projects::listed(ctx.app, &projects::folder(&path, |_| Ok(()))?)?;
         // What is there already is told whatever this agent may do, and stays as it is.
         let found = ctx.app.read(|view| {
             let (thread, mochi) = caller(view, thread_id, "add projects")?;
-            let Some(project) = projects::at(view, &folder)? else { return Ok(None) };
+            let Some(project) = projects::at(view, &path)? else {
+                // The folder of the drafts is there before it is a project.
+                if mochi.is_some() && projects::kind(&path) == Some(ProjectKind::Drafts) {
+                    refuse!("{path} is the Drafts folder: a mochi starts no thread there");
+                }
+                return Ok(None);
+            };
             refuse_closed(mochi.as_ref(), &project)?;
-            Ok(Some(AddedProject { project: known(view, &thread, project)?, added: false }))
+            Ok(Some(AddedProject { project: known(view, &thread, project)?, added: false, machine: None }))
         })?;
         if let Some(found) = found {
             return Ok(found);
@@ -105,7 +130,7 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
         })?;
         ctx.app.read(|view| {
             let thread = view.get::<Thread>(thread_id)?;
-            Ok(AddedProject { project: known(view, &thread, project)?, added: true })
+            Ok(AddedProject { project: known(view, &thread, project)?, added: true, machine: None })
         })
     })
     .await?
@@ -116,9 +141,10 @@ pub fn categories(tx: &mut Tx, CategoriesParams { thread_id, action }: Categorie
     let all: Vec<Category> = tx.document(projects::CATEGORIES)?;
     let named = |name: &str| match all.iter().find(|one| one.id == name).or_else(|| projects::same(&all, name.trim())) {
         Some(category) => Ok(category.id.clone()),
-        None => Err(Error::NotFound(format!(
-            "agent.projectCategories: no category is named {name:?}; boite projects categories lists them"
-        ))),
+        None => Err(Error::Gone(
+            format!("agent.projectCategories: no category is named {name:?}; boite projects categories lists them"),
+            json!({ "field": "category", "expected": "a category name or id" }),
+        )),
     };
     let mochi = match action {
         Change::List => None,

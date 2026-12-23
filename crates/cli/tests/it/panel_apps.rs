@@ -106,8 +106,9 @@ async fn a_source_shows_only_once_allowed_and_stays_true() {
     soon("they are read", async || value(&core, 0).await.is_some() && value(&core, 1).await.is_some()).await;
     assert_eq!(value(&core, 0).await.unwrap()["status"], "idle");
     assert_eq!(value(&core, 1).await, Some(json!({ "items": [1] })));
-    soon("it comes from the internet", async || core.ask::<Read>(with(json!({}))).await.sources[2] != all[2]).await;
-    let far = &core.ask::<Read>(with(json!({}))).await.sources[2];
+    let far = async || core.ask::<Read>(with(json!({}))).await.sources[2].clone();
+    soon("it comes from the internet", async || far().await.value.is_some() || far().await.error.is_some()).await;
+    let far = far().await;
     assert_eq!(
         (&far.value, &far.error),
         (&Some(json!({ "ok": true })), &None),
@@ -145,7 +146,7 @@ async fn an_agent_keeps_its_apps_with_the_command_line() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let mut core = start(&folder, &internet).await;
     let help = boite(&folder, &["app"]).unwrap();
-    holds(&help, &["app create", "window.boiteApp.save(state)", "Only the owner can approve"]);
+    holds(&help, &["  create <name> <file.html|->", "window.boiteApp.save(state)", "Only the owner can approve"]);
     let own = core.thread(&folder).await;
     write(own.cwd.as_ref(), "first.html", "<p>First</p>");
     let said =

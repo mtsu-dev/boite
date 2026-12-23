@@ -31,8 +31,12 @@ use hyper::{
         X_CONTENT_TYPE_OPTIONS,
     },
 };
-use std::{fs, io, io::Write, path::Path};
-use tokio::task::spawn_blocking;
+use std::{
+    fs,
+    io::{self, Write as _},
+    path::Path,
+};
+use tokio::{io::AsyncReadExt as _, task::spawn_blocking};
 
 /// Where a view opens as a page.
 pub const ROUTE: &str = "/view/";
@@ -101,8 +105,9 @@ async fn ready(app: &'static App, thread: ThreadId, path: String, method: &'stat
     app.read(|view| in_use(view, thread))?;
     let cwd = files::folder(app, thread).await?;
     spawn_blocking(move || {
-        let (found, metadata) = files::existing(&cwd, &path)?;
-        if !metadata.is_file() || !super::is_page(&found.relative) {
+        let what = format!("{method} path");
+        let (found, metadata) = files::a_file(&cwd, (&*what, &path))?;
+        if !super::is_page(&found.relative) {
             refuse!("{method} path must be an HTML file");
         }
         if metadata.len() > page::HEAVIEST as u64 {
@@ -133,7 +138,8 @@ fn not_ready(method: &str, problems: &[String]) -> Error {
 /// A page that an answer has in its own text: held for as long as it is drawn, and written nowhere.
 pub fn block(ctx: Ctx, html: &str) -> Result<Address> {
     if html.trim().is_empty() || html.len() > BLOCK {
-        return Err(Error::Denied("html: expected the page of a view block, at most 512 KB".into()));
+        let takes = "the page of a view block, at most 512 KB";
+        refuse!({ "field": "html", "expected": takes }, "html: expected {takes}");
     }
     let id = token::hash(html);
     let mut blocks = ctx.app.blocks.lock();
@@ -154,8 +160,10 @@ pub async fn answer(app: &'static App, id: &str, is_packed: bool) -> Option<Resp
     let page = match held {
         Some(page) => page,
         None => {
-            let file = tickets::given(app, id).filter(|file| file.mime == MIME)?;
-            tokio::fs::read(file.path).await.ok()?.into()
+            let (_, file) = tickets::given(app, id).await.filter(|(given, _)| given.mime == MIME)?;
+            let mut page = vec![];
+            tokio::fs::File::from_std(file).read_to_end(&mut page).await.ok()?;
+            page.into()
         }
     };
     let page = if is_packed { spawn_blocking(move || packed(&page)).await.ok()?.ok()? } else { page };

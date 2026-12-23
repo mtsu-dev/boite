@@ -1,8 +1,17 @@
 //! What has to happen to an agent at some moment, if nothing else does before.
 
 use super::agent::Agent;
-use crate::{error::Result, settings::settings, turns::ahead::GRACE};
-use api::threads::Thread;
+use crate::{
+    App, background,
+    error::Result,
+    settings::settings,
+    turns::{
+        ahead::GRACE,
+        ends::{Again, End},
+    },
+};
+use agents::{Out, Protocol};
+use api::{ThreadId, threads::Thread};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -14,14 +23,20 @@ pub const PATIENCE: Duration = Duration::from_secs(10);
 const STOPS: Duration = Duration::from_secs(4);
 /// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
 const ONLY_COPY: u32 = 60;
+/// How long it has to tell of what it left running, once that ended.
+const LINGERS: Duration = background::GRACE;
 
 #[derive(Clone, Copy)]
 pub enum Due {
     Nothing,
+    /// The agent may answer otherwise by now.
+    Wake,
     /// The clients see how far its calls are.
     Show,
     /// It worked, nobody asked for more, and it has been kept ready long enough.
     Close,
+    /// It never got ready for its turn.
+    GiveUp,
     /// It did not do as it was told.
     Kill,
 }
@@ -36,17 +51,31 @@ impl Agent {
         if self.closed {
             return Ok(());
         }
+        self.wake_at = self.codec.waits().map(|wait| self.wake_at.unwrap_or(now + wait));
+        // A prompt waits for its word, or has a turn already.
+        let is_unsure = self.codec.is_fit().is_none();
+        let step = if is_unsure || self.run.turn.is_some() { self.codec.unanswered() } else { None };
+        if self.opening.as_ref().map(|(step, _)| step) != step.as_ref().map(|(step, _)| step) {
+            self.opening = step.map(|(step, limit)| (step, now + limit));
+        }
         if self.run.turn.is_some() {
-            self.close_at = None;
+            (self.close_at, self.lingers, self.has_worked) = (None, false, true);
             if self.run.interrupted {
                 self.kill_at.get_or_insert(if self.codec.hears() { now + STOPS } else { now });
             }
+        } else if self.run.protocol == Protocol::Acp && self.codec.is_spent() {
+            // Nothing else ends what it left running.
+            self.close();
         } else {
             self.kill_at = None;
             let is_shown = self.app.ahead.lock().shows(self.run.thread);
             self.is_ahead = self.is_ahead || is_shown;
-            if is_shown || !self.run.background.is_empty() {
+            let is_left = !self.run.background.is_empty() || !self.run.jobs.is_empty();
+            self.lingers = self.lingers || is_left;
+            if is_shown || is_left || is_unsure {
                 self.close_at = None;
+            } else if self.codec.is_spent() {
+                self.close_at = Some(now);
             } else if self.close_at.is_none() {
                 let minutes = self.app.read(|view| {
                     let thread = view.get::<Thread>(self.run.thread)?;
@@ -57,15 +86,30 @@ impl Agent {
                     let warm = settings(view)?.warm_process_minutes.0;
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
+                let is_kept = self.is_ahead || self.run.is_kept;
+                let least = [(is_kept, GRACE), (self.lingers, LINGERS)].map(|(is_it, least)| is_it.then_some(least));
+                let least = least.into_iter().flatten().max();
                 let warm = Duration::from_secs(60 * u64::from(minutes));
-                self.close_at = Some(now + if self.is_ahead { warm.max(GRACE) } else { warm });
+                if warm.is_zero() && least.is_none() && self.has_worked {
+                    // The next prompt is for another process, even one that comes right now.
+                    self.close();
+                    return Ok(());
+                }
+                self.close_at = Some(now + warm.max(least.unwrap_or_default()));
             }
         }
         Ok(())
     }
 
     pub fn next_due(&self) -> (Instant, Due) {
-        let dues = [(self.show_at, Due::Show), (self.close_at, Due::Close), (self.kill_at, Due::Kill)];
+        let gives_up = self.opening.as_ref().map(|(_, at)| *at);
+        let dues = [
+            (self.show_at, Due::Show),
+            (self.close_at, Due::Close),
+            (gives_up, Due::GiveUp),
+            (self.kill_at, Due::Kill),
+            (self.wake_at, Due::Wake),
+        ];
         let first = dues.into_iter().filter_map(|(at, due)| Some((at?, due))).min_by_key(|(at, _)| *at);
         first.unwrap_or((Instant::now() + Duration::from_secs(3600), Due::Nothing))
     }
@@ -73,6 +117,10 @@ impl Agent {
     pub fn act(&mut self, due: Due) -> Result<()> {
         match due {
             Due::Nothing => {}
+            Due::Wake => {
+                self.wake_at = None;
+                self.wake()?;
+            }
             Due::Show => {
                 self.show_at = None;
                 self.app.write(|tx| self.run.show(tx))?;
@@ -81,7 +129,35 @@ impl Agent {
                 // A prompt of this very moment still finds it ready.
                 self.hand_over()?;
                 if self.run.turn.is_none() {
+                    if is_held(self.app, self.run.thread)? {
+                        // Its bell rings once the prompt can go.
+                        self.close_at = None;
+                    } else {
+                        self.close();
+                    }
+                }
+            }
+            Due::GiveUp => {
+                let mut goes_on = false;
+                self.commit(|_, codec, _| {
+                    let mut out = Out::default();
+                    goes_on = codec.late(&mut out);
+                    Ok(out)
+                })?;
+                if !goes_on {
+                    if self.run.turn.is_none() {
+                        // What waited for its word has its turn with it, which says how it went.
+                        self.give(true)?;
+                    }
+                    if let Some((step, limit)) = self.codec.unanswered()
+                        && let Some(turn) = self.run.turn
+                    {
+                        let why = format!("{step} within {} s", limit.as_secs());
+                        self.app.write(|tx| self.run.end(tx, turn, End::Cut { why, again: Again::AfterError }))?;
+                    }
                     self.close();
+                    self.opening = None;
+                    self.child.kill(PATIENCE / 5);
                 }
             }
             Due::Kill => {
@@ -91,4 +167,10 @@ impl Agent {
         }
         Ok(())
     }
+}
+
+/// Whether a prompt is on its way to the agent, and waits for its folder or for the copy of its files.
+fn is_held(app: &'static App, thread: ThreadId) -> Result<bool> {
+    let held = "SELECT 1 FROM commands WHERE thread = ?1 AND held IS NOT NULL LIMIT 1";
+    app.read(|view| Ok(view.one::<i64>(held, [thread])?.is_some()))
 }

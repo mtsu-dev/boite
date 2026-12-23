@@ -56,6 +56,23 @@ impl Document for Sessions {
     type Id = ThreadId;
 }
 
+/// The last session in the Boite before this one.
+#[derive(Deserialize)]
+pub struct Last {
+    sessions: Sessions,
+    /// What the next one is yet to be told of the one before.
+    handoff: Option<Asked>,
+}
+
+impl Last {
+    pub fn take_over(self, tx: &mut Tx, thread: ThreadId) -> Result<()> {
+        if let Some(Asked { by, note }) = self.handoff {
+            told::begin_again(tx, thread, handoff(by, note.as_deref()))?;
+        }
+        self.sessions.put(tx, thread)
+    }
+}
+
 pub fn ask(tx: &mut Tx, asked: NewSessionParams) -> Result<NewSessionAnswer> {
     let mochi = called(tx, asked.who)?;
     let (thread_id, now) = (mochi.thread(), tx.now);

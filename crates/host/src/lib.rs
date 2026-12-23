@@ -6,9 +6,10 @@
 //!
 //! - [`Host`] is the core's side of it: [`Host::connect`], then [`Host::spawn`] or [`Host::adopt`] a [`Child`].
 //! - [`server::run`] is the process itself.
-//! - [`machine`] is what the whole machine is and uses.
+//! - [`machine`] is what the whole machine is and uses, and [`network`] where its addresses lead.
 //! - [`desktop`] is a screen nobody sees, for the programs of an agent.
 //! - [`windows`] are what the programs of this machine show, and pictures of them.
+//! - [`sandbox`] is a closed room for the commands of somebody who is not at this machine.
 //! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
 //! - [`command`] runs a short command such as `git status`, directly, with no host involved.
 //! - [`hand`] gives a secret to a program where the system keeps each conversation in a box.
@@ -16,27 +17,35 @@
 
 mod client;
 mod command;
+pub mod computer;
 pub mod desktop;
 mod frame;
 mod hand;
 pub mod machine;
+pub mod network;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
 mod removal;
+pub mod sandbox;
 pub mod server;
 pub mod speech;
 pub mod windows;
 
 pub use client::{Child, Host, Output};
-pub use command::{Captured, Finished, capture, command, locate, locate_program, run};
-pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status, VERSION as PROTOCOL};
+pub use command::{Captured, Finished, capture, command, locate, locate_on, locate_program, places, run};
+pub use frame::{
+    Bounds, ChildId, Ended, Exit, Load, Measure, News, Process, Size, Spec, Status, Traffic, VERSION as PROTOCOL,
+};
 pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
-    Awake, Changes, Driven, FOLLOWS, Firewall, Tree, browsers, can_write, chat_apps, conpty, dial, drive, graphics,
-    hold, identity, is_at, is_only_name, keepers, launcher, link_file, link_folder, make_program, path_of,
-    private_file, private_folder, real, room, share_memory, shell, start_key, trade, turn_into,
+    Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, Kind, Look, METERS, SIMULATORS, Tree, android_sdk,
+    browsers, can_write, certificates, chat_apps, compared, conpty, dial, documents, drive, fence, git, graphics, hold,
+    identity, identity_of, is_at, is_only_name, is_private_file, is_script, keepers, launcher, link_file, link_folder,
+    look, look_at, make_file, make_program, name_locale, new_file, open_file, open_itself, path_of, place,
+    private_file, private_folder, real, room, sandbox_path, share_memory, shell, stamp, start_key, told_to_end, trade,
+    turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

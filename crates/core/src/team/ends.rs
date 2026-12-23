@@ -1,18 +1,18 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, awaits_its_work, is_held, post, view};
+use super::{Given, Left, Parent, awaits_its_work, far, is_held, post, view};
 use crate::{
-    App, asks, background, council,
+    App, asks, background, contacts, council,
     error::{Result, log},
-    mochis,
+    letters, mochis,
     store::{Document, Tx},
     timers::{self, Timer},
     turns, words, workflows, worktrees,
 };
 use api::{
     ThreadId, Time, TurnId,
-    letters::Origin,
-    threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread},
+    letters::{LetterStatus, Origin},
+    threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread, ThreadStatus},
     turns::{Operation, Turn, TurnStatus},
 };
 use std::time::Duration;
@@ -36,7 +36,7 @@ enum How {
 
 fn how(operation: Option<Operation>, status: TurnStatus, again: bool, leaves: bool) -> How {
     match operation {
-        Some(Operation::Compact) => How::Aside,
+        Some(Operation::Compact | Operation::Keepalive) => How::Aside,
         _ if again => How::Again,
         _ if leaves && status == TurnStatus::Done => How::Checkpoint,
         _ => How::Final,
@@ -73,7 +73,7 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         How::Final => {
             asks::close_all(tx, thread.id)?;
             // Its worktree is looked at first, and the parent told what became of it.
-            if thread.branch.is_some() && thread.worktree_removed.is_none() {
+            if Given::of(tx, thread.id)?.apart && thread.worktree_removed.is_none() {
                 let now = tx.now;
                 timers::set(tx, &Timer::Result(turn.id), now)?;
             } else {
@@ -102,6 +102,10 @@ pub fn settle(tx: &mut Tx, turn: TurnId) -> Result<()> {
 
 async fn look(app: &'static App, turn: TurnId) -> Result<()> {
     let thread = app.read(|view| view.get::<Thread>(view.get::<Turn>(turn)?.thread_id))?;
+    if app.read(|view| Given::of(view, thread.id))?.job {
+        contacts::work_ended(app, turn).await?;
+        return app.write(|tx| timers::unset(tx, &Timer::Result(turn)));
+    }
     let left = worktrees::leave(app, &thread).await;
     app.write(|tx| {
         timers::unset(tx, &Timer::Result(turn))?;
@@ -110,7 +114,9 @@ async fn look(app: &'static App, turn: TurnId) -> Result<()> {
         let left = left.unwrap_or_else(|error| Left { error: Some(error.problem().message), ..Left::default() });
         let given = Given { left: Some(left), ..Given::of(tx, thread.id)? };
         given.put(tx, thread.id)?;
-        tell(tx, &turn, &thread)
+        tell(tx, &turn, &thread)?;
+        // A machine that has its parent waits to hear what became of the worktree.
+        far::stir(tx, thread.id)
     })
 }
 
@@ -122,14 +128,18 @@ pub fn recover(app: &'static App) -> Result<()> {
 /// Writes to the parent of a child how a turn of it ended.
 fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
-    let Given { step, council, pass, left, .. } = Given::of(tx, child.id)?;
+    let given = Given::of(tx, child.id)?;
+    if given.job {
+        return Ok(());
+    }
+    let folder = view::folder(child, &given);
+    let Given { step, council, pass, .. } = given;
     if pass {
         return mochis::pass_ended(tx, turn);
     }
     if let Some(council) = council {
         return council::ended(tx, council, turn, child);
     }
-    let folder = view::folder(child, left);
     if let Some(step) = step
         && workflows::ended(tx, &step, turn, child, folder.clone())?
     {
@@ -165,8 +175,33 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let room = LONGEST.saturating_sub(head.chars().count() + tail.chars().count() + 1);
     let answer = view::start(&view::answer(tx, turn)?, turn, room);
     let text = format!("{head}\n{answer}{tail}");
-    let mut letter = parent.letter(tx, format!("result:{}", turn.id), Origin::Result, child, text);
+    let mut letter = parent.letter(tx, format!("result:{}", turn.id), Origin::Result, child, text)?;
     letter.checkpoint = awaits_its_work(child).then_some(true);
+    if matches!(parent, Parent::Here(_)) && is_quiet(turn, child) {
+        (letter.quiet, letter.status) = (Some(true), LetterStatus::Delivered);
+    }
+    post(tx, &letter)
+}
+
+/// Whether what a child says is for the conversation of its parent and not for the agent: it takes care of a pull
+/// request, and this answers the news of that one or of its own work. What it writes by itself still wakes its parent.
+fn is_quiet(turn: &Turn, child: &Thread) -> bool {
+    let is_own = matches!(turn.execution.operation, Some(Operation::PullRequest | Operation::Background));
+    is_own && turn.status == TurnStatus::Done && !child.pull_request_watches.is_empty()
+}
+
+/// The last pull request a child took care of is out of its hands, and nothing will wake it: what it said last without
+/// waking its parent is its result, and is told as one.
+pub fn say_aloud(tx: &mut Tx, child: &Thread) -> Result<()> {
+    if child.status != ThreadStatus::Idle || !child.pull_request_watches.is_empty() {
+        return Ok(());
+    }
+    let last = "WHERE sender = ?1 AND id LIKE 'result:%' ORDER BY seq DESC LIMIT 1";
+    let Some(last) = letters::all(tx, last, [child.id])?.pop().filter(|last| last.quiet == Some(true)) else {
+        return Ok(());
+    };
+    let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
+    let letter = parent.letter(tx, format!("{}:watch-ended", last.id), Origin::Result, child, last.text)?;
     post(tx, &letter)
 }
 
@@ -223,7 +258,7 @@ fn interrupted(tx: &mut Tx, child: &Thread, names: String, reason: Interruption,
         child.title
     );
     if tells {
-        let letter = parent.letter(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, text);
+        let letter = parent.letter(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, text)?;
         post(tx, &letter)?;
     }
     parent.sees(tx, id)
@@ -234,7 +269,8 @@ fn interrupted(tx: &mut Tx, child: &Thread, names: String, reason: Interruption,
 pub fn not_woken(tx: &mut Tx, child: &Thread, left: Option<(String, Interruption)>) -> Result<()> {
     let id = child.id;
     let Some(BackgroundWait::Waiting { r#for: names, .. }) = &child.background_wait else { return Ok(()) };
-    if is_held(tx, child)? {
+    // It is asked once whoever paused its team or its run lets it go on.
+    if is_held(tx, child)? || workflows::is_paused(tx, id)? {
         return Ok(());
     }
     if let Some((names, reason)) = left {

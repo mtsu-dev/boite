@@ -9,7 +9,12 @@ use crate::{
     core::{Core, Folder, PATIENCE, soon, words},
     devices::Phone,
 };
-use api::{Time, group, team, turns::TurnStatus};
+use api::{
+    Time,
+    announcements::{self, State},
+    group, team,
+    turns::TurnStatus,
+};
 use rusqlite::params;
 use serde_json::json;
 use std::fs;
@@ -40,7 +45,9 @@ async fn it_serves_with_the_list_and_what_is_under_way() {
     assert_eq!(count("SELECT count(DISTINCT thread) FROM turns"), 1, "the others come with the words");
     assert_eq!(core.threads().await.len(), 7);
     soon("it goes on", async || count("SELECT count(*) FROM turns WHERE status = 'done'") == 1).await;
-    assert_eq!(core.last_words(busy).await.trim_end(), "what waited");
+    let said = core.last_words(busy).await;
+    // It may begin before the test says how the answers are to be.
+    assert!(said.trim_end().ends_with("what waited"), "{said}");
     assert_eq!(to_come(&folder), 6, "nothing else is written on such a disk");
 
     is_whole(&core, opened, 5, WORDS as usize).await;
@@ -59,6 +66,31 @@ async fn it_serves_with_the_list_and_what_is_under_way() {
     core.stop().await;
 }
 
+/// In Activity, where it goes when it is dismissed, or once there is room and all is here.
+#[tokio::test]
+async fn a_person_is_told_that_the_disk_makes_conversations_wait() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    long(&before, 3, 5);
+    before.left();
+    let seen = |state: State| {
+        let items = state.items.into_iter().map(|told| (told.item.text["en"].title.clone(), told.read));
+        items.collect::<Vec<_>>()
+    };
+    let core = Core::start_with(&folder, nearly_full()).await;
+    let news = async || seen(core.ask::<announcements::List>(json!({})).await);
+    soon("it is told", async || !news().await.is_empty()).await;
+    assert_eq!(news().await, [("The disk is nearly full".into(), false)]);
+    let read = core.ask::<announcements::MarkRead>(json!({ "ids": ["local:conversations-need-room"] })).await;
+    assert_eq!(seen(read), [("The disk is nearly full".into(), true)]);
+    core.stop().await;
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    assert_eq!(seen(core.ask::<announcements::List>(json!({})).await), []);
+    core.stop().await;
+}
+
 /// What was spent there in conversations that are gone is a detail beside what was said in the others.
 #[tokio::test]
 async fn what_cannot_be_counted_holds_up_no_conversation() {
@@ -67,7 +99,7 @@ async fn what_cannot_be_counted_holds_up_no_conversation() {
     let threads = long(&before, 3, 5);
     let usage = json!({ "inputTokens": 1, "outputTokens": 1, "cacheReadTokens": 0, "cacheWriteTokens": 0,
         "costUsdEquivalent": null });
-    let sql = "INSERT INTO removed_turn_usage VALUES (5, 'echo', NULL, ?1)";
+    let sql = "INSERT INTO removed_turn_usage VALUES (5, 'echo', NULL, ?1, 0)";
     before.db.execute(sql, [usage.to_string()]).unwrap();
     before.left();
     let core = Core::start(&folder).await;

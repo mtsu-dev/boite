@@ -4,12 +4,11 @@
 //! there, a twin that asks for the same one with a tier.
 
 use super::{Gateway, KEY_VARIABLE, Way, offer::Offer};
-use crate::{disk::write_whole, error::Result, token};
-use agents::{Env, Session};
+use crate::{disk::write_whole, error::Result, opencode, token};
+use agents::{Env, Session, opencode::config};
 use serde_json::{Map, Value, json};
 use std::{env, path::Path};
 
-const INLINE: &str = "OPENCODE_CONFIG_CONTENT";
 const FILE: &str = "OPENCODE_CONFIG";
 /// Nobody reads this one. An agent whose variables are others starts again, and here it has new models.
 const MODELS: &str = "BOITE_SUBSCRIPTION_PROXY_MODELS";
@@ -44,11 +43,10 @@ impl Gateway {
             json!({ "npm": "@ai-sdk/openai-compatible", "name": self.name(),
                 "options": { "baseURL": self.api, "apiKey": format!("{{env:{KEY_VARIABLE}}}") } })
         };
-        let set =
-            |env: &Env, name| env.iter().rev().find(|(known, _)| known == name).and_then(|(_, value)| value.clone());
+        let is_set = |name| env.iter().rev().find(|(known, _)| known == name).is_some_and(|(_, value)| value.is_some());
         // A system starts no program with a variable as long as a few hundred models: they are in a file, which
         // OpenCode adds to the rest. A person can already have a file of their own there.
-        if set(env, FILE).is_some() || env::var_os(FILE).is_some() {
+        if is_set(FILE) || env::var_os(FILE).is_some() {
             block["models"] = models[providers][id]["models"].clone();
         } else {
             let file = folder.join(if second { "opencode-v2.json" } else { "opencode.json" });
@@ -57,9 +55,7 @@ impl Gateway {
             env.push((MODELS.into(), Some(token::hash(text))));
             env.push((FILE.into(), Some(file.to_string_lossy().into_owned())));
         }
-        let mut config: Value = set(env, INLINE).and_then(|own| serde_json::from_str(&own).ok()).unwrap_or(json!({}));
-        config[providers][id] = block;
-        env.push((INLINE.into(), Some(config.to_string())));
+        opencode::configure(env, |config| _ = config::section(config, providers).insert(id.into(), block));
         Ok(())
     }
 

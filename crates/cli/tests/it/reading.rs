@@ -202,6 +202,9 @@ async fn whoever_comes_back_begins_at_the_first_answer_they_missed() {
     let mut core = Core::start(&folder).await;
     let id = core.thread(&folder).await.id;
     core.unsubscribe(id).await;
+    // A program that follows it for a plugin is no person.
+    let (plugin, _, _heard) = Client::connect(&core.url, &core.token, "plugin").await.unwrap();
+    plugin.call::<threads::Subscribe>(&SubscribeParams { thread_id: id, channels: None }).await.unwrap();
     let row = async |core: &Core| core.read(id, json!({})).await;
     core.turn(id, "first").await;
     let missed = row(&core).await;

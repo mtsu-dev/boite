@@ -42,6 +42,7 @@ pub mod council;
 pub mod designs;
 pub mod desktop;
 pub mod devices;
+pub mod domains;
 pub mod files;
 pub mod gateway;
 pub mod git;
@@ -50,12 +51,15 @@ pub mod hooks;
 pub mod imports;
 pub mod incidents;
 pub mod installs;
+pub mod journal;
 pub mod keybindings;
 pub mod letters;
 pub mod logs;
 pub mod mails;
 pub mod mcp;
+pub mod merges;
 pub mod messages;
+pub mod mobiles;
 pub mod mochi_settings;
 pub mod mochis;
 pub mod moves;
@@ -81,10 +85,12 @@ pub mod scheduler;
 pub mod search;
 pub mod secrets;
 pub mod settings;
+pub mod shared;
 pub mod speech;
 pub mod steps;
 pub mod talk;
 pub mod team;
+pub mod telemetry;
 pub mod terminals;
 pub mod threads;
 pub mod todos;
@@ -148,6 +154,9 @@ pub struct Removed {
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Stopped {
     pub stopped: bool,
+    /// How many stops another machine was not told of yet.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pending: Option<u32>,
 }
 
 /// Whether something was still waiting.

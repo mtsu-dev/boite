@@ -2,12 +2,12 @@
 //! the rest. The way itself is a matter of [`moves`](crate::moves).
 
 use super::{
-    Household, Mochi,
+    Household, Mochi, afar, builtin,
     facts::{self, Fact},
-    household, mail, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
+    household, mail, merge, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
 };
 use crate::{
-    App, asks,
+    App, asks, contacts,
     error::{Result, refuse},
     moves::{
         Agent,
@@ -18,7 +18,7 @@ use crate::{
     timers::{self, Timer},
 };
 use api::{
-    MochiId, MochiSessionId, ThreadId,
+    MochiId, MochiSessionId, ThreadId, Time,
     messages::Text,
     mochis::{Config, Draft, Profile, Selection, Session, Standing},
     moves::{Left, WorkFolder},
@@ -31,8 +31,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// How many files and folders one look counts.
-const COUNTED: u64 = 20_000;
+/// How many files and folders one look counts, those of a merge together.
+pub const COUNTED: u64 = 20_000;
 
 fn work_folder(app: &App, id: MochiId) -> PathBuf {
     app.dir.join("agent-workspaces").join(id.to_string()).join(format!("agent-{id}"))
@@ -51,7 +51,7 @@ pub fn profile(app: &App, mochi: &Mochi) -> parcel::Profile {
         picture: pictures::data_url(app, &avatar),
         avatar,
         status: if status == Standing::Paused { status } else { Standing::Active },
-        builtin: None,
+        builtin: mochi.profile.builtin,
         pinned,
         notify,
         watch_minutes,
@@ -90,10 +90,12 @@ pub fn routines(db: &Db, id: MochiId) -> Result<Vec<parcel::Routine>> {
     Ok(all.collect())
 }
 
-/// What it was not told yet. A routine that is due is told by its schedule there, and who asked from outside asked here.
+/// What it was not told yet. A routine that is due is told by its schedule there, who asked from outside asked here, and
+/// a chat goes with its contact.
 pub fn facts(db: &Db, id: MochiId) -> Result<Vec<parcel::Fact>> {
-    let sql = "SELECT key, text, at FROM facts WHERE mochi = ?1 AND turn IS NULL AND substr(key, 1, 7) <> 'remote:'
-        AND substr(key, 1, 8) <> 'routine:' AND substr(key, 1, 7) <> 'trigger' ORDER BY at, rowid";
+    let sql = "SELECT key, text, at FROM facts WHERE mochi = ?1 AND turn IS NULL AND substr(key, 1, 8) <> 'outside:'
+        AND substr(key, 1, 8) <> 'routine:' AND substr(key, 1, 7) <> 'trigger'
+        AND substr(key, 1, 13) <> 'contact-chat-' ORDER BY at, rowid";
     let all =
         db.all(sql, [id], |row| Ok(parcel::Fact { key: row.get(0)?, text: row.get(1)?, written: row.get(2)? }))?;
     if all.len() > FACTS {
@@ -112,30 +114,38 @@ pub fn left(db: &Db, app: &App, mochi: &Mochi) -> Result<Left> {
         mailboxes: count("SELECT count(*) FROM mailboxes WHERE mochi = ?1")?,
         decisions: asks::questions(db, Some(mochi.thread()))?.iter().filter(|it| it.decision.is_some()).count() as u64,
         connectors: count("SELECT count(*) FROM mcp_servers, json_each(data, '$.agents') WHERE key = ?1")?,
-        threads: count("SELECT count(*) FROM desk WHERE mochi = ?1")?,
+        threads: count("SELECT count(*) FROM desk WHERE mochi = ?1")? + afar::of(db, mochi, Time::now())?.len() as u64,
         remote: Some(count("SELECT count(*) FROM remotes WHERE mochi = ?1")?),
         grants: grants.iter().filter(|grant| grant.agent_ids.iter().flatten().any(|own| *own == id)).count() as u64,
-        work_folder: counted(&work_folder(app, id)),
+        work_folder: worked(app, id, &mut COUNTED.clone()),
+        merged: merge::names(db, id)?,
         checks: Some(checks.collect()),
         ..Left::default()
     })
 }
 
-/// What a folder holds, if it holds something.
-fn counted(folder: &Path) -> Option<WorkFolder> {
+/// Where a mochi works, if something is there. `rest` is how many files and folders the look may still count.
+pub fn worked(app: &App, id: MochiId, rest: &mut u64) -> Option<WorkFolder> {
+    counted(&work_folder(app, id), rest)
+}
+
+/// What a folder holds, if it holds something. A link is a file of no size, and leads nowhere.
+fn counted(folder: &Path, rest: &mut u64) -> Option<WorkFolder> {
     let mut found = WorkFolder { path: folder.to_string_lossy().into_owned(), files: 0, bytes: 0, more: false };
-    let (mut open, mut seen) = (vec![folder.to_path_buf()], 0);
+    let mut open = vec![folder.to_path_buf()];
+    fs::symlink_metadata(folder).ok().filter(fs::Metadata::is_dir)?;
     while let Some(folder) = open.pop() {
-        for entry in fs::read_dir(folder).ok()?.flatten() {
-            seen += 1;
-            if seen > COUNTED {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if *rest == 0 {
                 return Some(WorkFolder { more: true, ..found });
             }
-            let Ok(about) = entry.metadata() else { continue };
-            if about.is_dir() {
+            *rest -= 1;
+            let about = entry.metadata().ok();
+            if about.as_ref().is_some_and(fs::Metadata::is_dir) {
                 open.push(entry.path());
             } else {
-                (found.files, found.bytes) = (found.files + 1, found.bytes + about.len());
+                let bytes = about.filter(fs::Metadata::is_file).map_or(0, |about| about.len());
+                (found.files, found.bytes) = (found.files + 1, found.bytes + bytes);
             }
         }
     }
@@ -145,7 +155,11 @@ fn counted(folder: &Path) -> Option<WorkFolder> {
 /// The conversations of its desk, by title.
 pub fn titles(db: &Db, id: MochiId) -> Result<Vec<String>> {
     let sql = "SELECT threads.data ->> 'title' FROM desk JOIN threads ON id = desk.thread WHERE mochi = ?1 LIMIT 3";
-    db.all(sql, [id], |row| row.get(0))
+    let mut titles = db.all(sql, [id], |row| row.get(0))?;
+    let there = db.find::<Mochi>(id)?.map(|mochi| afar::of(db, &mochi, Time::now())).transpose()?;
+    titles.extend(there.into_iter().flatten().map(|(_, place)| place.row.title));
+    titles.truncate(3);
+    Ok(titles)
 }
 
 /// It lives on another machine now. Its conversation stays here to be read, and its folder under another name.
@@ -154,26 +168,22 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     let thread_id = mochi.thread();
     pass::halt(tx, Some(id))?;
     wakes::remark(tx, thread_id, Text { text: format!("Moved to {machine}"), ..Text::default() })?;
-    for routine in routines::of(tx, id)? {
-        routines::forget(tx, &routine)?;
-    }
-    for access in remote::of(tx, id)? {
-        remote::forget(tx, access.id)?;
-    }
-    for trigger in triggers::of(tx, id)? {
-        triggers::forget(tx, &trigger)?;
-    }
-    mail::forget_all(tx, id)?;
+    forget_wakers(tx, id)?;
+    contacts::operator_leaves(tx, id)?;
     asks::close_all(tx, thread_id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1", [id])?;
     tx.execute("DELETE FROM desk WHERE mochi = ?1", [id])?;
+    tx.execute("DELETE FROM desk_there WHERE mochi = ?1", [id])?;
     timers::unset(tx, &Timer::Facts(id))?;
-    for kept in ["alone", "heard", "session", "spent", "told", "unread", "woken"] {
+    for kept in [
+        "alone", "heard", "held", "later", "session", "spent", "spotted", "told", "unread", "unseen", "waited", "woken",
+    ] {
         tx.execute("DELETE FROM documents WHERE id = ?1", [format!("{kept}/{thread_id}")])?;
     }
     for kept in ["remembered", "nights"] {
         tx.execute("DELETE FROM documents WHERE id = ?1", [format!("{kept}/{id}")])?;
     }
+    merge::forget(tx, id)?;
     tx.remove::<Mochi>(id)?;
     tx.mochis_changed();
     if !tx.get::<Thread>(thread_id)?.archived {
@@ -187,13 +197,27 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     Ok(())
 }
 
+/// Nothing that its person set up wakes it any more.
+pub fn forget_wakers(tx: &mut Tx, id: MochiId) -> Result<()> {
+    for routine in routines::of(tx, id)? {
+        routines::forget(tx, &routine)?;
+    }
+    for access in remote::of(tx, id)? {
+        remote::forget(tx, access.id)?;
+    }
+    for trigger in triggers::of(tx, id)? {
+        triggers::forget(tx, &trigger)?;
+    }
+    mail::forget_all(tx, id)
+}
+
 /// Gives a folder a name that says why nobody lives in it. One that holds nothing goes.
 fn aside(folder: &Path, why: &str) -> std::io::Result<()> {
     if !folder.exists() || fs::remove_dir(folder).is_ok() {
         return Ok(());
     }
     let mut name = folder.file_name().unwrap_or_default().to_os_string();
-    name.push(format!("-{why}-{}", api::Time::now().0));
+    name.push(format!("-{why}-{}", Time::now().0));
     fs::rename(folder, folder.with_file_name(name))
 }
 
@@ -205,6 +229,9 @@ pub fn settle(from: &Path, to: &Path) -> Result<()> {
 
 /// Whose folder goes to `folder` is asked first, so that it is made beside it.
 pub fn place(tx: &Tx, asked: &parcel::Profile) -> Result<PathBuf> {
+    if let Some(kind) = asked.builtin {
+        builtin::refuse_second(tx, kind)?;
+    }
     if let Some(mochi) = tx.find::<Mochi>(asked.id)? {
         refuse!("this machine already holds {}; it came by another move or was never removed here", mochi.name());
     }
@@ -212,12 +239,14 @@ pub fn place(tx: &Tx, asked: &parcel::Profile) -> Result<PathBuf> {
 }
 
 fn draft(app: &App, asked: &parcel::Profile, selection: Selection) -> Draft {
+    let words = asked.builtin.map(builtin::said);
+    let (domain, instructions) = words.unwrap_or_else(|| (asked.domain.clone(), asked.instructions.clone()));
     // The robot its numbers draw, when its picture did not come.
     let has_face = !asked.avatar.starts_with("img:") || pictures::has(app, &asked.avatar);
     Draft {
         name: asked.name.clone(),
-        domain: asked.domain.clone(),
-        instructions: asked.instructions.clone(),
+        domain,
+        instructions,
         avatar: if has_face { asked.avatar.clone() } else { String::new() },
         selection,
         status: asked.status,
@@ -255,8 +284,8 @@ pub fn arrive(tx: &mut Tx, parcel: &Parcel, selection: Selection, brain: PathBuf
         thread_id: ThreadId::new(),
     };
     let config = config(parcel.settings.as_ref(), &own.selection);
-    let mut mochi =
-        Mochi { profile: Profile { id, revision: 1, created_at: now, updated_at: now, own }, session, config, brain };
+    let profile = Profile { id, revision: 1, created_at: now, updated_at: now, builtin: parcel.profile.builtin, own };
+    let mut mochi = Mochi { profile, session, config, brain };
     profile::begin(tx, &mut mochi)?;
     if let Some(config) = &mochi.config {
         team::configure(tx, mochi.thread(), config.subagents.clone())?;
@@ -320,4 +349,48 @@ pub fn is_same(tx: &Tx, parcel: &Parcel) -> Result<bool> {
     let now = parcel::Profile { picture: parcel.profile.picture.clone(), ..profile(tx.app, &mochi) };
     let is_told = routines(tx, id)? == parcel.routines && facts(tx, id)? == parcel.facts;
     Ok(is_told && now == parcel.profile && settings(&mochi) == parcel.settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count(folder: &Path, mut rest: u64) -> Option<(u64, u64, bool)> {
+        counted(folder, &mut rest).map(|found| (found.files, found.bytes, found.more))
+    }
+
+    #[test]
+    fn a_work_folder_is_counted_as_far_as_one_look_goes() {
+        let root = std::env::temp_dir().join(format!("boite-{}", MochiId::new()));
+        let full = root.join("full");
+        fs::create_dir_all(full.join("deep")).unwrap();
+        fs::create_dir_all(root.join("hollow/deep")).unwrap();
+        for (index, name) in ["a", "b", "deep/c", "deep/d"].iter().enumerate() {
+            fs::write(full.join(name), "x".repeat(index * 100)).unwrap();
+        }
+        assert_eq!((count(&root.join("none"), 9), count(&root.join("hollow"), 9)), (None, None));
+        // Four files and their folder are five.
+        assert_eq!(count(&full, 5), Some((4, 600, false)));
+        assert!(count(&full, 4).is_some_and(|(files, _, more)| files < 4 && more));
+        let mut rest = 7;
+        assert!(!counted(&full, &mut rest).unwrap().more);
+        assert!(counted(&full, &mut rest).unwrap().more, "one look has one bound");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            // A link is one file of no size, wherever it leads, and no work folder.
+            symlink(root.join("hollow"), full.join("link")).unwrap();
+            assert_eq!(count(&full, 9), Some((5, 600, false)));
+            symlink(&full, root.join("linked")).unwrap();
+            assert_eq!(count(&root.join("linked"), 9), None);
+            // One that cannot be read holds nothing, and the rest counts.
+            fs::remove_file(full.join("link")).unwrap();
+            fs::create_dir(full.join("shut")).unwrap();
+            fs::set_permissions(full.join("shut"), fs::Permissions::from_mode(0o0)).unwrap();
+            assert_eq!(count(&full, 9), Some((4, 600, false)));
+            fs::set_permissions(full.join("shut"), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }

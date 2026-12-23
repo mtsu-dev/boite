@@ -108,7 +108,7 @@ fn working(app: &App, db: &Db, root: &Path, store: &Path) -> Result<Vec<Checkpoi
 /// Notes the files a turn starts from. Of an incognito conversation there is nothing to keep.
 pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
     let (root, started) = (PathBuf::from(&thread.cwd), Instant::now());
-    if thread.is_private() || app.heavy.lock().contains(&root) {
+    if thread.is_private() || app.disks.heavy.lock().contains(&root) {
         return;
     }
     let noted = async {
@@ -142,7 +142,7 @@ pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
     if let Err(error) = noted {
         log!("checkpoint: {error:?}");
         if started.elapsed() > TEDIOUS {
-            app.heavy.lock().insert(root);
+            app.disks.heavy.lock().insert(root);
         }
     }
 }

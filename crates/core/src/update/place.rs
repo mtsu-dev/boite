@@ -79,7 +79,8 @@ impl About {
 impl Folder {
     fn of(program: &Path) -> Option<Self> {
         let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
-        if !cfg!(unix) || !is_set("INVOCATION_ID") || is_set("BOITE_UI_DIR") || is_set("BOITE_CLI_DIR") {
+        // What systemd tells a service.
+        if !is_set("INVOCATION_ID") || is_set("BOITE_UI_DIR") || is_set("BOITE_CLI_DIR") {
             return None;
         }
         let folder = program.parent()?;
@@ -122,7 +123,7 @@ impl Folder {
         // What came of this one goes on. The rest is of others.
         for path in fs::read_dir(&bench)?.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>()? {
             match path {
-                path if path == part => {}
+                path if path == part || path == part.with_added_extension("json") => {}
                 path if path.is_dir() => fs::remove_dir_all(path)?,
                 path => fs::remove_file(path)?,
             }
@@ -154,7 +155,7 @@ impl Folder {
                 Ok(about)
             });
             // Whatever is wrong with it now stays wrong.
-            fs::remove_file(part)?;
+            bring::drop_part(&part)?;
             Ok(done?)
         })
         .await?

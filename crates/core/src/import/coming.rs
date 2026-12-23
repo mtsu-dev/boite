@@ -2,12 +2,15 @@
 //! before the others, and waits until it is here: it is never seen without what was said in it, and nothing begins in it.
 //! Those [in the trash](super::trash) come only when somebody asks.
 
-use super::marks::{ASLEEP, came};
+use super::{
+    marks::{ASLEEP, came},
+    notice::Notice,
+};
 use crate::{
     error::{Error, Result},
     store::Tx,
 };
-use api::ThreadId;
+use api::{ThreadId, announcements::Announcement};
 use parking_lot::{Condvar, Mutex};
 use std::{
     collections::HashSet,
@@ -42,6 +45,8 @@ struct Now {
     stops: (usize, String),
     /// Nobody brings in what is left.
     is_over: bool,
+    /// What a person is told of all this.
+    notice: Option<Notice>,
 }
 
 /// Lasts as long as somebody brings them in. Whatever ends that, nobody waits for ever.
@@ -50,7 +55,7 @@ pub(super) struct Bringing<'a>(&'a Coming);
 impl Drop for Bringing<'_> {
     fn drop(&mut self) {
         let mut now = self.0.now.lock();
-        now.is_over = true;
+        (now.is_over, now.notice) = (true, None);
         now.stops.1 = "What was said before in this conversation could not come in. Start Boite again to go on.".into();
         self.0.bell.notify_all();
     }
@@ -78,6 +83,24 @@ impl Coming {
     /// Whether all of them are here, but for the words of those in the trash.
     pub fn is_empty(&self) -> bool {
         self.now.lock().left.is_empty()
+    }
+
+    /// Whether this is news.
+    pub(super) fn say(&self, notice: Option<Notice>) -> bool {
+        let mut now = self.now.lock();
+        let is_news = match (&now.notice, &notice) {
+            (Some(before), Some(notice)) => !notice.is_like(before),
+            (before, notice) => before.is_some() != notice.is_some(),
+        };
+        if is_news {
+            now.notice = notice;
+        }
+        is_news
+    }
+
+    /// What this core has to say beside what the team has.
+    pub fn notice(&self) -> Option<Announcement> {
+        self.now.lock().notice.as_ref().map(Notice::announcement)
     }
 
     /// How many come only when somebody asks.

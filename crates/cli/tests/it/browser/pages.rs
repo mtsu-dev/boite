@@ -3,6 +3,7 @@
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
+    time::Duration,
 };
 
 const FORM: &str = r#"<!doctype html><title>Form</title>
@@ -104,6 +105,10 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         "/form" => ("200 OK", "text/html", FORM.into()),
         "/live" => ("200 OK", "text/html", LIVE.into()),
         "/second" => ("200 OK", "text/html", b"<title>Second</title><h1>Second</h1>".to_vec()),
+        "/slow" => {
+            std::thread::sleep(Duration::from_millis(500));
+            ("200 OK", "text/html", b"<title>Slow</title>".to_vec())
+        }
         "/around" => ("200 OK", "text/html", AROUND.into()),
         "/inside" => ("200 OK", "text/html", INSIDE.into()),
         "/long" => ("200 OK", "text/html", LONG.into()),

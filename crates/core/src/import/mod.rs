@@ -11,22 +11,29 @@
 //!
 //! What cannot be read is told, and stays there.
 
+mod agents;
 mod archive;
 mod beside;
 mod coming;
+mod contacts;
 mod disk;
+mod group;
+mod habits;
 pub mod keeper;
+mod left;
 mod lists;
 mod machine;
 mod marks;
 mod messages;
 mod mochi;
 mod next;
+mod notice;
 mod older;
 mod plugins;
 mod rows;
 mod servers;
 mod starting;
+mod stays;
 mod trash;
 
 pub use coming::{Coming, holds, is_coming};
@@ -34,22 +41,21 @@ pub use machine::keys;
 pub use trash::{complete, wake};
 
 use crate::{
-    App,
+    App, announcements,
     error::{Error, Result, log, refuse},
     messages::remove_all,
     projects, speech, turns,
 };
 use api::{AccountId, ProjectId, ThreadId, Time, threads::Thread, turns::Turn};
-use disk::is_full;
 use marks::{DONE, is_due, is_here, mark, moved, without_words};
-use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
 use starting::Starting;
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     fmt::Display,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     thread::Builder,
     time::{Duration, Instant},
@@ -98,7 +104,7 @@ pub struct Old {
     accounts: HashMap<AccountId, AccountId>,
     projects: HashMap<ProjectId, ProjectId>,
     /// What it was up to when it ended.
-    left: next::Left,
+    left: left::Left,
     /// How much was written since the log was last emptied.
     logged: Cell<usize>,
     said: Cell<usize>,
@@ -144,9 +150,11 @@ impl Old {
         old.plugins()?;
         if mode != Mode::Trial {
             old.group()?;
+            old.contacts()?;
         }
         old.servers()?;
         speech::take_over(app, &old.folder)?;
+        app.write(|tx| announcements::take_over(tx, &old.folder))?;
         if goes_on {
             old.outlines()?;
         }
@@ -219,27 +227,6 @@ impl Old {
         other.fold(text, |text, (there, here)| text.replace(there, here))
     }
 
-    /// Something cannot be read. An error that is not of that thing alone comes back.
-    fn stays(&self, what: impl Display, error: anyhow::Error) -> Result<()> {
-        let is_its_own = match error.downcast_ref() {
-            // The first is what SQLite says of a text that is not JSON.
-            // A damaged page has a few rows, and the others are as good as ever.
-            Some(rusqlite::Error::SqliteFailure(error, _)) => {
-                matches!(error.code, ErrorCode::Unknown | ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
-            }
-            _ => !error.downcast_ref::<io::Error>().is_some_and(is_full),
-        };
-        if !is_its_own {
-            return Err(error.into());
-        }
-        // An error may quote what a person wrote.
-        let said = error.to_string();
-        let (head, tail) = (said.split('"').next().unwrap_or_default(), said.rsplit('"').next().unwrap_or_default());
-        log!("import: {what} stays there: {head}{}", if head.len() < said.len() { tail } else { "" });
-        self.unread.set(self.unread.get() + 1);
-        Ok(())
-    }
-
     fn bring_all(self) {
         let started = Instant::now();
         match if self.goes_on() { self.follow() } else { self.conversations() } {
@@ -276,18 +263,12 @@ impl Old {
         Ok(brought)
     }
 
-    /// The conversations that are to come in, in the order in which they are likely to be wanted.
-    fn ids(&self) -> Result<Vec<ThreadId>> {
-        let ids = rows::thread_ids(self.goes_on());
-        Ok(self.db.prepare(&ids)?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?)
-    }
-
-    /// The row of a conversation, unless it is gone or its project is not here.
+    /// The row of a conversation, unless it is gone. Without its project nobody would find it, so it stays there.
     fn thread(&self, id: ThreadId) -> Result<Option<Thread>> {
         let Some(mut thread) = self.rows::<Thread>(rows::THREAD, [id])?.pop() else { return Ok(None) };
         thread.account_id = self.accounts.get(&thread.account_id).copied().unwrap_or(thread.account_id);
         if let Some(project) = &mut thread.project_id {
-            let Some(known) = self.projects.get(project) else { return Ok(None) };
+            let Some(known) = self.projects.get(project) else { refuse!("its project could not be read") };
             *project = *known;
         }
         Ok(Some(thread))

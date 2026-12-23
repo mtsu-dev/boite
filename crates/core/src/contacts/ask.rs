@@ -2,7 +2,7 @@
 //! the [link](super::link) that it or this machine keeps open. Whoever calls may ask at the address of the other too,
 //! for a link can fall while an answer is on its way.
 
-use super::{Known, OFF, call, find, is_on, link, operations};
+use super::{Known, OFF, call, find, is_on, link, operations, taken, through};
 use crate::{
     App,
     error::{Error, Result, log},
@@ -65,11 +65,25 @@ impl Often {
 
 /// Asks a contact. A refusal is its last word. With [`Error::Unavailable`] it may answer later.
 pub async fn ask<O: Operation>(app: &'static App, known: &Known, body: &O::Body) -> Result<O::Answer> {
+    let payload = to_raw_value(body)?;
+    let said = match &known.through {
+        Some(through) => through::ask(app, known, through, O::NAME, payload).await?,
+        None => ask_raw(app, known, O::NAME, payload).await?,
+    };
+    Ok(serde_json::from_str(said.get())?)
+}
+
+/// The same of one that this machine is linked to, for what nobody here reads.
+pub async fn ask_raw(
+    app: &'static App,
+    known: &Known,
+    operation: &str,
+    payload: Box<RawValue>,
+) -> Result<Box<RawValue>> {
     let (id, name) = (&known.core_id, &known.name);
     let away = |error| Error::Unavailable(format!("{name} does not answer: {error:#}"));
-    let payload = to_raw_value(body)?;
     for _ in 0..2 {
-        let asked = Asked::new(app, id, ahead(app, id), O::NAME, payload.clone());
+        let asked = Asked::new(app, id, ahead(app, id), operation, payload.clone());
         let (body, answer) = asked.seal(app, &known.sealed)?;
         let (status, reply) = carry(app, known, &body, &answer, &asked.nonce).await.map_err(away)?;
         if let Some(now) = reply.now.filter(|_| status == StatusCode::CONFLICT) {
@@ -77,7 +91,7 @@ pub async fn ask<O: Operation>(app: &'static App, known: &Known, body: &O::Body)
             continue;
         }
         return match reply.error {
-            None => Ok(serde_json::from_str(reply.result.as_deref().map_or("null", RawValue::get))?),
+            None => reply.result.map_or_else(|| Ok(to_raw_value(&())?), Ok),
             Some(error) if status == StatusCode::BAD_REQUEST && !is_off_there(&error) => Err(Error::Refused(error)),
             Some(error) => Err(Error::Unavailable(format!("{name}: {error}"))),
         };
@@ -86,7 +100,7 @@ pub async fn ask<O: Operation>(app: &'static App, known: &Known, body: &O::Body)
 }
 
 /// Whether contacts are off at the other side, by its owner or their administrator. What waits for it goes on waiting.
-fn is_off_there(error: &str) -> bool {
+pub fn is_off_there(error: &str) -> bool {
     let ruled = |key: &str| error.contains(&format!(": blocked by your organization's policy, key network.{key} in "));
     error.starts_with(OFF_THERE) || error.starts_with(OFF) || ruled("contacts") || ruled("lan")
 }
@@ -213,6 +227,11 @@ impl Heard {
             return refuse(StatusCode::BAD_REQUEST, why);
         }
         let operation = &self.asked.operation;
+        match taken::waits(app, &self.from, operation, self.asked.body()) {
+            Ok(false) => {}
+            Ok(true) => return refuse(StatusCode::SERVICE_UNAVAILABLE, taken::HELD.into()),
+            Err(error) => log!("contacts: what {} says does not wait: {error:?}", self.from.core_id),
+        }
         match operations::run(app, self.from.clone(), operation, self.asked.body()).await {
             Ok(result) => self.say(app, StatusCode::OK, Reply { result: Some(result), ..Reply::default() }),
             Err(Error::Internal(error)) => {
@@ -226,7 +245,7 @@ impl Heard {
 }
 
 /// Why this machine does nothing for its contacts right now, in the words that every version waits at.
-fn why_off(app: &'static App) -> Option<String> {
+pub fn why_off(app: &'static App) -> Option<String> {
     if let Err(error) = policy::check(Rule::NetworkContacts) {
         let file = error.problem().data.and_then(|data| Some(data["file"].as_str()?.to_string())).unwrap_or_default();
         return Some(format!("contacts: blocked by your organization's policy, key network.contacts in {file}"));

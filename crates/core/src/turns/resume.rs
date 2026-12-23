@@ -6,26 +6,26 @@
 use super::{
     add,
     after::{Cause, go_on_after},
-    alone::{labelled, read_letters},
+    alone::labelled,
     begin::can_run,
     check,
     ends::{self, Again, End, can_resume},
-    last, left, limited, made, new_turn, opening, pump, remember, run, say, switched, tell,
+    last, left, limited, made, new_turn, opening, pump, remember, run, say, stop, switched, tell,
 };
 use crate::{
     accounts, background,
     error::{Error, Result, log, refuse},
-    goals, messages,
+    messages,
+    mochis::{self, Source},
     providers::models,
     store::{Db, Document, Tx},
-    team,
     timers::{self, Timer},
 };
-use agents::{Command, Failure, Outcome, Prompt};
+use agents::{Command, Outcome, Prompt};
 use api::{
-    Cancelled, ThreadId, Time, TurnId,
+    ThreadId, Time, TurnId,
     messages::{Part, Role, Text},
-    threads::{Phase, Thread, ThreadParams, ThreadStatus},
+    threads::{Phase, Thread, ThreadStatus},
     turns::{Held, Operation, RecoverParams, Recovery, RecoveryKind, ResumeParams, Retry, RetryKind, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,9 @@ use std::time::Duration;
 
 /// How long to leave a provider that has no room, one try after the other.
 const NO_ROOM: [Duration; 3] = [Duration::from_secs(30), Duration::from_secs(120), Duration::from_secs(300)];
+
+/// The same for one that did not even start.
+const START: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(1)];
 
 pub const CARRY_ON: &str = "Continue the current task from where it stopped. Verify interrupted work and give your final \
                         answer if finished.";
@@ -47,10 +50,12 @@ pub fn after_a_limit() -> String {
 pub struct Trouble {
     /// How often its turn found no room, and in what words.
     refused: usize,
-    refusal: String,
+    pub(super) refusal: String,
     /// How often in a row it was cut, and by what the last time.
     pub cut: usize,
     pub cause: Option<Cause>,
+    /// How often its agent went away before it said a word.
+    unborn: usize,
     /// The turn that looks at what its agent had left running as it ended.
     pub review: Option<TurnId>,
     /// Its agent had lost the conversation, and another was told it.
@@ -58,6 +63,8 @@ pub struct Trouble {
     /// The last reset it went on after. A plan that is still used up then is not waited for again.
     pub reset: Option<Time>,
     pub first: First,
+    /// How often the machine of its parent did not answer whether it is to go on.
+    pub unheard: usize,
 }
 
 /// What has to be known before a conversation goes on after a limit.
@@ -126,6 +133,21 @@ pub fn wait_for_room(tx: &mut Tx, turn: &Turn, refusal: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// The agent could not start, for a reason that goes away by itself: the turn starts another, unless it did often enough
+/// or a person stopped it.
+pub fn start_again(tx: &mut Tx, turn: TurnId) -> Result<bool> {
+    let turn = tx.get::<Turn>(turn)?;
+    let is_stopped = r#"SELECT 1 FROM commands WHERE thread = ?1 AND data = '"Interrupt"'"#;
+    if tx.one::<i64>(is_stopped, [turn.thread_id])?.is_some() {
+        return Ok(false);
+    }
+    let attempt = note(tx, turn.thread_id, |trouble| trouble.unborn += 1)?.unborn;
+    let Some(delay) = START.get(attempt - 1) else { return Ok(false) };
+    let (kind, at, attempts) = (RetryKind::Capacity, tx.now + *delay, START.len());
+    plan(tx, &turn, Retry { kind, turn_id: turn.id, at, attempt, attempts, resets_at: None })?;
+    Ok(true)
+}
+
 /// The agent no longer has the conversation: another is told what was said in it, and goes on with the turn. It is done
 /// once, for an agent that loses that one too would do so for ever.
 pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
@@ -140,7 +162,13 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     if was_told || !can_resume(turn) {
         return Ok(false);
     }
-    // What was added since was maybe told to the one that is gone.
+    open_again(tx, turn)?;
+    Ok(true)
+}
+
+/// Tells another agent what the turn is for, with what was added since: that was maybe told to the one that is gone.
+fn open_again(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    let thread = turn.thread_id;
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
     let command = opening(tx, turn)?;
     tell(tx, thread, &command)?;
@@ -149,7 +177,7 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
         // It was to go on where its account left, and is told all of it now.
         switched::say_again(tx, turn.id, None)?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// No agent has the conversation any more: the next one is told what was said.
@@ -182,8 +210,16 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(thread)? else { return Ok(()) };
     let Some(retry) = thread.retry.clone() else { return Ok(()) };
     let turn = tx.get::<Turn>(retry.turn_id)?;
-    if retry.kind == RetryKind::UsageLimit && limited::still_waits(tx, &thread, &turn)? {
+    let is_limit = retry.kind == RetryKind::UsageLimit;
+    if is_limit && limited::still_waits(tx, &thread, &turn)? {
         return Ok(());
+    }
+    if retry.kind != RetryKind::Capacity && mochis::holds(tx, thread.id, Source::Resume)? {
+        give_up(tx, thread.id)?;
+        return stop::left(tx, &turn);
+    }
+    if is_limit {
+        return limited::back(tx, &thread, &turn);
     }
     give_up(tx, thread.id)?;
     let (lead, label) = match retry.kind {
@@ -192,7 +228,11 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
                 return ends::end(tx, turn.id, End::Cut { why: error.problem().message, again: Again::IfAsked }, None);
             }
             run::progress(tx, thread.id, turn.id, Phase::Starting, None, tx.now);
-            let command = if messages::answered(tx, turn.id)? {
+            let answered = messages::answered(tx, turn.id)?;
+            if !answered && tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread.id])?.is_none() {
+                return open_again(tx, &turn);
+            }
+            let command = if answered {
                 let text = "Model capacity interrupted the last attempt. Continue from where you stopped.".into();
                 Command::Prompt(Prompt { text, ..Prompt::default() })
             } else {
@@ -200,12 +240,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             };
             return tell(tx, thread.id, &command);
         }
-        RetryKind::UsageLimit => {
-            note(tx, thread.id, |trouble| trouble.reset = retry.resets_at)?;
-            let lead = "The subscription limit reset. Continue the current task from where it stopped.".into();
-            (lead, "Resumed after the usage limit reset")
-        }
-        RetryKind::AutoContinue => {
+        RetryKind::UsageLimit | RetryKind::AutoContinue => {
             let cause = Trouble::of(tx, thread.id)?.cause.unwrap_or(Cause::Crash);
             if matches!(cause, Cause::Work(..)) {
                 // Its agent is told of it here.
@@ -249,6 +284,7 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     say(tx, &turn, Role::System, &parts)?;
     tx.put(&turn)?;
     remember(tx, Some(&key), turn.id)?;
+    mochis::taken_up(tx, cut.id, turn.id)?;
     tx.edit(thread.id, |thread: &mut Thread| {
         (thread.retry, thread.recovery) = (None, None);
         if matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error) {
@@ -335,21 +371,4 @@ pub fn recover(tx: &mut Tx, asked: RecoverParams) -> Result<Turn> {
         Held::Discard => ends::end(tx, turn.id, End::Said(Outcome::Stopped), None)?,
     }
     tx.get(turn.id)
-}
-
-/// A person gives up what was planned.
-pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
-    let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
-    give_up(tx, thread_id)?;
-    if retry.kind != RetryKind::Capacity {
-        let turn = tx.get(retry.turn_id)?;
-        team::ended(tx, &turn)?;
-        read_letters(tx, thread_id)?;
-        pump(tx, thread_id)?;
-    } else {
-        let message = Trouble::of(tx, thread_id)?.refusal;
-        ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
-    }
-    goals::stopped(tx, thread_id)?;
-    Ok(Cancelled { cancelled: true })
 }

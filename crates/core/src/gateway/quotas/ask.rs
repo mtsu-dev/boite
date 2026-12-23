@@ -2,16 +2,10 @@
 //! a gateway can repeat the key.
 
 use super::super::Address;
-use crate::{
-    error::{Error, Result},
-    web,
-};
+use crate::error::{Error, Result};
 use bytes::Bytes;
 use http_body_util::LengthLimitError;
-use hyper::{
-    Method, Request, Response, StatusCode,
-    header::{ACCEPT, ALLOW, AUTHORIZATION},
-};
+use hyper::{Method, Response, StatusCode, header::ALLOW};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -61,20 +55,11 @@ pub async fn serves_muse(to: &Address) -> bool {
 }
 
 async fn get(to: &Address, method: Method, address: String) -> Result<Response<Bytes>> {
-    let request = Request::builder()
-        .method(method)
-        .uri(address)
-        .header(AUTHORIZATION, format!("Bearer {}", to.key()))
-        .header(ACCEPT, "application/json")
-        .body(vec![])?;
-    let away = || Error::Unavailable("Douane quotas could not reach the configured API URL.".into());
-    match web::whole(web::open(request), PATIENCE, LARGEST).await {
-        // The key goes nowhere but where its owner sent it.
-        Ok(answer) if answer.status().is_redirection() => Err(away()),
-        Ok(answer) => Ok(answer),
-        Err(error) if error.is::<LengthLimitError>() => {
-            Err(Error::Unavailable(format!("Douane quotas response exceeded {LARGEST} bytes.")))
-        }
-        Err(_) => Err(away()),
-    }
+    to.ask(method, address, PATIENCE, LARGEST).await.map_err(|error| {
+        Error::Unavailable(if error.is::<LengthLimitError>() {
+            format!("Douane quotas response exceeded {LARGEST} bytes.")
+        } else {
+            "Douane quotas could not reach the configured API URL.".into()
+        })
+    })
 }

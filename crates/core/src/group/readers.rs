@@ -47,6 +47,12 @@ fn stay(db: &Db, app: &App, id: &str) -> Result<Stay> {
     Ok((required(db)?.id, member(db, id)?.epoch, member(db, &app.keys.id)?.epoch))
 }
 
+/// What a machine of the group said holds for as long as this is the same.
+pub fn admission(db: &Db, app: &App, id: &str) -> Result<String> {
+    let (group, theirs, own) = stay(db, app, id)?;
+    Ok(serde_json::to_string(&(group, own, theirs))?)
+}
+
 /// Whether the agents of a machine of the group read the conversations of this one.
 pub fn may_read(db: &Db, app: &App, id: &str) -> Result<bool> {
     let readers: BTreeMap<String, Stay> = db.document(DOCUMENT)?;

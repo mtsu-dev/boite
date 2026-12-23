@@ -1,46 +1,65 @@
 //! Beginning a turn once its conversation is free, and what its agent is told first.
 
 use super::{
-    Turn, active, clock,
+    Turn, active, alone, clock,
     ends::{Again, End, end},
-    resume, review, run, session, switched,
+    execution, is_ping, is_upkeep, resume, review, run, session, switched,
 };
 use crate::{
     App, accounts, agent,
-    attachments::for_turn,
+    attachments::for_agent,
     background, browser, checkpoints, drafts,
     error::{Result, log},
-    guide, import, letters, messages, mochis, moves, plugins,
+    guide, import, letters,
+    logs::story,
+    messages, mochis, moves, plugins, protected,
     providers::updates,
     secrets::pastes,
     store::Tx,
-    tasks, team, workflows, worktrees,
+    tasks, team,
+    telemetry::Fact,
+    workflows, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
     ThreadId, TurnId,
     threads::{Phase, Thread, ThreadStatus},
-    turns::{Operation, Started, TurnStatus},
+    turns::{Execution, Operation, Started, TurnStatus},
 };
 
 /// Begins the next turn of a conversation, unless one still runs, its agent or Boite is being updated, or what was said
 /// in it before is still to come. When there is none, what a person queued makes one.
 pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if tx.app.update.is_near() || moves::is_held(tx, thread)? || import::holds(tx, thread)? {
+    if is_away(tx, thread)? || import::holds(tx, thread)? {
         return Ok(());
     }
     let turns = active(tx, thread)?;
     match turns.iter().find(|turn| turn.queue_hold.is_none()) {
         Some(turn) if turn.status == TurnStatus::Queued => {
-            let of = &turn.execution;
-            if updates::is_held(tx.app, &of.provider_id) || plugins::is_held(tx, tx.app, of.account_id)? {
-                return Ok(());
+            if is_updated(tx, &turn.execution)? {
+                Ok(())
+            } else {
+                begin(tx, turn.id)
             }
-            begin(tx, turn.id)
         }
         None if turns.is_empty() => drafts::next(tx, thread),
         _ => Ok(()),
     }
+}
+
+/// Whether nothing begins in a conversation for now: this Boite is about to leave, or the conversation is.
+fn is_away(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    Ok(tx.app.update.is_near() || moves::is_held(tx, thread)?)
+}
+
+/// Whether the agent of a turn is being changed.
+fn is_updated(tx: &Tx, on: &Execution) -> Result<bool> {
+    Ok(updates::is_held(tx.app, &on.provider_id) || plugins::is_held(tx, tx.app, on.account_id)?)
+}
+
+/// Whether a turn would only wait if it were added now.
+pub fn is_held(tx: &Tx, thread: &Thread) -> Result<bool> {
+    Ok(is_away(tx, thread.id)? || import::is_coming(tx, thread.id)? || is_updated(tx, &execution(thread))?)
 }
 
 /// Begins what waited for an agent that was held.
@@ -64,17 +83,27 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     pastes::lend(tx, turn.thread_id, turn.id)?;
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
-    if let Command::Prompt(prompt) = &mut command
-        && hears_of_losses(tx, &turn)?
-        && !messages::is_command(&prompt.text)
-        && let Some(lost) = background::say_loss(tx, &turn)?
-    {
-        prompt.text = format!("{lost}\n\n{}", prompt.text);
+    says_loss(tx, &turn, &mut command)?;
+    if let Command::Prompt(prompt) = &mut command {
+        alone::join_letters(tx, &turn, prompt)?;
     }
     let held = "INSERT INTO commands (thread, data, held) VALUES (?1, ?2, ?3)";
     tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;
     tx.then(move |app| prepare(app, turn.thread_id, turn.id));
     Ok(())
+}
+
+/// Puts what was lost of the work left running ahead of the prompt of a turn, if that is where it is said.
+pub fn says_loss(tx: &mut Tx, turn: &Turn, command: &mut Command) -> Result<bool> {
+    if let Command::Prompt(prompt) = command
+        && hears_of_losses(tx, turn)?
+        && !messages::is_command(&prompt.text)
+        && let Some(lost) = background::say_loss(tx, turn)?
+    {
+        prompt.text = format!("{lost}\n\n{}", prompt.text);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Whether the prompt of a turn says what its agent had left running and lost. Letters and wakes are about something else,
@@ -90,10 +119,12 @@ fn hears_of_losses(tx: &Tx, turn: &Turn) -> Result<bool> {
 /// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.
 pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
     tokio::spawn(async move {
-        let ready = worktrees::ready(app, thread, Some(turn)).await;
-        if let Ok(thread) = &ready {
-            checkpoints::before(app, thread, turn).await;
-        }
+        let ready = async {
+            let now = worktrees::ready(app, thread, Some(turn)).await?;
+            checkpoints::before(app, &now, turn).await;
+            protected::ready(app, thread).await
+        };
+        let ready = ready.await;
         let told = app.write(|tx| match ready.and_then(|_| can_run(tx, turn)) {
             Ok(()) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
             Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {
@@ -124,26 +155,35 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         turn.started_at = Some(now);
         turn.switched = switched;
     })?;
-    tx.edit(turn.thread_id, |thread: &mut Thread| {
+    let thread = tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;
         (thread.running_since, thread.request_since) = (Some(now), Some(asked_at));
         (thread.waited, thread.waiting_since) = (Some(0), None);
         thread.agent_done_at = None;
-        // Making room says nothing of the task.
-        if turn.execution.operation != Some(Operation::Compact) {
+        // Upkeep says nothing of the task.
+        if !is_upkeep(&turn) {
             thread.background_wait = None;
         }
     })?;
-    if turn.execution.operation != Some(Operation::Compact) {
+    if !is_upkeep(&turn) {
         workflows::taken_up(tx, &turn)?;
     }
-    resume::begun(tx, &turn)?;
+    if !is_ping(&turn) {
+        resume::begun(tx, &turn)?;
+        tasks::suggest(tx, turn.thread_id, None)?;
+        agent::moved(tx, turn.thread_id, true)?;
+    }
     letters::begun(tx, turn.id)?;
-    agent::moved(tx, turn.thread_id)?;
-    tasks::suggest(tx, turn.thread_id, None)?;
     mochis::began(tx, turn.thread_id)?;
     browser::turn_begins(tx, turn.thread_id);
     tx.emit(&Started(turn.clone()));
+    let begun = turn.clone();
+    tx.then(move |_| story::started(&begun));
+    let run = turn.execution.clone();
+    if thread.parent_thread_id.is_some() && !is_upkeep(&turn) {
+        let app = tx.app;
+        tx.live(move |_| _ = app.telemetry.count(&Fact::Child(&run)));
+    }
     Ok(turn)
 }
 
@@ -152,9 +192,16 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     if turn.execution.operation == Some(Operation::Compact) {
         return Ok(Command::Compact);
     }
+    if is_ping(turn) {
+        // Whatever else it said would be new to the cache, and is for a turn that somebody reads.
+        let text = messages::prompt(tx, turn.id, None)?.0;
+        return Ok(Command::Prompt(Prompt { text, ..Prompt::default() }));
+    }
     moves::begun(tx, turn)?;
-    let (said, attachments) = messages::prompt(tx, turn.id)?;
-    let guide = if messages::is_command(&said) { String::new() } else { guide::before_prompt(tx, turn)? };
-    let text = guide + &mochis::before_prompt(tx, turn)? + &said;
-    Ok(Command::Prompt(Prompt { text, attachments: for_turn(tx, turn.id, attachments)?, added: None }))
+    let received = "SELECT data ->> 'received' FROM runs WHERE id = ?1";
+    let received = tx.one::<Option<TurnId>>(received, [turn.thread_id])?.flatten();
+    let (said, attachments) = messages::prompt(tx, turn.id, received)?;
+    let text = if messages::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
+    let wordless = messages::prompt_of(tx, turn.id)?.0.trim().is_empty();
+    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, wordless, added: None }))
 }

@@ -4,7 +4,7 @@
 use super::{
     DOCUMENT, Peer,
     ask::{self, LIMIT, Said},
-    call, is_carried, is_on, list, tell,
+    call, changed, is_carried, is_on, list, mirror, tell,
 };
 use crate::{
     App,
@@ -90,7 +90,7 @@ pub fn settle(app: &'static App) {
     {
         let mut peers = app.contacts.peers.lock();
         for (id, peer) in &*peers {
-            if !known.iter().any(|known| known.core_id == *id) {
+            if !peer.leaves && !known.iter().any(|known| known.core_id == *id) {
                 peer.end(1000, "contact removed");
             }
         }
@@ -158,6 +158,14 @@ pub async fn prove<S: AsyncRead + AsyncWrite + Send + Unpin>(mut socket: WebSock
         Some(())
     })
     .await;
+}
+
+/// What whoever is called signed of the hello, if it says that first.
+pub async fn proof<S: AsyncRead + AsyncWrite + Send + Unpin>(socket: &mut WebSocket<S>) -> Option<String> {
+    match serde_json::from_slice(socket.next().await?.payload()).ok()? {
+        Frame::Proof { signature } => Some(signature),
+        _ => None,
+    }
 }
 
 /// Keeps a link until one of the two has enough. `side` is what this machine is on it, and `door` what it came through.
@@ -259,12 +267,12 @@ fn open(app: &'static App, id: &str, out: mpsc::UnboundedSender<Out>, carries: b
         let peer = peers.entry(id.into()).or_default();
         peer.end(1000, "replaced by a newer link");
         peer.link = Some(Way { number, out, carries, waiting: HashMap::new() });
-        tx.emit(&Updated {});
+        changed(tx);
         Ok(number)
     })
 }
 
-fn closed(app: &App, id: &str, number: u64) {
+fn closed(app: &'static App, id: &str, number: u64) {
     {
         let mut peers = app.contacts.peers.lock();
         let Some(peer) = peers.get_mut(id) else { return };
@@ -273,6 +281,7 @@ fn closed(app: &App, id: &str, number: u64) {
         }
     }
     app.hub.lock().emit(&Updated {});
+    mirror::settle(app);
 }
 
 /// Something that the other side said on its link.

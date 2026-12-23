@@ -86,8 +86,8 @@ impl Muse {
     pub(super) fn compaction(&mut self, item: &Value, out: &mut Out) {
         let is_ours = match &self.state {
             State::Compacting => true,
-            State::Running(turn) => item["turnId"] == **turn,
-            State::Opening | State::Shut | State::Ready | State::Starting => false,
+            State::Running(turn) => item["turnId"].is_null() || item["turnId"] == **turn,
+            State::Opening | State::Changing | State::Shut | State::Ready | State::Starting => false,
         };
         let id = text(&item["itemId"]);
         if !is_ours || id == self.summary {
@@ -100,7 +100,7 @@ impl Muse {
         self.turn.writing.stop();
         let (pre_tokens, post_tokens) = (item["tokensBefore"].as_u64(), item["tokensAfter"].as_u64());
         if let Some(tokens) = post_tokens {
-            out.event(Event::Context { tokens, window: self.window });
+            out.event(Event::Context { tokens, window: self.window, breakdown: None });
         }
         let (outcome, shown) = match item["outcome"].as_str() {
             Some("noop") => (Outcome::Done, Some(nothing(&item["reason"]))),
@@ -111,7 +111,10 @@ impl Muse {
             }
             _ => {
                 let trigger = if item["trigger"] == "auto" { Trigger::Auto } else { Trigger::Manual };
-                (Outcome::Done, Some(Part::Compaction { trigger, pre_tokens, post_tokens, summary: None }))
+                (
+                    Outcome::Done,
+                    Some(Part::Compaction { trigger, pre_tokens, post_tokens, summary: None, background: None }),
+                )
             }
         };
         if self.state == State::Compacting {
@@ -124,7 +127,8 @@ impl Muse {
 
 /// What is shown for a summary that had nothing to say.
 pub(super) fn nothing(reason: &Value) -> Part {
-    let reason = reason.as_str().map_or(String::new(), |reason| format!(" ({reason})"));
+    let says_more = |reason: &&str| !reason.to_lowercase().contains("nothing to compact");
+    let reason = reason.as_str().filter(says_more).map_or(String::new(), |reason| format!(" ({reason})"));
     let notice = json!({ "kind": "nothing_to_compact" });
     Part::Notice { notice, detail: format!("Muse had nothing to compact{reason}") }
 }
@@ -147,14 +151,21 @@ fn card(item: &Value) -> Option<Tool> {
             tool.input = serde_json::from_str(&args).unwrap_or_else(|_| json!({ "args": args }));
             tool.name = item["tool"].as_str().unwrap_or("tool").into();
             tool.output = string(&item["visibleOutput"]);
-            if tool.name == "bash" {
+            let command = string(&item["commandText"]);
+            if tool.name == "bash" || command.is_some() {
                 tool.name = "Bash".into();
+                if let Some(command) = command {
+                    tool.input = json!({ "command": command });
+                }
                 ran(&mut tool);
             }
         }
         "subagent" => {
             tool.name = "Task".into();
-            tool.input = json!({ "objective": item["objective"], "role": item["role"] });
+            tool.input = json!({ "objective": text(&item["objective"]) });
+            if let Some(role) = string(&item["role"]) {
+                tool.input["role"] = json!(role);
+            }
             tool.output = string(&item["result"]["summary"]).or(string(&item["result"]["text"]));
         }
         _ => return None,

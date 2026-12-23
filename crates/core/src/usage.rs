@@ -7,6 +7,7 @@ mod past;
 mod sums;
 
 use crate::{
+    App,
     error::{Error, Result},
     prices::{self, Table},
     router::{Ctx, Routes},
@@ -45,12 +46,26 @@ async fn read<T: Send + 'static>(ctx: Ctx, find: impl FnOnce(&Spending) -> Resul
     spawn_blocking(read).await?
 }
 
+/// Stands for the conversation of a turn when the Boite before this one could not tell whether it was incognito. It counts
+/// as if it was.
+pub const UNSURE: &str = "unsure";
+
 /// The turns of a conversation that goes for good lose all that says whose they were. What they used still counts.
 pub fn keep(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let bare = "UPDATE turns SET data = json_object('finishedAt', finished, 'usage', data -> 'usage',
                        'execution', json_object('providerId', provider, 'model', model))
                  WHERE thread = ?1 AND finished IS NOT NULL";
     tx.execute(bare, [thread]).map(drop)
+}
+
+/// What a conversation and all that work for it cost since a moment.
+pub fn cost_since(app: &App, db: &Db, thread: ThreadId, since: Time) -> Result<f64> {
+    let family = "finished >= ?2 AND thread IN (WITH RECURSIVE family (id) AS (
+        SELECT ?1 UNION SELECT threads.id FROM threads JOIN family ON parent = family.id) SELECT id FROM family)";
+    let (mut models, mut sums, prices) = (Models::default(), Sorted::new(), prices::known(app));
+    over(db, family, (thread, since), |turn| add(&mut sums, models.number(turn), turn.used))?;
+    let costs = sums.iter().zip(&models.0).map(|(sums, (_, model))| sums.priced(&prices, model.as_deref()).0.cost());
+    Ok(costs.sum())
 }
 
 struct Spending<'a> {
@@ -79,7 +94,8 @@ struct Place {
     project: Option<ProjectId>,
     /// It is not to be seen in what the person shows to others.
     is_incognito: bool,
-    is_deleted: bool,
+    /// Deleted, or of a project that was removed: only the owner still sees it.
+    is_gone: bool,
     sums: Sorted,
 }
 
@@ -99,7 +115,7 @@ impl Spending<'_> {
                 add(&mut place.sums, 0, turn.used);
             }
         })?;
-        let shown = places.into_values().filter(|place| !place.sums.is_empty() && !(self.is_guest && place.is_deleted));
+        let shown = places.into_values().filter(|place| !place.sums.is_empty() && !(self.is_guest && place.is_gone));
         totals.by_thread = shown.filter_map(|place| Some((place.id?, place.sums[0].usage))).collect();
         Ok(totals)
     }
@@ -127,7 +143,7 @@ impl Spending<'_> {
         turns.truncate(MOST_TURNS);
 
         let started = "SELECT id FROM threads WHERE parent = ?1
-                       UNION ALL SELECT id FROM shelved WHERE root IS NULL AND data ->> 'parentThreadId' = ?1
+                       UNION ALL SELECT id FROM shelved WHERE root IS NULL AND data ->> 'parentThreadId' = ?1 AND NOT ?2
                        UNION ALL SELECT id FROM trash WHERE data ->> 'parentThreadId' = ?1 AND NOT ?2";
         let mut children = vec![];
         for child in self.db.all(started, (id, self.is_guest), |row| row.get(0))? {
@@ -168,22 +184,23 @@ impl Spending<'_> {
     /// Every conversation there is, by its id, deleted ones and those of a removed project included.
     fn places(&self) -> Result<HashMap<String, Place>> {
         let all = "WITH RECURSIVE hidden (id) AS (
-                     SELECT id FROM threads WHERE data ->> 'incognito'
+                     SELECT id FROM threads WHERE data ->> 'incognito' OR data ->> 'incognitoParent'
                      UNION SELECT threads.id FROM threads JOIN hidden ON parent = hidden.id)
                    SELECT id, project, id IN hidden, 0 FROM threads
-                   UNION ALL SELECT id, project, 0, root IS NOT NULL FROM shelved
-                   UNION ALL SELECT id, data ->> 'projectId', 0, 1 FROM trash";
+                   UNION ALL SELECT id, project, 0, 1 FROM shelved
+                   UNION ALL SELECT id, data ->> 'projectId', coalesce(data ->> 'incognitoParent', 0), 1 FROM trash";
         let read = |row: &rusqlite::Row| {
             let (id, project) = (Some(row.get(0)?), row.get(1)?);
-            let (is_incognito, is_deleted) = (row.get(2)?, row.get(3)?);
-            Ok((row.get(0)?, Place { id, project, is_incognito, is_deleted, sums: vec![] }))
+            let (is_incognito, is_gone) = (row.get(2)?, row.get(3)?);
+            Ok((row.get(0)?, Place { id, project, is_incognito, is_gone, sums: vec![] }))
         };
-        Ok(self.db.all(all, [], read)?.into_iter().collect())
+        let unsure = Place { is_incognito: true, is_gone: true, ..Place::default() };
+        Ok(self.db.all(all, [], read)?.into_iter().chain([(UNSURE.into(), unsure)]).collect())
     }
 
     fn thread(&self, id: ThreadId) -> Result<Thread> {
         let deleted = "SELECT data FROM trash WHERE id = ?1 AND NOT ?2
-                       UNION ALL SELECT data FROM shelved WHERE id = ?1 AND (root IS NULL OR NOT ?2)";
+                       UNION ALL SELECT data FROM shelved WHERE id = ?1 AND NOT ?2";
         match (self.db.find::<Thread>(id)?, self.db.one::<String>(deleted, (id, self.is_guest))?) {
             (Some(thread), _) => Ok(thread),
             (None, Some(deleted)) => Ok(serde_json::from_str(&deleted)?),
@@ -294,6 +311,21 @@ mod tests {
         let turns = spending.detail(&serde_json::from_value(asked).unwrap()).unwrap().turns;
         let ran = turns.iter().filter(|turn| turn.model.as_deref() == Some("claude-opus-5-5")).count();
         assert_eq!((turns.len(), ran), (4, 4), "it says what ran, not what was asked for");
+    }
+
+    #[test]
+    fn the_first_of_every_ranking_are_there() {
+        let db = Db::empty();
+        let one = |tokens, turns, cost| {
+            let id = thread(&db, &json!({}));
+            (0..turns).for_each(|_| turn(&db, id, 0, "nobody-knows-it", &used(tokens, cost)));
+            id
+        };
+        let large: Vec<_> = (1..=10).map(|number| one(number * 1000, 2, None)).collect();
+        let (small, dear, busy) = (one(10, 1, None), one(1, 1, Some(9.0)), one(1, 3, None));
+        let shown: Vec<_> = past(&db, false, 1, json!({})).threads.iter().map(|row| row.thread_id).collect();
+        assert!(large.iter().chain([&dear, &busy]).all(|id| shown.contains(id)));
+        assert_eq!((shown.len(), shown.contains(&small)), (12, false));
     }
 
     /// `cargo test --release -p boite-core -- --ignored --nocapture a_year`

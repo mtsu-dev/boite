@@ -10,7 +10,7 @@ mod capture;
 mod consent;
 mod output;
 mod panel;
-mod picture;
+pub mod picture;
 
 pub use consent::{recover, waiting};
 
@@ -31,7 +31,10 @@ use api::{
         Revoke, Screenshot, Target, Watch, WindowId,
     },
 };
-use host::windows::{Trouble, Window};
+use host::{
+    compared,
+    windows::{Trouble, Window},
+};
 use serde_json::json;
 use std::path::Path;
 
@@ -58,7 +61,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<Allowlist>(|view, asked| Ok(Allowed { apps: apps(view, asked.project_id)? }));
     routes.write::<Revoke>(|tx, asked| {
         let mut apps = apps(tx, asked.project_id)?;
-        apps.retain(|app| key(&app.path) != key(&asked.path));
+        apps.retain(|app| compared(&app.path) != compared(&asked.path));
         apps.put(tx, asked.project_id)?;
         Ok(Allowed { apps })
     });
@@ -115,7 +118,7 @@ async fn granted(ctx: Ctx, thread: &Thread, target: &Target, kind: CaptureKind) 
 
 /// Whether both are one window: a number is given again once its window closed.
 fn is_same(one: &Window, other: &Window) -> bool {
-    (one.id, one.pid, key(&one.path)) == (other.id, other.pid, key(&other.path))
+    (one.id, one.pid, compared(&one.path)) == (other.id, other.pid, compared(&other.path))
 }
 
 /// What a project shows its agents, and what nobody is shown.
@@ -129,7 +132,7 @@ impl Rights {
         let allowed = thread.project_id.map_or(Ok(vec![]), |project| apps(db, project))?;
         let excluded = settings(db)?.window_capture_exclusions;
         Ok(Self {
-            allowed: allowed.iter().map(|app| key(&app.path)).collect(),
+            allowed: allowed.iter().map(|app| compared(&app.path)).collect(),
             excluded: excluded.0.iter().map(|program| program.0.to_lowercase()).collect(),
         })
     }
@@ -142,7 +145,7 @@ impl Rights {
     }
 
     fn allows(&self, window: &Window) -> bool {
-        !window.path.is_empty() && !self.excludes(window) && self.allowed.contains(&key(&window.path))
+        !window.path.is_empty() && !self.excludes(window) && self.allowed.contains(&compared(&window.path))
     }
 
     /// A window as a client may know it.
@@ -218,6 +221,18 @@ fn apps(db: &Db, project: ProjectId) -> Result<Vec<AllowedApp>> {
     Vec::of(db, project)
 }
 
+/// What the projects of the Boite before this one allow.
+pub fn take_over(tx: &mut Tx, programs: Vec<(ProjectId, AllowedApp)>) -> Result<()> {
+    for (project, program) in programs {
+        let mut apps = Vec::<AllowedApp>::of(tx, project)?;
+        if apps.iter().all(|app| compared(&app.path) != compared(&program.path)) {
+            apps.push(program);
+            apps.put(tx, project)?;
+        }
+    }
+    Ok(())
+}
+
 /// The file name of its program.
 fn process(window: &Window) -> String {
     let name = Path::new(&window.path).file_name().map(|name| name.to_string_lossy().into_owned());
@@ -228,11 +243,6 @@ fn process(window: &Window) -> String {
 fn name(program: &str) -> String {
     let name = program.trim().to_lowercase();
     name.strip_suffix(".exe").map_or(name.clone(), str::to_string)
-}
-
-/// A path as paths are compared.
-fn key(path: &str) -> String {
-    if cfg!(windows) { path.to_lowercase() } else { path.into() }
 }
 
 /// What an agent reads of it.

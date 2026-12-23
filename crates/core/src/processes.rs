@@ -11,7 +11,8 @@ use crate::{
     router::{Ctx, Routes},
     secrets::mask::Known,
     store::{Document, Tx},
-    turns::{Run, warm},
+    team::{self, programs},
+    turns::{Run, prepared},
     veil::clean,
 };
 use api::{
@@ -24,13 +25,14 @@ use serde::{Deserialize, Serialize};
 
 /// How much of its command line a process keeps: enough to tell two of them apart.
 const LINE: usize = 400;
-/// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between.
-const DRIFT: u64 = 2000;
+/// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between, or the
+/// system counts from a second that it rounds.
+pub const DRIFT: u64 = 2000;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|Ctx { app, .. }, asked| async move {
         let thread = asked.thread_id;
-        warm::note(app, thread)?;
+        prepared::note(app, thread)?;
         let child = app.read(|view| Ok(view.find::<Run>(thread)?.map(|run| run.child)))?;
         let measures = app.host.measure(child.into_iter().collect()).await;
         // Where the system does not say what is inside, an agent that runs has nothing in it, not even itself.
@@ -47,7 +49,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// The processes of a conversation, the last that started first.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Trace(Vec<ProcessRecord>);
+pub struct Trace(pub Vec<ProcessRecord>);
 
 impl Document for Trace {
     const NAME: &'static str = "trace";
@@ -104,6 +106,9 @@ pub fn follow(app: &'static App, thread: ThreadId, agent: &Measure) -> Result<Op
 pub fn note(tx: &mut Tx, thread: ThreadId, seen: &[Process]) -> Result<Trace> {
     let mut trace = Trace::of(tx, thread)?;
     let (started, exited) = trace.take(&tx.app.secrets.known, thread, seen, tx.now);
+    if started.iter().chain(&exited).any(programs::is_one) {
+        team::changed(tx, thread);
+    }
     if !(started.is_empty() && exited.is_empty()) {
         started.into_iter().for_each(|record| tx.emit(&Started(record)));
         exited.into_iter().for_each(|record| tx.emit(&Exited(record)));

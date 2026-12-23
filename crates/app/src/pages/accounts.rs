@@ -116,7 +116,8 @@ fn known(form: &mut Form, agent: &Provider) {
     }
     if form.button(words.say(ANOTHER), "", words.say(SIGN_IN), Look::Outline) {
         let label = format!("{} {}", agent.short_name, accounts.len() + 1);
-        let params = AddParams { provider_id: agent.id.clone(), label, use_default_location: false };
+        let params =
+            AddParams { provider_id: agent.id.clone(), label, use_default_location: false, antigravity_cli: None };
         form.orders.push(Order::ask::<Add>(params, News::Joined));
     }
     if form.switch(&words.fill(USE, &agent.name), "", true) {

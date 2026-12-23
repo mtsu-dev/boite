@@ -1,9 +1,9 @@
 //! What an agent is told for a turn.
 
 use super::{activity_of, head, history, is_command, opening, said, stopped};
-use crate::{attachments, brain, error::Result, goals, origin, plugins, store::Tx, turns};
+use crate::{brain, error::Result, goals, origin, plugins, store::Tx, turns};
 use api::{
-    TurnId,
+    ThreadId, TurnId,
     messages::{Attachment, Role},
     turns::{Given, Handover, Turn},
 };
@@ -17,24 +17,24 @@ pub fn request(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
 
 fn asks(tx: &Tx, message: i64, turn: TurnId, is_new: bool) -> Result<(String, Vec<Attachment>)> {
     let ((mut text, attachments), head) = (said(tx, message)?, head(tx, message)?);
-    if text.trim().is_empty()
-        && let Some(spoken) = attachments::spoken(tx, turn, &attachments)?
-    {
-        text = spoken;
-    }
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
-    text = brain::expand(tx, head.thread_id, text)?;
-    text = plugins::expand(tx.app, tx, head.thread_id, text)?;
+    text = expanded(tx, head.thread_id, text)?;
     if !is_command(&text) {
-        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
+        text = crate::moves::note(tx, message)? + &origin::note(tx, &tx.get(head.thread_id)?, message, is_new)? + &text;
     }
     Ok((text, attachments))
 }
 
-/// The same after what was said before, when its agent knows nothing of it.
-pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
+/// What a person says with what they call by its name in it: a skill of theirs, or something that a plugin brings.
+pub fn expanded(db: &Tx, thread: ThreadId, text: String) -> Result<String> {
+    plugins::expand(db.app, db, thread, brain::expand(db.app, db, thread, text)?)
+}
+
+/// The same after what was said before, when its agent knows nothing of it. The process it goes to may have received an
+/// earlier turn that it stopped.
+pub fn prompt(tx: &Tx, turn: TurnId, received: Option<TurnId>) -> Result<(String, Vec<Attachment>)> {
     let (message, row) = (opening(tx, turn)?, tx.get::<Turn>(turn)?);
     let its = turns::session_of(tx, &tx.get(row.thread_id)?, Some(&row))?;
     let is_new = its.session.is_none();
@@ -42,9 +42,9 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     // Nothing goes before a command, or it would be none.
     let is_command = is_command(&text);
     if is_new || its.missed.is_some() && !is_command {
-        text = history::tell(tx, row.thread_id, its.missed, message, text)?;
+        text = history::tell(tx, row.thread_id, (its.missed, its.is_summed), message, text)?;
     } else if !is_command {
-        (text, attachments) = stopped::recall(tx, row.thread_id, message, text, attachments)?;
+        (text, attachments) = stopped::recall(tx, row.thread_id, message, text, attachments, received)?;
     }
     Ok((text, attachments))
 }

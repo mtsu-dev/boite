@@ -5,17 +5,19 @@
 
 use super::{family, new::created, row, shown};
 use crate::{
-    agent::door,
+    agent::{self, door},
     artifacts::previews,
     asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
-    goals, import, incognito, letters, messages, moves, plugins,
+    goals, import, incognito, letters, messages, mobiles,
+    mochis::{self, afar},
+    moves, plugins, protected, pulls,
     router::Ctx,
     secrets,
     settings::settings,
     store::{Tx, View},
-    team::far,
-    terminals,
+    team::{self, far},
+    terminals, tickets,
     timers::{self, Timer},
     transcripts, turns, usage, windows, workflows, worktrees,
 };
@@ -45,14 +47,16 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         only_if_idle = true;
     }
     let (now, archived) = (tx.now, asked.archived.unwrap_or(true));
-    let all = if archived { family(tx, thread_id)? } else { vec![thread_id] };
+    let before = tx.get::<Thread>(thread_id)?;
+    let all = if archived { family(tx, thread_id)? } else { left_with(tx, &before)? };
     if only_if_idle {
         all.iter().try_for_each(|id| refuse_at_work(tx, thread_id, &tx.get(*id)?))?;
     }
-    let before = tx.get::<Thread>(thread_id)?;
     if archived {
         moves::refuse_leaving(&before)?;
         moves::drop_wish(tx, thread_id)?;
+    } else {
+        mochis::bring_back(tx, thread_id)?;
     }
     if archived && before.incognito {
         incognito::refuse_shared(tx, &before, &all)?;
@@ -61,6 +65,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     }
     // All of them before any stops, or one that is left would go on with what became of another.
     for id in &all {
+        let was = tx.get::<Thread>(*id)?;
         let thread = tx.edit(*id, |thread: &mut Thread| {
             // One that was away already keeps its dates: nothing new was put away.
             thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
@@ -70,14 +75,20 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             thread.agent_done_at = None;
             (thread.snoozed_until, thread.pending_move) = (None, None);
         })?;
-        if archived && thread.branch.is_some() {
-            timers::set(tx, &Timer::Worktree(*id), now + worktrees::REGRET)?;
+        if archived && thread.parent_thread_id.is_some() && thread.branch.is_some() {
+            worktrees::hasten(tx)?;
         }
-        counted(tx, &thread);
+        if (was.archived, was.done_at) != (thread.archived, thread.done_at) {
+            counted(tx, &thread);
+        }
     }
     if archived {
+        tickets::forget_under(tx, &before.cwd);
         for id in all {
+            team::left(tx, id)?;
+            asks::always::forget(tx, id)?;
             far::retire(tx, id)?;
+            mochis::put_away(tx, id)?;
             contacts::left(tx, id)?;
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
@@ -87,6 +98,10 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             close_all(tx, id)?;
         }
     } else {
+        if before.archived && before.parent_thread_id.is_some() {
+            team::keep(tx, thread_id)?;
+        }
+        pulls::restored(tx, &before)?;
         turns::read_letters(tx, thread_id)?;
     }
     tidy(tx)?;
@@ -94,8 +109,34 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     row(tx, &thread)
 }
 
+/// A conversation and those that were put away with it: they come back as they were. One that was done before stays so.
+fn left_with(tx: &Tx, thread: &Thread) -> Result<Vec<ThreadId>> {
+    let mut all = vec![thread.id];
+    for id in family(tx, thread.id)?.into_iter().filter(|id| *id != thread.id) {
+        let child = tx.get::<Thread>(id)?;
+        if child.archived_at == thread.archived_at {
+            all.push(id);
+        }
+    }
+    Ok(all)
+}
+
+/// A child is over: it is done, and its agent leaves the machine.
+pub fn finish(tx: &mut Tx, child: &Thread) -> Result<()> {
+    let (id, now) = (child.id, tx.now);
+    let child = tx.edit(id, |child: &mut Thread| {
+        (child.archived, child.archived_at, child.done_at) = (true, Some(now), Some(now));
+    })?;
+    if child.branch.is_some() {
+        worktrees::hasten(tx)?;
+    }
+    counted(tx, &child);
+    turns::review(tx, id);
+    close_all(tx, id)
+}
+
 /// Nothing that still goes on is put away as done, in those a conversation started either.
-fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
+pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
     let id = thread.id;
     let counts = |sql: &str| Ok::<_, Error>(tx.one::<i64>(sql, [id])?.is_some());
     let reason = if !turns::is_free(tx, id)? {
@@ -139,6 +180,7 @@ fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     previews::close_all(tx, thread);
     browser::close_all(tx, thread);
     windows::close_all(tx, thread)?;
+    mobiles::close_all(tx, thread);
     desktop::close_all(tx, thread)
 }
 
@@ -151,29 +193,21 @@ fn counted(tx: &mut Tx, thread: &Thread) {
 
 /// Hides a conversation and those it started, whose work ends here.
 pub async fn remove(ctx: Ctx, asked: ThreadParams) -> Result<Done> {
-    folder_first(ctx, asked.thread_id, |tx| hide(tx, asked)).await
+    incognito::folder_first(ctx, asked.thread_id, |tx| hide(tx, asked)).await
 }
 
 /// Puts one away. The folder of an incognito one is gone before anybody hears that it is.
 pub async fn put_away(ctx: Ctx, asked: ArchiveParams) -> Result<Json<Thread>> {
-    folder_first(ctx, asked.thread_id, |tx| archive(tx, asked)).await
-}
-
-async fn folder_first<T>(ctx: Ctx, id: ThreadId, change: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
-    let before = ctx.app.read(|view| view.find::<Thread>(id))?;
-    let done = ctx.app.write_for(ctx.caller, Some(ctx.client), change)?;
-    if let Some(before) = before.filter(|before| before.incognito)
-        && ctx.app.read(|view| view.find::<Thread>(id))?.is_none()
-    {
-        incognito::erase_first(ctx.app, &before.cwd).await;
-    }
-    Ok(done)
+    incognito::folder_first(ctx, asked.thread_id, |tx| archive(tx, asked)).await
 }
 
 fn hide(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.parent_thread_id.is_some() {
         refuse!({ "threadId": thread_id }, "This conversation belongs to another one. Delete that one instead.");
+    }
+    if thread.agent_session_id.is_some() {
+        refuse!("A mochi's thread goes when the mochi is archived.");
     }
     moves::refuse_leaving(&thread)?;
     if thread.incognito {
@@ -228,6 +262,7 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
     council::stop_round(tx, id, "The thread that started it was deleted.")?;
     turns::cut(tx, id)?;
     asks::close_all(tx, id)?;
+    agent::put_away(tx, id)?;
     close_all(tx, id)?;
     let thread = tx.get(id)?;
     far::removed(tx, id)?;
@@ -238,6 +273,7 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
 /// Its row is where it can come back from: nobody sees it any more.
 pub(super) fn removed(tx: &mut Tx, id: ThreadId, undoable: Option<bool>) -> Result<()> {
     tx.remove::<Thread>(id)?;
+    afar::stir(tx, id)?;
     tx.then(move |app| drop(app.asides.lock().remove(&id)));
     tx.emit(&Removed { thread_id: id, undoable });
     Ok(())
@@ -333,6 +369,8 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     far::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
     moves::forget(tx, thread)?;
+    protected::erase(tx, thread);
+    contacts::team_changed(tx, thread)?;
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;

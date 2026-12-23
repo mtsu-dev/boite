@@ -105,9 +105,13 @@ pub fn go_on_after(tx: &mut Tx, turn: &Turn, cause: Cause) -> Result<()> {
 /// Whether a conversation goes on by itself with its goal. An error of its agent is one that a person has to see: what
 /// was asked last is tried again, and the goal waits.
 pub fn was_accident(db: &Db, thread: &Thread) -> Result<bool> {
-    let Some(retry) = &thread.retry else { return Ok(false) };
-    let is_error = matches!(Trouble::of(db, thread.id)?.cause, Some(Cause::Error(_)));
-    Ok(retry.kind != RetryKind::AutoContinue || !is_error)
+    Ok(thread.retry.is_some() && !is_after_error(db, thread)?)
+}
+
+/// Whether what an error of its agent cut is about to go on.
+pub fn is_after_error(db: &Db, thread: &Thread) -> Result<bool> {
+    let is_planned = thread.retry.as_ref().is_some_and(|retry| retry.kind == RetryKind::AutoContinue);
+    Ok(is_planned && matches!(Trouble::of(db, thread.id)?.cause, Some(Cause::Error(_))))
 }
 
 /// What an agent had left running ended a while ago, and it has not gone on by itself.
@@ -138,6 +142,12 @@ fn miss(tx: &mut Tx, thread: &Thread, turn: &Turn, names: String, why: Interrupt
     go_on_after(tx, turn, Cause::Work(names, why))
 }
 
+/// An update of its agent ended what a conversation at rest had left running, and it goes on after that.
+pub fn work_replaced(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    let thread = tx.get::<Thread>(id)?;
+    if team::is_child(tx, &thread)? { team::go_on(tx, &thread) } else { review_loss(tx, id) }
+}
+
 /// The agent of a conversation at rest ended over what it had left running: another one looks at what is left of it. It
 /// does so once until a person writes, for one that ends each time would never be done.
 pub fn review_loss(tx: &mut Tx, id: ThreadId) -> Result<()> {
@@ -156,6 +166,7 @@ pub fn review_loss(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let text = "Review the unfinished background work Boite reports. Check its state, restart it where appropriate, or \
                 report what did not finish.";
     let review = add(tx, id, Operation::Resume, text.into(), "Background work recovery")?;
+    tx.edit(review.id, |turn: &mut Turn| turn.execution.background_recovery = Some(true))?;
     note(tx, id, |trouble| trouble.review = Some(review.id))?;
     pump(tx, id)
 }

@@ -12,8 +12,10 @@ mod system;
 pub use changes::look;
 
 use crate::{
+    contacts,
     error::{Error, Result, refuse},
-    files, markup,
+    files::{self, Reader},
+    markup,
     router::{Ctx, Routes},
     token,
 };
@@ -71,8 +73,8 @@ pub fn routes(routes: &mut Routes) {
 /// Where somebody works on designs: the folder of a conversation.
 struct Desk {
     ctx: Ctx,
-    thread: ThreadId,
     cwd: PathBuf,
+    reader: Reader,
 }
 
 async fn at_work<T: Send + 'static>(
@@ -80,17 +82,18 @@ async fn at_work<T: Send + 'static>(
     thread: ThreadId,
     work: impl FnOnce(Desk) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let cwd = files::folder(ctx.app, thread).await?;
-    spawn_blocking(move || work(Desk { ctx, thread, cwd })).await?
+    contacts::refuse_around(ctx.app, thread)?;
+    let (cwd, reader) = files::folder_for(ctx, thread).await?;
+    spawn_blocking(move || work(Desk { ctx, cwd, reader })).await?
 }
 
 impl Desk {
     fn folder(&self, slug: &str) -> Result<Folder> {
-        Folder::new(self.ctx, self.thread, &self.cwd, slug)
+        Folder::new((self.ctx.app, &self.reader), &self.cwd, slug)
     }
 
     fn list(&self) -> Result<Vec<Summary>> {
-        let folders = folder::all(self.ctx, self.thread, &self.cwd)?;
+        let folders = folder::all((self.ctx.app, &self.reader), &self.cwd)?;
         // One that is damaged, or not written yet, is not one.
         let mut list: Vec<_> = folders.iter().filter_map(|folder| folder.read().ok()).map(summary).collect();
         list.sort_by_key(|design| std::cmp::Reverse(design.updated_at));

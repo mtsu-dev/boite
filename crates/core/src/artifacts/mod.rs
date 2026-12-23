@@ -81,10 +81,7 @@ fn kept(app: &'static App, cwd: &Path, path: &str) -> Result<Part> {
 
 /// The copy of a file of the folder, after its name, its path there and its type.
 fn copied(app: &'static App, cwd: &Path, path: &str, most: u64) -> Result<(String, String, String, Stored)> {
-    let (found, metadata) = files::existing(cwd, path)?;
-    if !metadata.is_file() {
-        refuse!("{path} is not a file.");
-    }
+    let (found, _) = files::a_file(cwd, ("artifacts.publish path", path))?;
     let name = found.relative.rsplit('/').next().unwrap_or_default().to_string();
     let extension = words::extension(&name);
     let mut mime = files::mime(&extension);
@@ -124,7 +121,7 @@ pub fn say_now(tx: &mut Tx, thread: ThreadId, parts: &[Part]) -> Result<Message>
 }
 
 pub fn last_turn(db: &Db, thread: ThreadId) -> Result<TurnId> {
-    match turns::last_begun(db, thread)? {
+    match turns::last_own(db, thread)? {
         Some(turn) => Ok(turn.id),
         None => refuse!("This needs a conversation with a turn: there is no answer to add it to yet."),
     }

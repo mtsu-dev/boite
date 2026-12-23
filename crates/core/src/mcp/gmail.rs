@@ -1,25 +1,43 @@
 //! The server of Gmail, which the [mail](crate::mochis::mail) of a mochi is read through. It is one like any other, but
 //! that Boite asks it something by itself, and only ever to read.
 
-use super::{all, link::Trouble, links, oauth::Source, save};
+use super::{
+    Kept, all,
+    link::{Answer, Ear, Link, Target, Trouble, VERSIONS},
+    oauth::Source,
+    save,
+    session::{deaf, greeting},
+};
 use crate::{
     App,
     error::Result,
     policy,
-    store::{Db, Tx},
+    store::{Db, Document as _, Tx},
 };
 use api::{
-    mcp::{Failure, OAuth, Patch, SaveParams, Scope, Server, Values, Way},
+    mcp::{OAuth, Patch, SaveParams, Scope, Server, Transport, Values, Way},
     policy::Rule,
 };
+use parking_lot::Mutex;
 use serde_json::{Value, from_str, json};
-use std::time::Duration;
-use tokio::{sync::mpsc, time::timeout};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::time::timeout;
 
 pub const ADDRESS: &str = "https://gmailmcp.googleapis.com/mcp/v1";
 /// Mail can be read through Boite, whatever a server or a person asks for.
 pub const SCOPE: &str = "https://www.googleapis.com/auth/gmail.readonly";
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The sessions Boite itself has open, by server, each with the edition it is of.
+#[derive(Default)]
+pub struct Mails(Mutex<HashMap<String, (u64, Arc<Link>)>>);
+
+impl Mails {
+    /// The server is not what it was, or its person is not signed in there any more.
+    pub fn leave(&self, server: &str) {
+        self.0.lock().remove(server);
+    }
+}
 
 pub fn is_one(server: &Server) -> bool {
     matches!(&server.way, Way::Http { url, oauth: Some(_) } if url == ADDRESS)
@@ -51,7 +69,11 @@ pub fn install(tx: &mut Tx) -> Result<Server> {
         SaveParams {
             id: None,
             name,
-            way: Way::Http { url: ADDRESS.into(), oauth },
+            transport: Transport::Http,
+            command: None,
+            args: None,
+            url: Some(ADDRESS.into()),
+            oauth,
             enabled: Some(false),
             scope: Scope::Global,
             project_ids: vec![],
@@ -63,13 +85,16 @@ pub fn install(tx: &mut Tx) -> Result<Server> {
     )
 }
 
-/// What an agent hears that wants more than to read. Nobody gives it more, so it is not to try.
-pub fn only_reads(server: &Server) -> Trouble {
-    let text = format!(
-        "{} is read-only in Boite (gmail.readonly): sending, replying, forwarding, drafts, deleting, spam and labels are refused. Do not retry and do not ask for more access; tell the user what you would have done instead.",
-        server.name
-    );
-    Trouble::new(Failure::HttpStatus, text)
+/// What an agent is told of what such a server refuses, so that it neither tries again nor asks for more.
+pub fn only_reads(server: &Server) -> Option<String> {
+    let is_it = matches!(&server.way, Way::Http { url, .. } if url == ADDRESS);
+    is_it.then(|| {
+        format!(
+            "{} is read-only in Boite (gmail.readonly): sending, replying, forwarding, drafts, deleting, spam and labels \
+             are refused. Do not retry and do not ask for more access; tell the user what you would have done instead.",
+            server.name
+        )
+    })
 }
 
 /// Whether a server lets Boite in.
@@ -106,21 +131,44 @@ pub enum Miss {
 
 /// Asks a tool. What it answers is its structured content, or the JSON in its first text.
 pub async fn ask(app: &'static App, server: &Server, tool: &str, arguments: Value) -> std::result::Result<Value, Miss> {
-    let (heard, _) = mpsc::unbounded_channel();
-    let asked = links::ask(app, server, "", "tools/call", json!({ "name": tool, "arguments": arguments }), heard);
-    match timeout(PATIENCE, asked).await.unwrap_or_else(|_| Err(Trouble::silent())) {
+    let asked = call(app, server, json!({ "name": tool, "arguments": arguments }));
+    let late = |_| Err(Trouble::silent("Gmail did not answer in time"));
+    let answer = timeout(PATIENCE, asked).await.unwrap_or_else(late);
+    if let Err(Trouble::Failed { .. } | Trouble::Gone { .. }) = answer {
+        // The next question begins another session.
+        app.mcp.mails.leave(&server.id);
+    }
+    match answer {
         Ok(answer) if answer["isError"] == true => {
             let said: Vec<_> = answer["content"].as_array().into_iter().flatten().map(text).collect();
             Err(refusal(tool, &said.join(" ")))
         }
         Ok(answer) => Ok(content(&answer)),
         Err(Trouble::Said(fault)) => Err(refusal(tool, &fault.message)),
-        Err(Trouble::Failed { why: Failure::HttpStatus, status: Some(status), .. }) => {
+        Err(Trouble::Failed { status: Some(status), .. }) => {
             let hint = if status == 403 { ": its API may be off in the project of the client" } else { "" };
             Err(Miss::Later(format!("Gmail answered {status}{hint}")))
         }
-        Err(Trouble::Failed { why, .. }) => Err(Miss::Later(format!("Gmail could not be asked ({why:?})"))),
+        Err(trouble) => Err(Miss::Later(format!("Gmail could not be asked: {}", trouble.text()))),
     }
+}
+
+/// Asks in the session that is open, or in a new one.
+async fn call(app: &'static App, server: &Server, asked: Value) -> Answer {
+    let edition = app.read(|view| Ok(Kept::of(view, server.id.clone())?.edition))?;
+    let known = app.mcp.mails.0.lock().get(&server.id).filter(|(of, _)| *of == edition).cloned();
+    let link = match known {
+        Some((_, link)) => link,
+        None => {
+            let ear: Ear = Arc::new(|message| deaf(&message));
+            let own = app.mcp.safe.of(&server.id);
+            let to = Target { server, own, folder: "", grace: Duration::ZERO, env: None };
+            let link = Arc::new(Link::open(app, to, greeting(VERSIONS[0]), ear).await?);
+            app.mcp.mails.0.lock().insert(server.id.clone(), (edition, link.clone()));
+            link
+        }
+    };
+    link.ask("tools/call", asked).await
 }
 
 fn text(part: &Value) -> &str {

@@ -1,13 +1,15 @@
 //! What an agent does with its own conversation, and what those of ordinary conversations say to each other.
 
+mod models;
+
 use crate::{
-    core::{Core, Folder, commands, holds, words},
+    core::{Core, Folder, commands, holds, soon, words},
     team::{alone, spawn},
 };
 use api::{
-    ThreadId, accounts, branches,
+    ThreadId, accounts, branches, composer,
     letters::{LetterStatus, Origin},
-    messages::Role,
+    messages::{Role, Started},
     projects,
     questions::{self, Asked, Question},
     settings, talk,
@@ -34,7 +36,7 @@ async fn letters(core: &Core, thread: ThreadId) -> Vec<talk::Seen> {
 }
 
 /// A conversation in a project of its own.
-async fn stranger(core: &Core, folder: &Folder) -> ThreadId {
+pub async fn stranger(core: &Core, folder: &Folder) -> ThreadId {
     let near = core.thread(folder).await;
     std::fs::create_dir_all(folder.path().join("other")).unwrap();
     let path = folder.path().join("other");
@@ -82,6 +84,19 @@ async fn a_conversation_puts_itself_away_once_read() {
         &note,
         &["The agent asked to put this thread in Done; it stays open: threadId: a turn is still running in \""],
     );
+
+    // What its person writes meanwhile is answered first.
+    let followed = core.thread(&folder).await.id;
+    core.prompt(followed, &format!("{}/ask Shall I?", commands(["thread done"]))).await;
+    let Asked(question) = core.hear::<Asked>(|asked| asked.0.thread_id == followed).await;
+    let more = json!({ "threadId": followed, "prompt": "One more thing", "clientRequestId": "more" });
+    core.ask::<composer::Enqueue>(more).await;
+    let yes = json!({ "threadId": followed, "questionId": question.id, "optionIds": [], "text": "Yes" });
+    core.ask::<questions::Answer>(yes).await;
+    let line = "it stays open: the user wrote a message that waits to be sent";
+    let is_said = async || core.messages(followed).await.iter().any(|message| words(&message.parts).contains(line));
+    soon("it says why it stays", is_said).await;
+    assert_eq!(row(&core, followed).await["archived"], json!(false));
     core.stop().await;
 }
 
@@ -164,15 +179,69 @@ async fn an_agent_changes_its_model_and_that_of_its_subagent() {
     core.finished(turn).await;
     let told = core.messages(id).await.iter().map(|message| words(&message.parts)).collect::<String>();
     holds(&told, &["Waiting for the owner's approval in this conversation; then its running turn stops"]);
+    // Nobody answers or skips it in the name of another conversation.
+    let elsewhere = json!({ "threadId": child, "questionId": card.id, "optionIds": ["once"], "text": null });
+    let answered = core.refused::<questions::Answer>(elsewhere.clone()).await.message;
+    let skipped = core.refused::<questions::Skip>(elsewhere).await.message;
+    assert_eq!([answered, skipped], ["the question belongs to another thread"; 2].map(String::from));
     decide(&core, &card, "once").await;
     let turn = core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await.0;
     assert_eq!(turn.execution.model.as_deref(), Some("large"));
-    holds(&core.last_words(child).await, &["Your parent switched your model to large"]);
+    holds(&core.last_words(child).await, &["Your parent switched your model to lister/large (default effort)"]);
     core.hear::<Finished>(|event| event.0.thread_id == id).await;
     // The echo of a letter is not a letter.
     let read = core.messages(id).await.into_iter().filter(|message| message.head.role == Role::System);
     let read = read.map(|message| words(&message.parts)).collect::<Vec<_>>().join("\n");
     assert_eq!(read.matches(r#""origin":"result""#).count(), 1, "a turn stopped for the change has no result:\n{read}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_an_agent_asked_for_is_not_wanted_after_another_choice_or_a_failure() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let level = |level: &str| commands([&format!("thread model --effort {level}")]);
+    said(&mut core, id, &level("low")).await;
+    let card = core.hear::<Asked>(|_| true).await.0;
+    assert_eq!(card.text, "Change effort from high to low in this conversation from the next turn?");
+    decide(&core, &card, "allow").await;
+    said(&mut core, id, &level("high")).await;
+    assert_eq!(row(&core, id).await["effort"], "high", "it was trusted with it");
+
+    // The owner chooses again, so the agent has to ask again. It has to of another core too.
+    core.change(id, json!({ "effort": "low" })).await;
+    said(&mut core, id, &level("high")).await;
+    let card = core.hear::<Asked>(|_| true).await.0;
+    // The next prompt comes before the answer, and its turn fails.
+    let turn = core.prompt(id, &format!("{}/fail no", level("high"))).await.id;
+    core.hear::<questions::Answered>(|event| event.question_id == card.id && event.answer.is_none()).await;
+    assert_eq!(core.finished(turn).await.status, TurnStatus::Error);
+    let left = core.ask::<questions::List>(json!({ "threadId": id })).await;
+    assert_eq!((left.len(), &row(&core, id).await["effort"]), (0, &json!("low")));
+
+    // Nor is it once its owner said something more to that turn.
+    let turn = core.prompt(id, &format!("{}/ask ready?", level("high"))).await;
+    let question = core.hear::<Asked>(|_| true).await.0;
+    core.steer(&turn, "Stay where you are").await;
+    core.reply(&question, "yes").await;
+    core.finished(turn.id).await;
+    let left = core.ask::<questions::List>(json!({ "threadId": id })).await;
+    assert_eq!((left.len(), &row(&core, id).await["effort"]), (0, &json!("low")));
+
+    said(&mut core, id, &level("high")).await;
+    let card = core.hear::<Asked>(|_| true).await.0;
+    decide(&core, &card, "allow").await;
+    core.stop().await;
+    let mut core = Core::reopen(&folder, id).await;
+    // A long conversation is read again as a whole: the card says so, and offers no trust for the next time.
+    said(&mut core, id, &format!("/context 150000\n{}", level("low"))).await;
+    let card = core.hear::<Asked>(|_| true).await.0;
+    holds(
+        &card.text,
+        &["from the next turn? The next turn may resend the entire conversation without its prompt cache."],
+    );
+    assert_eq!(card.options.iter().map(|option| &*option.id).collect::<Vec<_>>(), ["refuse", "once"]);
     core.stop().await;
 }
 
@@ -227,7 +296,7 @@ async fn an_agent_goes_on_with_the_model_of_another_agent() {
     holds(
         &card.text,
         &[
-            &format!(" to payer/large (default effort) on account \"Two\" ({second}) from the next turn?"),
+            &format!(" to payer/large (default effort) on account “Two” ({second}) from the next turn?"),
             "A new session starts on that account",
             "That account is billed per token.",
         ],
@@ -245,6 +314,22 @@ async fn an_agent_goes_on_with_the_model_of_another_agent() {
 }
 
 #[tokio::test]
+async fn what_another_wrote_to_an_agent_that_gives_it_back_says_so_again() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    let turn = core.prompt(other, "/deaf\n/ask ready?").await.id;
+    let question = core.hear::<Asked>(|_| true).await.0;
+    core.prompt(one, &commands([&format!("send {other} The door is open")])).await;
+    core.hear::<Started>(|event| event.0.head.thread_id == other && event.0.head.role == Role::System).await;
+    core.reply(&question, "yes").await;
+    core.finished(turn).await;
+    let next = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
+    assert_eq!(next.execution.operation, Some(Operation::Coordination));
+    holds(&core.last_words(other).await, &["\"text\":\"The door is open\""]);
+}
+
+#[tokio::test]
 async fn an_agent_asks_another_and_gets_one_answer() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
@@ -256,6 +341,8 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     let woken = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
     assert_eq!(woken.execution.operation, Some(Operation::Coordination));
     let question = letters(&core, other).await.remove(0).letter;
+    let wrote = (question.from.project.as_deref(), question.from.agent.as_deref(), question.to_project.as_deref());
+    assert_eq!(wrote, (Some("project"), Some("echo echo"), Some("project")));
     let heard = core.last_words(other).await;
     holds(
         &heard,
@@ -269,7 +356,7 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     };
     core.hear::<Finished>(is_last).await;
     let told = core.last_words(one).await;
-    holds(&told, &["status: ", &format!("in reply to {} (", question.id), "): blue as the sky\n"]);
+    holds(&told, &["status: ", &format!("<- from {other} "), "\n    blue as the sky\n"]);
     // The command had it, so no turn repeats it.
     let kept = letters(&core, one).await;
     assert_eq!(kept.iter().map(|seen| seen.letter.status).collect::<Vec<_>>(), [LetterStatus::Delivered; 2]);
@@ -288,12 +375,12 @@ async fn an_agent_asks_another_and_gets_one_answer() {
         &[
             // Its agent may have given it a title by then.
             &other.to_string(),
-            "I paint the shed\"  (project, idle (not working), echo",
+            "I paint the shed\"  (project, this machine, idle (not working), echo",
             "matched: ",
             "The Ivy-green of v0.3.2",
-            "user: I paint the shed",
-            &format!("{} from {one} ", question.id),
-            "(delivered): Which colour?",
+            " user:\n    I paint the shed\n",
+            &format!("-> to {other} "),
+            &format!("(id {})\n    Which colour?\n", question.id),
         ],
     );
     assert_eq!(told.matches("matched: ").count(), 2, "{told}");
@@ -306,12 +393,25 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     let mut core = alone(&folder).await;
     let far = stranger(&core, &folder).await;
     let [one, near] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
-    let write = |to: ThreadId| commands([&format!("send {to} hello"), &format!("threads read {to}")]);
+    // With `@` it is one of this machine, whatever is listed: the core says why it cannot be reached.
+    let write = |to: ThreadId| commands([&format!("send @{to} hello"), &format!("threads read @{to}")]);
+    let told = said(&mut core, one, &commands([&format!("send {far} hello")])).await;
+    holds(&told, &["no reachable thread has this address"]);
     let told = said(&mut core, one, &write(far)).await;
     holds(&told, &["error: the setting coordinationReach is \"project\" on this machine"]);
     core.ask::<settings::Set>(json!({ "coordinationReach": "machine" })).await;
-    holds(&said(&mut core, one, &write(far)).await, &["message: ", "status: "]);
+    holds(&said(&mut core, one, &write(far)).await, &["id: ", "status: "]);
     core.hear::<Finished>(|event| event.0.thread_id == far).await;
+
+    // The address that the list gives, with the name of the machine in it, is one that a letter can have.
+    let own = core.ask::<talk::Get>(json!({ "threadId": one })).await.own.core_id;
+    let lines = ["threads --json", &format!("threads send {own}/{far} Is it dry? --json")];
+    let told = said(&mut core, one, &commands(lines)).await;
+    assert_eq!(told.matches(&format!("\"coreId\":\"{own}\"")).count(), 5, "three are listed, and two ends:\n{told}");
+    core.hear::<Finished>(|event| event.0.thread_id == far).await;
+    let abroad = commands([&format!("send {}/{far} hello", "f".repeat(64))]);
+    let told = said(&mut core, one, &abroad).await;
+    holds(&told, &["error: the setting coordinationReach is \"machine\" on this machine", "coordinationReach group"]);
 
     let allow = |thread: ThreadId, mode: &str, paused: bool| json!({ "threadId": thread, "config": { "mode": mode, "resources": "", "remote": true, "paused": paused } });
     core.ask::<talk::Configure>(allow(near, "off", false)).await;
@@ -328,6 +428,30 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     core.ask::<talk::Configure>(allow(near, "brief", false)).await;
     core.hear::<Finished>(|event| event.0.thread_id == near).await;
     assert_eq!(letters(&core, near).await[0].letter.status, LetterStatus::Delivered);
+    core.stop().await;
+
+    // A month later nobody asks for them.
+    let journal = folder.journal();
+    let month = "UPDATE letters SET data = json_set(data, '$.createdAt', data ->> 'createdAt' - 2592000000)";
+    journal.execute(month, []).unwrap();
+    assert_eq!(journal.execute("UPDATE timers SET at = 0 WHERE what = '\"OldLetters\"'", []).unwrap(), 1);
+    let core = Core::start(&folder).await;
+    assert!(letters(&core, near).await.is_empty() && letters(&core, far).await.is_empty());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_letter_has_a_conversation_go_on_after_an_error() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    core.turn(other, "the long job\n/fail out of credit").await;
+    assert!(core.row(other).await.retry.is_some());
+    said(&mut core, one, &commands([format!("send {other} there is credit again")])).await;
+    let next = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
+    assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+    holds(&core.last_words(other).await, &["Your previous turn ended on an error", "there is credit again"]);
+    assert_eq!(letters(&core, other).await[0].letter.status, LetterStatus::Delivered);
     core.stop().await;
 }
 

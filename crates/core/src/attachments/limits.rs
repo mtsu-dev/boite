@@ -72,7 +72,8 @@ fn decoded(text: &str) -> Option<u64> {
 }
 
 fn megabytes(bytes: u64) -> String {
-    format!("{:.1}", bytes as f64 / f64::from(1 << 20))
+    // The half goes up, which the format does not do by itself.
+    format!("{:.1}", (bytes as f64 / f64::from(1 << 20) * 10.0).round() / 10.0)
 }
 
 #[cfg(test)]

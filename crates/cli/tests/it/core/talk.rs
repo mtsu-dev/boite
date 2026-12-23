@@ -7,7 +7,7 @@ use api::{
     composer,
     messages::{self, Decision, Light, Message, Part, Role, Tool},
     permissions::{self, Permission},
-    projects,
+    projects, providers,
     questions::{self, Question, QuestionAnswer},
     threads::{self, SubscribeParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::{self, Turn, TurnStatus},
@@ -55,8 +55,8 @@ impl Core {
             Some(account) => account,
             // An agent that nobody signed in on this machine has none by itself.
             None => {
-                let (provider_id, label) = (provider.into(), String::new());
-                self.call::<accounts::Add>(accounts::AddParams { provider_id, label, use_default_location: true }).await
+                let params = json!({ "providerId": provider, "label": "", "useDefaultLocation": true });
+                self.ask::<accounts::Add>(params).await
             }
         };
         let params = json!({ "projectId": project, "providerId": provider, "accountId": account.id,
@@ -88,6 +88,13 @@ impl Core {
     pub async fn change(&self, thread: ThreadId, mut change: Value) -> Thread {
         change["threadId"] = json!(thread);
         self.ask::<threads::Update>(change).await.read().unwrap()
+    }
+
+    /// A model of its account that a conversation does not start on.
+    pub async fn other_model(&self, thread: &Thread) -> String {
+        let asked = json!({ "providerId": thread.provider_id, "accountId": thread.account_id });
+        let models = self.ask::<providers::Probe>(asked).await.models.read().unwrap();
+        models.into_iter().find(|model| !model.default && model.id != "default").unwrap().id
     }
 
     pub async fn prompt(&self, thread_id: ThreadId, prompt: &str) -> Turn {
@@ -158,12 +165,24 @@ impl Core {
                 let told = ["id", "status", "execution", "queuedAt", "startedAt", "finishedAt", "error"];
                 said += &format!("\n   {}", told.map(|field| turn[field].to_string()).join(" "));
             }
+            let last: String = self.last_words(thread.id).await.chars().take(600).collect();
+            said += &format!("\n   the last words: {last}");
         }
         said
     }
 
     pub async fn finished(&mut self, turn: TurnId) -> Turn {
         self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
+    }
+
+    /// The end of a turn that the core before this one began. It can be over before anybody asks this one.
+    pub async fn finished_since(&mut self, turn: &Turn) -> Turn {
+        self.subscribe(turn.thread_id).await;
+        let turns: Vec<Turn> = serde_json::from_value(self.open(turn.thread_id).await["turns"].take()).unwrap();
+        match turns.into_iter().find(|known| known.id == turn.id && known.finished_at.is_some()) {
+            Some(turn) => turn,
+            None => self.finished(turn.id).await,
+        }
     }
 
     /// The end of a turn that went well.
@@ -238,14 +257,14 @@ impl Core {
     }
 
     pub async fn allow(&self, request_id: RequestId) {
-        let answer = permissions::AnswerParams { request_id, decision: Decision::Allow, always: false };
+        let answer = permissions::AnswerParams { request_id, decision: Decision::Allow, always: false, scope: None };
         self.call::<permissions::Answer>(answer).await;
     }
 
     /// Answers the next permission, and gives what it was for.
     pub async fn decide(&mut self, decision: Decision) -> Permission {
         let asked = self.hear::<permissions::Requested>(|_| true).await.0;
-        let answer = permissions::AnswerParams { request_id: asked.id, decision, always: false };
+        let answer = permissions::AnswerParams { request_id: asked.id, decision, always: false, scope: None };
         self.call::<permissions::Answer>(answer).await;
         asked
     }

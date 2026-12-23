@@ -1,9 +1,22 @@
 //! The Boites of two people. Each exchange also runs with the Boite that this one takes over from at either end: the
 //! machines of two people do not change on the same day.
 
+mod chats;
+mod closed;
+mod former;
 mod held;
+mod holders;
+mod lend;
 mod letters;
+mod machines;
+mod mailboxes;
+mod moves;
 mod network;
+mod operator;
+mod parted;
+mod relay;
+mod settled;
+mod shared;
 
 use crate::{
     core::{Core, Folder},
@@ -22,8 +35,7 @@ use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
 /// Tailscale as a core uses it. What it says of the machine and which routes it serves are in files beside it.
-const TAILSCALE: &str = r#"#!/bin/sh
-touch "$0.routes"
+const TAILSCALE: &str = r#"touch "$0.routes"
 without() {
   left=
   while read -r path to; do
@@ -43,6 +55,38 @@ case "$*" in
 "serve --https=8443 --set-path="*" off") without "$3" ;;
 *) exit 2 ;;
 esac
+"#;
+/// The same on Windows.
+const TAILSCALE_CMD: &str = r#"@echo off
+setlocal enabledelayedexpansion
+set "routes=%~dpn0.routes"
+if not exist "%routes%" type nul > "%routes%"
+if "%~1 %~2"=="status --json" goto status
+if "%~1 %~2 %~3"=="serve status --json" goto routes
+set "road=%~4"
+if "%~1 %~2 %~3"=="funnel --bg --https=8443" goto open
+set "road=%~3"
+if "%~1 %~2 %~4"=="serve --https=8443 off" goto close
+exit /b 2
+:status
+type "%~dpn0.status"
+exit /b 0
+:routes
+set "list="
+for /f "usebackq tokens=1,2" %%a in ("%routes%") do (
+  if defined list set "list=!list!,"
+  set "list=!list!"%%a":{"Proxy":"%%b"}"
+)
+echo {"AllowFunnel":{"box.tail0.ts.net:8443":true},"Web":{"box.tail0.ts.net:8443":{"Handlers":{!list!}}}}
+exit /b 0
+:open
+call :close
+>>"%routes%" echo %road:~11% %~5
+exit /b 0
+:close
+findstr /v /b /l /c:"%road:~11% " "%routes%" > "%routes%.left"
+move /y "%routes%.left" "%routes%" > nul
+exit /b 0
 "#;
 /// Its name in the tailnet leads back to this machine.
 const NEAR: &str =
@@ -75,15 +119,23 @@ impl Person {
 
     /// One of whom Tailscale says this.
     async fn with(name: &str, status: &str, env: Env) -> Self {
-        let folder = Folder::new();
+        Self::within(Folder::new(), name, status, env).await
+    }
+
+    /// One whose machine has something in it already.
+    async fn within(folder: Folder, name: &str, status: &str, env: Env) -> Self {
         let env = [tailnet(&folder, name, status), env].concat();
         Self { core: Core::start_with(&folder, env.clone()).await, folder, is_shipped: false, env }
     }
 
     /// One whose Boite did not change yet, where it is installed.
     async fn shipped(name: &str) -> Option<Self> {
+        Self::shipped_with(name, NEAR).await
+    }
+
+    async fn shipped_with(name: &str, status: &str) -> Option<Self> {
         let folder = Folder::new();
-        let env = tailnet(&folder, name, NEAR);
+        let env = tailnet(&folder, name, status);
         let core = Core::shipped_with(&folder, env.clone()).await?;
         Some(Self { folder, core, is_shipped: true, env })
     }
@@ -99,6 +151,14 @@ impl Person {
             Core::start_with(&folder, env.clone()).await
         };
         Self { folder, core, is_shipped, env }
+    }
+
+    /// Their Boite changes: the new one starts where the other was.
+    async fn renewed(self) -> Self {
+        let Self { folder, core, env, .. } = self;
+        core.stop().await;
+        let core = Core::start_with(&folder, env.clone()).await;
+        Self { folder, core, is_shipped: false, env }
     }
 
     async fn id(&self) -> String {
@@ -179,8 +239,13 @@ impl Person {
 }
 
 fn tailnet(folder: &Folder, name: &str, status: &str) -> Env {
-    let program = folder.path().join("tailscale");
-    fs::write(&program, TAILSCALE).unwrap();
+    let (name_here, script) = if cfg!(windows) {
+        ("tailscale.cmd", TAILSCALE_CMD.replace('\n', "\r\n"))
+    } else {
+        ("tailscale", TAILSCALE.into())
+    };
+    let program = folder.path().join(name_here);
+    fs::write(&program, script).unwrap();
     host::make_program(&program).unwrap();
     fs::write(program.with_extension("status"), status).unwrap();
     vec![("BOITE_TAILSCALE_CLI", program.to_string_lossy().into()), ("BOITE_MACHINE_NAME", name.into())]

@@ -7,7 +7,7 @@ use crate::{
     call::{events, methods},
     none,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// What the panel shows. A path is one of the folder of the conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -59,15 +59,20 @@ pub struct Previewed {
 pub enum Target {
     Thread {
         thread_id: String,
-        #[serde(default, skip_serializing_if = "none")]
+        #[serde(default, skip_serializing_if = "none", deserialize_with = "machine")]
         core_id: Option<String>,
     },
     Agent {
         agent_id: String,
-        #[serde(default, skip_serializing_if = "none")]
+        #[serde(default, skip_serializing_if = "none", deserialize_with = "machine")]
         core_id: Option<String>,
     },
     Update,
+}
+
+/// `null` names no machine, and is not the same as naming none.
+fn machine<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(from).map(|id: Option<String>| id.or_else(|| Some(String::new())))
 }
 
 methods! {

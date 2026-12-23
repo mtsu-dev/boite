@@ -7,21 +7,33 @@ use crate::{
 };
 use api::accounts::{self, Account, AccountStatus, CheckParams, Updated};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{fs, path::Path, process::Command};
 
-/// Claude Code, as far as its login goes.
-const CLAUDE: &str = r#"case "$*" in
-    *"auth status --json"*) read -r who < "$HERMES_HOME/who.json"; echo "$who";;
-    *) exit 1;;
-esac"#;
+/// Claude Code, as far as its login goes: it knows who that is, and no prompt gets past it.
+const CLAUDE: &str = r#"case "$*" in *"auth status --json"*)
+    : > "$HERMES_HOME/asked"
+    read -r who < "$HERMES_HOME/who.json"
+    echo "$who"
+    exit;;
+esac
+value() { it=${line#*"\"$1\":\""}; it=${it%%\"*}; }
+while read -r line; do case "$line" in
+    *'"initialize"'*)
+        value request_id
+        echo '{"type":"control_response","response":{"subtype":"success","request_id":"'$it'","response":{}}}';;
+    *'"type":"user"'*)
+        value uuid
+        echo '{"type":"command_lifecycle","command_uuid":"'$it'","state":"started"}'
+        echo '{"type":"assistant","error":"authentication_failed","message":{"content":[]}}'
+        echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key"}';;
+esac; done"#;
 
 fn write(folder: &str, name: &str, what: &Value) {
     fs::write(Path::new(folder).join(name), what.to_string()).unwrap();
 }
 
 async fn claude(folder: &Folder) -> Core {
-    let program = folder.path().join("claude");
-    script(&program, CLAUDE);
+    let program = script(&folder.path().join("claude"), CLAUDE);
     let profile = json!({
         "executable": [{ "kind": "file", "value": program }], "isolation": { "HERMES_HOME": "{isolationDir}" },
     });
@@ -63,6 +75,41 @@ async fn an_agent_knows_who_its_account_is() {
     let shown = list(&core).await.into_iter().find(|account| account.id == id).unwrap();
     assert_eq!(told(&shown), (AccountStatus::Ok, None));
     core.hear::<Updated>(|event| event.0.id == id && event.0.identity.as_deref() == Some("me@example.com")).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_that_is_refused_is_newer_than_the_check_it_meets() {
+    let folder = Folder::new();
+    let core = claude(&folder).await;
+    let Account { id, isolation_dir, .. } = add(&core, "knower", true).await;
+    let own = isolation_dir.unwrap();
+    let who = Path::new(&own).join("who.json");
+    let signed_in = json!({ "loggedIn": true, "email": "me@example.com" });
+    let check = async || core.call::<accounts::Check>(CheckParams { account_id: id, refresh: true }).await.status;
+    write(&own, "who.json", &signed_in);
+    assert_eq!(check().await, AccountStatus::Ok);
+    let thread = core.thread_with(&folder, "knower").await.id;
+    core.change(thread, json!({ "accountId": id })).await;
+
+    // Its agent is asked, and answers only once it refused a prompt.
+    for file in ["who.json", "asked"] {
+        fs::remove_file(Path::new(&own).join(file)).unwrap();
+    }
+    assert!(Command::new("mkfifo").arg(&who).status().unwrap().success());
+    let refused = async {
+        soon("the agent is asked", async || Path::new(&own).join("asked").exists()).await;
+        core.prompt(thread, "hello").await;
+        let status = async || list(&core).await.into_iter().find(|account| account.id == id).unwrap().status;
+        soon("the prompt is refused", async || status().await == AccountStatus::Unauthenticated).await;
+        write(&own, "who.json", &signed_in);
+    };
+    let (checked, ()) = tokio::join!(check(), refused);
+    assert_eq!(checked, AccountStatus::Unauthenticated, "what it said is older");
+
+    fs::remove_file(&who).unwrap();
+    write(&own, "who.json", &signed_in);
+    assert_eq!(check().await, AccountStatus::Ok);
     core.stop().await;
 }
 

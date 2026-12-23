@@ -1,12 +1,12 @@
 //! The conversations an agent finds: those it may write to, those put away that it may bring back, and those where
 //! something was said.
 
-use super::{letter::agent, may_reach, reach, refusal};
+use super::{OUT_OF_REACH, letter::agent, may_reach, reach, refusal};
 use crate::{
     error::{Result, refuse},
     messages, projects, search,
     store::{Db, Tx, View},
-    threads, words,
+    team, threads, words,
 };
 use api::{
     ThreadId, Time,
@@ -26,7 +26,7 @@ const WORDS: usize = 8;
 
 /// Those of this machine that a conversation may write to.
 pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
-    let (own, config, reach) = (db.get::<Thread>(id)?, super::config(db, id)?, reach(db)?);
+    let (own, config, reach) = (db.get::<Thread>(id)?, super::config(db, id)?, reach(db, id)?);
     if own.archived || config.mode == Mode::Off {
         return Ok(vec![]);
     }
@@ -58,8 +58,9 @@ pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
         project: project.map(|project| project.name),
         agent: agent(thread),
         branch: thread.branch.clone(),
-        active_at: thread.updated_at,
+        active_at: Some(thread.updated_at),
         last_completed_at: last_completed(db, thread.id)?,
+        shared_thread: None,
         paused: config.paused,
     })
 }
@@ -71,10 +72,14 @@ pub fn last_completed(db: &Db, thread: ThreadId) -> Result<Option<Time>> {
 
 /// What is put away of its own project, and of the others where it reaches those.
 fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
+    // Those of a team are its parent's, on this machine or another.
+    if team::is_child(db, own)? || team::is_child(db, target)? {
+        return Ok(false);
+    }
     let (config, theirs) = (super::config(db, own.id)?, super::config(db, target.id)?);
-    let kept = target.archived && target.parent_thread_id.is_none() && !target.incognito && own.id != target.id;
+    let kept = target.archived && !target.incognito && own.id != target.id;
     let open = !own.archived && config.mode != Mode::Off && theirs.mode != Mode::Off;
-    Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db)?).is_none())
+    Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db, own.id)?).is_none())
 }
 
 pub fn archived(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Archived>> {
@@ -105,7 +110,10 @@ pub fn unarchive(tx: &mut Tx, UnarchiveParams { thread_id, target }: UnarchivePa
             threads::archive(tx, ArchiveParams { thread_id: target, archived: Some(false), only_if_idle: false })?;
             Ok(Named { id: target })
         }
-        _ => refuse!("target: expected a reachable local Done or archived thread from boite threads --archived"),
+        _ => refuse!(
+            { "field": "target" },
+            "target: expected a reachable local Done or archived thread from boite threads --archived"
+        ),
     }
 }
 
@@ -216,8 +224,11 @@ pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
         if db.get::<Thread>(own)?.archived {
             refuse!("an archived thread reads no other");
         }
-        if let Some(why) = refusal(db, own, &away)? {
-            refuse!("{why}");
+        match refusal(db, own, &away)? {
+            None => {}
+            // What a setting closes, its owner opens.
+            Some(why) if why == OUT_OF_REACH => refuse!("target: {why}"),
+            Some(_) => refuse!("target: {target} is not a contact this thread may reach; see boite threads"),
         }
     }
     let config = super::config(db, target)?;

@@ -5,9 +5,16 @@
 
 mod account;
 mod asks;
+pub mod computer;
+mod gauge;
 mod hooks;
+mod inside;
 mod items;
+mod limits;
+mod opening;
+mod orders;
 mod past;
+pub mod protected;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -19,14 +26,24 @@ use crate::{
     writing::Writing,
 };
 use account::Counts;
-pub use account::{is_whole, limits, next_reset};
-use api::{accounts::Window, threads::Phase};
+use api::{
+    providers::Model,
+    threads::{PermissionMode, Phase},
+};
 use asks::Wait;
+use gauge::Gauge;
+use limits::Limit;
+pub use limits::{is_whole, limits, next_reset};
+use opening::Step;
+pub use orders::SOUNDS;
 pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use settings::launch;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Codex {
@@ -42,23 +59,64 @@ pub struct Codex {
     turn: Turn,
     /// The commands that outlived their turn, by the id of their call.
     left: BTreeMap<String, String>,
-    /// Its skills, once it listed them.
-    skills: Option<BTreeSet<String>>,
+    /// The agents it started that still work, and what each is for.
+    agents: BTreeMap<String, String>,
+    /// The file of each of its skills.
+    skills: BTreeMap<String, String>,
+    /// How often they were asked for, and which of these questions was answered last.
+    skill_lists: (u32, u32),
     /// Where a command may write, as the person's own configuration has it.
     workspace: Value,
-    /// The person's MCP servers, each turned off, for a bare session.
-    servers_off: Value,
+    /// The person's MCP servers, and whether each is on.
+    servers: BTreeMap<String, bool>,
     /// The person chose how long Codex waits for the MCP servers.
     has_grace: bool,
     /// The permission mode is no longer the one the conversation was opened with.
     moved: bool,
     /// What the conversation has used, and what of it is in the window.
     total: Option<Counts>,
-    context: u64,
-    limits: Vec<Window>,
-    /// The model that answers, when OpenAI itself serves it.
-    #[serde(default)]
+    gauge: Gauge,
+    /// The last turn that ended, which may still be counted.
+    ended: Option<String>,
+    /// By the names that Codex gives them.
+    limits: BTreeMap<String, Limit>,
+    /// The models it listed so far, and those of them that listen to sounds.
+    models: Vec<Model>,
+    listeners: BTreeSet<String>,
+    /// The one that answers where the conversation asks for none.
     served: Option<String>,
+    /// OpenAI itself serves it.
+    is_direct: bool,
+    /// It does not change a turn that runs.
+    is_fixed: bool,
+    /// The turn after which it was asked what the person might say, or that it cannot tell.
+    prediction: Prediction,
+    /// What it has yet to do as it starts.
+    step: Step,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+enum Prediction {
+    #[default]
+    None,
+    After(String),
+    Never,
+}
+
+/// What a running turn is to go on with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+enum Change {
+    Effort(String),
+    Speed(Option<String>),
+}
+
+impl Change {
+    fn done(self) -> Event {
+        match self {
+            Self::Effort(effort) => Event::Effort(Some(effort)),
+            Self::Speed(speed) => Event::Speed(speed),
+        }
+    }
 }
 
 /// What an answer of Codex is for.
@@ -66,7 +124,7 @@ pub struct Codex {
 enum Asked {
     Hello,
     Config,
-    Skills,
+    Skills(u32),
     Hooks,
     Models,
     Open,
@@ -74,6 +132,8 @@ enum Asked {
     Turn,
     /// Whether the turn takes what is added to it.
     Steer(Prompt),
+    Tune(Vec<Change>),
+    Prediction,
     /// Whatever it changes comes as a notice.
     Nothing,
 }
@@ -104,17 +164,19 @@ struct Turn {
     is_compaction: bool,
     /// It takes nothing more.
     is_deaf: bool,
-    /// What the window held before the summary that is being made.
-    compacting: Option<u64>,
     /// What Codex waits for, by the id of its card, with the id of its request.
     asks: BTreeMap<String, (Value, Wait)>,
     /// The answers to a request that asked several questions, until it has them all.
     answers: BTreeMap<String, Value>,
+    /// The messages that are questions it does not wait for.
+    asked: BTreeSet<String>,
+    changes: Vec<Change>,
 }
 
 impl Codex {
     pub fn open(session: &Session, out: &mut Out) -> Self {
-        let mut codex = Self { session: session.clone(), thread: session.resume.clone(), ..Self::default() };
+        let gauge = Gauge::open(session.measured.as_ref());
+        let mut codex = Self { session: session.clone(), thread: session.resume.clone(), gauge, ..Self::default() };
         let hello = json!({
             "clientInfo": { "name": "boite", "title": null, "version": env!("CARGO_PKG_VERSION") },
             "capabilities": { "experimentalApi": true },
@@ -129,25 +191,30 @@ impl Codex {
                 self.release = settings::release(&hello);
                 rpc::notify(out, "initialized", json!({}));
                 self.rpc.ask(out, "config/read", json!({ "cwd": self.session.cwd }), Asked::Config);
-                self.rpc.ask(out, "model/list", json!({}), Asked::Models);
+                self.step = Step::Settings;
+                self.list_models(None, out);
                 self.list_skills(false, out);
                 self.list_hooks(out);
             }
+            // It took too long to say so.
+            (Asked::Config, _) if self.step == Step::Over => {}
+            (Asked::Config, Err(fault)) if self.session.bare => self.step = Step::Refused(fault.message),
             (Asked::Config, result) => {
+                self.step = Step::Over;
                 let config = &result.unwrap_or_default()["config"];
                 self.workspace = config["sandbox_workspace_write"].clone();
                 self.has_grace = !config["mcp_optional_startup_grace_ms"].is_null();
-                let servers = config["mcp_servers"].as_object().into_iter().flat_map(|servers| servers.keys());
-                self.servers_off = servers.map(|name| (name.clone(), json!({ "enabled": false }))).collect();
+                let servers = config["mcp_servers"].as_object().into_iter().flatten();
+                self.servers = servers.map(|(name, server)| (name.clone(), server["enabled"] != false)).collect();
                 self.open_thread(out);
             }
-            (Asked::Skills, listed) => self.skills_listed(&listed.unwrap_or_default(), out),
+            (Asked::Skills(which), listed) => self.skills_listed(which, &listed.unwrap_or_default(), out),
             (Asked::Hooks, Ok(listed)) => Self::hooks_listed(&listed, out),
-            (Asked::Models, Ok(listed)) => out.event(Event::Models(account::models(&listed))),
+            (Asked::Models, Ok(listed)) => self.models_listed(&listed, out),
             (Asked::Open, Ok(opened)) => {
                 let id = text(&opened["thread"]["id"]);
+                (self.served, self.is_direct) = (string(&opened["model"]), opened["modelProvider"] == "openai");
                 (self.state, self.thread, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
-                self.served = string(&opened["model"]).filter(|_| opened["modelProvider"] == "openai");
                 out.event(Event::Session { id, resume_at: None });
             }
             (Asked::Open, Err(fault)) if fault.message.contains("codex unarchive") => {
@@ -160,133 +227,27 @@ impl Codex {
                 self.turn.is_deaf = matches!(self.state, State::Running(_));
                 out.untold(&prompt);
             }
-            (to @ (Asked::Hello | Asked::Open | Asked::Unarchive | Asked::Turn), Err(fault)) => {
-                self.over(account::failed(&json!({ "message": fault.message }), &self.limits), out);
+            (Asked::Hello, Err(fault)) => self.step = Step::Refused(fault.message),
+            (to @ (Asked::Open | Asked::Unarchive | Asked::Turn), Err(fault)) => {
+                self.over(self.failed(&json!({ "message": fault.message })), out);
                 self.state = if matches!(to, Asked::Turn) { State::Ready } else { State::Shut };
             }
-            (Asked::Models | Asked::Hooks, Err(_)) | (Asked::Steer(_), Ok(_)) | (Asked::Nothing, _) => {}
-        }
-    }
-
-    fn open_thread(&mut self, out: &mut Out) {
-        let Session { cwd, permission_mode, instructions, .. } = &self.session;
-        let (approval, sandbox) = settings::policy(*permission_mode);
-        let instructions = Some(instructions).filter(|text| !text.is_empty());
-        let mut thread = json!({ "cwd": cwd, "model": self.session.asked_model(), "approvalPolicy": approval,
-            "sandbox": sandbox, "config": self.settings(), "developerInstructions": instructions });
-        if self.session.bare || self.session.private {
-            thread["ephemeral"] = json!(true);
-        }
-        if self.session.bare {
-            (thread["approvalPolicy"], thread["sandbox"]) = (json!("never"), json!("read-only"));
-        }
-        let method = match &self.thread {
-            Some(id) => {
-                thread["threadId"] = json!(id);
-                thread["excludeTurns"] = json!(true);
-                match &self.session.resume_at {
-                    Some(turn) => {
-                        thread["lastTurnId"] = json!(turn);
-                        "thread/fork"
-                    }
-                    None => "thread/resume",
-                }
+            (Asked::Tune(changes), Ok(told)) if told["status"] == "applied" => {
+                out.events.extend(changes.into_iter().map(Change::done));
             }
-            None => "thread/start",
-        };
-        (self.state, self.moved) = (State::Opening, false);
-        self.rpc.ask(out, method, thread, Asked::Open);
-    }
-
-    /// Tells Codex whatever it can take now.
-    fn go_on(&mut self, out: &mut Out) {
-        while !self.waiting.is_empty() {
-            match (&self.state, &self.waiting[0]) {
-                (State::Shut, Command::Prompt(_) | Command::Compact) => return self.open_thread(out),
-                // It may name a skill.
-                (State::Ready, Command::Prompt(prompt)) if prompt.text.starts_with('/') && self.skills.is_none() => {
-                    return;
-                }
-                (State::Opening | State::Starting, _) | (State::Running(_), Command::Prompt(_) | Command::Compact) => {
-                    return;
-                }
-                _ => {}
-            }
-            let command = self.waiting.remove(0);
-            let thread = &self.thread;
-            match (command, &self.state) {
-                (Command::Prompt(prompt), _) => self.start(prompt, out),
-                (Command::Compact, _) => {
-                    self.rpc.ask(out, "thread/compact/start", json!({ "threadId": thread }), Asked::Turn);
-                    self.state = State::Starting;
-                    self.turn.is_compaction = true;
-                }
-                (Command::Steer(prompt), State::Running(turn)) => {
-                    let input = self.input(prompt.clone());
-                    let more = json!({ "threadId": thread, "expectedTurnId": turn, "input": input });
-                    self.rpc.ask(out, "turn/steer", more, Asked::Steer(prompt));
-                }
-                (Command::Interrupt, State::Running(turn)) => {
-                    let turn = json!({ "threadId": thread, "turnId": turn });
-                    self.rpc.ask(out, "turn/interrupt", turn, Asked::Nothing);
-                }
-                // The turn they were for is over.
-                (Command::Steer(prompt), _) => out.untold(&prompt),
-                (Command::Interrupt | Command::Answer { .. }, _) => {}
-            }
+            // It would say the same every time.
+            (Asked::Tune(_), Err(_)) => self.is_fixed = true,
+            (Asked::Prediction, Err(_)) => self.prediction = Prediction::Never,
+            // The first page is better than none.
+            (Asked::Models, Err(_)) => self.models_known(out),
+            (Asked::Hooks, Err(_)) | (Asked::Steer(_) | Asked::Tune(_) | Asked::Prediction, Ok(_)) => {}
+            (Asked::Nothing, _) => {}
         }
-    }
-
-    fn start(&mut self, prompt: Prompt, out: &mut Out) {
-        let Session { effort, speed, permission_mode, .. } = &self.session;
-        let mut turn = json!({ "threadId": self.thread, "input": self.input(prompt), "model": self.session.asked_model(),
-            "effort": effort, "serviceTier": speed.as_deref().unwrap_or("default") });
-        if self.moved {
-            let (approval, sandbox) = settings::policy(*permission_mode);
-            turn["approvalPolicy"] = json!(approval);
-            turn["sandboxPolicy"] = self.sandbox(sandbox);
-        }
-        self.rpc.ask(out, "turn/start", turn, Asked::Turn);
-        self.state = State::Starting;
-    }
-
-    /// The same sandbox in the words of `turn/start`, which forgets the person's configuration unless it is repeated.
-    fn sandbox(&self, name: &str) -> Value {
-        let own = &self.workspace;
-        match name {
-            "workspace-write" => json!({
-                "type": "workspaceWrite",
-                "writableRoots": own["writable_roots"].as_array().cloned().unwrap_or_default(),
-                "networkAccess": own["network_access"] == true,
-                "excludeTmpdirEnvVar": own["exclude_tmpdir_env_var"] == true,
-                "excludeSlashTmp": own["exclude_slash_tmp"] == true,
-            }),
-            "read-only" => json!({ "type": "readOnly", "networkAccess": false }),
-            _ => json!({ "type": "dangerFullAccess" }),
-        }
-    }
-
-    fn input(&self, prompt: Prompt) -> Vec<Value> {
-        let sounds = prompt.sounds();
-        let (text, images) = prompt.split();
-        let say = |text: String| json!({ "type": "text", "text": text, "text_elements": [] });
-        // The menu writes `/name`, and Codex reads `$name`.
-        let skill = text.strip_prefix('/').filter(|rest| {
-            let name = rest.split(char::is_whitespace).next().unwrap_or_default();
-            self.skills.as_ref().is_some_and(|skills| skills.contains(name))
-        });
-        let mut input = vec![say(skill.map_or_else(|| text.clone(), |rest| format!("${rest}")))];
-        input.extend(
-            images
-                .into_iter()
-                .map(|(mime_type, data)| json!({ "type": "image", "url": format!("data:{mime_type};base64,{data}") })),
-        );
-        input.extend(sounds.into_iter().map(|path| json!({ "type": "localAudio", "path": path })));
-        input
     }
 
     fn started(&mut self, turn: &Value) {
         if let (State::Starting, Some(id)) = (&self.state, turn["id"].as_str()) {
+            self.gauge.turn(id);
             self.state = State::Running(id.into());
         }
     }
@@ -298,13 +259,17 @@ impl Codex {
             return;
         }
         let is_current = running.is_some() && is_ours(&params["turnId"], running);
+        inside::keep(&mut self.agents, &params["item"]);
         match method {
             "account/rateLimits/updated" => self.limits(&params["rateLimits"], out),
+            "thread/prediction/updated" => self.predicted(params, out),
             "skills/changed" => self.list_skills(true, out),
-            "thread/tokenUsage/updated" => self.usage(&params["tokenUsage"], is_current, out),
+            "thread/tokenUsage/updated" => self.usage(params, is_current, out),
             "turn/started" => self.started(&params["turn"]),
             "hook/completed" => self.hook_ran(&params["run"], is_current, out),
-            "item/completed" if self.left.remove(&text(&params["item"]["id"])).is_some() => self.background(out),
+            "item/completed" if self.left.remove(&text(&params["item"]["id"])).is_some() => {
+                self.ended_beside(&params["item"], out);
+            }
             _ if !is_current => {}
             "turn/completed" if is_ours(&params["turn"]["id"], running) => {
                 let turn = &params["turn"];
@@ -315,9 +280,11 @@ impl Codex {
                         Outcome::Done
                     }
                     Some("interrupted") => Outcome::Stopped,
-                    _ => account::failed(&turn["error"], &self.limits),
+                    _ => self.failed(&turn["error"]),
                 };
-                self.state = State::Ready;
+                let ended = text(&turn["id"]);
+                (self.state, self.ended) = (State::Ready, Some(ended.clone()));
+                self.predict(&outcome, ended, out);
                 self.over(outcome, out);
             }
             "error" if params["willRetry"] == true => {
@@ -376,8 +343,13 @@ impl Codec for Codex {
 
     /// Every turn says what it wants, except that Codex keeps what one leaves out.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
-        let Session { effort, speed, permission_mode, .. } = to.clone();
-        let is_near = Session { model: to.model.clone(), effort, speed, permission_mode, ..from.clone() } == *to;
+        let Session { model, effort, speed, permission_mode, suggests, .. } = to.clone();
+        let mut near = Session { model, effort, speed, permission_mode, suggests, ..from.clone() };
+        // It follows the window, which is only known once the conversation runs.
+        if let (Some(rules), Some(wanted)) = (&mut near.compaction, &to.compaction) {
+            rules.starts_at = wanted.starts_at;
+        }
+        let is_near = near == *to;
         let is_kept =
             from.asked_model().is_some() && to.asked_model().is_none() || from.effort.is_some() && to.effort.is_none();
         self.moved |= from.permission_mode != to.permission_mode;
@@ -385,8 +357,40 @@ impl Codec for Codex {
         is_near && !is_kept
     }
 
+    fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
+        self.change(from, to, out);
+        self.go_on(out);
+    }
+
+    /// What a turn may touch is settled as it begins.
+    fn allow(&mut self, mode: PermissionMode, _: &mut Out) -> bool {
+        let is_told = matches!(self.state, State::Starting | State::Running(_));
+        if !is_told {
+            self.moved = true;
+            self.session.permission_mode = mode;
+        }
+        !is_told
+    }
+
     fn steers(&self) -> bool {
         !self.turn.is_deaf
+    }
+
+    fn is_spent(&self) -> bool {
+        matches!(self.step, Step::Refused(_))
+    }
+
+    fn unanswered(&self) -> Option<(String, Duration)> {
+        self.awaited()
+    }
+
+    fn late(&mut self, out: &mut Out) -> bool {
+        self.go_without(out);
+        true
+    }
+
+    fn lost(&self) -> Vec<String> {
+        self.agents.values().map(|task| format!("subagent: {task}")).collect()
     }
 
     fn save(&self) -> Value {

@@ -21,12 +21,13 @@ const EVERY: Duration = Duration::from_secs(300);
 const BACK: f64 = 10.0;
 
 type Alerts = BTreeMap<String, Alert>;
+type Shares = BTreeMap<Period, Vec<u8>>;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Alert {
     /// The highest share first.
-    set: BTreeMap<Period, Vec<u8>>,
+    set: Shares,
     /// The lowest share told of each window, by its id, and when that window starts again.
     told: BTreeMap<String, (u8, Option<Time>)>,
 }
@@ -130,6 +131,33 @@ pub fn set(tx: &mut Tx, asked: SetAlertParams) -> Result<Vec<Quota>> {
     let rows = all(tx, tx.app)?;
     tx.emit(&QuotasUpdated(rows.clone()));
     Ok(rows)
+}
+
+/// When a window starts again of which the Boite before this one told.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Told {
+    resets_at: Option<Time>,
+}
+
+/// The shares that a person set there, and those that they heard of, each by its account, its window and the share, on a
+/// line each.
+pub fn take_over(tx: &mut Tx, set: BTreeMap<String, Shares>, told: BTreeMap<String, Told>) -> Result<()> {
+    let mut alerts: Alerts = tx.document(DOCUMENT)?;
+    for (account, mut set) in set {
+        set.values_mut().for_each(|shares| shares.sort_unstable_by(|one, other| other.cmp(one)));
+        alerts.entry(account).or_insert(Alert { set, ..Alert::default() });
+    }
+    for (name, Told { resets_at }) in told {
+        let parts = name.splitn(3, '\n').collect::<Vec<_>>();
+        let [account, window, share] = parts[..] else { continue };
+        if let (Some(alert), Ok(share)) = (alerts.get_mut(account), share.parse()) {
+            let known = alert.told.entry(window.into()).or_insert((share, resets_at));
+            known.0 = known.0.min(share);
+        }
+    }
+    tx.put_document(DOCUMENT, &alerts)?;
+    if alerts.is_empty() { Ok(()) } else { timers::set(tx, &Timer::Limits, tx.now + EVERY) }
 }
 
 pub fn show(db: &Db, rows: &mut [Quota]) -> Result<()> {

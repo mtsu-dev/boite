@@ -101,8 +101,9 @@ async fn a_mochi_reads_mail_once_its_person_agreed_twice() {
 
     // It hears what the client has to name. Its person makes one, so that it hands over none.
     let said = run(&mut core, thread, &format!("mail client {id}")).await;
-    assert!(said.contains(&format!("{}/callback", core.url)), "{said}");
     let server = core.call::<mcp::List>(Empty {}).await.servers.remove(0);
+    let redirect = core.call::<mcp::Standing>(ById { id: server.id.clone() }).await.redirect_uri.unwrap();
+    assert!(redirect.ends_with("/callback") && said.contains(&redirect), "{said}");
     assert_eq!((&*server.name, server.enabled), ("Gmail", false));
     core.ask::<GiveClient>(json!({ "mailboxId": id, "client": client() })).await;
     let said = run(&mut core, thread, &format!("mail client {id}")).await;
@@ -260,7 +261,7 @@ async fn a_refusal_says_which_field_of_the_form_it_is_about() {
     }
     assert!(snapshot(&core).await.mailboxes.is_empty());
     let refused = core.refused::<Connect>(json!({ "agentId": mochi })).await.data.unwrap();
-    let redirect = format!("{}/callback", core.url);
+    let redirect = core.call::<mcp::Standing>(ById { id: "gmail".into() }).await.redirect_uri.unwrap();
     assert_eq!((&refused["field"], &refused["redirectUri"]), (&json!("client"), &json!(redirect)));
     assert_eq!(refused["mailboxId"], json!(snapshot(&core).await.mailboxes[0].id));
 

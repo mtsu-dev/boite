@@ -1,6 +1,6 @@
 //! The machine as a whole.
 
-use crate::machine::{Disk, Memory, Times};
+use crate::machine::{Disk, Gpus, Held, Memory, Times};
 use libc::{CPU_STATE_IDLE, HOST_CPU_LOAD_INFO, HOST_VM_INFO64, host_cpu_load_info, host_t, vm_statistics64};
 use std::{
     collections::HashSet,
@@ -14,6 +14,10 @@ use std::{
 
 pub fn label() -> Option<String> {
     Some(said(c"kern.osproductversion").map_or_else(|| "macOS".into(), |version| format!("macOS {version}")))
+}
+
+pub fn release() -> Option<String> {
+    label()
 }
 
 pub fn policy() -> PathBuf {
@@ -51,6 +55,16 @@ pub fn memory() -> Option<Memory> {
         (own + u64::from(pages.wire_count) + u64::from(pages.compressor_page_count)) * rustix::param::page_size() as u64
     });
     Some(Memory { total, available: taken.map(|taken| total.saturating_sub(taken)) })
+}
+
+/// What a Mac says of its card is for the makers of its own programs.
+pub async fn gpus(_processes: &[u32]) -> Option<Gpus> {
+    None
+}
+
+/// No Mac slows a group of processes down.
+pub fn held(_pid: u32) -> Option<Held> {
+    None
 }
 
 /// No Mac gives a group of processes less than the whole.

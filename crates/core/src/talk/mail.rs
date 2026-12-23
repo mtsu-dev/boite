@@ -12,7 +12,9 @@ use super::{
     send::FRESH,
 };
 use crate::{
-    App, contacts,
+    App,
+    agent::note_letter,
+    contacts,
     error::{Result, refuse},
     group::{self, Member, ask, links},
     letters, projects,
@@ -35,9 +37,9 @@ const SOON: Duration = Duration::from_secs(2);
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Receipt {
-    id: String,
-    from: Address,
-    to: Address,
+    pub id: String,
+    pub from: Address,
+    pub to: Address,
     to_title: String,
     #[serde(default)]
     to_project: Option<String>,
@@ -60,16 +62,17 @@ enum State {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sent {
-    id: String,
-    from_thread_id: End,
+    pub id: String,
+    pub from_thread_id: End,
 }
 
 /// A letter from here to a conversation of another machine, which has no title before that one answered.
 pub fn letter(tx: &Tx, from: &Thread, to: Address, text: String) -> Result<Letter> {
-    let machine = links::machine(tx, &to.core_id)?.card.name;
-    if let Some(why) = held(tx, from, &to.core_id)? {
+    // What the owner allows comes first, then whether the machine is known at all, which has its own words.
+    if let Some(why) = held(tx, from, &to.core_id)?.filter(|why| *why != REVOKED) {
         refuse!("{why}");
     }
+    let machine = links::machine(tx, &to.core_id)?.card.name;
     let to_title = to.thread_id.to_string();
     let letter = letters::new(tx, letters::name(), Origin::Agent, from, from, text);
     Ok(Letter { to, to_title, to_machine: machine, status: LetterStatus::Queued, ..letter })
@@ -119,6 +122,8 @@ fn leaving(tx: &mut Tx, letter: &Letter) -> Result<Option<Letter>> {
 pub fn sender(tx: &mut Tx, letter: &Letter) -> Result<Option<Correspondent>> {
     let from = letter.from.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
     let why = match &from {
+        // Its machine was allowed to start this conversation, and the answer is no new contact.
+        Some(from) if letter.id == note_letter(from.id) => refusal(tx, from, &letter.to.core_id)?,
         Some(from) => held(tx, from, &letter.to.core_id)?,
         None => Some("Thread archived or removed"),
     };
@@ -145,6 +150,7 @@ pub fn card(db: &Db, app: &App, from: &Thread) -> Result<Correspondent> {
         project: contact.project,
         agent: Some(agent(from)),
         branch: contact.branch,
+        shared_thread: None,
     })
 }
 
@@ -154,6 +160,16 @@ pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
         matches!(letter.status, LetterStatus::Queued | LetterStatus::Received | LetterStatus::Uncertain)
     };
     let Some(before) = letters::find(tx, id)?.filter(is_open) else { return Ok(()) };
+    let after = stood(&before, receipt);
+    if after != before {
+        letters::take_over(tx, &after)?;
+        letters::stirred(tx, &after);
+    }
+    Ok(())
+}
+
+/// A letter as it is after that.
+pub fn stood(before: &Letter, receipt: Receipt) -> Letter {
     let status = match receipt.status {
         State::Queued | State::Received => LetterStatus::Received,
         State::Uncertain => LetterStatus::Uncertain,
@@ -164,12 +180,7 @@ pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
     let Receipt { to_title, to_project, error, .. } = receipt;
     let (to_title, error) = (start(&to_title, TITLE), error.map(|error| start(&error, 500)));
     let to_project = to_project.map(|name| start(&name, TITLE));
-    let after = Letter { to_title, to_project, status, error, ..before.clone() };
-    if after != before {
-        letters::take_over(tx, &after)?;
-        letters::stirred(tx, &after);
-    }
-    Ok(())
+    Letter { to_title, to_project, status, error, ..before.clone() }
 }
 
 /// A machine does not answer: whoever wrote to it can see that.
@@ -240,6 +251,7 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
         let kept = Letter {
             origin: Origin::Agent,
             checkpoint: None,
+            quiet: None,
             from: Correspondent { machine: from.card.name.clone(), ..letter.from },
             to: Address { core_id: HERE.into(), thread_id: to.id.into() },
             to_title: to.title,

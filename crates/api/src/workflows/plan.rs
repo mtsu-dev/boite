@@ -1,6 +1,6 @@
 //! What an agent plans: the steps, what each waits for and what it promises to answer with.
 
-use crate::{context::Asked, is_false, none};
+use crate::{context::Asked, is_false, none, shared::Place};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -67,7 +67,10 @@ pub struct Step {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub context: Option<Asked>,
-    /// Where a mochi has it done, when that is not in its own folder.
+    /// The machine of the group that it runs on, if that is another one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
+    /// The project it works in there, or where a mochi has it done when that is not in its own folder.
     #[serde(default, skip_serializing_if = "none")]
     pub project: Option<String>,
     /// What its agent is asked, with a hole for each `{{path}}`.
@@ -89,6 +92,19 @@ pub struct Step {
     pub checkpoint: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub worktree: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub compute: Option<Borrowed>,
+}
+
+/// The machine of somebody that a project [is shared](crate::shared) with, which does a step for this one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Borrowed {
+    pub shared_project_id: String,
+    pub host: Place,
+    /// One that its owner lends.
+    pub profile_id: String,
+    pub base_commit: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

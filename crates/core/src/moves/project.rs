@@ -31,14 +31,7 @@ use serde_json::json;
 use std::path::Path;
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<Move, _>(|ctx, asked| async move {
-        let MoveParams { thread_id: id, project_id, stop_background } = asked;
-        let waits = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
-            let target = tx.get::<Project>(project_id)?;
-            wish(tx, id, &target, By::User, stop_background)
-        })?;
-        if waits { ctx.app.write(|tx| threads::edit(tx, id, |_| {})) } else { go(ctx, id).await }
-    });
+    routes.call::<Move, _>(to_project);
     routes.write::<MoveCancel>(|tx, ThreadParams { thread_id }| {
         if tx.get::<Thread>(thread_id)?.pending_move.is_none() {
             let about =
@@ -51,6 +44,16 @@ pub fn routes(routes: &mut Routes) {
         threads::edit(tx, thread_id, |thread| thread.pending_move = None)
     });
     routes.call::<AgentMove, _>(by_agent);
+}
+
+/// To another project, now or once its turn is over.
+pub async fn to_project(ctx: Ctx, asked: MoveParams) -> Result<Json<Thread>> {
+    let MoveParams { thread_id: id, project_id, stop_background } = asked;
+    let waits = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        let target = tx.get::<Project>(project_id)?;
+        wish(tx, id, &target, By::User, stop_background)
+    })?;
+    if waits { ctx.app.write(|tx| threads::edit(tx, id, |_| {})) } else { go(ctx, id).await }
 }
 
 async fn by_agent(ctx: Ctx, asked: AgentMoveParams) -> Result<AgentMoved> {
@@ -237,8 +240,7 @@ async fn change(ctx: Ctx, id: ThreadId) -> Result<()> {
         write(tx, &now, wish.by, &target, cwd, own)
     };
     if has_own(&thread, &target) {
-        let new = New { title: Some(thread.title.clone()), ..New::default() };
-        return worktrees::add(ctx, &target, new, |tx, made| go_to(tx, &made.path, Some(made))).await;
+        return worktrees::add(ctx, &target, New::default(), |tx, made| go_to(tx, &made.path, Some(made))).await;
     }
     let cwd = folder_of(&target, &thread.title)?;
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| go_to(tx, &cwd, None))

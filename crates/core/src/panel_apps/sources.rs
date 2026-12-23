@@ -308,15 +308,14 @@ mod tests {
         assert_eq!(address("https://8.8.8.8:8443/é").as_deref(), Some("https://8.8.8.8:8443/%C3%A9"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_file_has_one_name_and_no_link_leads_to_it() {
         let root = std::env::temp_dir().join(format!("boite-sources-{}", std::process::id())).join("project");
         fs::create_dir_all(root.join("reports")).unwrap();
         fs::write(root.join("reports/out.txt"), "public").unwrap();
         assert_eq!(file(&root, "reports/out.txt").as_deref(), Some(&b"public"[..]));
-        std::os::unix::fs::symlink("reports", root.join("alias")).unwrap();
-        std::os::unix::fs::symlink("reports/out.txt", root.join("linked.txt")).unwrap();
+        host::link_folder(&root.join("reports"), &root.join("alias")).unwrap();
+        host::link_file(&root.join("reports/out.txt"), &root.join("linked.txt")).unwrap();
         for bad in ["alias/out.txt", "linked.txt", "reports", "missing.txt"] {
             assert_eq!(file(&root, bad), None, "{bad}");
         }

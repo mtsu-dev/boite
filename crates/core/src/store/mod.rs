@@ -42,6 +42,13 @@ const STEPS: &[&str] = &[
     include_str!("letters.sql"),
     include_str!("requests.sql"),
     include_str!("doors.sql"),
+    include_str!("native.sql"),
+    include_str!("desk.sql"),
+    include_str!("mailboxes.sql"),
+    include_str!("chats.sql"),
+    include_str!("spent.sql"),
+    include_str!("afar.sql"),
+    include_str!("shared.sql"),
 ];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
@@ -238,6 +245,12 @@ impl Db {
         self.one::<Option<Time>>(sql, [date]).ok().flatten().flatten()
     }
 
+    /// A moment as such a date.
+    pub fn iso(&self, at: Time) -> Result<String> {
+        let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1 / 1000.0, 'unixepoch')";
+        Ok(self.one::<String>(sql, [at.0])?.unwrap_or_default())
+    }
+
     /// Everything a statement gives.
     pub fn all<T>(
         &self,
@@ -283,6 +296,7 @@ mod tests {
         writer.checkpoint().unwrap();
         assert!(whole > 3 * SPARE * 4096 / 2 && bytes() < SPARE * 4096 * 11 / 10, "from {whole} to {}", bytes());
         drop(writer);
+        drop(store);
         fs::remove_dir_all(folder).unwrap();
     }
 
