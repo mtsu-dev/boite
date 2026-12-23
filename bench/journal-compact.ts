@@ -156,7 +156,7 @@ function reads(journal: Journal, threadIds: string[]): Map<string, Reads> {
 
 /** Closed before the directory is deleted, also when the bench throws: an open file cannot be removed on Windows. */
 const opened: { close(): void }[] = [];
-const STEP_NAMES = ['values of 32 KiB and more', 'tool outputs of 4 to 32 KiB', 'part_blobs recode', 'trace prune', 'command lines', 'incremental vacuum'];
+const STEP_NAMES = ['values of 32 KiB and more', 'tool outputs of 4 to 32 KiB', 'part_blobs recode', 'trace prune', 'command lines', 'pictures of tool results', 'incremental vacuum'];
 
 try {
   console.log(`# journal-compact ${new Date().toISOString().slice(0, 10)}, Bun ${Bun.version}, ${source}`);

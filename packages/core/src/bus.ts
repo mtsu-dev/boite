@@ -36,6 +36,8 @@ export class Bus {
    * process.
    */
   onError: (message: string) => void = (message) => console.error(message);
+  /** Told what the listeners of one event took together: their work belongs to no request. */
+  onTimed?: (label: string, ms: number) => void;
   /** Core diagnostics are normalized before either internal or committed observers see them. */
   normalizeLog?: (payload: RpcEvents['core.log']) => RpcEvents['core.log'];
 
@@ -165,6 +167,7 @@ export class Bus {
   }
 
   #notify(listeners: Set<BusListener>, name: RpcEventName, payload: EventPayload, options?: BroadcastOptions): void {
+    const started = performance.now();
     for (const listener of listeners) {
       try {
         listener(name, payload, options);
@@ -181,6 +184,7 @@ export class Bus {
         }
       }
     }
+    this.onTimed?.(`event ${name}`, performance.now() - started);
   }
 }
 

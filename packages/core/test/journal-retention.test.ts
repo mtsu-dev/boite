@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Journal } from '../src/journal.ts';
-import { compactionSteps, Pace, PRUNED_AT, scheduleEventRetention } from '../src/journal/retention.ts';
+import { compactionSteps, MOVE_EVERY_MS, Pace, PRUNED_AT, scheduleEventRetention, scheduleInlineValueMoves } from '../src/journal/retention.ts';
 import { countEvents } from './event-count.ts';
 
 const DAY = 86_400_000;
@@ -217,4 +217,30 @@ test('a pace halved down to its minimum of 1 grows again after fast ticks', asyn
     for (const ms of [100, 100, 100, 100, 1, 1, 1, 1]) await pace.run(size => { sizes.push(size); now += ms; });
     expect(sizes).toEqual([10, 5, 2, 1, 1, 2, 3, 5]);
   } finally { clock.mockRestore(); }
+});
+
+test('the compaction goes on while a message streams, resting longer between its ticks', async () => {
+  const armed: { run: () => Promise<void>; delay: number }[] = [];
+  const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => Promise<void>, delay: number) => {
+    armed.push({ run, delay });
+    return { unref() {} };
+  }) as never);
+  restore.push(() => timers.mockRestore());
+  const errors: string[] = [];
+  stop = scheduleInlineValueMoves(journal, message => errors.push(message));
+  const tick = async (): Promise<number> => { await armed.at(-1)!.run(); return armed.at(-1)!.delay; };
+  const output = 'line of output\n'.repeat(4_000);
+  const insert = journal.db.query("INSERT INTO messages (id, thread_id, turn_id, role, parts, state, created_at) VALUES (?, 'thr_a', 'trn_a', 'assistant', ?, 'complete', 1)");
+  for (const id of ['old_1', 'old_2']) insert.run(id, JSON.stringify([{ type: 'tool', toolId: id, name: 'Bash', input: {}, status: 'done', output }]));
+  const inline = () => (journal.db.query('SELECT count(*) AS n FROM messages WHERE length(parts) > 10000').get() as { n: number }).n;
+  expect(await tick()).toBe(MOVE_EVERY_MS);
+  expect(inline()).toBe(1);
+  // A tick of 100 ms while an answer streams: the next one comes five seconds later.
+  let clock = 0;
+  const slow = spyOn(performance, 'now').mockImplementation(() => (clock += 100));
+  restore.push(() => slow.mockRestore());
+  journal.putMessage({ id: 'open', threadId: 'thr_b', turnId: 'trn_b', role: 'assistant', parts: [], state: 'streaming', createdAt: 1 });
+  expect(await tick()).toBeGreaterThanOrEqual(5_000);
+  expect(inline()).toBe(0);
+  expect(errors).toEqual([]);
 });
