@@ -139,7 +139,7 @@ async fn a_person_sees_what_an_agent_is_at() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    core.prompt(thread.id, "/think hard\n/tool out\nbye now").await;
+    let turn = core.prompt(thread.id, "/think hard\n/tool out\nbye now").await.id;
     let mut told = vec![];
     core.hear::<ProgressChanged>(|news| {
         told.push((news.progress.phase, news.progress.detail.is_some()));
@@ -148,6 +148,7 @@ async fn a_person_sees_what_an_agent_is_at() {
     .await;
     assert_eq!(told[..3], [(Phase::Starting, false), (Phase::Thinking, false), (Phase::Tool, true)]);
     assert_eq!(told.len(), 4, "once each");
+    core.finished(turn).await;
 
     // A call that goes on is more of the same, as what it writes is.
     let turn = core.prompt(thread.id, "/build 2500").await.id;

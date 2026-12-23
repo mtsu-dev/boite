@@ -222,7 +222,9 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
 
     taken(&core, &thread).await;
-    assert_eq!(core.turn(thread.id, "/leave 600000 the build\nagain").await.status, TurnStatus::Done);
+    // Where the agent has to go before its folder, a build that goes with it brings a turn of its own.
+    let again = if cfg!(windows) { "again" } else { "/leave 600000 the build\nagain" };
+    assert_eq!(core.turn(thread.id, again).await.status, TurnStatus::Done);
     assert!(Path::new(&thread.cwd).join("src/main.rs").exists());
 
     taken(&core, &thread).await;
