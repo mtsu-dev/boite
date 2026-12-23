@@ -1,6 +1,6 @@
 //! What the lines of a time come to: how many there are, the problems, the conversations they are about, and the machine.
 
-use super::reach;
+use super::{causes, reach};
 use crate::{
     App, error::Result, logs, providers::Provider, router::Ctx, settings::settings, store::View, threads, veil::Veil,
     words,
@@ -97,6 +97,7 @@ fn summary(
         generated_at: Time::now(),
         environment: environment(app, view, veil)?,
         problems: troubles(records),
+        turn_problems: causes::of(records),
         threads: mentioned.collect(),
         log_files: logs::files(app),
         counts,

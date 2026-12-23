@@ -63,6 +63,12 @@ pub async fn problems(boite: Boite) -> Result<Said> {
         format!("since {}: {}", summary.since.precise(), told(count(Level::Error), count(Level::Warn))),
         machine(&summary.environment),
     ];
+    if !summary.turn_problems.is_empty() {
+        lines.push("cause             threads  recovered  failed  unknown".into());
+    }
+    lines.extend(summary.turn_problems.iter().map(|it| {
+        format!("{:<17}  {:>7}  {:>9}  {:>6}  {:>7}", it.cause, it.threads, it.recovered, it.failed, it.unknown)
+    }));
     if summary.problems.is_empty() {
         lines.push("problems: none".into());
     }

@@ -76,6 +76,8 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     let summary = core.call::<api::logs::Summarize>(SummaryParams::default()).await;
     let kinds: Vec<_> = summary.problems.iter().map(|it| (&*it.source, &*it.event, it.count)).collect();
     assert!(kinds.contains(&("turns", "finished", 1)) && kinds.contains(&("ui.page", "crashed", 1)), "{kinds:?}");
+    let [failed] = &summary.turn_problems[..] else { panic!("one cause: {:?}", summary.turn_problems) };
+    assert_eq!((&*failed.cause, failed.threads, failed.recovered, failed.failed), ("other", 1, 0, 1));
     let mentioned = summary.threads.iter().find(|it| it.thread_id == thread.id).unwrap();
     assert_eq!((mentioned.errors, mentioned.warnings), (1, 1));
 
@@ -96,6 +98,8 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     assert!(told.iter().all(|told| stands.contains(told)), "{stands}");
     let problems = boite(&folder, &["logs", "problems"]);
     assert!(problems.contains("1x Error core/turns/finished, last "), "{problems}");
+    let table = "\ncause             threads  recovered  failed  unknown\nother                    1          0       1        0\n";
+    assert!(problems.contains(table), "{problems}");
     let exported = boite(&folder, &["logs", "export", "--out", "given.txt"]);
     assert!(exported.contains("\nwritten: given.txt") && folder.path().join("given.txt").exists(), "{exported}");
     assert!(boite(&folder, &["logs", "--since", "yesterday"]).starts_with("error: --since takes 30m, 2h or 1d"));
