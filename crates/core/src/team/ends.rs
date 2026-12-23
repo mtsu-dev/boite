@@ -2,7 +2,7 @@
 
 use super::{Given, Left, Parent, awaits_its_work, far, is_held, post, view};
 use crate::{
-    App, asks, background, contacts, council,
+    App, asks, background, contacts, council, drafts,
     error::{Result, log},
     letters, mochis,
     store::{Document, Tx},
@@ -27,7 +27,7 @@ const LOOK: Duration = Duration::from_secs(60);
 enum How {
     /// It was not about the task.
     Aside,
-    /// The core tries it again.
+    /// The core tries it again, or a message that it gave way to has it go on.
     Again,
     /// What it left running will wake it.
     Checkpoint,
@@ -63,7 +63,10 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         turns::stop_all(tx, thread.id)?;
         left.clear();
     }
-    match how(turn.execution.operation, turn.status, thread.retry.is_some(), !left.is_empty()) {
+    // What was written may still wait for its person to let it go.
+    let is_followed = gave_way(turn) && (drafts::waits(tx, thread.id)? || !turns::is_free(tx, thread.id)?);
+    let again = thread.retry.is_some() || is_followed;
+    match how(turn.execution.operation, turn.status, again, !left.is_empty()) {
         How::Aside => {}
         // It has nothing to say soon, if its plan is used up: what the others said waits for it no more.
         How::Again => parent.reads(tx)?,
@@ -84,6 +87,19 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         }
     }
     parent.hears(tx, thread.id)
+}
+
+/// Whether a turn stopped for what a person wrote to a child.
+fn gave_way(turn: &Turn) -> bool {
+    turn.execution.queued_input_session.is_some() || turn.execution.queued_input_interrupted == Some(true)
+}
+
+/// A person took back all that waited for a child. If it gave way to that, how it ended is its result after all.
+pub fn unfollowed(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    match turns::last_work(tx, id)?.filter(gave_way) {
+        Some(turn) if turns::is_free(tx, id)? => ended(tx, &turn),
+        _ => Ok(()),
+    }
 }
 
 /// Looks at the worktree of a child whose turn is over, then tells its parent. The timer stays set until that is done.

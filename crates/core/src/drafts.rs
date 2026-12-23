@@ -20,6 +20,7 @@ use crate::{
     moves, origin, references,
     router::Routes,
     store::{Tx, View},
+    team,
     turns::{self, REPEATED},
 };
 use api::{
@@ -155,6 +156,11 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
                 queue::leave(tx, thread)?;
             } else if !now {
                 queue::catch_up(tx, thread)?;
+            }
+        }
+        (Section::Inputs, Ok(thread)) if before.as_ref().is_some_and(|before| !before.input.queued.is_empty()) => {
+            if !waits(tx, thread)? {
+                team::unfollowed(tx, thread)?;
             }
         }
         // One that is on its way already has nothing to be told.
