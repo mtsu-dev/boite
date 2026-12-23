@@ -18,7 +18,6 @@ mod choices;
 mod claude;
 mod codex;
 mod commands;
-#[cfg(unix)]
 mod contacts;
 mod conversations;
 mod core;
@@ -44,7 +43,6 @@ mod logs;
 mod mcp;
 mod mochis;
 mod mochis_cards;
-#[cfg(unix)]
 mod mochis_mail;
 mod mochis_passes;
 mod mochis_triggers;
@@ -53,7 +51,6 @@ mod moves_mochis;
 mod muse;
 mod outside;
 mod panel_apps;
-#[cfg(unix)]
 mod plugins;
 mod policy;
 mod presence;
@@ -83,6 +80,11 @@ mod transcripts;
 mod turns;
 #[cfg(unix)]
 mod update;
+/// Only a service of Linux takes the place of itself. The desktop app is on every system.
+#[cfg(not(unix))]
+mod update {
+    mod window;
+}
 mod updates;
 mod usage;
 mod wakes;

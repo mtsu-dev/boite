@@ -6,7 +6,7 @@ mod letters;
 mod network;
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, script},
     group::{AsItIs, join},
 };
 use api::{
@@ -22,8 +22,7 @@ use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
 /// Tailscale as a core uses it. What it says of the machine and which routes it serves are in files beside it.
-const TAILSCALE: &str = r#"#!/bin/sh
-touch "$0.routes"
+const TAILSCALE: &str = r#"touch "$0.routes"
 without() {
   left=
   while read -r path to; do
@@ -179,10 +178,8 @@ impl Person {
 }
 
 fn tailnet(folder: &Folder, name: &str, status: &str) -> Env {
-    let program = folder.path().join("tailscale");
-    fs::write(&program, TAILSCALE).unwrap();
-    host::make_program(&program).unwrap();
-    fs::write(program.with_extension("status"), status).unwrap();
+    let program = script(&folder.path().join("tailscale"), TAILSCALE);
+    fs::write(folder.path().join("tailscale.status"), status).unwrap();
     vec![("BOITE_TAILSCALE_CLI", program.to_string_lossy().into()), ("BOITE_MACHINE_NAME", name.into())]
 }
 
@@ -360,7 +357,8 @@ async fn an_invitation_lets_one_person_in_once() {
         assert!(problem.message.starts_with(words), "{}", problem.message);
         assert_eq!((problem.code, &problem.data.unwrap()["field"]), (-32602, &json!(field)), "{words}");
     }
-    assert_eq!(why(bob.core.refused::<AnyInvite>(json!({ "share": "yes" })).await), "share: expected true or false");
+    let unread = why(bob.core.refused::<AnyInvite>(json!({ "share": "yes" })).await);
+    assert_eq!(unread, "contacts.invite.share: expected true or false");
     bob.core.ask::<Join>(by(&link)).await;
     let spent =
         "Ada refused the join: token: this invitation was already used, cancelled or expired; ask for a new one";

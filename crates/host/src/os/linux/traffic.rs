@@ -157,6 +157,7 @@ mod tests {
         fs::write(&file, vec![7; 1 << 20]).unwrap();
         let after = wrote();
         fs::remove_file(file).unwrap();
-        assert!(after >= before + (1 << 20), "{before} {after}");
+        // Another test that deletes a small file before it is on the disk takes it back from the sum.
+        assert!(after + (64 << 10) >= before + (1 << 20), "{before} {after}");
     }
 }

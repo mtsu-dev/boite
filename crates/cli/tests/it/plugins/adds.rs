@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     commands::boite,
-    core::{commands, holds, soon},
+    core::{commands, holds, sh, soon},
 };
 use api::{
     brain::Commands,
@@ -48,7 +48,7 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     assert_eq!(failed, "to stderr");
     let said = boite(&folder, &["hello-threads", "--json"]).unwrap();
     let data = folder.data().join("plugin-data/hello");
-    let place_of_caller = folder.path().display();
+    let place_of_caller = sh(folder.path());
     let told = [
         "args hello-threads --json\n",
         &format!("in {place_of_caller} for nobody\n"),
@@ -73,7 +73,10 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     holds(&guide, &[lines[0], lines[1], &format!("File: {}", skill.display())]);
     assert!(fs::read_to_string(skill).unwrap().contains("Say hello."));
     let said = core.answer(thread.id, &commands(["hello-threads again"])).await;
-    holds(&said, &["args hello-threads again", &format!("in {} for {}", thread.cwd, thread.id), "agent none"]);
+    holds(
+        &said,
+        &["args hello-threads again", &format!("in {} for {}", sh(thread.cwd.as_ref()), thread.id), "agent none"],
+    );
 
     // What a person types.
     let menu = json!(core.call::<Commands>(Empty {}).await);
@@ -227,8 +230,7 @@ async fn what_a_plugin_does_bears_its_name() {
 }
 
 /// A pool of two logins, kept in a file. `switch` makes another one the live one.
-const POOL: &str = r#"#!/bin/sh
-echo "$*" >> asked
+const POOL: &str = r#"echo "$*" >> asked
 case "$1" in
 list) printf '{"accounts":[{"email":"a@b.c","live":%s,"fiveHour":12.5},{"email":"d@e.f","live":%s}]}' \
     "$([ -e second ] && echo false || echo true)" "$([ -e second ] && echo true || echo false)" ;;
@@ -244,7 +246,7 @@ async fn a_pool_of_logins_changes_the_one_of_this_machine() {
     let pool =
         json!({ "schema": 1, "executable": "pool", "provides": { "accountPools": { "providers": ["opencode"] } } });
     let place = written(&folder, "pool", pool);
-    script(&folder, "written/pool/pool", POOL.strip_prefix("#!/bin/sh\n").unwrap());
+    script(&place.join("pool"), POOL);
     core.ask::<Dev>(json!({ "path": place })).await;
     let read = json!({ "id": "pool" });
     let [first, second] = [core.ask::<Accounts>(read.clone()), core.ask::<Accounts>(read.clone())].map(async |pools| {

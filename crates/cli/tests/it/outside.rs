@@ -132,7 +132,8 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     core.ask::<threads::Remove>(json!({ "threadId": thread.id })).await;
     let again = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-1" });
     assert_eq!(core.refused::<Run>(again).await.message, "this session is already a thread");
-    assert_eq!(list().await[1].thread_id, Some(thread.id));
+    // The file of the other one is gone.
+    assert_eq!(list().await[0].thread_id, Some(thread.id));
     core.ask::<trash::Restore>(json!({ "threadId": thread.id })).await;
     core.stop().await;
 }
@@ -172,14 +173,13 @@ async fn accounts_of_one_login_have_the_same_conversations() {
 }
 
 /// The agent files a conversation under the name it had for the folder, and another folder may have the same.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_folder_with_two_names_has_the_conversations_of_both() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
     let (real, link) = (folder.path().join("real"), folder.path().join("link"));
     fs::create_dir_all(&real).unwrap();
-    std::os::unix::fs::symlink(&real, &link).unwrap();
+    host::link_folder(&real, &link).unwrap();
     let project = core.ask::<projects::Add>(json!({ "path": link })).await;
     let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
     let home = Path::new(account.isolation_dir.as_ref().unwrap()).join("projects");

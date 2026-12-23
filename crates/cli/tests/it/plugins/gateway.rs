@@ -5,7 +5,10 @@ use super::{
     installs::{online, settled, shipped},
     *,
 };
-use crate::{core::soon, internet::Internet};
+use crate::{
+    core::{program, soon},
+    internet::Internet,
+};
 use api::accounts::Add;
 use api::gateway::{Move, MovePlan};
 use api::plugins::{Gateway, Install, SetEnabled, Uninstall};
@@ -13,14 +16,13 @@ use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    os::unix::fs::PermissionsExt,
 };
 
 /// Its program is a line that starts these tests again, for this one alone.
-fn program(version: &str) -> String {
+fn gateway(version: &str) -> Vec<u8> {
     let own = env::current_exe().unwrap();
     let (own, name) = (own.to_str().unwrap(), "plugins::gateway::the_gateway_of_these_tests");
-    format!("#!/bin/sh\nFAKE_GATEWAY=$2 FAKE_VERSION={version} exec '{own}' --exact {name} --nocapture\n")
+    program(&format!("FAKE_GATEWAY=$2 FAKE_VERSION={version} exec '{own}' --exact {name} --nocapture"))
 }
 
 #[test]
@@ -115,9 +117,9 @@ async fn becomes(core: &Core, status: &str) -> Value {
 
 /// Has the list of a core offer it at this version.
 pub fn listed(folder: &Folder, internet: &Internet, version: &str) -> (&'static str, String) {
-    let (address, program) = (format!("dl.test/{version}"), program(version));
+    let (address, program) = (format!("dl.test/{version}"), gateway(version));
     internet.put(&address, &*program);
-    let mut listed = shipped("douane", version, &address, program.as_bytes());
+    let mut listed = shipped("douane", version, &address, &program);
     listed["provides"] = json!({ "gateway": {} });
     write(folder.path(), "list.json", json!([listed]).to_string());
     ("BOITE_RECOMMENDED", folder.path().join("list.json").to_str().unwrap().to_string())
@@ -211,8 +213,7 @@ async fn the_logins_of_this_machine_move_into_it() {
     });
     write(folder.path(), "cache/opencode/models.json", catalog.to_string());
     for agent in ["bin/claude", "bin/codex", "bin/opencode"] {
-        write(folder.path(), agent, "#!/bin/sh\n");
-        fs::set_permissions(place(agent), fs::Permissions::from_mode(0o755)).unwrap();
+        script(&folder.path().join(agent), "");
     }
     let git = ("BOITE_GIT", place("git"));
     let web = ("BOITE_WEB", internet.address.clone());
@@ -221,8 +222,6 @@ async fn the_logins_of_this_machine_move_into_it() {
         ("XDG_DATA_HOME", place("share")),
         ("XDG_CACHE_HOME", place("cache")),
         ("CODEX_HOME", place("codex")),
-        ("HOME", place("home")),
-        ("PATH", format!("{}:/usr/bin:/bin", place("bin"))),
     ];
     let core = Core::start_with(&folder, homes.into_iter().chain([git, web, own])).await;
     // An account of its own that nobody signed in yet.

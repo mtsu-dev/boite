@@ -1,13 +1,22 @@
 //! A plugin from a repository or from the list: read, brought, kept up to date, and gone.
 
 use super::*;
-use crate::{commands::boite, core::soon, installs::sha256, internet::Internet};
+use crate::{
+    commands::boite,
+    core::{program, soon},
+    installs::sha256,
+    internet::Internet,
+};
 use api::plugins::{Accounts, Add, Cancel, CheckUpdates, Dev, Inspect, Install, List, Uninstall};
 
 const HERE: &str = if cfg!(target_arch = "x86_64") { "x64" } else { "arm64" };
 
 fn platform() -> String {
-    let os = if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS };
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    };
     format!("{os}-{HERE}")
 }
 
@@ -37,9 +46,9 @@ pub async fn online(folder: &Folder, internet: &Internet, more: Option<(&str, St
 #[tokio::test]
 async fn a_repository_is_shown_then_added_as_it_was_shown() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
-    let program = format!("#!/bin/sh\n{TELLER}");
-    internet.put("dl.test/tell-1", &*program);
-    let file = shipped("tell", "1.0.0", "dl.test/tell-1", program.as_bytes()).to_string();
+    let first = program(TELLER);
+    internet.put("dl.test/tell-1", &*first);
+    let file = shipped("tell", "1.0.0", "dl.test/tell-1", &first).to_string();
     let place = published(&folder, "owner/tell", &[("boite-plugin.json", &file)]);
     let core = online(&folder, &internet, None).await;
 
@@ -78,9 +87,10 @@ async fn a_repository_is_shown_then_added_as_it_was_shown() {
     assert_eq!(shown.rejected.unwrap().field, "id");
 
     // A newer version, and one whose program is not the one it names.
-    internet.put("dl.test/tell-2", "#!/bin/sh\necho two");
-    for (digest_of, version, is_good) in [("three", "1.1.0", false), ("#!/bin/sh\necho two", "1.2.0", true)] {
-        let file = shipped("tell", version, "dl.test/tell-2", digest_of.as_bytes()).to_string();
+    let two = program("echo two");
+    internet.put("dl.test/tell-2", &*two);
+    for (digest_of, version, is_good) in [(&b"three"[..], "1.1.0", false), (&two, "1.2.0", true)] {
+        let file = shipped("tell", version, "dl.test/tell-2", digest_of).to_string();
         published(&folder, "owner/tell", &[("boite-plugin.json", &file)]);
         let shown = core.ask::<Inspect>(json!({ "url": "https://example.com/owner/tell" })).await;
         assert_eq!(shown.replaces.as_deref(), Some("1.0.0"));
@@ -99,9 +109,10 @@ async fn a_repository_is_shown_then_added_as_it_was_shown() {
 #[tokio::test]
 async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
-    let program = "#!/bin/sh\necho one\n".to_string() + &"#".repeat(300_000);
-    internet.stick("dl.test/tell-1", program.as_bytes(), 100_000);
-    let mut listed = shipped("tell", "1.0.0", "dl.test/tell-1", program.as_bytes());
+    let [one, two, three] = ["one", "two", "three"].map(|word| format!("echo {word}\n# {}", "#".repeat(300_000)));
+    let [one, two, three] = [one, two, three].map(|text| program(&text));
+    internet.stick("dl.test/tell-1", &one, 100_000);
+    let mut listed = shipped("tell", "1.0.0", "dl.test/tell-1", &one);
     listed["updates"] = json!({ "repository": "https://example.com/owner/tell", "ref": "main" });
     write(folder.path(), "list.json", json!([listed]).to_string());
     let list = folder.path().join("list.json").to_str().unwrap().to_string();
@@ -115,14 +126,14 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     let stopped = core.ask::<Cancel>(json!({ "id": "tell" })).await;
     let state = settled(&core, "tell").await;
     assert_eq!(state["status"], "not-installed", "{stopped:?}");
-    internet.put("dl.test/tell-1", &*program);
+    internet.put("dl.test/tell-1", one);
     core.ask::<Install>(json!({ "id": "tell" })).await;
     assert_eq!(settled(&core, "tell").await["status"], "installed");
     assert_eq!(boite(&folder, &["tell-tell"]).unwrap(), "one");
 
     // A version that changes nothing of what it may do comes from its repository.
-    internet.put("dl.test/tell-2", "#!/bin/sh\necho two");
-    let newer = shipped("tell", "1.1.0", "dl.test/tell-2", b"#!/bin/sh\necho two");
+    internet.put("dl.test/tell-2", &*two);
+    let newer = shipped("tell", "1.1.0", "dl.test/tell-2", &two);
     published(&folder, "owner/tell", &[("boite-plugin.json", &newer.to_string())]);
     // A look right after another is the same one, but this core never looked.
     core.stop().await;
@@ -135,8 +146,8 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     assert_eq!(boite(&folder, &["tell-tell"]).unwrap(), "two");
 
     // What came is not what was said: nothing of it stays, and the one before goes on.
-    internet.put("dl.test/tell-3", "#!/bin/sh\necho three");
-    let other = shipped("tell", "1.1.5", "dl.test/tell-3", b"#!/bin/sh\necho two");
+    internet.put("dl.test/tell-3", three);
+    let other = shipped("tell", "1.1.5", "dl.test/tell-3", &two);
     published(&folder, "owner/tell", &[("boite-plugin.json", &other.to_string())]);
     core.stop().await;
     let core = online(&folder, &internet, Some(list.clone())).await;
@@ -148,7 +159,7 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     assert_eq!(boite(&folder, &["tell-tell"]).unwrap(), "two");
 
     // One that asks for more is only told of.
-    let mut wider = shipped("tell", "1.2.0", "dl.test/tell-2", b"#!/bin/sh\necho two");
+    let mut wider = shipped("tell", "1.2.0", "dl.test/tell-2", &two);
     wider["permissions"] = json!(["threads.read"]);
     published(&folder, "owner/tell", &[("boite-plugin.json", &wider.to_string())]);
     core.stop().await;

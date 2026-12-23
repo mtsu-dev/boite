@@ -5,7 +5,6 @@ mod first;
 mod kept;
 mod next;
 mod person;
-#[cfg(unix)]
 mod plugins;
 mod trash;
 mod work;

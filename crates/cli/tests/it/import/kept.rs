@@ -4,7 +4,10 @@ use super::{
     Before,
     next::{MINUTE, all_here},
 };
-use crate::core::{Core, Folder, soon, words as words_of};
+use crate::{
+    core::{Core, Folder, soon, words as words_of},
+    mochis_mail::google::Google,
+};
 use api::{
     Empty, ThreadId, Time, mochis, projects, questions,
     threads::ThreadParams,
@@ -14,9 +17,6 @@ use api::{
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::fs;
-
-#[cfg(unix)]
-use crate::mochis_mail::google::Google;
 
 const DAY: i64 = 24 * 60 * MINUTE;
 
@@ -143,7 +143,6 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
 }
 
 /// A mail that was told there is not told again, and one that waited there is.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_mailbox_is_read_on_from_where_it_was() {
     let (google, folder) = (Google::open().await, Folder::new());
