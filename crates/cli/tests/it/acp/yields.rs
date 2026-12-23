@@ -5,6 +5,7 @@ use super::fakes::Scene;
 use crate::{core::soon, team::spawn};
 use api::{
     activity::{CourseStatus, SetActivity},
+    team,
     turns::TurnStatus,
 };
 use serde_json::json;
@@ -52,6 +53,24 @@ async fn a_prompt_that_others_wait_for_ends_by_itself() {
     let ends = [scene.ends().await, scene.ends().await];
     assert_eq!(ends.map(|turn| (turn.thread_id, turn.status)), [(child, TurnStatus::Done); 2]);
     assert_eq!(scene.count("session/cancel"), 0);
+    scene.core.stop().await;
+}
+
+/// The parent of a child hears what came of the message, and not of the prompt that gave way to it.
+#[tokio::test]
+async fn a_parent_hears_of_the_last_of_both() {
+    let mut scene = Scene::open().await;
+    let child = spawn(&scene.core, scene.thread, "hello").await;
+    assert_eq!([scene.ends().await.thread_id, scene.ends().await.thread_id], [child, scene.thread]);
+    scene.core.prompt(child, "slow step").await;
+    scene.queue_in(child, false).await;
+    scene.step().await;
+    let ends = [scene.ends().await, scene.ends().await, scene.ends().await];
+    let expected = [(child, TurnStatus::Stopped), (child, TurnStatus::Done), (scene.thread, TurnStatus::Done)];
+    assert_eq!(ends.map(|turn| (turn.thread_id, turn.status)), expected);
+    let team = scene.core.ask::<team::Get>(json!({ "threadId": scene.thread })).await;
+    let told: Vec<_> = team.messages.iter().map(|letter| letter.text.lines().next().unwrap_or_default()).collect();
+    assert_eq!(told, ["hello: done"; 2]);
     scene.core.stop().await;
 }
 

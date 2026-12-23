@@ -13,7 +13,7 @@ use api::{
     ThreadId, Time, TurnId,
     letters::{LetterStatus, Origin},
     threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread, ThreadStatus},
-    turns::{Operation, Turn, TurnStatus},
+    turns::{Execution, Operation, Turn, TurnStatus},
 };
 use std::time::Duration;
 
@@ -47,6 +47,11 @@ fn how(operation: Option<Operation>, status: TurnStatus, again: bool, leaves: bo
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
     let Some(parent) = Parent::of(tx, &thread)? else { return Ok(()) };
+    // It gave way to a message of a person, and what comes of that is the result.
+    let Execution { queued_input_session: told, queued_input_interrupted: failed, .. } = &turn.execution;
+    if (told.is_some() || *failed == Some(true)) && !turns::is_free(tx, thread.id)? {
+        return parent.hears(tx, thread.id);
+    }
     let running = background::running(tx, thread.id)?;
     let mut left: Vec<_> = (!running.is_empty()).then(|| background::names(&running)).into_iter().collect();
     if let Some(wake) = &thread.wake {
