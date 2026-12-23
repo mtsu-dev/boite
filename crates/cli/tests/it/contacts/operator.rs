@@ -44,7 +44,8 @@ impl Desk {
         self.says(self.thread, lines).await
     }
 
-    async fn says(&mut self, thread: ThreadId, lines: &[&str]) -> String {
+    /// What the agent of a conversation answers to these commands.
+    pub async fn says(&mut self, thread: ThreadId, lines: &[&str]) -> String {
         // The agent of the tests of a Boite that did not change yet knows this alone.
         let lines: String = lines.iter().map(|line| format!("[spawn:boite {line} 2>&1]\n")).collect();
         let turn = self.begins(thread, &lines).await;

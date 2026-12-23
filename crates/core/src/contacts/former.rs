@@ -96,7 +96,7 @@ pub struct Heard {
     tools_held: Option<bool>,
     /// A contact asked for what it does, so it has no tools of the owner whatever it read.
     #[serde(skip)]
-    pub works_for_one: bool,
+    pub is_for_one: bool,
 }
 
 impl Heard {
@@ -117,9 +117,13 @@ impl Heard {
             letters.iter().filter(is_read).any(|it| it.contact.is_some() && it.created_at > at)
         };
         let read_some = || self.trusted_at.map_or(!self.peers.is_empty(), read_since);
-        let any = self.works_for_one || self.tools_held.unwrap_or_else(read_some);
+        let any = self.tools_held.unwrap_or_else(read_some);
         let from = if self.legacy { self.holders.unwrap_or(self.peers) } else { vec![] };
-        if any || !from.is_empty() { Read { any, from, ..Read::default() }.put(tx, thread) } else { Ok(()) }
+        let is_for_one = self.is_for_one;
+        if !any && !is_for_one && from.is_empty() {
+            return Ok(());
+        }
+        Read { any, from, is_for_one, ..Read::default() }.put(tx, thread)
     }
 }
 
