@@ -8,7 +8,7 @@ use crate::{
     store::{Db, Document, Tx},
     team, words,
 };
-use agents::Background;
+use agents::{Background, Command};
 use api::{
     MessageId, ThreadId, TurnId,
     messages::{Head, MessageState, Part, Role, Text},
@@ -103,7 +103,7 @@ pub fn lose(
     let names =
         names.map(|name| format!("\"{}\"", words::cut(&words::line(&name), LONGEST))).collect::<Vec<_>>().join(", ");
     let text = format!("Background work did not finish before the agent process exited: {names}.");
-    leave(tx, thread, &text)?;
+    tell_next(tx, thread, &text)?;
     if let Some(turn) =
         tx.one::<TurnId>("SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1", [thread])?
     {
@@ -120,6 +120,23 @@ pub fn lose(
 pub fn leave(tx: &mut Tx, thread: ThreadId, text: &str) -> Result<()> {
     let before = take_loss(tx, thread)?.map(|before| before + "\n\n").unwrap_or_default();
     Lost(Some(before + text)).put(tx, thread)
+}
+
+/// The prompt that waits for another process of the agent hears of it, or else the one after.
+fn tell_next(tx: &mut Tx, thread: ThreadId, lost: &str) -> Result<()> {
+    let sql = "SELECT seq, data FROM commands WHERE thread = ?1 AND data LIKE '{\"Prompt\"%' ORDER BY seq LIMIT 1";
+    let waiting = tx.all(sql, [thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+    for (seq, data) in waiting {
+        let mut command = serde_json::from_str(&data)?;
+        if let Command::Prompt(prompt) = &mut command
+            && !words::is_command(&prompt.text)
+        {
+            prompt.text = format!("{lost}\n\n{}", prompt.text);
+            let told = (serde_json::to_string(&command)?, seq);
+            return tx.execute("UPDATE commands SET data = ?1 WHERE seq = ?2", told).map(drop);
+        }
+    }
+    leave(tx, thread, lost)
 }
 
 /// What the next prompt has to say of it, once.
