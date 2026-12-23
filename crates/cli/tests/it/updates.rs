@@ -2,7 +2,7 @@
 
 use crate::{
     core::{Core, Folder, soon},
-    installs::{installed, listed, offer, online, program, releases, sha256},
+    installs::{installed, listed, offer, program, releases, sha256},
     internet::Internet,
     providers::{describe, script},
 };
@@ -250,7 +250,7 @@ async fn a_release_of_boite_follows_its_publisher() {
     });
     offer(&folder, "kept", "1.0.0", &old, old.len(), json!({ "format": "binary", "latest": latest }));
     internet.put("dl.test/kept-1.0.0", old);
-    let mut core = online(&folder, &internet).await;
+    let mut core = internet.core(&folder).await;
     // It looks by itself soon, not at once.
     let sql = r#"SELECT at FROM timers WHERE what = '"Updates"'"#;
     let first = Time(folder.journal().query_row(sql, (), |row| row.get(0)).unwrap());

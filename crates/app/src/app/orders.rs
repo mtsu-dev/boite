@@ -7,6 +7,7 @@ use crate::{
     back, choices,
     composer::Composer,
     edits,
+    export::{self, Export},
     facts::Facts,
     files::Given,
     kept::Kept,
@@ -18,7 +19,7 @@ use crate::{
     portraits,
     runs::Fold,
     search::{Search, Sought},
-    store::News,
+    store::{Change, News},
     strip::Open as Unfolded,
     terminal,
     texts::Text,
@@ -36,6 +37,9 @@ use api::{
 };
 use egui::Context;
 use serde_json::Value;
+
+const NO_AGENT: Text =
+    Text("No agent is ready: sign in to one first", "Aucun agent n'est prêt : connectez-vous d'abord à l'un d'eux");
 
 /// What a person asked for, wherever they did.
 #[derive(Clone, Debug)]
@@ -56,8 +60,9 @@ pub enum Order {
     /// Asks something beside the turn, or puts its answer away.
     Aside(String),
     Unaside,
-    /// Why nothing came of what the person asked.
+    /// Why nothing came of what the person asked, until they put it away.
     Say(Text),
+    Dismiss,
     /// Asks which files go with the prompt, or which folder of them.
     Files {
         folder: bool,
@@ -116,6 +121,8 @@ pub enum Order {
     /// Shows a picture large, by its name.
     Look(Picture, String),
     Copy(String),
+    /// Reads all of a conversation, then copies or keeps it as a text.
+    Export(ThreadId, export::To),
     Visit(String),
 }
 
@@ -129,12 +136,7 @@ impl App {
                 self.timeline.goal = Some(message);
             }
             Order::Run(id) => self.run(ctx, &id)?,
-            Order::Seek(sought) => {
-                self.search = Some(Search::of(sought));
-                // Those that were put away are found too.
-                let params = threads::ListParams { project_id: None, include_archived: true };
-                self.link.try_ask::<threads::List>(params, |answer| News::read(answer, News::PutAway));
-            }
+            Order::Seek(sought) => self.seek(sought),
             Order::Send(Shown::Draft(project), prompt, _) => self.begin(project, *prompt),
             // It has nowhere to go yet.
             Order::Send(Shown::Nothing, prompt, _) => {
@@ -149,27 +151,20 @@ impl App {
             Order::Models(agent, refresh) => self.models(agent, refresh),
             Order::Star(agent, model, name) => self.star(agent, model, name),
             Order::Aside(question) => {
-                let thread = self.thread()?;
+                let thread = self.shown.thread()?;
                 self.obey(ctx, Order::Unaside);
                 self.store.problem = None;
                 self.composer.aside = Some(Aside::ask(&self.link, thread, question));
             }
             Order::Unaside => self.composer.aside.take()?.leave(&self.link),
             Order::Say(text) => self.store.problem = Some(self.words.say(text).into()),
+            Order::Dismiss => self.store.problem = None,
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
             Order::Attach(given) => self.composer.attach(&self.link, self.shown, given),
-            Order::TakeOut(number) => {
-                let written = self.composer.drafts.of(self.shown);
-                written.files.retain(|file| file.number != number);
-                written.typed(0.0);
-            }
+            Order::TakeOut(number) => self.composer.drafts.of(self.shown).take_out(number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),
-            Order::Stop => {
-                let turn = self.store.open.as_ref()?.running()?;
-                let params = turns::StopParams { thread_id: turn.thread_id, expected_turn_id: Some(turn.id) };
-                self.tell::<turns::Stop>(params);
-            }
+            Order::Stop => self.stop()?,
             Order::Back => self.back(),
             Order::Forward => self.forward(),
             Order::Pick(option) => {
@@ -177,10 +172,7 @@ impl App {
                 let answer = self.composer.pick(&asked, option)?;
                 self.obey(ctx, answer)?;
             }
-            Order::Shift(project, up) => {
-                self.sidebar.shift(project, up);
-                self.remember();
-            }
+            Order::Shift(project, up) => self.sidebar.shift(project, up),
             Order::Mention(path) => self.composer.mention(ctx, self.shown, &path),
             Order::PutAway(project) => self.put_away(project),
             Order::Browse(path) => {
@@ -208,12 +200,12 @@ impl App {
                 self.pages.goal = key;
                 self.visit(Shown::Settings(page));
             }
-            Order::Edit(message) => back::take(&self.link, self.thread()?, message, true),
+            Order::Edit(message) => back::take(&self.link, self.shown.thread()?, message, true),
             Order::Again(turn) => {
                 let prompt = self.store.open.as_ref()?.prompt(turn)?;
-                back::take(&self.link, self.thread()?, prompt, false);
+                back::take(&self.link, self.shown.thread()?, prompt, false);
             }
-            Order::PutBack(message) => back::give(&self.link, self.thread()?, message),
+            Order::PutBack(message) => back::give(&self.link, self.shown.thread()?, message),
             Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
             Order::Terminal(wish) => self.terminal(ctx, wish),
@@ -226,8 +218,22 @@ impl App {
                 self.looked = Some((picture.at(side, ctx.pixels_per_point()), name));
             }
             Order::Copy(text) => ctx.copy_text(text),
+            Order::Export(thread, to) => Export::of(thread, to).read(&self.link, None),
             Order::Visit(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
         }
+        Some(())
+    }
+
+    fn seek(&mut self, sought: Sought) {
+        self.search = Some(Search::of(sought));
+        // Those that were put away are found too.
+        let params = threads::ListParams { project_id: None, include_archived: true };
+        self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
+    }
+
+    fn stop(&self) -> Option<()> {
+        let turn = self.store.open.as_ref()?.running()?;
+        self.tell::<turns::Stop>(turns::StopParams { thread_id: turn.thread_id, expected_turn_id: Some(turn.id) });
         Some(())
     }
 
@@ -236,11 +242,14 @@ impl App {
     fn set(&mut self, ctx: &Context, key: &str, value: Value) -> Option<()> {
         let mut parts = key.split('.');
         let top = parts.next()?;
-        let mut whole = self.store.settings.get(top).cloned().unwrap_or_default();
+        let mut whole = match top {
+            "window" => serde_json::to_value(&self.sidebar.kept).ok()?,
+            _ => self.store.settings.get(top).cloned().unwrap_or_default(),
+        };
         *parts.fold(&mut whole, |at, part| &mut at[part]) = value;
         if top != "window" {
             let params = [(top.to_string(), whole)].into_iter().collect();
-            self.link.ask::<settings::Set>(params, News::settings);
+            self.link.keep::<settings::Set>(params, |settings| Change::Settings(Box::new(settings)));
             return Some(());
         }
         let before = self.sidebar.kept.display.done;
@@ -261,22 +270,24 @@ impl App {
     }
 
     fn grant(&mut self, wish: panel::Wish) -> Option<()> {
-        let thread = self.thread()?;
+        let thread = self.shown.thread()?;
         self.panel.grant(wish, &mut self.sidebar.kept.panel, (&self.link, &self.store), thread);
-        self.remember();
         Some(())
     }
 
     fn terminal(&mut self, ctx: &Context, wish: terminal::Wish) {
         let problem = self.drawer.grant(ctx, wish, &mut self.sidebar.kept.shells, &self.store.shells);
         self.store.problem = problem.map(|text| self.words.fill(text, MOST)).or(self.store.problem.take());
-        self.remember();
     }
 
     /// What the next prompt runs on: of the conversation in view, or of the one that begins here.
     fn choose(&mut self, choice: Choice) {
-        let Shown::Thread(id) = self.shown else { return self.composer.drafts.of(self.shown).choose(choice) };
-        let Some(thread) = self.store.threads.iter_mut().find(|thread| thread.id == id) else { return };
+        let Shown::Thread(id) = self.shown else {
+            return self.composer.drafts.of(self.shown).choose(choice);
+        };
+        let Some(thread) = self.store.threads.get_mut(id) else {
+            return;
+        };
         let was = choices::of(thread);
         let params = UpdateParams {
             account_id: (was.account_id != choice.account_id).then_some(choice.account_id),
@@ -322,7 +333,7 @@ impl App {
         let chosen = written.choice.take().or_else(|| choices::first(&self.store));
         let Some(Choice { provider_id, account_id, permission_mode, model, effort, speed }) = chosen else {
             self.composer.drafts.of(shown).back(prompt);
-            self.store.problem = Some(self.words.no_agent.into());
+            self.store.problem = Some(self.words.say(NO_AGENT).into());
             return;
         };
         let params = threads::CreateParams {

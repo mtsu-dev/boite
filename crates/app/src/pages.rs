@@ -2,6 +2,7 @@
 //! lines. Most lines are of a table; what is no setting has a file of its own.
 
 mod accounts;
+mod hooks;
 mod lines;
 mod machines;
 pub mod mcp;
@@ -14,7 +15,7 @@ use crate::{
     form::{self, Form, Written, named},
     limits,
     sheet::{Look, icon_button, press},
-    texts::{NONE, SETTINGS, Text},
+    texts::{SETTINGS, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use api::{Empty, accounts::QuotasParams, installs, resources, update};
@@ -28,6 +29,25 @@ const OURS: Text = Text("This computer", "Cet ordinateur");
 const NOTHING: Text = Text("No setting matches", "Aucun réglage ne correspond");
 const HERE: Text = Text("Saved on this device", "Réglages enregistrés sur cet appareil");
 const THERE: Text = Text("Agent settings apply on {}", "Les réglages des agents s'appliquent sur {}");
+
+const ACCOUNTS: Text = Text(
+    "An agent is the AI program that works in your conversations, such as Claude Code or Codex; each provider here brings one. An agent already signed in on this computer is picked up on its own.",
+    "Un agent est le programme d'IA qui travaille dans vos conversations, comme Claude Code ou Codex\u{a0}; chaque fournisseur ici en apporte un. Un agent déjà connecté sur cet ordinateur est repris tout seul.",
+);
+const USAGE: Text = Text(
+    "Spent through Boite. A turn is one message sent to an agent and its whole reply. Tokens include cache reads and writes. Costs are the tokens at each model's public API rates, from models.dev. A model with no listed rate uses the cost its agent reported. On a subscription this is not an invoice.",
+    "Dépensé via Boite. Un tour, c'est un message envoyé à un agent et toute sa réponse. Les jetons comptent les lectures et les écritures de cache. Les coûts sont les jetons au tarif API public de chaque modèle, d'après models.dev. Un modèle sans tarif connu prend le coût rapporté par son agent. Sur un abonnement, ce n'est pas une facture.",
+);
+const MACHINES: Text = Text(
+    "Each machine runs its own agents on its own files.",
+    "Chaque machine exécute ses propres agents sur ses propres fichiers.",
+);
+const EXPERIMENTS: Text =
+    Text("These are unfinished and can change or disappear.", "Ce n'est pas fini et peut changer ou disparaître.");
+const DIAGNOSTICS: Text = Text(
+    "What this machine recorded about its own problems. An export or an issue is anonymized: paths, names and addresses become placeholders, conversation ids stay.",
+    "Ce que cette machine a noté de ses propres problèmes. Un export ou un ticket est anonymisé\u{a0}: chemins, noms et adresses deviennent des marqueurs, les identifiants de conversation restent.",
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -48,12 +68,12 @@ pub enum Page {
 }
 
 /// The pages in the order they are listed, under the name of what they are about.
-const FAMILIES: [(Text, &[Page]); 5] = [
-    (NONE, &[Page::Home]),
-    (Text("App", "Application"), &[Page::General, Page::Keyboard, Page::Appearance]),
-    (Text("Agents", "Agents"), &[Page::Accounts, Page::Mcp, Page::Brain, Page::Limits, Page::Usage]),
-    (Text("Connections", "Connexions"), &[Page::Machines]),
-    (Text("Advanced", "Avancé"), &[Page::Advanced, Page::Resources, Page::Experiments, Page::Diagnostics]),
+const FAMILIES: [(Option<Text>, &[Page]); 5] = [
+    (None, &[Page::Home]),
+    (Some(Text("App", "Application")), &[Page::General, Page::Keyboard, Page::Appearance]),
+    (Some(Text("Agents", "Agents")), &[Page::Accounts, Page::Mcp, Page::Brain, Page::Limits, Page::Usage]),
+    (Some(Text("Connections", "Connexions")), &[Page::Machines]),
+    (Some(Text("Advanced", "Avancé")), &[Page::Advanced, Page::Resources, Page::Experiments, Page::Diagnostics]),
 ];
 
 impl Page {
@@ -67,13 +87,33 @@ impl Page {
             Self::Limits => Text("Limits", "Limites"),
             Self::Usage => Text("Usage", "Consommation"),
             Self::Mcp => Text("MCP servers", "Serveurs MCP"),
-            Self::Brain => Text("Brain", "Brain"),
+            Self::Brain => Text("Instructions and skills", "Instructions et compétences"),
             Self::Machines => Text("Machines and updates", "Machines et mises à jour"),
             Self::Advanced => Text("System", "Système"),
             Self::Resources => Text("Memory and processes", "Mémoire et processus"),
             Self::Experiments => Text("Experiments", "Expérimentations"),
             Self::Diagnostics => Text("Diagnostics", "Diagnostic"),
         }
+    }
+
+    /// What the `i` of its title says.
+    const fn about(self) -> Option<Text> {
+        Some(match self {
+            Self::Accounts => ACCOUNTS,
+            Self::Usage => USAGE,
+            Self::Machines => MACHINES,
+            Self::Experiments => EXPERIMENTS,
+            Self::Diagnostics => DIAGNOSTICS,
+            Self::Home
+            | Self::General
+            | Self::Appearance
+            | Self::Keyboard
+            | Self::Limits
+            | Self::Mcp
+            | Self::Brain
+            | Self::Advanced
+            | Self::Resources => return None,
+        })
     }
 
     const fn icon(self) -> char {
@@ -101,17 +141,16 @@ impl Page {
         match self {
             Self::Home | Self::General | Self::Appearance | Self::Experiments => Vec::new(),
             Self::Keyboard => vec![Ask::learn::<api::keybindings::Get>(Empty {})],
-            Self::Accounts => vec![Ask::learn::<installs::Updates>(installs::UpdatesParams { refresh: false })],
+            Self::Accounts => vec![Ask::learn::<installs::Updates>(api::Refresh { refresh: false })],
             Self::Limits => {
                 vec![Ask::learn::<api::accounts::Quotas>(QuotasParams { refresh: true, request_id: None })]
             }
             Self::Usage => vec![Ask::learn::<api::usage::History>(others::month())],
             Self::Mcp => vec![Ask::learn::<api::mcp::List>(Empty {})],
-            Self::Brain => vec![Ask::learn::<api::brain::Get>(Empty {})],
-            Self::Machines => vec![
-                Ask::learn::<api::group::Get>(Empty {}),
-                Ask::learn::<update::Get>(update::StatusParams { refresh: true }),
-            ],
+            Self::Brain => vec![Ask::learn::<api::brain::Get>(Empty {}), Ask::learn::<api::hooks::Read>(Empty {})],
+            Self::Machines => {
+                vec![Ask::learn::<api::group::Get>(Empty {}), Ask::learn::<update::Get>(api::Refresh { refresh: true })]
+            }
             Self::Advanced => vec![machine()],
             Self::Resources => vec![machine(), Ask::learn::<resources::List>(Empty {})],
             Self::Diagnostics => vec![Ask::learn::<api::logs::Logs>(Default::default())],
@@ -212,13 +251,14 @@ impl Pages {
                 Page::Appearance => words.say(HERE).into(),
                 _ => words.fill(THERE, &view.store.machine),
             };
+            page.about().into_iter().for_each(|about| form.about(words.say(about)));
             form.title(words.say(page.name()), &scope);
             match page {
                 Page::Mcp => self.servers.show(form),
-                Page::Machines => {
-                    machines::show(form, &mut self.machines);
-                    others::above(form, page);
+                Page::Machines if self.machines.is_on_updates(form, goal.is_some()) => {
+                    return others::above(form, page);
                 }
+                Page::Machines => machines::show(form, &mut self.machines),
                 _ => others::above(form, page),
             }
             CARDS.iter().filter(|card| card.page == page).for_each(|card| card.show(form, &mut goal));
@@ -230,7 +270,7 @@ impl Pages {
 fn tabs(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
     let (set, theme) = (view.set, view.set.theme);
     for (family, pages) in FAMILIES {
-        if family != NONE {
+        if let Some(family) = family {
             let head = set.line(set.words.say(family), Theme::text(Face::Title, TEXT_META, theme.subtle), 200.0);
             let room = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover()).0;
             ui.painter().galley(room.left_bottom() + vec2(10.0, -head.size().y - 4.0), head, theme.subtle);

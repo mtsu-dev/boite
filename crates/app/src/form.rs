@@ -1,42 +1,34 @@
 //! What a page beside the conversations is made of: a title over a card, lines with a control
 //! at their end, and what a person writes in them.
 
+mod button;
+mod field;
 mod pick;
+
+pub use button::{button, button_wide, sure_button, sure_wide, switch};
+pub use field::{Field, Written, named};
 
 use crate::{
     app::{Order, View},
     logo,
-    sheet::{Look, Setter, press, spinner},
-    texts::Text,
-    theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
+    sheet::{Look, icon_button, press, spinner},
+    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
+    tip,
 };
 use egui::{
-    AsIdSalt, Color32, Frame, Id, Key, Margin, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui,
-    UiBuilder, WidgetInfo, epaint::RectShape, pos2, vec2,
+    AsIdSalt, Color32, Pos2, Rect, Role, ScrollArea, Sense, Shape, StrokeKind, Ui, UiBuilder, WidgetInfo,
+    epaint::RectShape, pos2, vec2,
 };
-use std::{collections::HashMap, mem};
+use std::mem;
 
 /// The column of a page, and the room beside it that a narrow window leaves.
 pub const WIDE: f32 = 920.0;
 const GUTTER: f32 = 32.0;
 const PAD: f32 = 20.0;
 const LINE: f32 = 64.0;
-/// What the name of a field needs beside it. With less, it goes over the field.
-const NAMED: f32 = 240.0;
 pub const CONTROL: f32 = 36.0;
-const SURE: Text = Text("Confirm: {}", "Confirmer\u{a0}: {}");
 /// The size of what names a line.
 pub const TEXT_HEAD: f32 = 15.0;
-
-/// A field for who does not see it: its name, and what is in it.
-pub fn named(name: &str, text: &str) -> WidgetInfo {
-    let mut info = WidgetInfo::text_edit(true, text, text, name);
-    info.label = Some(name.into());
-    info
-}
-
-/// What is being written in the fields of a page, until it is taken.
-pub type Written = HashMap<Id, String>;
 
 pub struct Form<'a> {
     pub ui: &'a mut Ui,
@@ -45,6 +37,10 @@ pub struct Form<'a> {
     pub orders: &'a mut Vec<Order>,
     /// The next line begins its card: nothing parts it from what is above.
     first: bool,
+    /// What the `i` of the next title or line says.
+    tip: Vec<(&'static str, &'static str)>,
+    /// What the button at the end of the next title is called, and what it asks once more.
+    again: Option<(&'static str, Order)>,
 }
 
 /// A page that scrolls in its place, in a column of this width at most.
@@ -65,20 +61,55 @@ pub fn page(
             column.max.x = column.min.x + width;
             ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
                 ui.add_space(GUTTER);
-                inside(&mut Form { ui, view, written, orders, first: true });
+                inside(&mut Form::new(ui, view, (written, orders), true));
                 ui.add_space(GUTTER);
             });
         });
     });
 }
 
-impl Form<'_> {
+impl<'a> Form<'a> {
+    fn new(
+        ui: &'a mut Ui,
+        view: View<'a>,
+        (written, orders): (&'a mut Written, &'a mut Vec<Order>),
+        first: bool,
+    ) -> Self {
+        Self { ui, view, written, orders, first, tip: Vec::new(), again: None }
+    }
+
+    /// Puts an explanation behind the `i` of the title or of the line that comes next.
+    pub fn about(&mut self, text: &'static str) {
+        self.explain([("", text)]);
+    }
+
+    /// The same with several things to say, each of what it names.
+    pub fn explain(&mut self, said: impl IntoIterator<Item = (&'static str, &'static str)>) {
+        self.tip.extend(said);
+    }
+
+    /// Puts a button at the end of the title that comes next, which asks once more for what is under it.
+    pub fn again(&mut self, name: &'static str, order: Order) {
+        self.again = Some((name, order));
+    }
+
+    /// The `i` of what stands before it, when there is something to say. Says how much room it took.
+    fn tip(&mut self, left: Pos2, topic: &str) -> f32 {
+        let said = mem::take(&mut self.tip);
+        if said.is_empty() {
+            return 0.0;
+        }
+        tip::show(self.ui, self.view.set, left, topic, &said);
+        tip::ROOM
+    }
+
     /// The title of the page, and beside it where what it sets applies.
     pub fn title(&mut self, title: &str, scope: &str) {
         let (set, theme) = (self.view.set, self.view.set.theme);
-        let title = set.text(title, Theme::text(Face::Title, 28.0, theme.foreground), self.ui.available_width());
-        let after = title.size().x + 12.0;
-        let rect = self.words(title, 0.0);
+        let said = set.text(title, Theme::text(Face::Title, 28.0, theme.foreground), self.ui.available_width());
+        let after = said.size().x;
+        let rect = self.words(said, 0.0);
+        let after = after + self.tip(pos2(rect.left() + after, rect.center().y), title) + 12.0;
         if !scope.is_empty() {
             let scope = set.line(scope, Theme::text(Face::Text, TEXT_META, theme.muted), rect.width() - after - 24.0);
             let size = scope.size() + vec2(20.0, 6.0);
@@ -108,13 +139,22 @@ impl Form<'_> {
         let set = self.view.set;
         if !title.is_empty() {
             self.ui.add_space(8.0);
-            self.words(set.line(title, Theme::text(Face::Title, TEXT_TITLE, set.theme.foreground), WIDE), PAD);
+            let said = set.line(title, Theme::text(Face::Title, TEXT_TITLE, set.theme.foreground), WIDE);
+            let after = PAD + said.size().x;
+            let head = self.words(said, PAD);
+            self.tip(pos2(head.left() + after, head.center().y), title);
+            if let Some((name, order)) = self.again.take() {
+                let end = head.right_center() - vec2(PAD, 0.0);
+                if icon_button(self.ui, set, end, icon::REFRESH, 14.0, name, true) {
+                    self.orders.push(order);
+                }
+            }
             self.ui.add_space(8.0);
         }
         let ground = self.ui.painter().add(Shape::Noop);
         let (top, width) = (self.ui.cursor().min, self.ui.available_width());
         let Self { ui, view, written, orders, .. } = self;
-        inside(&mut Form { ui, view: *view, written, orders, first: true });
+        inside(&mut Form::new(ui, *view, (written, orders), true));
         let rect = Rect::from_min_max(top, pos2(top.x + width, self.ui.cursor().top()));
         let edge = Theme::hairline(set.theme.border);
         // White is what stands out on a light page.
@@ -141,7 +181,8 @@ impl Form<'_> {
     /// The same, with a few words under its name.
     pub fn told(&mut self, name: &str, about: &str, under: &str, wide: f32) -> Rect {
         let (set, theme) = (self.view.set, self.view.set.theme);
-        let room = self.ui.available_width() - 2.0 * PAD - wide - 60.0;
+        let mark = if self.tip.is_empty() { 0.0 } else { tip::ROOM };
+        let room = self.ui.available_width() - 2.0 * PAD - wide - 60.0 - mark;
         let title = set.text(name, Theme::text(Face::Medium, TEXT_HEAD, theme.foreground), room);
         let about = [about, under].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n");
         let under =
@@ -149,6 +190,7 @@ impl Form<'_> {
         let tall = title.size().y + under.as_ref().map_or(0.0, |under| under.size().y + 2.0);
         let rect = self.room((tall + 24.0).max(LINE));
         let mut at = pos2(rect.left(), rect.center().y - tall / 2.0);
+        self.tip(at + vec2(title.size().x, title.size().y / 2.0), name);
         let words = under.map(|galley| (&*about, galley, theme.subtle));
         let title = (!name.is_empty()).then_some((name, title, theme.foreground));
         for (text, galley, ink) in [title, words].into_iter().flatten() {
@@ -164,10 +206,10 @@ impl Form<'_> {
 
     /// Lines of their own, that a person may change or only read. The id tells them from the same ones of another.
     pub fn part(&mut self, id: impl AsIdSalt, may: bool, inside: impl FnOnce(&mut Form)) {
-        let Self { ui, view, written, orders, first } = self;
+        let Self { ui, view, written, orders, first, .. } = self;
         let first = mem::replace(first, false);
         ui.push_id(id, |ui| {
-            ui.add_enabled_ui(may, |ui| inside(&mut Form { ui, view: *view, written, orders, first }));
+            ui.add_enabled_ui(may, |ui| inside(&mut Form::new(ui, *view, (written, orders), first)));
         });
     }
 
@@ -175,70 +217,6 @@ impl Form<'_> {
     pub fn switch(&mut self, name: &str, about: &str, on: bool) -> bool {
         let rect = self.line(name, about, 48.0);
         switch(self.ui, self.view.set, rect.center(), name, on)
-    }
-
-    /// A field of several lines under its name.
-    pub fn prose(&mut self, name: &str, about: &str, value: &str, hint: &str) -> Option<String> {
-        self.under(name, about, value, Field { hint, tall: true, ..Field::default() })
-    }
-
-    /// A field as wide as the page, with its name over it.
-    fn under(&mut self, name: &str, about: &str, value: &str, look: Field) -> Option<String> {
-        self.line(name, about, 0.0);
-        self.first = true;
-        let place = self.room(16.0 + if look.tall { 96.0 } else { CONTROL });
-        self.write(place.with_max_y(place.bottom() - 16.0), name, value, look)
-    }
-
-    /// A field at the end of a line. Gives what was written once the person is done with it: by Enter, or by leaving.
-    pub fn field(&mut self, name: &str, about: &str, value: &str, look: Field) -> Option<String> {
-        if self.ui.available_width() < look.wide + NAMED {
-            return self.under(name, about, value, look);
-        }
-        let rect = self.line(name, about, look.wide + if look.unit.is_empty() { 0.0 } else { 70.0 });
-        if !look.unit.is_empty() {
-            let set = self.view.set;
-            let unit = set.line(look.unit, Theme::text(Face::Text, TEXT_META, set.theme.muted), 64.0);
-            let at = pos2(rect.left() + look.wide + 8.0, rect.center().y - unit.size().y / 2.0);
-            self.ui.painter().galley(at, unit, set.theme.muted);
-        }
-        let place = Rect::from_min_size(pos2(rect.left(), rect.center().y - CONTROL / 2.0), vec2(look.wide, CONTROL));
-        self.write(place, name, value, look)
-    }
-
-    /// The field itself, for who has another place for it.
-    pub fn write(&mut self, place: Rect, name: &str, value: &str, look: Field) -> Option<String> {
-        let theme = self.view.set.theme;
-        let id = self.key(name);
-        let held = self.ui.memory(|memory| memory.has_focus(id));
-        let mut text = self.written.get(&id).cloned().unwrap_or_else(|| value.into());
-        let edge = if held { theme.composer_focus } else { theme.edge };
-        self.ui.painter().rect(place, RADIUS_MD, theme.surface_2, Theme::hairline(edge), StrokeKind::Inside);
-        let middle = Theme::text(Face::Text, TEXT_BODY, theme.foreground);
-        let edit = if look.tall { TextEdit::multiline(&mut text) } else { TextEdit::singleline(&mut text) };
-        let edit = edit
-            .id(id)
-            .font(middle.font_id)
-            .text_color(theme.foreground)
-            .hint_text(egui::RichText::new(look.hint).color(theme.suggestion))
-            .password(look.secret)
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 8)));
-        let inside = if look.tall { place.shrink2(vec2(0.0, 2.0)) } else { place };
-        let said = {
-            let align = if look.tall { egui::Align2::LEFT_TOP } else { egui::Align2::LEFT_CENTER };
-            // The page goes on under the line, not under the field.
-            self.ui.place(inside, edit.desired_width(place.width()).min_size(inside.size()).align(align))
-        };
-        said.widget_info(|| match look.secret {
-            true => WidgetInfo { role: Role::PasswordInput, ..named(name, "") },
-            false => named(name, &text),
-        });
-        if said.changed() {
-            self.written.insert(id, text);
-        }
-        let left = said.lost_focus() && !self.ui.input(|input| input.key_pressed(Key::Escape));
-        let written = said.lost_focus().then(|| self.written.remove(&id)).flatten();
-        written.filter(|text| left && text != value)
     }
 
     /// A line whose end is a button.
@@ -260,27 +238,11 @@ impl Form<'_> {
         sure_button(self.ui, self.view.set, rect, (name, does))
     }
 
-    /// What is being written in a field and not yet taken.
-    pub fn held(&self, name: &str) -> Option<&str> {
-        self.written.get(&self.key(name)).map(|text| &**text)
-    }
-
-    /// Two parts of a page may have a field of the same name.
-    fn key(&self, name: &str) -> Id {
-        self.ui.scope_id().with(("field", name))
-    }
-
     /// A line that opens what is known of something, with the logo of its agent. Says whether it is open.
     pub fn fold(&mut self, provider: &str, name: &str, under: &str) -> bool {
         let (set, theme) = (self.view.set, self.view.set.theme);
-        let id = self.ui.scope_id().with(("fold", provider, name));
-        let open = self.ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
         let rect = self.room(LINE);
-        let pressed = press(self.ui, id, rect.expand2(vec2(PAD - 1.0, -1.0)), name, Look::Bare, theme);
-        self.ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(open));
-        if pressed.clicked() {
-            self.ui.data_mut(|data| data.insert_temp(id, !open));
-        }
+        let open = self.opens(("fold", provider, name), rect, name);
         logo::show(self.ui, set, provider, name, rect.left_center() + vec2(12.0, 0.0), 24.0);
         let wide = rect.width() - 80.0;
         let name = set.line(name, Theme::text(Face::Medium, TEXT_HEAD, theme.foreground), wide);
@@ -288,6 +250,29 @@ impl Form<'_> {
         let at = rect.left_center() + vec2(40.0, -(name.size().y + under.size().y) / 2.0);
         self.ui.painter().galley(at + vec2(0.0, name.size().y), under, theme.subtle);
         self.ui.painter().galley(at, name, theme.foreground);
+        open
+    }
+
+    /// A line that opens the rest of a list. Says whether it is open.
+    pub fn unfold(&mut self, name: &str) -> bool {
+        let set = self.view.set;
+        let rect = self.room(CONTROL);
+        let open = self.opens(("rest", name), rect, name);
+        let name = set.line(name, Theme::text(Face::Text, TEXT_META, set.theme.muted), rect.width() - 40.0);
+        self.ui.painter().galley(rect.left_center() - vec2(0.0, name.size().y / 2.0), name, set.theme.muted);
+        open
+    }
+
+    /// A press on the whole line opens it or shuts it, and its chevron says which it is.
+    fn opens(&mut self, id: impl std::hash::Hash + std::fmt::Debug, rect: Rect, name: &str) -> bool {
+        let (set, theme) = (self.view.set, self.view.set.theme);
+        let id = self.ui.scope_id().with(id);
+        let open = self.ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
+        let pressed = press(self.ui, id, rect.expand2(vec2(PAD - 1.0, -1.0)), name, Look::Bare, theme);
+        self.ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(open));
+        if pressed.clicked() {
+            self.ui.data_mut(|data| data.insert_temp(id, !open));
+        }
         let chevron = set.icon(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 14.0, theme.muted);
         self.ui.painter().galley(rect.right_center() - vec2(20.0, chevron.size().y / 2.0), chevron, theme.muted);
         open
@@ -295,10 +280,14 @@ impl Form<'_> {
 
     /// A line that only says something.
     pub fn fact(&mut self, name: &str, value: &str) {
-        let set = self.view.set;
-        let value = set.line(value, Theme::text(Face::Text, TEXT_BODY, set.theme.muted), 480.0);
-        let rect = self.line(name, "", value.size().x);
-        self.ui.painter().galley(pos2(rect.left(), rect.center().y - value.size().y / 2.0), value, set.theme.muted);
+        self.outcome(name, "", (value, self.view.set.theme.muted));
+    }
+
+    /// The same of something that ended in some way, with a few words under it.
+    pub fn outcome(&mut self, name: &str, under: &str, (value, ink): (&str, Color32)) {
+        let value = self.view.set.line(value, Theme::text(Face::Text, TEXT_BODY, ink), 480.0);
+        let rect = self.told(name, "", under, value.size().x);
+        self.ui.painter().galley(pos2(rect.left(), rect.center().y - value.size().y / 2.0), value, ink);
     }
 
     /// A paragraph in the place of the lines: there is none, or something went wrong.
@@ -316,81 +305,4 @@ impl Form<'_> {
         let rect = self.room(LINE);
         spinner(self.ui, rect.center(), 6.0, self.view.set.theme.accent_text);
     }
-}
-
-/// How a field looks, and what it says while it is empty.
-#[derive(Clone, Copy)]
-pub struct Field<'a> {
-    pub wide: f32,
-    pub hint: &'a str,
-    pub unit: &'a str,
-    /// What is written shows as dots, and is said nowhere.
-    pub secret: bool,
-    /// It has several lines.
-    pub tall: bool,
-}
-
-impl Default for Field<'_> {
-    fn default() -> Self {
-        Self { wide: 280.0, hint: "", unit: "", secret: false, tall: false }
-    }
-}
-
-pub fn switch(ui: &Ui, set: &Setter, center: egui::Pos2, name: &str, on: bool) -> bool {
-    let theme = set.theme;
-    let rect = Rect::from_center_size(center, vec2(48.0, 28.0));
-    let pressed = ui.interact(rect, ui.scope_id().with(("switch", name)), Sense::click());
-    pressed.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), on, name));
-    let way = ui.ctx().animate_bool_with_time(pressed.id, on, 0.15);
-    let painter = ui.painter();
-    let rim = Stroke::new(2.0, theme.switch_rim.lerp_to_gamma(theme.foreground, way));
-    painter.rect(rect, 14, theme.surface_3.lerp_to_gamma(theme.foreground, way), rim, StrokeKind::Inside);
-    let knob = rect.left_center() + vec2(14.0 + 20.0 * way, 0.0);
-    painter.circle_filled(knob, 10.0, theme.subtle.lerp_to_gamma(theme.background, way));
-    if pressed.has_focus() {
-        painter.rect_stroke(rect.expand(2.0), 16, Stroke::new(2.0, theme.accent), StrokeKind::Outside);
-    }
-    if pressed.hovered() {
-        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    pressed.clicked()
-}
-
-/// What a button that asks once more says now, and whether it was pressed before.
-fn asks(ui: &Ui, set: &Setter, (of, does): (&str, &str)) -> (Id, bool, String) {
-    let id = ui.scope_id().with(("sure", of, does));
-    let asked = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
-    (id, asked, if asked { set.words.fill(SURE, does) } else { does.into() })
-}
-
-pub fn sure_wide(ui: &Ui, set: &Setter, what: (&str, &str)) -> f32 {
-    button_wide(set, &asks(ui, set, what).2)
-}
-
-/// A button for what cannot be taken back: it asks once more before it does it.
-pub fn sure_button(ui: &Ui, set: &Setter, place: Rect, what: (&str, &str)) -> bool {
-    let (id, asked, does) = asks(ui, set, what);
-    let pressed = button(ui, set, place, (what.0, &does), if asked { Look::Outline } else { Look::Bare });
-    if pressed {
-        ui.data_mut(|data| data.insert_temp(id, !asked));
-    }
-    pressed && asked
-}
-
-fn button_ink(theme: &Theme, look: Look) -> Color32 {
-    if look == Look::Primary { theme.accent_ink } else { theme.foreground }
-}
-
-pub fn button_wide(set: &Setter, name: &str) -> f32 {
-    set.line(name, Theme::text(Face::Medium, TEXT_BODY, Color32::WHITE), f32::INFINITY).size().x + 32.0
-}
-
-/// A button in the middle of its place, as wide as it. `of` tells it from the same one of another line.
-pub fn button(ui: &Ui, set: &Setter, place: Rect, (of, name): (&str, &str), look: Look) -> bool {
-    let place = Rect::from_center_size(place.center(), vec2(place.width(), CONTROL.min(place.height())));
-    let pressed = press(ui, ui.scope_id().with(("button", of, name)), place, name, look, set.theme);
-    let ink = button_ink(set.theme, look);
-    let said = set.line(name, Theme::text(Face::Medium, TEXT_BODY, ink), f32::INFINITY);
-    ui.painter().galley(place.center() - said.size() / 2.0, said, ink);
-    pressed.clicked()
 }

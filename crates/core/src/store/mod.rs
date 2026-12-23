@@ -29,8 +29,9 @@ use std::{
 };
 
 /// What makes a journal, in order: the first step from nothing, each other from the version before it. Once a person
-/// lives on this core, none of them changes any more: a new shape is one more file at the end.
-const STEPS: &[&str] = &[include_str!("schema.sql"), include_str!("contacts.sql")];
+/// lives on this core, none of them changes any more: a new shape is one more file at the end, an `include_str!` each,
+/// as `scripts/ci/core-kind.ts` counts them.
+const STEPS: &[&str] = &[include_str!("schema.sql"), include_str!("wakers.sql"), include_str!("contacts.sql")];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
 
@@ -123,10 +124,10 @@ fn version(db: &Connection) -> rusqlite::Result<usize> {
 /// Undoes what a newer program that did not [stay](Store::keep) made of the journal at `path`, unless this one can read
 /// it. No core may run.
 pub fn take_back(path: &Path) -> Result<()> {
-    take_back_to(path, STEPS)
+    undo(path, STEPS)
 }
 
-fn take_back_to(path: &Path, steps: &[&str]) -> Result<()> {
+fn undo(path: &Path, steps: &[&str]) -> Result<()> {
     if version(&Db::open(path, "")?.0)? <= steps.len() {
         return Ok(());
     }
@@ -249,13 +250,13 @@ mod tests {
         assert_eq!(told(&open()), (2, vec!["one!".into()]));
         assert!(migrate(&open(), &[first]).unwrap_err().to_string().contains("version 2, this build reads up to 1"));
 
-        // The program from before the second step.
+        // Here is the program from before the second step.
         say(&open(), "two");
-        take_back_to(&path, &[first]).unwrap();
+        undo(&path, &[first]).unwrap();
         assert_eq!(told(&open()), (1, vec!["one".into()]));
         // What a newer program said in the same shape is not lost.
         say(&open(), "three");
-        take_back_to(&path, &[first]).unwrap();
+        undo(&path, &[first]).unwrap();
         assert_eq!(told(&open()), (1, vec!["one".into(), "three".into()]));
         fs::remove_dir_all(folder).unwrap();
     }

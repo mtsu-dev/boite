@@ -1,7 +1,8 @@
 //! What the keyboard does in the window, besides writing.
 
-use super::{App, Order, Shown, View};
+use super::{App, Order, Shown};
 use crate::{
+    asks::Verdict,
     chip, composer,
     naming::Named,
     order::state,
@@ -9,7 +10,9 @@ use crate::{
     panel::{Surface, Wish},
     search::Sought,
     sheet::Setter,
+    store::Request,
     terminal::{self, Drawer},
+    texts::{EFFORT, MODEL, PERMISSION},
     theme::Theme,
 };
 use api::{
@@ -23,8 +26,7 @@ impl App {
     pub(super) fn keys(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) {
         let held = terminal::held(ui.ctx());
         if let Some(shell) = held {
-            let view = View { set, store: &self.store, shown: self.shown, wave: false };
-            Drawer::keys(ui, &view, shell, orders);
+            Drawer::keys(ui, &self.view(set), shell, orders);
         }
         // The one of a shell that has the keyboard comes before those of the window.
         if let Some(id) = self.store.chords.pressed(ui, held.is_some()) {
@@ -45,10 +47,11 @@ impl App {
             return;
         }
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
-        self.digit(ui, orders);
-        let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
         let covered = self.looked.is_some() || self.search.is_some() || self.folders.is_some();
         let covered = covered || self.sheet.is_some() || Popup::is_any_open(ui.ctx());
+        self.digit(ui, orders);
+        self.verdict(ui, covered || self.panel.over, orders);
+        let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
         if self.panel.over && !covered && pressed(Modifiers::NONE, Key::Escape) {
             orders.push(Order::Panel(Wish::Toggle));
         }
@@ -64,7 +67,7 @@ impl App {
     /// Does what one of the commands is for, by its name.
     pub(super) fn run(&mut self, ctx: &Context, id: &str) -> Option<()> {
         let set = Setter { ctx, theme: Theme::of(ctx), words: self.words };
-        let view = View { set: &set, store: &self.store, shown: self.shown, wave: false };
+        let view = self.view(&set);
         let panel = |surface| Order::Panel(Wish::Key(surface));
         let theme = |name: &str| Order::Set("window.look.theme", name.into());
         let order = match id {
@@ -80,7 +83,6 @@ impl App {
             "composer-attach" => Order::Files { folder: false },
             "sidebar" => {
                 self.sidebar.kept.hidden = !self.sidebar.kept.hidden;
-                self.remember();
                 return Some(());
             }
             "send-and-draft" => return self.send_and_go(ctx),
@@ -111,23 +113,23 @@ impl App {
         };
         // What is about a conversation is nothing where there is none.
         let here = matches!(order, Order::Panel(_) | Order::Terminal(_));
-        (!here || self.thread().is_some()).then(|| self.obey(ctx, order)).flatten()
+        (!here || self.shown.thread().is_some()).then(|| self.obey(ctx, order)).flatten()
     }
 
     /// The same for what is in the box.
     fn in_the_box(&mut self, ctx: &Context, id: &str) {
         match id {
             "stash" => self.composer.set_aside(ctx, self.shown),
-            "composer-model" => chip::open(ctx, self.words.model),
-            "composer-effort" => chip::open(ctx, self.words.effort),
-            "composer-mode" => chip::open(ctx, self.words.permission),
+            "composer-model" => chip::open(ctx, self.words.say(MODEL)),
+            "composer-effort" => chip::open(ctx, self.words.say(EFFORT)),
+            "composer-mode" => chip::open(ctx, self.words.say(PERMISSION)),
             _ => ctx.memory_mut(|memory| memory.request_focus(composer::field())),
         }
     }
 
     /// The same for what changes the conversation on screen.
     fn of_thread(&self, id: &str) -> Option<Order> {
-        let thread = self.store.thread(self.thread()?)?;
+        let thread = self.store.thread(self.shown.thread()?)?;
         let thread_id = thread.id;
         Some(match id {
             "find" => Order::Seek(Sought::Here),
@@ -165,11 +167,36 @@ impl App {
             Event::Text(text) => text.parse::<usize>().ok().filter(|digit| (1..10).contains(digit)),
             _ => None,
         };
-        let Some(typed) = ui.input(|input| input.events.iter().find_map(digit)) else { return };
+        let Some(typed) = ui.input(|input| input.events.iter().find_map(digit)) else {
+            return;
+        };
         let option = self.question().and_then(|asked| asked.options.get(typed - 1));
-        let Some(option) = option.filter(|_| self.composer.is_blank(self.shown)) else { return };
+        let Some(option) = option.filter(|_| self.composer.is_blank(self.shown)) else {
+            return;
+        };
         ui.input_mut(|input| input.events.retain(|event| digit(event).is_none()));
         orders.push(Order::Pick(option.id.clone()));
+    }
+
+    /// The box lends its keys to the call that waits, as long as nothing is written. One that is held down says nothing:
+    /// it was pressed for something else.
+    fn verdict(&self, ui: &Ui, covered: bool, orders: &mut Vec<Order>) {
+        let asked = self.shown.thread().and_then(|thread| self.store.request(thread));
+        let Some(Request::Permission(asked)) = asked else {
+            return;
+        };
+        if covered || !self.store.connected || !self.composer.is_blank(self.shown) {
+            return;
+        }
+        let said = |event: &Event| match event {
+            Event::Key { key, pressed: true, repeat: false, modifiers, .. } => Verdict::typed(asked, *key, *modifiers),
+            _ => None,
+        };
+        let Some(verdict) = ui.input(|input| input.events.iter().find_map(said)) else {
+            return;
+        };
+        ui.input_mut(|input| input.events.retain(|event| said(event).is_none()));
+        orders.push(verdict.on(asked));
     }
 
     /// The conversation before this one or after it: in the list, among those that wait for the person, or that of
@@ -177,8 +204,8 @@ impl App {
     fn step(&mut self, ctx: &Context, id: &str) -> Option<()> {
         let (among, way) = id.rsplit_once('-')?;
         let set = &Setter { ctx, theme: Theme::of(ctx), words: self.words };
-        let mut threads = self.sidebar.rows(&View { set, store: &self.store, shown: self.shown, wave: self.wave() });
-        let from = self.thread();
+        let mut threads = self.sidebar.rows(&self.view(set));
+        let from = self.shown.thread();
         let of = |id: ThreadId| self.store.thread(id).and_then(|thread| thread.project_id);
         let needs = |id: ThreadId| {
             let stands = self.store.thread(id).is_some_and(|thread| state(thread).0.needs());

@@ -53,6 +53,7 @@ pub mod installs;
 pub mod keybindings;
 pub mod letters;
 pub mod logs;
+pub mod mails;
 pub mod mcp;
 pub mod messages;
 pub mod mochi_settings;
@@ -87,6 +88,7 @@ pub mod todos;
 pub mod trace;
 pub mod transcripts;
 pub mod trash;
+pub mod triggers;
 pub mod turns;
 pub mod update;
 pub mod usage;
@@ -98,8 +100,8 @@ pub mod worktrees;
 
 pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};
 pub use id::{
-    AccountId, CouncilId, MessageId, MochiId, MochiSessionId, ProjectId, QuestionId, RemoteId, RequestId, RoutineId,
-    RunId, SessionId, ThreadId, TurnId, random,
+    AccountId, CouncilId, MailboxId, MessageId, MochiId, MochiSessionId, ProjectId, QuestionId, RemoteId, RequestId,
+    RoutineId, RunId, SessionId, ThreadId, TriggerId, TurnId, random,
 };
 pub use json::{Json, is_false, merge, none};
 pub use time::Time;

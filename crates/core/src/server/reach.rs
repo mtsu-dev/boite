@@ -4,8 +4,9 @@
 //! Each address has a listener of its own beside the one of the loopback, on the same port. So nothing restarts when
 //! the setting or the network changes, and whoever came through a door that closes is sent away.
 
-use super::Server;
+use super::{Server, Start};
 use crate::{contacts, error::log, group, policy, settings::settings};
+use anyhow::{Context, Result};
 use api::{Time, devices::NetworkChanged, policy::Rule};
 use futures_util::{FutureExt, StreamExt};
 use if_watch::tokio::IfWatcher;
@@ -13,11 +14,11 @@ use parking_lot::Mutex;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     env,
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
 use tokio::{
-    net::TcpListener,
+    net::{TcpListener, lookup_host},
     sync::{Notify, watch},
     task::JoinHandle,
     time::sleep,
@@ -25,6 +26,37 @@ use tokio::{
 
 /// How long to wait after something the system refused.
 const BREATH: Duration = Duration::from_secs(1);
+
+/// Opens the door of the core. The first of the usual ports that is free will do, but one that was asked for is where a
+/// proxy looks.
+pub async fn listen(start: &Start<'_>, last: Option<u16>) -> Result<TcpListener> {
+    let mut address = IpAddr::from(Ipv4Addr::LOCALHOST);
+    if let Some(host) = &start.host {
+        let found = lookup_host((host.as_str(), 0)).await.with_context(|| format!("there is no address {host}"))?;
+        let found = found.map(|found| found.ip()).next().unwrap_or(address);
+        if found.is_loopback() || !policy::forbids(Rule::NetworkLan) {
+            address = found;
+        }
+    }
+    if let Some(port) = start.port {
+        return TcpListener::bind((address, port)).await.with_context(|| format!("could not listen on port {port}"));
+    }
+    let usual = if start.channel == "dev" { 7347..=7356 } else { 7337..=7346 };
+    for port in last.into_iter().chain(usual) {
+        if let Ok(listener) = TcpListener::bind((address, port)).await {
+            return Ok(listener);
+        }
+    }
+    Ok(TcpListener::bind((address, 0)).await?)
+}
+
+/// Where this machine finds a core that listens at `address`.
+pub fn here(address: SocketAddr) -> SocketAddr {
+    match address.ip() {
+        ip if ip.is_unspecified() => (Ipv4Addr::LOCALHOST, address.port()).into(),
+        _ => address,
+    }
+}
 
 #[derive(Default)]
 pub struct Reach {
@@ -91,8 +123,9 @@ impl Listening {
     }
 }
 
-/// Follows the setting and the addresses for as long as the core runs.
-pub async fn follow(server: &'static Server) {
+/// Follows the setting and the addresses for as long as the core runs. Of a core that was `told` where to listen no
+/// other door opens.
+pub async fn follow(server: &'static Server, is_told: bool) {
     let app = server.app;
     let mut network = match IfWatcher::new() {
         Ok(network) => network,
@@ -100,6 +133,7 @@ pub async fn follow(server: &'static Server) {
     };
     let mut doors: BTreeMap<Ipv4Addr, Listening> = BTreeMap::new();
     let mut told = None;
+    let only = server.info.endpoint.host.parse::<IpAddr>().ok().filter(|_| is_told);
     loop {
         // Several addresses change together.
         while network.next().now_or_never().flatten().is_some_and(|change| change.is_ok()) {}
@@ -109,25 +143,30 @@ pub async fn follow(server: &'static Server) {
         let is_group = group::is_in(app) && !policy::forbids(Rule::NetworkGroups);
         let is_awaited = || app.read(|view| contacts::is_awaited(view, Time::now())).unwrap_or_default();
         let is_tailnet_open = env::var_os("BOITE_TAILNET").is_none_or(|open| open != "0") && (is_group || is_awaited());
-        let wanted = addresses.iter().filter_map(|address| match address {
-            IpAddr::V4(address) if is_home && !address.is_link_local() => Some(*address),
-            IpAddr::V4(address) if is_tailnet_open && is_tailnet(*address) => Some(*address),
-            _ => None,
-        });
-        let wanted: BTreeSet<Ipv4Addr> = wanted.collect();
+        let is_wanted = |address: &Ipv4Addr| match only {
+            Some(only) => only == *address || only.is_unspecified() && !address.is_link_local(),
+            None => is_home && !address.is_link_local() || is_tailnet_open && is_tailnet(*address),
+        };
+        let all = addresses
+            .iter()
+            .filter_map(|address| if let IpAddr::V4(address) = address { Some(*address) } else { None });
+        let wanted: BTreeSet<Ipv4Addr> = all.filter(is_wanted).collect();
         let closed: Vec<_> = doors.extract_if(.., |address, _| !wanted.contains(address)).collect();
         for (_, door) in closed {
             door.close().await;
         }
-        for address in wanted {
-            if let Entry::Vacant(door) = doors.entry(address) {
-                match TcpListener::bind((address, server.info.endpoint.port)).await {
+        for address in &wanted {
+            if only.is_none()
+                && let Entry::Vacant(door) = doors.entry(*address)
+            {
+                match TcpListener::bind((*address, server.info.endpoint.port)).await {
                     Ok(listener) => drop(door.insert(Listening::open(server, listener))),
                     Err(error) => log!("network: could not listen on {address}: {error}"),
                 }
             }
         }
-        let mut open: Vec<Ipv4Addr> = doors.keys().copied().collect();
+        let is_open = |address: &Ipv4Addr| only.is_some() || doors.contains_key(address);
+        let mut open: Vec<Ipv4Addr> = wanted.into_iter().filter(is_open).collect();
         open.sort_by_key(rank);
         let now = Some((addresses, open));
         if now != told {

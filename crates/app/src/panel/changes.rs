@@ -10,6 +10,7 @@ use crate::{
     diff,
     order::State,
     sheet::{Look, Sheet, Sign, meta},
+    texts::{MADE_HERE, Text},
     theme::icon,
 };
 use api::{
@@ -20,6 +21,12 @@ use api::{
 };
 use egui::{Align2, Rect, Ui, pos2, vec2};
 use std::collections::HashMap;
+
+const BINARY: Text = Text("Not a text", "Ce n'est pas du texte");
+const CLEAN: Text = Text("Working copy clean", "Copie de travail propre");
+const UNCOMMITTED: Text = Text("Not committed", "Non validé");
+const NO_CHANGES: Text =
+    Text("This conversation changed no file yet", "Cette conversation n'a encore modifié aucun fichier");
 
 /// So many lines of a diff show until a person wants all of them.
 const GLANCE: usize = 200;
@@ -92,21 +99,23 @@ impl Pane for Changes {
     fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
         let words = view.set.words;
         self.page.show(ui, view, self.revision, orders, |rows| {
-            let Some(made) = &self.made else { return rows.wait() };
+            let Some(made) = &self.made else {
+                return rows.wait();
+            };
             for pull in view.store.open.iter().flat_map(|open| &open.pulls) {
                 review(rows, view, pull, self.reviews.get(&pull.url));
             }
             match made {
                 Err(problem) => rows.none(problem),
-                Ok(made) if made.is_empty() => rows.none(words.no_changes()),
+                Ok(made) if made.is_empty() => rows.none(words.say(NO_CHANGES)),
                 Ok(made) => {
-                    if rows.section(words.made_here(), made.len()) {
+                    if rows.section(words.say(MADE_HERE), made.len()) {
                         files(rows, view, MADE, made, &self.diffs);
                     }
                 }
             }
             let Some(status) = &self.status else { return };
-            if rows.fold(words.uncommitted(), status.changes.len(), true) {
+            if rows.fold(words.say(UNCOMMITTED), status.changes.len(), true) {
                 let branch = status.branch.clone().unwrap_or_default();
                 rows.row(Row {
                     mark: Some(Mark::Icon(icon::BRANCH, view.set.theme.muted)),
@@ -115,7 +124,7 @@ impl Pane for Changes {
                     ..Row::default()
                 });
                 if status.changes.is_empty() {
-                    rows.none(words.clean());
+                    rows.none(words.say(CLEAN));
                 }
                 files(rows, view, NOW, &status.changes, &self.diffs);
             }
@@ -146,7 +155,7 @@ fn files(
 fn lines(rows: &mut Rows, view: &View, key: &str, diff: &GitDiff) {
     let (set, words, theme) = (view.set, view.set.words, view.set.theme);
     if diff.binary {
-        return rows.none(words.binary);
+        return rows.none(words.say(BINARY));
     }
     let sides = [&diff.old_text, &diff.new_text].map(|text| text.as_deref().unwrap_or_default());
     let all = diff::lines(sides[0], sides[1]);

@@ -19,7 +19,7 @@ test('cancelling during a Bun change cannot remove the runtime archive or stagin
     mkdirSync(`${root}/runtime`);
     // Keep the real private function, its downloader and its unzip commands in an isolated controller.
     const controller = `${root}/controller.ts`;
-    copyFileSync(join(import.meta.dir, 'minisign.ts'), `${root}/minisign.ts`);
+    for (const file of ['core-command.ts', 'minisign.ts']) copyFileSync(join(import.meta.dir, file), `${root}/${file}`);
     writeFileSync(controller, readFileSync(join(import.meta.dir, 'boite-server.ts'), 'utf8') + '\nexport { ensureRuntime };\n');
     process.env.BOITE_SERVER_HOME = root;
     const { ensureRuntime } = await import(controller) as { ensureRuntime(bun: { version: string; sha256: string }, say: (text: string) => void): Promise<string> };
@@ -73,7 +73,7 @@ test.each(['digest', 'extract', 'stream', 'signature', 'local'])('failed %s prep
   let fetcher: ReturnType<typeof spyOn> | undefined;
   try {
     const controller = `${root}/controller.ts`;
-    copyFileSync(join(import.meta.dir, 'minisign.ts'), `${root}/minisign.ts`);
+    for (const file of ['core-command.ts', 'minisign.ts']) copyFileSync(join(import.meta.dir, file), `${root}/${file}`);
     writeFileSync(controller, readFileSync(join(import.meta.dir, 'boite-server.ts'), 'utf8') + '\nexport { ensureRuntime, prepareRelease };\n');
     process.env.BOITE_SERVER_HOME = root;
     const { ensureRuntime, prepareRelease } = await import(controller);

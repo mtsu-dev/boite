@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { Account, ThreadSummary } from '../packages/contracts/src/index.ts';
 import { connect, type CoreClient } from '../packages/core/src/client.ts';
 import {
@@ -21,6 +21,7 @@ import {
   tree,
   workingSet,
 } from './lib/proc.ts';
+import { RUST_CORE } from '../scripts/ci/core-kind.ts';
 
 const CLIENT = { name: 'bench', version: '2.0.0-beta.1' };
 const ROOT = join(import.meta.dir, '..');
@@ -29,13 +30,10 @@ const CORE_BUNDLE = join(ROOT, 'packages', 'core', 'dist', 'main.js');
 const CORE_EXE = join(ROOT, 'packages', 'core', 'dist', 'boite-core.exe');
 const HEALTH_TIMEOUT_MS = 30_000;
 
-/** What the core rows measure: the build when there is one, the sources otherwise. */
-export const CORE_COMMAND: readonly string[] = existsSync(CORE_BUNDLE)
-  ? ['bun', 'run', CORE_BUNDLE]
-  : CORE_SOURCE_COMMAND;
-export const CORE_ENTRY = existsSync(CORE_BUNDLE)
-  ? 'packages/core/dist/main.js'
-  : 'packages/core/src/main.ts';
+/** What the core rows measure: the build of the core that packages hold when there is one, the TypeScript sources otherwise. */
+const [BUILT, COMMAND] = RUST_CORE ? [CORE_EXE, [CORE_EXE]] : [CORE_BUNDLE, ['bun', 'run', CORE_BUNDLE]];
+export const CORE_COMMAND: readonly string[] = existsSync(BUILT) ? COMMAND : CORE_SOURCE_COMMAND;
+export const CORE_ENTRY = relative(ROOT, existsSync(BUILT) ? BUILT : join(ROOT, 'packages/core/src/main.ts')).replaceAll('\\', '/');
 
 export function words(count: number): string {
   const parts: string[] = [];

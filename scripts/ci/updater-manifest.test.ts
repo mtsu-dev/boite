@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { SCHEMA_VERSION } from '../../packages/core/src/journal/schema.ts';
+import { RUST_CORE, rustJournal } from './core-kind.ts';
 import { TARGETS, journalSchema, releaseFiles, updaterManifest } from './updater-manifest';
 
 const version = '2.0.0-nightly.20260922.1';
@@ -25,7 +26,8 @@ test('manifest binds every platform payload to the exact immutable release tag',
   expect(result.platforms['linux-aarch64-server']!.url).toEndWith('_arm64.zip');
   expect(result.notes).toBe('Changes');
   // The shell offers no release that reads less of the journal than its own data.
-  expect(result.journal_schema).toBe(SCHEMA_VERSION);
+  expect(result.journal_schema).toBe(RUST_CORE ? rustJournal() : SCHEMA_VERSION);
+  expect(journalSchema()).toBe(SCHEMA_VERSION);
   expect(result.windows_data_lock).toBe(true);
   // A server moved off Nightly installs only a release whose core keeps its channel (packages/core/src/server-update.ts).
   expect(result.server_channel).toBe(true);

@@ -66,7 +66,7 @@ impl Desk {
     async fn became(&mut self, letter: &Value) -> Value {
         let at = self.at();
         loop {
-            let talk = self.person.core.call::<AsItIs<talk::Get>>(at.clone()).await;
+            let talk = self.person.core.call::<AsItIs<talk::Get>>(at).await;
             let found = talk["messages"].as_array().unwrap().iter().find(|it| it["id"] == letter["id"]).unwrap();
             if !["queued", "received", "uncertain"].contains(&found["status"].as_str().unwrap()) {
                 return found.clone();

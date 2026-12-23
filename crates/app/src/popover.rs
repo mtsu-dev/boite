@@ -55,7 +55,9 @@ impl Popover<'_> {
                 ui.data_mut(|data| data.insert_temp(id, tall));
                 ui.ctx().request_discard("a popover of another height");
             }
-            let Some((name, order)) = self.foot else { return };
+            let Some((name, order)) = self.foot else {
+                return;
+            };
             let foot = ui.allocate_exact_size(vec2(wide, 40.0), Sense::hover()).0;
             ui.painter().hline(foot.x_range(), foot.top(), Theme::hairline(theme.border));
             let name = set.line(name, Theme::text(Face::Text, TEXT_META, theme.foreground), wide - 60.0);

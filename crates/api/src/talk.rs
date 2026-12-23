@@ -314,7 +314,3 @@ pub struct MergeBackParams {
     pub summary: String,
     pub request_id: String,
 }
-
-// For the callers that have not moved yet.
-pub type Of = ThreadParams;
-pub type PeerParams = MachineParams;

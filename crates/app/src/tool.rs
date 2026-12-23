@@ -6,6 +6,7 @@ use crate::{
     pictures::Picture,
     runs::Fold,
     sheet::{Look, Setter, Sheet, meta},
+    texts::{DENIED, Text},
     theme::{Face, RADIUS_SM, TEXT_BODY, Theme},
     words::Words,
     work::Source,
@@ -16,6 +17,9 @@ use api::{
     steps::Deed,
 };
 use egui::{Align2, Rect, pos2, vec2};
+
+const SHOW_ALL: Text = Text("Show all", "Tout afficher");
+const ALLOWED: Text = Text("Allowed by you", "Autorisé par vous");
 
 /// How many lines of an output or of a change are laid out until a person wants all of it.
 const GLANCE: usize = 12;
@@ -60,8 +64,8 @@ pub fn about(words: &Words, parts: &[Part], index: usize) -> About {
                 .rev()
                 .find_map(|part| if let Part::Tool(call) = part { Some(call) } else { None });
             let detail = match decision {
-                Some(Decision::Allow) => words.allowed,
-                Some(Decision::Deny) => words.denied,
+                Some(Decision::Allow) => words.say(ALLOWED),
+                Some(Decision::Deny) => words.say(DENIED),
                 None => "",
             };
             let name = call.and_then(subject).unwrap_or(tool_name).into();
@@ -110,7 +114,7 @@ pub fn title(call: &Tool) -> String {
 fn outcome(words: &Words, call: &Tool) -> String {
     let last = || call.output.as_deref().and_then(|output| output.lines().rev().find(|line| !line.trim().is_empty()));
     match (call.status, call.deed, &call.summary) {
-        (ToolStatus::Denied, ..) => words.denied.into(),
+        (ToolStatus::Denied, ..) => words.say(DENIED).into(),
         (_, Some(Deed::Edit), _) => String::new(),
         (_, _, Some(summary)) => summary.clone(),
         (ToolStatus::Done, Some(Deed::Read | Deed::Search | Deed::Web), None) => {
@@ -122,7 +126,9 @@ fn outcome(words: &Words, call: &Tool) -> String {
 
 /// The lines an edit took away and brought, in all of its files.
 pub fn change(part: &Part) -> Vec<(diff::Side, &str)> {
-    let Part::Tool(Tool { documents, .. }) = part else { return Vec::new() };
+    let Part::Tool(Tool { documents, .. }) = part else {
+        return Vec::new();
+    };
     let texts = documents.iter().filter_map(|document| match document {
         Document::Diff { old_text, new_text, .. } => Some((old_text, new_text)),
         Document::Markdown { .. } | Document::Image { .. } => None,
@@ -255,9 +261,9 @@ impl Card<'_> {
 
     fn more(&mut self) {
         let words = self.set.words;
-        let name = meta(self.set, words.show_all, self.set.theme.muted);
+        let name = meta(self.set, words.say(SHOW_ALL), self.set.theme.muted);
         let rect = Rect::from_min_size(pos2(0.0, self.sheet.size.y + 2.0), vec2(name.size().x + 16.0, 26.0));
-        self.sheet.press(rect, words.show_all, Look::Bare, Order::Fold(Fold::Output(self.from)));
+        self.sheet.press(rect, words.say(SHOW_ALL), Look::Bare, Order::Fold(Fold::Output(self.from)));
         self.sheet.mark(Align2::CENTER_CENTER, rect.center(), name);
     }
 }

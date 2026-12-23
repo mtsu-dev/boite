@@ -1,0 +1,139 @@
+//! What each event of the core becomes in the window: a line for each. One that has none is not for the window.
+
+use super::{Change, News, Request, Said, Which, readable};
+use crate::{facts::Fact, sending::Heard};
+use api::{
+    Event, Json, ThreadId, accounts, activity, asides, brain,
+    branches::{Restored, Truncated},
+    browser, composer, council, group, hooks, installs, keybindings, mcp, messages, mochis, permissions, projects,
+    providers, pulls, questions, settings, steps, talk, team,
+    threads::{self, Thread},
+    todos, trace, turns, update, windows, workflows,
+};
+use client::Told;
+use serde::de::DeserializeOwned;
+use std::{collections::HashMap, sync::LazyLock};
+
+impl News {
+    /// What an event says, or nothing when this window shows nothing of it.
+    pub fn hear(told: Told) -> Option<Self> {
+        static EVENTS: LazyLock<Events> = LazyLock::new(events);
+        EVENTS.0.get(&*told.name)?(told)
+    }
+}
+
+fn events() -> Events {
+    let mut events = Events::default();
+
+    // The conversations.
+    events.store(|threads::Created(row)| thread(&row));
+    events.store(|threads::Updated(row)| thread(&row));
+    events.store(|changed: threads::ProgressChanged| Change::Progress(changed));
+    events.store(|step: steps::Stepped| Change::Stepped(step));
+    events.window(|gone: threads::Removed| News::ThreadGone(gone.thread_id));
+    events.window(|changed: team::Changed| News::Stirred(changed.thread_id));
+
+    // What was said in the one on screen.
+    events.said(|messages::Started(message)| (message.head.thread_id, Said::Message(Box::new(message))));
+    events.said(|delta: messages::Delta| (delta.thread_id, Said::Delta(delta)));
+    events.said(|messages::PartChanged { thread_id, message_id, part_index, part }| {
+        Some((thread_id, Said::Part(message_id, part_index, Box::new(part.read().ok()?))))
+    });
+    events.said(|ended: messages::Completed| (ended.thread_id, Said::Ended(ended)));
+    events.said(|changed: threads::CommandsChanged| (changed.thread_id, Said::Commands(changed)));
+    events.said(|changed: threads::BackgroundChanged| (changed.thread_id, Said::Background(changed)));
+    events.said(|changed: activity::ActivityChanged| (changed.thread_id, Said::Activity(changed)));
+    events.said(|links: pulls::LinksChanged| (links.thread_id, Said::Pulls(links.pull_requests)));
+    events.window(|turns::Started(turn)| News::Turn(Box::new(turn)));
+    events.window(|turns::Finished(turn)| News::Turn(Box::new(turn)));
+    events.window(|Truncated(at)| News::Turned(at.thread_id));
+    events.window(|Restored(at)| News::Turned(at.thread_id));
+    events.window(|answer: asides::AsideAnswered| News::Aside(answer));
+    events.window(|composer::Updated(record)| News::from(Heard::Kept(record)));
+
+    // What waits on the person.
+    events.store(|permissions::Requested(asked)| Change::Asked(Request::Permission(asked)));
+    events.store(|done: permissions::Resolved| Change::Answered(Which::Permission(done.request_id)));
+    events.store(|questions::Asked(asked)| Change::Asked(Request::Question(Box::new(asked))));
+    events.store(|done: questions::Answered| Change::Answered(Which::Question(done.question_id)));
+
+    // The projects, the mochis and the agents.
+    events.window(|projects::Added(project)| News::Project(project));
+    events.window(|projects::Updated(project)| News::Project(project));
+    events.store(|gone: projects::Removed| Change::ProjectGone(gone.project_id));
+    events.store(|changed: projects::CategoriesChanged| Change::Categories(changed.categories));
+    events.window(|_: mochis::Changed| News::MochisChanged);
+    events.store(|accounts::Updated(account)| Change::Account(account));
+    events.store(|gone: accounts::Removed| Change::AccountGone(gone.account_id));
+    events.store(|login: accounts::Login| Change::Login(login));
+    events.window(|accounts::QuotasUpdated(quotas)| News::Learned(Fact::of::<accounts::Quotas>(Ok(quotas))));
+    events.store(|providers::Updated(all)| Change::Providers(readable(&all.loaded)));
+    events.store(|probed: providers::Probed| Change::models(probed.provider_id, &probed.models));
+    events.store(|at: installs::Progress| Change::Installing(at.provider_id, at.state));
+
+    // The settings.
+    events.store(|settings::Updated(settings)| Change::Settings(Box::new(settings)));
+    events.store(|keys: keybindings::Keybindings| Change::Keys(keys));
+    events.window(|update::Changed(status)| News::Learned(Fact::of::<update::Get>(Ok(status))));
+    events.page::<installs::UpdatesChanged>();
+    events.page::<mcp::Changed>();
+    events.page::<brain::Config>();
+    events.page::<hooks::Changed>();
+    events.page::<group::Updated>();
+    events.page::<group::Presence>();
+
+    // The panel.
+    events.panel::<workflows::Changed>();
+    events.panel::<todos::Updated>();
+    events.panel::<browser::Changed>();
+    events.panel::<windows::Changed>();
+    events.panel::<talk::Changed>();
+    events.panel::<council::Changed>();
+    events.panel::<trace::Started>();
+    events.panel::<trace::Exited>();
+    events
+}
+
+fn thread(row: &Json<Thread>) -> Option<Change> {
+    Some(Change::Thread(Box::new(row.read().ok()?)))
+}
+
+/// What to make of each, by its name. Nothing comes of one with a record that this build cannot read.
+#[derive(Default)]
+struct Events(HashMap<&'static str, Hear>);
+
+type Hear = Box<dyn Fn(Told) -> Option<News> + Send + Sync>;
+
+impl Events {
+    fn on<E: Event>(&mut self, hear: impl Fn(Told) -> Option<News> + Send + Sync + 'static) {
+        self.0.insert(E::NAME, Box::new(hear));
+    }
+
+    /// For the window, which does something about it.
+    fn window<E: Event + DeserializeOwned + 'static>(&mut self, news: fn(E) -> News) {
+        self.on::<E>(move |told| Some(news(told.read().ok()?)));
+    }
+
+    /// Only for the store.
+    fn store<E: Event + DeserializeOwned + 'static, C: Into<Option<Change>> + 'static>(&mut self, change: fn(E) -> C) {
+        self.on::<E>(move |told| change(told.read().ok()?).into().map(News::Store));
+    }
+
+    /// Only for the conversation it was said in.
+    fn said<E: Event + DeserializeOwned + 'static, S: Into<Option<(ThreadId, Said)>> + 'static>(
+        &mut self,
+        said: fn(E) -> S,
+    ) {
+        self.on::<E>(move |told| said(told.read().ok()?).into().map(|(thread, said)| News::Said(thread, said)));
+    }
+
+    /// A page of the settings asks again for what it shows.
+    fn page<E: Event>(&mut self) {
+        self.on::<E>(|_| Some(News::Stale));
+    }
+
+    /// Only a surface of the panel follows it, and reads it.
+    fn panel<E: Event>(&mut self) {
+        self.on::<E>(|told| Some(News::Told(told)));
+    }
+}

@@ -7,6 +7,7 @@ use super::{
 use crate::{
     app::{Order, View},
     order::State,
+    texts::{AT_WORK, NO_LONGER, Text},
 };
 use api::{
     resources::ProcessRecord,
@@ -15,6 +16,8 @@ use api::{
 use client::Told;
 use egui::Ui;
 
+const NO_PROCESSES: Text =
+    Text("This conversation started no process.", "Cette conversation n'a lancé aucun processus.");
 const MOST: usize = 400;
 
 #[derive(Default)]
@@ -34,8 +37,12 @@ impl Pane for Trace {
 
     fn told(&mut self, told: &Told, asks: &Asks) {
         let record = told.read().map(|Started(record)| record);
-        let Ok(record) = record.or_else(|_| told.read().map(|Exited(record)| record)) else { return };
-        let Some(Ok(known)) = self.known.as_mut().filter(|_| record.thread_id == asks.thread) else { return };
+        let Ok(record) = record.or_else(|_| told.read().map(|Exited(record)| record)) else {
+            return;
+        };
+        let Some(Ok(known)) = self.known.as_mut().filter(|_| record.thread_id == asks.thread) else {
+            return;
+        };
         match known.iter_mut().find(|one| (one.pid, one.started_at) == (record.pid, record.started_at)) {
             Some(one) => *one = record,
             None => known.push(record),
@@ -52,13 +59,15 @@ impl Pane for Trace {
         self.page.show(ui, view, self.revision, orders, |rows| {
             let known = match &self.known {
                 Some(Ok(known)) => known,
-                other => return rows.missing(other.as_ref().and_then(|known| known.as_ref().err())),
+                other => {
+                    return rows.missing(other.as_ref().and_then(|known| known.as_ref().err()));
+                }
             };
             if known.is_empty() {
-                return rows.none(words.no_processes());
+                return rows.none(words.say(NO_PROCESSES));
             }
             let (mut running, mut over): (Vec<_>, Vec<_>) = known.iter().partition(|one| one.exited_at.is_none());
-            for (name, all) in [(words.at_work(), &mut running), (words.no_longer(), &mut over)] {
+            for (name, all) in [(words.say(AT_WORK), &mut running), (words.say(NO_LONGER), &mut over)] {
                 all.sort_by_key(|one| std::cmp::Reverse(one.started_at.0));
                 if !all.is_empty() && rows.section(name, all.len()) {
                     all.iter().for_each(|one| process(rows, view, one));

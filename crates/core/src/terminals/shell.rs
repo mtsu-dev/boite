@@ -1,10 +1,10 @@
 //! The shell of this machine: how it starts, how it marks its prompts, where it keeps its commands.
 
-use crate::{App, error::Result};
+use crate::{App, agent, error::Result};
 use api::terminals::{Shell, ShellKind};
 use host::{Size, Spec};
 use std::{
-    fs,
+    env, fs,
     io::{Read, Seek, SeekFrom},
     iter,
     path::{Path, PathBuf},
@@ -47,14 +47,11 @@ pub fn spec(app: &App, size: Size) -> Result<(Spec, Shell)> {
         }
         (ShellKind::Posix | ShellKind::Cmd, _) => false,
     };
-    let env = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
-    let spec = Spec {
-        program: program.to_string_lossy().into_owned(),
-        args,
-        env: env.map(|(name, value)| (name.into(), Some(value.into()))).into(),
-        terminal: Some(size),
-        ..Spec::default()
-    };
+    let looks = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+    let mut env = agent::command(app, env::var_os("PATH").unwrap_or_default())?;
+    env.extend(looks.map(|(name, value)| (name.into(), Some(value.into()))));
+    let spec =
+        Spec { program: program.to_string_lossy().into_owned(), args, env, terminal: Some(size), ..Spec::default() };
     Ok((spec, Shell { name, kind, integrated }))
 }
 

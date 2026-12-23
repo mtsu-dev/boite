@@ -7,6 +7,7 @@ use crate::{
     said::Scene,
     sheet::{Look, Sheet, meta},
     store::Conversation,
+    texts::Text,
     theme::{Face, TEXT_META, Theme, icon},
     tool,
     work::Source,
@@ -17,6 +18,10 @@ use api::{
     steps::Deed,
 };
 use egui::{Align2, Rect, pos2};
+
+const SHOW_DIFF: Text = Text("Show diff", "Voir le diff");
+const HIDE_DIFF: Text = Text("Hide diff", "Masquer le diff");
+const CHANGED_FILES: Text = Text("Changed files", "Fichiers modifiés");
 
 /// A file a turn changed: how many lines came and went, and the calls that did it.
 pub struct Edit<'a> {
@@ -72,7 +77,7 @@ pub fn show(scene: &Scene, sheet: &mut Sheet, turn: TurnId, edits: &[Edit], widt
     let Scene { set, folds, .. } = *scene;
     let (theme, words) = (set.theme, set.words);
     let whole = folds.contains(&Fold::Diff(turn));
-    let name = if whole { words.hide_diff } else { words.show_diff };
+    let name = if whole { words.say(HIDE_DIFF) } else { words.say(SHOW_DIFF) };
     let said = meta(set, name, theme.muted);
     let button = Rect::from_min_max(pos2(width - said.size().x - 42.0, 1.0), pos2(width, LINE - 1.0));
     sheet.press(button, name, Look::Bare, Order::Fold(Fold::Diff(turn)));
@@ -82,7 +87,12 @@ pub fn show(scene: &Scene, sheet: &mut Sheet, turn: TurnId, edits: &[Edit], widt
     let all = diff::tally(set, all);
     let place =
         Rect::from_min_max(pos2(button.left() - all.size().x - 17.0, 1.0), pos2(button.left() - 1.0, LINE - 1.0));
-    sheet.press(place, format!("{} {}", words.changed_files, all.text()), Look::Bare, Order::Fold(Fold::Files(turn)));
+    sheet.press(
+        place,
+        format!("{} {}", words.say(CHANGED_FILES), all.text()),
+        Look::Bare,
+        Order::Fold(Fold::Files(turn)),
+    );
     sheet.mark(Align2::CENTER_CENTER, place.center(), all);
     if !whole && !folds.contains(&Fold::Files(turn)) {
         return;

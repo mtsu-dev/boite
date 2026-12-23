@@ -121,6 +121,3 @@ pub struct PoolCredit {
     #[serde(default, skip_serializing_if = "none")]
     pub resets_at: Option<Time>,
 }
-
-// For the callers that have not moved yet.
-pub type QuotasParams = Refresh;

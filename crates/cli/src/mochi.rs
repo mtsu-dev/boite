@@ -1,5 +1,7 @@
 //! `boite mochi`: what the agent of a mochi does with its memory, its open list, its routines and its desk.
 
+pub mod triggers;
+
 use crate::{
     boite::{Boite, Said, word},
     settings::{NEXT, reason, typed},
