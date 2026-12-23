@@ -1023,11 +1023,12 @@ Android Studio and Xcode. A device paired with Boite is another thing:
 
 - `sdk.rs` finds the tools and lists what there is. Nothing is remembered between
   two lists: the tools know, and a phone is unplugged at any time.
-- `boot.rs` starts an emulator, which is a child of the host. It says it is ready
-  once Android has booted and its unlock screen is gone. A device that is starting
-  belongs to nobody: whoever opens it next waits for the same boot.
-- What a conversation shows is in memory only (`Mobiles`). A device goes on
-  without Boite, and a stopped emulator is only one that somebody asked to stop.
+- `boot.rs` starts an emulator, which is a child of the host. It is ready once
+  Android says that it has booted. A device that is starting belongs to nobody:
+  whoever opens it next waits for the same boot.
+- What a conversation shows is in memory only (`Mobiles`). A device goes on when
+  none shows it any more, until somebody asks to power it off. An emulator ends
+  with the core that started it too.
 - A picture goes out once: its name comes from its bytes and its size, and whoever
   has that name is told `unchanged`. Two who look within the same moment share one.
 - The live stream (`film.rs`) is scrcpy, whose server is the file pinned in
