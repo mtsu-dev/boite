@@ -72,7 +72,7 @@ export function install(pi, setting, deps) {
     return taken;
   }
   function details(taken) {
-    return { ...(taken.result.details ?? {}), [MARKER]: true };
+    return { ...taken.result.details, [MARKER]: true };
   }
 
   pi.on('turn_end', async (event, ctx) => {
