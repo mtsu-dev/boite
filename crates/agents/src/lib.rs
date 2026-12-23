@@ -35,6 +35,7 @@ pub use deeds::describe;
 pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
 pub use look::{Look, Seen, Step};
 pub use protected::Machine;
+pub use read::task;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use session::{Bridge, Compaction, Env, Launch, Protected, Server, Session, TOKEN};

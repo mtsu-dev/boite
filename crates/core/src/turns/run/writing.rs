@@ -9,6 +9,7 @@ use crate::{
     secrets::mask::{Known, Mask},
     steps,
     store::{Db, Tx},
+    tasks,
     team::native,
     titles,
     turns::alone,
@@ -218,11 +219,13 @@ impl Run {
         }
         agents::describe(&mut tool);
         self.put(tx, place, &Part::Tool(tool.clone()))?;
-        if tool.status == ToolStatus::Done
-            && tool.name == alone::WAKE
-            && let Some(turn) = self.turn
-        {
-            alone::ask(tx, self.thread, turn, &tool.input)?;
+        if tool.status == ToolStatus::Done {
+            if is_new_end {
+                tasks::follow(tx, self.thread, &tool)?;
+            }
+            if let Some(turn) = self.turn.filter(|_| tool.name == alone::WAKE) {
+                alone::ask(tx, self.thread, turn, &tool.input)?;
+            }
         }
         let writing = self.writing(tx)?;
         writing.unseen.remove(&id);

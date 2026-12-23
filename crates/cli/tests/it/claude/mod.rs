@@ -6,6 +6,7 @@
 mod changes;
 mod copies;
 mod hooks;
+mod lists;
 mod sessions;
 mod starts;
 
