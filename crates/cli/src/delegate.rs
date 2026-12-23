@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use api::{
     ThreadId, Time,
-    council::{List as Councils, ListParams as CouncilsParams, Status},
+    council::{AboutParams as CouncilsParams, List as Councils, Status},
     team::{
         CONVERSATION, Get, ListModels, MemberParams, ModelsParams, OWNER_DEFAULT, ReadResult, ResultParams, ResumeTeam,
         Send, SendParams, Settlement, Spawn, StopTeam, Wait, WaitParams,
