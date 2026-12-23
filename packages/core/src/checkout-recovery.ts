@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, unlinkSync, type BigIntStats } from 'node:fs';
-import { open, readdir, readlink, rename, rm, rmdir, unlink, type FileHandle } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { open, readdir, readlink, rename, rmdir, unlink, type FileHandle } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { WorktreeRecovery } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { keyOf } from './checkouts.ts';
+import { removeDir } from './fs-retry.ts';
 import { excludeRecoveryWriters, restoreRecoveryName } from './platform/recovery-file.ts';
 
 export interface CheckoutGitResult { code: number; stdout: string; stderr: string }
@@ -13,6 +13,8 @@ export type CheckoutGit = (args: string[], indexFile?: string) => Promise<Checko
 
 const INVENTORY = 'checkout-recoveries';
 const CAPTURE_PREFIX = '.boite-compacting-';
+/** Git's side of the comparison, beside `saved`: a Git confined to its repository cannot write to the system's temporary folder. */
+const comparedAt = (saved: string) => join(dirname(saved), 'boite-recovery-git');
 
 export function listCheckoutRecoveries(core: Core): WorktreeRecovery[] {
   const entries = (core.journal.getSetting(INVENTORY) as WorktreeRecovery[] | undefined) ?? [];
@@ -44,11 +46,16 @@ async function committedBlobs(git: CheckoutGit, commit: string): Promise<Map<str
   const blobs = new Map<string, Blob>();
   const tree = await git(['--no-replace-objects', 'ls-tree', '-r', '-z', '--full-tree', commit]).catch(() => null);
   if (tree === null || tree.code !== 0 || tree.stderr) return blobs;
+  // A tree names its blobs whether or not the repository can still give them back, and a saved file may then be the last copy.
+  // This reads every blob, lists the ones the repository lacks without fetching them, and reports a damaged one as an error.
+  const lacking = await git(['--no-replace-objects', 'rev-list', '--quiet', '--verify-objects', '--no-walk', '--missing=print', commit]).catch(() => null);
+  if (lacking === null || lacking.code !== 0 || lacking.stderr) return blobs;
+  const missing = new Set(lacking.stdout.split('\n'));
   for (const row of tree.stdout.split('\0')) {
     const match = /^(100644|100755|120000) blob ([a-f0-9]{40}|[a-f0-9]{64})\t([\s\S]+)$/.exec(row);
     // The process wrapper decodes Git output as UTF-8. An undecodable name
     // could be confused with a different path when passed back to Git.
-    if (match && !match[3]!.includes('\ufffd')) blobs.set(match[3]!, { mode: match[1]!, oid: match[2]! });
+    if (match && !match[3]!.includes('\ufffd') && !missing.has(`?${match[2]!}`)) blobs.set(match[3]!, { mode: match[1]!, oid: match[2]! });
   }
   return blobs;
 }
@@ -69,7 +76,19 @@ function stillSame(path: string, before: BigIntStats): boolean {
 
 type GitComparison = (file: FileHandle, name: string) => Promise<boolean>;
 
-async function discardIdentical(path: string, blob: Blob, name: string, comparison: GitComparison | null): Promise<boolean> {
+async function hashesTo(file: FileHandle, size: bigint, blob: Blob): Promise<boolean> {
+  const hash = blobHash(blob, size);
+  const bytes = Buffer.allocUnsafe(64 * 1024);
+  // Explicit offsets leave the handle at the start for a later comparison.
+  for (let at = 0; ;) {
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, at);
+    if (bytesRead === 0) return hash.digest('hex') === blob.oid;
+    hash.update(bytes.subarray(0, bytesRead));
+    at += bytesRead;
+  }
+}
+
+async function discardIdentical(path: string, blob: Blob, name: string, comparison: GitComparison): Promise<boolean> {
   const parent = dirname(path);
   const entry = lstatSync(path, { bigint: true });
   if (entry.isSymbolicLink() && blob.mode === '120000') {
@@ -80,7 +99,7 @@ async function discardIdentical(path: string, blob: Blob, name: string, comparis
     unlinkSync(path);
     return true;
   }
-  if (comparison === null || !entry.isFile() || blob.mode === '120000') return false;
+  if (!entry.isFile() || blob.mode === '120000') return false;
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const guard = excludeRecoveryWriters(path, file.fd);
@@ -89,7 +108,9 @@ async function discardIdentical(path: string, blob: Blob, name: string, comparis
       const before = await file.stat({ bigint: true });
       if (!before.isFile() || !canUnlink(path, parent, before) || !guard.held()) return false;
       if (process.platform !== 'win32' && ((before.mode & 0o100n) !== 0n) !== (blob.mode === '100755')) return false;
-      if (!await comparison(file, name) || !canUnlink(path, parent, before) || !guard.held()) return false;
+      // Bytes the commit itself holds are safe whatever Git would write at this path. Only a converted file needs Git.
+      if (!await hashesTo(file, before.size, blob) && !await comparison(file, name)) return false;
+      if (!canUnlink(path, parent, before) || !guard.held()) return false;
       unlinkSync(path);
       return true;
     } finally { guard.release(); }
@@ -105,42 +126,34 @@ function isPhysicalPath(path: string): boolean {
   catch { return false; }
 }
 
-async function compactEntry(root: string, path: string, blob: Blob, name: string, comparison: GitComparison | null): Promise<void> {
+async function compactEntry(path: string, captured: string, blob: Blob, name: string, comparison: GitComparison): Promise<void> {
   if (!isPhysicalPath(dirname(path))) return;
-  const capture = mkdtempSync(join(root, CAPTURE_PREFIX));
-  const captured = join(capture, name);
-  try {
-    if (dirname(captured) !== capture) mkdirSync(dirname(captured), { recursive: true });
-    if (!isPhysicalPath(dirname(path)) || !isPhysicalPath(dirname(captured))) return;
-    const parent = lstatSync(dirname(path), { bigint: true });
-    renameSync(path, captured);
-    const sameParent = () => isPhysicalPath(dirname(path)) && sameIdentity(parent, lstatSync(dirname(path), { bigint: true }));
-    if (!sameParent()) return;
-    const discarded = await discardIdentical(captured, blob, name, comparison).catch(() => false);
-    if (discarded || !sameParent() || !isPhysicalPath(dirname(captured))) return;
-    restoreRecoveryName(captured, path);
-  } finally {
-    for (let dir = dirname(captured); isPhysicalPath(dir); dir = dirname(dir)) {
-      if (!await rmdir(dir).then(() => true, () => false) || dir === capture) break;
-    }
-  }
+  mkdirSync(dirname(captured), { recursive: true });
+  if (!isPhysicalPath(dirname(path)) || !isPhysicalPath(dirname(captured)) || lstatSync(captured, { throwIfNoEntry: false })) return;
+  const parent = lstatSync(dirname(path), { bigint: true });
+  renameSync(path, captured);
+  const sameParent = () => isPhysicalPath(dirname(path)) && sameIdentity(parent, lstatSync(dirname(path), { bigint: true }));
+  if (!sameParent()) return;
+  const discarded = await discardIdentical(captured, blob, name, comparison).catch(() => false);
+  if (discarded || !sameParent() || !isPhysicalPath(dirname(captured))) return;
+  restoreRecoveryName(captured, path);
 }
 
-async function compact(root: string, dir: string, blobs: Map<string, Blob>, comparison: GitComparison | null): Promise<void> {
+/** `capture` mirrors the folders under `root`. What stays there lost its name to another file. */
+async function compact(root: string, capture: string, dir: string, blobs: Map<string, Blob>, comparison: GitComparison): Promise<void> {
   if (!isPhysicalPath(dir)) return;
+  const held = join(capture, relative(root, dir));
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (entry.name.startsWith(CAPTURE_PREFIX)) continue;
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) await compact(root, path, blobs, comparison);
+    if (entry.isDirectory()) await compact(root, capture, path, blobs, comparison);
     else {
       const name = relative(root, path).split(sep).join('/');
       const blob = blobs.get(name);
-      if (blob !== undefined && (comparison !== null || blob.mode === '120000')) {
-        await compactEntry(root, path, blob, name, comparison).catch(() => undefined);
-      }
+      if (blob !== undefined) await compactEntry(path, join(held, entry.name), blob, name, comparison).catch(() => undefined);
     }
   }
-  if (isPhysicalPath(dir)) await rmdir(dir).catch(() => undefined);
+  for (const empty of [held, dir]) if (isPhysicalPath(empty)) await rmdir(empty).catch(() => undefined);
 }
 
 async function sameFileBytes(file: FileHandle, restored: string): Promise<boolean> {
@@ -174,7 +187,7 @@ async function gitComparison(git: CheckoutGit, commit: string, temporary: string
   if (admin.code !== 0 || admin.stderr || !isAbsolute(dir)) return null;
   const index = join(temporary, 'index');
   const checkout = join(temporary, 'checkout');
-  mkdirSync(checkout);
+  mkdirSync(checkout, { recursive: true });
   const options = ['--no-replace-objects', '--literal-pathspecs', `--git-dir=${dir}`,
     '-C', checkout, `--work-tree=${checkout}`,
     '-c', 'core.fsmonitor=false', '-c', 'core.sparseCheckout=false', '-c', 'core.splitIndex=false'];
@@ -208,13 +221,12 @@ async function compactRecovery(saved: string, git: CheckoutGit, commit: string |
   const root = join(realpathSync.native(dirname(saved)), 'saved');
   const blobs = await committedBlobs(git, commit);
   if (blobs.size === 0) return;
-  const temporary = mkdtempSync(join(tmpdir(), 'boite-recovery-git-'));
-  try {
-    const comparison = await gitComparison(git, commit, temporary).catch(() => null);
-    await compact(root, root, blobs, comparison);
-  } finally {
-    await rm(temporary, { recursive: true, force: true }).catch(() => undefined);
-  }
+  let prepared: Promise<GitComparison | null> | undefined;
+  const comparison: GitComparison = async (file, name) => {
+    const compare = await (prepared ??= gitComparison(git, commit, comparedAt(root)).catch(() => null));
+    return compare !== null && await compare(file, name);
+  };
+  await compact(root, mkdtempSync(join(root, CAPTURE_PREFIX)), root, blobs, comparison);
 }
 
 /** Publish only after Git has dropped its registration and the pointer is gone. */
@@ -223,8 +235,15 @@ export async function finishCheckoutRecovery(core: Core, recovery: WorktreeRecov
   const temporary = dirname(saved);
   const manifest = join(temporary, 'recovery.json');
   const writing = `${manifest}.tmp`;
+  const compared = comparedAt(saved);
+  const clear = () => removeDir(compared, message => core.log('warn', message, { source: 'worktrees' }));
+  // A cleanup that stopped during its comparison left this folder.
+  await clear();
   if (existsSync(saved) && !existsSync(manifest)) {
-    if (git !== undefined) await compactRecovery(saved, git, recovery.commit).catch(() => undefined);
+    if (git !== undefined) {
+      await compactRecovery(saved, git, recovery.commit).catch(() => undefined);
+      await clear();
+    }
     if (existsSync(saved)) {
       if (existsSync(writing)) await unlink(writing);
       const file = await open(writing, 'wx');
@@ -238,6 +257,7 @@ export async function finishCheckoutRecovery(core: Core, recovery: WorktreeRecov
   if (existsSync(saved)) indexRecovery(core, recovery);
   else if (git !== undefined) {
     for (const file of [manifest, writing]) if (existsSync(file)) await unlink(file);
-    if (existsSync(temporary)) await rmdir(temporary);
+    // Another process can still hold the comparison's folder: no saved file is left in there to protect.
+    if (existsSync(temporary) && !existsSync(compared)) await rmdir(temporary);
   }
 }

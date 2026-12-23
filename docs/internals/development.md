@@ -358,15 +358,19 @@ or **retires** it (folder only, the branch keeps every commit and
   when removed, so a process with an open directory handle can still leave a
   file that stops cleanup. Boite restores that checkout, or recovers the
   recorded move on the next open after a crash. Once Git has removed its
-  registration, Boite moves each candidate to a private directory and
-  compares it byte for byte with the content Git checks out from the recorded
-  commit with Git's built-in conversions, including line endings. Paths with
-  a filter attribute keep their captured bytes because external filters can
-  produce different output at the original checkout path. Regular files also
+  registration, Boite moves each candidate to a private directory and hashes
+  it: a file whose bytes are the blob the recorded commit holds at that path is
+  safe. Git first reads every blob of that commit: a file whose blob is missing
+  stays, and a damaged one keeps the whole copy. Any other file is compared byte
+  for byte with the content Git checks out from that commit with Git's built-in
+  conversions, including line endings, in a folder beside `saved`: a Git
+  confined to its repository cannot write to the system's temporary folder.
+  Paths with a filter attribute keep such bytes because external filters can
+  produce different output at the original checkout path. Converted files also
   stay when the original Git config or attribute sources cannot be established
   in the comparison, such as with checkout-specific config, conditional
   includes or a custom attributes file. Boite discards a regular file only
-  while the filesystem excludes writers and the comparison succeeds. A file
+  while the filesystem excludes writers and the file matches. A file
   that stays open for writing can still receive edits after cleanup returns.
   Files with differences, open writers or unverifiable contents remain in
   the sibling directory's `saved` folder. If the original name is already
