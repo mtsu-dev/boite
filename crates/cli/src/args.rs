@@ -42,54 +42,48 @@ enum Takes {
 }
 
 /// The options that every command knows, and takes or leaves: one that means nothing to it is no mistake.
-const EVERYWHERE: &[(&str, Takes)] = {
-    use Takes::{Nothing, Number, Text};
-    &[
-        ("--json", Nothing),
-        ("--thread", Text),
-        ("--data-dir", Text),
-        ("--core", Text),
-        ("--channel", Text),
-        ("--multiple", Nothing),
-        ("--worktree", Nothing),
-        ("--wait", Nothing),
-        ("--archived", Nothing),
-        ("--skip", Nothing),
-        ("--refresh", Nothing),
-        ("--decide", Nothing),
-        ("--timeout", Number),
-        ("--last", Number),
-        ("--before", Number),
-        ("--offset", Number),
-        ("--limit", Number),
-        ("--level", Text),
-        ("--request-id", Text),
-        ("--title", Text),
-        ("--open", Text),
-        ("--name", Text),
-        ("--not-done", Text),
-        ("--review", Text),
-        ("--project", Text),
-        ("--why", Text),
-        ("--domain", Text),
-        ("--instructions-file", Text),
-        ("--picture", Text),
-        ("--machine", Text),
-        ("--entry", Text),
-        ("--model", Text),
-        ("--effort", Text),
-        ("--account", Text),
-        ("--speed", Text),
-        ("--profile", Text),
-        ("--mochi", Text),
-        ("--context", Text),
-        ("--keep", Text),
-        ("--drop", Text),
-        ("--tools", Text),
-        ("--rules", Text),
-        ("--rules-file", Text),
-    ]
-};
+const EVERYWHERE: [(Takes, &[&str]); 3] = [
+    (
+        Takes::Nothing,
+        &["--json", "--multiple", "--worktree", "--wait", "--archived", "--skip", "--refresh", "--decide"],
+    ),
+    (Takes::Number, &["--timeout", "--last", "--before", "--offset", "--limit"]),
+    (
+        Takes::Text,
+        &[
+            "--thread",
+            "--data-dir",
+            "--core",
+            "--channel",
+            "--level",
+            "--request-id",
+            "--title",
+            "--open",
+            "--name",
+            "--not-done",
+            "--review",
+            "--project",
+            "--why",
+            "--domain",
+            "--instructions-file",
+            "--picture",
+            "--machine",
+            "--entry",
+            "--model",
+            "--effort",
+            "--account",
+            "--speed",
+            "--profile",
+            "--mochi",
+            "--context",
+            "--keep",
+            "--drop",
+            "--tools",
+            "--rules",
+            "--rules-file",
+        ],
+    ),
+];
 
 /// Those of one family or of some of its commands, those that nothing follows, and those that a value does.
 const OF_SOME: &[(&str, &[&str], &[&str])] = &[
@@ -231,7 +225,7 @@ impl Args {
     }
 
     fn takes(&self, name: &str) -> Option<Takes> {
-        let everywhere = EVERYWHERE.iter().find(|(known, _)| *known == name).map(|(_, takes)| *takes);
+        let everywhere = EVERYWHERE.iter().find(|(_, names)| names.contains(&name)).map(|(takes, _)| *takes);
         let action = self.words.get(1).map_or("", String::as_str);
         let is_of = |own: &str| match own.split_once(' ') {
             Some((family, actions)) => family == self.family() && actions.split('|').any(|own| own == action),

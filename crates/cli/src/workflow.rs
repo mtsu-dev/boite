@@ -80,7 +80,7 @@ async fn begin(boite: Boite, plan: Value) -> Result<Said> {
     let asked = StartParams { thread_id: boite.thread()?, plan, request_id: boite.request_id() };
     let run = boite.call::<Start>(asked).await?;
     // A panel that nobody can open takes nothing from the run.
-    let shown = show::open(&boite, Surface::Workflow { run_id: Some(run.id.to_string()) }).await;
+    let shown = show::reveal(&boite, Surface::Workflow { run_id: Some(run.id.to_string()) }).await;
     let mut lines = lines(&run);
     lines.push(format!("shown to the user: {}", if shown.is_ok_and(|panel| panel.shown) { "yes" } else { "no" }));
     lines.push(

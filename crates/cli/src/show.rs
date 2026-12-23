@@ -19,12 +19,12 @@ pub fn from_here(path: &str) -> Result<String> {
     Ok(env::current_dir()?.join(path).to_string_lossy().into_owned())
 }
 
-pub async fn open(boite: &Boite, surface: Surface) -> Result<Shown> {
+pub async fn reveal(boite: &Boite, surface: Surface) -> Result<Shown> {
     boite.call::<Open>(OpenParams { thread_id: boite.thread()?, surface }).await
 }
 
 pub async fn panel(boite: &Boite, surface: Surface) -> Result<Said> {
-    let shown = open(boite, surface).await?;
+    let shown = reveal(boite, surface).await?;
     let line =
         if shown.shown { "shown: yes" } else { "shown: no, nobody is watching this thread; it is queued on its panel" };
     Said::new([line.into()], &shown)
