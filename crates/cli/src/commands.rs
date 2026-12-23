@@ -5,7 +5,7 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
+    browser, council, delegate, design, desktop, logs, mcp, mochi, place, projects, pulls, report, resident, secrets,
     settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -205,6 +205,7 @@ const COMMANDS: &[Command] = commands! {
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
     "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
+    "mcp" "" [] mcp::run, "some of these commands as the tools of an MCP server on standard input and output, for an agent";
     "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
 };
 

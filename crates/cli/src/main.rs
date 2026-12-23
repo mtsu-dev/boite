@@ -11,6 +11,7 @@ mod delegate;
 mod design;
 mod desktop;
 mod logs;
+mod mcp;
 mod mochi;
 mod place;
 mod projects;
