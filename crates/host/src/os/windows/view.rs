@@ -246,7 +246,7 @@ mod tests {
     };
     use crate::windows::Trouble;
     use std::{
-        process,
+        env, process,
         ptr::{null, null_mut},
         thread,
         time::{Duration, Instant},
@@ -303,12 +303,15 @@ mod tests {
     fn the_system_has_the_picture_of_a_window_that_draws_none() {
         /// It is all white.
         const SS_WHITERECT: u32 = 6;
+        // One beside all screens is never drawn, and stays black.
+        if env::var_os("CI").is_none() {
+            return eprintln!("skipped: it shows a window, which is for a machine nobody sits at");
+        }
         let class = wide("STATIC");
-        // SAFETY: the window is ours, beside all screens, and drawn before it is looked at.
+        // SAFETY: the window is ours, and drawn before it is looked at.
         let id = unsafe {
             let (style, none) = (WS_POPUP | SS_WHITERECT, null_mut());
-            let id =
-                CreateWindowExW(0, class.as_ptr(), null(), style, -9000, -9000, 200, 100, none, none, none, null());
+            let id = CreateWindowExW(0, class.as_ptr(), null(), style, 40, 40, 200, 100, none, none, none, null());
             assert!(!id.is_null());
             ShowWindow(id, SW_SHOWNOACTIVATE);
             UpdateWindow(id);
