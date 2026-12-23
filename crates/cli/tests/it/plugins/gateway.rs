@@ -63,6 +63,11 @@ fn answer(stream: TcpStream, version: &str) {
             "/health" => (200, json!({ "status": "ok", "version": version })),
             "/admin/api/summary" => {
                 let count = fs::read_to_string("in-flight").unwrap_or_default();
+                if count == "busy" {
+                    // It has no time to answer, once.
+                    return fs::write("in-flight", "1").unwrap();
+                }
+                fs::write("in-flight-said", &count).unwrap();
                 (200, json!({ "in_flight": count.trim().parse().unwrap_or(0) }))
             }
             "/admin/api/clients" => {
@@ -160,10 +165,11 @@ async fn a_gateway_serves_the_agents_of_this_machine() {
     list("1.1.0");
     let core = online(&folder, &internet, Some(own.clone())).await;
     becomes(&core, "running").await;
-    write(&home, "in-flight", "1");
+    write(&home, "in-flight", "busy");
     core.ask::<Install>(json!({ "id": "douane" })).await;
     let waiting = becomes(&core, "updating").await;
     assert_eq!(waiting["error"], "douane 1.1.0 starts once the requests in flight end");
+    soon("it is asked again", async || read("in-flight-said") == "1").await;
     write(&home, "in-flight", "0");
     assert_eq!(settled(&core, "douane").await["version"], "1.1.0");
     let newer = becomes(&core, "running").await;
@@ -230,8 +236,9 @@ async fn the_logins_of_this_machine_move_into_it() {
     core.ask::<Add>(json!({ "providerId": "opencode", "label": "Own", "useDefaultLocation": true })).await;
     let nowhere = core.ask::<MovePlan>(json!({ "target": "plugin" })).await;
     assert_eq!((nowhere.origin, nowhere.management_token), (None, false));
-    let refused = core.refused::<Move>(json!({ "ids": ["x"], "target": "plugin" })).await.message;
-    assert_eq!(refused, "start the Douane plugin first: moving logins needs it running");
+    let refused = core.refused::<Move>(json!({ "ids": ["x"], "target": "plugin" })).await;
+    assert_eq!(refused.message, "start the Douane plugin first: moving logins needs it running");
+    assert_eq!(refused.data, Some(json!({ "field": "target", "expected": "a running Douane plugin" })));
     core.ask::<Install>(json!({ "id": "douane" })).await;
     let port = becomes(&core, "running").await["port"].clone();
     let home = folder.data().join("douane");
@@ -267,8 +274,9 @@ async fn the_logins_of_this_machine_move_into_it() {
         asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         asked
     };
-    let refused = core.refused::<Move>(asked(json!({}))).await.message;
-    assert!(refused.ends_with("(HTTP 401): enter its management token"), "{refused}");
+    let refused = core.refused::<Move>(asked(json!({}))).await;
+    assert!(refused.message.ends_with("(HTTP 401): enter its management token"), "{refused:?}");
+    assert_eq!(refused.data, Some(json!({ "field": "managementToken" })));
     let moved = async |more: Value| {
         let outcomes = core.ask::<Move>(asked(more)).await.outcomes;
         let line = |one: &api::gateway::Outcome| {

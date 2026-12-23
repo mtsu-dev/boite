@@ -103,6 +103,9 @@ function alone(folder: string, plays: boolean): Record<string, string> {
     HOME: join(folder, 'home'),
     TMPDIR: join(folder, 'tmp'),
     LANG: 'C.UTF-8',
+    // The Rust core has none in it, and would download one for each test that has a plugin run. It is not the one above:
+    // a plugin does not have the variables of its test.
+    BOITE_BUN: process.execPath,
     ...(isTypeScript ? {} : { BOITE_TEST_CORE: resolve(values.core), BOITE_TEST_PIDS: join(folder, 'pids') }),
     ...(values.cli === undefined ? {} : { BOITE_TEST_CLI: resolve(values.cli) }),
     ...(values.wire === undefined ? {} : { BOITE_TEST_WIRE: resolve(values.wire) }),

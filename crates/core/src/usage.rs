@@ -19,6 +19,7 @@ use api::{
     turns::{Turn, Usage},
     usage::{Detail, Get, History, MOST_EDGES, MOST_TURNS, OfThread, Spender, Spent, ThreadParams, Totals},
 };
+use serde_json::json;
 use std::{collections::HashMap, sync::Arc};
 use sums::{Models, Sorted, Sums, Total, add, over};
 use tokio::task::spawn_blocking;
@@ -204,7 +205,9 @@ impl Spending<'_> {
         match (self.db.find::<Thread>(id)?, self.db.one::<String>(deleted, (id, self.is_guest))?) {
             (Some(thread), _) => Ok(thread),
             (None, Some(deleted)) => Ok(serde_json::from_str(&deleted)?),
-            (None, None) => Err(Error::missing("conversation", id)),
+            (None, None) => {
+                Err(Error::Gone(format!("unknown thread {id}"), json!({ "field": "threadId", "threadId": id })))
+            }
         }
     }
 }

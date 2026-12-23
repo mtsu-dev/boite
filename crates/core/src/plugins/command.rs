@@ -31,11 +31,12 @@ pub async fn run(Ctx { app, caller, .. }: Ctx, asked: RunParams) -> Result<Ran> 
     }
     if args.len() > ARGS || args.iter().any(|arg| arg.len() > LONGEST || arg.contains('\0')) {
         let most = format!("plugin command args must be at most {ARGS} strings of at most 32 KB, no NUL");
-        return Err(Error::Invalid(most));
+        return Err(Error::Wrong(most, json!({ "field": "args" })));
     }
     if !Path::new(&cwd).is_absolute() || !Path::new(&cwd).is_dir() {
         let expected = "plugin command cwd must be an absolute path to an existing directory";
-        return Err(Error::Invalid(format!("{expected}, got {}", json!(cwd))));
+        let data = json!({ "field": "cwd", "expected": "an absolute directory" });
+        return Err(Error::Wrong(format!("{expected}, got {}", json!(cwd)), data));
     }
     let id = whose(app, &name)?;
     let plugin = shown::usable(app, &id)?;

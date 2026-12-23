@@ -1,6 +1,6 @@
 //! The models Claude Code lists as it starts.
 
-use super::ULTRATHINK;
+use super::{ULTRATHINK, name};
 use crate::read::list;
 use api::providers::{Alias, Choice, Efforts, Model};
 use serde_json::Value;
@@ -26,7 +26,7 @@ pub fn listed(rows: &[Value]) -> Vec<Model> {
 /// A model of Claude's under its own id. It answers to `claude/<id>` too, what a gateway calls it and what an older
 /// Boite kept.
 pub fn canonical(mut model: Model) -> Model {
-    let id = own_id(&model.id).to_string();
+    let id = name(&model.id).to_string();
     if id.starts_with("claude-") && !id.contains('/') {
         let other = format!("claude/{id}");
         model.id = id;
@@ -35,11 +35,6 @@ pub fn canonical(mut model: Model) -> Model {
         }
     }
     model
-}
-
-/// `claude-opus-5-6` of `claude/claude-opus-5-6`. Any other name stays as it is.
-pub fn own_id(id: &str) -> &str {
-    id.strip_prefix("claude/").filter(|own| own.starts_with("claude-") && !own.contains('/')).unwrap_or(id)
 }
 
 fn model(id: &str, row: &Value) -> Model {

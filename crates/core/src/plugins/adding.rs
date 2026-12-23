@@ -136,7 +136,10 @@ pub async fn add(Ctx { app, .. }: Ctx, AddParams { preview_id, grants }: AddPara
     policy::check(Rule::PluginsInstall)?;
     let shown = app.plugins.lock().previews.remove(&preview_id).filter(|shown| shown.until > Time::now());
     let Some(Shown { wanted, .. }) = shown else {
-        return Err(Error::Invalid("plugin preview is unknown or expired; inspect the URL again".into()));
+        let text = "plugin preview is unknown or expired; inspect the URL again";
+        let data =
+            json!({ "field": "previewId", "expected": "a previewId plugins.inspect returned in the last 10 minutes" });
+        return Err(Error::Wrong(text.into(), data));
     };
     let source = wanted.source.as_ref().map_or("", |source| &source.url);
     fits(app, &wanted.manifest, source).map_err(refused)?;
@@ -155,13 +158,15 @@ pub async fn add(Ctx { app, .. }: Ctx, AddParams { preview_id, grants }: AddPara
 pub async fn dev(Ctx { app, .. }: Ctx, DevParams { path }: DevParams) -> Result<Plugin> {
     policy::check(Rule::PluginsInstall)?;
     let folder = Path::new(&path);
-    let expected = format!("plugin dev path must be an absolute path to a folder holding {FILE}");
+    let expected = format!("an absolute path to a folder holding {FILE}");
+    let data = json!({ "field": "path", "expected": expected });
+    let expected = format!("plugin dev path must be {expected}");
     if !folder.is_absolute() || !folder.is_dir() {
-        return Err(Error::Invalid(format!("{expected}, got {}", json!(path))));
+        return Err(Error::Wrong(format!("{expected}, got {}", json!(path)), data));
     }
     let file = folder.join(FILE);
     if !file.is_file() {
-        return Err(Error::Invalid(format!("{} is missing; {expected}", file.display())));
+        return Err(Error::Wrong(format!("{} is missing; {expected}", file.display()), data));
     }
     let (file, manifest) = disk::in_folder(folder).map_err(refused)?;
     let id = &manifest.id;

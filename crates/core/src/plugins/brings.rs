@@ -104,6 +104,11 @@ pub fn pool_command(action: &str, provider: &str, more: &[&str]) -> Vec<String> 
     [&[action, &format!("-{provider}")], more].concat().into_iter().map(Into::into).collect()
 }
 
+/// The one that changes a login. `-Yes` answers what the program would ask a person.
+pub fn pool_change(action: &str, provider: &str, email: &str) -> Vec<String> {
+    pool_command(action, provider, &["-Email", email, "-Yes"])
+}
+
 /// Every command line that Boite may run for it, and what its programs are handed.
 pub fn command_lines(manifest: &Manifest) -> Vec<String> {
     let (Some(file), Some(name)) = (file(manifest), &manifest.executable) else { return vec![] };
@@ -135,10 +140,9 @@ pub fn command_lines(manifest: &Manifest) -> Vec<String> {
     if !pools(manifest).is_empty() {
         let list = pool_command("list", "<pool>", &["-Json"]);
         let refreshed = pool_command("list", "<pool>", &["-Json", "-Refresh"]);
-        let one = &["-Email", "<email>", "-Yes"];
-        let changes = [("add", &[][..]), ("switch", one), ("remove", one)];
-        let changes = changes.map(|(action, more)| pool_command(action, "<pool>", more));
-        lines.extend([list, refreshed].into_iter().chain(changes).map(|args| format!("{program} {}", args.join(" "))));
+        let add = pool_command("add", "<pool>", &[]);
+        let [switch, remove] = ["switch", "remove"].map(|action| pool_change(action, "<pool>", "<email>"));
+        lines.extend([list, refreshed, add, switch, remove].map(|args| format!("{program} {}", args.join(" "))));
     }
     lines
 }

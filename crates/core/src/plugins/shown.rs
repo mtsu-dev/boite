@@ -10,6 +10,7 @@ use crate::{
     error::{Error, Result, log},
 };
 use api::plugins::{Manifest, Origin, Plugin, Status};
+use serde_json::json;
 
 /// Every plugin there is: the recommended ones as they are listed, then the others by id.
 pub fn ids(app: &'static App) -> Vec<String> {
@@ -28,7 +29,8 @@ pub fn known(app: &'static App, id: &str) -> Result<()> {
     }
     let recommended: Vec<_> = recommended::all().iter().map(|entry| &*entry.manifest.id).collect();
     let expected = format!("a plugin id from plugins.list: {} or one added from a URL", recommended.join(", "));
-    Err(Error::Invalid(format!("unknown plugin {id}; expected {expected}")))
+    let text = format!("unknown plugin {id}; expected {expected}");
+    Err(Error::Wrong(text, json!({ "field": "id", "expected": expected })))
 }
 
 pub fn all(app: &'static App) -> Result<Vec<Plugin>> {
@@ -164,10 +166,13 @@ pub fn usable(app: &'static App, id: &str) -> Result<Installed> {
             let text = format!("{id} was refused: {}", why.message);
             return Err(Error::Because(text, serde_json::to_value(why)?));
         }
-        OnDisk::Nothing | OnDisk::Broken(_) => return Err(Error::Refused(format!("Install {id} first."))),
+        OnDisk::Nothing | OnDisk::Broken(_) => {
+            known(app, id)?;
+            return Err(Error::Refused(format!("Install {id} first.")));
+        }
     };
     if choices::of(app, id)?.is_off {
-        return Err(Error::Refused(format!("{id} is turned off. Turn it on in Settings > Plugins first.")));
+        return Err(access::is_off(id));
     }
     Ok(plugin)
 }
