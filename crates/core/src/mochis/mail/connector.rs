@@ -1,7 +1,7 @@
 //! A mailbox and the Gmail server it is read through: who gives the server its client, who signs in, and what becomes of
 //! the mailbox when either goes.
 
-use super::{asks_for_itself, cards, cards::Step, client, edit, of, reading, refuse_other};
+use super::{SETS_UP, asks_for_itself, cards, cards::Step, client, edit, of, reading, refuse_other};
 use crate::{
     App, asks,
     error::{Error, Result, log},
@@ -109,7 +109,7 @@ pub async fn give_client(ctx: Ctx, asked: ClientParams) -> Result<ClientGiven> {
     policy::check(Rule::Mcp)?;
     let (mailbox, server, mochi) = app.write(|tx| {
         let mailbox = tx.get::<Mailbox>(asked.mailbox_id)?;
-        let mochi = speaker(tx, asked.thread_id)?;
+        let mochi = speaker(tx, asked.thread_id, SETS_UP)?;
         match (&mochi, &asked.client) {
             (None, None) => return Err(of_field("client", "expected { clientId, clientSecret }")),
             (None, Some(client)) => drop(client::checked(client)?),
@@ -332,7 +332,7 @@ fn lost(tx: &mut Tx, mailbox: &Mailbox) -> Result<()> {
 /// The mochi stops reading. The server stays signed in, for whatever else uses it.
 pub fn disconnect(tx: &mut Tx, asked: DisconnectParams) -> Result<Disconnected> {
     let mailbox = tx.get::<Mailbox>(asked.mailbox_id)?;
-    if let Some(mochi) = speaker(tx, asked.thread_id)? {
+    if let Some(mochi) = speaker(tx, asked.thread_id, SETS_UP)? {
         refuse_other(&mailbox, &mochi)?;
     }
     let id = mailbox.id;

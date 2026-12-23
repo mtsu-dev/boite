@@ -260,7 +260,7 @@ mod tests {
             to: vec!["me@example.invalid".into(), "b@example.invalid".into()],
             cc: vec![],
             subject: "Hello".into(),
-            date: "2023-11-14T22:13:20.000Z".into(),
+            date: "2023-11-14T22:13:20Z".into(),
             text: "One\ntwo".into(),
             truncated: false,
             attachments: vec!["a.pdf".into()],

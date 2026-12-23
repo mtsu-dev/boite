@@ -69,7 +69,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Connect, _>(connector::connect);
     routes.write::<Disconnect>(connector::disconnect);
     routes.write::<Models>(|tx, asked| {
-        let mochi = match (speaker(tx, asked.thread_id)?, asked.agent_id) {
+        let mochi = match (speaker(tx, asked.thread_id, SETS_UP)?, asked.agent_id) {
             (Some(mochi), _) => mochi,
             (None, Some(id)) => tx.get::<Mochi>(id)?,
             (None, None) => return Err(of_field("agentId", "expected the mochi whose mail it sorts")),
@@ -115,10 +115,13 @@ fn edit(tx: &mut Tx, id: MailboxId, change: impl FnOnce(&mut Mailbox)) -> Result
     Ok(mailbox)
 }
 
+/// What only a mochi or its person does.
+const SETS_UP: &str = "sets up its own Mail trigger";
+
 /// The mochi whose own conversation asks.
 fn asks_for_itself(db: &Db, thread: ThreadId, method: &str) -> Result<Mochi> {
     let why = || {
-        let text = format!("{method}: only a mochi sets up its own Mail trigger, from its own conversation");
+        let text = format!("{method}: only a mochi {SETS_UP}, from its own conversation");
         crate::Error::Because(text, json!({ "field": "threadId", "threadId": thread }))
     };
     of_thread(db, thread)?.ok_or_else(why)

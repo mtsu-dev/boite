@@ -88,18 +88,21 @@ pub fn of_field(field: &str, why: &str) -> Error {
     Error::Because(format!("{field}: {why}"), json!({ "field": field }))
 }
 
-/// The mochi that asks this for itself. None when it is its person.
-pub fn speaker(tx: &Tx, thread: Option<ThreadId>) -> Result<Option<Mochi>> {
+/// The mochi that does for itself what `does` says. None when it is its person.
+pub fn speaker(tx: &Tx, thread: Option<ThreadId>, does: &str) -> Result<Option<Mochi>> {
     let own = if let Caller::Agent(own) = tx.caller { Some(own) } else { None };
     let Some(thread) = thread.or(own) else { return Ok(None) };
-    let why = "only a mochi asks this for itself, from its own conversation";
-    of_thread(tx, thread)?.map(Some).ok_or_else(|| of_field("threadId", why))
+    let why = || of_field("threadId", &format!("only a mochi {does}, from its own conversation"));
+    of_thread(tx, thread)?.map(Some).ok_or_else(why)
 }
+
+/// What only a mochi or its person does.
+const CHANGES: &str = "changes its own triggers";
 
 /// A trigger of whoever asks.
 fn own(tx: &Tx, id: TriggerId, thread: Option<ThreadId>) -> Result<Trigger> {
     let trigger = tx.get::<Trigger>(id)?;
-    match speaker(tx, thread)? {
+    match speaker(tx, thread, CHANGES)? {
         Some(mochi) if mochi.profile.id != trigger.own.agent_id => {
             Err(of_field("triggerId", &format!("{id} is not one of {}'s triggers", mochi.name())))
         }
@@ -207,7 +210,7 @@ fn is_same_place(one: &Source, other: &Source) -> bool {
 
 fn save(tx: &mut Tx, asked: SaveParams) -> Result<Saved> {
     let own = checked(asked.value)?;
-    let by = speaker(tx, asked.thread_id)?;
+    let by = speaker(tx, asked.thread_id, CHANGES)?;
     let before = asked.id.map(|id| tx.get::<Trigger>(id)).transpose()?;
     refuse_change(tx, &own, before.as_ref(), asked.expected_revision, by.as_ref())?;
     mail::may_save(tx, &own, before.as_ref(), by.is_some())?;
