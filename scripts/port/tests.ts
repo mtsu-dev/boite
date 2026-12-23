@@ -21,7 +21,7 @@
  * - `skipped`: the test skips itself here.
  * A file that is stopped at its limit, or falls, has a line `(the file)` with `fail`. The tests after that did not run.
  */
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -64,12 +64,19 @@ interface Run {
   only?: string;
 }
 
+/** Whether a test starts a core, by itself or through a file it shares with others. */
+function startsCore(text: string): boolean {
+  if (text.includes('startTestCore')) return true;
+  const shared = [...text.matchAll(/ from '\.\/([\w-]+\.ts)'/g)].filter(([, name]) => name !== 'harness.ts');
+  return shared.some(([, name]) => readFileSync(join(CORE, 'test', name!), 'utf8').includes('startTestCore'));
+}
+
 /** The files that start a core and are named, or have a test that is. The longest come first. */
 function chosen(): Run[] {
   const runs: Run[] = [];
   for (const file of readdirSync(join(CORE, 'test')).filter((name) => name.endsWith('.test.ts'))) {
     const text = readFileSync(join(CORE, 'test', file), 'utf8');
-    if (!text.includes('startTestCore')) continue;
+    if (!startsCore(text)) continue;
     if (positionals.length === 0 || positionals.some((pattern) => file.includes(basename(pattern)))) runs.push({ file });
     else {
       const tests = positionals.filter((pattern) => text.includes(pattern));
@@ -82,7 +89,10 @@ function chosen(): Run[] {
 /** A file and its cores have a home and a temporary folder of their own, and none of the agents installed here. */
 function alone(folder: string, plays: boolean): Record<string, string> {
   for (const name of ['home', 'bin', 'tmp']) mkdirSync(join(folder, name), { recursive: true });
-  symlinkSync(process.execPath, join(folder, 'bin/bun'));
+  // A script that an agent runs has the variables of its test, as `tests-harness.ts` last wrote them.
+  const bun = `#!/bin/sh\n. '${join(folder, 'env')}'\nexec '${process.execPath}' "$@"\n`;
+  writeFileSync(join(folder, 'bin/bun'), bun, { mode: 0o755 });
+  writeFileSync(join(folder, 'env'), '');
   writeFileSync(join(folder, 'pids'), '');
   return {
     PATH: `${join(folder, 'bin')}:/usr/local/bin:/usr/bin:/bin`,
