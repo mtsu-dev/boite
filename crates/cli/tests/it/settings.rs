@@ -196,10 +196,8 @@ fn the_settings_are_those_of_the_typescript_contract() {
     let name =
         |line: &str| line.strip_prefix("  ")?.split_once(':').map(|(name, _)| name.trim_end_matches('?').to_string());
     let theirs: BTreeSet<_> = lines.filter_map(name).filter(|name| name.chars().all(char::is_alphanumeric)).collect();
-    let ours = Settings {
-        discord_presence: Some(true),
-        ..serde_json::from_value(json!({ "transcriptStorage": { "mode": "classic" } })).unwrap()
-    };
+    let rare = json!({ "transcriptStorage": { "mode": "classic" }, "browserBuiltinProfiles": { "default": {} } });
+    let ours = Settings { discord_presence: Some(true), ..serde_json::from_value(rare).unwrap() };
     let ours: BTreeSet<_> = told(&ours).as_object().unwrap().keys().cloned().collect();
     assert_eq!(ours, theirs);
 }

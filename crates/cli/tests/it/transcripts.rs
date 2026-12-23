@@ -129,7 +129,7 @@ async fn old_ones_are_packed_and_erased_as_the_person_chose() {
 async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
-    let (home, of) = kept(&folder, &core, &["now", "before", "shared", "loose"]).await;
+    let (home, of) = kept(&folder, &core, &["now", "before", "away", "shared", "loose"]).await;
     let file = |session: &str| home.join(format!("{session}.jsonl"));
     write(&home.join("before/subagents/agent-1.jsonl"), &[json!({ "beside": true })]);
     let journal = folder.journal();
@@ -141,8 +141,17 @@ async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
     journal.execute(back, [of["now"].to_string()]).unwrap();
     let gone = "UPDATE threads SET data = json_remove(data, '$.sessionId') WHERE id = ?1";
     journal.execute(gone, [of["before"].to_string()]).unwrap();
+    // It can come back to one that it left with another account.
+    let [now, away] = ["now", "away"].map(|session| of[session].to_string());
+    let left = "INSERT INTO documents (id, data) SELECT 'left/' || ?1, json_object('since', 1, 'saved',
+        json_object(data ->> 'accountId', json_object('provider', 'claude', 'session', 'away', 'generation', 0,
+        'cwd', data ->> 'cwd'))) FROM threads WHERE id = ?1";
+    journal.execute(left, [&now]).unwrap();
+    journal.execute(gone, [&away]).unwrap();
+    let unnamed = "UPDATE turns SET data = json_remove(data, '$.execution.sessionId') WHERE thread = ?1";
+    journal.execute(unnamed, [&away]).unwrap();
 
-    let all = ["now", "before", "shared", "loose"];
+    let all = ["now", "before", "away", "shared", "loose"];
     core.ask::<threads::Remove>(json!({ "threadId": of["now"] })).await;
     core.ask::<settings::Set>(json!({ "threadDeletionRetentionDays": 30 })).await;
     assert!(all.iter().all(|session| file(session).exists()), "it may come back");
@@ -151,7 +160,7 @@ async fn what_an_agent_kept_goes_with_a_conversation_that_is_gone() {
     let left = journal.query_row("SELECT count(*) FROM trash", [], |row| row.get::<_, i64>(0)).unwrap();
     // A core does not end before its work on the disk is done.
     core.stop().await;
-    assert_eq!((left, all.map(|session| file(session).exists())), (0, [false, false, true, true]));
+    assert_eq!((left, all.map(|session| file(session).exists())), (0, [false, false, false, true, true]));
     assert!(!home.join("before").exists());
 }
 
