@@ -397,6 +397,38 @@ describe('settled worktree cleanup', () => {
     expect(await client.call('worktrees.recoveries', {})).toEqual([]);
   });
 
+  test.skipIf(process.platform === 'darwin')('finishes a cleanup that stopped during its Git comparison', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitattributes'), '*.txt text eol=crlf\n');
+    writeFileSync(join(project.path, 'doc.txt'), 'one\ntwo\n');
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'attributes');
+    const commit = git(project.path, 'rev-parse', 'HEAD');
+    const run = async (args: string[], index?: string) => gitResult(project.path, args, index);
+    const recovery = (name: string) => ({ path: join(project.path, 'gone'), commit, recoveryPath: join(harness.dataDir, name, 'saved') });
+    const stopped = recovery('.boite-removing-stopped');
+    mkdirSync(stopped.recoveryPath, { recursive: true });
+    writeFileSync(join(stopped.recoveryPath, 'doc.txt'), 'one\r\ntwo\r\n');
+    let folder: string | undefined;
+    await finishCheckoutRecovery(harness.core, stopped, async (args, index) => {
+      if (index !== undefined) folder = basename(dirname(index));
+      return run(args, index);
+    });
+    expect(folder).toBeDefined();
+    // What a process killed there leaves: its lock, with the files still saved or already gone.
+    for (const files of [true, false]) {
+      const next = recovery(`.boite-removing-again-${files}`);
+      mkdirSync(join(dirname(next.recoveryPath), folder!), { recursive: true });
+      writeFileSync(join(dirname(next.recoveryPath), folder!, 'index.lock'), '');
+      if (files) {
+        mkdirSync(next.recoveryPath);
+        writeFileSync(join(next.recoveryPath, 'doc.txt'), 'one\r\ntwo\r\n');
+      }
+      await finishCheckoutRecovery(harness.core, next, run);
+      expect(existsSync(dirname(next.recoveryPath))).toBe(false);
+    }
+  });
+
   test.skipIf(process.platform === 'darwin')('compares an unchanged checkout without a Git process per file', async () => {
     const project = await repoProject();
     const temporary = join(harness.dataDir, '.boite-removing-unchanged');
@@ -424,7 +456,7 @@ describe('settled worktree cleanup', () => {
     writeFileSync(join(project.path, '.gitattributes'), '*.fixture filter=recovery\n');
     git(project.path, 'config', 'filter.recovery.clean', 'tr a-z A-Z');
     git(project.path, 'config', 'filter.recovery.smudge', filter === 'fixed' ? 'tr A-Z a-z'
-      : 'case "$PWD" in */boite-recovery-git-*/checkout) cat >/dev/null; printf "TeXt\\n";; *) tr A-Z a-z;; esac');
+      : 'case "$PWD" in */boite-recovery-git/checkout) cat >/dev/null; printf "TeXt\\n";; *) tr A-Z a-z;; esac');
     writeFileSync(join(project.path, 'doc.fixture'), 'TEXT\n');
     git(project.path, 'add', '.');
     git(project.path, 'commit', '-qm', 'attributes');
