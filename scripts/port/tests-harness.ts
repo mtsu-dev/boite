@@ -3,9 +3,9 @@
  * `startTestCore` starts the program of `BOITE_TEST_CORE`, and `core` is what `tests-answers.ts` makes of it.
  */
 import * as bun from 'bun:test';
-import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { OPEN_AGENT_DEFAULTS, type RpcMethodName, type RpcMethods } from '../../packages/contracts/src/index.ts';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import * as drivers from '../../packages/core/src/drivers/index.ts';
@@ -58,6 +58,20 @@ function surroundings(dataDir: string): void {
   });
 }
 
+/** What the test changed of its variables since its core started: the TypeScript one, in the same process, sees that. */
+function lend(began: NodeJS.ProcessEnv): void {
+  const names = new Set([...Object.keys(began), ...Object.keys(process.env)]);
+  const changed = [...names].filter((name) => /^\w+$/.test(name) && process.env[name] !== began[name]);
+  const line = (name: string): string => {
+    const value = process.env[name];
+    return value === undefined ? `unset ${name}\n` : `export ${name}='${value.replaceAll("'", `'\\''`)}'\n`;
+  };
+  const text = changed.map(line).join('');
+  if (text !== lent) writeFileSync(join(dirname(PIDS), 'env'), text);
+  lent = text;
+}
+let lent = '';
+
 async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   isAsked = true;
   const other = Object.entries(options).find(([name, value]) => value !== undefined && !OPTIONS.includes(name));
@@ -75,6 +89,8 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   });
   if (options.mail?.gmailUrl !== undefined) playGmail(options.mail.gmailUrl, web.url.origin);
   const log = join(dataDir, 'core.log');
+  const began = { ...process.env };
+  lend(began);
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
     env: {
       ...process.env,
@@ -100,11 +116,11 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     clients.push(client);
     const asked = client.call.bind(client);
     const call = (async (method: RpcMethodName, params: never) => asPlayed(await asked(method, params))) as typeof client.call;
-    client.call = call;
-    if (forget === undefined) return client;
-    // The TypeScript core has asked the driver when it answers, this one starts the agent meanwhile.
     client.call = (async (method: RpcMethodName, params: never) => {
+      lend(began);
       const result = await call(method, params);
+      if (forget === undefined) return result;
+      // The TypeScript core has asked the driver when it answers, this one starts the agent meanwhile.
       const thread = method === 'delegation.spawn' ? (result as RpcMethods['delegation.spawn']['result']).thread.id
         : ['turns.start', 'threads.compact'].includes(method) ? (params as { threadId: string }).threadId : undefined;
       const isAwaited = (id: string): boolean => !isPlayed(id) && ['queued', 'running'].includes(core.journal.lastTurn(id)?.status ?? '');

@@ -76,7 +76,7 @@ pub fn pieces(parts: &[Part]) -> Vec<Piece> {
 
 /// A thought nobody wrote down shows once it lasts.
 fn shows(thought: &Thinking) -> bool {
-    let lasts = |from: Time| thought.finished_at.is_none_or(|to| to.0 - from.0 >= SOON);
+    let lasts = |from: Time| thought.finished_at.flatten().is_none_or(|to| to.0 - from.0 >= SOON);
     thought.title.is_some() || !thought.text.trim().is_empty() || thought.started_at.is_some_and(lasts)
 }
 
