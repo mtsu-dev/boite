@@ -63,9 +63,9 @@ pub enum Kind {
 
 impl From<Known> for Memory {
     fn from(known: Known) -> Self {
-        let Known { head, passed, conflicting, behind, queued, remarks_through, remark_ids } = known;
-        let (head, through, remarks) = (head.unwrap_or_default(), remarks_through, remark_ids);
-        Self { head, passed, conflicting, behind, queued, through, remarks, ..Self::default() }
+        let (failed, base, since) = (known.failed(), known.base(), Self::since(known.through()));
+        let Known { head, passed, conflicting, behind, queued, .. } = known;
+        Self { head: head.unwrap_or_default(), failed, passed, base, conflicting, behind, queued, ..since }
     }
 }
 

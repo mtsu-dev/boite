@@ -56,9 +56,10 @@ impl Repository {
     fn new(host: &str, owner: &str, name: &str) -> Option<Self> {
         let plain = |text: &str| {
             let part = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
-            (1..=100).contains(&text.len()) && text.bytes().all(part) && !text.starts_with('.')
+            // A repository can be called `.github`.
+            (1..=100).contains(&text.len()) && text.bytes().all(part) && ![".", ".."].contains(&text)
         };
-        let found = [host, owner, name].into_iter().all(plain);
+        let found = [host, owner, name].into_iter().all(plain) && !host.starts_with('.');
         found.then(|| Self { host: host.to_lowercase(), path: format!("{owner}/{name}") })
     }
 
@@ -93,6 +94,8 @@ mod tests {
         {
             assert_eq!(of(other), None, "{other}");
         }
+        let hidden = "https://github.com/o/.github/pull/7";
+        assert_eq!(of(hidden).as_deref(), Some(hidden));
         for other in
             ["https://h/o/r/pull/+7", "https://h/o/r/issues/7", "https://h/o/../pull/7", "https://h/o/r/pull/7/files"]
         {
@@ -113,6 +116,7 @@ mod tests {
         ] {
             assert_eq!(of(url).as_deref(), Some("github.com o/r"), "{url}");
         }
+        assert_eq!(of("git@github.com:o/.github.git").as_deref(), Some("github.com o/.github"));
         for url in ["/srv/git/r.git", "file:///srv/o/r", "../r", "C:\\r", "https://h/group/sub/r"] {
             assert_eq!(of(url), None, "{url}");
         }

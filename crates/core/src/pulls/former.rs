@@ -5,11 +5,13 @@ use super::{
     remarks::{Remark, RemarkKind},
     told::Told,
 };
+use crate::outside;
 use api::{
     Time,
     pulls::{PullRequestWatch, Seen},
 };
 use serde::Deserialize;
+use std::{collections::BTreeMap, time::Duration};
 
 #[derive(Deserialize)]
 pub struct Former {
@@ -24,7 +26,6 @@ pub struct Former {
     pending: Vec<Pending>,
 }
 
-/// The names of the checks that failed are not enough to know them again: one that still does is told once more.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Known {
@@ -33,8 +34,36 @@ pub struct Known {
     pub conflicting: bool,
     pub behind: bool,
     pub queued: bool,
-    pub remarks_through: String,
-    pub remark_ids: Vec<String>,
+    /// By the name of a check, `[conclusion, address, start, end]`, or the first two of a status.
+    failed_runs: BTreeMap<String, String>,
+    /// `[commit, name, conclusion]`.
+    base_failure: Option<String>,
+    base_failure_at: Option<String>,
+    remarks_through: String,
+}
+
+impl Known {
+    /// The checks that it knew had failed, each as [`Run::key`](super::reading::Run::key) has it.
+    pub fn failed(&self) -> Vec<String> {
+        let known = self.failed_runs.iter().filter_map(|(name, run)| {
+            let run = serde_json::from_str::<Vec<String>>(run).ok()?;
+            let [conclusion, url, moments @ ..] = &run[..] else { return None };
+            let moment = moments.iter().rfind(|at| !at.is_empty()).map_or("", |at| at);
+            Some([name, conclusion, url, moment].join("\n"))
+        });
+        known.collect()
+    }
+
+    pub fn base(&self) -> Option<String> {
+        let mut run = serde_json::from_str::<Vec<String>>(self.base_failure.as_ref()?).ok()?;
+        run.push(self.base_failure_at.clone().unwrap_or_default());
+        Some(run.join("\n"))
+    }
+
+    /// The second after the last remark. It gave remarks other names, by which none would be known again.
+    pub fn through(&self) -> Time {
+        outside::moment(&self.remarks_through) + Duration::from_secs(1)
+    }
 }
 
 /// Only what people wrote is not found again by looking.

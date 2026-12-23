@@ -37,6 +37,10 @@ static ROOM: Semaphore = Semaphore::const_new(8);
 /// Those whose complaint is an answer: there is no such name.
 const QUESTIONS: [&str; 5] = ["rev-parse", "symbolic-ref", "show-ref", "merge-base", "check-ignore"];
 
+/// The name of a tree without files, in either format of git.
+const NOTHING: [&str; 2] =
+    ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
+
 /// Git in one folder.
 #[derive(Clone)]
 pub struct Git {
@@ -97,8 +101,19 @@ impl Git {
             let none = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
             self.settings.extend(none.map(|(name, value)| format!("{filter}.{name}={value}")));
         }
+        // It would refuse a file whose line endings it does not give back by itself.
+        self.settings.push("core.safecrlf=false".into());
         let any = !filters.is_empty();
         Ok((self, any))
+    }
+
+    /// Has it leave every byte of a file alone, whatever it is told to do to line endings and the like. `id` is the name
+    /// of anything in the repository.
+    pub fn verbatim(mut self, id: &str) -> Self {
+        let attributes = format!("attr.tree={}", nothing(id));
+        let settings = [&*attributes, "core.attributesFile=/dev/null", "core.autocrlf=false", "core.eol=lf"];
+        self.settings.extend(settings.map(Into::into));
+        self
     }
 
     pub fn of(self, thread: ThreadId) -> Self {
@@ -251,6 +266,11 @@ impl Git {
         }
         Error::Because(format!("git {what} failed{of}: {why}"), data)
     }
+}
+
+/// The empty tree of a repository that names what it has like this.
+pub fn nothing(id: &str) -> &'static str {
+    NOTHING[usize::from(id.len() == 64)]
 }
 
 /// `worktree add` for a command of two words, and never what it was given.
