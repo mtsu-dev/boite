@@ -3,6 +3,7 @@
 
 use super::Codex;
 use crate::{Launch, Session};
+use api::threads::PermissionMode;
 use serde_json::{Value, json};
 
 /// What brings the tools of others. An answer apart does without, and Codex fetches its catalogue of plugins as it
@@ -57,4 +58,15 @@ pub(super) fn release(hello: &Value) -> u32 {
     let version = hello["userAgent"].as_str().and_then(|agent| agent.split_once('/')?.1.strip_prefix("0."));
     let number = version.and_then(|version| version.split('.').next()?.parse().ok());
     number.filter(|number| *number > 0).unwrap_or(u32::MAX)
+}
+
+/// When Codex asks, and what it can touch without asking.
+pub(super) fn policy(mode: PermissionMode) -> (&'static str, &'static str) {
+    match mode {
+        PermissionMode::Default | PermissionMode::AcceptEdits => ("on-request", "workspace-write"),
+        PermissionMode::Plan => ("never", "read-only"),
+        PermissionMode::BypassPermissions | PermissionMode::Yolo | PermissionMode::DontAsk => {
+            ("never", "danger-full-access")
+        }
+    }
 }

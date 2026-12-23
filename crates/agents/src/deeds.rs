@@ -3,6 +3,7 @@
 //! Most agents do nearly everything in a shell, so the name of a tool says little: what a command line is for is read
 //! in the programs it runs.
 
+use crate::read::list;
 use api::{
     messages::{Document, Tool, ToolStatus},
     steps::Deed,
@@ -34,7 +35,7 @@ fn changes(tool: &Tool) -> usize {
         Document::Diff { old_text, new_text, .. } => changed(old_text, new_text),
         Document::Markdown { .. } | Document::Image { .. } => 0,
     });
-    let told = tool.input["changes"].as_array().into_iter().flatten().filter_map(|change| change["diff"].as_str());
+    let told = list(&tool.input["changes"]).filter_map(|change| change["diff"].as_str());
     // A file that comes or goes is told as it is, any other as what changes in it.
     let told = told.map(|diff| match diff.starts_with("@@") {
         true => diff.lines().filter(|line| line.starts_with(['+', '-'])).count(),

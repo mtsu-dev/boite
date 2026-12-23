@@ -1,7 +1,11 @@
 //! What Codex says of the person's hooks.
 
-use super::{Asked, Codex, text};
-use crate::{Event, Out, hooks::ended};
+use super::{Asked, Codex};
+use crate::{
+    Event, Out,
+    hooks::ended,
+    read::{list, text},
+};
 use api::hooks::{Outcome, Ran};
 use serde_json::{Value, json};
 
@@ -14,8 +18,7 @@ impl Codex {
     }
 
     pub(super) fn hooks_listed(listed: &Value, out: &mut Out) {
-        let folders = listed["data"].as_array().into_iter().flatten();
-        for hook in folders.flat_map(|folder| folder["hooks"].as_array().into_iter().flatten()) {
+        for hook in list(&listed["data"]).flat_map(|folder| list(&folder["hooks"])) {
             let why = match hook["trustStatus"].as_str() {
                 _ if hook["enabled"] == false => continue,
                 Some("untrusted") => "Codex does not run it until it is reviewed there.",
@@ -35,13 +38,13 @@ impl Codex {
             _ => return,
         };
         // What it gives the agent to read is no reason.
-        let entries = run["entries"].as_array().into_iter().flatten().filter(|entry| entry["kind"] != "context");
+        let entries = list(&run["entries"]).filter(|entry| entry["kind"] != "context");
         let said = entries.filter_map(|entry| entry["text"].as_str()).map(str::trim).filter(|text| !text.is_empty());
         let said = said.collect::<Vec<_>>().join("\n");
         // A call that was refused shows it itself.
         let ends = outcome == Outcome::Stopped || outcome == Outcome::Blocked && run["eventName"] == "userPromptSubmit";
         if in_turn && ends {
-            self.turn.writing = None;
+            self.turn.writing.stop();
             out.event(ended(&text(&run["eventName"]), outcome, &said));
         }
         out.event(Event::Hook(ran(run, outcome, said)));

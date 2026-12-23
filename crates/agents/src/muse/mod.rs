@@ -8,18 +8,21 @@ mod asks;
 mod drawn;
 mod items;
 mod launch;
+mod notices;
 
 use crate::{
-    Codec, Command, Event, Failure, Out, Outcome, PartEvent, Prompt, Session,
+    Codec, Command, Event, Failure, Out, Outcome, Prompt, Session,
+    read::text,
     rpc::{self, Fault, Message, Rpc},
     uuid,
+    writing::Writing,
 };
-use api::{messages::Part, threads::Phase, turns::Usage};
+use api::{messages::Part, turns::Usage};
 use asks::Wait;
 use drawn::Drawn;
 use items::Kind;
 pub use launch::launch;
-use launch::{model, posture};
+use launch::posture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, mem::take};
@@ -91,8 +94,7 @@ struct Turn {
     /// What it did, by the id of each item, and what of their texts is shown.
     items: BTreeMap<String, Kind>,
     drawn: Drawn,
-    /// The text being written: whether it is reasoning, and which piece of it.
-    writing: Option<(bool, String)>,
+    writing: Writing,
     /// What was added, until Muse shows that it read it.
     added: Vec<Added>,
     /// How it ended, if Muse does not go on with what was added.
@@ -204,7 +206,7 @@ impl Muse {
             (None, _) => {
                 let mode = posture(self.session.permission_mode).0;
                 let mut params = json!({ "workspaceRoot": self.session.cwd, "approvalMode": mode });
-                if let Some(model) = model(&self.session) {
+                if let Some(model) = self.session.asked_model() {
                     (params["modelId"], params["providerId"]) = (json!(model), json!(MAKER));
                 }
                 ("session/start", params)
@@ -263,7 +265,7 @@ impl Muse {
         let mode = posture(self.session.permission_mode).0;
         if self.mode != mode {
             self.order("session/setApprovalMode", json!({ "mode": mode }), Asked::Mode(mode.into()), out);
-        } else if let Some(model) = model(&self.session).filter(|model| *model != self.model).map(String::from) {
+        } else if let Some(model) = self.session.asked_model().filter(|model| *model != self.model).map(String::from) {
             let which = json!({ "model": { "modelId": model, "providerId": MAKER } });
             self.order("session/setModel", which, Asked::Model(model), out);
         } else {
@@ -281,86 +283,6 @@ impl Muse {
         self.turn.order = uuid('7');
         self.named(self.turn.order.clone(), "turn/start", turn, Asked::Turn, out);
         self.state = State::Starting;
-    }
-
-    fn notice(&mut self, method: &str, params: &Value, out: &mut Out) {
-        let is_ours = |id: &Value, ours: Option<&str>| id.is_null() || id.as_str() == ours;
-        if !is_ours(&params["sessionId"], self.name.as_deref()) {
-            return;
-        }
-        let running = if let State::Running(turn) = &self.state { Some(turn.as_str()) } else { None };
-        let is_current = running.is_some() && is_ours(&params["turnId"], running);
-        match method {
-            // Nothing was seen of the plan yet.
-            "usage/changed" if params["observedAtMs"] == 0 => {}
-            "usage/changed" => out.event(Event::Limits(account::limits(params))),
-            "session/modelChanged" => self.model = text(&params["modelId"]),
-            "session/approvalModeChanged" => self.mode = text(&params["mode"]),
-            "session/contextUsage" => {
-                self.window = params["windowTokens"].as_u64();
-                let tokens = params["usedTokens"].as_u64().unwrap_or_default();
-                out.event(Event::Context { tokens, window: self.window });
-            }
-            "session/closed" => {
-                let message = format!("Muse closed the conversation: {}", text(&params["reason"]));
-                let is_idle = matches!(self.state, State::Ready | State::Shut);
-                self.state = State::Shut;
-                if !is_idle {
-                    self.end(Outcome::Failed { why: Failure::Other, message }, out);
-                }
-            }
-            "turn/started" => self.started(text(&params["turnId"])),
-            "item/started" | "item/updated" | "item/completed" if params["item"]["kind"] == "compaction" => {
-                self.compaction(&params["item"], out);
-            }
-            _ if running.is_none() => {}
-            // A subagent asks in the name of a turn of its own.
-            "approval/requested" | "approval/updated" => self.approval(method, params, out),
-            "approval/resolved" => self.resolved(&params["approvalId"], out),
-            "userInput/requested" => self.questions(params, out),
-            "userInput/settled" => self.resolved(&params["userInputId"], out),
-            _ if !is_current => {}
-            "turn/completed" => self.completed(params, out),
-            "turn/retryScheduled" | "turn/modelRetryScheduled" => {
-                let detail = params["reason"].as_str().or(params["errorKind"].as_str()).map(String::from);
-                out.event(Event::Progress { phase: Phase::Retrying, detail });
-            }
-            "session/tokenUsage" => self.usage(params, out),
-            "session/todoListChanged" => out.event(Event::Tasks(items::tasks(&params["items"]))),
-            _ => self.item(method, params, out),
-        }
-    }
-
-    /// One that Muse starts by itself is not what the person waits for.
-    fn started(&mut self, turn: String) {
-        let goes_on = self.turn.added.iter().any(|added| added.order == turn);
-        if self.state != State::Starting || !goes_on && turn != self.turn.order {
-            return;
-        }
-        if goes_on {
-            // It has all that Muse took until then.
-            self.turn.added.retain(|added| !added.is_taken && added.order != turn);
-        }
-        (self.state, self.turn.end) = (State::Running(turn), None);
-    }
-
-    fn completed(&mut self, params: &Value, out: &mut Out) {
-        let end = match params["terminal"].as_str() {
-            Some("completed") => Outcome::Done,
-            Some("cancelled") => Outcome::Stopped,
-            _ => account::failed(&params["error"], &text(&params["reason"])),
-        };
-        if end == Outcome::Done {
-            let point = params["turnId"].as_str().map(String::from);
-            out.event(Event::Session { id: self.name.clone().unwrap_or_default(), resume_at: point });
-        }
-        if self.turn.added.is_empty() {
-            return self.over(end, out);
-        }
-        if end == Outcome::Stopped {
-            self.waiting.insert(0, Command::Interrupt);
-        }
-        (self.state, self.turn.end) = (State::Starting, Some(end));
     }
 
     /// The turn is over, and the conversation is there for another.
@@ -389,7 +311,7 @@ impl Muse {
     fn compacted(&mut self, outcome: Outcome, shown: Option<Part>, out: &mut Out) {
         self.state = State::Ready;
         if self.turn.is_compaction {
-            out.events.extend(shown.map(|part| Event::Part(Box::new(PartEvent(part)))));
+            out.events.extend(shown.map(Event::part));
             self.end(outcome, out);
         }
     }
@@ -449,10 +371,6 @@ fn input(prompt: Prompt) -> Vec<Value> {
     let text = Some(text).filter(|text| !text.is_empty()).map(|text| json!({ "type": "text", "text": text }));
     let image = |(mime_type, data)| json!({ "type": "image", "base64Data": data, "mediaType": mime_type });
     text.into_iter().chain(images.into_iter().map(image)).collect()
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().into()
 }
 
 #[cfg(test)]

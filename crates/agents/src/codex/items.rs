@@ -1,10 +1,10 @@
 //! What Codex does in a turn, as the parts of a message: text, reasoning, cards, tasks.
 
-use super::{Codex, text};
-use crate::{Background, Event, Out, PartEvent};
+use super::Codex;
+use crate::{Background, Event, Out, read::text};
 use api::{
     messages::{Part, Tool, ToolStatus, Trigger},
-    threads::{BackgroundKind, Phase, Task, TaskStatus},
+    threads::{BackgroundKind, Phase},
 };
 use serde_json::{Value, json};
 
@@ -14,12 +14,15 @@ impl Codex {
         match method {
             "item/agentMessage/delta" => {
                 self.turn.spoken.clone_from(&id);
-                self.write(false, id, delta, out);
+                out.event(self.turn.writing.more(false, id, delta));
             }
             "item/reasoning/summaryTextDelta" => {
-                self.write(true, format!("{id} summary {}", params["summaryIndex"]), delta, out);
+                let piece = format!("{id} summary {}", params["summaryIndex"]);
+                out.event(self.turn.writing.more(true, piece, delta));
             }
-            "item/reasoning/textDelta" => self.write(true, format!("{id} {}", params["contentIndex"]), delta, out),
+            "item/reasoning/textDelta" => {
+                out.event(self.turn.writing.more(true, format!("{id} {}", params["contentIndex"]), delta));
+            }
             "item/commandExecution/outputDelta" => out.event(Event::Output { tool_id: id, text: delta }),
             "item/started" => self.item_started(item, out),
             "item/completed" => self.item_completed(item, out),
@@ -27,19 +30,10 @@ impl Codex {
         }
     }
 
-    /// Two pieces in a row, with nothing between them, are two paragraphs.
-    fn write(&mut self, thinking: bool, piece: String, mut text: String, out: &mut Out) {
-        if self.turn.writing.as_ref().is_some_and(|(before, last)| *before == thinking && *last != piece) {
-            text.insert_str(0, "\n\n");
-        }
-        self.turn.writing = Some((thinking, piece));
-        out.event(if thinking { Event::Thinking(text) } else { Event::Text(text) });
-    }
-
     fn item_started(&mut self, item: &Value, out: &mut Out) {
         let phase = match item["type"].as_str() {
             Some("reasoning") => {
-                self.turn.writing = None;
+                self.turn.writing.stop();
                 Phase::Thinking
             }
             Some("agentMessage") => Phase::Working,
@@ -52,19 +46,21 @@ impl Codex {
                 if let Some(command) = item["command"].as_str() {
                     self.turn.commands.insert(tool.tool_id.clone(), command.into());
                 }
-                self.turn.writing = None;
-                out.event(Event::Tool(Box::new(tool)));
+                self.turn.writing.stop();
+                out.event(Event::tool(tool));
                 Phase::Tool
             }
         };
-        out.event(Event::Progress { phase, detail: None });
+        out.event(Event::phase(phase));
     }
 
     fn item_completed(&mut self, item: &Value, out: &mut Out) {
         let id = text(&item["id"]);
         match item["type"].as_str() {
             // The others came word by word.
-            Some("agentMessage") if self.turn.spoken != id => self.write(false, id, text(&item["text"]), out),
+            Some("agentMessage") if self.turn.spoken != id => {
+                out.event(self.turn.writing.more(false, id, text(&item["text"])));
+            }
             Some("contextCompaction") => {
                 let before = self.turn.compacting.take().filter(|tokens| *tokens > 0);
                 let summary = Part::Compaction {
@@ -73,14 +69,14 @@ impl Codex {
                     post_tokens: Some(self.context).filter(|after| before.is_some_and(|before| before != *after)),
                     summary: None,
                 };
-                self.turn.writing = None;
-                out.event(Event::Part(Box::new(PartEvent(summary))));
+                self.turn.writing.stop();
+                out.event(Event::part(summary));
             }
             _ => {
                 let Some(tool) = card(item, true) else { return };
                 self.turn.commands.remove(&id);
-                out.event(Event::Tool(Box::new(tool)));
-                out.event(Event::Progress { phase: Phase::Waiting, detail: None });
+                out.event(Event::tool(tool));
+                out.event(Event::phase(Phase::Waiting));
             }
         }
     }
@@ -128,17 +124,4 @@ pub(super) fn card(item: &Value, is_over: bool) -> Option<Tool> {
     };
     let exit_code = item["exitCode"].as_i64().and_then(|code| code.try_into().ok());
     Some(Tool { tool_id: text(&item["id"]), name, input, output, status, exit_code, ..Tool::default() })
-}
-
-pub(super) fn tasks(plan: &Value) -> Vec<Task> {
-    let task = |(index, step): (usize, &Value)| Task {
-        id: index.to_string(),
-        text: text(&step["step"]),
-        status: match step["status"].as_str() {
-            Some("completed") => TaskStatus::Completed,
-            Some("inProgress") => TaskStatus::InProgress,
-            _ => TaskStatus::Pending,
-        },
-    };
-    plan.as_array().into_iter().flatten().enumerate().map(task).collect()
 }

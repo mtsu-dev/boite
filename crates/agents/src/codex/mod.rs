@@ -14,14 +14,13 @@ mod tests;
 
 use crate::{
     Codec, Command, Event, Out, Outcome, Prompt, Session,
+    read::{list, string, task, text},
     rpc::{self, Fault, Message, Rpc},
+    writing::Writing,
 };
 use account::Counts;
 pub use account::{limits, next_reset};
-use api::{
-    accounts::Window,
-    threads::{PermissionMode, Phase},
-};
+use api::{accounts::Window, threads::Phase};
 use asks::Wait;
 pub use past::File;
 use serde::{Deserialize, Serialize};
@@ -93,8 +92,7 @@ enum State {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Turn {
     used: Counts,
-    /// The text being written: whether it is reasoning, and which piece of it.
-    writing: Option<(bool, String)>,
+    writing: Writing,
     /// The last message that came word by word.
     spoken: String,
     /// The commands that run, by the id of their call.
@@ -168,9 +166,9 @@ impl Codex {
 
     fn open_thread(&mut self, out: &mut Out) {
         let Session { cwd, permission_mode, instructions, .. } = &self.session;
-        let (approval, sandbox) = policy(*permission_mode);
+        let (approval, sandbox) = settings::policy(*permission_mode);
         let instructions = Some(instructions).filter(|text| !text.is_empty());
-        let mut thread = json!({ "cwd": cwd, "model": model(&self.session), "approvalPolicy": approval,
+        let mut thread = json!({ "cwd": cwd, "model": self.session.asked_model(), "approvalPolicy": approval,
             "sandbox": sandbox, "config": self.settings(), "developerInstructions": instructions });
         if self.session.bare || self.session.private {
             thread["ephemeral"] = json!(true);
@@ -237,10 +235,10 @@ impl Codex {
 
     fn start(&mut self, prompt: Prompt, out: &mut Out) {
         let Session { effort, speed, permission_mode, .. } = &self.session;
-        let mut turn = json!({ "threadId": self.thread, "input": self.input(prompt), "model": model(&self.session),
+        let mut turn = json!({ "threadId": self.thread, "input": self.input(prompt), "model": self.session.asked_model(),
             "effort": effort, "serviceTier": speed.as_deref().unwrap_or("default") });
         if self.moved {
-            let (approval, sandbox) = policy(*permission_mode);
+            let (approval, sandbox) = settings::policy(*permission_mode);
             turn["approvalPolicy"] = json!(approval);
             turn["sandboxPolicy"] = self.sandbox(sandbox);
         }
@@ -317,11 +315,13 @@ impl Codex {
                 self.over(outcome, out);
             }
             "error" if params["willRetry"] == true => {
-                let detail = params["error"]["message"].as_str().map(String::from);
+                let detail = string(&params["error"]["message"]);
                 out.event(Event::Progress { phase: Phase::Retrying, detail });
             }
             "model/rerouted" => out.event(Event::Model(text(&params["toModel"]))),
-            "turn/plan/updated" => out.event(Event::Tasks(items::tasks(&params["plan"]))),
+            "turn/plan/updated" => {
+                out.event(Event::Tasks(list(&params["plan"]).enumerate().map(|step| task(step, "step")).collect()))
+            }
             "serverRequest/resolved" => self.resolved(&params["requestId"], out),
             _ => self.item(method, params, out),
         }
@@ -372,7 +372,8 @@ impl Codec for Codex {
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
         let Session { effort, speed, permission_mode, .. } = to.clone();
         let is_near = Session { model: to.model.clone(), effort, speed, permission_mode, ..from.clone() } == *to;
-        let is_kept = model(from).is_some() && model(to).is_none() || from.effort.is_some() && to.effort.is_none();
+        let is_kept =
+            from.asked_model().is_some() && to.asked_model().is_none() || from.effort.is_some() && to.effort.is_none();
         self.moved |= from.permission_mode != to.permission_mode;
         self.session = to.clone();
         is_near && !is_kept
@@ -385,24 +386,4 @@ impl Codec for Codex {
     fn save(&self) -> Value {
         json!(self)
     }
-}
-
-/// The model to ask for. `default` is Boite's word for the one of the person's own configuration.
-fn model(session: &Session) -> Option<&str> {
-    session.model.as_deref().filter(|model| *model != "default")
-}
-
-/// When Codex asks, and what it can touch without asking.
-fn policy(mode: PermissionMode) -> (&'static str, &'static str) {
-    match mode {
-        PermissionMode::Default | PermissionMode::AcceptEdits => ("on-request", "workspace-write"),
-        PermissionMode::Plan => ("never", "read-only"),
-        PermissionMode::BypassPermissions | PermissionMode::Yolo | PermissionMode::DontAsk => {
-            ("never", "danger-full-access")
-        }
-    }
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().into()
 }

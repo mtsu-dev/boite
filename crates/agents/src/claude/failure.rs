@@ -1,11 +1,11 @@
 //! Why Claude Code gave up, and what to do about it.
 
-use crate::{Failure, Outcome};
+use crate::{Failure, Outcome, read::list};
 use serde_json::Value;
 
 /// `error` is the program's word for what the API answered, `result` the line that ended the turn.
 pub fn outcome(error: Option<&str>, result: &Value, resets_at: Option<i64>) -> Outcome {
-    let errors = result["errors"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let errors = list(&result["errors"]).filter_map(Value::as_str);
     let said = result["result"].as_str().map_or_else(|| errors.collect::<Vec<_>>().join("\n"), str::to_string);
     if said.to_lowercase().contains("autocompact is thrashing") {
         let message = "Claude could not compact this conversation: what every request carries refilled the compaction \

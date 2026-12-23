@@ -3,8 +3,11 @@
 //! An agent lists what it lets a client choose, either as `configOptions` that all change the same way, or as `modes`
 //! and `models` with a method of their own.
 
-use super::{Agent, list, text};
-use crate::Session;
+use super::Agent;
+use crate::{
+    Session,
+    read::{list, string, text},
+};
 use api::{
     providers::{self, Efforts, Model},
     threads::PermissionMode,
@@ -47,7 +50,7 @@ fn efforts(meta: &Value) -> Option<Efforts> {
     let level = |level: &Value| {
         let named = providers::Choice::named(level["id"].as_str().unwrap_or_default());
         let label = level["label"].as_str().map_or(named.label, Into::into);
-        providers::Choice { id: named.id, label, description: level["description"].as_str().map(Into::into) }
+        providers::Choice { id: named.id, label, description: string(&level["description"]) }
     };
     let levels: Vec<_> = scale().rev().map(level).collect();
     let marked = scale().find(|level| level["default"] == true).map(|level| text(&level["id"]));
@@ -77,7 +80,7 @@ impl Options {
         }
         let value = |entry: &Value| Some(entry["value"].as_str().or(entry["id"].as_str())?.into());
         let mut put = |control, option, current: &Value, values| {
-            if let Some(current) = current.as_str().map(Into::into) {
+            if let Some(current) = string(current) {
                 let values = list(values).filter_map(value).collect();
                 self.0.insert(control, Choice { option, current, values });
             }
@@ -110,7 +113,7 @@ impl Options {
         let choice = self.0.get(&control);
         let named = |name: &str| choice?.values.iter().find(|value| plain(value) == plain(name));
         let value = match control {
-            Control::Model => wanted.model.as_ref().filter(|model| *model != "default")?,
+            Control::Model => wanted.asked_model()?,
             Control::Effort => named(wanted.effort.as_deref().unwrap_or("default"))?,
             Control::Mode => modes(wanted.permission_mode).find_map(named)?,
         };
@@ -121,11 +124,11 @@ impl Options {
             (Some(option), _) => ("session/set_config_option", json!({ "configId": option, "value": value })),
             (None, Control::Mode) => ("session/set_mode", json!({ "modeId": value })),
             (None, Control::Model | Control::Effort) => {
-                let model = wanted.model.as_deref().filter(|model| *model != "default").or(self.model());
+                let model = wanted.asked_model().or(self.model());
                 ("session/set_model", json!({ "modelId": model, "_meta": { "reasoningEffort": wanted.effort } }))
             }
         };
-        Some((method, params, value.clone()))
+        Some((method, params, value.into()))
     }
 
     /// The agent took a value, and may say what became of the others.

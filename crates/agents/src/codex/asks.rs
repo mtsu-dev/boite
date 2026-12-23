@@ -1,7 +1,11 @@
 //! What Codex waits for: a permission, or answers to its questions.
 
-use super::{Codex, text};
-use crate::{About, Ask, Event, Out, Reply, rpc};
+use super::Codex;
+use crate::{
+    About, Ask, Event, Out, Reply,
+    read::{list, string, text},
+    rpc,
+};
 use api::{questions::QuestionOption, threads::PermissionMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,7 +48,7 @@ impl Codex {
             }
             "mcpServer/elicitation/request" => return rpc::answer(out, &request, json!({ "action": "decline" })),
             "item/tool/requestUserInput" => {
-                for asked in params["questions"].as_array().into_iter().flatten() {
+                for asked in list(&params["questions"]) {
                     self.wait(&request, Wait::Question(text(&asked["id"])), question(asked), out);
                 }
                 return self.questions_over(&request, out);
@@ -63,7 +67,7 @@ impl Codex {
         if self.session.permission_mode == PermissionMode::Yolo && !is_question {
             return self.reply(&id, Reply::Allow { always: false }, out);
         }
-        self.turn.writing = None;
+        self.turn.writing.stop();
         out.event(Event::Ask(Box::new(Ask { id, about })));
     }
 
@@ -119,9 +123,9 @@ fn takes_a_word(params: &Value) -> bool {
 fn question(asked: &Value) -> About {
     let option = |option: &Value| {
         let label = text(&option["label"]);
-        QuestionOption { id: label.clone(), label, description: option["description"].as_str().map(String::from) }
+        QuestionOption { id: label.clone(), label, description: string(&option["description"]) }
     };
-    let options = asked["options"].as_array().into_iter().flatten().map(option).collect::<Vec<_>>();
+    let options = list(&asked["options"]).map(option).collect::<Vec<_>>();
     let allow_text = asked["isOther"] == true || options.is_empty();
     About::Question { text: text(&asked["question"]), options, allow_text, multiple: false }
 }

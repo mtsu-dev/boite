@@ -3,8 +3,11 @@
 //! It writes much of its own under the name of the person: the body of a skill, what a command printed, the summary of
 //! a compaction. None of that is a prompt. A command is one, as the person typed it.
 
-use super::stream::{diffs, output, string, text};
-use crate::past::{Exchange, Past, Reader, image};
+use super::stream::{diffs, output};
+use crate::{
+    past::{Exchange, Past, Reader, image},
+    read::{list, string, words},
+};
 use api::messages::{Attachment, Part, Thinking, Tool, ToolStatus};
 use serde_json::Value;
 
@@ -31,7 +34,7 @@ pub struct File {
 impl Reader for File {
     fn line(&mut self, line: &Value, past: &mut Past) {
         let title = string(&line["aiTitle"]).or_else(|| string(&line["summary"])).filter(|title| !title.is_empty());
-        match text(&line["type"]) {
+        match words(&line["type"]) {
             "ai-title" | "summary" => past.title = title.or(past.title.take()),
             _ if line["isSidechain"] == true => {}
             "user" => user(line, past),
@@ -43,7 +46,7 @@ impl Reader for File {
 
 impl File {
     fn answer(&mut self, line: &Value, past: &mut Past) {
-        let (message, at) = (&line["message"], text(&line["timestamp"]));
+        let (message, at) = (&line["message"], words(&line["timestamp"]));
         if message["model"] == NO_MODEL {
             // After an interruption it only says that nobody asked for anything.
             if line["isApiErrorMessage"] == true {
@@ -53,23 +56,23 @@ impl File {
             return;
         }
         past.model = string(&message["model"]).or(past.model.take());
-        for block in message["content"].as_array().into_iter().flatten() {
+        for block in list(&message["content"]) {
             let Some(part) = part(block) else { continue };
-            let same = self.message == text(&message["id"]);
+            let same = self.message == words(&message["id"]);
             past.add(part, same.then_some(""), at);
-            self.message = text(&message["id"]).into();
+            self.message = words(&message["id"]).into();
         }
     }
 }
 
 fn part(block: &Value) -> Option<Part> {
     let filled = |value: &Value| string(value).filter(|text| !text.trim().is_empty());
-    match text(&block["type"]) {
+    match words(&block["type"]) {
         "text" => string(&block["text"]).filter(|text| !text.is_empty()).map(Part::from),
         "thinking" => filled(&block["thinking"]).map(|text| Part::Thinking(Thinking { text, ..Thinking::default() })),
         "tool_use" => {
-            let (name, input) = (text(&block["name"]).to_string(), block["input"].clone());
-            let (tool_id, documents) = (text(&block["id"]).into(), diffs(&name, &input));
+            let (name, input) = (words(&block["name"]).to_string(), block["input"].clone());
+            let (tool_id, documents) = (words(&block["id"]).into(), diffs(&name, &input));
             Some(Part::Tool(Tool { tool_id, name, input, documents, ..Tool::default() }))
         }
         _ => None,
@@ -78,10 +81,10 @@ fn part(block: &Value) -> Option<Part> {
 
 /// A prompt, or what calls gave back.
 fn user(line: &Value, past: &mut Past) {
-    let (content, at) = (&line["message"]["content"], text(&line["timestamp"]));
-    let blocks = || content.as_array().into_iter().flatten();
+    let (content, at) = (&line["message"]["content"], words(&line["timestamp"]));
+    let blocks = || list(content);
     for block in blocks().filter(|block| block["type"] == "tool_result") {
-        let Some(tool) = past.call(text(&block["tool_use_id"]), at) else { continue };
+        let Some(tool) = past.call(words(&block["tool_use_id"]), at) else { continue };
         tool.status = if block["is_error"] == true { ToolStatus::Error } else { ToolStatus::Done };
         tool.output = Some(output(&block["content"], &mut tool.documents));
     }
@@ -89,7 +92,7 @@ fn user(line: &Value, past: &mut Past) {
     if is_result || line["isMeta"] == true || line["isCompactSummary"] == true {
         return;
     }
-    let said: Vec<_> = blocks().map(|block| text(&block["text"])).filter(|text| !text.is_empty()).collect();
+    let said: Vec<_> = blocks().map(|block| words(&block["text"])).filter(|text| !text.is_empty()).collect();
     let images: Vec<_> = blocks().filter_map(picture).collect();
     let Some((prompt, is_command)) = typed(content.as_str().unwrap_or(&said.join("\n"))) else { return };
     if prompt.is_empty() && images.is_empty() {
@@ -105,7 +108,7 @@ fn user(line: &Value, past: &mut Past) {
 fn picture(block: &Value) -> Option<Attachment> {
     let source = &block["source"];
     let is_image = block["type"] == "image" && source["type"] == "base64";
-    is_image.then(|| image(text(&source["media_type"]), text(&source["data"])))
+    is_image.then(|| image(words(&source["media_type"]), words(&source["data"])))
 }
 
 /// What a person typed, and whether it is a command. `None` for what the program wrote.

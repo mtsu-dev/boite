@@ -27,12 +27,11 @@
 
 mod agent;
 mod prompt;
+mod shapes;
 
 pub use agent::run;
 
-use crate::{
-    About, Ask, Attachment, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, PartEvent, Reply, Session,
-};
+use crate::{About, Ask, Attachment, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session};
 use api::{
     accounts::{Limits, Window},
     messages::{Part, Tool, Trigger},
@@ -209,14 +208,14 @@ impl Codec for Echo {
                 };
                 Event::Limits(Limits { windows: vec![window], ..Limits::default() })
             }
-            Output::Notice(message) => Event::Part(Box::new(PartEvent(Part::Error { message }))),
+            Output::Notice(message) => Event::part(Part::Error { message }),
             Output::Compacted { before, after } => {
                 self.measured = true;
                 out.event(Event::Context { tokens: after, window: WINDOW });
                 // It says how much there was when it compacts by itself.
                 let trigger = if before.is_some() { Trigger::Auto } else { Trigger::Manual };
                 let part = Part::Compaction { trigger, pre_tokens: before, post_tokens: Some(after), summary: None };
-                Event::Part(Box::new(PartEvent(part)))
+                Event::part(part)
             }
             Output::Left(work) => Event::Background(
                 work.into_iter()

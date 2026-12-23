@@ -1,10 +1,13 @@
 //! What Muse does in a turn, as the parts of a message: text, reasoning, cards, tasks, summaries.
 
-use super::{Muse, State, text};
-use crate::{Event, Failure, Out, Outcome, PartEvent};
+use super::{Muse, State};
+use crate::{
+    Event, Failure, Out, Outcome,
+    read::{list, string, text},
+};
 use api::{
     messages::{Part, Tool, ToolStatus, Trigger},
-    threads::{Phase, Task, TaskStatus},
+    threads::Phase,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,7 +29,7 @@ impl Muse {
                 Some("agentMessage") => self.whole(Kind::Answer, item, "text", &item["text"], out),
                 Some("reasoning") => {
                     self.whole(Kind::Reasoning, item, "text", &item["text"], out);
-                    for (index, summary) in item["summary"].as_array().into_iter().flatten().enumerate() {
+                    for (index, summary) in list(&item["summary"]).enumerate() {
                         self.whole(Kind::Reasoning, item, &format!("summary.{index}"), summary, out);
                     }
                 }
@@ -46,7 +49,7 @@ impl Muse {
             Some(kind @ (Kind::Answer | Kind::Reasoning)) => {
                 let name = format!("{id} {field}");
                 self.turn.drawn.piece(&name, &delta);
-                self.write(*kind == Kind::Reasoning, name, delta, out);
+                out.event(self.turn.writing.more(*kind == Kind::Reasoning, name, delta));
             }
             Some(Kind::Call) | None => {}
         }
@@ -58,21 +61,12 @@ impl Muse {
         let name = format!("{id} {field}");
         if self.turn.items.insert(id, kind).is_none() {
             let phase = if kind == Kind::Reasoning { Phase::Thinking } else { Phase::Working };
-            out.event(Event::Progress { phase, detail: None });
+            out.event(Event::phase(phase));
         }
         let rest = self.turn.drawn.rest(&name, whole.as_str().unwrap_or_default());
         if !rest.is_empty() {
-            self.write(kind == Kind::Reasoning, name, rest.into(), out);
+            out.event(self.turn.writing.more(kind == Kind::Reasoning, name, rest.into()));
         }
-    }
-
-    /// Two pieces in a row, with nothing between them, are two paragraphs.
-    fn write(&mut self, thinking: bool, piece: String, mut text: String, out: &mut Out) {
-        if self.turn.writing.as_ref().is_some_and(|(before, last)| *before == thinking && *last != piece) {
-            text.insert_str(0, "\n\n");
-        }
-        self.turn.writing = Some((thinking, piece));
-        out.event(if thinking { Event::Thinking(text) } else { Event::Text(text) });
     }
 
     /// While a call runs, its output comes in pieces, and what else changes of it is not shown.
@@ -83,9 +77,9 @@ impl Muse {
             return;
         }
         self.turn.items.insert(tool.tool_id.clone(), Kind::Call);
-        self.turn.writing = None;
-        out.event(Event::Tool(Box::new(tool)));
-        out.event(Event::Progress { phase: if runs { Phase::Tool } else { Phase::Waiting }, detail: None });
+        self.turn.writing.stop();
+        out.event(Event::tool(tool));
+        out.event(Event::phase(if runs { Phase::Tool } else { Phase::Waiting }));
     }
 
     /// A summary of the conversation. One that the person asked for is told under the name of the last turn.
@@ -100,10 +94,10 @@ impl Muse {
             return;
         }
         if item["status"] == "inProgress" {
-            return out.event(Event::Progress { phase: Phase::Compacting, detail: None });
+            return out.event(Event::phase(Phase::Compacting));
         }
         self.summary = id;
-        self.turn.writing = None;
+        self.turn.writing.stop();
         let (pre_tokens, post_tokens) = (item["tokensBefore"].as_u64(), item["tokensAfter"].as_u64());
         if let Some(tokens) = post_tokens {
             out.event(Event::Context { tokens, window: self.window });
@@ -123,7 +117,7 @@ impl Muse {
         if self.state == State::Compacting {
             self.compacted(outcome, shown, out);
         } else {
-            out.events.extend(shown.map(|part| Event::Part(Box::new(PartEvent(part)))));
+            out.events.extend(shown.map(Event::part));
         }
     }
 }
@@ -143,7 +137,6 @@ fn card(item: &Value) -> Option<Tool> {
         Some("failed" | "cancelled" | "timedOut") => ToolStatus::Error,
         _ => ToolStatus::Running,
     };
-    let said = |value: &Value| value.as_str().map(String::from);
     let mut tool = Tool { tool_id: text(&item["itemId"]), status, ..Tool::default() };
     match item["kind"].as_str()? {
         // Its questions have cards of their own.
@@ -153,7 +146,7 @@ fn card(item: &Value) -> Option<Tool> {
             let args = text(&item["args"]);
             tool.input = serde_json::from_str(&args).unwrap_or_else(|_| json!({ "args": args }));
             tool.name = item["tool"].as_str().unwrap_or("tool").into();
-            tool.output = said(&item["visibleOutput"]);
+            tool.output = string(&item["visibleOutput"]);
             if tool.name == "bash" {
                 tool.name = "Bash".into();
                 ran(&mut tool);
@@ -162,12 +155,12 @@ fn card(item: &Value) -> Option<Tool> {
         "subagent" => {
             tool.name = "Task".into();
             tool.input = json!({ "objective": item["objective"], "role": item["role"] });
-            tool.output = said(&item["result"]["summary"]).or(said(&item["result"]["text"]));
+            tool.output = string(&item["result"]["summary"]).or(string(&item["result"]["text"]));
         }
         _ => return None,
     }
     if tool.output.is_none() && status != ToolStatus::Running {
-        tool.output = said(&item["failureReason"]);
+        tool.output = string(&item["failureReason"]);
     }
     Some(tool)
 }
@@ -179,18 +172,4 @@ fn ran(tool: &mut Tool) {
         tool.output = Some(text(&told["output"]));
         tool.exit_code = told["exit_code"].as_i64().and_then(|code| code.try_into().ok());
     }
-}
-
-pub(super) fn tasks(items: &Value) -> Vec<Task> {
-    let kept = items.as_array().into_iter().flatten().enumerate().filter(|(_, item)| item["status"] != "cancelled");
-    let task = |(index, item): (usize, &Value)| Task {
-        id: index.to_string(),
-        text: text(&item["text"]),
-        status: match item["status"].as_str() {
-            Some("completed") => TaskStatus::Completed,
-            Some("inProgress") => TaskStatus::InProgress,
-            _ => TaskStatus::Pending,
-        },
-    };
-    kept.map(task).collect()
 }
