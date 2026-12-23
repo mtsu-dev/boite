@@ -120,7 +120,7 @@ async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) 
             continue;
         }
         if let Some(compute) = &step.compute {
-            app.read(|view| contacts::check_offer(view, app, root.id, &step.id, compute))?;
+            app.read(|view| contacts::check_offer(view, root.id, &step.id, compute))?;
             continue;
         }
         let is_plain = matches!(step, Step { model: None, effort: None, context: None, project: None, .. });

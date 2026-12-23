@@ -18,6 +18,7 @@
 
 mod answers;
 mod ask;
+mod barred;
 mod call;
 mod carry;
 pub mod copies;
@@ -87,7 +88,7 @@ pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
 pub use shared::{
     base, bound, caught, check_files, check_offer, drop_job, end_job, ended as work_ended, job, refuse_pieces,
-    refuse_turn as refuse_work, take_job, team_changed,
+    refuse_turn as refuse_work, still, take_job, team_changed,
 };
 pub use shares::KEY;
 use state::{own, port, shown, state};
@@ -267,14 +268,20 @@ pub fn start(app: &'static App) -> Result<()> {
 /// names of those letters.
 pub async fn hand_over(app: &'static App, machine: &Member) -> Result<HashSet<String>> {
     handing::call_off(app, machine).await?;
-    let mut asked = mail::hand_through(app, &machine.card.core_id).await?;
+    // A letter goes by an association that the other side has to know first.
+    let mut asked = shared::hand_over(app, &machine.card.core_id).await?;
+    asked.extend(mail::hand_through(app, &machine.card.core_id).await?);
     asked.extend(mailboxes::hand_over(app, machine).await?);
     Ok(asked)
 }
 
 /// When to go to it again for those.
 pub fn again(tx: &Tx, machine: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
-    let ends = [mail::again_through(tx, machine, asked)?, mailboxes::again(tx, machine, asked)?];
+    let ends = [
+        shared::again(tx, machine, asked)?,
+        mail::again_through(tx, machine, asked)?,
+        mailboxes::again(tx, machine, asked)?,
+    ];
     Ok(ends.into_iter().flatten().min())
 }
 

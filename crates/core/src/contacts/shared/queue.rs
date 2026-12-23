@@ -1,20 +1,26 @@
-//! What one side tells the other of an association, each thing once and in order, and what it asks about one.
+//! What one side tells the other of an association, each thing once and in order, and what it asks about one. What goes
+//! through another machine of the group waits for that one.
 
-use super::{Asking, Kept, actor, find, get, known};
+use super::{Asking, Kept, actor, get, known, list_all, reached, work};
 use crate::{
     App,
-    contacts::{ask::ask as ask_contact, call, operations},
+    contacts::{ask::ask as ask_contact, operations, tell::AGAIN},
     error::{Error, Result, log},
-    store::{Tx, View},
+    store::{Db, Tx, View},
     words,
 };
 use api::{
-    RequestId,
-    shared::{Actor, Asked, Route, State},
+    RequestId, Time,
+    contacts::Link,
+    shared::{Actor, Asked, Place, Route, State},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashSet};
+
+/// The machine that a waiting thing goes through, in SQL.
+const OWNER: &str = "data ->> '$.route.source.ownerCoreId'";
 
 /// The start of what is asked about one.
 pub fn asked(kept: &Kept, method: &str) -> Asked {
@@ -41,7 +47,7 @@ pub fn said(kept: &Kept, method: &str, params: Value) -> Asked {
 pub fn add(tx: &mut Tx, kept: &Kept, asked: &Asked) -> Result<()> {
     let sql = "INSERT INTO shared_queue (contact, data) VALUES (?1, ?2)";
     tx.execute(sql, (&kept.contact, serde_json::to_string(asked)?))?;
-    call(tx, &kept.contact)
+    kept.call(tx)
 }
 
 /// What it may do here changed.
@@ -49,17 +55,25 @@ pub fn add_access(tx: &mut Tx, kept: &Kept) -> Result<()> {
     add(tx, kept, &said(kept, "access", json!({ "access": kept.given() })))
 }
 
-fn next(view: &View, contact: &str) -> Result<Option<(i64, Asked)>> {
-    let sql = "SELECT seq, data FROM shared_queue WHERE contact = ?1 ORDER BY seq LIMIT 1";
-    let found = view.all(sql, [contact], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+fn next(view: &View, contact: &str, owner: &str) -> Result<Option<(i64, Asked)>> {
+    let sql = format!("SELECT seq, data FROM shared_queue WHERE contact = ?1 AND {OWNER} = ?2 ORDER BY seq LIMIT 1");
+    let found = view.all(&sql, [contact, owner], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
     let Some((seq, data)) = found.into_iter().next() else { return Ok(None) };
     Ok(Some((seq, serde_json::from_str(&data)?)))
 }
 
-/// Tells a contact all that waits for it. Whether it heard the last of it.
-pub async fn flush(app: &'static App, contact: &str) -> Result<bool> {
-    while let Some((seq, asked)) = app.read(|view| next(view, contact))? {
-        let Some(known) = app.read(|view| find(view, contact))? else { return Ok(true) };
+/// Tells and asks a contact all that waits for it at the machine `owner`, which is linked to it. Whether it heard the
+/// last of it.
+pub async fn flush(app: &'static App, contact: &str, owner: &str) -> Result<bool> {
+    let _turn = app.contacts.shared.telling.lock(format!("{contact} {owner}")).await;
+    Ok(tell(app, contact, owner).await? && work::flush(app, contact, owner).await?)
+}
+
+async fn tell(app: &'static App, contact: &str, owner: &str) -> Result<bool> {
+    while let Some((seq, asked)) = app.read(|view| next(view, contact, owner))? {
+        let local = asked.route.as_ref().map(|route| &route.source);
+        let known = app.read(|view| local.map_or(Ok(None), |local| reached(view, local, contact)))?;
+        let Some(known) = known else { return Ok(true) };
         let refusal = match ask_contact::<operations::Project>(app, &known, &asked).await {
             Ok(_) => None,
             Err(Error::Refused(why)) => Some(why),
@@ -75,6 +89,72 @@ pub async fn flush(app: &'static App, contact: &str) -> Result<bool> {
         })?;
     }
     Ok(true)
+}
+
+/// The contacts that are to hear something of an association by `machine`, and whether they are there.
+fn waiting(db: &Db, app: &App, machine: &str) -> Result<BTreeSet<(String, bool)>> {
+    let mut waiting = BTreeSet::new();
+    for kept in list_all(db)?.into_iter().filter(|kept| kept.local().owner_core_id == machine) {
+        let sql = format!("SELECT 1 FROM shared_queue WHERE contact = ?1 AND {OWNER} = ?2 LIMIT 1");
+        let is_told = db.one::<i64>(&sql, [&*kept.contact, machine])?.is_none();
+        if (!is_told || work::waits(db, &kept)?)
+            && let Some(known) = kept.known(db)?
+        {
+            waiting.insert((kept.contact, super::super::shown(app, db, &known)?.link == Link::Connected));
+        }
+    }
+    Ok(waiting)
+}
+
+/// How a contact is named among the letters that a machine was asked about.
+fn name(contact: &str) -> String {
+    format!("shared:{contact}")
+}
+
+/// Tells the contacts that a machine of the group is linked to what waits for them. Gives the names of those that did
+/// not hear all of it.
+pub async fn hand_over(app: &'static App, machine: &str) -> Result<HashSet<String>> {
+    let mut asked = HashSet::new();
+    for (contact, _) in app.read(|view| waiting(view, app, machine))? {
+        if !flush(app, &contact, machine).await? {
+            asked.insert(name(&contact));
+        }
+    }
+    Ok(asked)
+}
+
+/// When to go to that machine again for those. It says itself when one is there again that was not.
+pub fn again(tx: &Tx, machine: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
+    let waiting = waiting(tx, tx.app, machine)?.into_iter();
+    let next = waiting.filter_map(|(contact, is_there)| match asked.contains(&name(&contact)) {
+        true => is_there.then(|| tx.now + AGAIN),
+        false => Some(tx.now),
+    });
+    Ok(next.min())
+}
+
+/// A contact that another machine of the group is linked to is there again.
+pub fn came_back(tx: &mut Tx, contact: &str) -> Result<()> {
+    let through = |kept: &Kept| kept.contact == contact && kept.local().owner_core_id != tx.app.keys.id;
+    let through = list_all(tx)?.into_iter().filter(through).collect::<Vec<_>>();
+    if !through.is_empty() {
+        let contact = contact.to_owned();
+        tx.then(move |app| super::linked(app, &contact));
+    }
+    through.iter().try_for_each(|kept| kept.call(tx))
+}
+
+/// Nothing waits any more for somebody who is no contact where it would go.
+pub fn sweep(tx: &mut Tx) -> Result<()> {
+    let sql = format!("SELECT DISTINCT contact, {OWNER} FROM shared_queue");
+    for (contact, owner) in tx.all(&sql, [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
+        let local = Place { owner_core_id: owner, core_id: tx.app.keys.id.clone(), project_id: String::new() };
+        if reached(tx, &local, &contact)?.is_none() {
+            let sql = format!("DELETE FROM shared_queue WHERE contact = ?1 AND {OWNER} = ?2");
+            tx.execute(&sql, [&contact, &local.owner_core_id])?;
+        }
+    }
+    Ok(())
 }
 
 /// The other side does not take what would have made it: there is none then.
@@ -120,7 +200,7 @@ pub async fn ask_as<T: DeserializeOwned>(
         if let Actor::Agent { thread_id, .. } = who
             && let Some(thread) = thread_id.thread()
         {
-            actor(view, app, true, thread, &get(view, &kept.shared.id)?)?;
+            actor(view, true, thread, &get(view, &kept.shared.id)?)?;
         }
         Ok(())
     })?;

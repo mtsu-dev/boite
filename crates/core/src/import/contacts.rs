@@ -27,6 +27,10 @@ const WAITING: &str = "SELECT json_quote(seq) FROM contact_chat_wakes ORDER BY s
 /// What the Operator did of what the chat asked for.
 const WORK: &str = "SELECT json_array(seq, outcome, project, brief, threadId) FROM contact_chat_work";
 
+/// The projects that the reviewer closed to a contact, each a list of the two.
+const BARRED: &str =
+    "SELECT substr(key, 24) FROM settings WHERE key GLOB 'contact-policy-revoked:*' AND value = 'true'";
+
 /// Whom a conversation read, where that Boite wrote nothing down of it.
 const READ: &str = "
     SELECT DISTINCT json_quote(data ->> '$.contact.coreId') FROM coordination_letters
@@ -54,6 +58,7 @@ impl Old {
             ended: self.setting("contacts:relations-ended")?,
             flags: self.each("contacts:flags")?,
             recent: self.setting("contacts:recent")?,
+            barred: self.beside("contact-policy-revoked", BARRED, [])?.into_iter().collect(),
             funnel: self.setting("contacts:funnel")?,
             messages: self.beside("a message of a contact", MESSAGES, [])?,
             copies: self.each("contacts:relayed")?,
