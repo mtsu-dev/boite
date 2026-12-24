@@ -1,7 +1,7 @@
 //! What agents may not do to the machine of a person. Windows lets one program see to that for another.
 #![cfg(windows)]
 
-use crate::core::{Core, Folder, PATIENCE};
+use crate::core::{Core, Folder, PATIENCE, soon};
 use api::{resources::MemoryState, trace};
 use host::{Bounds, Child, Host, News, Output, Spec};
 use std::{env, path::Path, time::Duration};
@@ -83,9 +83,13 @@ async fn agents_leave_the_processors_to_everybody_else() {
     }
     assert!(percent[1..].iter().all(|percent| (0.1..8.0).contains(percent)), "{percent:?}");
     host.bound(Bounds::default());
-    sleep(Duration::from_secs(2)).await;
-    let free = host.measure(vec![]).await.remove(0).load.cpu_percent;
-    assert!(free > 10.0 && notes.try_recv().is_err(), "it may take what it wants again: {free}");
+    let free = async || {
+        sleep(Duration::from_secs(1)).await;
+        host.measure(vec![]).await.remove(0).load.cpu_percent
+    };
+    // The machine may be busy with other tests just then.
+    soon("it may take what it wants again", async || free().await > 10.0).await;
+    assert!(notes.try_recv().is_err(), "and nobody hears of any of that");
     agent.kill(Duration::ZERO);
     host.stop().await;
 }
