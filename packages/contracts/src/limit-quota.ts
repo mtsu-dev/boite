@@ -86,6 +86,8 @@ function windowApplies(id: string, model: string | null, provider: RouteProvider
   const antigravity = provider.quirks?.includes('antigravity') === true;
   if (!family) return true;
   if (antigravity) {
+    // Argon has a pool of its own, which the other Gemini models do not draw on.
+    if (id.startsWith('gemini-argon-')) return /argon/i.test(model ?? '');
     if (id.startsWith('gemini-')) return family === 'gemini';
     if (id.startsWith('3p-')) return family !== 'gemini';
     const vendor = id.match(/^(claude|gpt)-/)?.[1];
