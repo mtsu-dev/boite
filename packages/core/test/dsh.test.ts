@@ -1,4 +1,6 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
+import { oneShot } from '../src/drivers/dsh/one-shot.ts';
+import type { SideQuestionContext, TitleContext } from '../src/drivers/types.ts';
 import { DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE } from '@boite/contracts';
 import { currentImages, relay } from '../src/drivers/dsh/relay.ts';
 import { dshHarness, gatewayFixture } from './dsh-harness.ts';
@@ -115,7 +117,7 @@ function sources(answer: (route: string) => Response) {
     return { close: local.close, routed, post: (body: object = {}) => fetch(local.baseURL + '/chat/completions', { method: 'POST',
       body: JSON.stringify({ model: DSH_GATEWAY_ROUTE, messages: [], stream: false, ...body }) }) };
   };
-  return { asked, routes: () => asked.splice(0).map(body => body.model), open, stop: () => server.stop(true) };
+  return { asked, url: server.url.origin, routes: () => asked.splice(0).map(body => body.model), open, stop: () => server.stop(true) };
 }
 const answered = (route: string) => Response.json({ route, ...(route === DSH_GATEWAY_ROUTE ? { usage: { opencode: { billing_source: 'go' } } } : {}) });
 const spent = () => new Response('spent', { status: 429, headers: { 'retry-after': '3600' } });
@@ -178,4 +180,15 @@ test('each source gets a body it accepts, whatever dialect the SDK writes', asyn
       { model: DSH_GATEWAY_ROUTE, stream: false, reasoning_effort: 'none', messages },
     ]);
   } finally { await mistral.close(); await go.close(); await douane.stop(); }
+});
+
+test('a title names no effort and a side question keeps its thread\'s, on a source that may list other levels', async () => {
+  const douane = sources(route => Response.json({ route, choices: [{ message: { content: 'Named' } }] }));
+  const model = 'mistral/deepseek-v4-1-flash-1017';
+  const accountEnv = { BOITE_SUBSCRIPTION_PROXY_URL: douane.url + '/v1' };
+  try {
+    expect(await oneShot({ accountEnv, model, prompt: 'a', answer: 'b' } as unknown as TitleContext)).toBe('Named');
+    await oneShot({ accountEnv, thread: { model, effort: 'low' }, prompt: 'a', signal: AbortSignal.timeout(5000) } as unknown as SideQuestionContext);
+    expect(douane.asked.map(body => [body.model, body.reasoning_effort])).toEqual([[model, undefined], [model, 'low']]);
+  } finally { await douane.stop(); }
 });

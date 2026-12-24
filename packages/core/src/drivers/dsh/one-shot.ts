@@ -13,12 +13,13 @@ export async function oneShot(ctx: SideQuestionContext | TitleContext): Promise<
       ...(!side && ctx.attachments ? ctx.attachments.map(image => ({ type: 'image_url', image_url: { url: 'data:' + image.mimeType + ';base64,' + image.data } })) : []),
       { type: 'text', text: side ? ctx.prompt : titleInput(ctx) },
     ];
-    const effort = side ? ctx.thread.effort ?? 'max' : 'max';
+    // Unset, the source uses its own: not every one takes the same levels.
+    const effort = side ? ctx.thread.effort : null;
     const response = await fetch(endpoint.baseURL + '/chat/completions', {
       method: 'POST', signal, headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ model: DSH_GATEWAY_ROUTE, messages: [{ role: 'user', content }],
         thinking: { type: effort === 'off' ? 'disabled' : 'enabled' },
-        ...(effort === 'off' ? {} : { reasoning_effort: effort }), stream: false }),
+        ...(effort && effort !== 'off' ? { reasoning_effort: effort } : {}), stream: false }),
     });
     if (!response.ok) throw Error('dsh: Douane returned ' + response.status);
     const result = await response.json() as { choices?: { message?: { content?: string } }[] };

@@ -186,6 +186,7 @@ test('the catalog names each source, keeps its newest checkpoint, and Auto stays
   expect(models[1]!.effort?.levels).toHaveLength(4);
   expect(dshAutoRoutes(rows)).toEqual(['nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
     'opencode_go/deepseek-v4.1-flash', 'mistral/deepseek-v4-1-flash-1017']);
+  expect(dshCatalog([row('constructor/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash')])[1]!.name).toBe('DeepSeek V4.1 Flash · Constructor');
   expect(dshCatalog(router).map(model => [model.id, model.default])).toEqual([
     [DSH_AUTO_MODEL, true], ['openrouter/deepseek/deepseek-v4-pro-0813', false], ['openrouter/deepseek/deepseek-v4.1-flash-1214', false]]);
 });

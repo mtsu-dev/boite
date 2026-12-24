@@ -42,7 +42,7 @@ const SOURCE_NAMES: Readonly<Record<string, string>> = {
 /** Who serves a DeepSeek model, by the first segment of its id: `opencode_go/...` is OpenCode Go. */
 export function dshSourceName(id: string): string {
   const pool = id.split('/', 1)[0]!;
-  return SOURCE_NAMES[pool] ?? pool.split(/[-_]+/).filter(Boolean).map(word => word[0]!.toUpperCase() + word.slice(1)).join(' ');
+  return Object.hasOwn(SOURCE_NAMES, pool) ? SOURCE_NAMES[pool]! : pool.split(/[-_]+/).filter(Boolean).map(word => word[0]!.toUpperCase() + word.slice(1)).join(' ');
 }
 
 /** One row of the list. Its name carries the source, since several sources serve the same model. */

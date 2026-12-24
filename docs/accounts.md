@@ -208,8 +208,8 @@ images or ask the agent to read an image file in the project. If you need
 the agent to inspect an earlier image again, attach it again or give its
 path. Only the images of the current request are sent.
 
-The picker lists every DeepSeek model Douane serves, under the name of the
-subscription or service behind it:
+The picker lists the DeepSeek models from V4 on that Douane serves, the newest
+version of each, under the name of the subscription or service behind it:
 
 - **Auto** uses a subscription that still has quota: OpenDesign, then
   Fireworks Nexus, OpenCode Go and Mistral. When one is out of quota or down,
