@@ -63,7 +63,7 @@ async fn the_plan_of_antigravity_is_read_without_its_server() {
     write(home.as_ref(), "antigravity-acp/acp_token.json", sign_in.to_string());
     web.give("/token", 200, json!({ "access_token": "short", "expires_in": 3600 }));
     let bucket = |window: &str, left: f64| {
-        json!({ "bucketId": window, "displayName": window, "window": window, "remainingFraction": left,
+        json!({ "bucketId": format!("gemini-{window}"), "displayName": window, "window": window, "remainingFraction": left,
             "resetTime": "2099-01-01T00:00:00Z" })
     };
     let group = json!({ "displayName": "Gemini", "buckets": [bucket("weekly", 0.75), bucket("5h", 0.5)] });

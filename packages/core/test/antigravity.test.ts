@@ -270,6 +270,42 @@ test.each(['quota', 'quota-text', 'refusal'])('Antigravity reports %s through us
   expect(thread.messages.filter(m => m.role === 'assistant').flatMap(m => m.parts.map(p => p.type))).toEqual(['error']);
 });
 
+test('a Gemini thread whose limit names no date resumes at the reset Google reports to the agent\'s own client', async () => {
+  const client = await startCore({ autoResumeLimitedThreads: true });
+  process.env['AGY_FAKE_CATALOG'] = 'option';
+  const { accountId, threadId } = await agyThread(client, 'gemini-4-neon-xhigh');
+  const { isolationDir } = harness!.core.accounts.require(accountId);
+  writeFileSync(join(isolationDir!, 'antigravity-acp', 'acp_token.json'), JSON.stringify({ client_id: 'c', client_secret: 's', refresh_token: 'resume-refresh' }), 'utf8');
+  const hours = (count: number) => new Date(Math.floor(Date.now() / 1000) * 1000 + count * 3_600_000).toISOString();
+  const [fiveHours, week] = [hours(3), hours(90)];
+  const real = globalThis.fetch;
+  const google = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (url: string | URL | Request, options?: RequestInit) => {
+    const address = String(url instanceof Request ? url.url : url);
+    if (address === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'resume-access', expires_in: 3600 });
+    if (!['cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com'].includes(new URL(address).hostname)) return real(url, options);
+    if (!address.endsWith(':retrieveUserQuotaSummary')) return new Response('', { status: 404 });
+    const groups = [{ displayName: 'Claude and GPT', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.9 }] }];
+    // The Gemini groups go to the agent alone: the retired hub client gets an answer without them (#1690).
+    if (/^antigravity\/acp\/\d+\.\d+\.\d+ \(aidev_client; os_type=(?:windows|darwin|linux); arch=(?:amd64|arm64); /.test(new Headers(options?.headers).get('User-Agent') ?? '')) {
+      groups.push(
+        { displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0, resetTime: fiveHours }] as never },
+        // Argon has a week of its own, which another Gemini model does not wait for.
+        { displayName: 'Gemini 4 Argon', buckets: [{ bucketId: 'gemini-argon-wtu-weekly', window: 'weekly', remainingFraction: 0, resetTime: week }] as never },
+      );
+    }
+    return Response.json({ groups });
+  }, { preconnect: real.preconnect }));
+  try {
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+    await client.call('turns.start', { threadId, prompt: 'scenario:refusal' });
+    expect(await finished).toMatchObject({ status: 'error', error: expect.stringContaining('quota') });
+    await waitFor(() => harness!.core.threads.list({}).find(thread => thread.id === threadId)?.retry?.resetsAt === Date.parse(fiveHours));
+    expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
+  } finally {
+    google.mockRestore();
+  }
+}, 30_000);
+
 test.each([
   ['scenario:other-session-error', 'done', null],
   ['scenario:quoted-error', 'done', null],

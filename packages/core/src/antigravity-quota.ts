@@ -6,13 +6,15 @@
  * The file holds a Google refresh token with the OAuth client it was issued to.
  * It is traded for an access token, kept in memory until a minute before it
  * expires, and the quota summary is asked of the Cloud Code endpoints the
- * agent itself talks to. An account whose summary is empty falls back to the
- * per-model quotas older accounts report.
+ * agent itself talks to. A summary without Gemini limits is completed with
+ * those of the models, and an empty one is replaced by them.
  */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { QuotaWindow } from '@boite/contracts';
+import shipped from './providers/shipped/antigravity.json';
+import { CORE_VERSION } from './version.ts';
 
 /** Where the server writes its sign-in, under `GEMINI_HOME`. */
 const ANTIGRAVITY_TOKEN_FILE = join('antigravity-acp', 'acp_token.json');
@@ -21,16 +23,25 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const TIMEOUT_MS = 10_000;
 const FIVE_HOURS = '5 hours';
 
+/**
+ * The agent the sign-in belongs to, in its own words. Google picks the groups
+ * it answers with by this name: `antigravity/hub/1.0.0` gets no Gemini one.
+ */
+const USER_AGENT = `antigravity/acp/${shipped.profiles.linux.install.version.replace(/^\D+/, '')} (aidev_client; ` +
+  `os_type=${process.platform === 'win32' ? 'windows' : process.platform}; arch=${process.arch === 'x64' ? 'amd64' : process.arch}; ` +
+  `host_path=boite/${CORE_VERSION}; proxy_client=antigravity/sdk)`;
+
 type Json = Record<string, unknown>;
 const obj = (value: unknown): Json => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Json : {};
 const text = (value: unknown): string | null => typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-function window(id: string, label: string, quota: Json): QuotaWindow[] {
-  const remaining = quota['remainingFraction'];
-  if (typeof remaining !== 'number' || !Number.isFinite(remaining)) return [];
+/** `omitted` is what a quota with a reset and no fraction has left; without it, such a quota is unknown and left out. */
+function window(id: string, label: string, quota: Json, omitted?: number): QuotaWindow[] {
   const reset = typeof quota['resetTime'] === 'string' ? Date.parse(quota['resetTime']) : NaN;
+  const remaining = quota['remainingFraction'] ?? (Number.isFinite(reset) ? omitted : undefined);
+  if (typeof remaining !== 'number' || !Number.isFinite(remaining)) return [];
   return [{ id, label, usedPercent: (1 - Math.max(0, Math.min(1, remaining))) * 100, resetsAt: Number.isFinite(reset) ? reset : null }];
 }
 
@@ -57,18 +68,23 @@ function antigravitySummaryWindows(raw: unknown): QuotaWindow[] {
   return [...windows.values()];
 }
 
-/** `fetchAvailableModels`: per-model quotas, the highest use of each family kept. No reset cadence is invented. */
+const isGemini = (row: QuotaWindow): boolean => row.id.startsWith('gemini-');
+
+/**
+ * `fetchAvailableModels`: per-model quotas, the highest use of each family kept. No reset cadence is invented.
+ * Its fraction is a plain proto3 number, which JSON leaves out at zero; the summary's is optional, and written at zero.
+ */
 function antigravityModelWindows(raw: unknown): QuotaWindow[] {
   const windows = new Map<string, QuotaWindow>();
   for (const [modelId, rawModel] of Object.entries(obj(obj(raw)['models']))) {
     const model = obj(rawModel);
     const provider = model['modelProvider'];
-    const family = provider === 'MODEL_PROVIDER_GOOGLE' || modelId.startsWith('gemini-') ? 'Gemini'
+    const family = provider === 'MODEL_PROVIDER_GOOGLE' || modelId.startsWith('gemini-') ? modelId.includes('argon') ? 'Gemini Argon' : 'Gemini'
       : provider === 'MODEL_PROVIDER_ANTHROPIC' || modelId.startsWith('claude-') ? 'Claude'
         : provider === 'MODEL_PROVIDER_OPENAI' || modelId.startsWith('gpt-') ? 'GPT' : null;
     if (family === null) continue;
     for (const [suffix, label, quota] of [['quota', 'Quota', model['quotaInfo']], ['weekly', 'Weekly', model['weeklyQuotaInfo']]] as const) {
-      for (const row of window(`${family.toLowerCase()}-${suffix}`, `${family} · ${label}`, obj(quota))) {
+      for (const row of window(`${family.toLowerCase().replace(' ', '-')}-${suffix}`, `${family} · ${label}`, obj(quota), 0)) {
         const previous = windows.get(row.id);
         if (previous === undefined || row.usedPercent > previous.usedPercent) windows.set(row.id, row);
       }
@@ -80,23 +96,32 @@ function antigravityModelWindows(raw: unknown): QuotaWindow[] {
 /** Access tokens by the sign-in they came from, so a new sign-in never reuses the previous one's. */
 const accessTokens = new Map<string, { token: string; expiresAt: number }>();
 
+/** A failure that may hide limits: `windows` are the ones read all the same, the message says why others may be missing. */
+export class PartialQuota extends Error {
+  constructor(message: string, readonly windows: QuotaWindow[]) { super(message); }
+}
+
 /** Google refused the sign-in or the access token traded for it. */
 class RejectedSignIn extends Error {
   constructor() { super('The Antigravity sign-in expired. Sign in again in Providers.'); }
 }
+
+/** This server does not serve the account or the operation: trying again changes nothing. */
+class NotServed extends Error {}
 
 async function json(fetchImpl: Fetch, url: string, init: RequestInit): Promise<unknown> {
   let response: Response;
   try { response = await fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) }); }
   catch { throw new Error('Antigravity usage request failed. Check the connection and retry.'); }
   if (response.status === 400 || response.status === 401) throw new RejectedSignIn();
-  if (!response.ok) throw new Error(`Antigravity usage returned HTTP ${response.status}. Retry in five minutes.`);
+  if (!response.ok) throw new (response.status === 403 || response.status === 404 ? NotServed : Error)(`Antigravity usage returned HTTP ${response.status}. Retry in five minutes.`);
   try { return await response.json(); } catch { throw new Error('Antigravity returned an invalid usage response.'); }
 }
 
 /**
  * The limits of the account whose server home is `home`. Throws a sentence the
- * Limits page can show: no sign-in, an expired one, or no usable answer.
+ * Limits page can show: no sign-in, an expired one, or no usable answer. A
+ * failure that may hide the Gemini limits is a `PartialQuota`.
  */
 export async function readAntigravityQuota(home: string, fetchImpl: Fetch = fetch, now = Date.now()): Promise<QuotaWindow[]> {
   let file: Json;
@@ -122,9 +147,10 @@ export async function readAntigravityQuota(home: string, fetchImpl: Fetch = fetc
     return token;
   };
 
-  /** The windows, or none and whether an endpoint refused the access token. */
-  const readWith = async (token: string): Promise<{ windows: QuotaWindow[]; rejected: boolean }> => {
+  /** The windows, whether an endpoint refused the access token, and the failure of one that did not answer. */
+  const readWith = async (token: string): Promise<{ windows: QuotaWindow[]; rejected: boolean; failure: Error | null }> => {
     let rejected = false;
+    let failure: Error | null = null;
     // Every endpoint, merged: the daily one has answered with the Claude and
     // GPT group and no Gemini one. A bucket both report keeps its higher use.
     const ask = async (operation: string, parse: (raw: unknown) => QuotaWindow[]): Promise<QuotaWindow[]> => {
@@ -136,13 +162,14 @@ export async function readAntigravityQuota(home: string, fetchImpl: Fetch = fetc
               Authorization: `Bearer ${token}`,
               'Content-Type': 'application/json',
               Accept: 'application/json',
-              'User-Agent': `antigravity/hub/1.0.0 (aidev_client; os_type=${process.platform}; arch=${process.arch}; cl=963137146)`,
+              'User-Agent': USER_AGENT,
             },
             body: JSON.stringify(project === null ? {} : { project }),
           }));
         } catch (error) {
           // The other endpoint, then the other operation, may answer.
           if (error instanceof RejectedSignIn) rejected = true;
+          else if (error instanceof Error && !(error instanceof NotServed)) failure = error;
           return [];
         }
       }));
@@ -153,9 +180,12 @@ export async function readAntigravityQuota(home: string, fetchImpl: Fetch = fetc
       }
       return [...windows.values()];
     };
-    const summary = await ask('retrieveUserQuotaSummary', antigravitySummaryWindows);
-    if (summary.length > 0) return { windows: summary, rejected };
-    return { windows: await ask('fetchAvailableModels', antigravityModelWindows), rejected };
+    const windows = await ask('retrieveUserQuotaSummary', antigravitySummaryWindows);
+    if (!windows.some(isGemini)) {
+      const models = await ask('fetchAvailableModels', antigravityModelWindows);
+      windows.push(...windows.length > 0 ? models.filter(isGemini) : models);
+    }
+    return { windows, rejected, failure };
   };
 
   const held = accessTokens.get(key);
@@ -164,11 +194,13 @@ export async function readAntigravityQuota(home: string, fetchImpl: Fetch = fetc
   // An access token Google stopped taking before its expiry is renewed once;
   // a fresh one refused too means the sign-in itself is gone.
   if (read.windows.length === 0 && read.rejected && cached) read = await readWith(await renew());
-  if (read.windows.length > 0) return read.windows;
-  if (read.rejected) {
+  if (read.windows.length === 0 && read.rejected) {
     accessTokens.delete(key);
     throw new RejectedSignIn();
   }
+  // Gemini is the group a server leaves out: without it, the failure may be what hides it.
+  if (read.failure !== null && !read.windows.some(isGemini)) throw new PartialQuota(read.failure.message, read.windows);
+  if (read.windows.length > 0) return read.windows;
   throw new Error('Antigravity did not return usable quota information. Retry in five minutes.');
 }
 

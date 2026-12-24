@@ -61,7 +61,7 @@ pub fn known(db: &Db, app: &App, thread: &Thread) -> Result<Room> {
         return Ok(pool_room(pool, model, Time::now()).0);
     }
     let reading = Reading::of(db, thread.account_id)?;
-    if reading.error.is_some() {
+    if reading.is_lost() {
         return Ok(Room::Unknown);
     }
     let windows = its_own(&reading.limits, &provider.id, &provider.speaks, model);
@@ -166,6 +166,10 @@ fn family(name: &str) -> Option<&'static str> {
 
 /// Some windows are of a few models only.
 fn applies(window: &str, model: &str) -> bool {
+    // It has a pool of its own, which the other models of Gemini do not draw on.
+    if window.starts_with("gemini-argon-") {
+        return model.to_lowercase().contains("argon");
+    }
     let model = family(model).unwrap_or("claude");
     if window.starts_with("3p-") {
         return model != "gemini";
@@ -230,6 +234,8 @@ mod tests {
             ("model:Fable", "", false),
             ("gemini-5h", "gemini-4-pro", true),
             ("gemini-5h", "claude-opus-5-6", false),
+            ("gemini-argon-wtu-weekly", "gemini-4-neon-high", false),
+            ("gemini-argon-wtu-weekly", "Gemini-4-Argon", true),
             ("3p-weekly", "claude-opus-5-6", true),
             ("3p-weekly", "gemini-4-pro", false),
             ("primary", "gpt-6", true),
