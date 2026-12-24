@@ -83,8 +83,15 @@ pub async fn commit(
     if !kept.is_empty() {
         let kept: Vec<_> = kept.iter().map(String::as_str).collect();
         git.run(with(&[&["add", "-A", "--"][..], &kept].concat())).await?;
-        check()?;
-        git.run(with(&["-c", "commit.gpgsign=false", "commit", "-m", message])).await?;
+        let made = match check() {
+            Ok(()) => git.run(with(&["-c", "commit.gpgsign=false", "commit", "-m", message])).await,
+            Err(error) => Err(error),
+        };
+        if made.is_err() {
+            // What stays in the index would have every later commit refused.
+            let _ = git.run(with(&[&["reset", "--quiet", "--"][..], &kept].concat())).await;
+        }
+        made?;
         app.write(|tx| Published::forget(tx, thread))?;
     }
     git.line(["rev-parse", "--verify", "HEAD^{commit}"]).await

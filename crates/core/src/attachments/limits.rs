@@ -13,7 +13,7 @@ pub fn check(files: &[Attachment]) -> Result<()> {
     }
     let mut total = 0;
     for (index, file) in files.iter().enumerate() {
-        if file.name.as_ref().is_some_and(|name| name.chars().count() > 255) {
+        if file.name.as_ref().is_some_and(|name| name.encode_utf16().count() > 255) {
             refuse!("attachment {}: name must be null or a string of at most 255 characters", index + 1);
         }
         let (label, mime_type) = (label(file, index), &file.mime_type);
@@ -23,11 +23,8 @@ pub fn check(files: &[Attachment]) -> Result<()> {
         if file.kind == Kind::Image && !IMAGES.contains(&&**mime_type) {
             refuse!("{label}: {mime_type} is not an image format an agent reads ({})", IMAGES.join(", "));
         }
-        if is_named(&file.data) {
-            total += weight(file);
-            continue;
-        }
-        let Some(bytes) = decoded(&file.data).filter(|bytes| *bytes > 0 || file.kind == Kind::File) else {
+        let whole = || decoded(&file.data).filter(|bytes| *bytes > 0 || file.kind == Kind::File);
+        let Some(bytes) = (if is_named(&file.data) { Some(weight(file)) } else { whole() }) else {
             refuse!("{label}: the attachment data is not base64 (no data: prefix, no line breaks)");
         };
         if bytes > LARGEST {
@@ -94,6 +91,10 @@ mod tests {
             (vec![file(Kind::File, "text/plain", "")], None),
             (vec![file(Kind::Image, "image/png", "AAA=")], None),
             (vec![file(Kind::File, "a/b", "upload:x:99999999")], None),
+            (
+                vec![file(Kind::Image, "image/png", "upload:x:6291456")],
+                Some("a: 6.0 MB is over the 5 MB a file may weigh"),
+            ),
             (vec![file(Kind::File, "text", "")], Some("a: mimeType must be a media type")),
             (vec![file(Kind::Image, "image/bmp", "AAAA")], Some("a: image/bmp is not an image format an agent reads")),
             (vec![file(Kind::Image, "image/png", "")], Some("a: the attachment data is not base64")),

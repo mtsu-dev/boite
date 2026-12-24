@@ -100,7 +100,7 @@ pub fn show(scene: &Scene, sheet: &mut Sheet, turn: TurnId, edits: &[Edit], widt
     let folder = scene.store.thread(scene.open.thread).map_or("", |thread| &thread.cwd);
     for edit in edits {
         let open = whole || folds.contains(&Fold::File(edit.from[0]));
-        let path = edit.path.strip_prefix(folder).unwrap_or(edit.path).trim_start_matches(['/', '\\']);
+        let path = below(folder, edit.path);
         let mut line = Line::new(set);
         line.add(8.0, diff::tally(set, edit.changed));
         let opens = (!whole).then_some((open, Fold::File(edit.from[0])));
@@ -110,4 +110,24 @@ pub fn show(scene: &Scene, sheet: &mut Sheet, turn: TurnId, edits: &[Edit], widt
         }
     }
     sheet.size.y += GAP;
+}
+
+/// A path as the folder it is in knows it. One from elsewhere stays whole.
+fn below<'a>(folder: &str, path: &'a str) -> &'a str {
+    let ends = ['/', '\\'];
+    let rest = path.strip_prefix(folder.trim_end_matches(ends)).filter(|rest| rest.starts_with(ends));
+    rest.map_or(path, |rest| rest.trim_start_matches(ends))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_file_of_the_folder_is_named_from_there() {
+        assert_eq!(below("/work/app", "/work/app/a.rs"), "a.rs");
+        assert_eq!(below(r"C:\work\", r"C:\work\a.rs"), "a.rs");
+        assert_eq!(below("/work/app", "/work/app-tests/a.rs"), "/work/app-tests/a.rs");
+        assert_eq!(below("/work/app", "a.rs"), "a.rs");
+    }
 }

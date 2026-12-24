@@ -307,6 +307,10 @@ impl Edit {
         if !self.is_http && self.command.trim().is_empty() {
             return Some(words.say(COMMAND));
         }
+        let entries = if self.is_http { &self.headers } else { &self.env };
+        if entries.iter().any(|entry| entry.key.trim().is_empty() && !entry.value.is_empty()) {
+            return Some(words.say(entry::KEY));
+        }
         let preset = self.preset.as_ref()?;
         let is_empty = |field: &mcp::Field| match field.target {
             Target::Arg => self.added.trim().is_empty(),

@@ -39,7 +39,7 @@ function read(recordings: readonly string[]): Said[] {
   for (const line of recordings.flatMap((file) => readFileSync(file, 'utf8').split('\n'))) {
     const [kind, name, ...rest] = line.split('\t');
     if (name === undefined || (kind !== 'result' && kind !== 'event') || OURS.includes(name)) continue;
-    const known = (key: string, value: unknown): unknown => (typeof value === 'string' ? value.slice(0, LONG) : key === NEWER ? undefined : value);
+    const known = (key: string, value: unknown): unknown => (key === NEWER ? undefined : typeof value === 'string' ? value.slice(0, LONG) : value);
     const json = JSON.stringify(JSON.parse(rest.join('\t'), known));
     said.set(`${kind} ${name} ${json}`, { kind, name, json });
   }
