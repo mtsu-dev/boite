@@ -1,0 +1,185 @@
+//! How a setting is drawn: from what its line says of it, whether this window keeps it or the core.
+
+use super::Page;
+use crate::{
+    app::{Order, View},
+    form::{Field, Form},
+    texts::Text,
+};
+use serde_json::Value;
+
+/// The settings that go together, under a title.
+pub struct Card {
+    pub page: Page,
+    /// None when the page has only this one.
+    pub title: Option<Text>,
+    pub tips: Tips,
+    pub lines: &'static [Line],
+}
+
+/// Where the explanations of the lines of a card are.
+pub enum Tips {
+    /// Behind an `i` beside the name of each.
+    Each,
+    /// All behind the one of the title, after what that one says itself.
+    Title(Option<Text>),
+}
+
+pub struct Line {
+    /// Where it is in the settings: names with a dot between them.
+    pub key: &'static str,
+    pub control: Control,
+    pub name: Text,
+    pub about: Option<Text>,
+    /// What it is for is written under its name, and not behind an `i`.
+    is_written: bool,
+    /// The key of another that must be on, or chosen, for this one to do anything.
+    needs: Option<&'static str>,
+}
+
+/// What a person sets it with. Values are written as JSON.
+pub enum Control {
+    Switch,
+    /// On is this value, off is none.
+    Given(&'static str),
+    /// Whether a list has this word.
+    Holds(&'static str),
+    Number(u32, u32, Text),
+    Choice(&'static [(&'static str, Text)]),
+    /// A few words, with what they look like.
+    Words(&'static str),
+    /// One on each line.
+    Lines(&'static str),
+    Prose,
+}
+
+pub const fn line(key: &'static str, control: Control, name: Text, about: Option<Text>) -> Line {
+    Line { key, control, name, about, is_written: false, needs: None }
+}
+
+impl Line {
+    pub const fn needs(self, key: &'static str) -> Self {
+        Self { needs: Some(key), ..self }
+    }
+
+    pub const fn written(self) -> Self {
+        Self { is_written: true, ..self }
+    }
+}
+
+const NOTHING: Value = Value::Null;
+
+/// What a setting is, or nothing when the core does not know it.
+pub fn value<'a>(view: &View<'a>, key: &str) -> &'a Value {
+    let mut parts = key.split('.');
+    let top = parts.next().and_then(|top| view.store.settings.get(top));
+    parts.try_fold(top.unwrap_or(&NOTHING), |at, part| at.get(part)).unwrap_or(&NOTHING)
+}
+
+impl Card {
+    /// Draws its lines, and brings into view the one a person came for.
+    pub fn show(&self, form: &mut Form, goal: &mut Option<&'static str>) {
+        let words = form.view.set.words;
+        let title = self.title.map_or("", |title| words.say(title));
+        if let Tips::Title(about) = self.tips {
+            form.explain(about.map(|about| ("", words.say(about))));
+            let lines = self.lines.iter().filter(|line| !line.is_written);
+            form.explain(lines.filter_map(|line| Some((words.say(line.name), words.say(line.about?)))));
+        }
+        form.card(title, |form| {
+            for line in self.lines {
+                let top = form.ui.cursor();
+                form.part(line.name.0, line.is_of_use(&form.view), |form| {
+                    line.show(form, matches!(self.tips, Tips::Each))
+                });
+                if goal.take_if(|goal| *goal == line.key).is_some() {
+                    form.ui.scroll_to_rect(top.with_max_y(form.ui.cursor().top()), Some(egui::Align::Center));
+                }
+            }
+        });
+    }
+}
+
+impl Line {
+    fn is_of_use(&self, view: &View) -> bool {
+        self.needs.is_none_or(|key| !matches!(value(view, key), Value::Null | Value::Bool(false)))
+    }
+
+    /// Whether what is looked for is in its words.
+    pub fn says(&self, words: &crate::words::Words, sought: &str) -> bool {
+        [Some(self.name), self.about].into_iter().flatten().any(|text| words.say(text).to_lowercase().contains(sought))
+    }
+
+    /// `explains` when it has the `i` that says what it is for.
+    fn show(&self, form: &mut Form, explains: bool) {
+        let (words, at) = (form.view.set.words, value(&form.view, self.key));
+        let (name, about) = (words.say(self.name), self.about.map(|about| words.say(about)));
+        if explains && !self.is_written {
+            form.explain(about.map(|about| ("", about)));
+        }
+        let about = about.filter(|_| self.is_written).unwrap_or_default();
+        let text = at.as_str().unwrap_or_default();
+        let to = match self.control {
+            Control::Switch => {
+                let on = at.as_bool().unwrap_or_default();
+                form.switch(name, about, on).then_some(Value::Bool(!on))
+            }
+            Control::Given(value) => form
+                .switch(name, about, !at.is_null())
+                .then(|| if at.is_null() { serde_json::from_str(value).unwrap_or_default() } else { Value::Null }),
+            Control::Holds(word) => {
+                let held = at.as_array().cloned().unwrap_or_default();
+                let on = held.iter().any(|one| one == word);
+                let rest = held.into_iter().filter(|one| one != word);
+                form.switch(name, about, on).then(|| rest.chain((!on).then(|| word.into())).collect())
+            }
+            Control::Number(least, most, unit) => {
+                let now = if at.is_null() { String::new() } else { at.to_string() };
+                let hint = format!("{least} - {most}");
+                let hint = if most == u32::MAX { "" } else { &*hint };
+                let field = Field { wide: 120.0, hint, unit: words.say(unit), ..Field::default() };
+                form.field(name, about, &now, field).map(|text| number(&text))
+            }
+            Control::Choice(all) => {
+                let all: Vec<_> = all.iter().map(|(value, text)| (*value, words.say(*text).to_string())).collect();
+                form.pick(name, about, &all, &at.to_string()).and_then(|chosen| serde_json::from_str(chosen).ok())
+            }
+            Control::Words(hint) => form.field(name, about, text, Field { hint, ..Field::default() }).map(written),
+            Control::Prose => form.prose(name, about, text, "").map(written),
+            Control::Lines(hint) => {
+                let lines: Vec<_> = at.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                let split = |text: String| text.split_whitespace().map(Value::from).collect();
+                form.prose(name, about, &lines.join("\n"), hint).map(split)
+            }
+        };
+        form.orders.extend(to.map(|to| Order::Set(self.key, to)));
+    }
+}
+
+/// What was written as a number, or as it is: the core says why it does not take it.
+fn number(text: &str) -> Value {
+    if text.trim().is_empty() { Value::Null } else { text.trim().parse::<u32>().map_or(text.into(), Value::from) }
+}
+
+fn written(text: String) -> Value {
+    if text.trim().is_empty() { Value::Null } else { text.into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{kept::Kept, pages::lines::CARDS};
+
+    /// Followed through what is there at first, a key that leads nowhere is one that was written wrong.
+    #[test]
+    fn every_line_is_about_a_setting() {
+        let mut all = serde_json::to_value(api::settings::Settings::default()).expect("settings");
+        all["window"] = serde_json::to_value(Kept::default()).expect("the window's");
+        all["cacheKeepalive"] = serde_json::json!({ "hours": 4 });
+        for line in CARDS.iter().flat_map(|card| card.lines) {
+            for key in [Some(line.key), line.needs].into_iter().flatten() {
+                let found = key.split('.').try_fold(&all, |at, part| at.get(part));
+                assert!(found.is_some(), "{key} is no setting");
+            }
+        }
+    }
+}

@@ -1,0 +1,332 @@
+//! Accounts: the logins of each agent.
+//!
+//! The first one is the login the agent already uses on this machine. Every other has a folder of its own, which the
+//! agent takes for the person's: it keeps the login there, and finds [what they share](share) with the others.
+
+pub mod identity;
+pub mod linked;
+pub mod logins;
+mod outfit;
+mod remove;
+pub mod share;
+mod standing;
+
+pub use standing::{session_file, standing, status};
+
+use crate::{
+    App,
+    error::{Error, Result, log, refuse},
+    limits,
+    logs::story,
+    providers::{self, Provider, models},
+    router::{Ctx, Routes},
+    store::{Row, Tx},
+    token,
+};
+use api::{
+    AccountId, Time,
+    accounts::{self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, RenameParams, Updated},
+    logs::Level,
+    threads::Thread,
+};
+pub use outfit::{counts_anew, outfit, scratch};
+use serde_json::json;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+use tokio::task::spawn_blocking;
+
+/// The agents whose own login a person took out of Boite: it does not come back by itself.
+const REMOVED: &str = "accounts.removed";
+/// An agent that ran `agy` for each prompt. Another one has its place.
+const RETIRED: &str = "antigravity-cli";
+/// The accounts whose login their agent refused, whatever the files say, until something shows that it works again.
+const REFUSED: &str = "accounts.refused";
+
+impl Row for Account {
+    const TABLE: &'static str = "accounts";
+    const NAME: &'static str = "account";
+    type Id = AccountId;
+
+    fn id(&self) -> AccountId {
+        self.id
+    }
+
+    fn written(&self, _: String, tx: &mut Tx) {
+        tx.emit(&Updated(self.clone()));
+    }
+}
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<List>(|view, _| {
+        identity::learn(view.app);
+        view.rows("ORDER BY rowid", [])
+    });
+    routes.read::<accounts::Threads>(|view, Named { account_id }| {
+        let sql = "SELECT count(*) FROM threads WHERE parent IS NULL AND data ->> 'accountId' = ?1";
+        Ok(Count { count: view.one(sql, [account_id])?.unwrap_or(0) })
+    });
+    routes.call::<accounts::Add, _>(|ctx, asked| async move { spawn_blocking(move || add(ctx.app, asked)).await? });
+    routes.write::<accounts::Rename>(|tx, RenameParams { account_id, label }| {
+        let label = checked(&label)?;
+        tx.edit(account_id, |account: &mut Account| account.label = label)
+    });
+    routes.call::<accounts::Check, _>(|Ctx { app, .. }, CheckParams { account_id, refresh }| async move {
+        if refresh { identity::check(app, account_id).await } else { app.write(|tx| look(tx, account_id, false)) }
+    });
+    routes.call::<accounts::Remove, _>(remove::remove);
+    logins::routes(routes);
+}
+
+/// Every agent this machine has comes with the login it already uses. One that has none, and that Boite can sign in,
+/// waits for that instead.
+pub fn seed(tx: &mut Tx) -> Result<()> {
+    let removed: BTreeSet<String> = tx.document(REMOVED)?;
+    for provider in tx.app.providers.available() {
+        let known = tx.one::<String>("SELECT id FROM accounts WHERE provider = ?1", [&provider.id])?.is_some();
+        let waits = provider.login.as_ref().is_some_and(|login| !login.terminal)
+            && !provider.isolation.always_isolated
+            && standing(tx, &provider, None)? == AccountStatus::Unauthenticated;
+        if !known && !waits && !removed.contains(&provider.id) {
+            tx.put(&new(tx, &provider, "Default".into(), provider.isolation.always_isolated)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the agent of a conversation can take more work: it is on, and its account is still here.
+pub fn is_usable(tx: &Tx, thread: &Thread) -> Result<bool> {
+    let is_on = tx.app.providers.get(&thread.provider_id).is_ok_and(|provider| provider.is_on().is_ok());
+    Ok(is_on && tx.find::<Account>(thread.account_id)?.is_some())
+}
+
+/// What an older core left: the accounts of an agent that Boite no longer has, and what it read of the others.
+pub fn start(app: &'static App) -> Result<()> {
+    let gone = app.write(|tx| {
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            tx.rows::<Account>("", [])?.into_iter().partition(|account| account.provider_id == RETIRED);
+        for account in &gone {
+            remove::forget(tx, account)?;
+            log!(Info, "removed the account {} of {RETIRED}, which Boite no longer has", account.id);
+        }
+        // Read anew: how it is found out changes with the versions of Boite and of the agents.
+        for account in kept.iter().filter(|account| account.status == AccountStatus::Unauthenticated) {
+            look(tx, account.id, false)?;
+        }
+        Ok(gone)
+    })?;
+    spawn_blocking(move || {
+        for account in gone {
+            if let Err(error) = host::remove_folder(&folder(app, account.id)) {
+                log!("the folder of account {}: {error}", account.id);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Some agents have their models from somewhere else than before. What is known of their logins holds no more, and
+/// neither do the lists of models.
+pub fn review(tx: &mut Tx, moved: impl Fn(&Provider) -> bool) -> Result<()> {
+    for account in tx.rows::<Account>("", [])? {
+        // An agent that is no more on this machine keeps its accounts.
+        let Ok(provider) = tx.app.providers.get(&account.provider_id) else { continue };
+        if moved(&provider) {
+            let status = standing(tx, &provider, account.isolation_dir.as_deref())?;
+            set_status(tx, account.id, status)?;
+            models::forget(tx, account.id)?;
+        }
+    }
+    seed(tx)
+}
+
+fn add(app: &'static App, asked: AddParams) -> Result<Account> {
+    let provider = app.providers.get(&asked.provider_id)?;
+    let label = if asked.label.trim().is_empty() { "Account".into() } else { checked(&asked.label)? };
+    let linked = asked.antigravity_cli.map(|asked| linked::find(app, &provider, &asked)).transpose()?;
+    let isolated = linked.is_none() && (!asked.use_default_location || provider.isolation.always_isolated);
+    if isolated && provider.profile.isolation.is_empty() && provider.login.is_none() {
+        refuse!("{} has one login on this machine, the one it already uses.", provider.name);
+    }
+    let account = app.write(|tx| {
+        if linked.is_some() {
+            linked::keep(tx, linked.as_deref())?;
+        }
+        let account = new(tx, &provider, label, isolated)?;
+        tx.put(&account)?;
+        Ok(account)
+    })?;
+    if linked.is_some() {
+        // The agent can work now, though Boite did not install it.
+        providers::reload(app)?;
+    }
+    Ok(account)
+}
+
+fn checked(label: &str) -> Result<String> {
+    let label = label.trim();
+    if !(1..=100).contains(&label.chars().count()) {
+        return Err(Error::Invalid("label: expected 1 to 100 characters".into()));
+    }
+    Ok(label.into())
+}
+
+/// Where an account has its login, unless it is the one that the agent already uses.
+fn folder(app: &App, id: AccountId) -> PathBuf {
+    app.dir.join("accounts").join(id.to_string())
+}
+
+/// An account whose folder is ready, and which the journal does not have yet.
+fn new(tx: &Tx, provider: &Provider, label: String, isolated: bool) -> Result<Account> {
+    let id = AccountId::new();
+    let folder = folder(tx.app, id);
+    let mut account = Account {
+        id,
+        provider_id: provider.id.clone(),
+        label,
+        isolation_dir: isolated.then(|| folder.to_string_lossy().into_owned()),
+        status: AccountStatus::Unknown,
+        identity: None,
+        created_at: Time::now(),
+        login_revision: None,
+    };
+    prepare(tx.app, provider, &account);
+    account.status = standing(tx, provider, account.isolation_dir.as_deref())?;
+    Ok(account)
+}
+
+/// Gives an account of its own what it shares with the person, as they have it now.
+pub fn prepare(app: &App, provider: &Provider, account: &Account) {
+    let Some(folder) = &account.isolation_dir else { return };
+    share_with(app, provider, &account.label, Path::new(folder));
+}
+
+/// Gives a home of an agent what the person has. What cannot be shared is no reason not to work, and is told once.
+pub fn share_with(app: &App, provider: &Provider, label: &str, home: &Path) {
+    let missed = share::prepare(provider, home);
+    let said: Vec<_> = missed.iter().map(|missed| format!("{}: {}", missed.path, missed.message)).collect();
+    let before = app.missed.lock().insert(home.into(), said.clone()).unwrap_or_default();
+    if said != before && !said.is_empty() {
+        log!("accounts: {label} ({}) does not share {}", provider.id, said.join("; "));
+    }
+}
+
+/// The folder an account keeps its login in.
+pub fn home(app: &App, account: &Account) -> Result<PathBuf> {
+    if let Some(own) = &account.isolation_dir {
+        return Ok(own.into());
+    }
+    let homes = share::homes(&*app.providers.get(&account.provider_id)?);
+    Ok(homes.into_iter().next().unwrap_or_default())
+}
+
+/// The one of these that work would go to by itself: signed in for sure if there is one, and rather the login this
+/// machine already had.
+pub fn first_choice<'a>(accounts: impl IntoIterator<Item = &'a Account>) -> Option<&'a Account> {
+    let usable = accounts.into_iter().filter(|account| account.status != AccountStatus::Unauthenticated);
+    usable.min_by_key(|account| (account.status != AccountStatus::Ok, account.isolation_dir.is_some()))
+}
+
+/// Reads the login of an account again. Its files do not know that the agent refused what is in them: only somebody who
+/// asks for it to be tried `anew` makes that forgotten.
+fn look(tx: &mut Tx, id: AccountId, anew: bool) -> Result<Account> {
+    let account = tx.get::<Account>(id)?;
+    if anew || !tx.document::<BTreeSet<AccountId>>(REFUSED)?.contains(&id) {
+        // Nobody can work with that of an agent whose file is gone.
+        let status = match tx.app.providers.get(&account.provider_id) {
+            Ok(provider) => standing(tx, &provider, account.isolation_dir.as_deref())?,
+            Err(_) => AccountStatus::Error,
+        };
+        set_status(tx, id, status)?;
+    }
+    tx.get(id)
+}
+
+/// Refuses work for an account that is signed out. Somebody may have signed in with the agent itself since the last look.
+pub fn check_login(tx: &mut Tx, id: AccountId) -> Result<()> {
+    if tx.get::<Account>(id)?.status != AccountStatus::Unauthenticated {
+        return Ok(());
+    }
+    let Account { label, provider_id, status, .. } = look(tx, id, false)?;
+    if status != AccountStatus::Unauthenticated {
+        return Ok(());
+    }
+    let name = tx.app.providers.get(&provider_id)?.name.clone();
+    let data = json!({ "accountId": id, "providerId": provider_id, "providerName": name });
+    Err(Error::Away(format!("the account {label} is not logged in"), data))
+}
+
+/// What is known now of the login of an account.
+pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<()> {
+    if let Some(account) = tx.find::<Account>(id)?.filter(|account| account.status != status) {
+        tell_status(&account, status);
+        tx.edit(id, |account: &mut Account| account.status = status)?;
+        forget_refusal(tx, id)?;
+        if status == AccountStatus::Ok {
+            limits::retry(tx, id)?;
+        }
+    }
+    Ok(())
+}
+
+/// Never who the account is.
+fn tell_status(account: &Account, status: AccountStatus) {
+    let Account { id, provider_id, status: before, .. } = account;
+    let level = if status == AccountStatus::Ok { Level::Info } else { Level::Warn };
+    let message = format!("Account {id} of {provider_id} went from {before} to {status}");
+    story::told(level, "accounts", "account.status", message, json!({ "accountId": id, "providerId": provider_id }));
+}
+
+/// Somebody signed in to an account, who may be someone else than before.
+fn connect(tx: &mut Tx, id: AccountId, found: AccountStatus) -> Result<()> {
+    tx.edit(id, |account: &mut Account| {
+        account.status = found;
+        account.login_revision = Some(token::id::<12>(""));
+    })?;
+    forget_refusal(tx, id)?;
+    limits::forget(tx, id, false)
+}
+
+/// An agent refused the login of its account.
+pub fn signed_out(tx: &mut Tx, id: AccountId) -> Result<()> {
+    *tx.app.checks.refusals.lock().entry(id).or_default() += 1;
+    set_status(tx, id, AccountStatus::Unauthenticated)?;
+    let mut refused: BTreeSet<AccountId> = tx.document(REFUSED)?;
+    if refused.insert(id) {
+        let message = format!("The agent rejected the login of account {id}; it is marked signed out");
+        let data = json!({ "accountId": id, "providerId": tx.find::<Account>(id)?.map(|account| account.provider_id) });
+        story::told(Level::Warn, "accounts", "account.auth-rejected", message, data);
+        tx.put_document(REFUSED, &refused)?;
+    }
+    Ok(())
+}
+
+/// What the Boite before this one knew of its logins: whose own a person took out, and which their agents refused.
+pub fn take_over(tx: &mut Tx, removed: Vec<String>, refused: Vec<AccountId>) -> Result<()> {
+    let (mut gone, mut bad) = (tx.document::<BTreeSet<_>>(REMOVED)?, tx.document::<BTreeSet<_>>(REFUSED)?);
+    gone.extend(removed);
+    bad.extend(refused);
+    tx.put_document(REMOVED, &gone)?;
+    tx.put_document(REFUSED, &bad)
+}
+
+fn forget_refusal(tx: &mut Tx, id: AccountId) -> Result<()> {
+    let mut refused: BTreeSet<AccountId> = tx.document(REFUSED)?;
+    if refused.remove(&id) {
+        tx.put_document(REFUSED, &refused)?;
+    }
+    Ok(())
+}
+
+/// Another login took the place of the one that these accounts had.
+pub fn changed_hands(tx: &mut Tx, which: impl Fn(&Account) -> bool) -> Result<()> {
+    for account in tx.rows::<Account>("", [])?.iter().filter(|account| which(account)) {
+        if let Ok(provider) = tx.app.providers.get(&account.provider_id) {
+            let found = standing(tx, &provider, account.isolation_dir.as_deref())?;
+            connect(tx, account.id, found)?;
+            models::forget(tx, account.id)?;
+        }
+    }
+    limits::tell(tx)
+}

@@ -26,12 +26,40 @@ RUN if [ -n "$BOITE_VERSION" ]; then bun -e 'const v=process.env.BOITE_VERSION; 
 # Set by server.yml for a published image only; empty leaves the core without
 # an analytics relay (docs/internals/analytics.md).
 ARG BOITE_RELEASE_TELEMETRY=
-RUN bun run build:ui && bun run build:core
-# The Linux group launcher (packages/core/native/launch.c), static, for the
-# image's own architecture. The core looks for it beside the executable that
-# runs it first (src/platform/linux-launcher.ts), so the runtime stage puts it
-# beside bun. Only the build stages have a C compiler.
-RUN bun packages/core/bin/build-launcher.ts --outfile=/app/boite-launch
+RUN bun run build:ui
+
+# The core that package.json names (`boite.core`, scripts/ci/core-kind.ts), laid
+# out under /out as the image has it.
+FROM rust:1.99.1-slim-trixie@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7 AS core
+WORKDIR /app
+COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=build /app /app
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+COPY apps/shell/scripts/crate-licenses.ts apps/shell/scripts/crate-licenses.ts
+ARG BOITE_VERSION
+ARG BOITE_RELEASE_TELEMETRY=
+# `quick` for an image that is only tried (Cargo.toml).
+ARG BOITE_CORE_PROFILE=release
+RUN mkdir -p /out/app/packages/core /out/app/packages/ui /out/usr/local/bin \
+    && if [ "$(bun -p 'require("./package.json").boite.core')" = rust ]; then \
+         BOITE_VERSION=$(bun -p 'require("./packages/core/package.json").version') \
+           cargo build --profile "$BOITE_CORE_PROFILE" --locked --package boite-cli \
+         && cp "target/$BOITE_CORE_PROFILE/boite" /out/app/boite-core \
+         && cp -r packages/ui/dist /out/app/ui \
+         && bun apps/shell/scripts/crate-licenses.ts /out/app/ui/crate-licenses.txt "$(rustc --print host-tuple)"; \
+       else \
+         bun run build:core \
+         && bun packages/core/bin/build-launcher.ts --outfile=/out/usr/local/bin/boite-launch \
+         && mkdir -p packages/core/dist/shipped \
+         && cp packages/core/src/providers/shipped/echo-login.ts packages/core/dist/shipped/ \
+         && cp -r packages/core/dist /out/app/packages/core/dist \
+         && cp -r packages/ui/dist /out/app/packages/ui/dist; \
+       fi
+# With the TypeScript core, `boite-launch` is the Linux group launcher
+# (packages/core/native/launch.c), static, for the image's own architecture. That
+# core looks for it beside the executable that runs it first
+# (src/platform/linux-launcher.ts), so it goes beside bun.
 
 FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS agents
 COPY docker/agents/package.json docker/agents/package-lock.json /opt/agents/
@@ -61,11 +89,8 @@ COPY --from=agents /opt/agents/package-lock.json /cache/agents-lock.json
 FROM os AS runtime
 ARG BOITE_CHANNEL=stable
 COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
-COPY --from=build --chmod=755 /app/boite-launch /usr/local/bin/boite-launch
 COPY --from=agents /opt/agents /opt/agents
-COPY --from=build /app/packages/core/dist /app/packages/core/dist
-COPY --from=build /app/packages/ui/dist /app/packages/ui/dist
-COPY packages/core/src/providers/shipped/echo-login.ts /app/packages/core/dist/shipped/echo-login.ts
+COPY --from=core /out /
 COPY docker/boite-server /usr/local/bin/boite-server
 COPY docker/boite /opt/boite-cli/boite
 COPY docker/healthcheck.ts /app/healthcheck.ts

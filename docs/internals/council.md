@@ -197,14 +197,10 @@ with `dbt_`. The tables `debates` and `debate_posts`, the column
   sends nothing back. A council between rounds stays; `council again` still
   works unless the parent is archived or its subagents are paused, which a Stop
   with other children under way does.
-- A core that crashes stops its running rounds and tells the parent:
-  `Boite restarted during the round, so it stopped.` A council in `waiting` stays.
-- A [restart handoff](restart-handoff.md) lets a round go on: the next core asks
-  again any member the restart cut, even one whose turn did not stop in time.
-- A debate still running at this update stops and tells the parent. After a
-  restart handoff it says `Debates were replaced by the council at this update, so
-  this one stopped. boite delegate council starts a review.`; after a crash it says
-  the line above.
+- An update, a restart or a crash of the core lets a round go on: its members are
+  at work in the host. A council in `waiting` stays. After Boite was closed by its
+  owner, the turns of the members end with an error, and the report of the round
+  waits with the paused team.
 
 ## RPC and events
 

@@ -6,11 +6,11 @@
 import { Database } from 'bun:sqlite';
 import { cpSync, existsSync, lstatSync, mkdirSync, openSync, readSync, closeSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { SCHEMA_VERSION } from '../../packages/core/src/journal/schema.ts';
 import { dataDirName, defaultDataDir } from '../../packages/core/src/paths.ts';
 import { lockFile } from '../../packages/core/src/platform/index.ts';
 
-export const BRANCH_SCHEMA = SCHEMA_VERSION;
+/** What each core keeps in: `journal.db` the TypeScript one, `boite.db` the Rust one, which reads the other once. */
+const JOURNALS = ['journal.db', 'boite.db'];
 
 /** The Dev channel's data directory, and never anything else: a wrong name here would be the stable data. */
 export function devDataDir(): string {
@@ -19,9 +19,9 @@ export function devDataDir(): string {
   return directory;
 }
 
-/** `user_version` of `<dataDir>/journal.db`, or null when there is no journal. */
-export function journalSchema(dataDir: string): number | null {
-  const file = join(dataDir, 'journal.db');
+/** `user_version` of the journal `name` in `dataDir`, or null when there is none. */
+function versionOf(dataDir: string, name: string): number | null {
+  const file = join(dataDir, name);
   if (!existsSync(file)) return null;
   try {
     const db = new Database(file, { readonly: true });
@@ -43,6 +43,17 @@ export function journalSchema(dataDir: string): number | null {
   }
 }
 
+/** The version of the Rust core's journal as releases count it, from 1000 on (`rustJournal` in scripts/ci/core-kind.ts). */
+export function rustVersion(dataDir: string): number | null {
+  const version = versionOf(dataDir, 'boite.db');
+  return version ? 1000 + version : null;
+}
+
+/** The schema of the journal a core of that kind goes on with, or null when there is none. */
+export function journalSchema(dataDir: string, isRust: boolean): number | null {
+  return (isRust ? rustVersion(dataDir) : null) ?? versionOf(dataDir, 'journal.db');
+}
+
 export type SchemaState =
   /** No journal, or one no core has stamped yet. */
   | { kind: 'empty' }
@@ -52,8 +63,8 @@ export type SchemaState =
   /** The data was written by a newer build: this branch's core refuses it. */
   | { kind: 'newer'; found: number; branch: number };
 
-export function schemaState(dataDir: string, branch: number = BRANCH_SCHEMA): SchemaState {
-  const found = journalSchema(dataDir);
+export function schemaState(dataDir: string, branch: number): SchemaState {
+  const found = journalSchema(dataDir, branch > 1000);
   if (found === null || found === 0) return { kind: 'empty' };
   if (found === branch) return { kind: 'same', found };
   return found < branch ? { kind: 'older', found, branch } : { kind: 'newer', found, branch };
@@ -115,11 +126,11 @@ export function lockHolder(dataDir: string): Holder | null {
   };
 }
 
-/** What a copy leaves behind: the lock and address of the core that owns the original, its logs and its browser profile. */
-const NOT_COPIED = new Set(['core.lock', 'core.json', 'core.starting.json', 'logs', 'webview', 'journal.db', 'journal.db-wal', 'journal.db-shm']);
+/** What a copy leaves behind: the lock and address of the core that owns the original, its logs, its browser profile and, on Windows, the program its agents run in. */
+const NOT_COPIED = new Set(['core.lock', 'core.json', 'core.starting.json', 'logs', 'webview', 'host', ...JOURNALS.flatMap(name => [name, `${name}-wal`, `${name}-shm`])]);
 
 /**
- * A copy of the Dev data in `target`. The journal goes through `VACUUM INTO`,
+ * A copy of the Dev data in `target`. Each journal goes through `VACUUM INTO`,
  * which reads one consistent snapshot even while a core writes the original.
  */
 export function copyDevData(source: string, target: string): void {
@@ -135,13 +146,13 @@ export function copyDevData(source: string, target: string): void {
       return kind.isFile() || kind.isDirectory() || kind.isSymbolicLink();
     },
   });
-  const journal = join(source, 'journal.db');
-  if (!existsSync(journal)) return;
-  const db = new Database(journal, { readonly: true });
-  try {
-    db.run('VACUUM INTO ?', [join(target, 'journal.db')]);
-  } finally {
-    db.close();
+  for (const name of JOURNALS.filter(name => existsSync(join(source, name)))) {
+    const db = new Database(join(source, name), { readonly: true });
+    try {
+      db.run('VACUUM INTO ?', [join(target, name)]);
+    } finally {
+      db.close();
+    }
   }
 }
 
@@ -149,8 +160,8 @@ const RUN = 'bun run dev:instance';
 
 export const messages = {
   held(dataDir: string, holder: Holder): string {
-    const who = holder.command?.includes('main.ts')
-      ? 'a core started from sources (another checkout\'s dev:instance, or a core someone runs by hand)'
+    const who = /main\.ts|target[\\/](debug|release)[\\/]boite/.test(holder.command ?? '')
+      ? 'a core started from a checkout (another one\'s dev:instance, or a core someone runs by hand)'
       : 'the Boite Dev app or another Dev core';
     return [
       `The Dev data ${dataDir} is in use: ${who} holds its core.lock.`,
@@ -165,7 +176,9 @@ export const messages = {
   older(dataDir: string, found: number, branch: number): string {
     return [
       `This branch's journal schema (${branch}) is newer than the Dev data's (${found}) in ${dataDir}.`,
-      'Opening it migrates the Dev data for good: an older build, the installed Boite Dev included, may then refuse to open it.',
+      branch > 1000 && found < 1000
+        ? 'That is the journal.db of the TypeScript core. The Rust core takes it over and goes on in boite.db: a build with the other core, the installed Boite Dev included, then finds nothing of what is done from here on.'
+        : 'Opening it migrates the Dev data for good: an older build, the installed Boite Dev included, may then refuse to open it.',
       'Nothing was started. Choose one:',
       `  ${RUN} --copy      safe: run on a copy of the Dev data in a temporary directory, removed at stop`,
       `  ${RUN} --migrate   migrate the real Dev data; only when the owner agreed`,

@@ -1,0 +1,179 @@
+//! A routine whose moment came, by the clock or because its person says so, and how it went.
+
+use super::{arm, forget, has_full_access, is_spent, key, of};
+use crate::{
+    error::{Error, Result, refuse},
+    mochis::{
+        Mochi, apart, checks,
+        facts::{self, Fact},
+        pass, schedule, wakes,
+    },
+    moves,
+    store::{Db, Tx},
+    team, threads,
+    timers::{self, Timer},
+    turns,
+};
+use api::{
+    MochiId, RoutineId, TurnId,
+    mochis::{Began, Standing},
+    routines::{Outcome, Routine, RunParams},
+    threads::Thread,
+    turns::{Turn, TurnStatus},
+};
+use serde_json::json;
+use std::time::Duration;
+
+/// How long the routines of a mochi that is on its way to another machine wait.
+const LEAVING: Duration = Duration::from_secs(60);
+
+/// Now, because its person asks: neither a pause nor a budget holds it.
+pub fn run(tx: &mut Tx, asked: RunParams) -> Result<Began> {
+    if let Some(turn_id) = turns::made::<TurnId>(tx, Some(&asked.request_id))? {
+        return Ok(Began { turn_id });
+    }
+    let routine = tx.get::<Routine>(asked.routine_id)?;
+    let mochi = tx.get::<Mochi>(routine.agent_id)?;
+    let name = mochi.name();
+    if mochi.profile.own.status == Standing::Archived {
+        refuse!("routine: {name} is archived");
+    }
+    if moves::leaving(tx, mochi.thread())?.is_some() {
+        let why = format!("{name} is moving to another machine; run it there once it arrives");
+        return Err(Error::Because(
+            why,
+            json!({ "threadId": mochi.thread(), "field": "routineId", "reason": "moving" }),
+        ));
+    }
+    let turn_id = if routine.apart == Some(true) {
+        if still_runs(tx, &routine)? {
+            refuse!("routine: a pass of {} still runs; run it again once it ends", routine.name);
+        }
+        let ready = pass::ready(tx, &mochi)?;
+        apart::begin(tx, &mochi, &routine, None, ready)?.id
+    } else {
+        if threads::is_busy(tx, mochi.thread())? {
+            refuse!("{name} is at work; run the routine once it is free");
+        }
+        wakes::begin(tx, &mochi, Some(&routine))?
+    };
+    turns::remember(tx, Some(&asked.request_id), turn_id)?;
+    Ok(Began { turn_id })
+}
+
+/// Its moment came: the next one is set first, whatever becomes of this one.
+pub fn due(tx: &mut Tx, id: RoutineId) -> Result<()> {
+    let Some(before) = tx.find::<Routine>(id)? else { return Ok(()) };
+    if is_spent(&before) {
+        return forget(tx, &before);
+    }
+    if !before.enabled || before.next_at.is_none() {
+        return Ok(());
+    }
+    let mochi = tx.get::<Mochi>(before.agent_id)?;
+    if moves::leaving(tx, mochi.thread())?.is_some() {
+        // It goes with its mochi, or comes here if that one stays.
+        return timers::set(tx, &Timer::Routine(id), tx.now + LEAVING);
+    }
+    let now = tx.now;
+    let routine = tx.edit(id, |routine: &mut Routine| {
+        routine.last_scheduled_at = routine.next_at;
+        routine.next_at = schedule::next(&routine.schedule, now);
+    })?;
+    arm(tx, &routine)?;
+    if still_runs(tx, &routine)? {
+        return Ok(());
+    }
+    if is_held(tx, &mochi, &routine)? {
+        return came_to(tx, id, Outcome::Skipped);
+    }
+    if routine.check.is_some() {
+        tx.then(move |app| drop(tokio::spawn(checks::look(app, id))));
+        return Ok(());
+    }
+    if routine.apart == Some(true) {
+        return apart::due(tx, &mochi, &routine, None);
+    }
+    let hint = quiet_run_hint(&mochi, &routine);
+    wake(tx, &routine, format!("{}{hint}", routine.prompt), false)
+}
+
+/// Whether nothing may run for a mochi now. What was due then is skipped.
+fn is_held(tx: &mut Tx, mochi: &Mochi, routine: &Routine) -> Result<bool> {
+    let thread = tx.get::<Thread>(mochi.thread())?;
+    let is_off = tx.app.providers.get(&thread.provider_id).is_ok_and(|provider| provider.is_off());
+    // A pass is one of its team.
+    let is_paused = routine.apart == Some(true) && team::paused(tx, thread.id)?.is_some();
+    if !wakes::is_awake(tx, mochi)? || is_off || is_paused {
+        return Ok(true);
+    }
+    let is_spent = wakes::is_spent(tx, mochi)?;
+    if is_spent {
+        wakes::say_spent(tx, mochi, &format!("Routine · {}", routine.name))?;
+    }
+    Ok(is_spent)
+}
+
+fn still_runs(db: &Db, routine: &Routine) -> Result<bool> {
+    let last = routine.last_turn_id.map(|turn| db.find::<Turn>(turn)).transpose()?.flatten();
+    Ok(last.is_some_and(|turn| matches!(turn.status, TurnStatus::Queued | TurnStatus::Running)))
+}
+
+fn wake(tx: &mut Tx, routine: &Routine, text: String, needs: bool) -> Result<()> {
+    facts::tell(tx, routine.agent_id, Fact { key: key(routine.id), text, needs, ..Fact::default() })
+}
+
+pub fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
+    tx.edit(id, |routine: &mut Routine| routine.last_outcome = Some(outcome)).map(drop)
+}
+
+/// The check of a routine is over: it printed nothing new, or something to wake for.
+pub fn looked(tx: &mut Tx, id: RoutineId, found: &checks::Found) -> Result<()> {
+    let Some(routine) = tx.find::<Routine>(id)? else { return Ok(()) };
+    let Some(command) = &routine.check else { return Ok(()) };
+    // What stopped printing is news again the day it prints the same.
+    tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;
+    if found.print.is_none() || found.print == routine.check_seen {
+        return came_to(tx, id, Outcome::Nothing);
+    }
+    if routine.apart == Some(true) {
+        let mochi = tx.get::<Mochi>(routine.agent_id)?;
+        if !found.failed {
+            return apart::due(tx, &mochi, &routine, Some(found));
+        }
+        apart::check_failed(tx, &mochi, &routine, command, found)?;
+        return came_to(tx, id, Outcome::Error);
+    }
+    let text = checks::prompt(&routine.prompt, command, found);
+    wake(tx, &routine, text, found.failed)
+}
+
+pub fn ended(tx: &mut Tx, mochi: MochiId, turn: TurnId, outcome: Outcome) -> Result<()> {
+    let Some(routine) = of(tx, mochi)?.into_iter().find(|routine| routine.last_turn_id == Some(turn)) else {
+        return Ok(());
+    };
+    tx.edit(routine.id, |routine: &mut Routine| {
+        routine.last_outcome = Some(outcome);
+        match outcome {
+            Outcome::Quiet => routine.quiet_run = Some(routine.quiet_run.unwrap_or_default() + 1),
+            Outcome::Done => routine.quiet_run = None,
+            Outcome::Error => routine.check_seen = None,
+            _ => {}
+        }
+    })
+    .map(drop)
+}
+
+/// A mochi that wakes for nothing again and again is told of a cheaper way.
+fn quiet_run_hint(mochi: &Mochi, routine: &Routine) -> String {
+    let Some(times @ 3..) = routine.quiet_run else { return String::new() };
+    let how = if has_full_access(mochi.profile.own.selection.permission_mode) {
+        let command = format!(r#"boite mochi schedule '{{"id":"{}","check":"<command>"}}'"#, routine.id);
+        format!("Add one with {command}; the rest of the routine stays as it is.")
+    } else {
+        "Your thread asks before commands, so ask the user to add one in the routine's editor.".into()
+    };
+    format!(
+        "\n\nBoite: this routine ended in [quiet] its last {times} times. If it only watches for something, give it a check: a command that prints only what should wake you and nothing when all is as before, so a time with nothing new costs no turn. {how}"
+    )
+}

@@ -13,7 +13,7 @@ export const strings = {
     coreRetrying: 'Boite tries again by itself.',
     coreUnresponsive: 'Boite on this computer stopped responding.',
     forceCoreRestart: 'Force restart',
-    forceCoreRestartBody: 'Boite will restart the local engine and interrupt running turns. It will resume the turns it can recover.',
+    forceCoreRestartBody: 'Boite will restart the local engine. Agents and terminals keep working meanwhile.',
     connect: 'Could not connect to the core.',
     clipboard: 'The clipboard refused the text.',
     revoked: 'This device was removed from the group. Add it again with a new code from one of your machines.',

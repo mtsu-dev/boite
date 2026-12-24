@@ -1,0 +1,23 @@
+name: Kept Rust core
+description: Restores the core that main built of the same sources (docs/internals/ci.md#build-cost). Whoever builds it on main saves it, with actions/cache/save.
+inputs:
+  name:
+    description: How it is built and for what. Each has a core of its own.
+    required: true
+  path:
+    description: The file or the folder it is kept in. The default is the BOITE_CORE_KEPT of apps/shell/scripts/build-core.ts.
+    default: target/kept
+outputs:
+  key:
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  hit:
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # All that is compiled in it, and how: the tests of the crates are not.
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ inputs.path }}
+        key: core-${{ inputs.name }}-${{ hashFiles('crates/**', '!crates/*/tests/**', 'Cargo.*', '.cargo/**', 'package.json', 'packages/contracts/src/**', 'packages/core/src/**', 'packages/core/vendor/**', 'apps/shell/src-tauri/tauri.conf.json', 'apps/shell/scripts/build-core.ts') }}

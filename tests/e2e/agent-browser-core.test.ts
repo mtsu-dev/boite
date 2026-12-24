@@ -207,7 +207,7 @@ real('desktop and phone reveal background browser tabs, and their taps reach the
       };
       // The click above holds the tab for the person: the agent may not navigate it now, the address bar may.
       const typeUrl = `${site.url.href}type`;
-      expect(await thrown(owner.call('browser.command', { threadId: thread.id, tabId, action: { kind: 'navigate', url: typeUrl } }))).toThrow('the user is using browser tab');
+      expect(await thrown(owner.call('browser.command', { threadId: thread.id, tabId, action: { kind: 'navigate', url: typeUrl } }))).toThrow(/the user is using browser tab/i);
       await page.evaluate(`(() => { const box = document.querySelector('${id('remote-browser-address')}'); box.focus(); box.select(); document.execCommand('insertText', false, ${JSON.stringify(typeUrl)}); box.form.requestSubmit(); })()`);
       await page.waitFor(`document.querySelector('${id('remote-browser-address')}').value.endsWith('/type')`, 20_000);
       await Bun.sleep(600);

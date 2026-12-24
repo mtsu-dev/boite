@@ -1,0 +1,248 @@
+//! Settings. The journal keeps only what a person chose: the rest follows [the values](Settings) of the build.
+
+pub mod apps;
+pub mod asked;
+mod check;
+pub mod experiments;
+pub mod there;
+
+use crate::{
+    bounds, browser, contacts, desktop,
+    error::{Error, Result, refuse},
+    gateway, guide,
+    logs::story,
+    mobiles, plugins,
+    policy::{self, Rules},
+    providers::updates,
+    router::Routes,
+    store::{Db, Tx},
+    threads, transcripts, turns,
+};
+use agents::Protocol;
+use api::{
+    policy::Rule,
+    rules::SyncKey,
+    settings::{
+        CompactionPolicy, Follow, FollowParams, Get, Instruct, InstructParams, ModelFavorite, ModelFavorites,
+        ProxyMode, Set, Settings, Updated,
+    },
+    threads::Thread,
+};
+use serde_json::{Map, Value, json};
+use std::{path::Path, time::Duration};
+
+pub const DOCUMENT: &str = "settings";
+
+/// What an older version had, and an older client still sends.
+const RETIRED: [&str; 5] =
+    ["maxConcurrentTurns", "perAccountConcurrency", "goalTracker", "autoGoals", "autoGoalMinChars"];
+
+/// What the machines of one owner have in common, unless one keeps its own (`syncOverrides`).
+const FOLLOWED: [&str; 13] = [
+    "threadDeletionRetentionDays",
+    "threadDoneRetentionDays",
+    "focusGuard",
+    "muteAgents",
+    "reapOrphans",
+    "asyncQuestions",
+    "shortAnswers",
+    "toolSummaries",
+    "autoCompact",
+    "compactionByType",
+    "compactionSummary",
+    "cacheKeepalive",
+    "autoInstallUpdates",
+];
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<Get>(|view, _| settings(view));
+    routes.write::<Set>(set);
+    routes.write::<Follow>(|tx, FollowParams { mut patch }| {
+        let own = settings(tx)?.sync_overrides;
+        patch.retain(|name, _| FOLLOWED.contains(&&**name) && !own.0.contains(&SyncKey(name.clone())));
+        if patch.is_empty() { settings(tx) } else { set(tx, patch) }
+    });
+    routes.write::<Instruct>(|tx, InstructParams { id, text }| {
+        if !guide::names().any(|name| name == id) {
+            return Err(Error::Wrong(
+                format!("boiteInstructions.{id} must be {}", check::a_block()),
+                json!({ "field": "id" }),
+            ));
+        }
+        let mut blocks = settings(tx)?.boite_instructions.unwrap_or_default();
+        blocks.remove(&id);
+        blocks.extend(text.map(|text| (id, text)));
+        set(tx, Map::from_iter([("boiteInstructions".into(), json!(blocks))]))
+    });
+    asked::routes(routes);
+    experiments::routes(routes);
+}
+
+/// The settings in force.
+pub fn settings(db: &Db) -> Result<Settings> {
+    under(db, &policy::read())
+}
+
+/// The rules for a conversation that is full: those of its kind, or else those of all.
+pub fn compaction(settings: &Settings, thread: &Thread) -> CompactionPolicy {
+    let by_type = &settings.compaction_by_type;
+    let own = match (thread.parent_thread_id, thread.agent_session_id) {
+        (Some(_), _) => &by_type.subagent,
+        (None, Some(_)) => &by_type.bot,
+        (None, None) => &by_type.agent,
+    };
+    let mut rules = own.clone().unwrap_or_else(|| CompactionPolicy {
+        auto_compact: settings.auto_compact.clone(),
+        background_compaction: settings.background_compaction,
+        compaction_summary: settings.compaction_summary.clone(),
+    });
+    rules.compaction_summary = rules.compaction_summary.filter(|focus| !focus.trim().is_empty());
+    rules
+}
+
+/// How many tokens they let a conversation hold.
+pub fn limit(rules: &CompactionPolicy) -> Option<u64> {
+    rules.auto_compact.as_ref()?.tokens.as_ref().map(|tokens| tokens.0.into())
+}
+
+/// The settings in force with these rules. A value that this version refuses waits in the journal for one that takes it.
+fn under(db: &Db, rules: &Rules) -> Result<Settings> {
+    let mut chosen: Map<String, Value> = db.document(DOCUMENT)?;
+    chosen.retain(|name, _| experiments::runs(name));
+    for (name, _, value) in rules.decided(&chosen) {
+        chosen.insert(name.into(), value);
+    }
+    loop {
+        match check::read(&chosen) {
+            Ok(settings) => return Ok(settings),
+            Err(wrong) => {
+                let name = wrong.field.split('.').next().unwrap_or_default();
+                if chosen.remove(name).is_none() {
+                    return Err(Error::Internal(anyhow::anyhow!("settings: {}", wrong.message)));
+                }
+            }
+        }
+    }
+}
+
+/// A client marks the setting, whichever part of it is wrong.
+fn refused(wrong: check::Wrong) -> Error {
+    let name = wrong.field.split(['.', '[']).next().unwrap_or_default();
+    Error::Wrong(wrong.message, json!({ "field": name }))
+}
+
+/// Which of two lists of favorites stays: the greater.
+fn rank(list: &ModelFavorites) -> Result<(u64, String)> {
+    let named = |one: &ModelFavorite| {
+        (one.provider_id.clone(), one.model.id.clone(), one.model.name.clone(), one.account.clone())
+    };
+    Ok((list.at, serde_json::to_string(&list.items.0.iter().map(named).collect::<Vec<_>>())?))
+}
+
+pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
+    if let Some((name, _)) = change.iter().find(|(name, value)| !experiments::runs(name) && **value == json!(true)) {
+        refuse!("{name} is an experiment, which this build of Boite does not have.");
+    }
+    // A client gives back what it was told, which here says nothing of what the person chose.
+    change.retain(|name, _| experiments::runs(name) && !RETIRED.contains(&&**name));
+    let mut wanted = check::read(&change).map_err(refused)?;
+    if let Some(folder) = check::folder(&wanted)
+        && !Path::new(folder).is_absolute()
+    {
+        refuse!("{folder} is not the path of a folder on this machine.");
+    }
+    if let Some(titles) = &wanted.title_model {
+        let id = &titles.provider_id.0;
+        let writes =
+            tx.app.providers.get(id).is_ok_and(|provider| provider.protocol.is_some_and(Protocol::answers_bare));
+        if !writes {
+            let data = json!({ "field": "titleModel", "expected": "a provider whose summary has titles: true" });
+            let why = format!("titleModel names {id}, which is not a loaded provider that writes titles");
+            return Err(Error::Wrong(why, data));
+        }
+    }
+    if let Some(proxy) = wanted.subscription_proxy.as_mut().filter(|proxy| proxy.mode == Some(ProxyMode::Local)) {
+        *proxy = gateway::local::here(proxy.enabled, plugins::douane_port(tx)?)?;
+        change.insert("subscriptionProxy".into(), json!(proxy));
+        gateway::local::prepare(tx);
+    }
+    tx.then(|app| app.panel_apps.ring());
+    let before = settings(tx)?;
+    // Two machines may change the list at once: the later one stays, and of two of the same time the same everywhere.
+    if rank(&wanted.model_favorites)? < rank(&before.model_favorites)? {
+        change.remove("modelFavorites");
+    }
+    let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
+    let Value::Object(mut wanted) = serde_json::to_value(wanted)? else { unreachable!("settings are an object") };
+    let rules = policy::read();
+    for (name, rule, value) in rules.decided(&wanted) {
+        let is_on = |value: &Value| *value == true || value["enabled"] == true;
+        // What a client gives back of it is not what the person chose.
+        if change.remove(name).is_some_and(|asked| is_on(&asked) != is_on(&value)) {
+            return Err(match (&value, rule) {
+                (Value::Bool(is_on), _) => rules.refusal_about(rule, &format!("{name} stays {is_on}")),
+                (_, Rule::Gateway) => rules.refusal(rule),
+                (gateway, _) => rules.refusal_about(rule, gateway["baseUrl"].as_str().unwrap_or_default()),
+            });
+        }
+    }
+    for name in change.into_iter().map(|(name, _)| name) {
+        match wanted.remove(&name) {
+            Some(value) => chosen.insert(name, value),
+            None => chosen.remove(&name),
+        };
+    }
+    tx.put_document(DOCUMENT, &chosen)?;
+    let settings = under(tx, &rules)?;
+    follow(tx, &before, &settings)?;
+    Ok(settings)
+}
+
+/// The administrator decided something else.
+pub fn ruled(tx: &mut Tx, before: &Rules, now: &Rules) -> Result<()> {
+    let (before, now) = (under(tx, before)?, under(tx, now)?);
+    if json!(before) == json!(now) { Ok(()) } else { follow(tx, &before, &now) }
+}
+
+/// Tells the clients, and does what follows from it.
+fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
+    if !settings.auto_resume_limited_threads {
+        turns::forget_limits(tx)?;
+    }
+    if settings.subscription_proxy != before.subscription_proxy {
+        gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
+    }
+    if settings.auto_update_harnesses != before.auto_update_harnesses {
+        updates::chosen(tx);
+    }
+    tx.emit(&Updated(settings.clone()));
+    let wanted = settings.clone();
+    tx.then(move |app| {
+        app.reach.asked.notify_one();
+        bounds::chosen(app, &wanted);
+    });
+    if let (Value::Object(before), Value::Object(now)) = (json!(before), json!(settings)) {
+        tx.then(move |_| story::settings_changed(&before, &now));
+    }
+    if settings.contacts != before.contacts {
+        contacts::catch_up(tx)?;
+        tx.then(contacts::switched);
+    }
+    if !settings.device_stream {
+        tx.then(mobiles::stop_films);
+    }
+    if !settings.codex_computer_use {
+        tx.then(desktop::computer::end_all);
+    }
+    if !settings.dexter_pointer {
+        tx.then(desktop::pointer::stop_all);
+    }
+    asked::changed(tx)?;
+    there::changed(tx, before, settings)?;
+    threads::tidy(tx)?;
+    if json!(settings.browser_profiles) != json!(before.browser_profiles) {
+        browser::settled(tx);
+    }
+    let kept = |settings: &Settings| json!([settings.transcript_storage, settings.thread_deletion_retention_days]);
+    if kept(settings) == kept(before) { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }
+}

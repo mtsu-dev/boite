@@ -63,6 +63,8 @@ export const CONTACT_MAIL_SCENARIOS: Record<string, Scenario> = {
     const project = await env.call('projects.add', { path: await env.newFolder(), name: 'Mail contract' });
     // Echo in default mode reads contact mail without tools; this thread may edit files, so its mail waits.
     const thread = await env.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Asks a contact', permissionMode: 'acceptEdits' });
+    // Each says what it is able to do once the link is up, which may be after all of this.
+    await until(async () => (await env.call('contacts.get', {})).contacts.find(entry => entry.coreId === coreId)?.capabilities?.contactsBot === 1, 'requests were not negotiated');
     const status = async (id: string) => (await env.call('collaboration.get', { threadId: thread.id })).messages.find(letter => letter.id === id)?.status;
     const held = async () => (await env.call('contacts.get', {})).mail ?? [];
     // A thread's ask that names its contact goes straight there; the contact has no Contacts bot, so its owner decides on a project.
@@ -103,6 +105,7 @@ export const CONTACT_MAIL_SCENARIOS: Record<string, Scenario> = {
     const thread = await env.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Names a member thread' });
     const bot = await env.call('agents.builtin.ensure', { kind: 'contacts' });
     const { threadId: botThread } = await env.call('agents.open', { agentId: bot.id });
+    await until(async () => (await env.call('contacts.get', {})).contacts.find(entry => entry.coreId === coreId)?.capabilities?.contactsBot === 1, 'requests were not negotiated');
     const alias = 'thr_member1~0123456789abcdef';
     // The contact's own Contacts bot receives a request that names a thread to talk to.
     await contact.call('agents.builtin.ensure', { kind: 'contacts' });

@@ -2,7 +2,7 @@
 
 A headless core runs agents under its own user account, with that account's
 logins and files. Desktop and phone clients connect through
-[pairing](phone.md#pairing); they do not execute agents locally.
+[pairing](phone.md#adding-a-phone); they do not execute agents locally.
 
 ## Docker
 
@@ -78,13 +78,14 @@ Record the current image digest and stop the core before backing up:
 
 ```sh
 docker image inspect ghcr.io/mtsu-dev/boite/boite-server:latest --format '{{index .RepoDigests 0}}'
-docker compose stop -t 60
+docker compose stop
 ```
 
-The [restart handoff](restart-handoff.md) allows up to 30 seconds for active
-tool calls and retains resumable threads for an hour. `-t 60` accommodates it;
-Docker's default ten-second stop can interrupt that wait. Threads can still
-resume after forced shutdown.
+The core ends within Docker's ten seconds. Its agents end with the container.
+The core that starts within an hour takes their turns up again
+([closing and restart](architecture.md#closing-and-restart)). The TypeScript core
+waits up to 30 seconds for tool calls first, so give it `-t 60`
+([restart handoff](restart-handoff.md)).
 
 Back up all three volumes, including the complete SQLite data directory. Then:
 
@@ -143,9 +144,11 @@ it when set and not empty. A bad setting entry is refused naming
 When the TCP peer is one of them, the mochi trigger webhook
 (`/hooks/mochi/`) and remote access (`/mcp/mochi/`) routes count a request
 under the right-most `X-Forwarded-For` entry that is not itself a trusted
-proxy (`packages/core/src/server/trusted-proxies.ts`). An entry that is not an
+proxy (`crates/core/src/server/proxies.rs`). An entry that is not an
 address, or only trusted hops, leaves the request counted under the peer.
-RPC, pairing and every other route never read `X-Forwarded-For` this way.
+RPC, pairing and every other route never read the setting: they take the last
+entry of the header, and only from a proxy on this machine
+([running it](#running-it)).
 List only proxies that overwrite or append that header themselves.
 
 ### Image verification
@@ -160,7 +163,8 @@ bash docker/smoke.sh boite-server:test
 The test creates its own container and data volume. It verifies the built UI,
 authentication, installed provider executables, an echo turn, graceful shutdown
 and persistence after restart, then removes its container and volume. It makes
-no real provider call and uses no existing login directory. It also runs
+no real provider call and uses no existing login directory. In an image of the
+TypeScript core it also runs
 `docker/launcher-smoke.ts` under Docker's default seccomp filter. The group
 launcher beside bun must be mode 755 and run. An agent spawned the way the core
 spawns one must end with that core once it is killed, and the probe's own answer
@@ -192,13 +196,14 @@ machine on the card, even after switching to another machine.
 Automatic server installation supports standalone Linux x64 and ARM64 cores
 started by a systemd user service, and the managed [Android server](android-server.md#releases-and-updates)
 in Termux. Android uses its signed controller and its own configured channel,
-with the same admission, cancellation and turn handoff gates. The systemd
-installation described below keeps the compiled `boite-core`, `boite` shim
-and `ui` folder together in one writable directory, outside the data directory.
-The default service name is `boite.service`; set `BOITE_SERVER_SERVICE` in the
-service environment for another name. Its `ExecStart` must name that core
-directly, and `Restart` must be `on-failure` or `no`. Desktop sidecars, source
-runs, symlinked installs and containers keep their own installation method.
+with the same cancellation and the same wait. The systemd
+installation described below keeps `boite-core`, `boite`
+and `ui` together in one directory, outside the data directory. The account of the
+service must be able to write that directory and the one around it, and `ExecStart`
+must name that core directly (`crates/core/src/update/place.rs`). The TypeScript
+core also wants the service called `boite.service`, or as `BOITE_SERVER_SERVICE` in
+its environment says, and `Restart` set to `on-failure` or `no`. Desktop sidecars,
+source runs, symlinked installs and containers keep their own installation method.
 When a release is available, a Docker core's row has a tip with the Compose
 update command and another unmanaged core's tip points to this guide. A core predating this feature needs one manual update first.
 
@@ -223,22 +228,53 @@ during the download. The Android server asks its controller the same way.
 The server follows
 its [channel](#update-channel): it reads the channel's tag from the desktop
 feed (`desktop-feed-<channel>` branch, moved by `scripts/ci/desktop-feed.ts`),
-then that release, and reads GitHub's release listing, 20 releases a page,
-only when the feed is missing; every answer is capped at 4 MB. It then downloads an immutable release's
+then that release. Without a feed there is nothing to offer. It then downloads an
+immutable release's
 signed server archive, and verifies the publisher signature and embedded
-version before staging the complete core, CLI and UI. The archive is hashed as
-it arrives and checked over every byte before anything unpacks; it is then
-inflated a chunk at a time, so neither it nor its files sit in memory and other
-requests keep being served. The download and idle
-wait can be cancelled. An idle server installs through the idle gate. A busy
-one hands its turns to the next core at once, as a desktop update does
-([restart handoff](restart-handoff.md)): each running turn ends its tool call,
-30 seconds at most, queued turns stay queued, and all resume after the
-restart. Only an agent updater that runs holds it, since the restart would
-cut a half-written install; an agent update that still waits for a turn goes
-to the next core ([agent updates](agent-updates.md#restarts)). Waiting for idle instead held a
+version before staging the complete core, CLI and UI. The archive is
+checked over every byte before anything unpacks. The download and the wait after
+it can be cancelled.
+
+A busy server installs too: agents and terminals are in the host, which goes on
+with them. Only an agent updater that runs holds the install, since the restart
+would cut a half-written one; an agent update that still waits for a turn goes
+to the next core ([agent updates](agent-updates.md#restarts)). A release that
+speaks another host protocol waits for turns and terminals to end, since its core
+replaces the host with all it runs. Waiting for idle on every install once held a
 machine with an agent working for hours on "Waiting for work to finish" for
 good.
+
+No other job takes part from here on, and nothing is copied: the process of the
+service becomes the new core, or the old one again when the new one does not start
+within a minute, or 20 minutes when it has the journal to change
+([the next Boite](rust.md#the-next-boite)). The row then says why. The same version
+is not tried again by itself.
+
+From a terminal on the server, the same owner actions need no thread:
+
+```sh
+boite server check
+boite server update
+boite server cancel
+boite server channel
+boite server channel stable
+boite server channel nightly --yes
+```
+
+Use `--data-dir <directory>` or `--channel dev` when that server uses a different
+data directory. An agent's thread token cannot use these owner-only methods.
+
+### How the TypeScript core installs
+
+A server that still runs the TypeScript core does all of this, also when what it
+installs is the Rust one. The first Rust core that stays removes the backup of that
+update.
+
+It looks and downloads as above, and reads GitHub's release listing, 20 releases a
+page, when the feed is missing; every answer is capped at 4 MB. An idle server
+installs through the idle gate. A busy one hands its turns to the next core at once
+([restart handoff](restart-handoff.md)): each running turn ends its tool call,
+30 seconds at most, queued turns stay queued, and all resume after the restart.
 
 An independent systemd user job survives the core's shutdown. After the core
 stops, it backs up the installation and the data directory, switches the
@@ -381,28 +417,15 @@ releases and looks again, and after three tries it takes the maintenance
 lock as a start with a record does. A core lock is only removed by the process
 that wrote it.
 
-From a terminal on the server, the same owner actions need no thread:
-
-```sh
-boite server check
-boite server update
-boite server cancel
-boite server channel
-boite server channel stable
-boite server channel nightly --yes
-```
-
-Use `--data-dir <directory>` or `--channel dev` when that server uses a different
-data directory. An agent's thread token cannot use these owner-only methods.
-
 ### Update channel
 
 Only a managed systemd server keeps a channel of its own
-(`packages/core/src/server-update/channel.ts`). A Docker server follows its
-image tag, a hand-made one its installed build, and the Android server the
-channel set in the Boite Server app. Its status says `choosesChannel: false`,
+(`crates/core/src/update/channel.rs`, and `packages/core/src/server-update/channel.ts`
+in the TypeScript core, which reads and writes the same two files). A Docker server
+follows its image tag, a hand-made one its installed build, and the Android server
+the channel set in the Boite Server app. Its status says `choosesChannel: false`,
 and a change of channel is refused there with that reason. Two files sit in
-the data directory beside `server-update-result.json`:
+the data directory:
 
 | File | Content | Written | Removed |
 | --- | --- | --- | --- |
@@ -420,12 +443,12 @@ file becomes Release, and the same write
 stores the move under way as `moving`. The marker follows. A start cut short
 between the two, or a marker that could not be written (a warning in
 the logs), is finished by the next start from `moving`. The marker is history
-and never rewritten: a second move only logs `server-update.moved`. A consent
+and never rewritten. A consent
 keeps Nightly, so an owner who confirms Nightly after the move is never moved
 again. Boite writes Nightly only with a consent, so a file naming Nightly
 without one was written by hand (a 2.0.0 CLI has no `boite server channel`):
-the start keeps Nightly, records that choice as the consent, with the date
-and the running build, and logs `server-update.consent`. A move whose channel
+the start keeps Nightly and records that choice as the consent, with the date
+and the running build. A move whose channel
 file cannot be written leaves Release in force for that run, logs a warning,
 and the next start tries again. A hand-written Nightly whose consent cannot be
 saved stays on Nightly for that run, with the same warning and retry. The status carries the
@@ -436,17 +459,14 @@ marker as `movedToRelease: { at, from }` and the move under way as
 **The change.** `core.updateChannel` takes `{ channel: "stable" | "nightly",
 consent?: boolean }`, for an owner only, and is not offered to paired devices
 or agents. Nightly without `consent: true` is refused as invalid params naming
-`consent`, by the shared rule in `packages/contracts/src/rpc-params.ts` that
-the router and the fake client both run, before anything changes. Nightly
+`consent`, before anything changes. Nightly
 records the consent with the date and the running build, or keeps the one
 already there. Release drops it. Either choice drops `moving`: the owner chose,
 so nothing installs by itself afterwards, whatever the marker says. A change is
-refused while an update downloads, waits or installs. It waits for every check
-under way, one a client starts meanwhile included, then saves and checks the
-new channel at once, and answers with that status. A lookup that ends after
-the channel changed is dropped, and an install is refused unless its offer was
-found on the channel in force. `updates.server: "off"` refuses the change like
-the other update actions. In Settings, Machines and updates, a managed server's
+refused while an update downloads, waits or installs. It drops the check under way,
+saves and checks the new channel at once, and answers with that status, so an
+offer always comes from the channel in force. `updates.server: "off"` refuses the
+change like the other update actions. In Settings, Machines and updates, a managed server's
 row offers the same Release and Nightly buttons as the app's card
 (`ChannelChoice.svelte`), with the same confirmation dialog before Nightly.
 `boite server channel nightly` asks for `--yes` as that confirmation.
@@ -455,20 +475,17 @@ row offers the same Release and Nightly buttons as the app's card
 build's, the check offers the newest build of that channel even when its
 version is lower, as the desktop's `offer_version` does: a nightly server on
 Release is offered the newest Release. A build of the same channel is offered
-only when newer. Without a feed, the lookup reads the GitHub release listing
-page by page, up to 50 pages of 20, until one holds a build of the channel, so
-a run of nightlies never hides the newest Release. The offer then passes the same
-journal test as the desktop: `latest.json`'s `journal_schema` (`0.1.0` without
-the field counts as 50, any other build without it as 0) must be at least
-this core's `SCHEMA_VERSION`. A lower one answers with the `blocked` phase, its
-version, `blocked: { schema, data }` and `server-update.blocked-schema` in the
-logs; nothing installs it, an explicit Update included, and the next check
-looks again. The row and `boite server` say why.
+only when newer. The offer then passes the same
+journal test as the desktop: `latest.json`'s `journal_schema` (0 without
+the field) must be at least the number of this core's journal, which is
+1000 and its steps (`JOURNAL` in `crates/core/src/update/release.rs`), so no release
+of the TypeScript core follows a Rust one. A lower one answers with the `blocked`
+phase, its version and `blocked: { schema, data }`; nothing installs it, an explicit
+Update included, and the next check looks again. The row and `boite server` say why.
 
 **The install after a move.** A moved server still running its nightly build
-installs the Release by itself, at start and at every scheduled check, through
-the same admission, idle gate and turn handoff as the owner's Update
-(`server-update.moved-install`), only when that Release's `latest.json` says
+installs the Release by itself, at start and at every scheduled check, as
+the owner's Update does, only when that Release's `latest.json` says
 `server_channel: true`. `scripts/ci/updater-manifest.ts` writes the field beside
 `journal_schema` for every release built with this code: its core reads the
 stored channel back and offers the choice. v2.0.0 does not say it, and its core
@@ -482,22 +499,14 @@ Release. `updates.server: "check"` holds the install for the owner (`held`);
 
 ```bash
 bun run build:ui
-bun run build:core:linux
+bun apps/shell/scripts/build-core.ts
 ```
 
-That is `build:core` followed by `bun build --compile --target=bun-linux-x64-baseline --bytecode --format=esm`,
-which writes `packages/core/dist/boite-core-linux-x64`: one executable for x64
-glibc Linux that carries its own Bun, in the baseline build that also runs on
-CPUs without AVX2. The precompiled bytecode cuts its start to ready by about
-a third (bench/results/2026-10-15-perf-media.md) and ties the binary to the Bun
-that built it, which the build pins. The image's Bun comes from `oven/bun`, whose x64 build is the
-baseline one too. Cross-compiling works from Windows. Copy it
-to the server with `packages/ui/dist` beside it, renamed `ui`, since a compiled
-core looks for the UI next to its own executable. The build also writes
-`packages/core/dist/boite`, the shim behind the `boite` command an agent runs
-([CLI](cli.md)). Copy it beside the executable too: the core puts that directory
-on the PATH of every agent it starts, and warns at start when the shim is
-missing, since no agent can then reach the panel or the task list.
+The second command builds [the core that `package.json` names](releasing.md#which-core-is-packed),
+for the machine it runs on, and writes it to `packages/core/dist/boite-core`. Copy it to
+the server with `packages/ui/dist` beside it, renamed `ui`, and
+`packages/core/shims/boite`, the shim behind the `boite` command an agent runs
+([CLI](cli.md)). The core puts that directory on the PATH of every agent it starts.
 
 ```
 ~/.local/lib/boite/
@@ -506,7 +515,15 @@ missing, since no agent can then reach the panel or the task list.
   ui/             (packages/ui/dist)
 ```
 
-The Job Object and focus guard workers are Windows only and are not needed here.
+For the TypeScript core, `bun run build:core:linux` builds on another system too.
+It is `build:core` followed by `bun build --compile --target=bun-linux-x64-baseline --bytecode --format=esm`,
+which writes `packages/core/dist/boite-core-linux-x64`: one executable for x64
+glibc Linux that carries its own Bun, in the baseline build that also runs on
+CPUs without AVX2. The precompiled bytecode cuts its start to ready by about
+a third (bench/results/2026-10-15-perf-media.md) and ties the binary to the Bun
+that built it, which the build pins. The image's Bun comes from `oven/bun`, whose x64 build is the
+baseline one too. Cross-compiling works from Windows. The build also writes the
+shim as `packages/core/dist/boite`. Both go in the same places.
 
 ## Running it
 
@@ -519,8 +536,8 @@ a fixed port:
 ```
 
 `BOITE_MACHINE_NAME` sets the name the core reports to clients and its group;
-otherwise it uses the operating system's hostname (`machineName` in
-`packages/core/src/paths.ts`). The value is trimmed and limited to 100
+otherwise it uses the operating system's hostname
+(`crates/core/src/server/about.rs`). The value is trimmed and limited to 100
 characters. Set it in the core's environment before starting it, for example
 with an `Environment=BOITE_MACHINE_NAME=build-server` line in the unit below.
 Client-side names and icons in [Machines](machines.md) remain device preferences.
@@ -531,13 +548,15 @@ link becomes travels in the first frame, and `ws://` carries it in the clear.
 Anything on that network can still knock, so the core bounds what an
 unauthenticated peer costs it. A socket gets 5 seconds to say hello, and a
 frame over 64 KB before hello closes it unread. At most 32 sockets from other
-machines may wait for their hello at once, and 8 from any one LAN address; the
-next upgrade gets a 503. The address is the TCP peer's, so it cannot be forged.
+machines may wait for their hello at once, and 8 from any one address; the
+next upgrade gets a 429, and so does an address that was wrong 20 times within a
+minute (`crates/core/src/server/strangers.rs`). The address is the TCP peer's, so
+it cannot be forged.
 A socket from this machine that also dialled a loopback name is never counted,
-so a flood cannot lock the owner's shell or agents out. Peers behind a tunnel on
-this machine arrive from loopback with a public `Host`: they are counted, under
-the 32 only. An HTTP connection idle for
-60 seconds is closed. An authenticated socket reads frames up to 16 MB, the
+so a flood cannot lock the owner's shell or agents out. Peers behind a tunnel or a
+proxy on this machine arrive from loopback with a public `Host`: they count under
+the last address of `X-Forwarded-For`, which that proxy wrote. An HTTP connection
+that asks nothing for 30 seconds is closed. An authenticated socket reads frames up to 16 MB, the
 limit the attachments of one turn are sized for. The UI page is served with
 `frame-ancestors 'self'`, so no other site can frame it.
 
@@ -563,38 +582,45 @@ OOMPolicy=continue
 WantedBy=default.target
 ```
 
-Each process the core starts leads a process group of its own, and stopping a
-thread signals that group: SIGTERM, then SIGKILL two seconds later to a group
-that still has members. The core's own shutdown, on SIGTERM, SIGINT or SIGHUP,
-does the same to every group and waits for it before it exits. A tool that
-leaves the group on purpose (a daemon calling `setsid`) escapes it, and a core
-killed hard leaves the groups it started running. Stopping the unit still reaps
-them: `KillMode=mixed` sends `SIGTERM` to the core alone, then ends whatever is
-left in the service's cgroup once the core exited or `TimeoutStopSec` passed.
-Never set `KillMode=process`, which leaves them running. `OOMPolicy=continue`
-keeps the unit up when the kernel kills one of its processes for memory: with
-systemd's default, `stop`, the core and every agent outside the
-[keeper](keeper.md) would end with it.
+Agents, terminals and commands are children of the host, a process apart. In a
+user unit such as this one the core has systemd start its host in a unit of its
+own, `boite-host-<ms>`, with the `MemoryHigh`, `MemoryMax` and `CPUWeight` of the
+service (`crates/host/src/os/linux/service.rs`). So
+`systemctl --user restart boite` cuts no turn, whoever asks for it: the core ends on
+`SIGTERM` within seconds, the host goes on, and the next core takes it over. That is
+also how files replaced by hand come into use. After
+`systemctl --user stop boite` the host goes on with what it runs, until its children
+said nothing for an hour. To end the agents too, stop them in the app first, or
+stop the unit of the host as well.
 
-`systemctl --user restart boite` is how an update is installed: replace the
-files, then restart. On `SIGTERM` the core starts a
-[restart handoff](restart-handoff.md): running agents finish the tool call
-they are in, 30 seconds at most, and their threads resume once the new core is
-up. `TimeoutStopSec=60` covers that wait. An agent that restarts the unit from
-one of its own commands uses `--no-block`, or its command is the tool call the
-core waits 30 seconds for.
+In a unit of the system (`/etc/systemd/system`) or in a container the host stays in
+the group of the service and ends with it. The next core then takes the cut turns
+up again, for an hour. `KillMode=mixed` sends `SIGTERM` to the core alone, then ends
+whatever is left there. `OOMPolicy=continue` keeps the unit up when the kernel kills
+one of its processes for memory: with systemd's default, `stop`, everything in it
+would end.
+
+Each child leads a session of its own. Ending it ends all that came from it, also
+what left its group with `setsid`: a variable that a child hands on, `BOITE_GROUP`,
+tells whose it is (`crates/host/src/os/unix/family.rs`).
+
+Under the TypeScript core the agents are in the group of the service unless its
+[keeper](keeper.md) holds them, and `SIGTERM` starts a
+[restart handoff](restart-handoff.md), up to 30 seconds, which `TimeoutStopSec=60`
+covers. There an agent that restarts the unit from one of its own commands uses
+`--no-block`, or its command is the tool call the core waits for.
 
 A launcher that moves each agent into a cgroup of its own (`systemd-run
 --scope` under a capped slice) must not bind that scope to the unit with
 `PartOf=` or `BindsTo=`: systemd then stops every agent the moment the unit
-stops, and the grace cuts every tool call. Clean such scopes in the unit's
-`ExecStopPost=`, which runs once the core has exited. An agent killed during
-the grace still ends its turn as stopped, and its thread resumes.
+stops.
 
 The data directory is `~/.local/share/boite2` on the stable channel and
 `~/.local/share/boite2-dev` on the dev one, or whatever `--data-dir` or
 `BOITE_DATA_DIR` names: the journal, the accounts, `core.json` with the core
-token (mode 600) and `core.lock`. `$XDG_DATA_HOME` is not read.
+token (mode 600) and `core.lock`. An absolute `$XDG_DATA_HOME` takes the place of
+`~/.local/share`, unless conversations are only in the usual one
+(`crates/client/src/folder.rs`).
 
 ## Pairing the desktop app with it
 
@@ -640,7 +666,7 @@ Paste the link into Settings, Machines and updates, Add machine. Full control
 permits
 accounts, projects, settings and further pairing. Removing the local connection
 forgets its key; revoking it on the server invalidates it. [Machines](machines.md)
-owns routing/reconnection and [phone pairing](phone.md#pairing) owns grant
+owns routing/reconnection and [phone pairing](phone.md#adding-a-phone) owns grant
 exchange, roles, hashing and revocation.
 
 ## What changes when the core is elsewhere
@@ -652,7 +678,6 @@ exchange, roles, hashing and revocation.
   that opens a browser needs a way to reach that browser, which a headless
   machine does not have; the device-code flows in [accounts.md](accounts.md)
   work.
-- Windows Job Objects provide exact descendant tracking and the CPU cap, focus
-  guard and audio mute. Linux/macOS register direct children and signal process
-  groups, which descendants can leave. Memory protection is cross-platform;
-  its eligible-child and sampling limits are in [trace](trace.md).
+- Windows alone has the CPU cap, the focus guard and the muted sound of agents.
+  Every system ends a child with all that came from it, and protects its memory
+  ([what runs](rust.md#what-runs)).

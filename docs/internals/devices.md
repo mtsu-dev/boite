@@ -6,6 +6,9 @@ phone, and can drive an Android device from there. This mirrors T3 Code's
 Device panel and its `device_list`, `device_open`, `device_screenshot` and
 `device_close` tools.
 
+The files named below are those of the TypeScript core. The Rust core has this in
+`crates/core/src/mobiles/` ([phones and tablets](rust.md#phones-and-tablets)).
+
 ## What a machine can run
 
 `packages/core/src/devices/sdk.ts` looks for the SDKs on the machine that runs

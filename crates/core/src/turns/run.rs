@@ -1,0 +1,387 @@
+//! What the events of an agent do to the journal and to the clients.
+//!
+//! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
+//! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
+
+mod measured;
+mod memory;
+mod named;
+mod over;
+mod parts;
+mod phase;
+mod requests;
+mod writing;
+
+use super::{
+    alone, copies,
+    ends::{End, count, give_back},
+    last_begun, live, tell,
+};
+use crate::{
+    accounts, asks, background,
+    error::{Result, log},
+    files::place,
+    hooks, limits,
+    logs::story,
+    providers::models,
+    store::{Row, Tx},
+    tasks, threads, token,
+};
+use agents::{Ask, Cached, Codec, Command, Env, Event, Out, Protocol, Reply, Session};
+use api::{
+    AccountId, ThreadId, Time, TurnId,
+    accounts::Account,
+    messages::{Artifact, Part, ToolStatus},
+    threads::{BackgroundRecord, Context, Phase, Progress, Thread},
+    turns::{Turn, Usage},
+};
+use host::ChildId;
+use named::Early;
+pub use phase::progress;
+use requests::Request;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{mem::replace, path::Path};
+use writing::Writing;
+
+#[derive(Serialize, Deserialize)]
+pub struct Run {
+    pub thread: ThreadId,
+    pub child: ChildId,
+    /// Of its conversation as it started. One that went back since has nothing more to hear from it.
+    pub generation: u64,
+    pub protocol: Protocol,
+    /// The one it speaks for: that of its turn, or before any the one its conversation is on.
+    #[serde(default)]
+    pub account: Option<AccountId>,
+    /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
+    pub session: Session,
+    /// The hash of the variables it was started with, which can hold a key.
+    #[serde(default)]
+    env: String,
+    /// The codec, as it [saved](agents::Codec::save) itself.
+    pub codec: Value,
+    /// How much of its output the journal has.
+    pub read: u64,
+    /// That is inside a line too long to be one, which goes as it comes.
+    #[serde(default)]
+    pub skips: bool,
+    /// How much was ever written to it, and the end of that, which the host may not have.
+    pub written: u64,
+    pub unsure: String,
+    /// When it last did something.
+    pub seen: Time,
+    /// The turn it works on.
+    pub turn: Option<TurnId>,
+    pub interrupted: bool,
+    /// It was, so that it goes on with the same turn under another permission mode.
+    #[serde(default)]
+    pub starts_over: bool,
+    /// It ends where it is, so that the same turn goes on in a compacted copy of its conversation.
+    #[serde(default)]
+    pub swaps: bool,
+    /// It was asked to stop where it is, for a message that waits.
+    #[serde(default)]
+    pub yields: bool,
+    /// It did, or said that it could not, and that message is about to come.
+    #[serde(default)]
+    pub is_kept: bool,
+    /// The last turn it stopped for one, all of which it was told.
+    #[serde(default)]
+    pub received: Option<TurnId>,
+    /// The effort and the speed of the conversation when it last looked, in this turn.
+    #[serde(default)]
+    pub tuned: Option<(Option<String>, Option<String>)>,
+    /// What it left running, which keeps it open.
+    #[serde(default)]
+    pub background: Vec<BackgroundRecord>,
+    /// What it will start by itself, which keeps it open too.
+    #[serde(default)]
+    pub jobs: Vec<String>,
+    writing: Option<Writing>,
+    /// What it asked its model last, the oldest first.
+    #[serde(default)]
+    requests: Vec<Request>,
+    usage: Option<Usage>,
+    /// The turn that ended last, which may still be counted.
+    last: Option<TurnId>,
+    context: Option<Context>,
+    /// The context its conversation shows.
+    context_shown: u64,
+    /// When its provider last read or wrote its prompt cache in this turn, and for how long that keeps it, if it said so.
+    #[serde(default)]
+    cached: Option<(Time, Option<Cached>)>,
+    /// What it is busy with.
+    #[serde(default)]
+    progress: Option<Progress>,
+    /// When the clients heard of that last.
+    #[serde(skip)]
+    told_at: Time,
+    resume_at: Option<String>,
+    /// What it said of itself before anybody asked it something.
+    #[serde(default)]
+    early: Early,
+    /// The calls that just ended, as the clients name them.
+    #[serde(skip)]
+    pub ended: Vec<String>,
+    /// One of them ended while no other ran: this is when an agent takes what is added to its turn. The next call can
+    /// have begun since.
+    #[serde(skip)]
+    pub between: bool,
+    /// It has started what nobody wants any more, or goes on as nobody wants it to: it is told to stop.
+    #[serde(skip)]
+    pub unwanted: bool,
+    /// The end of what it said on its error stream since its last turn.
+    #[serde(skip)]
+    pub complaint: String,
+    /// The last call that ended between two steps of its turn, for what was written before that and comes after.
+    #[serde(default)]
+    pub last_call: Option<(TurnId, String)>,
+    /// What its answer shows, once it is about to end.
+    #[serde(skip)]
+    pub pictures: Vec<Artifact>,
+}
+
+fn hash(env: &Env) -> String {
+    token::hash(json!(env).to_string())
+}
+
+impl Row for Run {
+    const TABLE: &'static str = "runs";
+    const NAME: &'static str = "agent at work";
+    type Id = ThreadId;
+
+    fn id(&self) -> ThreadId {
+        self.thread
+    }
+}
+
+impl Run {
+    pub fn new(
+        thread: &Thread,
+        generation: u64,
+        child: ChildId,
+        (protocol, session, env): (Protocol, Session, &Env),
+        codec: Value,
+    ) -> Self {
+        let context = thread.context.clone().filter(|_| generation == thread.session_generation);
+        Self {
+            thread: thread.id,
+            child,
+            generation,
+            protocol,
+            account: Some(thread.account_id),
+            session: session.running(),
+            env: hash(env),
+            codec,
+            read: 0,
+            skips: false,
+            written: 0,
+            unsure: String::new(),
+            seen: Time::now(),
+            turn: None,
+            ended: vec![],
+            between: false,
+            yields: false,
+            is_kept: false,
+            received: None,
+            last_call: None,
+            pictures: vec![],
+            interrupted: false,
+            starts_over: false,
+            swaps: false,
+            tuned: None,
+            background: vec![],
+            jobs: vec![],
+            unwanted: false,
+            complaint: String::new(),
+            writing: None,
+            requests: vec![],
+            usage: None,
+            last: None,
+            context_shown: context.as_ref().map_or(0, |context| context.tokens),
+            context,
+            cached: None,
+            progress: None,
+            told_at: Time::default(),
+            resume_at: None,
+            early: Early::default(),
+        }
+    }
+
+    /// Whether this process can take a prompt that wants such a session: the one it has, or one it can be told to
+    /// move to.
+    pub fn takes(
+        &mut self,
+        codec: &mut dyn Codec,
+        (protocol, session, env): (Protocol, Session, Env),
+        out: &mut Out,
+    ) -> bool {
+        let mut wanted = session.running();
+        if protocol == Protocol::Acp && !self.background.is_empty() {
+            // What it left running would go with it.
+            wanted.edition.clone_from(&self.session.edition);
+        }
+        let is_near = protocol == self.protocol && hash(&env) == self.env;
+        let takes =
+            is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
+        if takes {
+            let is_same = wanted.model == self.session.model;
+            self.context.iter_mut().filter(|_| !is_same).for_each(|context| context.window = None);
+            self.session = wanted;
+        }
+        takes
+    }
+
+    pub fn apply(&mut self, tx: &mut Tx, event: Event) -> Result<()> {
+        let thread_id = self.thread;
+        match (event, self.turn) {
+            (Event::Session { id, .. }, None) if tx.get::<Thread>(thread_id)?.session_id.is_none() => {
+                self.early.session = Some(id);
+                Ok(())
+            }
+            (Event::Session { id, resume_at }, _) => self.name(tx, id, resume_at),
+            (Event::Wrote(file), _) => self.wrote(tx, &file),
+            (Event::Model(model), None) => {
+                self.early.model = Some(model);
+                Ok(())
+            }
+            (Event::Commands(commands), _) => threads::offers(tx, thread_id, commands),
+            (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
+            (Event::Over { id, state }, _) => background::over(tx, thread_id, &mut self.background, &id, state),
+            (Event::Jobs(jobs), _) => {
+                self.jobs = jobs;
+                Ok(())
+            }
+            (Event::Begin { is_wake: true, .. }, None) if tx.get::<Thread>(thread_id)?.wake.is_none() => {
+                self.unwanted = true;
+                Ok(())
+            }
+            (Event::Begin { text, label, .. }, None) => {
+                self.turn = Some(alone::begun(tx, thread_id, text, label)?);
+                Ok(())
+            }
+            (Event::Begin { .. }, Some(_)) => Ok(()),
+            (Event::Tasks(tasks), _) => tasks::set(tx, thread_id, tasks).map(drop),
+            (Event::Untold(message), _) => self.untold(tx, message),
+            (Event::Suggestion(text), _) => {
+                let last = last_begun(tx, thread_id)?;
+                last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
+            }
+            (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            (Event::Effort(effort), turn) => live::took(self, tx, turn, |session| session.effort = effort),
+            (Event::Begins(effort), turn) => live::begins(self, tx, turn, effort),
+            (Event::Speed(speed), turn) => live::took(self, tx, turn, |session| session.speed = speed),
+            (Event::Warning(why), _) => {
+                log!("{thread_id}: {why}");
+                Ok(())
+            }
+            (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
+            (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
+            (Event::Billed(sum), _) => self.billed(tx, sum),
+            (Event::SumsUpEarly(why), _) => {
+                copies::leave_to(tx.app, self.protocol, thread_id, &why);
+                Ok(())
+            }
+            (Event::Emptied, _) => self.shortened(tx, None, None),
+            (Event::Summed(summary), Some(_)) => self.summed(tx, summary),
+            (Event::CountsAnew, _) => accounts::counts_anew(tx, thread_id),
+            // It is no part of an answer, and starts nothing.
+            (Event::Part(part), None) if matches!(part.0, Part::Notice { .. }) => alone::note(tx, thread_id, part.0),
+            (Event::Models(offered), _) => {
+                let account = self.its_account(tx)?;
+                account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
+            }
+            (Event::Offers(known), _) => self.account.map_or(Ok(()), |account| models::learned(tx, account, known)),
+            (Event::Log(level, text), _) => {
+                story::about(thread_id, level, ("agents", "agent"), text, Value::Null);
+                Ok(())
+            }
+            (Event::Limits(used), _) => {
+                let account = self.its_account(tx)?;
+                account.map_or(Ok(()), |account| limits::heard(tx, account.id, used))
+            }
+            // Between two turns there is no message to say the rest in.
+            (_, None) => Ok(()),
+            (Event::Text(text), _) => {
+                self.is_at(tx, Phase::Working, None);
+                self.write(tx, false, text)
+            }
+            (Event::Thinking(text), _) => {
+                self.is_at(tx, Phase::Thinking, None);
+                self.write(tx, true, text)
+            }
+            (Event::Tool(tool), _) => {
+                let runs = tool.status == ToolStatus::Running;
+                let phase = if runs { Phase::Tool } else { Phase::Working };
+                self.is_at(tx, phase, runs.then_some(&*tool.name));
+                self.call(tx, *tool)
+            }
+            (Event::Input { tool_id, text }, _) => {
+                self.calls_on(tx, &tool_id);
+                self.input(tx, &tool_id, text)
+            }
+            (Event::Output { tool_id, text }, _) => {
+                self.calls_on(tx, &tool_id);
+                self.output(&tx.app.secrets.known, tool_id, text);
+                Ok(())
+            }
+            (Event::Part(part), _) => {
+                self.is_at(tx, Phase::Working, None);
+                self.part(tx, part.0)
+            }
+            (Event::Request(id), _) => self.asks_again(tx, id),
+            (Event::TakeBack(id), _) => self.take_back(tx, &id),
+            (Event::Apart, _) => self.settle(tx, false),
+            (Event::Aloud, _) => self.aloud(tx),
+            (Event::Label { tool_ids, text }, _) => self.label(tx, &tool_ids, &text),
+            (Event::Ask(ask), Some(turn)) => self.ask(tx, turn, *ask),
+            (Event::Edit { ask, path }, Some(turn)) => self.edit(tx, turn, *ask, &path),
+            (Event::Withdraw(ask), _) => {
+                asks::withdraw(tx, thread_id, Some(&ask))?;
+                threads::count_asks(tx, thread_id)
+            }
+            (Event::StartsOver, _) => {
+                self.starts_over = !replace(&mut self.interrupted, true);
+                Ok(())
+            }
+            (Event::Progress { phase, detail }, _) => {
+                if phase == Phase::Thinking && self.is_answering() {
+                    self.settle(tx, true)?;
+                }
+                self.is_at(tx, phase, detail.as_deref());
+                Ok(())
+            }
+            (Event::Usage(usage), _) => {
+                self.usage = Some(usage);
+                Ok(())
+            }
+            (Event::Mode(mode), Some(turn)) => live::allowed(self, tx, turn, mode),
+            (Event::Question { text, options }, _) => asks::mention(tx, thread_id, text, options),
+            (Event::Cached(life), _) => self.caches(tx.now, life),
+            (Event::Model(model), Some(turn)) => {
+                tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model)).map(drop)
+            }
+            (Event::Done(outcome), Some(turn)) => self.end(tx, turn, End::Said(outcome)),
+        }
+    }
+
+    fn its_account(&self, tx: &Tx) -> Result<Option<Account>> {
+        self.account.map_or(Ok(None), |account| tx.find(account))
+    }
+
+    fn untold(&self, tx: &mut Tx, message: i64) -> Result<()> {
+        let thread = tx.get::<Thread>(self.thread)?;
+        // Nobody is left to say it to, or another agent was told already.
+        let is_over = thread.archived || thread.session_generation != self.generation;
+        if is_over { Ok(()) } else { give_back(tx, self.thread, message) }
+    }
+
+    /// It wants to change a file, which it may where the conversation is.
+    fn edit(&mut self, tx: &mut Tx, turn: TurnId, ask: Ask, path: &str) -> Result<()> {
+        if !place::takes(Path::new(&tx.get::<Thread>(self.thread)?.cwd), path) {
+            return self.ask(tx, turn, ask);
+        }
+        tell(tx, self.thread, &Command::Answer { ask: ask.id, reply: Reply::Allow { always: false } })
+    }
+}

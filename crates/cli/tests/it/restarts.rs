@@ -1,0 +1,330 @@
+//! The core ends in the middle of something, and another one takes its place.
+
+use crate::{
+    core::{Core, Folder, PATIENCE, holds, runs, script, sh, soon, write},
+    team::{alone, spawn},
+};
+use api::{
+    composer, messages, questions, resources,
+    team::{self, PauseOrigin},
+    turns::{self, Operation, TurnStatus},
+};
+use host::Host;
+use serde_json::json;
+use std::{
+    env, fs,
+    io::{Read, Write},
+    mem::ManuallyDrop,
+    net::TcpStream,
+    path::Path,
+    process::Command,
+};
+use tokio::time::timeout;
+
+#[tokio::test]
+async fn an_agent_outlives_its_core() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let words = (0..60).map(|word| format!("w{word}")).collect::<Vec<_>>().join(" ");
+
+    let turn = core.prompt(thread.id, &format!("/slow 20\n{words}")).await;
+    core.hear::<messages::Delta>(|delta| delta.text.contains("w9 ")).await;
+    core.crash().await;
+
+    let mut core = Core::start(&folder).await;
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
+    assert_eq!(core.last_words(thread.id).await, words, "every word, once");
+    core.stop().await;
+}
+
+/// The desktop app reads the output of its core to the end.
+#[tokio::test]
+async fn what_a_core_leaves_behind_holds_none_of_its_output() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (thread, other) = (core.thread(&folder).await, core.thread(&folder).await);
+    core.prompt(thread.id, "/ask still there?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    core.crash().await;
+
+    // The next one finds the host there, and starts a git that goes on without it.
+    let (holds, runs) = (folder.path().join("holds"), folder.path().join("runs"));
+    let git = format!("touch '{}'\nwhile [ -f '{}' ]; do sleep 0.1; done", sh(&runs), sh(&holds));
+    script(&folder.path().join("bin/git"), &git);
+    write(folder.path(), "holds", "");
+    let core = Core::start(&folder).await;
+    core.prompt(other.id, "hello").await;
+    soon("git runs", async || runs.exists()).await;
+    core.crash().await;
+
+    fs::remove_file(holds).unwrap();
+    Core::start(&folder).await.stop().await;
+}
+
+/// Whoever starts a core may have it inherit more than it tells. A test under Cargo does on Windows: its own output.
+#[tokio::test]
+async fn what_a_core_leaves_behind_holds_nothing_of_its_parent() {
+    let folder = Folder::new();
+    let mut parent = tokio::process::Command::new(env::current_exe().unwrap());
+    parent.args(["--include-ignored", "--exact", "restarts::it_leaves_an_agent"]).env(LEFT_IN, folder.path());
+    let ran = timeout(PATIENCE, parent.output()).await.expect("its output ends with it").unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    let agent = fs::read_to_string(folder.path().join("agent")).unwrap().parse().unwrap();
+    assert!(runs(agent), "its output was open until the agent was gone");
+    Core::start(&folder).await.stop().await;
+}
+
+const LEFT_IN: &str = "BOITE_TEST_LEFT_IN";
+
+#[tokio::test]
+#[ignore = "it is what the test above starts"]
+async fn it_leaves_an_agent() {
+    // The test above takes the folder away.
+    let folder = ManuallyDrop::new(Folder::at(env::var_os(LEFT_IN).unwrap().into()));
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "/ask still there?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+    write(folder.path(), "agent", agent.to_string());
+    core.crash().await;
+}
+
+#[tokio::test]
+async fn a_question_still_waits_after_a_restart() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "/ask still there?").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    core.crash().await;
+
+    let mut core = Core::start(&folder).await;
+    core.reply(&asked, "yes").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(core.last_words(thread.id).await, "yes\n");
+    core.stop().await;
+}
+
+/// Nobody asked a parent for more once somebody closed Boite with a child at work: it is not woken to hear of it.
+#[tokio::test]
+async fn a_team_waits_for_a_person_once_somebody_closed_its_core() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/slow 60000\nfar away").await;
+    core.hear::<messages::PartChanged>(|_| true).await;
+    core.stop().await;
+
+    let mut core = Core::reopen(&folder, parent).await;
+    core.subscribe(child).await;
+    let team = json!({ "threadId": parent });
+    soon("what became of the child is written down", async || {
+        !core.ask::<team::Get>(team.clone()).await.messages.is_empty()
+    })
+    .await;
+    assert_eq!(core.open(parent).await["turns"], json!([]));
+    let config = core.ask::<team::Get>(team.clone()).await.config;
+    assert_eq!((config.paused, config.paused_by), (true, Some(PauseOrigin::Restart)));
+
+    // A person has it work, and it hears of that too.
+    core.turn(parent, "Where are we?").await;
+    holds(&core.last_words(parent).await, &["Where are we?", "/slow 60000: error"]);
+    let resumed = core.ask::<team::ResumeTeam>(team).await;
+    assert_eq!((resumed.unpaused, resumed.agents), (true, vec![child]));
+    let next = core.next_end(child).await;
+    assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+    core.stop().await;
+}
+
+/// A service that stops ends all that its programs started, and the desktop starts Boite as one.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agent_outlives_the_service_of_its_core() {
+    let systemd = |words: &[&str]| Command::new("systemctl").arg("--user").args(words).output().unwrap().status;
+    if !Command::new("systemctl").args(["--user", "show-environment"]).output().is_ok_and(|it| it.status.success()) {
+        return eprintln!("skipped: whoever runs this has no systemd");
+    }
+    let folder = Folder::new();
+    let unit = format!("--unit=boite-test-{}", std::process::id());
+    let told = ["BOITE_DATA_DIR", "BOITE_ECHO", "BOITE_KEEP_AWAKE", "BOITE_TAILNET", "BOITE_WEB", "HOME", "PATH"];
+    let told = told.map(|name| format!("--setenv={name}"));
+    let words = ["--user", "--quiet", "--collect", "--pipe", "--wait", "--property=CPUWeight=70", &unit];
+    let boite = [env!("CARGO_BIN_EXE_boite"), "core", "--port", "0"];
+    let words = words.into_iter().chain(told.iter().map(String::as_str)).chain(boite).collect::<Vec<_>>();
+    let mut core = Core::called(Path::new("systemd-run"), &folder, &words, []).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "/ask still there?").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+    assert!(systemd(&["stop", unit.trim_start_matches("--unit=")]).success());
+    core.crash().await;
+
+    let groups = fs::read_to_string(format!("/proc/{agent}/cgroup")).expect("it still runs");
+    let own = groups.trim().rsplit('/').next().unwrap();
+    assert!(own.starts_with("boite-host-"), "{groups}");
+    let shown = Command::new("systemctl").args(["--user", "show", own, "--property=CPUWeight"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&shown.stdout).trim(), "CPUWeight=70", "the limits of the service");
+    let mut core = Core::start(&folder).await;
+    core.reply(&asked, "yes").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    core.stop().await;
+}
+
+/// A service restarts, and a person who ends Boite in a terminal wants all of it to end. Windows has no signals.
+#[cfg(unix)]
+#[tokio::test]
+async fn whoever_ends_it_says_what_becomes_of_its_agents() {
+    for (signal, stays) in [("-TERM", true), ("-INT", false), ("-HUP", false)] {
+        let folder = Folder::new();
+        let mut core = Core::start(&folder).await;
+        let thread = core.thread(&folder).await;
+        core.prompt(thread.id, "/ask forever?").await;
+        core.hear::<questions::Asked>(|_| true).await;
+        let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+        assert!(Command::new("kill").args([signal, &core.pid().to_string()]).status().unwrap().success());
+        core.ended().await;
+        assert_eq!(runs(agent), stays, "after {signal}");
+        Core::start(&folder).await.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn an_agent_whose_core_never_comes_back_ends() {
+    for wish in [("BOITE_HOST_ALONE", "1".into()), ("BOITE_KEEPER", "0".into())] {
+        let folder = Folder::new();
+        let mut core = Core::start_with(&folder, [wish]).await;
+        let thread = core.thread(&folder).await;
+        core.prompt(thread.id, "/ask forever?").await;
+        core.hear::<questions::Asked>(|_| true).await;
+        let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+        core.crash().await;
+
+        soon("nobody asks for it any more", async || !runs(agent)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_outlives_its_host() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+
+    // The host has one core at a time: this takes the place of the real one, and ends it with its agents.
+    let program = Path::new(env!("CARGO_BIN_EXE_boite"));
+    let (host, _) = Host::connect(&folder.data(), program).await.unwrap();
+    host.stop().await;
+
+    let turn = core.finished(turn.id).await;
+    assert_eq!(turn.status, TurnStatus::Error);
+    assert!(turn.error.as_ref().unwrap().contains("the host ended"), "{:?}", turn.error);
+    assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_the_journal_no_longer_understands_ends_alone() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (thread, other) = (core.thread(&folder).await, core.thread(&folder).await);
+    core.prompt(thread.id, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    core.crash().await;
+    folder.journal().execute("UPDATE runs SET data = '{}'", ()).unwrap();
+
+    let mut core = Core::start(&folder).await;
+    let opened = core.open(thread.id).await;
+    assert_eq!((&opened["status"], &opened["turns"][0]["status"]), (&"error".into(), &"error".into()));
+    for thread in [thread, other] {
+        core.subscribe(thread.id).await;
+        assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_waited_when_boite_closed_is_answered_when_it_opens() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    let later = json!({ "threadId": thread.id, "prompt": "/slow 200\nI waited", "clientRequestId": "later" });
+    assert_eq!(core.ask::<composer::Enqueue>(later).await.status, composer::Standing::Queued);
+    core.stop().await;
+
+    let mut core = Core::start(&folder).await;
+    core.subscribe(thread.id).await;
+    let answered = core.hear::<turns::Finished>(|event| event.0.status == TurnStatus::Done).await;
+    assert_eq!(answered.0.thread_id, thread.id);
+    assert_eq!(core.last_words(thread.id).await, "I waited");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_repeated_request_is_one_turn_until_it_is_old() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt_as("once", thread.id, "hello").await;
+    assert_eq!(core.prompt_as("once", thread.id, "hello").await.id, turn.id);
+    core.finished(turn.id).await;
+    core.crash().await;
+    folder.journal().execute_batch("UPDATE requests SET at = 0; UPDATE timers SET at = 0").unwrap();
+
+    let core = Core::start(&folder).await;
+    assert_ne!(core.prompt_as("once", thread.id, "hello").await.id, turn.id);
+    core.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nobody_else_can_look_into_the_data_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    assert_eq!(folder.data().metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    core.stop().await;
+}
+
+/// What the core answers to the script or the installer that asks for a path.
+pub fn told(core: &Core, method: &str, path: &str, host: &str, token: &str) -> u16 {
+    let mut stream = TcpStream::connect(core.url.trim_start_matches("http://")).unwrap();
+    let head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n");
+    stream.write_all(format!("{head}Connection: close\r\nContent-Length: 0\r\n\r\n").as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+#[tokio::test]
+async fn whoever_ends_the_core_names_it_and_waits_for_its_agents() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let record = fs::read(folder.data().join("core.json")).unwrap();
+    let pid = serde_json::from_slice::<serde_json::Value>(&record).unwrap()["pid"].clone();
+    let idle = format!("/shutdown-if-idle?pid={pid}");
+    let post = |path: &str| told(&core, "POST", path, "127.0.0.1", &core.token);
+    assert_eq!(told(&core, "GET", "/shutdown-if-idle", "127.0.0.1", &core.token), 405);
+    assert_eq!(told(&core, "POST", &idle, "127.0.0.1", "not the token"), 401);
+    assert_eq!(told(&core, "POST", &idle, "other.example", &core.token), 403);
+    assert_eq!([post("/shutdown-if-idle"), post("/shutdown-for-update?pid=1")], [412, 412]);
+
+    let turn = core.prompt(thread, "/leave 60000 the build\n/ask go on?").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    let post = |core: &Core, path: &str| told(core, "POST", path, "127.0.0.1", &core.token);
+    assert_eq!(post(&core, &idle), 409);
+    core.reply(&asked, "yes").await;
+    core.finished(turn.id).await;
+    assert_eq!(post(&core, &idle), 409, "what it left running is work too");
+    core.call::<turns::Stop>(turns::StopParams { thread_id: thread, expected_turn_id: None }).await;
+    soon("nothing is left running", async || core.row(thread).await.background_work.is_none()).await;
+    assert_eq!(post(&core, &idle), 202);
+    core.ended().await;
+    // Its agent waits for the next one.
+    Core::start(&folder).await.stop().await;
+}

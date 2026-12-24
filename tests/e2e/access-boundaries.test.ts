@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import { startCore, type RunningCore } from './lib/core.ts';
+import { startWatched } from './lib/watched-process.ts';
 import { thrown } from '../../packages/core/test/settle.ts';
 
 let core: RunningCore;
@@ -27,24 +28,26 @@ beforeAll(async () => {
 afterAll(async () => { phone?.close(); owner?.close(); await core?.stop(); }, 30_000);
 
 test('a phone sees a completed turn but receives none of its process trace', async () => {
-  const ownerTrace: number[] = [];
   const phoneTrace: number[] = [];
-  const offOwner = owner.on('process.started', event => ownerTrace.push(event.pid));
-  const offPhone = phone.on('process.started', event => phoneTrace.push(event.pid));
+  const offStarted = phone.on('process.started', event => phoneTrace.push(event.pid));
+  const offExited = phone.on('process.exited', event => phoneTrace.push(event.pid));
   try {
     // Process events go only to the thread's subscribers: the owner subscribes
     // so it proves the trace exists, the phone so it proves it is withheld.
     await owner.call('threads.subscribe', { threadId });
     await phone.call('threads.subscribe', { threadId });
     const finished = phone.next('turn.finished', turn => turn.threadId === threadId, 15_000);
-    await phone.call('turns.start', { threadId, prompt: '[spawn:echo traced-child] trace boundary' });
+    const traced = startWatched(owner, core.dataDir);
+    await phone.call('turns.start', { threadId, prompt: `${traced.prompt} trace boundary` });
+    expect((await traced.started).threadId).toBe(threadId);
+    traced.release();
+    expect((await traced.exited).threadId).toBe(threadId);
     expect((await finished).status).toBe('done');
     await phone.call('threads.get', { threadId });
     await owner.call('threads.get', { threadId });
-    expect(ownerTrace.length).toBeGreaterThan(0);
     expect(phoneTrace).toEqual([]);
     expect(await thrown(phone.call('trace.get', { threadId }))).toThrow('owner only');
-  } finally { offOwner(); offPhone(); }
+  } finally { offStarted(); offExited(); }
 }, 20_000);
 
 test('a ticket cannot read a replacement directory outside its project', async () => {

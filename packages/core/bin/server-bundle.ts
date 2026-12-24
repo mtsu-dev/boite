@@ -1,14 +1,21 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { zipSync } from 'fflate';
+import { zipSync, type ZipOptions, type Zippable } from 'fflate';
 
-/** Resolves fflate from the core workspace that owns this dependency. */
-export function serverBundle(core: string, ui: string, version: string): Uint8Array {
+/** A program for `zipSync`: the mode, which Unix keeps in the upper half, lets every unpacker leave it one. */
+const program = (file: string): [Uint8Array, ZipOptions] => [readFileSync(file), { os: 3, attrs: 0o100_755 << 16 }];
+
+/**
+ * Resolves fflate from the core workspace that owns this dependency. `host` is
+ * how the Rust core talks to the process its agents run in: they outlive an
+ * update to a release that says the same.
+ */
+export function serverBundle(core: string, ui: string, version: string, host?: number): Uint8Array {
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw new Error('Server bundle version must be a semantic version');
-  const entries: Record<string, Uint8Array> = {
-    'boite-core': readFileSync(core),
-    'boite': readFileSync(join(import.meta.dir, '../shims/boite')),
-    'server-release.json': Buffer.from(JSON.stringify({ version })),
+  const entries: Zippable = {
+    'boite-core': program(core),
+    'boite': program(join(import.meta.dir, '../shims/boite')),
+    'server-release.json': Buffer.from(JSON.stringify({ version, host })),
   };
   addTree(entries, ui, 'ui/');
   if (!entries['ui/index.html']) throw new Error('Server UI bundle is missing index.html');
@@ -24,25 +31,37 @@ export function androidBunPin(installer: string): { version: string; sha256: str
 }
 
 /**
- * The Android server: Bun compiles no Android executable, so the core ships as
- * the scripts of `bun run build`, run by the Bun the bundle names, with the
- * controller that installs and supervises it in Termux (docs/internals/android-server.md).
+ * What `core/main.js` is beside the Rust core: the controllers of older releases
+ * ask for that file, and start it. Newer ones start the program themselves.
  */
-export async function androidServerBundle(dist: string, ui: string, termux: string, version: string): Promise<Uint8Array> {
+const TO_PROGRAM = `import { spawn } from 'node:child_process';
+import { chmodSync } from 'node:fs';
+import { join } from 'node:path';
+const program = join(import.meta.dir, 'boite-core');
+chmodSync(program, 0o755);
+const core = spawn(program, process.argv.slice(2), { stdio: 'inherit' });
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => core.kill(signal));
+core.on('exit', (code) => process.exit(code ?? 1));
+`;
+
+/**
+ * The Android server, with the controller that installs and supervises it in
+ * Termux (docs/internals/android-server.md). `core` is the Rust core for
+ * Android, or the folder of `bun run build`: Bun compiles no Android
+ * executable, so the TypeScript core ships as scripts for the Bun the bundle
+ * names, which runs the controller either way.
+ */
+export async function androidServerBundle(core: string, ui: string, termux: string, version: string): Promise<Uint8Array> {
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw new Error('Server bundle version must be a semantic version');
   const bun = androidBunPin(readFileSync(join(termux, 'install.sh'), 'utf8'));
-  const entries: Record<string, Uint8Array> = {
+  const entries: Zippable = {
     'managed-update.ts': readFileSync(join(termux, 'managed-update.ts')),
     'server-release.json': Buffer.from(JSON.stringify({ version, bun })),
-    // The echo provider's login script, which the core finds beside its scripts (Dockerfile).
-    'core/shipped/echo-login.ts': readFileSync(join(import.meta.dir, '../src/providers/shipped/echo-login.ts')),
   };
-  for (const entry of readdirSync(dist, { withFileTypes: true })) {
-    // The compiled executables of other platforms stay out; the scripts and their assets go in.
-    if (!entry.isFile() || entry.name.startsWith('boite-core')) continue;
-    entries[`core/${entry.name}`] = readFileSync(join(dist, entry.name));
-  }
-  if (!entries['core/main.js']) throw new Error(`${dist} has no main.js: run bun run build:core first`);
+  if (lstatSync(core).isFile()) {
+    entries['core/boite-core'] = program(core);
+    entries['core/main.js'] = Buffer.from(TO_PROGRAM);
+  } else addScripts(entries, core);
   addTree(entries, ui, 'ui/');
   if (!entries['ui/index.html']) throw new Error('Server UI bundle is missing index.html');
   // Existing installers and supervisors copy the controller as a single file.
@@ -52,7 +71,18 @@ export async function androidServerBundle(dist: string, ui: string, termux: stri
   return zipSync(entries, { level: 6 });
 }
 
-function addTree(entries: Record<string, Uint8Array>, directory: string, prefix: string): void {
+function addScripts(entries: Zippable, dist: string): void {
+  // The echo provider's login script, which the core finds beside its scripts (Dockerfile).
+  entries['core/shipped/echo-login.ts'] = readFileSync(join(import.meta.dir, '../src/providers/shipped/echo-login.ts'));
+  for (const entry of readdirSync(dist, { withFileTypes: true })) {
+    // The compiled executables of other platforms stay out; the scripts and their assets go in.
+    if (!entry.isFile() || entry.name.startsWith('boite-core')) continue;
+    entries[`core/${entry.name}`] = readFileSync(join(dist, entry.name));
+  }
+  if (!entries['core/main.js']) throw new Error(`${dist} has no main.js: run bun run build:core first`);
+}
+
+function addTree(entries: Zippable, directory: string, prefix: string): void {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const file = join(directory, entry.name);
     if (lstatSync(file).isSymbolicLink()) throw new Error(`Server UI bundle must not contain symlinks: ${file}`);

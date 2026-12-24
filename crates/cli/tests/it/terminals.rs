@@ -1,0 +1,224 @@
+//! The shells beside a conversation. They are those of this machine: Unix has at least `sh`, and Windows PowerShell.
+
+use crate::core::{Core, Folder, runs};
+use api::{
+    ThreadId,
+    messages::{Completed, Message, Part, ToolStatus},
+    terminals::{self, OpenParams, Printed, RunParams, RunStopParams, TerminalId, TerminalParams, TerminalState},
+    threads::{Archive, ArchiveParams},
+};
+use serde_json::json;
+
+/// What is typed into either: nothing of what it prints is in it, for a terminal shows both.
+struct Typed {
+    keep: &'static str,
+    kept: &'static str,
+    /// Prints the number of a process that hears of no polite end.
+    deaf: &'static str,
+    print_and_fail: &'static str,
+    /// Prints the conversation it is in.
+    place: &'static str,
+    /// The `one` a shell keeps among its commands.
+    one: &'static str,
+}
+
+#[cfg(unix)]
+const TYPED: Typed = Typed {
+    keep: "kept=still; echo be''fore; stty size\r",
+    kept: "echo $kept there; stty size\r",
+    // In the background, so that the wait is for its end and not for its output. The old bash of macOS takes a `!` with
+    // no space after it for a line of its history.
+    deaf: "(trap '' HUP TERM; sleep 1000) & echo pid=$! '.'\r",
+    print_and_fail: "echo one; echo two >&2; exit 4",
+    place: "echo $BOITE_THREAD_ID$BOITE_AGENT_TOKEN",
+    one: "echo o''ne",
+};
+#[cfg(windows)]
+const TYPED: Typed = Typed {
+    keep: "$kept = 'still'; \"be$('')fore\"; $s = $Host.UI.RawUI.WindowSize; \"$($s.Height) $($s.Width)\"\r",
+    kept: "\"$kept there\"; $s = $Host.UI.RawUI.WindowSize; \"$($s.Height) $($s.Width)\"\r",
+    deaf: "\"pid=$((Start-Process -PassThru -NoNewWindow ping '-n 1000 127.0.0.1').Id).\"\r",
+    print_and_fail: "echo one; [Console]::Error.WriteLine('two'); exit 4",
+    place: "echo $env:BOITE_THREAD_ID$env:BOITE_AGENT_TOKEN",
+    one: "echo o$('')ne",
+};
+
+/// A core whose shells have nothing of the person who runs this.
+async fn start(folder: &Folder) -> Core {
+    start_in(folder, "/bin/sh").await
+}
+
+async fn start_in(folder: &Folder, shell: &str) -> Core {
+    let home = folder.path().to_string_lossy().into_owned();
+    let history = folder.path().join("history.txt").to_string_lossy().into_owned();
+    let own = [("SHELL", shell.into()), ("HOME", home), ("PS1", "$ ".into()), ("BOITE_TERMINAL_HISTORY", history)];
+    Core::start_with(folder, own).await
+}
+
+async fn open(core: &Core, thread_id: ThreadId, cols: u16) -> TerminalState {
+    core.call::<terminals::Open>(OpenParams { thread_id, cols, rows: 24, terminal_id: None }).await
+}
+
+async fn write(core: &Core, id: TerminalId, data: &str) {
+    core.call::<terminals::Write>(terminals::WriteParams { id, data: data.into() }).await;
+}
+
+/// What a shell prints up to and with `wanted`.
+async fn until(core: &mut Core, wanted: &str) -> String {
+    let mut text = String::new();
+    core.hear::<Printed>(|event| {
+        text += &event.data;
+        text.contains(wanted)
+    })
+    .await;
+    text
+}
+
+#[tokio::test]
+async fn a_shell_outlives_its_core_with_its_screen() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let shell = open(&core, thread, 80).await;
+    write(&core, shell.id, TYPED.keep).await;
+    until(&mut core, "24 80\r\n").await;
+    core.crash().await;
+
+    let mut core = start(&folder).await;
+    let shell = open(&core, thread, 100).await;
+    if !shell.output.contains("24 80\r\n") {
+        until(&mut core, "24 80\r\n").await;
+    }
+    write(&core, shell.id, TYPED.kept).await;
+    let after = until(&mut core, "24 100\r\n").await;
+    assert!(after.contains("still there\r\n"), "the same shell, which kept what it knew: {after:?}");
+    let again = open(&core, thread, 100).await;
+    assert!(again.output.contains("before\r\n") && again.output.contains("still there"), "{:?}", again.output);
+
+    write(&core, shell.id, "exit 3\r").await;
+    let exited = core.hear::<terminals::Exited>(|_| true).await;
+    assert_eq!((exited.id, exited.exit_code), (shell.id, Some(3)));
+    assert!(core.call::<terminals::List>(api::threads::ThreadParams { thread_id: thread }).await.is_empty());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_closed_terminal_takes_what_it_started_with_it() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let shell = open(&core, thread, 80).await;
+    let params = OpenParams { thread_id: thread, cols: 80, rows: 24, terminal_id: Some("term-2".into()) };
+    let second = core.call::<terminals::Open>(params).await;
+    assert_eq!(second.id.to_string(), format!("terminal:{thread}:term-2"));
+    for name in ["term-17", "term-1", "term-02", "foo"] {
+        let asked = json!({ "threadId": thread, "cols": 80, "rows": 24, "terminalId": name });
+        let refused = core.refused::<terminals::Open>(asked).await.message;
+        assert!(refused.starts_with("terminalId must be term-2 to term-16"), "{refused}");
+    }
+
+    write(&core, shell.id, TYPED.deaf).await;
+    let text = until(&mut core, ".\r\n").await;
+    let pid = text.rsplit("pid=").next().unwrap().split('.').next().unwrap().trim().parse().unwrap();
+    assert!(runs(pid));
+    core.call::<terminals::Close>(TerminalParams { id: shell.id }).await;
+    assert!(!runs(pid), "{pid} is still there");
+    // Every window hears of it, for each may show its tab.
+    assert_eq!(core.hear::<terminals::Exited>(|_| true).await.id, shell.id);
+    let left = core.call::<terminals::List>(api::threads::ThreadParams { thread_id: thread }).await;
+    assert_eq!(left.iter().map(|shell| shell.id).collect::<Vec<_>>(), [second.id]);
+    let late = core.refused::<terminals::Write>(json!({ "id": shell.id, "data": "x" })).await;
+    assert_eq!(late.message, format!("no terminal is running as {}", shell.id));
+    open(&core, thread, 80).await;
+    core.call::<terminals::Close>(TerminalParams { id: shell.id }).await;
+    assert_eq!(core.hear::<terminals::Exited>(|_| true).await.id, shell.id);
+
+    // One that is put away leaves nothing running either.
+    core.call::<Archive>(ArchiveParams { thread_id: thread, archived: None, only_if_idle: false }).await;
+    assert_eq!(core.hear::<terminals::Exited>(|_| true).await.id, second.id);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_command_of_the_composer_becomes_a_message() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread_id = core.thread(&folder).await.id;
+    let run = |command: &str| RunParams { thread_id, command: command.into() };
+    let early = core.client.call::<terminals::Run>(&run("true")).await.unwrap_err();
+    assert!(early.message.contains("first message"), "{early:?}");
+    core.turn(thread_id, "hello").await;
+
+    let printed = core.call::<terminals::Run>(run(TYPED.print_and_fail)).await;
+    let endless = core.call::<terminals::Run>(run("sleep 1000")).await;
+    core.hear::<Completed>(|event| event.message_id == printed.message_id).await;
+    let stop = RunStopParams { thread_id, run_id: endless.run_id };
+    assert!(core.call::<terminals::RunStop>(stop).await.stopped);
+    core.hear::<Completed>(|event| event.message_id == endless.message_id).await;
+
+    let messages = core.messages(thread_id).await;
+    let tool = |message: &Message| match message.parts[0].read().unwrap() {
+        Part::Tool(tool) => tool,
+        other => panic!("{other:?}"),
+    };
+    let [.., first, second] = &*messages else { panic!("two messages") };
+    let (first, second) = (tool(first), tool(second));
+    let output = first.output.unwrap();
+    assert!(output.lines().eq(["one", "two"]) || output.lines().eq(["two", "one"]), "{output:?}");
+    assert_eq!((first.status, first.exit_code), (ToolStatus::Error, Some(4)));
+    assert_eq!((second.exit_code, second.user_run.unwrap().stopped.as_deref()), (None, Some("user")));
+
+    let placed = core.call::<terminals::Run>(run(TYPED.place)).await;
+    core.hear::<Completed>(|event| event.message_id == placed.message_id).await;
+    let said = tool(core.messages(thread_id).await.last().unwrap()).output.unwrap();
+    assert_eq!(said.trim(), thread_id.to_string(), "`boite` in it speaks of this conversation");
+
+    for _ in 0..4 {
+        core.call::<terminals::Run>(run("sleep 1000")).await;
+    }
+    let full = core.client.call::<terminals::Run>(&run("sleep 1000")).await.unwrap_err();
+    // The composer waits for one to end, and tries again.
+    assert_eq!(full.data.unwrap()["field"], "running");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_shell_marks_its_prompts_and_keeps_its_commands() {
+    let folder = Folder::new();
+    let mut core = start_in(&folder, "/bin/bash").await;
+    let thread = core.thread(&folder).await.id;
+    let shell = open(&core, thread, 80).await;
+    // On macOS it is a login shell, which reads no file of ours.
+    assert_eq!(shell.shell.integrated, !cfg!(target_os = "macos"));
+    if !shell.shell.integrated {
+        return core.stop().await;
+    }
+    write(&core, shell.id, &format!("{}\r", TYPED.one)).await;
+    // The prompt after it comes once the command is saved.
+    let mut text = shell.output;
+    core.hear::<Printed>(|event| {
+        text += &event.data;
+        text.split_once("one\r\n").is_some_and(|(_, rest)| rest.contains("\x1b]133;B"))
+    })
+    .await;
+    let history = core.call::<terminals::History>(TerminalParams { id: shell.id }).await;
+    assert_eq!(history.commands, [TYPED.one]);
+    core.stop().await;
+}
+
+/// A desktop starts what a person clicks on without a language.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shell_prints_every_letter_where_nothing_names_a_language() {
+    for (named, kept) in [("", "UTF-8."), ("C", "=.")] {
+        let folder = Folder::new();
+        let env = [("SHELL", "/bin/sh"), ("PS1", "$ "), ("LANG", ""), ("LC_ALL", ""), ("LC_CTYPE", named)];
+        let mut core = Core::start_with(&folder, env.map(|(name, value)| (name, value.into()))).await;
+        let thread = core.thread(&folder).await.id;
+        let shell = open(&core, thread, 80).await;
+        write(&core, shell.id, "echo la''ng=$LANG'.'\r").await;
+        let text = until(&mut core, ".\r\n").await;
+        assert!(text.contains("lang=") && text.contains(&format!("{kept}\r\n")), "{text:?}");
+        core.stop().await;
+    }
+}

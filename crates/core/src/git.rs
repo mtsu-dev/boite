@@ -1,0 +1,346 @@
+//! Git, the program. How it is run and what it prints is known here and nowhere else.
+//!
+//! It runs away from the person's hooks, monitors and password prompts, speaks English, and names files as bytes: a
+//! name that is not UTF-8 is shown as well as it can be and breaks no list.
+
+mod diff;
+mod status;
+
+pub use status::look;
+
+use crate::{
+    error::{Error, Result, log, refuse},
+    files,
+    logs::story,
+    router::Routes,
+};
+use api::{
+    ThreadId,
+    git::{Diff, Status},
+    logs::Level,
+    threads::ThreadParams,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    ffi::OsStr,
+    path::PathBuf,
+    process::Output,
+    time::{Duration, Instant},
+};
+use tokio::{process::Command, sync::Semaphore};
+
+/// Longer than any look at a repository on this machine should take.
+const LIMIT: Duration = Duration::from_secs(30);
+/// One that took this long is told in the log.
+const SLOW: Duration = Duration::from_secs(5);
+/// How many short ones run at once. The next waits, and that is not counted against it.
+static ROOM: Semaphore = Semaphore::const_new(8);
+/// Those whose complaint is an answer: there is no such name.
+const QUESTIONS: [&str; 5] = ["rev-parse", "symbolic-ref", "show-ref", "merge-base", "check-ignore"];
+
+/// The name of a tree without files, in either format of git.
+const NOTHING: [&str; 2] =
+    ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
+
+/// Git in one folder.
+#[derive(Clone)]
+pub struct Git {
+    cwd: PathBuf,
+    /// Where the repository is, when git would not find it from the folder.
+    store: Option<PathBuf>,
+    /// An index of ours, for what must not touch the person's.
+    index: Option<PathBuf>,
+    /// Where it finds objects besides those of the repository.
+    objects: Option<PathBuf>,
+    settings: Vec<String>,
+    /// Runs with the hooks and the monitor of the person, for what that person would have done by hand.
+    as_person: bool,
+    /// The conversation that asks: what git complains of is said of it.
+    thread: Option<ThreadId>,
+    limit: Duration,
+}
+
+impl Git {
+    pub fn at(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            cwd: cwd.into(),
+            store: None,
+            index: None,
+            objects: None,
+            settings: vec![],
+            as_person: false,
+            thread: None,
+            limit: LIMIT,
+        }
+    }
+
+    pub fn with_store(self, store: PathBuf) -> Self {
+        Self { store: Some(store), ..self }
+    }
+
+    pub fn with_index(self, index: PathBuf) -> Self {
+        Self { index: Some(index), ..self }
+    }
+
+    /// The same, on the files of another folder.
+    pub fn over(self, cwd: PathBuf) -> Self {
+        Self { cwd, ..self }
+    }
+
+    pub fn with_objects(self, objects: PathBuf) -> Self {
+        Self { objects: Some(objects), ..self }
+    }
+
+    /// Has it convert no file, whatever the filters of the repository are: an agent can write them, and they are
+    /// commands. Says whether there are any.
+    pub async fn unfiltered(mut self) -> Result<(Self, bool)> {
+        // One without any setting has nothing to list.
+        let names = self.finish(["config", "--null", "--name-only", "--list"], &[]).await?.stdout;
+        let names = records(&names).map(String::from_utf8_lossy).collect::<Vec<_>>();
+        let filters: BTreeSet<_> = names.iter().filter_map(|name| filter_of(name)).collect();
+        for filter in &filters {
+            let none = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
+            self.settings.extend(none.map(|(name, value)| format!("{filter}.{name}={value}")));
+        }
+        // It would refuse a file whose line endings it does not give back by itself.
+        self.settings.push("core.safecrlf=false".into());
+        let any = !filters.is_empty();
+        Ok((self, any))
+    }
+
+    /// Has it leave every byte of a file alone, whatever it is told to do to line endings and the like. `id` is the name
+    /// of anything in the repository.
+    pub fn verbatim(mut self, id: &str) -> Self {
+        let attributes = format!("attr.tree={}", nothing(id));
+        let settings = [&*attributes, "core.attributesFile=/dev/null", "core.autocrlf=false", "core.eol=lf"];
+        self.settings.extend(settings.map(Into::into));
+        self
+    }
+
+    pub fn of(self, thread: ThreadId) -> Self {
+        Self { thread: Some(thread), ..self }
+    }
+
+    pub fn of_person(self) -> Self {
+        Self { as_person: true, ..self }
+    }
+
+    pub fn within(self, limit: Duration) -> Self {
+        Self { limit, ..self }
+    }
+
+    /// Runs it, whatever it says.
+    pub async fn finish<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>, input: &[u8]) -> Result<Output> {
+        let mut command = Command::new(host::git());
+        command.current_dir(&self.cwd).args(["--no-optional-locks", "--literal-pathspecs"]);
+        // Git reads this name on every system. Long paths are a matter of Windows only.
+        let apart = ["core.hooksPath=/dev/null", "core.fsmonitor="].into_iter().filter(|_| !self.as_person);
+        for setting in apart.chain(["core.longpaths=true"]) {
+            command.args(["-c", setting]);
+        }
+        for setting in &self.settings {
+            command.args(["-c", setting]);
+        }
+        let args: Vec<_> = args.into_iter().map(|arg| arg.as_ref().to_os_string()).collect();
+        command.args(&args);
+        let english = [("LC_ALL", "C"), ("LANGUAGE", "en")];
+        for (name, value) in english.into_iter().chain([("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never")]) {
+            command.env(name, value);
+        }
+        // A core started by a hook or a script of the person would work in that repository instead.
+        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_ASKPASS", "SSH_ASKPASS"] {
+            command.env_remove(name);
+        }
+        if let Some(store) = &self.store {
+            command.env("GIT_DIR", store).env("GIT_WORK_TREE", &self.cwd);
+        }
+        if let Some(index) = &self.index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        if let Some(objects) = &self.objects {
+            command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
+        }
+        let _room = if self.limit <= LIMIT { Some(ROOM.acquire().await?) } else { None };
+        let began = Instant::now();
+        let ended = host::run(command, input, self.limit).await;
+        let took = began.elapsed();
+        self.tell(&subcommand(&args), ended.as_ref().ok(), took);
+        match ended {
+            Ok(output) => Ok(output),
+            Err(_) if took >= self.limit => {
+                refuse!("git {} did not answer within {} s", subcommand(&args), self.limit.as_secs())
+            }
+            Err(error) if self.cwd.is_dir() => Err(error.into()),
+            // A program that starts in a folder that is gone fails as one that is not installed.
+            Err(_) => {
+                let folder = self.cwd.display();
+                let data = json!({ "field": "cwd", "path": self.cwd, "expected": "an existing folder" });
+                let why = "does not exist any more: it was deleted, moved or renamed";
+                Err(Error::Because(format!("the folder {folder} {why}"), data))
+            }
+        }
+    }
+
+    /// Says in the log what went wrong or took long, never what it was given.
+    fn tell(&self, what: &str, output: Option<&Output>, took: Duration) {
+        let of = self.thread.map_or_else(String::new, |thread| format!("{thread}: "));
+        let is_late = took >= self.limit;
+        let took = took.as_secs_f32();
+        match output {
+            None if is_late => {
+                self.warn("git.timeout", format!("git {what} did not end within {} s", self.limit.as_secs()));
+            }
+            // Who asked for it hears why.
+            None => log!(Debug, "{of}git {what} did not start"),
+            Some(output) if !output.status.success() => {
+                let said = String::from_utf8_lossy(&output.stderr);
+                let code = output.status.code().unwrap_or(-1);
+                let is_answer = QUESTIONS.contains(&what) || is_outside(&said);
+                let why = first(&said).unwrap_or_default();
+                if is_answer {
+                    log!(Debug, "{of}git {what} ended with {code} after {took:.1} s: {why}");
+                } else {
+                    self.warn("git.failed", format!("git {what} ended with {code} after {took:.1} s: {why}"));
+                }
+            }
+            Some(_) if took > SLOW.as_secs_f32() => log!(Debug, "{of}git {what} took {took:.1} s"),
+            Some(_) => {}
+        }
+    }
+
+    fn warn(&self, event: &str, message: String) {
+        match self.thread {
+            Some(thread) => story::about(thread, Level::Warn, ("git", event), message, Value::Null),
+            None => story::told(Level::Warn, "git", event, message, Value::Null),
+        }
+    }
+
+    /// What it prints, or its complaint for the person.
+    pub async fn feed<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>, input: &[u8]) -> Result<Vec<u8>> {
+        let args: Vec<_> = args.into_iter().map(|arg| arg.as_ref().to_os_string()).collect();
+        let output = self.finish(&args, input).await?;
+        if !output.status.success() {
+            return Err(self.complaint(&subcommand(&args), &output));
+        }
+        Ok(output.stdout)
+    }
+
+    pub async fn run<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>) -> Result<Vec<u8>> {
+        self.feed(args, &[]).await
+    }
+
+    /// The one line it prints.
+    pub async fn line<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>) -> Result<String> {
+        Ok(line(&self.run(args).await?))
+    }
+
+    /// The same for a question whose answer can be no.
+    pub async fn ask<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>) -> Result<Option<String>> {
+        let output = self.finish(args, &[]).await?;
+        Ok(output.status.success().then(|| line(&output.stdout)))
+    }
+
+    /// Whether something in it is committed nowhere.
+    pub async fn is_dirty(&self) -> Result<bool> {
+        Ok(!self.run(["status", "--porcelain", "-z"]).await?.is_empty())
+    }
+
+    /// The same, or something that git was told to leave out of what it says: it removes that without a word.
+    pub async fn has_own_files(&self) -> Result<bool> {
+        let all = ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"];
+        Ok(!self.run(all).await?.is_empty())
+    }
+
+    fn complaint(&self, what: &str, output: &Output) -> Error {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let line = first(&said);
+        if is_outside(&said) {
+            let line = line.unwrap_or_default();
+            return match self.thread {
+                Some(thread) => Error::Because(
+                    format!("the working directory of thread {thread} is not inside a git repository: {line}"),
+                    json!({ "reason": OUTSIDE, "threadId": thread }),
+                ),
+                None => Error::Because(
+                    format!("{} is not inside a git repository: {line}", self.cwd.display()),
+                    json!({ "reason": OUTSIDE }),
+                ),
+            };
+        }
+        let code = output.status.code().unwrap_or(-1);
+        let why = line.map_or_else(|| format!("exit {code}"), Into::into);
+        let of = self.thread.map_or_else(String::new, |thread| format!(" on thread {thread}"));
+        let mut data = json!({ "subcommand": what, "code": code });
+        if let Some(thread) = self.thread {
+            data["threadId"] = json!(thread);
+        }
+        Error::Because(format!("git {what} failed{of}: {why}"), data)
+    }
+}
+
+/// The empty tree of a repository that names what it has like this.
+pub fn nothing(id: &str) -> &'static str {
+    NOTHING[usize::from(id.len() == 64)]
+}
+
+/// `worktree add` for a command of two words, and never what it was given.
+fn subcommand(args: &[impl AsRef<OsStr>]) -> String {
+    let mut words = args.iter().map(|arg| arg.as_ref().to_string_lossy()).peekable();
+    while let Some(option) = words.next_if(|word| word.starts_with('-')) {
+        // The value of a setting.
+        words.next_if(|_| option == "-c");
+    }
+    let first = words.next().unwrap_or_default().into_owned();
+    match words.next().filter(|word| !word.starts_with('-')) {
+        Some(second) if ["worktree", "stash", "remote"].contains(&&*first) => format!("{first} {second}"),
+        _ => first,
+    }
+}
+
+fn first(said: &str) -> Option<&str> {
+    said.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+fn is_outside(said: &str) -> bool {
+    said.to_lowercase().contains("not a git repository")
+}
+
+/// The filter a setting is about: `filter.lfs` for `filter.lfs.clean`.
+fn filter_of(name: &str) -> Option<&str> {
+    let (filter, what) = name.rsplit_once('.')?;
+    let is_filter = filter.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("filter."));
+    (is_filter && ["clean", "smudge", "process", "required"].contains(&what)).then_some(filter)
+}
+
+/// How a client knows that git has nothing to say of a folder.
+pub const OUTSIDE: &str = "not-a-repository";
+
+fn line(output: &[u8]) -> String {
+    String::from_utf8_lossy(output).trim_end_matches(['\n', '\r']).into()
+}
+
+/// The records of an output made with `-z`.
+pub fn records(output: &[u8]) -> impl Iterator<Item = &[u8]> {
+    output.split(|byte| *byte == 0).filter(|record| !record.is_empty())
+}
+
+pub fn routes(routes: &mut Routes) {
+    routes.call::<Status, _>(|ctx, ThreadParams { thread_id }| async move {
+        let (cwd, _) = files::folder_for(ctx, thread_id).await?;
+        status::of(ctx.app, thread_id, &cwd).await
+    });
+    routes.call::<Diff, _>(diff::diff);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_git_that_does_not_answer_is_named() {
+        let git = Git::at(std::env::temp_dir()).within(Duration::from_secs(1));
+        let refused = git.run(["-c", "alias.wait=!sleep 60", "wait"]).await.unwrap_err();
+        assert_eq!(refused.problem().message, "git wait did not answer within 1 s");
+    }
+}

@@ -4,6 +4,20 @@ These pages describe how Boite is built: contracts, protocols, storage, limits
 and the reasons behind them. They are written for contributors and for agents
 working on the code. To learn how to use Boite, read the [user guide](../README.md).
 
+The core that ships is [the Rust one](rust.md), in `crates/`. Many pages were
+written for the TypeScript core before it: a path under `packages/core`, a
+`BOITE_*` limit or a number of a test there is of that core, which stays in the
+repository as the way back and is packed by no build. What such a page says of the
+contract, of the clients and of what a person sees holds for both. Where a part is
+in `crates/`, and what it does otherwise, is in [the Rust core](rust.md), a
+heading for each: [turns](rust.md#a-turn), [processes](rust.md#what-agents-may-not-do-to-the-machine),
+[agents](rust.md#the-programs-of-the-agents), [accounts](rust.md#the-accounts-of-the-agents),
+[mochis](rust.md#a-mochi), [groups](rust.md#several-machines),
+[contacts](rust.md#somebody-elses-boite), [the journal](rust.md#the-journal),
+[updates](rust.md#the-next-boite), [the browser](rust.md#the-browser),
+[desktops](rust.md#windows-and-the-desktop), [phones](rust.md#phones-and-tablets),
+[dictation](rust.md#dictation), [plugins](rust.md#what-people-add).
+
 ## Setup and accounts
 
 - [Install and update the desktop app](updates.md): downloads, stable and nightly channels, and restarting.
@@ -64,8 +78,8 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Task manager](trace.md#agent-task-manager): CPU, GPU, memory and storage across connected machines.
 - [BoiteOS job wakes](job-wakes.md): `boite threads job-wake`, the turn a BoiteOS job's end opens, its holds and its journal.
 - [BoiteOS root requests](root-requests.md): `os root`, the card that holds one root command until the owner answers, and the agents socket it reads.
-- [Restart handoff](restart-handoff.md): how an update stops running agents and resumes them.
-- [Keeper](keeper.md): thread shells that outlive a core restart or update, and agent sessions on its pipes with committed offsets, on by default on Linux and macOS (`BOITE_KEEPER=0` turns it off).
+- [Restart handoff](restart-handoff.md): how the TypeScript core stops running agents and resumes them. The Rust core leaves them to its host ([a turn](rust.md#a-turn)).
+- [Keeper](keeper.md): the process of the TypeScript core that keeps shells and agent pipes through a restart. The host of the Rust core keeps every process ([a turn](rust.md#a-turn)).
 
 ## Building and contributing
 
@@ -73,7 +87,9 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Build from source](building.md): prerequisites on Linux, macOS and Windows, the build, its bundles and common failures.
 - [Development](development.md): local runs, test fixtures and captures.
 - [Adding an RPC method](development.md#adding-an-rpc-method): contracts, permissions and real/fake parity.
-- [Architecture](architecture.md): the core, clients, journal and drivers.
+- [Architecture](architecture.md): the host, the core, the shell and the clients, and how the TypeScript core is made.
+- [The Rust core](rust.md): the core that ships. The map of `crates/`, how a request, a change and a turn go through it, and the rules its code follows.
+- [What stays in the old journal](taking-over.md): the tables, columns and settings of `journal.db` that the Rust core does not read, and why each may stay there.
 - [State machines](state-machines.md): every machine's states, invariants and transitions, and the invalid ones an audit found reachable.
 - [Providers](providers.md): descriptors, protocols and supported capabilities, including experimental providers.
 - [Context modes](context-modes.md): instruction, guide, hook and tool isolation, with provider-specific support.

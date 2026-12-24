@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
@@ -42,6 +42,38 @@ test('the Android bundle holds the core scripts, the UI and a standalone control
 
     rmSync(join(dist, 'main.js'));
     expect(await thrown(androidServerBundle(dist, ui, termux, '2.0.0'))).toThrow('main.js');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === 'win32')('with the Rust core the bundle holds the program, and the script that older controllers start hands over to it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-android-bundle-'));
+  try {
+    const ui = join(dir, 'ui');
+    mkdirSync(ui);
+    writeFileSync(join(ui, 'index.html'), '<!doctype html>');
+    const program = join(dir, 'boite');
+    writeFileSync(program, '#!/bin/sh\necho "$@"\nexit 7\n');
+
+    const zip = join(dir, 'bundle.zip');
+    writeFileSync(zip, await androidServerBundle(program, ui, termux, '3.0.0'));
+    const files = unzipSync(readFileSync(zip));
+    expect(Object.keys(files).sort()).toEqual([
+      'boite-server.ts', 'core/boite-core', 'core/main.js', 'managed-update.ts', 'server-release.json', 'ui/index.html',
+    ]);
+    const core = join(dir, 'core');
+    mkdirSync(core);
+    for (const name of ['boite-core', 'main.js']) writeFileSync(join(core, name), files[`core/${name}`]!);
+    const result = Bun.spawnSync([process.execPath, join(core, 'main.js'), '--host', '127.0.0.1', '--port', '0'], { stderr: 'pipe' });
+    expect(result.stderr.toString()).toBe('');
+    expect(result.stdout.toString()).toBe('--host 127.0.0.1 --port 0\n');
+    expect(result.exitCode).toBe(7);
+
+    if (Bun.which('unzip')) {
+      expect(Bun.spawnSync(['unzip', '-q', zip, '-d', join(dir, 'unpacked')]).exitCode).toBe(0);
+      expect(statSync(join(dir, 'unpacked', 'core', 'boite-core')).mode & 0o777).toBe(0o755);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

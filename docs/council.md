@@ -25,11 +25,12 @@ to run and what you want it to do with the results.
    ask for another round in the conversation.
 
 Unless you or your instructions name others, the members are one model each
-from Claude Code, Codex and Antigravity, at the Xhigh reasoning level. A model
-without that level runs at its strongest level below it, or at its default
-when it has no levels. When an agent no longer offers the model Boite picks,
-its newest similar model takes the seat, and the conversation is told. A level named for one member must exist on its model,
-or the council does not start.
+from Claude Code and Antigravity at the Xhigh reasoning level, and one from
+Codex at Medium. A model without that level runs at its strongest level below
+it, or at its default when it has no levels. When an agent no longer offers the
+model Boite picks, its newest similar model takes the seat, and the
+conversation is told. A level named for one member must exist on its model, or
+the council does not start.
 
 A council needs no Git, no pull request and no code: it works on a plan, an
 idea or a design choice as well as on a diff. A member reads the request and
@@ -103,8 +104,9 @@ plan mode.
   way.
 - Deleting the conversation deletes its salons with it. Undoing the delete
   brings them back.
-- After a crash, a running round stops and the agent is told. An update or a
-  restart from the app lets the round go on.
+- An update, a restart or a crash of Boite lets a running round go on. If you
+  close Boite during a round, its members stop, and the agent reads what became
+  of it with your next message.
 
 ## Going further
 

@@ -1,0 +1,194 @@
+//! The pages of the panel that agents keep: who writes and sees them, and what they show of the world.
+
+use crate::{
+    commands::boite,
+    core::{Core, Folder, commands, holds, soon, write},
+    internet::Internet,
+};
+use api::{
+    Empty,
+    panel_apps::{
+        Allow, Ask, Change, Changed, Create, List, Open, PanelApp, Pin, Read, Remove, Restore, Revoke, Save, Update,
+    },
+    threads::{Archive, Thread},
+};
+use serde_json::{Value, json};
+
+async fn start(folder: &Folder, internet: &Internet) -> Core {
+    let core = Core::start_with(folder, [("BOITE_WEB", internet.address.clone())]).await;
+    core.ask::<api::settings::Set>(json!({ "panelApps": true })).await;
+    core
+}
+
+fn clock(thread: &Thread) -> Value {
+    json!({ "threadId": thread.id, "name": " Sun\n dial ", "mission": "Tell the time", "html": "<b>12</b>", "state": 3 })
+}
+
+/// How a call names one, and what else it says.
+fn of(thread: &Thread, app: &PanelApp, more: Value) -> Value {
+    let mut asked = json!({ "threadId": thread.id, "id": app.summary.id });
+    asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    asked
+}
+
+#[tokio::test]
+async fn whoever_writes_from_an_older_version_is_refused() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let mut core = Core::start_with(&folder, [("BOITE_WEB", internet.address.clone())]).await;
+    let (own, other) = (core.thread(&folder).await, core.thread(&folder).await);
+    let off = core.refused::<List>(json!({ "threadId": own.id })).await.message;
+    assert_eq!(off, "Panel apps are off in Settings > Experiments");
+    core.ask::<api::settings::Set>(json!({ "panelApps": true })).await;
+
+    let app = core.ask::<Create>(clock(&own)).await;
+    assert_eq!((&*app.summary.name, app.summary.version, &app.state), ("Sun dial", 1, &json!(3)));
+    core.hear::<Changed>(|told| told.id == app.summary.id && told.change == Change::Open).await;
+    let with = |more: Value| of(&own, &app, more);
+    let known = core.ask::<Read>(with(json!({ "knownVersion": 1 }))).await;
+    assert_eq!((&*known.html, known.state), ("", json!(3)));
+    core.ask::<Save>(with(json!({ "version": 1, "stateVersion": 1, "state": { "hours": 5 } }))).await;
+    let late = core.refused::<Save>(with(json!({ "version": 1, "stateVersion": 1, "state": null }))).await.message;
+    assert!(late.starts_with("stateVersion: "), "{late}");
+    let next = with(json!({ "version": 1, "html": "<svg></svg>" }));
+    let second = core.ask::<Update>(next.clone()).await;
+    assert_eq!((second.summary.version, &second.state), (2, &json!({ "hours": 5 })), "code and state are apart");
+    assert!(core.refused::<Update>(next).await.message.starts_with("version: "));
+    let third = core.ask::<Restore>(with(json!({ "version": 2, "restore": 1 }))).await;
+    assert_eq!((third.summary.version, &*third.html, &third.state), (3, "<b>12</b>", &json!({ "hours": 5 })));
+    assert!(
+        core.refused::<Restore>(with(json!({ "version": 3, "restore": 3 }))).await.message.starts_with("restore: ")
+    );
+
+    // The other conversations see it once it is pinned, and while its own is there.
+    let there = |more: Value| of(&other, &app, more);
+    assert!(core.refused::<Read>(there(json!({}))).await.message.starts_with("id: "));
+    core.ask::<Pin>(with(json!({ "pinned": true }))).await;
+    assert_eq!(core.ask::<Open>(there(json!({}))).await.thread_id, own.id);
+    let told = core.hear::<Changed>(|told| told.change == Change::Open).await;
+    assert_eq!(told.thread_id, other.id);
+    core.ask::<Archive>(json!({ "threadId": own.id, "archived": true })).await;
+    core.hear::<Changed>(|told| told.change == Change::Remove).await;
+    assert!(core.ask::<List>(json!({ "threadId": other.id })).await.is_empty());
+    core.ask::<Archive>(json!({ "threadId": own.id, "archived": false })).await;
+    core.hear::<Changed>(|told| told.change == Change::Update).await;
+    core.ask::<Remove>(there(json!({ "version": 3 }))).await;
+    assert!(core.ask::<List>(json!({ "threadId": own.id })).await.is_empty());
+    let left: u32 = folder.journal().query_row("SELECT count(*) FROM panel_pages", [], |row| row.get(0)).unwrap();
+    assert_eq!(left, 0);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_source_shows_only_once_allowed_and_stays_true() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let mut core = start(&folder, &internet).await;
+    let own = core.thread(&folder).await;
+    let app = core.ask::<Create>(clock(&own)).await;
+    let with = |more: Value| of(&own, &app, more);
+    let project = own.cwd.clone();
+    write(project.as_ref(), "items.json", r#"{"items":[1]}"#);
+    internet.put("8.8.8.8/items", r#"{"ok":true}"#);
+    for spec in [
+        json!({ "kind": "thread" }),
+        json!({ "kind": "file", "path": "items.json" }),
+        json!({ "kind": "https", "url": "HTTPS://8.8.8.8:443/items" }),
+    ] {
+        core.ask::<Ask>(with(json!({ "spec": spec }))).await;
+    }
+    let refused = core.refused::<Ask>(with(json!({ "spec": { "kind": "file", "path": ".env" } }))).await.message;
+    assert_eq!(refused, "spec.path: expected a relative, non-sensitive project file path");
+    let all = core.ask::<Read>(with(json!({}))).await.sources;
+    assert!(all.len() == 3 && all.iter().all(|one| !one.approved && one.value.is_none()), "{all:?}");
+    for one in &all {
+        core.ask::<Allow>(with(json!({ "sourceId": one.id }))).await;
+    }
+    let value = async |core: &Core, i: usize| core.ask::<Read>(with(json!({}))).await.sources[i].value.clone();
+    soon("they are read", async || value(&core, 0).await.is_some() && value(&core, 1).await.is_some()).await;
+    assert_eq!(value(&core, 0).await.unwrap()["status"], "idle");
+    assert_eq!(value(&core, 1).await, Some(json!({ "items": [1] })));
+    let far = async || core.ask::<Read>(with(json!({}))).await.sources[2].clone();
+    soon("it comes from the internet", async || far().await.value.is_some() || far().await.error.is_some()).await;
+    let far = far().await;
+    assert_eq!(
+        (&far.value, &far.error),
+        (&Some(json!({ "ok": true })), &None),
+        "{:?}",
+        internet.asked("8.8.8.8/items")
+    );
+
+    // It follows what happens, over the end of the core too.
+    core.answer(own.id, "hello").await;
+    let row = core.row(own.id).await;
+    soon("it follows its conversation", async || value(&core, 0).await.unwrap()["updatedAt"] == json!(row.updated_at))
+        .await;
+    core.stop().await;
+    write(project.as_ref(), "items.json", r#"{"items":[2]}"#);
+    let mut core = start(&folder, &internet).await;
+    soon("a file is read again", async || value(&core, 1).await == Some(json!({ "items": [2] }))).await;
+    core.ask::<Revoke>(with(json!({ "sourceId": all[1].id }))).await;
+    assert_eq!(core.ask::<Read>(with(json!({}))).await.sources.len(), 2);
+
+    // What looks like a secret does not reach the page.
+    write(project.as_ref(), "items.json", r#"{"user":{"accessToken":"private"}}"#);
+    let asked = core.ask::<Ask>(with(json!({ "spec": { "kind": "file", "path": "items.json" } }))).await;
+    core.heard();
+    core.ask::<Allow>(with(json!({ "sourceId": asked.sources[2].id }))).await;
+    soon("it is unavailable", async || {
+        let one = &core.ask::<Read>(with(json!({}))).await.sources[2];
+        one.error.as_deref() == Some("unavailable") && one.value.is_none()
+    })
+    .await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_keeps_its_apps_with_the_command_line() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let mut core = start(&folder, &internet).await;
+    let help = boite(&folder, &["app"]).unwrap();
+    holds(&help, &["  create <name> <file.html|->", "window.boiteApp.save(state)", "Only the owner can approve"]);
+    let own = core.thread(&folder).await;
+    write(own.cwd.as_ref(), "first.html", "<p>First</p>");
+    let said =
+        core.answer(own.id, &commands(["app create Board first.html --mission Tasks --state [1]", "app list"])).await;
+    holds(&said, &[" Board (version 1, stateVersion 1)"]);
+    let app = core.ask::<List>(json!({ "threadId": own.id })).await.remove(0);
+    let id = app.id;
+    let lines = [
+        format!("app save {id} --version 1 --state-version 1 --state [2]"),
+        format!("app update {id} --name Items --version 1"),
+        format!("app update {id} --name Items"),
+        format!("app restore {id} 1 --version 2"),
+        format!("app pin {id}"),
+        format!("app request {id} file items.json"),
+        format!("app allow {id} src_1"),
+        format!("app read {id}"),
+    ];
+    let said = core.answer(own.id, &commands(lines.iter().map(String::as_str))).await;
+    let expected = [
+        "Board (version 1, stateVersion 2)",
+        "Items (version 2, stateVersion 2)",
+        "--version needs a positive integer",
+        "Items (version 3, stateVersion 2)",
+        "Items (version 3, stateVersion 2, pinned)",
+        "awaiting owner approval",
+        "Only the owner can approve a source in the panel",
+        "\"html\": \"<p>First</p>\"",
+    ];
+    holds(&said, &expected);
+
+    // Its agent is told what it keeps, and no other one is.
+    core.keep_agents().await;
+    let other = core.thread(&folder).await;
+    let sql = "SELECT data ->> '$.session.instructions' FROM runs WHERE id = ?1";
+    for (thread, is_own) in [(own.id, true), (other.id, false)] {
+        core.ask::<api::threads::Update>(json!({ "threadId": thread, "title": "Boards" })).await;
+        core.answer(thread, "hello").await;
+        let told: String = folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap();
+        assert!(told.contains("`boite app help`") && told.contains("\"mission\":\"Tasks\"") == is_own, "{told}");
+    }
+    let said = core.answer(own.id, &commands([&*format!("app remove {id} --version 3")])).await;
+    holds(&said, &[&format!("removed {id}")]);
+    core.call::<api::accounts::List>(Empty {}).await;
+    core.stop().await;
+}

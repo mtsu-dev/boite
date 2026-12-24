@@ -123,6 +123,7 @@ dependency is required too.
 | Other `bench/` files, `scripts/architecture/`, `packages/plugin-sdk/`, `examples/plugins/` | Full type checks and UI tests; the repository checks run the SDK's tests |
 | `packages/core/` | All checks except the shell's Rust tests and the APKs |
 | `packages/contracts/` | All checks except the shell's Rust tests and the Boite Server APK |
+| `crates/`, `Cargo.toml`, `Cargo.lock` | `rust.yml`; when builds pack [the Rust core](releasing.md#which-core-is-packed), also desktop/E2E, the shell's Rust tests and Docker, for all but the native window (`crates/app/`) and the tests of the crates |
 | Dependencies, shared builds, `ci.yml`, `desktop.yml`, `server-verify.yml`, the selection itself and unknown paths | All checks |
 | Release or manual full run | All checks, except jobs the caller replaces through explicit inputs |
 
@@ -158,8 +159,8 @@ script tests.
 Architecture checks reject runtime dependency cycles, forbidden package imports
 and production files above 900 lines. The graph reads TypeScript, JavaScript and
 the scripts of Svelte components; the size check also reads the Rust of the
-shell and the launcher and the Kotlin and Java of both Android apps
-([development](development.md#architecture-checks)). Two files have a
+core, the shell and the launcher and the Kotlin and Java of both Android apps
+([development](development.md#architecture-checks)). One file has a
 ratcheting allowance in `scripts/architecture/size-budget.json`: no file is
 exempt. Complexity reporting is advisory. Missing translations warn on PRs and nightlies; the release version
 job requires every sentence ([language](language.md)).
@@ -200,12 +201,25 @@ reports its own name (`Desktop`), never the inner ones. So:
   is not part of `ci.yml`: it runs on its own on a pull request that changes
   `apps/mobile/` or the workflow, unsigned, and the nightly signs and
   publishes it. No ruleset requires it.
+- `rust.yml` checks the [Rust core](rust.md) on its own on a pull request that
+  changes `crates/`, `Cargo.*` or the workflow, or by hand; no ruleset requires
+  it. The nightly and the release candidate call it on the commit they publish,
+  and publish nothing when it fails, whichever core they pack. The tests of each
+  system run in parts at once: `scripts/ci/rust-part.sh` gives each module of the
+  program tests to the part with the fewest. Its two last jobs
+  run the end-to-end suite and the TypeScript core's own tests on the Rust core
+  (`scripts/port/suite.ts`, `tests.ts`). They print what fails and never fail.
 - CodeQL reports alerts separately from the required checks. `codeql.yml`
   scans Actions, C/C++, JavaScript/TypeScript and Rust on pull requests and
   pushes to main. `codeql-android.yml` traces both Android builds on changes
   to those projects or Java/Kotlin sources. Both workflows also run weekly.
 - A job skipped because its dependency failed counts as passed in a ruleset, so
   the ruleset requires every job of each needs chain (`Plan`, `Build UI`).
+  `Build core` is the exception. It makes the Windows program of `crates/` that
+  the E2E shards and the stress test start when builds pack
+  [the Rust core](releasing.md#which-core-is-packed), and main keeps it by the
+  hash of what its build reads. Those jobs run after every result of it, and
+  fail without the file.
 - Each Mac suite keeps its required check name on a separate job.
   `Core tests (macOS x64)` needs all three Intel shards and
   `Core tests (macOS arm64)` needs both Arm shards. Each check follows the
@@ -237,6 +251,44 @@ and blocks nothing.
   the pull request that removes the job is first in the merge queue. Dropped
   earlier, every other merge group fails `Ruleset check names`, since main still
   reports the job.
+
+### The checks of the Rust core
+
+The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
+
+- `rust.yml` tests the program itself. A pull request that changes `crates/`,
+  `.cargo/`, `Cargo.*` or the workflow runs it, and so does a run by hand. The
+  nightly and the release candidate call it on the commit they publish and
+  publish nothing when it fails. No ruleset requires it and the merge queue does
+  not run it, so read it on a pull request before queueing.
+- `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
+  the program selects the desktop jobs, which pack it and open the installed
+  package, the server images, `Bundle size`, and the E2E shards and the stress
+  job, which start the program that `Build core` makes.
+
+The Core tests of `ci.yml` and the contract scenarios start the TypeScript core
+of `packages/core`, the way back. Green there says nothing of the core that ships.
+
+| Work of `rust.yml` | Where | What it holds back |
+| --- | --- | --- |
+| `Rust core (checks)`: `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a release |
+| `Rust core (Windows x64 checks)`: the same clippy there | Windows x64 | a release |
+| `cargo test --workspace`: the crates, and the whole program at work with a data folder of its own, in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a release |
+| `scripts/port/wire.ts`: all that these tests heard, against `packages/contracts` | Linux x64 | a release |
+| `scripts/port/update.ts`: a server of the TypeScript core updates itself to this one, and goes back | Linux x64 | a release |
+| `bun test scripts/dev` with this core: `bun run dev:instance`, which `ci.yml` tests with the TypeScript one | Linux x64 | a release |
+| The program asks for no Visual C++ runtime, which a clean Windows does not have | Windows x64 | a release |
+| `Rust core (end-to-end)`: the end-to-end suite on this core (`scripts/port/suite.ts`) | Linux x64 | nothing: it prints what fails in the summary of the job |
+| `Rust core (TypeScript tests)`: the TypeScript core's own tests on this core (`scripts/port/tests.ts`) | Linux x64 | nothing, the same way |
+
+The tests that start a real Claude Code, Codex or OpenCode, against a model of
+their own, pass over one that is not installed. The workflow installs the versions
+they know, with bubblewrap and a virtual screen on Linux, so none is passed over
+there. To run one part on a machine, see
+[the tests of the core](development.md#the-tests-of-the-core).
+
+Only `main` saves the Cargo caches, through the nightly or a run by hand; pull
+requests restore them.
 
 ### Run modes and platforms
 
@@ -282,13 +334,14 @@ yet all ran the tests: 3.6 runner minutes on Windows, 3.5 on Apple Silicon and
 job names that `server-provenance.ts` checks stay fixed too.
 
 Intel macOS packages are cross-built on the Apple Silicon runner with
-`BOITE_TARGET=x86_64-apple-darwin`. The core compiles for `bun-darwin-x64`, and
+`BOITE_TARGET=x86_64-apple-darwin`. The core is built for the same target, and
 the Rust tests and installed smoke check run as Intel binaries under Rosetta.
 Only the core suite still runs on an Intel runner. On 2026-10-04 the Intel
 desktop leg took 14.0 minutes and the Apple Silicon one 8.1 (nightly run
 37234148865, the longest job of that run).
 
-Core changes run the full core suite on Windows and Linux x64 in the queue.
+Changes of the TypeScript core run its full suite on Windows and Linux x64 in the
+queue.
 Only [isolated test edits](#merge-queue) narrow the Windows shards. Main and
 full runs also cover Linux ARM64 and both Macs. A pull request runs the suite
 on Linux x64, plus Windows for protection
@@ -731,7 +784,7 @@ and 260 in pull request run 39165484727 to 1, 33 and 1 in run 39251281108 once
 neither was set. The desktop Rust caches moved
 to `-v2` keys at the same time: rust-cache never rewrites a key it restored in
 full, and the v1 caches of macOS x64 and Linux arm64 held only those crates.
-Both desktop jobs get 60 minutes instead of 35 when publishing. Those flags
+Every desktop job gets 110 minutes instead of 50 when publishing. Those flags
 change every crate's fingerprint, so a publishing build has a Rust cache of
 its own: the same keys with `-ship` added (`desktop-release-v2-ship`,
 `desktop-portable-<runner>-v2-ship`). The nightly saves it from `main`; a
@@ -758,13 +811,48 @@ which every user downloads. On Windows `stage:core` no longer compiles `dist/boi
 2026-10-17, four alternating local runs of the old and new command, median
 5.4 s against 3.4 s, and a 105 MB write less.
 
+### The Rust core
+
+A core that is published has thin LTO over one codegen unit, which compiles it
+for 20 minutes on a runner of 4 processors. Nobody runs the core of a package
+that the merge queue tries, so `BOITE_CORE_PROFILE=quick` has
+`apps/shell/scripts/build-core.ts` and the Dockerfile build it with the `quick`
+profile of the root `Cargo.toml`: 16 units, no LTO, and only what it depends on
+is optimised, a little. `desktop.yml` asks for it unless `sign-updates` is on,
+and `server-verify.yml` always. Cold builds of `boite-cli` on `ubuntu-24.04` on
+2026-12-23, then five alternating pairs of each program with `bench/cores.ts`:
+
+| how | build | program, compressed | memory at rest / at most | processor time |
+| --- | ---: | ---: | ---: | ---: |
+| thin LTO, 1 unit (`release`) | 1192 s | 29.2 MB | 47.0 / 69.0 MB | reference |
+| fat LTO, 1 unit | 1601 s | 26.4 MB | 40.3 / 66.1 MB | the same |
+| thin LTO, 4 units | 687 s | 26.1 MB | 53.5 / 78.9 MB | the same |
+| thin LTO, 16 units | 585 s | 30.9 MB | +22 % / +16 % | +10 % |
+| no LTO, 16 units | 547 s | not measured | not measured | +10 to +18 % |
+| no LTO, 16 units, `opt-level` 1 | 262 s | 26.2 MB | not measured | not measured |
+| the same, `opt-level` 0 for our own code (`quick`) | 208 s, 253 s | not measured | not measured | not measured |
+
+The `quick` one of Linux is 160 MB, and 38 MB in the cache of Actions. On Windows
+it takes 400 s.
+
+A change that leaves the core as it was compiles none. The composite action
+`.github/actions/kept-core` names a core by the hash of all that is compiled in
+it, and the runs of `main` save what they built under that name: `Build core` the
+debug program of Windows, the desktop jobs the `quick` one of each platform,
+`bundle-size.yml` the published one of Linux. `build-core.ts` takes the program
+that lies in `BOITE_CORE_KEPT` instead of calling Cargo. A published package, or
+one with a version of its own, never does.
+
 ### Bundle growth
 
 `bundle-size.yml` builds the UI and the core on Linux for every push to main,
 one job that the next push never cancels, and measures four sizes with
 `scripts/ci/budgets.ts`: the UI entry chunk, the UI files without their `.br`
 and `.gz` copies, the core `dist/main.js`, and all emitted core JavaScript with
-lazy chunks and workers, excluding native binaries and source maps. It keeps
+lazy chunks and workers, excluding native binaries and source maps. When builds
+pack [the Rust core](releasing.md#which-core-is-packed), its program is measured
+in place of the last two; a measure of the core that is not built is 0 and
+compared with nothing. It keeps
 them 90 days as the `bundle-sizes` artifact. The `Bundle size` job in `ci.yml`
 measures a pull request the same way when the desktop build covers its change. No file in the repository
 holds a limit, so a pull request never edits a shared one to grow.
@@ -805,7 +893,10 @@ Codex app server (`CODEX_FAKE_REPLAY`) and the fake ACP agent
 (`ACP_FAKE_REPLAY`), which keep the recorded thread and session ids. A client
 the core serves as remote, like a phone, opens the empty thread with the
 parameters a phone sends (`thread-preload.ts`), watches the turn to
-`turn.finished`, then a second one reopens the finished thread.
+`turn.finished`, then a second one reopens the finished thread. It is the
+TypeScript core that replays, whichever core builds pack: identifiers and the
+clock have to stand still for the bytes to be the same twice, and only that core
+lets a bench hold them.
 
 The timers that join deltas before they go out, the bus's 16 ms window, a
 remote socket's 80 ms and 250 ms holds and the 1 s beat of a running Codex
@@ -1037,7 +1128,8 @@ The nightly runs at 03:23 UTC and accepts manual dispatches on `main`.
 enables them. An already published commit skips every build. An unpublished or
 failed build is eligible next time.
 
-The nightly does not run CI again. Its `CI passed` job (`scripts/ci/commit-ci.ts`)
+The nightly does not run CI again, `rust.yml` apart, which `ci.yml` does not
+include. Its `CI passed` job (`scripts/ci/commit-ci.ts`)
 accepts a green `ci` run for this exact commit, whether the push to main started
 it or the merge queue that landed it, manual runs on main included: a
 merge-queue merge's push run can be dropped or fail to start, and the queue's own
@@ -1064,13 +1156,13 @@ installer regressions and native shell E2E on Windows, the installed Debian
 package, the extracted AppImage and the macOS bundle. The Rust tests are
 skipped because the commit's CI already ran them.
 
-Each of those jobs then runs `bun scripts/ci/feature-cut.ts` on the UI and core
-bundles it just packaged, the compiled core included: it fails when a bundle
-holds the marker of a feature cut from it (`FEATURE_CUTS`) and tagged above the
-build's kind, so a Release with a Nightly feature's code, or a Nightly with a
-Dev one's, is not published. The Contacts' core side is not in that list: it
-stays in every build and is refused at run time.
-The Linux x64 job also runs it with `--build`, which builds both bundles for
+Each of those jobs then runs `bun scripts/ci/feature-cut.ts` on the UI it just
+packaged: it fails when the bundle holds the marker of a feature cut from it
+(`FEATURE_CUTS`) and tagged above the build's kind, so a Release with a Nightly
+feature's code, or a Nightly with a Dev one's, is not published. The Rust core is
+one program for the three kinds and holds no marker, so only a TypeScript core
+is read too.
+The Linux x64 job also runs it with `--build`, which builds the UI for
 the three kinds aside and reads them all
 ([out of the build](experiments.md#the-proof)). They are steps of the
 existing jobs, not checks of their own.

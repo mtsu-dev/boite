@@ -148,12 +148,13 @@
       return warmOfflineConversations();
     }
   });
-  // A core compacting its journal once before it serves: the start says so rather than only "Starting".
-  let compacting = $state(false);
+  // A core at something long that it does once before it serves: the start says so rather than only "Starting".
+  const LONG_STARTS = ['compacting', 'importing'] as const;
+  let longStart = $state<typeof LONG_STARTS[number] | undefined>(undefined);
   $effect(() => {
-    if (!inShell || booted) { compacting = false; return; }
+    if (!inShell || booted) { longStart = undefined; return; }
     let live = true;
-    const look = () => void shellStarting().then(starting => { if (live) compacting = starting?.phase === 'compacting'; });
+    const look = () => void shellStarting().then(starting => { if (live) longStart = LONG_STARTS.find(phase => phase === starting?.phase); });
     look();
     const timer = setInterval(look, 1000);
     return () => { live = false; clearInterval(timer); };
@@ -575,7 +576,7 @@
 
   <div class="body" class:under-settings={settingsOverChat} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded} class:touring={tour && appViews.Onboarding.current !== undefined}>
     {#if !frameReady}
-      <p class="empty boot" class:long={compacting}>{compacting ? strings.app.compacting : strings.app.loading}</p>
+      <p class="empty boot" class:long={longStart !== undefined}>{longStart === undefined ? strings.app.loading : strings.app[longStart]}</p>
     {:else if earlyPairing}
       <!-- Pairing uses the phone's header and list slots above. -->
     {:else if wideRecovery}

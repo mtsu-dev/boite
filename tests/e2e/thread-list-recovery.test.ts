@@ -4,7 +4,7 @@ import type { ThreadSummary } from '../../packages/contracts/src/index.ts';
 import { connect } from '../../packages/core/src/client.ts';
 import { Journal } from '../../packages/core/src/journal.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
-import { startCore, type RunningCore } from './lib/core.ts';
+import { reopenJournal, startJournalCore, type RunningCore } from './lib/core.ts';
 import { mobileAction } from './lib/mobile.ts';
 import { startUi } from './lib/ui.ts';
 
@@ -19,7 +19,7 @@ beforeAll(async () => {
   const port = await freePort();
   ui = await startUi(port);
   url = `http://127.0.0.1:${port}`;
-  core = await startCore();
+  core = await startJournalCore();
   const owner = await connect(core.url, core.token);
   let sample: ThreadSummary;
   try {
@@ -33,11 +33,11 @@ beforeAll(async () => {
   try {
     journal.db.transaction(() => {
       for (let i = 1; i < coreCount; i++) {
-        journal.putThread({ ...sample, id: `fixture_${String(i).padStart(6, '0')}`, title: `Conversation ${i + 1} about a project and its planned changes` });
+        journal.putThread({ ...sample, id: `thr_fixture${String(i).padStart(13, '0')}`, title: `Conversation ${i + 1} about a project and its planned changes` });
       }
     })();
   } finally { journal.close(); }
-  core = await startCore({ dataDir: core.dataDir });
+  core = await reopenJournal(core.dataDir);
   const reader = await connect(core.url, core.token);
   try {
     const first = await reader.call('threads.listChanges', { page: true });

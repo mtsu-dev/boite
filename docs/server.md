@@ -47,12 +47,13 @@ repositories in `/workspace`; paths you type in Boite are the container's.
 To update, stop the server, back up the three volumes, then pull:
 
 ```sh
-docker compose stop -t 60
+docker compose stop
 docker compose pull
 docker compose up -d
 ```
 
-`-t 60` lets running agents finish their current step; they resume after.
+Running agents stop with the container. When it starts again within an hour,
+their turns go on from where they were.
 Pin a release with `BOITE_IMAGE=ghcr.io/mtsu-dev/boite/boite-server:v<version>`
 in `.env`. To roll back, restore the matching backup and set `BOITE_IMAGE` to
 the old image: an older version may not read newer data. Do not update with
@@ -74,10 +75,12 @@ the old image: an older version may not read newer data. Do not update with
 
 ## Without Docker
 
-From a checkout of Boite, `bun run build:ui` then `bun run build:core:linux`
-build a Linux x64 server. Copy `packages/core/dist/boite-core-linux-x64` as
-`boite-core`, `packages/core/dist/boite`, and `packages/ui/dist` as `ui`, into
-one folder such as `~/.local/lib/boite/`. Give it a private address and a
+Every release on [GitHub](https://github.com/mtsu-dev/boite/releases) has a
+server archive for Linux, `boite-server_<version>_x64.zip` or
+`boite-server_<version>_arm64.zip`. Unpack it into a folder of its own, such as
+`~/.local/lib/boite/`, so that `boite-core`, `boite` and `ui` lie in it, and
+make both programs executable
+(`chmod +x boite-core boite`) if they are not. Give it a private address and a
 fixed port, never a public address: the connection is not encrypted. For
 HTTPS, run a reverse proxy on the same machine that forwards WebSockets to that
 address and keeps the `Host` and `Origin` headers, and add
@@ -123,12 +126,10 @@ Such a server, and the Android one below, update from Settings, Machines and
 updates with owner access: Update installs, Cancel stops a download, and a
 failed update restores the previous version and its data. Update installs the
 newest version of the server's channel, even one released after the version
-shown. On a systemd server, a successful update keeps one backup of the
-previous version and its data, in a `.boite-backup-` folder beside the
-installation, and deletes the older ones. The systemd server
-updates only when it runs from the folder laid out above, which its account
-can write, under a user service named `boite.service` (or the name in
-`BOITE_SERVER_SERVICE`) with `Restart=on-failure` or `no`. On the server:
+shown. Agents keep working meanwhile ([what happens to running
+agents](updates.md#what-happens-to-running-agents)). The systemd server
+updates only when it runs from the folder laid out above, and only when its
+account can write that folder and the one around it. On the server:
 `boite server check`, `boite server update`, `boite server cancel`.
 
 ### Choose a server channel

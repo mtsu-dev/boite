@@ -3,6 +3,10 @@
 Boite includes code ported from the projects below. Each ported file names its
 source in a header comment.
 
+The licences of the crates in the Rust core are no part of this page: every
+build writes them to `crate-licenses.txt`, which each package has among the
+files of its interface (`apps/shell/scripts/crate-licenses.ts`).
+
 ## codex-computer-use-mcp
 
 Source: https://github.com/jellyfish-p/codex-computer-use-mcp, a fork of
@@ -15,6 +19,10 @@ Use backend of `boite desktop`:
 - `packages/core/src/desktop/codex-computer-use/` (`detect.ts`, `app-server.ts`,
   `sky-host.ts`, `results.ts`)
 - `packages/core/src/platform/code-signature.ts`
+- `crates/api/src/desktop/computer.rs`, `crates/host/src/computer.rs` and
+  `crates/host/src/os/*/computer.rs`
+- `crates/core/src/desktop/computer/` (`answers.rs`, `codex.rs`, `sky.rs`,
+  `sky-host.mjs`)
 
 ```text
 MIT License
@@ -51,6 +59,12 @@ server, into `boite desktop point` (the `dexter-pointer` experiment):
 - `packages/core/src/desktop/pointer/protocol.ts` (from `vla_protocol`, protocol 106)
 - `packages/core/src/desktop/pointer/player.ts` (from `vla_client/screen.py` and `vla_client/session.py`)
 - `packages/core/src/desktop/pointer/client.ts` (from the ThinSession flow of `vla_client/session.py`)
+
+Ported to Rust in the same way:
+
+- `crates/core/src/desktop/pointer/wire.rs` (from `vla_protocol`, protocol 106)
+- `crates/core/src/desktop/pointer/player.rs` (from `vla_client/screen.py` and `vla_client/session.py`)
+- `crates/core/src/desktop/pointer/link.rs` and `play.rs` (from the ThinSession flow of `vla_client/session.py`)
 
 ```text
                                  Apache License

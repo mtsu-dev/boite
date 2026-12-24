@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import type { RunningCore } from './lib/core.ts';
-import { startCoreWithLongThread } from './lib/long-thread.ts';
+import { fixtureMessage, startCoreWithLongThread } from './lib/long-thread.ts';
 import { mobileAction } from './lib/mobile.ts';
 import { startUi } from './lib/ui.ts';
 
@@ -16,10 +16,10 @@ import { startUi } from './lib/ui.ts';
 const artifacts = process.env.BOITE_OPEN_CAPTURES ?? join(import.meta.dir, '.artifacts');
 const STORE = 'globalThis.__boiteTest.workspace.active';
 /** In the last page, read upwards: a prompt with a 1.5 MB PDF, then one with a 220x220 picture. */
-const PICTURE = 'msg_fixture0082u';
-const FILE = 'msg_fixture0091u';
+const PICTURE = fixtureMessage(82, 'user');
+const FILE = fixtureMessage(91, 'user');
 /** Far above the last page: where the reader stops before leaving. */
-const FAR = 'msg_fixture0030u';
+const FAR = fixtureMessage(30, 'user');
 
 let core: RunningCore;
 let ui: { close(): Promise<void> };
@@ -223,7 +223,7 @@ for (const phone of [true, false]) {
 
       // Back on the page around that message, not the last one, with the message on screen.
       expect(await page.evaluate<string | null>(`${STORE}.messagesAfter`)).not.toBeNull();
-      expect(await page.evaluate<boolean>(`${STORE}.openThread.messages.some((message) => message.id === 'msg_fixture0099a')`)).toBe(false);
+      expect(await page.evaluate<boolean>(`${STORE}.openThread.messages.some((message) => message.id === '${fixtureMessage(99, 'assistant')}')`)).toBe(false);
       await page.waitFor(inView(FAR), 10_000);
       await page.screenshot(join(artifacts, `thread-reopen-around-${name}.png`));
 
@@ -235,7 +235,7 @@ for (const phone of [true, false]) {
       // "Jump to latest" reads the last page and lands on its end.
       await page.click('[data-testid=jump-to-latest]');
       await page.waitFor(`${STORE}.messagesAfter === null`, 30_000);
-      await page.waitFor(inView('msg_fixture0099a'), 30_000);
+      await page.waitFor(inView(fixtureMessage(99, 'assistant')), 30_000);
       expect(page.errors()).toEqual([]);
     } finally {
       await page.close();

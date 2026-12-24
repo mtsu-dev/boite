@@ -83,6 +83,7 @@ jobs:
       e2e: ${{ steps.filter.outputs.e2e }}
       e2ePr: ${{ steps.filter.outputs.e2ePr }}
       skipE2E: ${{ steps.filter.outputs.skipE2E }}
+      e2eCore: ${{ steps.filter.outputs.e2eCore }}
       telemetry: ${{ steps.filter.outputs.telemetry }}
       e2eTypes: ${{ steps.filter.outputs.e2eTypes }}
       stress: ${{ steps.filter.outputs.stress }}
@@ -657,10 +658,55 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
+  # The core that the E2E shards and the stress test start, when builds pack the
+  # one in Rust (scripts/ci/core-kind.ts). Most changes leave its sources alone,
+  # and main keeps what it made of them. No ruleset requires this check: the
+  # jobs that need the file run whatever its result, and fail without it.
+  e2e-core:
+    name: Build core
+    needs: changes
+    if: needs.changes.outputs.e2eCore == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      # As in rust.yml, whose cache holds the crates it is made of.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: kept
+        uses: ./.github/actions/kept-core
+        with:
+          name: debug-windows-x64
+          path: target/debug/boite.exe
+      - if: steps.kept.outputs.hit != 'true'
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - if: steps.kept.outputs.hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: rust-${{ runner.os }}
+          save-if: false
+      - if: steps.kept.outputs.hit != 'true'
+        run: cargo build --locked --quiet --package boite-cli
+      - if: steps.kept.outputs.hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: target/debug/boite.exe
+          key: ${{ steps.kept.outputs.key }}
+      - uses: ./.github/actions/upload-artifact
+        with:
+          name: e2e-core
+          path: target/debug/boite.exe
+          if-no-files-found: error
+          retention-days: 1
+
   stress:
     name: Stress fixtures
-    needs: [changes, ui]
-    if: needs.changes.outputs.stress == 'true'
+    needs: [changes, ui, e2e-core]
+    if: ${{ !cancelled() && needs.ui.result == 'success' && needs.changes.outputs.stress == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 15
     env:
@@ -675,6 +721,11 @@ jobs:
         with:
           name: ui-dist
           path: tests/e2e/.artifacts/prod-ui
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.changes.outputs.e2eCore == 'true'
+        with:
+          name: e2e-core
+          path: target/debug
       # Fixed protocol, unhealthy-core and echo fixtures use temporary data only.
       # Preserve all three distinct scenarios and their existing deadlines.
       - run: bun run test:stress
@@ -694,7 +745,9 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.size == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # A change to the Rust core compiles it as it is published, 20 minutes or more, and its base's
+    # too while main has no measurement of it.
+    timeout-minutes: 60
     permissions:
       contents: read
       # The base's and the published build's artifacts from main's runs.
@@ -707,7 +760,29 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: bun run build:ui
-      - run: bun run build:core
+      # The core that the packages hold (scripts/ci/core-kind.ts), and the crates it is made of.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: bundle-size
+          save-if: false
+      # The one that bundle-size.yml measured on main, when nothing it is made of has changed.
+      - uses: ./.github/actions/kept-core
+        with:
+          name: release-linux-x64
+      - run: bun apps/shell/scripts/build-core.ts
+        env:
+          BOITE_CORE_KEPT: target/kept
+      # What the pull request makes, to try it before anything is published.
+      - uses: ./.github/actions/upload-artifact
+        with:
+          name: boite-linux-x64
+          path: |
+            packages/core/dist/boite-core*
+            packages/ui/dist
+          retention-days: 3
       - name: Measure
         run: bun scripts/ci/budgets.ts measure .artifacts/bundle-sizes/bundle-sizes.json
       - name: Compare with the base and the ceiling
@@ -793,8 +868,8 @@ jobs:
   # core jobs. E2E_SHARD picks the shard's files.
   e2e-1:
     name: E2E 1/5
-    needs: [changes, ui]
-    if: needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '1') || needs.changes.outputs.e2ePr == 'true'
+    needs: [changes, ui, e2e-core]
+    if: ${{ !cancelled() && needs.ui.result == 'success' && (needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '1') || needs.changes.outputs.e2ePr == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -819,6 +894,11 @@ jobs:
         with:
           name: ui-e2e-fake
           path: tests/e2e/.artifacts/fake-ui
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.changes.outputs.e2eCore == 'true'
+        with:
+          name: e2e-core
+          path: target/debug
       # Chrome profiles and core data directories go to the runner's temp
       # drive (D:). On C:, Chrome stalled page loads for 15 to 60 s while the
       # UI server had answered: 8 stalls in 5 of 9 shard runs against 0 in 9,
@@ -870,8 +950,8 @@ jobs:
 
   e2e-2:
     name: E2E 2/5
-    needs: [changes, ui]
-    if: needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '2')
+    needs: [changes, ui, e2e-core]
+    if: ${{ !cancelled() && needs.ui.result == 'success' && needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '2') }}
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -882,8 +962,8 @@ jobs:
 
   e2e-3:
     name: E2E 3/5
-    needs: [changes, ui]
-    if: needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '3')
+    needs: [changes, ui, e2e-core]
+    if: ${{ !cancelled() && needs.ui.result == 'success' && needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '3') }}
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -894,8 +974,8 @@ jobs:
 
   e2e-4:
     name: E2E 4/5
-    needs: [changes, ui]
-    if: needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '4')
+    needs: [changes, ui, e2e-core]
+    if: ${{ !cancelled() && needs.ui.result == 'success' && needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '4') }}
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -906,8 +986,8 @@ jobs:
 
   e2e-5:
     name: E2E 5/5
-    needs: [changes, ui]
-    if: needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '5')
+    needs: [changes, ui, e2e-core]
+    if: ${{ !cancelled() && needs.ui.result == 'success' && needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '5') }}
     runs-on: windows-2025
     timeout-minutes: 25
     env:

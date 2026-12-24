@@ -11,6 +11,8 @@ export interface EndpointWaitOptions {
   /** The budget the deadline was built from, named in the timeout. */
   seconds: number;
   exitCode: () => number | null;
+  /** The core that ran before: its file may still be there. */
+  before?: number;
 }
 
 /** The startup budget: `BOITE_SMOKE_STARTUP_SECONDS` when it is a positive number, else 30. */
@@ -38,7 +40,7 @@ export async function waitForCoreEndpoint(file: string, options: EndpointWaitOpt
     if (Date.now() > options.deadline) throw new Error(`Installed shell did not start its core within ${options.seconds} seconds`);
     try {
       const endpoint: unknown = JSON.parse(readFileSync(file, 'utf8'));
-      if (isCoreEndpoint(endpoint)) return endpoint;
+      if (isCoreEndpoint(endpoint) && endpoint.pid !== options.before) return endpoint;
     } catch (error) {
       if (!(error instanceof SyntaxError) && !isMissingFile(error)) throw error;
     }

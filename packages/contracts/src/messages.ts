@@ -248,6 +248,10 @@ export type MessagePart =
       inputDeferred?: true;
       /** `documents` are stubs with their kind, path, title or caption and no content (`compactToolParts`). Never persisted. */
       documentsDeferred?: true;
+      /** What the call is for, by its tool or by the command it runs. Only the core in Rust says it, like `lines`. */
+      deed?: 'search' | 'read' | 'web' | 'edit' | 'command' | 'agent' | 'other';
+      /** How many lines it read or changed. */
+      lines?: number;
       status: ToolStatus;
       /** A command's exit code when the provider reports it. Absent on older rows and other tools. */
       exitCode?: number | null;
@@ -279,6 +283,9 @@ export type MessagePart =
       decision: 'allow' | 'deny' | null;
       /** Boite closed or restarted, or the turn was stopped, with the card open: the agent was told no, the user never answered. */
       unanswered?: true;
+      /** From when to when the agent waited. Only the core in Rust says it. */
+      startedAt?: number;
+      finishedAt?: number;
     }
   /**
    * A free-form question the agent asked. The card is answered from the
@@ -296,6 +303,9 @@ export type MessagePart =
       answer?: QuestionAnswer | null;
       /** Asked without stopping: see `QuestionRequest.async`. */
       async?: boolean;
+      /** From when to when the agent waited, when it did. Only the core in Rust says it. */
+      startedAt?: number;
+      finishedAt?: number;
       /** A settings card: see `QuestionRequest.setting`. */
       setting?: SettingCardAsk;
       /** An agent setting card: see `QuestionRequest.agentSetting`. */

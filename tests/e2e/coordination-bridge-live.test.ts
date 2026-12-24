@@ -13,7 +13,7 @@ async function capture(page: BrowserPage, name: string): Promise<void> {
   await page.screenshot(join(import.meta.dir, '.artifacts', name));
 }
 
-test('the owner app relays signed reads, preserves directional grants on reload, and displays actual turn activity', async () => {
+test('the owner app relays signed reads and preserves directional grants on reload', async () => {
   const cores: RunningCore[] = [], clients: CoreClient[] = [];
   let page: BrowserPage | undefined, ui: { close(): Promise<void> } | undefined;
   try {
@@ -80,12 +80,34 @@ test('the owner app relays signed reads, preserves directional grants on reload,
     expect((await server.call('collaboration.read', { threadId: threads[1]!.id, target: address })).contact.threadId).toBe(threads[0]!.id);
     await pc.call('collaboration.untrust', { coreId: cardServer!.coreId });
     expect(await thrown(server.call('collaboration.read', { threadId: threads[1]!.id, target: address }))).toThrow('not allowed to read');
-    await page.click(`[data-thread-id="${threads[0]!.id}"]`);
-    await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread?.id === ${JSON.stringify(threads[0]!.id)} && globalThis.__boiteTest.workspace.active.loadingThreadId === null`);
+    await page.close(); page = undefined;
+    expect(await thrown(server.call('collaboration.read', { threadId: threads[1]!.id, target: address }))).toThrow();
+  } finally {
+    await page?.close(); await ui?.close();
+    for (const client of clients) client.close();
+    for (const core of cores.reverse()) await core.stop();
+  }
+}, 120_000);
+
+test('a turn that went quiet says so on desktop and phone', async () => {
+  const core = await startCore();
+  const client = await connect(core.url, core.token);
+  let page: BrowserPage | undefined, ui: { close(): Promise<void> } | undefined;
+  try {
+    const port = await freePort(), origin = `http://127.0.0.1:${port}`;
+    ui = await startUi(port);
+    await client.call('settings.set', { browserOrigins: [origin] });
+    const project = await client.call('projects.add', { path: core.dataDir, name: 'Client project' });
+    const account = (await client.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
+    const thread = await client.call('threads.create', { projectId: project.id, accountId: account.id, providerId: 'echo', title: 'Client migration' });
+    page = await BrowserPage.launch({ url: `${origin}/?core=${encodeURIComponent(core.url)}&token=${encodeURIComponent(core.token)}`, windowSize: { width: 1440, height: 900 } });
+    await page.click('[data-testid=confirm-ok]');
+    await page.click(`[data-thread-id="${thread.id}"]`);
+    await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread?.id === ${JSON.stringify(thread.id)} && globalThis.__boiteTest.workspace.active.loadingThreadId === null`);
     await page.type('[data-testid=composer-input]', 'Prepare the filesystem [think][sleep:60000]');
     await page.click('[data-testid=composer-send]');
     await page.waitFor('globalThis.__boiteTest.workspace.active.openThread?.progress?.phase === "thinking"');
-    const observed = await pc.call('threads.get', { threadId: threads[0]!.id });
+    const observed = await client.call('threads.get', { threadId: thread.id });
     expect(observed.progress?.phase).toBe('thinking');
     // Age only the view fixture to exercise the quiet-state layout without a one-minute sleep.
     await page.evaluate('(() => { const store = globalThis.__boiteTest.workspace.active; store.openThread = { ...store.openThread, progress: { ...store.openThread.progress, at: Date.now() - 65000 } }; })()');
@@ -98,12 +120,9 @@ test('the owner app relays signed reads, preserves directional grants on reload,
     expect(await page.evaluate('[...document.querySelectorAll("[data-testid=turn-summary] button")].map(button => button.dataset.testid)')).toEqual(['turn-activity']);
     await page.evaluate('globalThis.__boiteTest.workspace.active.panel.open("trace")');
     await page.waitFor('document.querySelector("[data-testid=trace-panel]")');
-    await pc.call('turns.stop', { threadId: threads[0]!.id });
-    await page.close(); page = undefined;
-    expect(await thrown(server.call('collaboration.read', { threadId: threads[1]!.id, target: address }))).toThrow();
+    await client.call('turns.stop', { threadId: thread.id });
   } finally {
     await page?.close(); await ui?.close();
-    for (const client of clients) client.close();
-    for (const core of cores.reverse()) await core.stop();
+    client.close(); await core.stop();
   }
-}, 120_000);
+}, 60_000);

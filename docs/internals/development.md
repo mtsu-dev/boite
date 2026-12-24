@@ -24,32 +24,33 @@ reaches the page.
 
 ## The core
 
-```sh
-bun run dev:core            # watch the core sources
-bun run core                # built bundle when present, sources otherwise
-```
-
-A scratch core needs its own data directory:
+The core is the program `boite`, called with `core` (`crates/cli`). It needs a
+stable Rust toolchain ([Build from source](building.md)); `.cargo/config.toml`
+caps every build at eight jobs. A scratch core needs its own data directory:
 
 ```sh
+bun run build:ui            # what the core serves
 scratch_dir=$(mktemp -d)
-BOITE_ECHO=1 BOITE_HOST_AGENTS=0 bun packages/core/src/main.ts --port 0 --data-dir "$scratch_dir"
+BOITE_UI_DIR=packages/ui/dist BOITE_ECHO=1 BOITE_HOST_AGENTS=0 \
+  cargo run -p boite-cli -- core --port 0 --data-dir "$scratch_dir"
 ```
 
 The ready line is `boite-core ready http://127.0.0.1:<port>`. It contains no
 pairing grant or token. The owner token is stored in `<dataDir>/core.json`
 with mode `0600`; the owner requests a phone link through Settings or
-`pairing.grant`. Stop the scratch core before removing its directory.
+`pairing.grant`. Without `BOITE_UI_DIR` the core serves the folder `ui` beside
+its program.
 
-One core holds `<dataDir>/core.lock`. Another refuses to start on the same data.
-The operating system holds the lock (`flock` on Linux and macOS, `LockFileEx`
-on Windows, `packages/core/src/platform/`) and drops it when its holder dies,
-so a dead holder never blocks a start and two starts never both get in. The
-file's record (PID, start time, Linux start key, `osLock`) names the holder in
-the refusal only. A record without `osLock` comes from a core older than the
-OS lock: Linux compares its start key (boot id and start ticks), Windows
-rejects a reused PID more than two seconds newer than the record, and macOS
-retains it while its PID is alive.
+Ctrl+C ends the core and all that it started. SIGTERM ends the core alone: its
+host goes on with the agents for the next core of that folder, for an hour after
+their last word. `BOITE_KEEPER=0` has nothing outlive a scratch core. Stop it
+before removing its directory.
+
+One core holds `<dataDir>/core.lock` (`crates/core/src/server/lock.rs`). Another
+refuses to start on the same data and names the process that has it. The
+operating system holds the lock and drops it when its holder dies, so a dead
+holder never blocks a start and two starts never both get in. The TypeScript core
+takes the same lock.
 
 | Option | Meaning |
 | --- | --- |
@@ -57,12 +58,66 @@ retains it while its PID is alive.
 | `--host`, `--lan` | Bind address; `--lan` binds all IPv4 interfaces |
 | `--data-dir` | Explicit data directory |
 | `--channel stable\|dev` | Selects the default `boite2` or `boite2-dev` directory |
+| `--public-url` | The HTTPS origin that pairing links name |
+| `--import <folder>` | Brings in what another Boite has ([a trial core](#a-trial-core-beside-the-real-one)) |
 
 Directory selection is `--data-dir`, then `BOITE_DATA_DIR`, then the platform
-default: `%LOCALAPPDATA%\boite2`, `$XDG_DATA_HOME/boite2` (an absolute value,
-otherwise `~/.local/share/boite2`) or
-`~/Library/Application Support/boite2`. It contains the journal, accounts,
-providers and managed installs. Tests must use fresh directories.
+default (`crates/client/src/folder.rs`): `%LOCALAPPDATA%\boite2`,
+`$XDG_DATA_HOME/boite2` (an absolute value, otherwise `~/.local/share/boite2`;
+conversations that are already in the second and not in the first stay there) or
+`~/Library/Application Support/boite2`. A debug build says `boite3` where a
+release says `boite2`, so a program under work never opens the folder of every
+day. It contains the journal, accounts, providers and managed installs. Tests
+must use fresh directories.
+
+### A trial core beside the real one
+
+To see a change on real conversations while the Boite of every day goes on,
+bring its data into another folder:
+
+```sh
+trial_dir=$(mktemp -d)
+BOITE_UI_DIR=packages/ui/dist cargo run --release -p boite-cli -- \
+  core --import ~/.local/share/boite2 --data-dir "$trial_dir" --port 0
+```
+
+The folder that is named is only ever read. In the trial nothing starts by
+itself: routines, triggers, goals, plugins, MCP servers and all that opens the
+machine to others are off ([what is held back](rust.md#a-trial-beside-it)).
+Importing again brings what never came or went on there since. The accounts stay
+where they are, so a turn there spends the real quota: keep it few and short, or
+add `BOITE_ECHO=1` and use the [echo provider](#the-echo-provider).
+
+`--import` reads the `journal.db` of the TypeScript core, and only that. What a
+Rust core has written in `boite.db` is for the core that runs in that folder.
+
+### The TypeScript core
+
+`packages/core` is the core that shipped before, kept as the way back. No build
+packs it, so a change there reaches nobody. It still runs from its sources:
+
+```sh
+bun run dev:core            # watch its sources
+bun run core                # its built bundle when present, sources otherwise
+```
+
+`bun run test` tests this one. `BOITE_E2E_CORE=ts` has `bun run dev:instance` and
+`bun run e2e` start it instead of the core that ships.
+
+### Without compiling
+
+`bun run dev:instance` and `bun run e2e` start `target/debug/boite`, which
+`cargo build -p boite-cli` makes: they never build it, and stop when it is not
+there. For a change of the UI, `BOITE_E2E_CORE` names a core that is built
+already, such as the `boite-core` beside the program of an installed Boite:
+
+```sh
+BOITE_E2E_CORE=<path of a boite-core> bun run dev:instance --scratch --echo
+BOITE_E2E_CORE=<path of a boite-core> BOITE_E2E_SKIP_SHELL=1 bun run e2e
+```
+
+It has to be about as recent as the checkout: an older one lacks the methods that
+came since.
 
 ## The UI
 
@@ -831,8 +886,8 @@ shutdown.
 ## Testing in Boite Dev
 
 A change can be tried in a real Boite, with real accounts and projects, in one
-command. The dev channel (`--channel dev`, and the app "Boite Dev" that
-`bun run build:shell:dev` builds) keeps its own data directory, `boite2-dev`
+command, `bun run dev:instance`. The dev channel (`--channel dev`, and the app
+"Boite Dev" that `bun run build:shell:dev` builds) keeps its own data directory, `boite2-dev`
 beside `boite2`, and nothing wipes it. Once the owner has set a Dev instance up
 (an agent signed in or a gateway provider, a few projects), every later build of
 any branch opens the same setup.
@@ -849,14 +904,16 @@ bun run dev:instance stop
 Run it from the root of any checkout or worktree; it serves that checkout
 (`scripts/dev/instance.ts`). `start` rebuilds `packages/ui/dist` as the
 stamped version when it is missing, older than its sources or a development
-build (`ensureStampedUi` in `tests/e2e/lib/prod-ui.ts`), and
-runs the core from the sources, so the core needs no build. The core starts in
-the background with no window, on `--channel dev`, and the command returns once
-the ready line is there:
+build (`ensureStampedUi` in `tests/e2e/lib/prod-ui.ts`). The core is the one that
+builds pack, already built ([without compiling](#without-compiling)): after a
+change of `crates/`, run `cargo build -p boite-cli` first. It starts in the
+background with no window, on `--channel dev`, and the command returns once the
+ready line is there:
 
 ```text
+core    <checkout>/target/debug/boite, built 2026-12-23 23:04:51
 boite-core ready http://127.0.0.1:7347
-data    ~/.local/share/boite2-dev (the persistent Dev data, journal schema 50, reused as it is)
+data    ~/.local/share/boite2-dev (the persistent Dev data, journal schema 1001, reused as it is)
 process pid 1164, output in /tmp/boite-dev-instance-ab6e1b768883.log
 ```
 
@@ -875,13 +932,14 @@ It also prints how to open, drive and stop the instance:
   the owner of this instance. Use it instead of a plain `boite`: inside a Boite
   thread, `BOITE_CORE_URL`, `BOITE_AGENT_TOKEN` and `BOITE_THREAD_ID` send
   `boite`, `--channel dev` included, to that thread's own core, so
-  `projects add` would land there. The subcommand passes none of them on and
-  names the instance's data directory.
+  `projects add` would land there. The subcommand passes none of them on, names
+  the instance's data directory and is the command of the core that runs.
 - `restart` asks the live core holding the instance's data for
   `POST /shutdown-for-update` with its expected PID. It waits for that process
-  to exit and starts this checkout again on the same data. If the recorded
-  core already exited, restart goes ahead without an acknowledgment. Pass
-  any `--env` options needed by the next instance.
+  to exit and starts the same program again on the same data, or the one that
+  `BOITE_E2E_CORE` names. The agents stay at work in their host meanwhile. If the
+  recorded core already exited, restart goes ahead without an acknowledgment.
+  Pass any `--env` options needed by the next instance.
 - `stop` asks the core to shut down over `POST /shutdown`, waits for the
   process captured at spawn and removes temporary data and the output
   file. The state keeps each
@@ -903,12 +961,13 @@ so the lock and schema checks and the core never look at two directories.
 | --- | --- |
 | No Dev data yet | Starts on an empty `boite2-dev` and says so. The owner sets it up once, in the page or in the Boite Dev app: sign in an agent or add a gateway provider, add projects. |
 | Dev data in use (`core.lock` held by the Boite Dev app or another Dev core) | Exits 3, names the holder (PID, version, address, command line on Linux) and leaves it alone. Use `--copy`, stop the other `dev:instance` from its own checkout, or ask the owner to quit Boite Dev. |
-| The branch's journal schema is newer than the data's | Exits 4. Opening the data migrates it for good, and an older build, the installed Boite Dev included, may then refuse it. `--copy` is the safe way; `--migrate` migrates the real Dev data and is for when the owner agreed. |
+| The core is not built | Exits 5 and says both ways to get one ([without compiling](#without-compiling)). |
+| The branch's journal schema is newer than the data's | Exits 4. The `journal.db` of the TypeScript core counts as older: the Rust core takes it over into `boite.db`, whose schemas count from 1000. Opening the data migrates it for good, and an older build, the installed Boite Dev included, may then refuse it. `--copy` is the safe way; `--migrate` migrates the real Dev data and is for when the owner agreed. |
 | The data's journal schema is newer than the branch's | Exits 4: this branch's core would refuse the journal. Merge or rebase, or use `--scratch`. |
 
 | Option | Meaning |
 | --- | --- |
-| `--copy` | Runs on a copy of the Dev data in a temporary directory, removed at `stop`. The journal is copied with `VACUUM INTO`, so it works while Boite Dev runs. Logs, the browser profile, `core.json` and `core.lock` are not copied. The copy carries the same sign-ins: an agent that renews one there may sign the original out. |
+| `--copy` | Runs on a copy of the Dev data in a temporary directory, removed at `stop`. The journals are copied with `VACUUM INTO`, so it works while Boite Dev runs. Logs, the browser profile, `core.json` and `core.lock` are not copied. The copy carries the same sign-ins: an agent that renews one there may sign the original out. |
 | `--migrate` | Lets the branch migrate the real Dev data. |
 | `--scratch` | Empty temporary data, removed at `stop`. |
 | `--echo` | Sets `BOITE_ECHO=1`: the [echo provider](#the-echo-provider) joins the model list, and its turns cost nothing. |
@@ -926,7 +985,8 @@ keep a fresh temporary `BOITE_DATA_DIR`.
 | --- | --- |
 | A component or a state of the UI, no core | `?fake=1` fixtures ([the UI](#the-ui)) |
 | Repeatable behaviour to assert, in CI | The E2E suite on temporary echo cores ([checks and tests](#checks-and-tests)) |
-| The change in a real Boite: real providers, accounts, the owner's projects, existing history, a migration on real data | `bun run dev:instance` |
+| A change of the core on real conversations and accounts | [A trial core](#a-trial-core-beside-the-real-one) |
+| A change in a real Boite: real providers, accounts, the owner's projects, existing history | `bun run dev:instance` |
 
 `scripts/dev/instance.test.ts` runs each case on a home directory of its own.
 `--shell` was written against the Windows and macOS layout and has not been run:
@@ -935,12 +995,58 @@ on Linux it stops when the WebKitGTK headers are missing
 
 ## Checks and tests
 
+### The tests of the core
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test                                      # everything
+cargo test -p boite-cli --test it               # the whole program at work
+cargo test -p boite-cli --test it todos::       # one file of those
+cargo test -p boite-cli --test it -- todos::an_agent_claims_a_card_and_a_person_confirms_it --exact
+bun scripts/port/wire.ts                        # what those tests heard, against the contract
+```
+
+A behaviour is tested through the program, on the wire, in
+`crates/cli/tests/it`: a real core on a port of its own, its host, the echo agent
+and a client. `it/core` has all that a test asks for:
+
+- `Folder::new()` is a folder that goes with the test: `data()` for the core,
+  `home()` for the person, a `project`, and a `bin` first on the `PATH`, where a
+  test puts programs of its own (`script`). The agents of the machine are not
+  on it.
+- `Core::start(&folder)` starts the program and connects as the owner.
+  `start_with` adds variables, `start_as` options.
+- `core.thread(&folder)` makes a conversation, `core.turn(id, prompt)` runs a
+  turn to its end, `core.ask::<Method>(json)` and `core.call::<Method>(params)`
+  ask for a method, `core.hear::<Event>(|event| ...)` waits for an event. Nothing
+  waits for a delay.
+- `core.stop()` ends the core, its host and its agents. `core.crash()` ends the
+  core alone, for a test of what the next one finds.
+
+The echo agent does what a prompt says, a line each: `/run <command>` runs one,
+`/ask <text>` asks, `/pause <ms>` waits (`DIRECTIVES` in
+`crates/agents/src/echo/prompt.rs`). A codec, a parser or a calculation has unit
+tests beside it, in `crates/<crate>/src/**/tests.rs`.
+
+The tests of a real agent (`it/stage`) start the installed Claude Code, Codex or
+OpenCode against a model of their own, with no account and no network. They pass
+over an agent that is not there and say so. Some tests of the
+[taking over](rust.md#taking-over) do the same with a compiled TypeScript core, the
+one that `BOITE_SHIPPED_CORE` names. A few run only when somebody asks, with
+`-- --ignored`: a real emulator, a real simulator, the real `agent-desktop`.
+[The rules](rust.md#house-rules) say what a test is for, and
+[the tests of the TypeScript core](rust.md#the-tests-of-the-typescript-core)
+how those judge this core.
+
+### The rest
+
 ```sh
 bun run lint                # oxlint, fails on any warning
 bun run check               # lint, architecture and all declared TypeScript/Svelte checks
-bun run test                # isolated core file processes, then UI Vitest
+bun run test                # the TypeScript core's files, each in a process, then UI Vitest
 bun tests/e2e/lib/prod-ui.ts # production assets for core-backed browser tests
-bun run e2e                 # builds UI, then runs tests/e2e
+bun run e2e                 # builds UI, then runs tests/e2e on target/debug/boite
 bun scripts/check-docs.ts    # local documentation link targets
 ```
 
@@ -948,8 +1054,8 @@ bun scripts/check-docs.ts    # local documentation link targets
 scripts of Svelte components included) and fails on any warning. Disable a rule
 on one line only, with the reason after `--`.
 
-Run the checks relevant to the change. Core files run in fresh Bun processes,
-four at once by default; `BOITE_TEST_WORKERS` accepts 1 to 8, and
+Run the checks relevant to the change. The files of the TypeScript core run in fresh
+Bun processes, four at once by default; `BOITE_TEST_WORKERS` accepts 1 to 8, and
 `bun run --cwd packages/core test:serial` uses one. The runner preserves full
 output and does not retry or skip failures. Its default case deadline is
 60 seconds; pass `--timeout` to override. Use `bun test <file> -t <name>` for
@@ -987,7 +1093,9 @@ svelte-check refuses `--tsgo` unless both are installed. As of 4.7.7 its
 UI's `typescript` to 7. The check already runs on TypeScript 7.
 
 `bun run e2e` exercises real-core RPC with echo, browser UI and the Windows
-WebView2 shell when available. Shell automation sets `BOITE_SHELL_HIDDEN=1`.
+WebView2 shell when available. Its cores are the one that builds pack
+([without compiling](#without-compiling)), and the shell cases run the staged
+sidecar. Shell automation sets `BOITE_SHELL_HIDDEN=1`.
 The native shell cases require their executable and adjacent files;
 `BOITE_E2E_SKIP_SHELL=1` explicitly selects a partial core/browser run.
 It does not establish native macOS or Linux WebView coverage.
@@ -1026,7 +1134,8 @@ matchers and keeps them.
 ### Contract scenarios
 
 `tests/contract/scenarios.ts` drives RPC results and events through the same
-behavioral scenarios on a temporary real core and the in-memory client.
+behavioral scenarios on a temporary TypeScript core and the in-memory client, and
+on the Rust core with `bun scripts/port/tests.ts contract`.
 `packages/core/test/contract.test.ts` and
 `packages/ui/src/lib/fake-client.contract.test.ts` check error codes and data
 keys, not message wording. `KNOWN_DIVERGENCES` contains explicit exceptions;
@@ -1047,39 +1156,53 @@ live in `fake-client.parity.test.ts`. A fake path below a directory named
 
 1. Add the method's `params` and `result` to its domain's `<Domain>RpcMethods`
    in `packages/contracts/src/<domain>.ts` (`threads.*` in `ThreadsRpcMethods`
-   of `threads.ts`), and its types beside them. `index.ts` re-exports every
+   of `threads.ts`), and its types beside them: this is the contract of the UI
+   and the phones, and it decides. `index.ts` re-exports every
    domain file and composes `RpcMethods` and `RpcEvents` from them; a new
-   domain is a file there, an `export *` and one line in each `extends`.
-   A branch cut before the split, still editing the single `index.ts`, runs
-   `bun scripts/migrate/split-contracts.ts` once `git merge origin/main`
-   stops: it replays its edits onto the domain files. A rule for its params
-   in `RPC_PARAMS` (`packages/contracts/src/rpc-params.ts`) runs in the router
-   and the in-memory client before either handler, and refuses a bad field
-   with `InvalidParams` and `{ field }`; `settings.set` has one so far.
-2. Register the core handler in the domain's `register*Methods` function.
-   For `threads.*`, use `registerThreadMethods` in
-   `packages/core/src/threads/rpc.ts`, called by `packages/core/src/modules.ts`.
-   `packages/core/src/router.ts` dispatches handlers; `drivers/*/rpc.ts` files
-   implement provider protocols.
-3. Add the fake handler in `packages/ui/src/lib/fake-client/<domain>.ts`.
+   domain is a file there, an `export *` and one line in each `extends`. A rule
+   for its params in `RPC_PARAMS` (`packages/contracts/src/rpc-params.ts`) runs
+   in the in-memory client, and the Rust core has to refuse the same with
+   `InvalidParams` and `{ field }`.
+2. Declare it in `crates/api/src/<domain>.rs`, never in the folder beside it,
+   which the test of the contract does not read. One line has its name, what it
+   takes, what it gives and who may call it; its records are structs in
+   `camelCase`:
+
+   ```rust
+   methods! {
+       List = "todos.list" (ThreadParams) -> Vec<Todo>, DEVICE | AGENT;
+   }
+   ```
+
+   An event is a line of `events!`, with who hears it.
+3. Without `DEVICE` or `AGENT` it is the owner's alone. Keep it out of
+   `DEVICE_METHODS` and `AGENT_METHODS` in `packages/contracts/src/access.ts`, or
+   put it in the same ones there with the reason beside it: the in-memory client
+   applies that list, and `crates/api/tests/contract.rs` fails when the two differ.
+4. Write its function in `crates/core/src/<domain>.rs` and register it in the
+   `routes` of that file, in [one of four kinds](rust.md#one-request): `read` for
+   the journal at one moment, `write` for one change, `write_after` for a change
+   after long work, `call` for a process, the network or a large file. What the
+   person has to read when it refuses is a `refuse!`.
+5. Add the fake handler in `packages/ui/src/lib/fake-client/<domain>.ts`.
    `FakeMethods` in `fake-client/context.ts` types the complete handler map
    assembled in `fake-client.ts`; agent, plugin and workflow classes handle
    their own methods. A missing map entry fails `bun run check`.
    `packages/ui/src/lib/client.ts` already has a generic `call` method.
-4. Keep owner-only methods out of `DEVICE_METHODS` and `AGENT_METHODS` in
-   `packages/contracts/src/access.ts`; the core and the in-memory client apply
-   the same `accessRefusal`. Document the reason beside any permission.
-5. Test the result and access boundary with a temporary core. Follow
-   `packages/core/test/thread-remove.test.ts` for a paired-device refusal.
-   The test client in `packages/core/src/client.ts` exposes `error.rpc.code`;
-   the UI client's `RpcFailure` exposes `error.code`. Match the caught error
-   with `{ rpc: { code: RpcErrorCode.Refused } }`. The core test records a
-   Windows crash in Bun's `rejects` matcher and uses `.catch(error => error)`.
+6. A new fake handler needs a scenario in `tests/contract/`. The TypeScript core
+   gets no handler: name the scenario in `KNOWN_DIVERGENCES` with `side: 'core'`
+   and that reason.
+7. Test the result, and who is refused, in `crates/cli/tests/it/<domain>.rs`
+   ([the tests of the core](#the-tests-of-the-core)). `scripts/port/wire.ts` holds
+   what that test heard against the contract. The UI client's `RpcFailure`
+   exposes `error.code`.
 
-Run the affected core test, fake-client checks and type checks:
+Run what the change touches:
 
 ```sh
-bun test packages/core/test/<name>.test.ts
+cargo test -p boite-api
+cargo test -p boite-cli --test it <domain>::
+bun scripts/port/wire.ts
 bun run --cwd packages/ui test src/lib/fake-client.contract.test.ts src/lib/fake-client.parity.test.ts
 bun run check
 ```
@@ -1140,29 +1263,22 @@ attach, with how the request ended, in `shell-<pid>-not-ready.txt`.
 
 ## Staging the sidecar
 
-`bun run stage:core` builds and stages the core. Staging copies artifacts into
-the bundler resources and beside a release shell. On Windows the sidecar is
-Bun's baseline runtime, with `core/main.js` and split chunks in the adjacent
-`core/` directory, so `stage:core` runs `build:core` there and compiles no
-`boite-core.exe`; a bench that times the compiled core on Windows needs
-`bun run build:core:exe` first. Other platforms use the compiled core. Windows verifies the
-runtime archive's SHA-256 and executable signature and caches it under
-`node_modules/.cache` for the running Bun version.
+`bun run stage:core` builds the core and stages it: one program named
+`boite-core` (`boite-core.exe` on Windows), the release build of `crates/cli`, with
+the two CLI shims `boite` and `boite.cmd`. Staging copies them into the bundler's
+resources and beside a release shell. On Windows it also builds `boite.exe` from
+`apps/shell/launcher`. Run it after the shell build. A shell finds the program
+beside its own ([how](releasing.md#how-the-shell-finds-a-core)): without one, a
+development shell starts the `target/debug/boite` of the repository, or the
+`target/release/boite` when only that one is there.
 
-The JavaScript build minifies identifiers as well as whitespace and syntax;
-function names in its stacks can differ from the source. The compiled sidecar
-keeps identifiers readable. `browser-page-kit.test.ts` evaluates the minified
-page script in a fresh realm, without the bundle's globals.
-
-`stage:core` places `jobs-worker.js`, `guard-worker.js` and
-`artifact-retention-worker.js` beside the core, with both CLI shims. The jobs
-worker supplies Windows process events; without it, tracing falls back to
-polling. The guard worker supplies the focus guard and audio mute. The retention
-worker scans artifact references in the background. Windows requires all three
-files, and the E2E fixture rejects stale or missing adjacent artifacts. Run
-staging after the shell build. On Windows the first staging downloads Bun's
-baseline runtime archive for the pinned Bun version and caches it under
-`node_modules/.cache` ([releasing](releasing.md)).
+With `"core": "ts"` in the root `package.json`, the same command stages the
+[TypeScript core](releasing.md#which-core-is-packed) instead, with its runtime on
+Windows, its `core/` directory and its Workers. Windows then requires
+`jobs-worker.js`, `guard-worker.js` and `artifact-retention-worker.js` beside the
+core, `stage:core` runs `build:core` there and compiles no `boite-core.exe`, and
+the first staging downloads Bun's baseline runtime for the pinned version, checks
+its SHA-256 and signature and caches it under `node_modules/.cache`.
 
 ## Captures
 
@@ -1307,6 +1423,9 @@ bun run bench/idle-rss.ts    # bare Bun and core idle readings at 4.5 s and 75 s
 bun run bench/agent-startup.ts --offline --runs 7 --delay-ms 150 --output /tmp/agent-startup.json
 ```
 
+A bench that starts a core measures the one that packages hold. When that is the
+Rust core, `bun run stage:core` builds it first.
+
 All use fresh data. The agent-startup benchmark requires `--offline`, uses a
 scripted native process and checks cleanup and attachment preservation. Its
 directory and sparse-worktree samples measure synthetic startup, not provider
@@ -1328,14 +1447,13 @@ and exclusions are documented in
 
 Production TypeScript, JavaScript, Svelte, Rust, Kotlin and Java files have a
 900-line ceiling; tests, declarations and a Rust module's `tests.rs` do not
-count. Two files above it have an allowance in
+count. One file above it has an allowance in
 `scripts/architecture/size-budget.json` that may only shrink:
-
-- `apps/android-server/termux/boite-server.ts`: the Termux controller ships as
-  one file, which `install.sh` fetches alone and an update copies alone. It
-  splits once the bootstrap carries a directory.
-- `apps/shell/src-tauri/src/browser.rs`: the shell's browser surfaces, above
-  the ceiling before Rust entered the check.
+`apps/android-server/termux/boite-server.ts`, the Termux controller. The package
+and `install.sh` build one file of it and of the files beside it that it imports,
+so it can split. For `crates/` the size is all this check
+holds: clippy and the [house rules](rust.md#house-rules) hold the rest, a lower
+number of lines included.
 
 `--write-size-budget` lowers or removes allowances; it never raises them.
 `--rebaseline-size-budget` can raise them for a reviewed integration of branches

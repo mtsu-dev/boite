@@ -1,0 +1,39 @@
+boite desktop <command> [args]   backend: agent-desktop
+  status                         this conversation's desktop, its apps, and what
+                                 the machine lacks to start one
+  start [--size WxH]             start it (1280x800 by default; the size is for
+                                 Linux); run starts it too
+  run <program> [args...]        start a GUI app on it, in the current folder; it
+                                 outlives the turn, its output goes to a log file
+                                 (macOS: an app name such as TextEdit, or a .app)
+  env                            Linux: export lines for one command of yours, in a
+                                 subshell: (eval "$(boite desktop env)"; bun test)
+  stop                           stop the desktop and every app on it
+  point "<instruction>" [--timeout <s>] [--until done|release]
+                                 Linux, with the owner's Dexter pointer on: a Dexter-1
+                                 server moves the mouse until the instruction is done,
+                                 for a target with no @ref or a ref action that failed
+                                 ("Drag the Apple card to the Basket box"). Clicks,
+                                 right-clicks, double-clicks and drags; not scrolling,
+                                 which stays with agent-desktop scroll / scroll-to
+  <agent-desktop command>        anything else runs agent-desktop on the desktop:
+    list-apps                              the names --app takes, not always the program's
+    snapshot --app <name> -i --compact     the accessibility tree with @refs
+    click @ref | type @ref "text" | press ctrl+s | set-value @ref "v"
+    type --headed @ref "text"              Linux: real keys, safe on this private display,
+                                           for a web field with no text action of its own
+    find --role button --name Save | wait --text Done
+    screenshot --app <name> shot.png       then boite attach shot.png, from this folder
+    skills get desktop                     agent-desktop's own guide, in boite desktop words
+Linux: Xvfb in memory, openbox, its own D-Bus and accessibility bus; nothing
+reaches the user's screen, keyboard or speakers. Windows: a hidden desktop of
+the user's session, which no screen shows. macOS: the apps run in the
+background among the user's own, and agent-desktop reaches only them. On
+Windows and macOS input is semantic only: no --headed, press, type, focus,
+clipboard or notifications, since those are the user's; use set-value and
+click. Refs come from the last snapshot. Boite installs agent-desktop itself
+the first time. Archiving the conversation stops the desktop. --json, --thread
+and --data-dir go before the command.
+With the owner's codexComputerUse setting on and the ChatGPT app's Codex
+Computer Use on this Windows or macOS machine, that broker is the backend
+instead: boite desktop status names it, boite desktop help lists its commands.

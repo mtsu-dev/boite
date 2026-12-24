@@ -103,6 +103,10 @@ it to the other machines.
 `packages/core/bin/server-bundle.ts`): the core's scripts, the UI,
 `boite-server.ts` and `server-release.json`, which names the Bun build the
 release runs on.
+With [the Rust core](releasing.md#which-core-is-packed) the bundle holds one
+program in place of the scripts, `core/boite-core`, which the controller starts
+by itself, still under Bun. Beside it `core/main.js` only starts that program:
+the controllers of older releases ask for that file.
 `updater-manifest.ts` lists it in the release's `latest.json` under the
 `android-aarch64-server` target, signed with the key the desktop updater
 trusts.
@@ -133,7 +137,8 @@ controller detaches a worker with a private copy of itself and its signed
 `managed-update.ts` companion, so stopping the core and its supervisor leaves
 the update running. It downloads, verifies and unpacks the exact offered
 version before signalling readiness. The core can cancel before admission;
-a running agent updater holds admission, and active turns use the normal restart handoff.
+a running agent updater holds admission, and active turns go on in the host
+([closing and restart](architecture.md#closing-and-restart)).
 Only admission lets the worker stop the server and activate the prepared
 release, using the same rollback and health checks as the Termux command.
 An offer or channel that changed since the check is refused.

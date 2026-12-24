@@ -1,0 +1,292 @@
+//! The life of a conversation: gone back in, forked, put away, deleted and brought back.
+
+use crate::core::{Core, Folder, soon};
+use api::{
+    Empty, MessageId, ThreadId,
+    branches::{self, ForkParams, Memory, PointParams, RewindParams},
+    capabilities,
+    devices::Focus,
+    messages::Role,
+    questions,
+    rules::SomeId,
+    threads::{
+        self, ArchiveParams, Changes, ChangesKind, ChangesParams, Cursor, FromPromptParams, PinParams, ThreadParams,
+        ThreadStatus,
+    },
+    trash,
+    turns::TurnStatus,
+};
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+impl Core {
+    /// A prompt, and the end of its turn.
+    async fn say(&mut self, thread: ThreadId, prompt: &str) {
+        self.turn(thread, prompt).await;
+    }
+
+    /// The messages of one side of a conversation, by place.
+    pub async fn said_by(&self, role: Role, thread: ThreadId) -> Vec<MessageId> {
+        let said = self.messages(thread).await;
+        said.iter().filter(|message| message.head.role == role).map(|message| message.head.id).collect()
+    }
+
+    pub async fn rewind(&self, thread_id: ThreadId, message_id: MessageId) -> branches::Rewound {
+        let point = PointParams { thread_id, message_id };
+        self.call::<branches::Rewind>(RewindParams { point, keep: true, images: false }).await
+    }
+
+    pub async fn unrewind(&self, thread_id: ThreadId, message_id: MessageId) -> Option<branches::Unrewound> {
+        self.client.call::<branches::Unrewind>(&PointParams { thread_id, message_id }).await.ok()
+    }
+
+    async fn listed(&self) -> Vec<ThreadId> {
+        let list = self.ask::<threads::List>(json!({})).await;
+        serde_json::from_str::<Vec<Value>>(list.text())
+            .unwrap()
+            .iter()
+            .map(|row| serde_json::from_value(row["id"].clone()).unwrap())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_that_is_edited_is_said_anew() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    for prompt in ["one", "two", "three"] {
+        core.say(id, prompt).await;
+    }
+    let first = core.row(id).await.session_id;
+    let prompts = core.said_by(Role::User, id).await;
+
+    let back = core.rewind(id, prompts[1]).await;
+    assert_eq!((back.prompt.as_str(), back.session), ("two", Memory::Native));
+    assert_eq!(core.messages(id).await.len(), 2);
+    assert_eq!(core.row(id).await.session_resume_at.as_deref(), Some("turn-1"));
+    assert!(core.unrewind(id, prompts[1]).await.is_some());
+    assert_eq!((core.messages(id).await.len(), core.row(id).await.session_id), (6, first.clone()));
+
+    core.rewind(id, prompts[1]).await;
+    core.say(id, "other").await;
+    assert_eq!(core.last_words(id).await, "other", "its agent already knows what came before");
+    assert_ne!(core.row(id).await.session_id, first, "the process that knew more is gone");
+    assert!(core.unrewind(id, prompts[1]).await.is_none());
+
+    // A turn that failed left no point to go back to, so the next agent is told.
+    core.say(id, "/fail no").await;
+    core.say(id, "after").await;
+    let after = *core.said_by(Role::User, id).await.last().unwrap();
+    assert_eq!(core.rewind(id, after).await.session, Memory::Seeded);
+    core.say(id, "again").await;
+    let told = core.last_words(id).await;
+    assert!(told.contains("User: one\n") && told.contains("[Error: no]") && !told.contains("after\n"), "{told}");
+    assert!(told.ends_with("again"), "{told}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_fork_goes_on_from_where_it_was_taken() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.say(id, "one").await;
+    core.say(id, "two").await;
+    let fork = async |message_id| {
+        let point = PointParams { thread_id: id, message_id };
+        core.call::<branches::Fork>(ForkParams { point, worktree: false }).await.read().unwrap()
+    };
+    let whole = fork(core.said_by(Role::Assistant, id).await[0]).await;
+    let cut = fork(core.said_by(Role::User, id).await[1]).await;
+
+    // The agent may have named the first one by now.
+    assert!(whole.title.ends_with("one (fork)"), "{}", whole.title);
+    assert_eq!(whole.fork_origin.unwrap().mode, Memory::Native);
+    assert_eq!(cut.fork_origin.unwrap().mode, Memory::Seeded, "the agent had not answered yet");
+    assert_eq!((core.messages(whole.id).await.len(), core.messages(cut.id).await.len()), (2, 3));
+    core.subscribe(whole.id).await;
+    core.say(whole.id, "three").await;
+    assert_eq!(core.last_words(whole.id).await, "three");
+    core.say(cut.id, "three").await;
+    assert!(core.last_words(cut.id).await.contains("User: two\n"));
+    assert_eq!(core.messages(id).await.len(), 4, "the one it comes from is as it was");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_deleted_conversation_can_come_back_for_a_while() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (id, child) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    core.stop().await;
+    let adopt = "UPDATE threads SET data = json_set(data, '$.parentThreadId', ?1) WHERE id = ?2";
+    folder.journal().execute(adopt, params![id.to_string(), child.to_string()]).unwrap();
+
+    let mut core = Core::start(&folder).await;
+    core.subscribe(child).await;
+    let turn = core.prompt(child, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    assert!(core.client.call::<threads::Remove>(&ThreadParams { thread_id: child }).await.is_err());
+    core.call::<threads::Remove>(ThreadParams { thread_id: id }).await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Stopped);
+    let gone = core.hear::<threads::Removed>(|gone| gone.thread_id == child).await;
+    assert_eq!((gone.undoable, core.listed().await), (Some(true), vec![]));
+    let runs = folder.journal().query_row("SELECT count(*) FROM runs", [], |row| row.get::<_, i64>(0));
+    assert_eq!(runs.unwrap(), 0, "its agent is gone too");
+
+    let deleted = core.call::<trash::Deleted>(Empty {}).await.read().unwrap();
+    assert_eq!(deleted.len(), 1);
+    core.call::<trash::Restore>(ThreadParams { thread_id: id }).await;
+    assert_eq!((core.listed().await.len(), core.messages(child).await.len()), (2, 2));
+    core.say(child, "more").await;
+
+    core.call::<threads::Remove>(ThreadParams { thread_id: id }).await;
+    core.stop().await;
+    folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
+    let core = Core::start(&folder).await;
+    assert!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().is_empty());
+    let left =
+        "SELECT (SELECT count(*) FROM messages) + (SELECT count(*) FROM parts) + (SELECT count(thread) FROM turns)";
+    assert_eq!(folder.journal().query_row(left, [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_that_is_done_leaves_the_list_then_the_core() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let put_away = |archived, only_if_idle| {
+        let asked = json!({ "threadId": id, "archived": archived, "onlyIfIdle": only_if_idle });
+        serde_json::from_value::<ArchiveParams>(asked).unwrap()
+    };
+    let turn = core.prompt(id, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    assert!(core.client.call::<threads::Archive>(&put_away(true, true)).await.is_err(), "it is not done yet");
+    let can = core.call::<capabilities::Get>(ThreadParams { thread_id: id }).await;
+    assert_eq!((can.rewind.seeded.reason, can.steering.available), (Some(capabilities::Reason::Busy), true));
+
+    let away = core.call::<threads::Archive>(put_away(true, false)).await.read().unwrap();
+    assert!(away.archived_at.is_some() && away.done_at.is_none());
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Stopped);
+    let done = core.call::<threads::Archive>(put_away(true, true)).await.read().unwrap();
+    assert!(done.archived_at == away.archived_at && done.done_at.is_some());
+    let back = core.call::<threads::Archive>(put_away(false, false)).await.read().unwrap();
+    assert!(!back.archived && back.archived_at.is_none() && back.done_at.is_none());
+
+    core.call::<threads::Archive>(put_away(true, true)).await;
+    core.stop().await;
+    let long_ago = "UPDATE threads SET data = json_set(data, '$.doneAt', 1); UPDATE timers SET at = 0";
+    folder.journal().execute_batch(long_ago).unwrap();
+    let core = Core::start(&folder).await;
+    assert_eq!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().len(), 1);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_somebody_writes_in_leaves_by_their_hand_alone() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (id, other) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let unsent =
+        |ids: &[ThreadId], all| json!({ "threadId": null, "protectedThreadIds": ids, "protectAllThreads": all });
+    for unsent in [unsent(&[id], false), unsent(&[], true)] {
+        core.ask::<Focus>(unsent).await;
+        core.say(id, "/run boite thread done --now").await;
+        let why = "it stays open: the user has unsent input open on a device";
+        soon("its agent is told why it stays", async || core.last_words(id).await.contains(why)).await;
+    }
+
+    let put_away = |id: ThreadId| json!({ "threadId": id, "onlyIfIdle": true });
+    assert!(core.ask::<threads::Archive>(put_away(id)).await.read().unwrap().done_at.is_some(), "a person may");
+    let long_ago = "UPDATE threads SET data = json_set(data, '$.doneAt', 1) WHERE id = ?1";
+    folder.journal().execute(long_ago, [id.to_string()]).unwrap();
+    for (unsent, deleted) in [(unsent(&[id], false), 0), (unsent(&[], false), 1)] {
+        core.ask::<Focus>(unsent).await;
+        // Whatever leaves the list has the core look at what was done for long.
+        core.ask::<threads::Archive>(put_away(other)).await;
+        assert_eq!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().len(), deleted);
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_prompt_alone_makes_a_conversation() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let base = core.thread(&folder).await;
+    let asked = json!({ "project": "PROJECT", "prompt": "do it\nnow", "clientRequestId": "once" });
+    let asked = || serde_json::from_value::<FromPromptParams>(asked.clone()).unwrap();
+    let made = core.call::<threads::CreateFromPrompt>(asked()).await;
+    let thread = made.thread.read().unwrap();
+    assert_eq!((thread.title.as_str(), thread.account_id), ("do it", base.account_id));
+    let again = core.call::<threads::CreateFromPrompt>(asked()).await;
+    assert_eq!((again.turn.id, again.thread.read().unwrap().id), (made.turn.id, thread.id));
+    core.subscribe(thread.id).await;
+    soon("the first turn is over", async || core.row(thread.id).await.status == ThreadStatus::Idle).await;
+    core.say(thread.id, "more").await;
+    let stats = core.call::<threads::Stats>(ThreadParams { thread_id: thread.id }).await;
+    assert_eq!((stats.prompts, stats.compactions), (2, 0));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_long_conversation_opens_like_a_short_one() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (short, long) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let fill = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+        INSERT INTO messages (data) SELECT json_object('id', printf('msg_%08d%012d', ?2, i), 'threadId', ?1,
+            'turnId', 'trn_00000000000000000000', 'role', 'assistant', 'state', 'complete', 'createdAt', i) FROM n";
+    let mut journal = folder.journal();
+    let tx = journal.transaction().unwrap();
+    tx.execute(fill, params![short.to_string(), 150]).unwrap();
+    tx.execute(fill, params![long.to_string(), 6000]).unwrap();
+    let text = json!({ "type": "text", "text": "word ".repeat(200) }).to_string();
+    tx.execute("INSERT INTO parts (message, idx, head) SELECT seq, 0, ?1 FROM messages", [text]).unwrap();
+    tx.commit().unwrap();
+
+    let time = async |id| {
+        let mut times = vec![];
+        for _ in 0..15 {
+            let start = Instant::now();
+            assert_eq!(core.open(id).await["messages"].as_array().unwrap().len(), 120);
+            times.push(start.elapsed());
+        }
+        times.sort();
+        times[7]
+    };
+    let (short, long) = (time(short).await, time(long).await);
+    assert!(long < short * 2 + Duration::from_millis(5), "{long:?} for 6,000 messages, {short:?} for 150");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_client_that_was_away_hears_only_what_moved() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let [still, pinned, archived] =
+        [core.thread(&folder).await, core.thread(&folder).await, core.thread(&folder).await];
+    let since =
+        |since: Option<&Cursor>| core.call::<threads::ListChanges>(ChangesParams { since: since.cloned(), page: None });
+    let listed = |changes: &Changes| changes.threads.read().unwrap().iter().map(|thread| thread.id).collect::<Vec<_>>();
+    let all = since(None).await;
+    assert_eq!((all.kind, &all.removed), (ChangesKind::Full, &None));
+    assert!([still.id, pinned.id, archived.id].iter().all(|id| listed(&all).contains(id)));
+
+    core.call::<threads::Pin>(PinParams { thread_id: pinned.id, pinned: Some(true) }).await;
+    core.call::<threads::Archive>(ArchiveParams { thread_id: archived.id, archived: None, only_if_idle: false }).await;
+    let moved = since(Some(&all.cursor)).await;
+    assert_eq!(
+        (moved.kind, listed(&moved), &moved.removed),
+        (ChangesKind::Changes, vec![pinned.id], &Some(vec![archived.id]))
+    );
+    let nothing = since(Some(&moved.cursor)).await;
+    assert_eq!((listed(&nothing), &nothing.removed), (vec![], &Some(vec![])));
+    // A place in another journal says nothing of this one.
+    let elsewhere = Cursor { run: SomeId("another".into()), ..moved.cursor };
+    assert_eq!(since(Some(&elsewhere)).await.kind, ChangesKind::Full);
+    core.stop().await;
+}

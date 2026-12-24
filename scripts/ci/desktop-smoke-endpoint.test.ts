@@ -26,6 +26,21 @@ describe('desktop smoke endpoint', () => {
     })).toEqual({ pid: 123, port: 456, token: 'secret' });
   });
 
+  test('waits for the next core while the file still names the one before', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'boite-endpoint-'));
+    directories.push(directory);
+    const file = join(directory, 'core.json');
+    writeFileSync(file, '{"pid":123,"port":456,"token":"secret"}');
+    setTimeout(() => writeFileSync(file, '{"pid":124,"port":456,"token":"secret"}'), 50);
+
+    expect(await waitForCoreEndpoint(file, {
+      deadline: Date.now() + 1_000,
+      seconds: 1,
+      before: 123,
+      exitCode: () => null,
+    })).toEqual({ pid: 124, port: 456, token: 'secret' });
+  });
+
   test('fails as soon as the shell exits', async () => {
     expect(await thrown(waitForCoreEndpoint('missing-core.json', {
       deadline: Date.now() + 30_000,
