@@ -3,46 +3,29 @@
 
 use super::Old;
 use crate::{background, error::Result, memory, store::Tx, turns};
-use api::{AccountId, MessageId, ThreadId, TurnId, threads::BackgroundRecord, trace::MemoryEvent};
+use api::{AccountId, MessageId, ThreadId, threads::BackgroundRecord, trace::MemoryEvent};
 
-/// The last turn that a session knows whole, where `$.after` says how far it was told. That may be inside of one.
-macro_rules! known {
-    ($from:literal) => {
-        concat!(
-            "CASE WHEN ",
-            $from,
-            " ->> 'afterPart' IS NULL THEN ",
-            $from,
-            " ->> 'turnId'
-             ELSE (SELECT id FROM turns WHERE thread_id = ?1
-               AND rowid < (SELECT rowid FROM turns WHERE id = ",
-            $from,
-            " ->> 'turnId')
-               ORDER BY rowid DESC LIMIT 1) END"
-        )
-    };
-}
-
-/// The sessions that it left with its other accounts.
-const SESSIONS: &str = concat!(
-    "SELECT json_array(saved.key, json_object('provider', saved.value ->> 'providerId',
-       'session', saved.value ->> 'sessionId', 'resume_at', saved.value ->> 'resumeAt',
-       'generation', saved.value ->> '$.generations[0]', 'after', ",
-    known!("saved.value -> 'after'"),
-    ", 'cwd', saved.value ->> 'cwd', 'model', saved.value ->> 'model', 'context', json(saved.value -> 'context')))
-     FROM settings, json_each(settings.value, '$.saved') AS saved WHERE settings.key = 'account-sessions:' || ?1"
-);
+/// The sessions that it left with its other accounts. One that knows a part of a turn is told all of that again.
+const SESSIONS: &str = "
+    SELECT json_array(saved.key, json_object('provider', saved.value ->> 'providerId',
+      'session', saved.value ->> 'sessionId', 'resume_at', saved.value ->> 'resumeAt',
+      'generation', saved.value ->> '$.generations[0]',
+      'after', iif(saved.value ->> '$.after.afterPart' IS NULL, saved.value ->> '$.after.turnId',
+        (SELECT id FROM turns WHERE thread_id = ?1
+          AND rowid < (SELECT rowid FROM turns WHERE id = saved.value ->> '$.after.turnId')
+          ORDER BY rowid DESC LIMIT 1)),
+      'cwd', saved.value ->> 'cwd', 'model', saved.value ->> 'model', 'context', json(saved.value -> 'context')))
+    FROM settings, json_each(settings.value, '$.saved') AS saved WHERE settings.key = 'account-sessions:' || ?1";
 
 /// The session that it came back to, and the copy that was made shorter while it went on: a summary is all that one
 /// knows of what came before.
-const MISSED: &str = concat!(
-    "SELECT json_array(value ->> '$.resumed.generation', ",
-    known!("value -> '$.resumed.after'"),
-    ", json('false')) FROM settings WHERE key = 'account-sessions:' || ?1 AND value ->> '$.resumed.after' IS NOT NULL
-     UNION ALL SELECT json_array(value ->> 'generation', ",
-    known!("json_object('turnId', value ->> 'after', 'afterPart', value -> 'afterPart')"),
-    ", json('true')) FROM settings WHERE key = 'compaction-tail:' || ?1"
-);
+const TOLD: &str = "
+    SELECT json_object('generation', value ->> '$.resumed.generation', 'turnId', value ->> '$.resumed.after.turnId',
+      'afterPart', value -> '$.resumed.after.afterPart', 'isSummed', json('false'))
+    FROM settings WHERE key = 'account-sessions:' || ?1 AND value ->> '$.resumed.after' IS NOT NULL
+    UNION ALL SELECT json_object('generation', value ->> 'generation', 'turnId', value ->> 'after',
+      'afterPart', value -> 'afterPart', 'isSummed', json('true'))
+    FROM settings WHERE key = 'compaction-tail:' || ?1";
 
 /// The work that is over, and in a trial what runs in that Boite.
 const WORK: &str = "
@@ -76,7 +59,7 @@ const UNTOLD: &str = "
 
 pub struct Agents {
     sessions: Vec<(AccountId, turns::Saved)>,
-    missed: Vec<(u64, Option<TurnId>, bool)>,
+    told: Vec<turns::Until>,
     work: Vec<BackgroundRecord>,
     losses: Vec<(MessageId, String)>,
     ended: Vec<MemoryEvent>,
@@ -87,7 +70,7 @@ impl Old {
     pub(super) fn what_agents_left(&self, id: ThreadId) -> Result<Agents> {
         Ok(Agents {
             sessions: self.beside(format!("a session of {id} with another account"), SESSIONS, [id])?,
-            missed: self.beside(format!("what the agent of {id} was to be told"), MISSED, [id])?,
+            told: self.beside(format!("what the agent of {id} was told"), TOLD, [id])?,
             work: self.beside(format!("the background work of {id}"), WORK, (id, !self.goes_on()))?,
             losses: self.beside(format!("the lost background work of {id}"), LOSSES, [id])?,
             ended: self.beside(format!("a program of {id} that was ended"), ENDED, [id])?,
@@ -103,7 +86,7 @@ impl Old {
 
 impl Agents {
     pub fn take_over(self, tx: &mut Tx, id: ThreadId) -> Result<()> {
-        turns::sessions_left(tx, id, self.sessions, self.missed)?;
+        turns::sessions_left(tx, id, self.sessions, self.told)?;
         memory::take_over(tx, id, self.ended, self.untold)?;
         background::take_over(tx, id, self.work, self.losses)
     }
