@@ -256,13 +256,15 @@ async fn a_fleet_is_started_by_its_program() {
     let begins = format!("{begins} && exec ln -s '{}' \"$XDG_RUNTIME_DIR/fleet/link.sock\"", echo(far));
     script(&far.path().join("bin/fleet"), &begins);
     fs::create_dir(&run).unwrap();
-    let near = Core::start_with(near, around(near)).await;
+    // The machine that asks has no fleet, and the list is there for one that comes.
+    let near = Core::start_with(near, [("BOITE_FLEET_LINK", String::new())]).await;
     // Without the variable that keeps the other tests from the fleet of a developer.
     let words = ["-u", "BOITE_FLEET_LINK", env!("CARGO_BIN_EXE_boite"), "core", "--port", "0"];
     let env = [("XDG_RUNTIME_DIR", run.to_string_lossy().into_owned())];
     let far = Core::called(Path::new("/usr/bin/env"), far, &words, env).await;
     let pair = Pair::of(near, far, folders).await;
     pair.lend().await;
+    soon("a fleet can read of it", async || pair.list().is_some()).await;
     assert!(!log.exists(), "nobody needs it yet");
     for _ in 0..2 {
         pair.link().begin().await;
