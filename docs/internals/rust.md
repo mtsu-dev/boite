@@ -737,7 +737,9 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
 - What happens outside is a trigger (`triggers.rs`): a webhook, the files of a
   project, a pull request, an incident or a mail. Each is taken in once, under
   a name that `requests` keeps, and becomes a fact, or waits there
-  (`triggers/waiting.rs`) while a cooldown, a turn or a pause holds it.
+  (`triggers/waiting.rs`) while a cooldown, a turn or a pause holds it. What
+  changes in a project while a mochi has a turn about its files is that turn's own,
+  but for a file that says it changed before (`Own::has_made`, `triggers/files.rs`).
 - A mail is read through the Gmail server of MCP and no other way (`mail/`). A
   mailbox follows that server, and `Timer::Mail` checks it while a trigger that
   is on reads it, for Gmail tells nobody. A mail leaves its queue with the turn
