@@ -388,7 +388,7 @@ test('a cache ping neither cancels a planned usage limit resume nor stands for t
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    const limited = await client.call('turns.start', { threadId, prompt: '[usage-limit:500]' });
+    const limited = await client.call('turns.start', { threadId, prompt: '[usage-limit:3000]' });
     await waitFor(() => retryOf(h, threadId)?.turnId === limited.id);
     const ping = h.core.threads.startTurn(threadId, 'ping', { kind: 'keepalive' });
     await waitFor(() => h.core.journal.getTurn(ping.id)?.status === 'done');
