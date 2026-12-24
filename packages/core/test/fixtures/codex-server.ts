@@ -76,6 +76,7 @@ const replay = process.env['CODEX_FAKE_REPLAY'] ? codexReplay(process.env['CODEX
 /** The config overrides of a thread open, on a line of its own so the counts of the open lines stay. */
 function logConfig(method: string, params: Record<string, unknown>): void {
   threadConfig = (params['config'] ?? {}) as Record<string, unknown>;
+  reviewer = textOf(params['approvalsReviewer']) || (params['approvalPolicy'] === 'on-request' ? 'auto_review' : 'user');
   log(`config:${method} ${JSON.stringify(params['config'] ?? null)}`);
   // Codex's own background compaction, as the thread asked for it.
   const background = Object.entries(threadConfig).filter(([key]) => key.startsWith('features.async_compaction.'));
@@ -191,7 +192,17 @@ function notify(method: string, params: unknown): void {
   send({ method, params, emittedAtMs: Date.now() });
 }
 
+/**
+ * Who reviews the open thread's approval requests. Unnamed under `on-request`, codex 0.180 has a model decide
+ * and the client never sees the request.
+ */
+let reviewer = 'user';
+
 function request<T>(method: string, params: unknown): Promise<T> {
+  if (reviewer === 'auto_review' && /requestApproval$|elicitation\/request$/.test(method)) {
+    log(`auto_review ${method}`);
+    return Promise.resolve({ decision: 'accept', action: 'accept', permissions: (params as Record<string, unknown>)['permissions'] } as T);
+  }
   const id = nextId;
   nextId += 1;
   return new Promise<T>((resolve, reject) => {
@@ -925,7 +936,7 @@ function handle(method: string, raw: unknown): unknown {
     }
     case 'thread/fork': {
       logConfig(method, params);
-      log(`thread/fork threadId=${textOf(params['threadId'])} lastTurnId=${textOf(params['lastTurnId'])} cwd=${textOf(params['cwd'])} model=${textOf(params['model'])} approvalPolicy=${textOf(params['approvalPolicy'])} sandbox=${textOf(params['sandbox'])} excludeTurns=${params['excludeTurns'] === true} planEnabled=${(params['config'] as Record<string, unknown> | undefined)?.['tools.update_plan.enabled'] === true} accountHome=${process.env['CODEX_HOME'] ?? ''}`);
+      log(`thread/fork threadId=${textOf(params['threadId'])} lastTurnId=${textOf(params['lastTurnId'])} cwd=${textOf(params['cwd'])} model=${textOf(params['model'])} approvalPolicy=${textOf(params['approvalPolicy'])} sandbox=${textOf(params['sandbox'])} approvalsReviewer=${reviewer} excludeTurns=${params['excludeTurns'] === true} planEnabled=${(params['config'] as Record<string, unknown> | undefined)?.['tools.update_plan.enabled'] === true} accountHome=${process.env['CODEX_HOME'] ?? ''}`);
       if (process.env['CODEX_FAKE_FORK_ERROR'] === '1') throw new Error('native fork refused');
       forkBoundary = textOf(params['lastTurnId']);
       threadId = process.env['CODEX_FAKE_FORK_SAME'] === '1' ? textOf(params['threadId']) : `codex-fork-${crypto.randomUUID()}`;

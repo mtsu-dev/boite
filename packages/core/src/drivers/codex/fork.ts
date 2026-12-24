@@ -6,7 +6,7 @@ import type { ForkedSession, SessionContext } from '../types.ts';
 import { exitWithin } from '../exit.ts';
 import { NativeForkUnsupported } from '../native-fork.ts';
 import { modelOf } from './mapping.ts';
-import { CLIENT_NAME, codexMinor, MODE_POLICY, NO_PLUGINS, noNativeSubagents, overUserEnables } from './protocol.ts';
+import { approvalsOf, CLIENT_NAME, codexMinor, MODE_POLICY, NO_PLUGINS, noNativeSubagents, overUserEnables } from './protocol.ts';
 import { threadConfig } from './config.ts';
 import type { CodexInitialized } from './protocol.ts';
 import { CodexRpc, CodexRpcError } from './rpc.ts';
@@ -54,7 +54,7 @@ export async function forkSession(ctx: SessionContext, checkpoint: { sessionId: 
       lastTurnId: checkpoint.entry,
       excludeTurns: true,
       cwd: ctx.thread.cwd,
-      approvalPolicy: policy.approvalPolicy,
+      ...approvalsOf(policy),
       sandbox: policy.sandbox,
       ...(model === null ? {} : { model }),
       config,
