@@ -152,8 +152,8 @@ device. A conversation with no message yet shows nothing.
   After a compaction Boite made by asking for a summary, the summary goes
   first and the excerpts start after it. When a background copy replaces the
   session, the native summary stays with that agent. A fresh session, even on
-  the same account if the original session was lost, gets the exchanges
-  since the copy began and any interrupted request from that turn. Switching does not compact.
+  the same account if the original session was lost, gets the same excerpts as
+  without one, and any interrupted request. Switching does not compact.
   Private reasoning and past approvals do not carry over.
 - When the conversation holds more than 200,000 tokens, Boite asks before an
   account switch that starts a fresh session. It switches directly when the

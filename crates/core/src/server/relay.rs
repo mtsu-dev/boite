@@ -91,9 +91,10 @@ pub async fn answer(
     if ![Method::GET, Method::HEAD].contains(request.method()) {
         return reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." }));
     }
-    file(&way, &request)
-        .await
-        .unwrap_or_else(|_| reply(StatusCode::BAD_GATEWAY, &json!({ "error": "that machine does not answer" })))
+    match file(&way, &request).await {
+        Ok(answer) => server.readable(request.headers(), answer),
+        Err(_) => reply(StatusCode::BAD_GATEWAY, &json!({ "error": "that machine does not answer" })),
+    }
 }
 
 /// Whether a path is that of a ticket, and leads nowhere else on the other machine.
@@ -245,7 +246,9 @@ async fn greet(
     here[proof] = relay;
     let known = serde_json::from_value::<Hello>(here).map_err(|error| Error::Invalid(format!("hello.relay: {error}")));
     match known.and_then(|here| server.whose(&here)) {
-        Ok(known) if !matches!(known.caller, Caller::Agent(_)) => Ok((Some(known), Some((id, hello)))),
+        Ok(known) if !matches!(known.caller, Caller::Agent(_) | Caller::Plugin(_)) => {
+            Ok((Some(known), Some((id, hello))))
+        }
         // It is this machine that has a proof for it, and not the other one that turned it away.
         Err(error) if error.problem().data.is_some() => refused(close::UNAUTHORIZED, error),
         _ => {

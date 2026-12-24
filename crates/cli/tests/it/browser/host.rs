@@ -2,7 +2,7 @@
 //! test carries the orders of the core to it, and what it says back.
 
 use super::{Typed, pages::serve, start, target};
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, PATIENCE};
 use api::{
     Empty,
     browser::{self, Changed, FrameAnswer, HostAttach, HostMessage, HostReply, HostReplyParams, Status, StreamPath},
@@ -15,11 +15,15 @@ use std::{process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
+    sync::mpsc::{UnboundedReceiver, unbounded_channel},
     task::JoinSet,
+    time::timeout,
 };
 
 struct App {
     chrome: Driven,
+    /// What the core orders of its views.
+    orders: UnboundedReceiver<String>,
     /// What it carries, for as long as it is there.
     _carries: JoinSet<()>,
 }
@@ -37,12 +41,14 @@ impl App {
         let (client, _, mut events) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
         client.call::<HostAttach>(&Empty {}).await.unwrap();
         let client = Arc::new(client);
+        let (heard, orders) = unbounded_channel();
         let mut carries = JoinSet::new();
         carries.spawn(async move {
             while let Some(told) = events.next().await {
                 if told.is::<HostMessage>() {
                     let HostMessage { message, .. } = told.read().unwrap();
                     to.write_all(format!("{message}\0").as_bytes()).await.unwrap();
+                    heard.send(message).ok();
                 }
             }
         });
@@ -55,7 +61,13 @@ impl App {
                 client.call::<HostReply>(&reply).await.ok();
             }
         });
-        Self { chrome, _carries: carries }
+        Self { chrome, orders, _carries: carries }
+    }
+
+    /// Waits for an order that has this.
+    async fn is_told(&mut self, what: &str) {
+        let told = async { while !self.orders.recv().await.expect("the app carries").contains(what) {} };
+        timeout(PATIENCE, told).await.unwrap_or_else(|_| panic!("{what} is ordered"));
     }
 }
 
@@ -101,5 +113,22 @@ async fn the_desktop_app_shows_the_tabs_until_it_leaves() {
     let tabs = core.call::<Status>(ThreadParams { thread_id }).await.tabs;
     assert!(tabs.len() == 1 && tabs[0].view.is_none(), "{tabs:?}");
     assert_eq!(typed.say(&["eval", "document.cookie"]).await, "who=Ada");
+    core.stop().await;
+}
+
+/// What a page left moving costs a processor for no one, in the window of the app as well.
+#[tokio::test]
+async fn a_view_of_the_app_sleeps_once_nobody_uses_it() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let mut app = App::attach(&core, &folder).await;
+    typed.say(&["open", "-q", &format!("{}/naps", serve())]).await;
+    app.is_told(r#""frozen""#).await;
+    let tabs = core.call::<Status>(ThreadParams { thread_id: typed.thread }).await.tabs;
+    core.ask::<browser::Watch>(json!({ "threadId": typed.thread, "tabId": tabs[0].tab_id })).await;
+    app.is_told(r#""active""#).await;
+    assert_eq!(typed.say(&["eval", "document.title"]).await, "Awake");
+    app.chrome.child.kill().await.unwrap();
     core.stop().await;
 }

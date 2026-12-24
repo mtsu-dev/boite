@@ -369,5 +369,7 @@ async fn a_pass_that_was_under_way_is_over_and_what_was_brought_back_stays() {
     }
     soon("the other is put away", async || core.row(done.0).await.archived).await;
     assert!(!core.row(back.0).await.archived, "a person brought it back");
+    // What a mochi has others do is on the list of the project, and counts there once it is over.
+    assert!(core.row(back.0).await.parent_is_bot && !core.row(own).await.parent_is_bot);
     core.stop().await;
 }

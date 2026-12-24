@@ -12,7 +12,7 @@ pub struct Tag {
     /// In small letters. That of a tag that closes starts with `/`.
     pub name: String,
     pub at: Range<usize>,
-    /// Each with the place of its value.
+    /// Each with the place of its value, which is empty for one that has none.
     pub attributes: Vec<(String, Range<usize>)>,
     /// The text behind it, when that is no markup.
     pub body: Range<usize>,
@@ -41,9 +41,14 @@ pub fn tags(page: &str) -> Vec<Tag> {
         from = tag.at.end;
         if TEXTS.contains(&&*tag.name) {
             let close = format!("</{}", tag.name);
-            let bytes = page.as_bytes()[from..].windows(close.len());
-            let end = bytes.enumerate().find(|(_, bytes)| bytes.eq_ignore_ascii_case(close.as_bytes()));
-            tag.body = from..end.map_or(page.len(), |(end, _)| from + end);
+            // `</titles>` closes no title.
+            let closes = |bytes: &[u8]| {
+                let (name, next) = bytes.split_at(close.len());
+                name.eq_ignore_ascii_case(close.as_bytes())
+                    && (next[0].is_ascii_whitespace() || b"/>".contains(&next[0]))
+            };
+            let end = page.as_bytes()[from..].windows(close.len() + 1).position(closes);
+            tag.body = from..end.map_or(page.len(), |end| from + end);
             from = tag.body.end;
         }
         tags.push(tag);
@@ -70,6 +75,7 @@ fn tag(page: &str, open: usize) -> Option<Tag> {
         let named = page[named..at].to_lowercase();
         let next = find(at, &|byte| !space(byte))?;
         if bytes[next] != b'=' {
+            attributes.push((named, at..at));
             continue;
         }
         at = find(next + 1, &|byte| !space(byte))?;
@@ -140,7 +146,11 @@ mod tests {
         ];
         assert_eq!(read, wanted.map(|(name, text)| (name.to_string(), text.to_string())));
         assert_eq!(tags(page)[0].value(page, "data-a"), Some("1 > 0"));
+        let bare = "<p hidden title = a open>";
+        let read = ["hidden", "title", "open", "class"].map(|name| tags(bare)[0].value(bare, name));
+        assert_eq!(read, [Some(""), Some("a"), Some(""), None]);
         assert_eq!(title("<svg></svg><title>\n A  plan </title>").as_deref(), Some("A plan"));
+        assert_eq!(title("<title>What </titles> is</title>").as_deref(), Some("What </titles> is"));
     }
 
     #[test]

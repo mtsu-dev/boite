@@ -1,11 +1,20 @@
 //! What a person stops: what they said in it, and the agent that worked on it.
 
-use crate::core::{Core, Folder, holds, soon};
-use api::{
-    ThreadId, devices, trace,
-    turns::{Turn, TurnStatus},
+use crate::{
+    core::{Core, Folder, holds, soon},
+    mochis::{born, snapshot, until},
+    mochis_passes::apart,
+    team::{alone, spawn},
 };
+use api::{
+    ThreadId, devices,
+    messages::Role,
+    trace,
+    turns::{Stop, Turn, TurnStatus},
+};
+use host::Host;
 use serde_json::{Value, json};
+use std::path::Path;
 
 const TOLD: &str = "[Earlier interrupted user message]";
 
@@ -135,5 +144,103 @@ async fn an_agent_on_a_screen_goes_as_well_and_another_has_what_waits() {
     core.hear::<api::questions::Asked>(|_| true).await;
     core.stop_turn(&turn).await;
     soon("its agent is gone", async || agent(&core, thread).await.is_none()).await;
+    core.stop().await;
+}
+
+/// All that an agent has said and done in a turn.
+async fn written(core: &Core, turn: &Turn) -> String {
+    let messages = core.messages(turn.thread_id).await;
+    let its = messages.iter().filter(|said| said.head.turn_id == turn.id && said.head.role == Role::Assistant);
+    its.map(|said| json!(said.parts).to_string()).collect()
+}
+
+/// The host of a core that is gone ends, and its agents with it.
+async fn host_ends(folder: &Folder) {
+    let (host, _) = Host::connect(&folder.data(), Path::new(env!("CARGO_BIN_EXE_boite"))).await.unwrap();
+    host.stop().await;
+}
+
+/// What an agent writes, and what its call prints, is with the host alone until the next thing it does. The host ends
+/// too when a person closes Boite, or the machine shuts down.
+#[tokio::test]
+async fn what_was_being_written_is_there_once_boite_opens_again() {
+    const TEXT: &str = "Paint the fence, and then the gate behind it";
+    for is_closed in [true, false] {
+        let folder = Folder::new();
+        let core = Core::start(&folder).await;
+        let mut turns = vec![];
+        for (prompt, last) in [(format!("/call\n{TEXT}\n/pause 60000"), TEXT), ("/build 60000".into(), "crate-1 ")] {
+            let thread = core.thread(&folder).await.id;
+            let turn = core.prompt(thread, &prompt).await;
+            soon("it is seen", async || written(&core, &turn).await.contains(last)).await;
+            turns.push((turn, last));
+        }
+        if is_closed {
+            core.stop().await;
+        } else {
+            core.hand_over().await;
+            host_ends(&folder).await;
+        }
+        let core = Core::start(&folder).await;
+        for (turn, last) in turns {
+            let after = written(&core, &turn).await;
+            assert!(after.contains(last), "closed: {is_closed}, {after}");
+        }
+        core.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn what_an_agent_said_under_the_next_core_is_not_taken_back() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let words = (0..60).map(|word| format!("w{word}")).collect::<Vec<_>>().join(" ");
+    let thread = core.thread(&folder).await.id;
+    let turn = core.prompt(thread, &format!("/slow 40\n{words}\n/call\n/pause 60000")).await;
+    soon("it writes", async || written(&core, &turn).await.contains("w5 ")).await;
+    core.hand_over().await;
+    let core = Core::start(&folder).await;
+    soon("it has gone on", async || written(&core, &turn).await.contains(r#""type":"tool""#)).await;
+    core.crash().await;
+    host_ends(&folder).await;
+    let core = Core::start(&folder).await;
+    let after = written(&core, &turn).await;
+    assert!(after.contains(&words), "{after}");
+    core.stop().await;
+}
+
+/// Power that fails tells nobody.
+#[tokio::test]
+async fn a_long_answer_does_not_go_with_the_machine() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let words = (0..60).map(|word| format!("w{word}")).collect::<Vec<_>>().join(" ");
+    let thread = core.thread(&folder).await.id;
+    let turn = core.prompt(thread, &format!("/slow 60\n{words}\n/pause 60000")).await;
+    soon("it writes", async || written(&core, &turn).await.contains("w55 ")).await;
+    core.crash().await;
+    host_ends(&folder).await;
+    let core = Core::start(&folder).await;
+    let after = written(&core, &turn).await;
+    assert!(after.contains("w9 "), "{after}");
+    core.stop().await;
+}
+
+/// Whoever looks at a turn that has just ended may still press stop.
+#[tokio::test]
+async fn a_stop_that_comes_too_late_stops_nothing_else() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, own) = born(&mut core, &folder, "Pixel").await;
+    let ended = core.turn(own, "/say Here.").await;
+    spawn(&core, own, "/pause 60000").await;
+    let look = apart(&core, id, "/pause 60000").await;
+    core.runs(&look).await;
+    let late = json!({ "threadId": own, "expectedTurnId": ended.id });
+    assert!(!core.ask::<Stop>(late).await.stopped);
+    assert_eq!(snapshot(&core).await.status[0].passes.len(), 1);
+    // Its subagent still worked too.
+    assert!(core.ask::<Stop>(json!({ "threadId": own })).await.stopped);
+    until(&mut core, |shown| shown.status[0].passes.is_empty()).await;
     core.stop().await;
 }

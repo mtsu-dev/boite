@@ -13,7 +13,7 @@ use crate::{
         self, Member,
         ask::{self, OUT, Operation},
     },
-    mochis::{Mochi, of_thread},
+    mochis::{Mochi, of_thread, pass::reader},
     router::Ctx,
     store::View,
     team::{
@@ -75,6 +75,11 @@ impl Asker {
             let called = far::called(&group::others(view, app)?, &to);
             Ok(Self { app, mochi, to, called })
         })
+    }
+
+    /// The same for what is only read, which a pass does in the place of its mochi.
+    fn reading(app: &'static App, thread: ThreadId, machine: &str, what: &str) -> Result<Self> {
+        Self::new(app, app.read(|view| reader(view, thread))?, machine, what)
     }
 
     fn id(&self) -> &str {
@@ -144,7 +149,7 @@ fn revision(told: &Value) -> i64 {
 }
 
 pub async fn list(app: &'static App, asked: ListParams, machine: &str) -> Result<Vec<Row>> {
-    let asker = Asker::new(app, asked.thread_id, machine, "resident.threads")?;
+    let asker = Asker::reading(app, asked.thread_id, machine, "resident.threads")?;
     let (project, archived) = (asked.project, asked.archived == Some(true));
     let body = |lease| wire::Threads { lease, project, archived, check_only: false };
     let rows = match asker.ask::<ask::BotThreads>(READS, body).await?.0 {
@@ -155,7 +160,7 @@ pub async fn list(app: &'static App, asked: ListParams, machine: &str) -> Result
 }
 
 pub async fn read(app: &'static App, asked: ReadParams, machine: &str) -> Result<Detail> {
-    let asker = Asker::new(app, asked.thread_id, machine, "resident.thread")?;
+    let asker = Asker::reading(app, asked.thread_id, machine, "resident.thread")?;
     let (detail, revision, _) = asker.detail(asked.target).await?;
     asker.stands(&detail.thread, revision)?;
     Ok(Detail { thread: asker.placed(detail.thread), ..detail })

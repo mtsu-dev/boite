@@ -97,7 +97,8 @@ pub fn changed(tx: &mut Tx, thread: ThreadId) {
 }
 
 fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams) -> Result<Talk> {
-    if tx.get::<Thread>(thread_id)?.archived {
+    let thread = tx.get::<Thread>(thread_id)?;
+    if thread.archived {
         refuse!("coordination requires an unarchived thread");
     }
     if config.resources.chars().count() > 500 {
@@ -105,6 +106,7 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
     }
     if config.paused {
         wakes::forget(tx, thread_id)?;
+        turns::woke(tx, thread_id)?;
     }
     let (is_off, is_near) = (config.mode == Mode::Off, !config.remote);
     keep(tx, thread_id, &Kept { config, stopped: false })?;
@@ -114,6 +116,7 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
         close(tx, thread_id, if is_off { OFF } else { NEAR })?;
     }
     turns::read_letters(tx, thread_id)?;
+    contacts::thread_changed(tx, &thread);
     Ok(told(tx.app, talk(tx, thread_id)?))
 }
 
@@ -157,6 +160,17 @@ pub fn is_held(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(config.paused || stopped)
 }
 
+/// Refuses what the agent of a conversation that is held back would send, and says what holds it.
+pub fn check_free(db: &Db, thread: ThreadId) -> Result<()> {
+    match Kept::of(db, thread)? {
+        Kept { config: Config { paused: false, .. }, .. } => Ok(()),
+        Kept { stopped: true, .. } => refuse!(
+            "coordination paused: this conversation was stopped, and may write again once the user sends it a message"
+        ),
+        _ => refuse!("coordination paused by the owner in Linked conversations"),
+    }
+}
+
 /// A person writes in a conversation: a pause that was not that person's choice is over.
 pub fn resumed(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Kept { config, stopped: true } = Kept::of(tx, thread)? else { return Ok(()) };
@@ -165,7 +179,9 @@ pub fn resumed(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// Why nothing goes from the agent of one conversation to that of another, when that is so.
 pub fn refusal(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
-    let sender = db.find::<Thread>(from)?.filter(|sender| !sender.archived && !to.archived);
+    // The salon of a council runs no agent, so nobody there would read it.
+    let is_there = !to.archived && to.council_id.is_none();
+    let sender = db.find::<Thread>(from)?.filter(|sender| !sender.archived && is_there);
     if sender.is_some() && mochis::leads(db, from, to)? {
         return Ok(None);
     }

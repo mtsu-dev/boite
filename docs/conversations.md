@@ -330,10 +330,10 @@ the day then `Draft-` and a code, since the agent already works there.
   there.
 - Under the message box, Work in a folder of mine opens a folder instead.
 - A draft that grew can become a project: right-click its row, or press and
-  hold it on a phone, then Make its folder a project. Its folder is added as
-  a project named after the folder, or after the day and the first words of
-  the title when the folder still has its provisional name, and the
-  conversation moves into it.
+  hold it on a phone, then Move to project, Make its folder a project. Its
+  folder is added as a project named after the folder, or after the day and the
+  first words of the title when the folder still has its provisional name, and
+  the conversation moves into it.
 - On Windows, Boite follows a Documents folder that OneDrive or you moved. On
   Linux it reads the Documents folder your desktop sets.
 - A paired phone can start a draft too.

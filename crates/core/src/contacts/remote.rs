@@ -99,8 +99,8 @@ fn open(db: &Db, app: &App, known: &Known) -> Result<Vec<(Thread, Contact)>> {
     let mut found = vec![];
     let machine = own_face(db)?;
     for grant in known.grants.iter().filter(|grant| grant.machine.is_none()) {
-        let sql = "WHERE NOT archived AND parent IS NULL AND project = ?1 ORDER BY updated DESC";
-        for thread in db.rows::<Thread>(sql, [&grant.project_id])? {
+        let sql = format!("WHERE {} AND project = ?1 ORDER BY updated DESC", directory::LIVING);
+        for thread in db.rows::<Thread>(&sql, [&grant.project_id])? {
             let config = talk::config(db, thread.id)?;
             if config.mode == Mode::Off || !config.remote || thread.is_private() {
                 continue;

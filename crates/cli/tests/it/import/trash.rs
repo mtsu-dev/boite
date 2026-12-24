@@ -2,7 +2,13 @@
 
 use super::{Before, next::all_here};
 use crate::core::{Core, Folder, soon};
-use api::{Empty, ThreadId, Time, settings, talk, threads::AboutParams, transcripts, trash, usage};
+use api::{
+    Empty, ThreadId, Time, projects,
+    pulls::{Linked, LookParams},
+    settings, talk,
+    threads::AboutParams,
+    transcripts, trash, usage,
+};
 use rusqlite::params;
 use serde_json::json;
 use std::fs;
@@ -206,10 +212,80 @@ async fn what_is_packed_out_of_the_trash_has_its_words() {
 
     assert_eq!(pack_after(&mut core, 7).await, None);
     assert!(words(first).contains("words of 1") && !packed.join(last.to_string()).exists());
-    fs::remove_file(folder.data().join("journal.db")).unwrap();
+    // Windows removes no file that its reader still holds.
+    let journal = folder.data().join("journal.db");
+    soon("nobody reads it any more", async || fs::remove_file(&journal).is_ok()).await;
     assert_eq!(pack_after(&mut core, 3).await, None);
     assert!(words(last).contains("\"k\":\"turn\"") && !words(last).contains("words of 2"));
     assert_eq!((in_the_trash(&core).await, here(&folder, [first, last])), (0, [(0, 0); 2]));
+    core.stop().await;
+}
+
+/// What is kept beside a conversation: a goal, a pull request, and who may write to it.
+fn beside(before: &Before, thread: ThreadId) {
+    let goal = json!({ "objective": "Paint the shed", "status": "active", "iterations": 1, "error": null });
+    let activity = json!({ "goal": goal, "loop": null, "tasks": [], "tasksDismissed": false });
+    before.keep(&format!("activity:{thread}"), &activity);
+    let link = json!({ "url": "https://github.com/o/r/pull/7", "host": "github.com", "repository": "o/r", "number": 7,
+        "title": "", "state": "MERGED", "draft": false, "head": "a", "base": "main", "headRepository": "o/r",
+        "checkedAt": 1 });
+    before.keep(&format!("linked-pull-requests:{thread}"), &json!([link]));
+    let talk = json!({ "mode": "team", "resources": "the shed", "remote": true, "paused": false });
+    before.keep(&format!("coordination:{thread}"), &talk);
+}
+
+/// The same as this core has it. A goal waits for a person, who was not there.
+async fn assert_beside(core: &Core, thread: ThreadId) {
+    let goal = core.open(thread).await["activity"]["goal"].take();
+    assert_eq!((&goal["objective"], &goal["status"]), (&json!("Paint the shed"), &json!("paused")), "{thread}");
+    let links = core.call::<Linked>(LookParams { thread_id: thread, refresh: false }).await;
+    assert_eq!(links.iter().map(|link| link.number).collect::<Vec<_>>(), [7], "{thread}");
+    let talk = core.ask::<talk::Get>(json!({ "threadId": thread })).await;
+    assert_eq!(talk.config.resources, "the shed", "{thread}");
+}
+
+#[tokio::test]
+async fn a_conversation_leaves_the_trash_with_what_was_kept_beside_it() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [_, deleted, helper, _] = four(&before);
+    [deleted, helper].iter().for_each(|thread| beside(&before, *thread));
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    restore(&core, deleted).await;
+    assert_beside(&core, deleted).await;
+    assert_beside(&core, helper).await;
+    core.stop().await;
+}
+
+/// A person may take a project off the list while what was said in it is still to come.
+#[tokio::test]
+async fn a_project_off_the_list_loses_nothing_of_what_was_to_come() {
+    let folder = Folder::new();
+    let path = folder.path().join("project");
+    fs::create_dir_all(&path).unwrap();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 900);
+    before.turn(thread, 1, "done", "words of 1");
+    beside(&before, thread);
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    core.ask::<projects::Remove>(json!({ "projectId": "prj_00000000000000000001" })).await;
+    core.stop().await;
+    // As a core leaves it that had only the row by then.
+    let cut = format!(
+        "DELETE FROM messages; DELETE FROM turns; DELETE FROM documents WHERE id LIKE '%/{thread}' OR id = 'imported';
+         UPDATE documents SET data = '0' WHERE id = 'imported:{thread}'"
+    );
+    folder.journal().execute_batch(&cut).unwrap();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    assert_eq!(here(&folder, [thread]), [(1, 1)], "its words come while it is off the list");
+    core.ask::<projects::Add>(json!({ "path": path })).await;
+    assert_eq!(core.last_words(thread).await, "words of 1");
+    assert_beside(&core, thread).await;
     core.stop().await;
 }
 

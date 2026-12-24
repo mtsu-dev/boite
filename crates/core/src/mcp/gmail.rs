@@ -162,7 +162,7 @@ async fn call(app: &'static App, server: &Server, asked: Value) -> Answer {
         None => {
             let ear: Ear = Arc::new(|message| deaf(&message));
             let own = app.mcp.safe.of(&server.id);
-            let to = Target { server, own, folder: "", grace: Duration::ZERO, env: None };
+            let to = Target { server, own, folder: "", grace: Duration::ZERO, env: None, agent: None };
             let link = Arc::new(Link::open(app, to, greeting(VERSIONS[0]), ear).await?);
             app.mcp.mails.0.lock().insert(server.id.clone(), (edition, link.clone()));
             link

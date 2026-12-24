@@ -17,7 +17,7 @@ use crate::{
 };
 use api::{ThreadId, Time, settings::TranscriptPolicy, threads::Thread, transcripts::Progress};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{collections::HashSet, fs, path::Path};
 
 /// Does what is due, unless that is being done. What no conversation names is packed when the person asked for it.
 pub fn start(app: &'static App, unlinked: Option<u32>) -> Progress {
@@ -170,8 +170,15 @@ fn put_away_unlinked(app: &'static App, session: &str, files: &[Seen]) -> Result
 /// Packs the files of a conversation in a folder with its name, each under its own.
 fn pack_all(folder: &Path, session: &str, files: &[Seen], contents: &mut Contents) -> Result<u64> {
     let Some(above) = files.first().and_then(|first| first.path.parent()) else { return Ok(0) };
+    let mut names = HashSet::new();
     files.iter().try_fold(0, |bytes, file| {
-        let name = file.path.strip_prefix(above).unwrap_or(&file.path).to_string_lossy().replace('\\', "/");
+        // Those of Codex are in the folder of the day each began.
+        let name = file.path.strip_prefix(above).ok().or(file.path.file_name().map(Path::new)).unwrap_or(&file.path);
+        let mut name = name.to_string_lossy().replace('\\', "/");
+        name.truncate(name.strip_suffix(".zst").unwrap_or(&name).len());
+        while !names.insert(name.clone()) {
+            name = format!("other/{name}");
+        }
         let to = format!("{session}/{name}.zst");
         let packed = pack(file, &folder.join(&to))?;
         if to.ends_with(RECORDS) {

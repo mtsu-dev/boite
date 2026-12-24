@@ -9,7 +9,10 @@ use super::{cover::Cover, launch::launch, safe::Own, session::Env};
 use crate::App;
 use address::Address;
 use agents::rpc::Fault;
-use api::mcp::{Failure, Server, Way};
+use api::{
+    ThreadId,
+    mcp::{Failure, Server, Way},
+};
 use program::Program;
 use serde_json::{Value, json};
 use std::{
@@ -101,18 +104,20 @@ pub struct Target<'a> {
     pub grace: Duration,
     /// The variables of the agent, for a server of its own file.
     pub env: Option<Arc<Env>>,
+    /// Whose agent it works for, and is held to the same bounds as.
+    pub agent: Option<ThreadId>,
 }
 
 impl Link {
     /// Starts the program of a server, or begins a session at its address, with the greeting of a client.
     pub async fn open(app: &'static App, to: Target<'_>, hello: Value, ear: Ear) -> Result<Self, Trouble> {
-        let Target { server, own, folder, grace, env } = to;
+        let Target { server, own, folder, grace, env, agent } = to;
         let way = match &server.way {
             Way::Stdio { command, args } => {
                 let given = [&server.env, &own.env];
                 let launch = launch((command, args), &given, Path::new(folder), env.as_deref());
                 let launch = launch.map_err(|text| Trouble::new(Failure::CommandMissing, text))?;
-                Line::Program(Program::start(app, launch, (folder, grace), Cover::new(app, &own), ear)?)
+                Line::Program(Program::start(app, launch, agent, (folder, grace), Cover::new(app, &own), ear)?)
             }
             Way::Http { .. } => {
                 let address = Arc::new(Address::new(app, server, &own, ear));

@@ -114,8 +114,27 @@ fn change(tx: &mut Tx, mut run: Run) -> Result<()> {
         let why = "Subagents are paused for this thread. Resume to continue.".into();
         advance::pause(&mut run, by, at, Some(why));
     }
-    let acts = advance::advance(&mut run, tx.now);
+    let mut acts = advance::advance(&mut run, tx.now);
+    for act in &mut acts {
+        if let Act::Ask { thread, .. } = act
+            && let Some(key) = begin_anew(tx, &mut run, *thread)?
+        {
+            *act = Act::Start(key);
+        }
+    }
     perform(tx, run, acts)
+}
+
+/// An execution whose conversation was put away meanwhile gets another one. Says which one that is.
+fn begin_anew(db: &Db, run: &mut Run, thread: ThreadId) -> Result<Option<String>> {
+    if !db.get::<Thread>(thread)?.archived {
+        return Ok(None);
+    }
+    let mut all = run.nodes.iter_mut().flat_map(|node| &mut node.instances);
+    let Some(one) = all.find(|one| one.thread_id == Some(thread)) else { return Ok(None) };
+    one.previous_attempts.extend(open::attempt(one));
+    (one.status, one.attempts, one.thread_id, one.started_at) = (StepStatus::Waiting, 0, None, None);
+    Ok(Some(one.key.clone()))
 }
 
 /// The row first: what stops or starts in this transaction reads it again.
@@ -271,6 +290,14 @@ pub fn has_answered(db: &Db, step: &StepOf, turn: &Turn) -> Result<bool> {
     }
     let answer = messages::answer(db, turn.id)?.unwrap_or_default();
     Ok(run.plan.steps[n].output.as_ref().is_some_and(|shape| values::shaped(&answer, shape).is_ok()))
+}
+
+/// What the agent of a step is told of it, until that is over.
+pub fn role(db: &Db, step: &StepOf, thread: ThreadId) -> Result<Option<String>> {
+    let Some(run) = db.find::<Run>(step.run)? else { return Ok(None) };
+    let place = current(&run, &step.key, thread).map(|(n, i)| (n, &run.nodes[n].instances[i]));
+    let open = place.filter(|(_, one)| matches!(one.status, StepStatus::Waiting | StepStatus::Running));
+    Ok(open.map(|(n, one)| notices::role(&run, n, one)))
 }
 
 /// The execution that this conversation works on.

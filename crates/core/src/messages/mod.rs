@@ -13,7 +13,7 @@ mod stopped;
 mod told;
 
 pub use diffs::edited;
-pub use history::{Since, excerpt, fits, so_far, tell_the_rest};
+pub use history::{Since, beside, excerpt, fits, tell_the_rest};
 pub use moves::{copy_through, move_from, remove_all, remove_former};
 pub use shown::{live, show, written};
 pub use stopped::is_command;
@@ -186,6 +186,23 @@ pub fn answer(db: &Db, turn: TurnId) -> Result<Option<String>> {
         WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text'
         GROUP BY message HAVING trim(said, char(9, 10, 13, 32)) <> '' ORDER BY message DESC LIMIT 1";
     Ok(db.one::<String>(sql, [turn])?.map(|said| said.trim().into()))
+}
+
+/// All of its messages in a turn.
+pub fn whole_answer(db: &Db, turn: TurnId) -> Result<String> {
+    let sql = "SELECT group_concat(head ->> 'text', char(10) ORDER BY message, idx)
+        FROM messages JOIN parts ON message = messages.seq
+        WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text'";
+    Ok(db.one::<Option<String>>(sql, [turn])?.flatten().unwrap_or_default())
+}
+
+/// Whether an agent said nothing more in its turn after a message.
+pub fn is_last_word(db: &Db, message: MessageId) -> Result<bool> {
+    let sql = "SELECT 1 FROM messages AS own JOIN messages AS later ON later.turn = own.turn AND later.seq > own.seq
+        JOIN parts ON message = later.seq
+        WHERE own.id = ?1 AND later.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text'
+        AND trim(head ->> 'text', char(9, 10, 13, 32)) <> '' LIMIT 1";
+    Ok(db.one::<i64>(sql, [message])?.is_none())
 }
 
 /// The first message its agent wrote in a turn.

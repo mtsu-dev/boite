@@ -4,19 +4,36 @@
 //! doors that are open to anybody read the header it adds. It counts from the end: what is before the first address
 //! that is no proxy of the owner may be a lie.
 
-use crate::{App, settings::settings};
+use crate::{App, error::log, settings::settings};
+use api::rules::Network;
 use hyper::HeaderMap;
-use std::{env, net::IpAddr};
+use std::{env, net::IpAddr, sync::Once};
+
+/// The list of the environment, which replaces the setting.
+const NAMED: &str = "BOITE_TRUSTED_PROXIES";
 
 /// The address behind the owner's proxies, when `peer` is one of them and says it.
 pub fn behind(app: &'static App, headers: &HeaderMap, peer: IpAddr) -> Option<IpAddr> {
-    let set = env::var("BOITE_TRUSTED_PROXIES").ok().filter(|set| !set.trim().is_empty());
+    let set = env::var(NAMED).ok().filter(|set| !set.trim().is_empty());
     let ours: Vec<String> = match &set {
-        Some(set) => set.split(',').map(|one| one.trim().to_string()).collect(),
+        Some(set) => named(set),
         None => app.read(|view| settings(view)).ok()?.trusted_proxies.0.into_iter().map(|one| one.0).collect(),
     };
     let passed = headers.get("x-forwarded-for").and_then(|passed| passed.to_str().ok()).unwrap_or_default();
     sender(&ours, peer, passed)
+}
+
+/// Nobody checked these, as a setting is: whoever wrote the name of a proxy is told, once, that it takes an address.
+fn named(set: &str) -> Vec<String> {
+    static TOLD: Once = Once::new();
+    let all = set.split(',').map(|one| one.trim().to_string()).filter(|one| !one.is_empty());
+    let (ours, bad): (Vec<_>, Vec<_>) = all.partition(|one| serde_json::from_value::<Network>((&**one).into()).is_ok());
+    if !bad.is_empty() {
+        TOLD.call_once(|| {
+            log!("{NAMED}: {bad:?} ignored; expected IP addresses or ranges, such as 127.0.0.1 or 10.0.0.0/8");
+        });
+    }
+    ours
 }
 
 fn sender(ours: &[String], peer: IpAddr, passed: &str) -> Option<IpAddr> {

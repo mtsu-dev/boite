@@ -15,33 +15,46 @@ use api::{
     talk::{Archived, Config, Contact, Match, Named, UnarchiveParams},
     threads::{ArchiveParams, Thread, ThreadParams},
 };
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 /// How many conversations a list has, the last to move first.
 pub const LISTED: usize = 100;
+/// Those that other agents find: the sub-agents too, but no salon of a council, which runs no agent.
+pub const LIVING: &str = "NOT archived AND data ->> 'councilId' IS NULL";
 const FOUND: usize = 20;
-const EXCERPTS: u32 = 3;
+const EXCERPTS: usize = 3;
 const EXCERPT: usize = 160;
 const WORDS: usize = 8;
 
-/// Those of this machine that a conversation may write to.
+/// Those of this machine that a conversation may write to: the last of its own project, then those of the others that
+/// are among the last of all.
 pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
     let (own, config, reach) = (db.get::<Thread>(id)?, super::config(db, id)?, reach(db, id)?);
     if own.archived || config.mode == Mode::Off {
         return Ok(vec![]);
     }
-    let sql = "WHERE NOT archived AND parent IS NULL AND id <> ?1 ORDER BY project IS ?2 DESC, updated DESC";
-    let mut found = vec![];
-    for other in db.rows::<Thread>(sql, (id, own.project_id))? {
+    let (mut near, mut others, mut seen) = (vec![], vec![], 0);
+    for other in db.rows::<Thread>(&format!("WHERE {LIVING} AND id <> ?1 ORDER BY updated DESC"), [id])? {
         let theirs = super::config(db, other.id)?;
-        if theirs.mode != Mode::Off && may_reach(&own, &config, &other, &theirs, reach).is_none() {
-            found.push(contact(db, &other, theirs)?);
-            if found.len() == LISTED {
-                break;
-            }
+        if theirs.mode == Mode::Off || may_reach(&own, &config, &other, &theirs, reach).is_some() {
+            continue;
+        }
+        seen += usize::from(theirs.remote);
+        let is_near = other.project_id == own.project_id;
+        if is_near && near.len() < LISTED {
+            near.push(contact(db, &other, theirs)?);
+        } else if !is_near && seen <= LISTED {
+            others.push(contact(db, &other, theirs)?);
+        }
+        if near.len() == LISTED && seen >= LISTED {
+            break;
         }
     }
-    Ok(found)
+    near.append(&mut others);
+    Ok(near)
 }
 
 pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
@@ -138,7 +151,7 @@ pub fn words(query: &str) -> Result<Vec<String>> {
 /// What a search reads of what was said.
 pub enum Chat {
     Open,
-    /// Another person sees it, each text as this leaves it.
+    /// Another person sees it, but for the texts that this changes: nobody hears that something was said in those.
     Veiled(fn(String) -> String),
     Closed,
 }
@@ -163,7 +176,7 @@ fn matched(
     contact: Contact,
     words: &[String],
     chat: &Chat,
-    said: &mut HashMap<String, HashMap<ThreadId, i64>>,
+    said: &mut HashMap<String, HashMap<ThreadId, Vec<i64>>>,
 ) -> Result<Option<Match>> {
     let fields = [
         ("title", Some(&contact.title)),
@@ -178,30 +191,43 @@ fn matched(
         .filter(|(_, value)| words.iter().any(|word| has(*value, word)))
         .map(|(name, _)| (*name).to_string())
         .collect();
-    let mut places = vec![];
+    let mut found = vec![];
     for word in words {
         if !said.contains_key(word) {
             let places = if matches!(chat, Chat::Closed) { HashMap::new() } else { search::said(db, word)? };
             said.insert(word.clone(), places);
         }
-        let place = contact.thread_id.thread().and_then(|thread| said[word].get(&thread));
-        if place.is_none() && !fields.iter().any(|(_, value)| has(*value, word)) {
+        let places = contact.thread_id.thread().and_then(|thread| said[word].get(&thread));
+        let its = places.map_or(Ok(vec![]), |places| excerpts(db, places, word, chat))?;
+        if its.is_empty() && !fields.iter().any(|(_, value)| has(*value, word)) {
             return Ok(None);
         }
-        places.extend(place.map(|place| (*place, word)));
+        found.extend(its.into_iter().enumerate());
     }
-    let mut excerpts = vec![];
-    places.dedup_by_key(|(place, _)| *place);
-    for (place, word) in places.into_iter().take(EXCERPTS as usize) {
-        if let Part::Text(Text { text, .. }) = messages::read(db, "seq = ?1", [place])? {
-            let text = if let Chat::Veiled(veil) = chat { veil(text) } else { text };
-            excerpts.push(around(&text, word));
-        }
-    }
+    // The last text with each of the words, then the ones before.
+    found.sort_by_key(|(turn, _)| *turn);
+    let mut once = HashSet::new();
+    found.retain(|(_, (place, _))| once.insert(*place));
+    let excerpts: Vec<_> = found.into_iter().map(|(_, (_, text))| text).take(EXCERPTS).collect();
     if !excerpts.is_empty() {
         matched.push("chat".into());
     }
     Ok(Some(Match { contact, matched, excerpts }))
+}
+
+/// What is around a word in the last texts that have it, but for those that whoever looks may not read.
+fn excerpts(db: &Db, places: &[i64], word: &str, chat: &Chat) -> Result<Vec<(i64, String)>> {
+    let mut found = vec![];
+    for place in places {
+        let Part::Text(Text { text, .. }) = messages::read(db, "seq = ?1", [place])? else { continue };
+        if !matches!(chat, Chat::Veiled(veil) if veil(text.clone()) != text) {
+            found.push((*place, around(&text, word)));
+        }
+        if found.len() == EXCERPTS {
+            break;
+        }
+    }
+    Ok(found)
 }
 
 /// The words of a text around one of them.

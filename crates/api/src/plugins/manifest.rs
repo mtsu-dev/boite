@@ -146,7 +146,7 @@ pub struct Choice {
     pub label: String,
 }
 
-/// The first words of `boite ...` that no plugin may take.
+/// The first words of `boite ...` that no plugin may take: its own commands, and what it starts itself as.
 pub const BUILT_IN: &[&str] = &[
     "help",
     "mcp",
@@ -201,6 +201,11 @@ pub const BUILT_IN: &[&str] = &[
     "agents",
     "core",
     "change",
-    "install",
+    "try",
     "host",
+    "echo",
+    "opencode",
+    "speech",
+    "desktop-hold",
+    "desktop-run",
 ];

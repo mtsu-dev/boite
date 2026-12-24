@@ -1,6 +1,6 @@
 //! A letter from one conversation to another.
 
-use super::{abroad, changed, config, directory, mail, refusal};
+use super::{abroad, changed, check_free, config, directory, mail, refusal};
 use crate::{
     contacts,
     error::{Result, refuse},
@@ -66,9 +66,7 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
     {
         return team::send(tx, api::team::SendParams { thread_id, to_thread_id: to.id, text, request_id });
     }
-    if config(tx, from.id)?.paused {
-        refuse!("coordination paused by the owner");
-    }
+    check_free(tx, from.id)?;
     if tx.caller.is_agent() {
         contacts::refuse_letter(tx, from.id, &to.core_id)?;
     }
@@ -94,10 +92,9 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
         _ => tx.now + FRESH,
     };
     let letter = Letter { reply_to, expires_at, ..letter };
-    let id = letter.id.clone();
-    turns::remember(tx, Some(&key), &id)?;
+    turns::remember(tx, Some(&key), &letter.id)?;
     post(tx, letter.clone())?;
-    Ok(letters::find(tx, &id)?.unwrap_or(letter))
+    letters::sent(tx, letter)
 }
 
 /// A letter with what its ends are now, for whoever reads it once they are gone.

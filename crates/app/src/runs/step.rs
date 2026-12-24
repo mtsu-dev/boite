@@ -145,7 +145,7 @@ impl Step<'_> {
             _ => {}
         }
         line.verdict(self.verdict);
-        if let Some(call) = self.call().filter(|_| self.failed()) {
+        if let Some(call) = self.call().filter(|_| self.failed() && self.verdict != Some(Decision::Deny)) {
             let why = match (call.status, call.exit_code) {
                 (ToolStatus::Denied, _) => set.words.say(DENIED).into(),
                 (_, Some(code)) if code != 0 => set.words.fill(EXIT_CODE, code),

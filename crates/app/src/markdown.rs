@@ -319,6 +319,30 @@ mod tests {
     }
 
     #[test]
+    fn a_box_is_that_of_its_own_item() {
+        let ctx = egui::Context::default();
+        Theme::install(&ctx);
+        let boxes = |text: &str| -> Vec<Rect> {
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let set = Setter { ctx: ui.ctx(), theme: Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
+                prose(&set, text, 300.0, Color32::WHITE, &mut Vec::new()).paint(ui.painter(), pos2(0.0, 0.0));
+            });
+            frame.textures_delta.clear();
+            let rects = frame.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) => Some(rect.rect),
+                _ => None,
+            });
+            rects.filter(|rect| rect.width() == 14.0).collect()
+        };
+        let alone = boxes("- [x] One");
+        assert_eq!(alone.len(), 1);
+        assert_eq!(boxes("- [x] One\n  - Two"), alone);
+        assert_eq!(boxes("- [x] One\n\n  - Two\n    - Three"), alone);
+        let both = boxes("- [ ] One\n  - [x] Two");
+        assert!(both.len() == 2 && both.contains(&alone[0]), "{both:?}");
+    }
+
+    #[test]
     fn only_the_last_block_of_a_growing_text_is_laid_out_again() {
         let ctx = egui::Context::default();
         Theme::install(&ctx);

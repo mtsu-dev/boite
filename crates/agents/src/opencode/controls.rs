@@ -74,7 +74,7 @@ impl Controls {
     pub fn change(&self, option: &str, value: &str) -> Result<Change, String> {
         match option {
             "mode" => Ok(Change::Mode(value.into())),
-            "model" => match value.split_once('/').filter(|(provider, _)| !provider.is_empty()) {
+            "model" => match value.split_once('/').filter(|(provider, id)| !provider.is_empty() && !id.is_empty()) {
                 Some((provider, id)) => Ok(Change::Model(json!({ "providerID": provider, "id": id }))),
                 None => Err(format!("OpenCode model must be provider/model, received {value}")),
             },

@@ -215,8 +215,11 @@ async fn write(app: &'static App, Job { thread, first, initial }: Job) -> Result
             },
         }
     };
-    if let (true, Some(branch), Some(slug)) = (thread.branch_naming_pending, &thread.branch, &said.branch) {
-        worktrees::name_branch(app, &thread, branch, slug).await?;
+    if let (true, Some(branch), Some(slug)) = (thread.branch_naming_pending, &thread.branch, &said.branch)
+        && let Err(error) = worktrees::name_branch(app, &thread, branch, slug).await
+    {
+        // The conversation has its name all the same.
+        log!("{}: its branch stays as it is called: {}", thread.id, error.problem().message);
     }
     Ok(said)
 }
@@ -275,7 +278,7 @@ fn writer_with(app: &App, db: &Db, account: &Account, model: Option<String>) -> 
         Some(model) => Some(model),
         None => small::model(db, &provider, protocol, account.id)?,
     };
-    let effort = (protocol == Protocol::Codex).then(|| "low".into());
+    let effort = matches!(protocol, Protocol::Codex | Protocol::Pi).then(|| "low".into());
     Ok(Some(Writer { provider, account: account.id, model, effort }))
 }
 

@@ -44,9 +44,9 @@ pub async fn set(ctx: Ctx, asked: SetModelParams) -> Result<ModelSet> {
         }
     };
     if let (Some(own), Some(_), true) = (&thread.model, &effort, account.id == thread.account_id)
-        && let Some(held) = models::hold(app, &account, own).await?
+        && models::hold(app, &account, own).await?.is_some()
     {
-        listed = held.models.read()?;
+        listed = app.read(|view| models::known(view, &provider, account.id))?;
     }
     let pick = pick(&thread, &account, &listed, model.as_deref(), effort)?;
     app.write_for(ctx.caller, Some(ctx.client), |tx| change(tx, source, target, &account, pick, now))

@@ -148,12 +148,13 @@ pub async fn run(app: &'static App, id: &str, stopped: &mut watch::Receiver<bool
         return Ok(None);
     }
     let code = code.flatten();
-    let why = why.unwrap_or_else(|| {
+    // One that ends well meant to, and stays down.
+    let why = why.or_else(|| {
         let code = code.map_or_else(|| "none".into(), |code| code.to_string());
         let last = said.lock().error.take().map(|error| format!(" ({error})")).unwrap_or_default();
-        format!("{id} exited with code {code}{last}")
+        (code != "0").then(|| format!("{id} exited with code {code}{last}"))
     });
-    Ok(Some(Ended { code, why: Some(why) }))
+    Ok(Some(Ended { code, why }))
 }
 
 async fn start(app: &'static App, plugin: &Installed) -> Result<Child> {

@@ -4,7 +4,7 @@ use super::{
     super::{Moved, Usage},
     checked,
     keeper::Keeper,
-    processes::{self, Told},
+    processes::{self, Port, Told},
 };
 use crate::frame::{Bounds, Process};
 use std::{
@@ -124,11 +124,13 @@ impl Group {
         let mut listed = [0_usize; MOST + 1];
         ask(&self.job, JobObjectBasicProcessIdList, &mut listed)?;
         let count = (listed[0] >> 32).min(MOST);
+        let memory: Vec<_> = listed[1..=count].iter().filter_map(|pid| memory(*pid as u32)).collect();
         Some(Usage {
             processes: times.ActiveProcesses,
             // Tenths of a microsecond.
             busy: Duration::from_nanos((times.TotalUserTime + times.TotalKernelTime) as u64 * 100),
-            memory: listed[1..=count].iter().filter_map(|pid| memory(*pid as u32)).sum(),
+            memory: memory.iter().map(|[asked, _]| asked).sum(),
+            resident: Some(memory.iter().map(|[_, resident]| resident).sum()),
         })
     }
 
@@ -202,14 +204,13 @@ impl Everyone {
         set(&self.0, JobObjectCpuRateControlInformation, &rate)
     }
 
-    /// Tells of each process that was refused memory for what they have together.
-    pub fn listen(&self, refused: impl Fn(u32) + Send + 'static) -> io::Result<()> {
+    /// Tells of each process that was refused memory for what they have together, for as long as the port is there.
+    pub fn listen(&self, refused: impl Fn(u32) + Send + 'static) -> io::Result<Port> {
         processes::hear(&self.0, move |what, pid| {
             if what == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT {
                 refused(pid);
             }
         })
-        .map(drop)
     }
 }
 
@@ -218,8 +219,8 @@ fn end(job: &OwnedHandle) {
     unsafe { TerminateJobObject(job.as_raw_handle(), 9) };
 }
 
-/// What only this process keeps in memory.
-fn memory(pid: u32) -> Option<u64> {
+/// What this process asked the system for, and what it has in the memory of the machine.
+fn memory(pid: u32) -> Option<[u64; 2]> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
     let size = size_of_val(&counters) as u32;
     // SAFETY: the handle is ours until the end of this block. The longer structure starts as the one that is expected,
@@ -233,7 +234,7 @@ fn memory(pid: u32) -> Option<u64> {
         let counters = (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>();
         checked(K32GetProcessMemoryInfo(process.as_raw_handle(), counters, size)).ok()?;
     }
-    Some(counters.PrivateUsage as u64)
+    Some([counters.PrivateUsage, counters.WorkingSetSize].map(|bytes| bytes as u64))
 }
 
 /// What counts the bytes of the disks and of the network for an agent, in the words of the contract.

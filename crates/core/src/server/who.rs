@@ -1,7 +1,7 @@
 //! Where a request comes from, and who makes it.
 
 use super::{
-    Server,
+    Body, Server,
     about::hostname,
     relay,
     sealed::{Way, is_sealed},
@@ -16,7 +16,14 @@ use crate::{
     token,
 };
 use api::core::{DeviceHello, Hello};
-use hyper::header::{AUTHORIZATION, HOST, HeaderMap, HeaderName, ORIGIN};
+use host::network::{self, Leads};
+use hyper::{
+    Response,
+    header::{
+        ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION, CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue, ORIGIN,
+        VARY,
+    },
+};
 use std::net::IpAddr;
 
 /// What this machine calls itself.
@@ -49,6 +56,7 @@ impl Server {
             host: text(headers, HOST),
             page: text(headers, ORIGIN),
             relayed: text(headers, HeaderName::from_static(relay::LINK)),
+            is_member: network::addresses().is_ok_and(|all| all.iter().any(|at| at.leads == Leads::Tailnet)),
         };
         is_sealed(&way, public.as_ref().map(|public| public.0.as_str()), &self.app.reach.own.lock())
     }
@@ -58,6 +66,18 @@ impl Server {
         let Some(origin) = headers.get(ORIGIN) else { return true };
         let Ok(origin) = origin.to_str() else { return false };
         self.serves(origin) || self.app.read(|view| Ok(group::trusts(view, origin))).unwrap_or_default()
+    }
+
+    /// A page of the owner on another address copies the pixels of a picture. Without one, the answer is another.
+    pub fn readable(&self, headers: &HeaderMap, mut answer: Response<Body>) -> Response<Body> {
+        let is_picture = |kind: &HeaderValue| kind.as_bytes().starts_with(b"image/");
+        if answer.status().is_success() && answer.headers().get(CONTENT_TYPE).is_some_and(is_picture) {
+            answer.headers_mut().append(VARY, HeaderValue::from_static("Origin"));
+            if let Some(page) = headers.get(ORIGIN).filter(|_| self.trusts(headers)) {
+                answer.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, page.clone());
+            }
+        }
+        answer
     }
 
     /// Whether a page of `origin` comes from this very machine or its app, as its owner has it.

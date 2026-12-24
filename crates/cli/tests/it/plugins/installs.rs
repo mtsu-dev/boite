@@ -102,6 +102,17 @@ async fn a_repository_is_shown_then_added_as_it_was_shown() {
         let said = boite(&folder, &["tell-tell"]).unwrap();
         assert_eq!(said == "two", is_good, "{said}");
     }
+    // Windows keeps the files of a program for a moment after it ended.
+    #[cfg(windows)]
+    {
+        use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration};
+        let held = folder.data().join("plugins/tell/installed.json");
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(held).unwrap();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+    }
     core.ask::<Uninstall>(json!({ "id": "tell" })).await;
     assert!(row(&core, "tell").await.is_none() && !folder.data().join("plugins/tell").exists());
     core.stop().await;
@@ -121,6 +132,13 @@ async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
     let mut core = online(&folder, &internet, Some(list.clone())).await;
     let state = row(&core, "tell").await.unwrap();
     assert_eq!((&state["status"], &state["availableVersion"]), (&json!("not-installed"), &json!("1.0.0")));
+
+    // Its source is asked first, which goes on when the install does not.
+    let is_looked_at = |plugin: &plugins::Plugin| plugin.updates.as_ref().is_some_and(|updates| updates.checking);
+    core.ask::<Install>(json!({ "id": "tell" })).await;
+    core.hear::<plugins::Plugin>(is_looked_at).await;
+    core.ask::<Cancel>(json!({ "id": "tell" })).await;
+    soon("it was looked at", async || row(&core, "tell").await.unwrap()["updates"]["checking"] == false).await;
 
     core.ask::<Install>(json!({ "id": "tell" })).await;
     core.hear::<plugins::Plugin>(|plugin| plugin.progress > 0.2).await;
@@ -189,7 +207,7 @@ async fn bun_comes_with_the_first_plugin_that_is_a_script() {
 async fn a_record_that_no_longer_holds_is_shown_and_can_go() {
     let folder = Folder::new();
     let core = start(&folder).await;
-    let put = |id: &str, schema: u8, providers: Value| {
+    let put = |id: &str, schema: u8, provides: Value| {
         let file = format!("plugins/{id}/{id}{EXE_SUFFIX}");
         write(&folder.data(), &file, "program");
         let platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"];
@@ -198,19 +216,26 @@ async fn a_record_that_no_longer_holds_is_shown_and_can_go() {
         });
         let manifest = json!({ "schema": schema, "id": id, "name": id, "description": "It.", "version": "1.0.0",
             "homepage": "https://example.com/it", "executable": id,
-            "artifacts": Value::from_iter(platforms), "provides": { "accountPools": { "providers": providers } } });
+            "artifacts": Value::from_iter(platforms), "provides": provides });
         let record = json!({ "schema": 1, "origin": "url", "installedAt": 1, "manifest": manifest,
             "source": { "url": "https://example.com/it", "ref": "HEAD", "commit": "c".repeat(40) } });
         write(&folder.data(), &format!("plugins/{id}/installed.json"), record.to_string());
     };
-    put("old", 0, json!(["opencode"]));
-    put("retired", 1, json!(["antigravity-cli", "opencode"]));
-    put("unknown", 1, json!(["opencode", "not-an-agent"]));
+    let pools = |providers: &[&str]| json!({ "accountPools": { "providers": providers } });
+    put("old", 0, pools(&["opencode"]));
+    put("retired", 1, pools(&["antigravity-cli", "opencode"]));
+    put("unknown", 1, pools(&["opencode", "not-an-agent"]));
+    // The name of its first command was free when it was installed.
+    let commands = ["speech", "tell-all"].map(|name| json!({ "name": name, "description": "It." }));
+    put("taken", 2, json!({ "commands": commands, "accountPools": { "providers": ["opencode"] } }));
     let old = row(&core, "old").await.unwrap();
     assert_eq!((&old["status"], &old["rejected"]["field"]), (&json!("rejected"), &json!("manifest.schema")), "{old}");
     assert_eq!(old["rejected"]["expected"], "1 or 2");
     let retired = row(&core, "retired").await.unwrap();
     assert_eq!((&retired["status"], &retired["pools"]), (&json!("installed"), &json!(["opencode"])), "{retired}");
+    let taken = row(&core, "taken").await.unwrap();
+    assert_eq!((&taken["status"], &taken["pools"]), (&json!("installed"), &json!(["opencode"])), "{taken}");
+    assert_eq!(taken["adds"]["commands"], json!(["tell-all"]), "{taken}");
     let unknown = row(&core, "unknown").await.unwrap();
     assert_eq!(unknown["rejected"]["field"], "manifest.provides.accountPools.providers[1]", "{unknown}");
 

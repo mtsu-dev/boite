@@ -342,7 +342,7 @@ pub fn is_command(typed: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMANDS, is_command, is_ours};
+    use super::{COMMANDS, is_command, is_ours, is_plugins};
     use boite_core::guide::{INCIDENTS, Words, names};
 
     /// The skills that come with Boite.
@@ -352,6 +352,8 @@ mod tests {
     fn no_plugin_takes_a_word_of_ours() {
         let words = COMMANDS.iter().map(|command| command.words.split(' ').next().unwrap());
         assert!(words.clone().all(is_ours), "{:?}", words.filter(|word| !is_ours(word)).collect::<Vec<_>>());
+        assert!(["change", "echo", "opencode", "speech"].into_iter().all(is_ours), "the program starts itself so");
+        assert!(["doctors", "install"].into_iter().all(is_plugins), "nobody else answers these");
     }
 
     #[test]

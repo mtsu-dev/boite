@@ -1,7 +1,7 @@
 //! What the agent of a conversation is told by others: every letter once, whatever it does and whatever the core does.
 
 use crate::{
-    core::{Core, Folder, git, repository, words},
+    core::{Core, Folder, commands, git, repository, words},
     mochis::born_beside,
     team::{alone, spawn, spawn_with},
 };
@@ -132,6 +132,24 @@ async fn a_letter_of_a_mochi_that_is_sent_again_is_the_same_one() {
     assert_ne!(core.ask::<talk::Send>(asked("another one", "Is it dry?")).await.id, first.id);
     let why = core.refused::<talk::Send>(asked("the same one", "Is it wet?")).await.message;
     assert!(why.contains("already used for different content"), "{why}");
+}
+
+/// One that reads "uncertain" sends its letter again.
+#[tokio::test]
+async fn a_letter_that_a_free_agent_begins_with_at_once_arrived() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [writer, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    let child = spawn(&core, writer, "it is here").await;
+    core.hear::<Finished>(|event| event.0.thread_id == writer).await;
+    let mut stands = vec![];
+    for reader in [other, child] {
+        let told = crate::talk::said(&mut core, writer, &commands([format!("send {reader} Is it dry?")])).await;
+        let said = told.lines().filter(|line| line.starts_with("status: ") || line.starts_with("error: "));
+        stands.extend(said.map(String::from));
+    }
+    assert_eq!(stands, ["status: received"; 2]);
+    core.stop().await;
 }
 
 /// How the messages of a conversation follow each other: who wrote each, and what.

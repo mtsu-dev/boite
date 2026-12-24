@@ -26,7 +26,8 @@ use tokio::{
 /// How long the processes of a conversation have to leave its folder. What they still hold goes at the next start.
 const LEAVE: Duration = Duration::from_millis(500);
 
-fn root(app: &App) -> PathBuf {
+/// Where their folders are, and all that goes with them when a core starts.
+pub fn root(app: &App) -> PathBuf {
     app.dir.join("incognito")
 }
 

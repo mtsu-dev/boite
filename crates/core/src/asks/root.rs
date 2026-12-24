@@ -6,7 +6,6 @@ use crate::{
     messages::{self, Place},
     moves,
     root::{self, line, word},
-    snooze,
     store::{Db, Tx},
     team, threads, turns,
 };
@@ -75,8 +74,7 @@ pub fn open(tx: &mut Tx, held: &root::Held) -> Result<()> {
     let head = Head { id: MessageId::new(), thread_id: thread.id, turn_id: turn.id, role, state, created_at: tx.now };
     let place = Place { message: messages::add(tx, head, &[part])?, index: 0 };
     request(tx, Held { asked, ask: held.id.clone(), place, path: None, is_root: true })?;
-    count(tx, thread.id)?;
-    snooze::end(tx, thread.id)
+    count(tx, thread.id)
 }
 
 /// The system holds this one no longer, or none of them.

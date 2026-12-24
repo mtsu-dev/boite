@@ -1,15 +1,61 @@
 //! Making room in the window of an agent, when a person or the settings want it.
 
 use super::turns;
-use crate::core::{Core, Folder, soon};
+use crate::{
+    core::{Core, Folder, script, soon},
+    providers::describe,
+};
 use api::{
     ThreadId,
     devices::{Focus, FocusParams},
     messages::{Part, Trigger},
+    questions,
     threads::{CacheSource, Compact, CompactParams, List, MarkRead, ThreadParams, Unsubscribe},
     turns::{Operation, Started, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
+
+/// A Codex. Its conversation holds as many tokens as the prompt says.
+const CODEX: &str = r#"
+answer() { printf '{"id":%s,"result":%s}\n' "$id" "$1"; }
+tell() { printf '{"method":"%s","params":{"threadId":"%s",%s}}\n' "$1" "$thread" "$2"; }
+holds() {
+    counts="{\"inputTokens\":$1,\"cachedInputTokens\":0,\"outputTokens\":0,\"totalTokens\":$1}"
+    tell thread/tokenUsage/updated "\"tokenUsage\":{\"total\":$counts,\"last\":$counts,\"modelContextWindow\":200000}"
+}
+while read -r line; do
+    id=${line#*'"id":'}
+    id=${id%%[,\}]*}
+    case "$line" in
+        *'"thread/start"'*|*'"thread/resume"'*|*'"thread/fork"'*)
+            thread=t$$
+            case "$line" in *'"thread/resume"'*) thread=${line#*'"threadId":"'}; thread=${thread%%\"*} ;; esac
+            answer "{\"thread\":{\"id\":\"$thread\"},\"model\":\"m\",\"modelProvider\":\"openai\"}" ;;
+        *'"turn/start"'*)
+            answer '{"turn":{"id":"u"}}'
+            case "$line" in *'"85000"'*) holds 85000 ;; *) holds 100000 ;; esac
+            tell turn/completed '"turn":{"id":"u","status":"completed"}' ;;
+        *'"thread/compact/start"'*)
+            answer '{}'
+            tell turn/started '"turn":{"id":"v"}'
+            tell item/completed '"turnId":"v","item":{"type":"contextCompaction","id":"c"}'
+            tell turn/completed '"turn":{"id":"v","status":"completed"}' ;;
+        *'"thread/turns/list"'*) answer '{"data":[{"id":"u"}]}' ;;
+        *'"id":'*) answer '{}' ;;
+    esac
+done"#;
+
+/// With a limit of 100 000 tokens, and background compaction.
+async fn with_codex(folder: &Folder, args: &[&str]) -> Core {
+    let program = json!([{ "kind": "file", "value": script(&folder.path().join("sums-up"), CODEX) }]);
+    let profile = json!({ "executable": program, "launch": { "args": args } });
+    let more = json!({ "protocol": "codex-appserver", "profiles": { std::env::consts::OS: profile } });
+    describe(folder, "sums-up", program, more);
+    let core = Core::start(folder).await;
+    let rule = json!({ "tokens": 100_000, "moments": ["turn-end"] });
+    core.set(json!({ "autoCompact": rule, "backgroundCompaction": true })).await;
+    core
+}
 
 async fn with_rule(core: &Core, rule: Value) {
     core.set(json!({ "autoCompact": rule })).await;
@@ -59,6 +105,29 @@ async fn a_full_window_is_compacted() {
     let messages = core.messages(thread.id).await;
     assert_eq!(json!(messages[messages.len() - 2].parts[0])["displayText"], "Compact context");
     assert_eq!(last(core.parts(thread.id).await), Trigger::Manual);
+    core.stop().await;
+}
+
+/// A person asks twice before the first one shows, or from two devices.
+#[tokio::test]
+async fn a_conversation_is_compacted_once_at_a_time() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "one").await;
+    let turn = core.prompt(thread, "/ask Which one?").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    let refused = core.refused::<Compact>(json!({ "threadId": thread })).await;
+    assert_eq!(refused.message, "this thread already has an in-flight turn");
+    assert_eq!(refused.data.unwrap()["reason"], "turn-in-flight");
+    core.reply(&asked, "this one").await;
+    core.finished(turn.id).await;
+
+    let ask = || core.attempt::<Compact>(json!({ "threadId": thread }));
+    let (one, other) = tokio::join!(ask(), ask());
+    assert!(one.is_ok() != other.is_ok(), "one of them runs");
+    core.finished(one.or(other).unwrap().id).await;
+    assert_eq!(turns(&core, thread).await.len(), 3);
     core.stop().await;
 }
 
@@ -112,6 +181,36 @@ async fn each_kind_of_conversation_can_have_its_own_rule() {
     alone(&mut core, &next).await;
     let ids = turns(&core, thread).await.into_iter().map(|turn| turn.id).collect::<Vec<_>>();
     assert_eq!((ids[0], ids[1], ids.len()), (turn.id, next.id, 3));
+    core.stop().await;
+}
+
+/// Nobody can write in a turn that does the same again.
+#[tokio::test]
+async fn a_codex_that_sums_up_beside_its_work_has_until_the_limit() {
+    let folder = Folder::new();
+    let mut core = with_codex(&folder, &[]).await;
+    let near = core.thread_with(&folder, "sums-up").await.id;
+    let full = core.thread_with(&folder, "sums-up").await.id;
+    core.turn(near, "85000").await;
+    let turn = core.turn(full, "100000").await;
+    // The one that is near its limit has rested for longer by then.
+    assert_eq!(alone(&mut core, &turn).await.thread_id, full);
+    assert_eq!((turns(&core, near).await.len(), turns(&core, full).await.len()), (1, 2));
+    assert_eq!(core.row(near).await.context.unwrap().tokens, 85_000);
+    core.stop().await;
+}
+
+/// It cannot go on in its copy in the middle of a turn, and the next one could fill what is left.
+#[tokio::test]
+async fn a_codex_takes_a_copy_before_it_is_full() {
+    let folder = Folder::new();
+    let mut core = with_codex(&folder, &["-c", "model_provider=own"]).await;
+    core.set(json!({ "autoCompact": { "tokens": 100_000, "moments": [] } })).await;
+    let thread = core.thread_with(&folder, "sums-up").await.id;
+    core.turn(thread, "85000").await;
+    let before = core.row(thread).await.session_id;
+    soon("it goes on in the copy", async || core.row(thread).await.session_id != before).await;
+    assert_eq!(turns(&core, thread).await.len(), 1, "nothing waited for it");
     core.stop().await;
 }
 

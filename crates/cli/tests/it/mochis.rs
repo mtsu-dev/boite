@@ -6,9 +6,10 @@ use crate::{
 };
 use api::{
     MochiId, ThreadId, Time, capabilities, code,
+    messages::Role,
     mochis::{
         Approve, Brain, Changed, Configure, Create, CreateAnswer, Get, GetBrain, GetConfig, GetParams, MochiParams,
-        NewSession, PutOnDesk, Save, SaveBrain, SetLimits, Snapshot, Tell, WatchState, Who,
+        NewSession, PutOnDesk, Root, Save, SaveBrain, SetLimits, SetRoot, Snapshot, Tell, WatchState, Who,
     },
     notebooks::{AddItem, CloseItem, ListItems, Note, Recall, Write},
     projects::AddCategory,
@@ -19,6 +20,7 @@ use api::{
     turns::{Finished, Operation, Turn},
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 /// A mochi that has introduced itself. What it is told goes by at once.
 pub async fn born(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadId) {
@@ -67,6 +69,17 @@ pub async fn back_later(core: Core, folder: &Folder, change: &str) -> Core {
     core.crash().await;
     folder.journal().execute_batch(change).unwrap();
     Core::start(folder).await
+}
+
+/// Has the mochis live in another folder, once no pass works in the one they have.
+pub async fn settle(core: &mut Core, path: &Path) -> Root {
+    loop {
+        match core.attempt::<SetRoot>(json!({ "path": path })).await {
+            Ok(root) => return root,
+            Err(why) => assert!(why.message.contains("once they finish"), "{why:?}"),
+        }
+        core.hear::<Changed>(|_| true).await;
+    }
 }
 
 pub async fn routine(core: &Core, id: MochiId, schedule: Value, prompt: &str) -> Routine {
@@ -381,9 +394,11 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
 
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": ["project"] });
     assert!(core.refused::<Create>(params).await.message.contains("no longer entrusted projects"));
-    let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": [] });
+    let params =
+        json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": [], "model": "echo" });
     let CreateAnswer::Asked(card) = core.ask::<Create>(params.clone()).await else { panic!("nobody was asked") };
-    assert!(matches!(&card.setting, SettingAsk::Bot { projects, .. } if projects.is_empty()));
+    let SettingAsk::Bot { projects, model, .. } = &card.setting else { panic!("{:?}", card.setting) };
+    assert!(projects.is_empty() && model == "Echo", "{model}");
     let again = core.refused::<Create>(json!({ "threadId": thread, "name": "ink" })).await;
     assert!(again.message.contains("already open") && again.data.unwrap()["field"] == "name", "{}", again.message);
     let decline = json!({ "threadId": thread, "questionId": card.question_id, "optionIds": ["refuse"], "text": null });
@@ -396,8 +411,13 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
 
     let CreateAnswer::Asked(card) = core.ask::<Create>(params.clone()).await else { panic!("nobody was asked") };
     let made = core.ask::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
-    let (_, told) = woken(&mut core, thread, Operation::Event).await;
-    assert!(told.contains("approved: the mochi \"Ink\" exists") && told.contains(&made.agent.id.to_string()), "{told}");
+    let turn = core.hear::<Finished>(|ended| ended.0.thread_id == thread).await.0;
+    let read = core.messages(thread).await;
+    let own = read.iter().find(|one| one.head.turn_id == turn.id && one.head.role == Role::User);
+    let own = crate::core::words(&own.expect("the person said so").parts);
+    let asked = "> Create the mochi \"Ink\", which runs with full access to this machine\n\napproved: the mochi";
+    let known = format!("({}); its conversation is {}, and", made.agent.id, made.thread_id.unwrap());
+    assert!(own.starts_with(asked) && own.contains(&known), "{own}");
     let again = core.refused::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
     assert!(again.message.contains("is no open mochi card of thread"), "{}", again.message);
 

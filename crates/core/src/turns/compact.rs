@@ -5,11 +5,12 @@
 //! the provider still reads the conversation [from its cache](api::threads::PromptCache). What applies is asked [when] a turn ended
 //! well, and again when that moment came, for anything can have changed by then.
 
-use super::{active, alone, check, copies, last_own, pump};
+use super::{active, alone, check, copies, last_own, pump, refuse_second};
 use crate::{
     App, accounts,
     error::{Error, Result, log, refuse},
     goals, letters,
+    providers::codex,
     settings::{compaction, limit, settings},
     store::{Db, Document, Tx},
     threads::{Slash, commands},
@@ -54,12 +55,14 @@ const LONG_ENOUGH: u32 = 3600;
 pub fn compact(tx: &mut Tx, asked: CompactParams) -> Result<Turn> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
+    // Two devices may ask at once, and each time is paid for.
+    refuse_second(tx, &thread)?;
     accounts::check_login(tx, thread.account_id)?;
     if thread.session_id.is_none() {
         let why = "this thread has no native session to compact: say something in it first";
         return Err(Error::Because(why.into(), json!({ "threadId": thread.id })));
     }
-    if needs_list(tx, &thread)? {
+    if needs_list(tx.app, tx, &thread)? {
         refuse!("this agent has not listed its commands yet");
     }
     open(tx, thread.id, "Compact context", None)
@@ -70,8 +73,8 @@ fn speaks_acp(app: &App, thread: &Thread) -> bool {
 }
 
 /// An agent of that protocol says which commands it has once its session is ready.
-fn needs_list(tx: &Tx, thread: &Thread) -> Result<bool> {
-    Ok(speaks_acp(tx.app, thread) && !Slash::is_there(tx, thread.id)?)
+pub fn needs_list(app: &App, db: &Db, thread: &Thread) -> Result<bool> {
+    Ok(speaks_acp(app, thread) && !Slash::is_there(db, thread.id)?)
 }
 
 /// What to ask an agent for that listed its commands without `/compact`.
@@ -127,13 +130,22 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     }
     match soonest(tx, &thread)? {
         Some(at) if at > tx.now => timers::set(tx, &Timer::Compact(id), at),
-        Some(_) if copies::stands_in(tx, &thread)? => Ok(()),
+        Some(_) if copies::stands_in(tx, &thread)? || makes_room(tx, &thread)? => Ok(()),
         // The time of a copy that is none any more says nothing of a turn.
         Some(_) if when(tx, &thread)?.is_none_or(|at| at > tx.now) => Ok(()),
-        Some(_) if needs_list(tx, &thread)? => Ok(()),
+        Some(_) if needs_list(tx.app, tx, &thread)? => Ok(()),
         Some(_) => open(tx, id, "Automatic compaction", Some(true)).map(drop),
         None => Ok(()),
     }
+}
+
+/// Whether the agent sums up by itself beside its work, for which it has from near the limit until there.
+fn makes_room(tx: &Tx, thread: &Thread) -> Result<bool> {
+    let provider = tx.app.providers.get(&thread.provider_id)?;
+    let rules = compaction(&settings(tx)?, thread);
+    let Some(limit) = limit(&rules).filter(|_| provider.protocol == Some(Protocol::Codex)) else { return Ok(false) };
+    let is_near = tokens(thread).is_some_and(|tokens| (near(limit)..limit).contains(&tokens));
+    Ok(is_near && codex::starts_at(tx, &provider, thread, &rules)?.is_some())
 }
 
 /// The moment to compact it, in a turn or by a copy that is ready: not while a person may go on at once.

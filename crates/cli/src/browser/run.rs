@@ -109,7 +109,7 @@ impl Boite {
         mut tab: Option<String>,
     ) -> Result<Ran> {
         let start = format!("{SCOPE}\nstart({}, {}, {})", json!(source), json!(name), json!(args));
-        let (mut next, mut sites) = (Script { start: Some(start), answers: vec![] }, BTreeSet::new());
+        let (mut next, mut sites) = (Script { start: Some(start), ..Script::default() }, BTreeSet::new());
         let over = loop {
             let told = self.act(None, Action::Script(next)).await?.value.unwrap_or_default();
             if told["over"] == true {
@@ -133,7 +133,7 @@ impl Boite {
                     }
                 }
             }
-            next = Script { start: None, answers };
+            next = Script { id: told["id"].as_str().map(String::from), start: None, answers };
         };
         if let Some(why) = over.parse {
             bail!("{name} does not parse: {why}");

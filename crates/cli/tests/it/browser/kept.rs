@@ -1,7 +1,7 @@
 //! What a browser leaves behind: recipes of an agent, videos of a tab. And what a machine without one says.
 
 use super::{Typed, pages::serve, start, start_with};
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, soon};
 use api::{browser::Status, threads::ThreadParams};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::Value;
@@ -53,6 +53,22 @@ async fn a_recipe_is_kept_once_it_has_worked() {
     assert!(recipe(&["delete", "stock"], "").await.unwrap().contains("✓ Deleted recipe stock"));
     let gone = recipe(&["run", "stock"], "").await.unwrap_err();
     assert!(gone.contains("no recipe stock on this machine"), "{gone}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_download_that_was_refused_takes_no_room() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    typed.say(&["open", "-q", &format!("{}/files", serve())]).await;
+    let huge = typed.downloads("Huge").await;
+    let refused = typed.run(&["download", "wait", &huge], "").await;
+    let refused = refused.unwrap_or_else(|error| error);
+    assert!(refused.contains("larger than 1 GiB"), "{refused}");
+    typed.say(&["click", "-q", "text=Notes"]).await;
+    let has_notes = async || typed.say(&["downloads"]).await.contains("done  21 B  notes.txt");
+    soon("the next one is kept", has_notes).await;
     core.stop().await;
 }
 

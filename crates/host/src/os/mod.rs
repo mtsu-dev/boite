@@ -59,6 +59,8 @@ pub fn program() -> io::Result<PathBuf> {
 pub enum Wish {
     /// It ends too: a person closes this one.
     Close,
+    /// It ends too: its terminal is gone. The system says so, and the shell may say it again.
+    Gone,
     /// It ends too, and is taken up when this one is back: its service is stopped.
     Stop,
     /// It goes on: its service starts again at once.
@@ -164,6 +166,7 @@ pub struct Usage {
     /// The time they have kept a processor for so far.
     pub busy: Duration,
     pub memory: u64,
+    pub resident: Option<u64>,
 }
 
 /// What a group read and wrote on the disks and over the network, or `None` where the system does not say.

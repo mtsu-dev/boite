@@ -98,13 +98,7 @@ impl Frame {
                 answer => answer,
             }
         };
-        timeout(ANSWERS_WITHIN, asked).await.with_context(|| {
-            let within = ANSWERS_WITHIN.as_secs();
-            format!(
-                "the page did not answer within {within} s; it may still be loading: wait --load domcontentloaded, then \
-                 try again"
-            )
-        })?
+        soon(asked).await
     }
 
     /// The same for as long as it takes, in the document that is there.
@@ -115,9 +109,19 @@ impl Frame {
 
     /// The element itself, for an order of the browser that takes one.
     pub async fn element(&self, target: &str) -> Result<String> {
-        let found = self.evaluate("element", &[target.into()], false).await?;
+        let found = soon(self.evaluate("element", &[target.into()], false)).await?;
         found.object_id.ok_or_else(|| anyhow!("{target} is no element"))
     }
+}
+
+pub async fn soon<T>(asked: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(ANSWERS_WITHIN, asked).await.with_context(|| {
+        let within = ANSWERS_WITHIN.as_secs();
+        format!(
+            "the page did not answer within {within} s; it may still be loading: wait --load domcontentloaded, then \
+             try again"
+        )
+    })?
 }
 
 /// Whether an order failed because the document it was for has been replaced.

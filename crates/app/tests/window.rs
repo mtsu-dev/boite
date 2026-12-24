@@ -106,13 +106,13 @@ impl Core {
         let env = put(&folder);
         let mut child = Command::new(program)
             .args(["core", "--port", "0"])
+            // The agents of this machine are real, and the core waits for the version of each before it names any.
+            .env("BOITE_HOST_AGENTS", "0")
             .envs(env)
             .env("HOME", &folder)
             .env("USERPROFILE", &folder)
             .env("BOITE_DATA_DIR", folder.join("data"))
             .env("BOITE_ECHO", "1")
-            // The agents of this machine are real, and the core waits for the version of each before it names any.
-            .env("BOITE_HOST_AGENTS", "0")
             .env("BOITE_ECHO_PACE", pace.to_string())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

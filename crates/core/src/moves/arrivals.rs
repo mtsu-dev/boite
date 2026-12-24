@@ -173,6 +173,15 @@ pub async fn give_up(app: &'static App, id: &str, reason: &str) -> Result<()> {
     })
 }
 
+/// The same, but it may begin again: a mochi comes under the name it had, however long its machine was away.
+async fn forget(app: &'static App, id: String) -> Result<()> {
+    let undone = undo(app, &id).await;
+    let _ = fs::remove_dir_all(scratch(app, &id));
+    // What stays here is taken back later.
+    app.write(|tx| if undone.is_ok() { tx.remove::<Arrival>(id).map(drop) } else { hold(tx, &id).map(drop) })?;
+    undone
+}
+
 /// A machine said nothing for long. It may be about to: then it counts from there.
 pub fn expire(tx: &mut Tx, id: String) {
     tx.then(move |app| {
@@ -180,6 +189,7 @@ pub fn expire(tx: &mut Tx, id: String) {
             let _alone = app.repositories.lock(scratch(app, &id)).await;
             let timer = serde_json::to_string(&Timer::Arrival(id.clone()));
             let over = match app.read(|view| view.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [timer?])) {
+                Ok(None) if nests::is_one(&id) => forget(app, id).await,
                 Ok(None) => give_up(app, &id, EXPIRED).await,
                 Ok(Some(_)) => Ok(()),
                 Err(error) => Err(error),

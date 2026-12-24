@@ -22,7 +22,7 @@ const QUIET: Duration = Duration::from_millis(100);
 /// How long a page that never rests is waited for.
 const RESTS_WITHIN: Duration = Duration::from_secs(1);
 /// A request that is older is not the answer to what was just done.
-const YOUNG: Duration = Duration::from_millis(1500);
+pub const YOUNG: Duration = Duration::from_millis(1500);
 
 /// Runs one action in a tab. Those that are not of one page, such as opening a tab, are for whoever holds the browser.
 pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
@@ -55,10 +55,7 @@ pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
         Action::Network { filter } => {
             let started = !tab.page().listed;
             if started {
-                tab.page.send_modify(|page| {
-                    page.listed = true;
-                    page.calls.forget();
-                });
+                tab.list_calls(true);
             }
             read(json!({ "capturing": true, "started": started, "calls": tab.page().calls.told(filter.as_deref()) }))
         }
@@ -67,7 +64,7 @@ pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
         }
         Action::NetworkDetail { call_id } => read(json!(net::detail(tab, call_id).await?)),
         Action::NetworkStop => {
-            tab.page.send_modify(|page| page.listed = false);
+            tab.list_calls(false);
             read(json!({ "capturing": false }))
         }
         Action::Dialog { decision, text } => read(tab.decides(*decision, text.as_ref())),

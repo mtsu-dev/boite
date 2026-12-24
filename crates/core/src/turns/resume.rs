@@ -20,7 +20,7 @@ use crate::{
     messages,
     mochis::{self, Source},
     store::{Db, Document, Tx},
-    team,
+    talk, tasks, team,
     timers::{self, Timer},
 };
 use agents::{Command, Outcome, Prompt};
@@ -204,9 +204,9 @@ pub fn after_cut(tx: &mut Tx, turn: &Turn, again: Again, why: &str) -> Result<()
     let recovery = Recovery { turn_id: turn.id, kind: RecoveryKind::Interrupted, resets_at: None, detail: None };
     tx.edit(turn.thread_id, |thread: &mut Thread| (thread.retry, thread.recovery) = (None, Some(recovery)))?;
     match again {
-        Again::IfAsked => Ok(()),
+        Again::Closed | Again::IfAsked => Ok(()),
         Again::AfterCrash => go_on_after(tx, turn, Cause::Crash),
-        Again::HandedOver => go_on_after(tx, turn, Cause::Restart),
+        Again::HandedOver(_) => go_on_after(tx, turn, Cause::Restart),
         Again::AfterError => {
             let failed = turn.clone();
             tx.then(move |app| drop(tokio::spawn(look_for_folder(app, failed))));
@@ -277,7 +277,8 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     }
     let turn = new_turn(thread, tx.now, Some(Operation::Resume));
     let activity = messages::activity_of(tx, cut.id)?;
-    let mut parts = vec![Part::Text(Text { activity, ..labelled(lead.into(), label) })];
+    let lead = format!("{lead}{}", tasks::reminder(tx, thread.id)?);
+    let mut parts = vec![Part::Text(Text { activity, ..labelled(lead, label) })];
     // The agent of a turn that never answered may not have heard what it was for. One that fails again is told anew.
     let again = cut.execution.operation == Some(Operation::Resume);
     if again || !messages::answered(tx, cut.id)? {
@@ -298,6 +299,8 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
         }
         parts.extend(said);
     }
+    // As when a person writes: after a stop, letters reach its agent again.
+    talk::resumed(tx, thread.id)?;
     say(tx, &turn, Role::System, &parts)?;
     queue(tx, &turn)?;
     remember(tx, Some(&key), turn.id)?;
@@ -329,7 +332,10 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
     accounts::check_login(tx, thread.account_id)?;
-    let cut = last(tx, thread.id)?.filter(|turn| turn.id == asked.turn_id && turn.status == TurnStatus::Error);
+    // One that Boite itself stopped has not failed, and can go on as well.
+    let is_offered = |turn: &Turn| thread.recovery.as_ref().is_some_and(|recovery| recovery.turn_id == turn.id);
+    let can_go_on = |turn: &Turn| turn.status == TurnStatus::Error || is_offered(turn);
+    let cut = last(tx, thread.id)?.filter(|turn| turn.id == asked.turn_id && can_go_on(turn));
     let Some(cut) = cut.filter(can_resume) else {
         let data = json!({ "field": "turnId", "threadId": thread.id, "turnId": asked.turn_id });
         return Err(Error::Because("turnId must name the latest interrupted turn of this thread".into(), data));

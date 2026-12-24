@@ -10,7 +10,7 @@ use api::mcp::{Patch, Values};
 use egui::{Rect, pos2, vec2};
 use std::collections::BTreeSet;
 
-const KEY: Text = Text("Key", "Clé");
+pub const KEY: Text = Text("Key", "Clé");
 const VALUE: Text = Text("Value", "Valeur");
 const SECRET: Text = Text("Secret", "Secret");
 const SAVED: Text = Text("Leave blank to keep the saved value.", "Laissez vide pour conserver la valeur.");

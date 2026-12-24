@@ -7,8 +7,9 @@ use crate::{
 };
 use api::{
     ThreadId,
+    messages::Role,
     providers::{SetEnabled, SetEnabledParams},
-    questions::{Asked, Question},
+    questions::{Answered, Asked, List, Question},
     talk, team,
     threads::Archive,
     turns::{Finished, Started, Turn, TurnStatus},
@@ -160,6 +161,30 @@ async fn a_switch_at_once_leaves_a_subagent_at_rest_where_it_is() {
         (&row(&core, child).await["model"], after.id, after.status),
         (&json!("large"), before, TurnStatus::Done)
     );
+    core.stop().await;
+}
+
+/// The card goes with the answer that is taken back, and what it asked with the card.
+#[tokio::test]
+async fn a_switch_is_asked_for_again_after_a_retry() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let id = core.thread_with(&folder, "lister").await.id;
+    let child = spawn(&core, id, "/pause 60000").await;
+    core.hear::<Started>(|event| event.0.thread_id == child).await;
+    let wanted = format!("thread model lister/large --thread {child} --now");
+    let first = at_once(&mut core, id, &wanted).await;
+    let asked = *core.said_by(Role::User, id).await.last().unwrap();
+    core.rewind(id, asked).await;
+    assert!(core.hear::<Answered>(|told| told.question_id == first.id).await.answer.is_none());
+
+    let turn = core.prompt(id, &commands([&wanted])).await;
+    core.finished(turn.id).await;
+    let told = said_in(&core, &turn).await;
+    assert!(!told.contains("another model request is pending"), "{told}");
+    let again = core.ask::<List>(json!({ "threadId": id })).await;
+    assert_eq!(again.len(), 1, "{told}");
+    decide(&core, &again[0], "refuse").await;
     core.stop().await;
 }
 

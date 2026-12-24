@@ -12,6 +12,7 @@
 
 mod noted;
 mod throttle;
+mod victim;
 mod words;
 
 pub use noted::{before_prompt, of, take_over};
@@ -20,6 +21,7 @@ use crate::{
     App,
     error::Result,
     logs::story,
+    resources::whole,
     turns::{Run, tell},
 };
 use agents::{Command, Prompt};
@@ -33,22 +35,21 @@ use api::{
 use host::{ChildId, Measure, Process, machine};
 use serde_json::json;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 use throttle::Throttle;
+use victim::victim;
 use words::{name, said};
 
 const MB: u64 = 1 << 20;
 /// How long the memory of what was ended takes to come back, before another one is.
 const REST: Duration = Duration::from_secs(3);
-/// How long an agent that started nothing worth ending is left alone.
-const LEFT_ALONE: Duration = Duration::from_secs(60);
+/// How long the memory has to be enough before it is forgotten what was ended.
+const CALM: Duration = Duration::from_secs(60);
 /// An agent that starts the same program again each time it is ended needs it: after so many times it keeps it, until
-/// the memory was enough for `LEFT_ALONE`.
+/// the memory was enough for `CALM`.
 const REPEATED: u8 = 3;
-/// How long, in milliseconds, an agent takes to be all there.
-const BIRTH: u64 = 3000;
 /// A conversation that uses less than this, or an eighth of the reserve, is not what fills the machine.
 const FLOOR: u64 = 256 * MB;
 
@@ -128,19 +129,6 @@ fn floor(reserve: u64) -> u64 {
     FLOOR.min(reserve / 8)
 }
 
-/// Whether a process is the agent, or what a launcher of it started at once: its real program, and its own helpers.
-fn is_agent(agent: &Measure, process: &Process) -> bool {
-    process.pid == agent.pid || process.since < agent.since + BIRTH
-}
-
-/// The heaviest process an agent started, unless all of them together are not what fills the machine.
-fn victim(agent: &Measure, excess: Excess) -> Option<&Process> {
-    let started = agent.inside.iter().filter(|it| it.ended.is_none() && !is_agent(agent, it));
-    let worth = excess.limit != Limit::Machine
-        || started.clone().map(|process| process.memory).sum::<u64>() >= floor(excess.bytes);
-    started.max_by_key(|process| process.memory).filter(|_| worth)
-}
-
 #[derive(Default)]
 pub struct Guard {
     critical: bool,
@@ -150,6 +138,8 @@ pub struct Guard {
     rests: Option<Instant>,
     /// Until when an agent is left alone.
     left_alone: HashMap<ChildId, Instant>,
+    /// Those of which it was said that they started nothing worth ending.
+    spared: HashSet<ChildId>,
     ended: HashMap<ChildId, Ended>,
     throttles: HashMap<ChildId, Throttle>,
 }
@@ -177,7 +167,9 @@ impl Guard {
             .iter()
             .filter_map(|measure| Some((runs.iter().find(|run| run.child == measure.child)?, measure)))
             .collect();
-        self.slowed(app, &agents)?;
+        if settings.memory_protection {
+            self.slowed(app, &agents)?;
+        }
         let (limits, free) = now(settings);
         let used: Vec<_> = agents.iter().map(|(_, it)| (it.child, it.load.memory)).collect();
         let state = state(&limits, used.iter().map(|(_, bytes)| *bytes), free);
@@ -197,21 +189,26 @@ impl Guard {
         if over.is_empty() {
             return Ok(());
         }
-        let inside = app.host.measure(over.iter().map(|excess| excess.child).collect()).await;
+        let parts = whole::parts(app, runs, over.iter().map(|excess| excess.child).collect()).await;
         for excess in over {
-            let run = runs.iter().find(|run| run.child == excess.child);
-            let Some((run, agent)) = run.zip(inside.iter().find(|agent| agent.child == excess.child)) else { continue };
-            let Some(process) = victim(agent, excess) else {
-                let why = "Over a memory limit, and its agent started nothing that could be ended".into();
-                let event = ("memory-guard", "memory.nothing-killable");
-                story::news(run.thread, Level::Warn, event, why, json!({ "limitMb": excess.bytes / MB }));
-                self.left_alone.insert(excess.child, now + LEFT_ALONE);
+            let Some(run) = runs.iter().find(|run| run.child == excess.child) else { continue };
+            if !parts.iter().any(|(_, part)| part.child == excess.child) {
+                continue;
+            }
+            let Some((child, process)) = victim(&parts, excess) else {
+                // It can start something at any moment, so it is looked at again soon, and spoken of once.
+                self.left_alone.insert(excess.child, now + REST);
+                if self.spared.insert(excess.child) {
+                    let why = "Over a memory limit, and its agent started nothing that could be ended".into();
+                    let event = ("memory-guard", "memory.nothing-killable");
+                    story::news(run.thread, Level::Warn, event, why, json!({ "limitMb": excess.bytes / MB }));
+                }
                 continue;
             };
             if !self.may_end(run, process, excess.limit, now) {
                 continue;
             }
-            app.host.end(excess.child, process.pid, process.since);
+            app.host.end(child, process.pid, process.since);
             let what = MemoryNews::Killed { reason: excess.limit, limit_bytes: excess.bytes };
             told(app, run, Some(process), Some(process.memory), what)?;
         }
@@ -236,11 +233,10 @@ impl Guard {
         }
         ended.limit = limit;
         ended.times += 1;
+        self.left_alone.insert(run.child, now + REST);
         if ended.times <= REPEATED {
-            self.left_alone.insert(run.child, now + REST);
             return true;
         }
-        self.left_alone.insert(run.child, now + LEFT_ALONE);
         if ended.times == REPEATED + 1 {
             let why = format!("{program} was stopped {REPEATED} times in a row and started again: it is left running");
             let event = ("memory-guard", "memory.left-running");
@@ -254,11 +250,12 @@ impl Guard {
     /// Lets go of what is over: the rests, the agents that are gone, and what was ended once the memory is enough again.
     fn forget(&mut self, now: Instant, state: MemoryState, quota: u64, used: &[(ChildId, u64)]) {
         self.left_alone.retain(|_, until| *until > now);
+        self.spared.retain(|child| state != MemoryState::Ok && used.iter().any(|(known, _)| known == child));
         self.ended.retain(|child, ended| {
             let Some((_, bytes)) = used.iter().find(|(known, _)| known == child) else { return false };
             let is_calm = state == MemoryState::Ok || ended.limit == Limit::ThreadQuota && *bytes <= quota;
             ended.calm = is_calm.then(|| ended.calm.unwrap_or(now));
-            ended.calm.is_none_or(|since| now - since < LEFT_ALONE)
+            ended.calm.is_none_or(|since| now - since < CALM)
         });
     }
 
@@ -376,25 +373,5 @@ mod tests {
         assert_eq!(who(&[(1, 300), (2, 100)], 700, &[]), [(1, Limit::Machine)]);
         assert_eq!(who(&[(1, 90), (2, 80)], 700, &[]), [], "something else fills the machine");
         assert_eq!(who(&[], 700, &[]), []);
-    }
-
-    #[test]
-    fn an_agent_is_never_what_is_ended() {
-        let process = |pid, since, mb| Process { pid, since, memory: mb * MB, ..Process::default() };
-        let agent = |inside| Measure { child: 1, pid: 10, since: 50_000, inside, ..Measure::default() };
-        let over = |limit| Excess { child: 1, limit, bytes: 800 * MB };
-        // Its launcher, then the real one, then a build and what that started.
-        let busy = agent(vec![
-            process(10, 50_000, 900),
-            process(11, 50_400, 800),
-            process(12, 60_000, 40),
-            process(13, 61_000, 300),
-        ]);
-        assert_eq!(victim(&busy, over(Limit::ThreadQuota)).map(|it| it.pid), Some(13));
-        assert_eq!(victim(&busy, over(Limit::Machine)).map(|it| it.pid), Some(13));
-        let idle = agent(vec![process(10, 50_000, 900), process(12, 60_000, 40)]);
-        assert_eq!(victim(&idle, over(Limit::Budget)).map(|it| it.pid), Some(12));
-        assert_eq!(victim(&idle, over(Limit::Machine)), None, "ending it would give nothing back");
-        assert_eq!(victim(&agent(vec![process(10, 50_000, 900)]), over(Limit::Budget)), None);
     }
 }

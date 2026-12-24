@@ -150,10 +150,11 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
     });
 }
 
-/// Refuses to go on with a turn whose account was signed out since it was asked for.
+/// Refuses to go on with a turn whose account was signed out since it was asked for, or taken from its mochi.
 pub fn can_run(tx: &mut Tx, turn: TurnId) -> Result<()> {
-    let account = tx.find::<Turn>(turn)?.map(|turn| turn.execution.account_id);
-    account.map_or(Ok(()), |account| accounts::check_login(tx, account))
+    let Some(turn) = tx.find::<Turn>(turn)? else { return Ok(()) };
+    mochis::check_turn(tx, &turn)?;
+    accounts::check_login(tx, turn.execution.account_id)
 }
 
 pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {

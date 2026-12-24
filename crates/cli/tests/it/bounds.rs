@@ -1,10 +1,14 @@
 //! What agents may not do to the machine of a person. Windows lets one program see to that for another.
 #![cfg(windows)]
 
-use crate::core::{Core, Folder, PATIENCE, soon};
+use crate::{
+    core::{Core, Folder, PATIENCE, soon},
+    mcp::Agent,
+};
 use api::{resources::MemoryState, trace};
 use host::{Bounds, Child, Host, News, Output, Spec};
-use std::{env, path::Path, time::Duration};
+use serde_json::json;
+use std::{env, fs, path::Path, time::Duration};
 use tokio::{
     sync::mpsc::UnboundedReceiver,
     time::{sleep, timeout},
@@ -53,21 +57,61 @@ async fn a_window_of_an_agent_goes_behind_that_of_a_person() {
 
 #[tokio::test]
 async fn an_agent_is_refused_more_memory_than_it_may_use() {
-    let folder = Folder::new();
-    let (host, mut notes) = holding(&folder, Bounds { each: Some(400 << 20), ..Bounds::default() }).await;
-    let asks = "try { $held = [byte[]]::new(600MB); 'it is given' } catch { 'it is refused' }";
-    for (agent, wanted) in [(None, "it is given"), (Some("agent"), "it is refused")] {
-        let (mut child, mut said) = (start(&host, agent, asks), String::new());
-        loop {
-            match timeout(PATIENCE, child.next()).await.expect("it ends") {
-                Output::Wrote { bytes, .. } => said += std::str::from_utf8(&bytes).unwrap(),
-                Output::Exited(_) | Output::Lost(_) => break,
-                _ => {}
+    let most = Some(400 << 20);
+    for all in [false, true] {
+        let bounds = Bounds { each: most.filter(|_| !all), all: most.filter(|_| all), ..Bounds::default() };
+        let folder = Folder::new();
+        let (host, mut notes) = holding(&folder, bounds).await;
+        let asks = "try { $held = [byte[]]::new(600MB); 'it is given' } catch { 'it is refused' }";
+        for (agent, wanted) in [(None, "it is given"), (Some("agent"), "it is refused")] {
+            let (mut child, mut said) = (start(&host, agent, asks), String::new());
+            loop {
+                match timeout(PATIENCE, child.next()).await.expect("it ends") {
+                    Output::Wrote { bytes, .. } => said += std::str::from_utf8(&bytes).unwrap(),
+                    Output::Exited(_) | Output::Lost(_) => break,
+                    _ => {}
+                }
             }
+            assert_eq!(said.trim(), wanted);
         }
-        assert_eq!(said.trim(), wanted);
+        assert_eq!(news(&mut notes).await, News::Refused { whose: "agent".into(), all });
+        host.stop().await;
     }
-    assert_eq!(news(&mut notes).await, News::Refused { whose: "agent".into(), all: false });
+}
+
+/// What a test suite does to the programs it started: it ends the job it put them in.
+const NESTED: &str = "$jobs = Add-Type -PassThru -Name Jobs -MemberDefinition '
+[DllImport(\"kernel32\")] public static extern IntPtr CreateJobObjectW(IntPtr a, IntPtr b);
+[DllImport(\"kernel32\")] public static extern int AssignProcessToJobObject(IntPtr job, IntPtr process);
+[DllImport(\"kernel32\")] public static extern int TerminateJobObject(IntPtr job, uint code);'
+$job = $jobs::CreateJobObjectW([IntPtr]::Zero, [IntPtr]::Zero)
+$ping = Start-Process ping -ArgumentList '-n 1002 127.0.0.1' -PassThru -NoNewWindow
+$null = $jobs::AssignProcessToJobObject($job, $ping.Handle)
+while (!(Test-Path $env:ENDS)) { Start-Sleep -Milliseconds 50 }
+$null = $jobs::TerminateJobObject($job, 9)
+Start-Sleep 1000";
+
+#[tokio::test]
+async fn a_process_that_a_job_of_an_agent_ends_is_seen_to_end() {
+    let folder = Folder::new();
+    let (host, _notes) = holding(&folder, Bounds::default()).await;
+    let ends = folder.path().join("ends");
+    let agent = start(&host, Some("agent"), &NESTED.replace("$env:ENDS", &format!("'{}'", ends.display())));
+    let ping = async || {
+        let inside = host.measure(vec![agent.id]).await.remove(0).inside;
+        inside.into_iter().find(|one| one.program.to_lowercase().ends_with("ping.exe"))
+    };
+    soon("it runs", async || ping().await.is_some_and(|ping| ping.ended.is_none())).await;
+    fs::write(ends, "").unwrap();
+    let mut code = None;
+    soon("it ended", async || {
+        code = ping().await.and_then(|ping| ping.ended).map(|ended| ended.code);
+        code.is_some()
+    })
+    .await;
+    assert_eq!(code, Some(9));
+    assert!(ping().await.is_none(), "that is told once");
+    agent.kill(Duration::ZERO);
     host.stop().await;
 }
 
@@ -127,10 +171,10 @@ async fn an_agent_hears_why_it_was_refused_memory() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let cap = serde_json::json!({ "threadMemoryCapMb": 400 });
+    let cap = json!({ "threadMemoryCapMb": 400 });
     core.call::<api::settings::Set>(cap.as_object().unwrap().clone()).await;
     let hog = folder.path().join("hog.ps1");
-    std::fs::write(&hog, "try { $held = [byte[]]::new(800MB) } catch { 'no' }; Start-Sleep 5").unwrap();
+    fs::write(&hog, "try { $held = [byte[]]::new(800MB) } catch { 'no' }; Start-Sleep 5").unwrap();
     let run = format!("/alone\n/run powershell -NoProfile -ExecutionPolicy Bypass -File {}", hog.display());
     let turn = core.prompt(thread.id, &run).await;
     let told = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure).await;
@@ -143,5 +187,69 @@ async fn an_agent_hears_why_it_was_refused_memory() {
         said.contains("[Boite memory guard] An allocation was refused") && said.trim().ends_with("and now?"),
         "{said}"
     );
+    core.stop().await;
+}
+
+/// More than an agent may have here. How a program stands with the processors would not tell: it has that of whoever
+/// started it, and a machine may start its tests low.
+const ASKS: &str = "try { [byte[]]::new(800MB).Length } catch { 'refused' }";
+
+/// A server that writes down what it was given, and greets whoever does.
+const HELD: &str = r#"ASKS | Out-File -Encoding ascii $env:LOG
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+    if ($line -notmatch '"id":(\d+)') { continue }
+    $result = '{"protocolVersion":"2025-06-18","capabilities":{}}'
+    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":' + $Matches[1] + ',"result":' + $result + '}')
+}"#;
+
+/// Its windows and its sound are held with it, for one flag brings all of them.
+#[tokio::test]
+async fn what_boite_starts_for_an_agent_is_held_as_the_agent_is() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    core.ask::<api::settings::Set>(json!({ "threadMemoryCapMb": 400 })).await;
+    let thread = core.thread(&folder).await;
+    let (script, log) = (folder.path().join("held.ps1"), folder.path().join("held.log"));
+    fs::write(&script, HELD.replace("ASKS", &format!("$({ASKS})"))).unwrap();
+    let words = json!(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script]);
+    let server = json!({ "name": "Held", "transport": "stdio", "command": "powershell", "args": words,
+        "scope": "global", "projectIds": [], "enabled": true, "env": { "LOG": log } });
+    core.ask::<api::mcp::Save>(server).await;
+    let agent = Agent::new(&mut core, thread.id).await;
+    let hello = json!({ "protocolVersion": "2025-06-18", "capabilities": {} });
+    let answer = agent.ask("held", "initialize", hello).await;
+    let given = fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(given.trim(), "refused", "{answer}");
+
+    let words = ["powershell", "-NoProfile", "-Command", ASKS];
+    let asked = json!({ "threadId": thread.id, "command": words, "cwd": thread.cwd });
+    let program = core.ask::<api::desktop::Run>(asked).await.app;
+    let mut said = String::new();
+    let says = async || {
+        said = fs::read_to_string(&program.log).unwrap();
+        !said.trim().is_empty()
+    };
+    soon("a program of its desktop says what it was given", says).await;
+    assert_eq!(said.trim(), "refused");
+    core.stop().await;
+}
+
+/// Its number is that of the task manager of the system. The limits count what it asked for, touched or not.
+#[tokio::test]
+async fn what_an_agent_asked_for_and_never_touched_is_not_shown() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let hog = folder.path().join("hog.ps1");
+    fs::write(&hog, "$held = [byte[]]::new(800MB); Start-Sleep 1004").unwrap();
+    let run = format!("/run powershell -NoProfile -ExecutionPolicy Bypass -File {}", hog.display());
+    let turn = core.prompt(thread.id, &run).await;
+    let counted = async || core.call::<api::resources::Memory>(api::Empty {}).await.agent_bytes;
+    soon("it asked for all of it", async || counted().await > 800 << 20).await;
+    let all = core.call::<api::resources::List>(api::Empty {}).await;
+    let shown = all.iter().find(|one| one.thread_id == thread.id).unwrap().load.memory_bytes;
+    assert!((1 << 20..600 << 20).contains(&shown), "{shown}");
+    core.call::<api::resources::KillTree>(api::threads::ThreadParams { thread_id: thread.id }).await;
+    core.finished(turn.id).await;
     core.stop().await;
 }

@@ -15,6 +15,7 @@ use super::{
 };
 use crate::{
     error::{Result, log, refuse},
+    moves,
     store::{Db, Document, Tx, View},
     threads,
     timers::{self, Timer},
@@ -109,9 +110,10 @@ pub fn rested(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     if !said.iter().any(|one| one.by_user) {
         return Nights { until: due, tried: due, ..nights }.put(tx, id);
     }
-    // Looked at again once it rests, or once the pass that runs is over.
+    // Looked at again once it rests, or once the pass that runs is over. One that is moving takes its files along.
     let another = "SELECT 1 FROM passes WHERE data ->> '$.purpose.Tidy' IS NOT NULL";
-    if is_held(tx, mochi)? || tx.one::<i64>(another, [])?.is_some() {
+    let is_leaving = moves::leaving(tx, mochi.thread())?.is_some();
+    if is_leaving || is_held(tx, mochi)? || tx.one::<i64>(another, [])?.is_some() {
         return Ok(());
     }
     Nights { tried: due, ..nights }.put(tx, id)?;

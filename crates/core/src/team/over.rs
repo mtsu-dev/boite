@@ -91,11 +91,15 @@ pub fn back(tx: &mut Tx, child: ThreadId) -> Result<bool> {
     Ok(true)
 }
 
-/// The last core may have left before it put some of them away, or have been one that kept them all.
+/// The last core may have left before it put some of them away, or have been one that kept them all. That can be
+/// thousands to look at, and whoever changes anything waits for each change.
 pub fn sweep(app: &'static App) -> Result<()> {
-    app.write(|tx| {
-        let open = "SELECT id FROM threads WHERE parent IS NOT NULL AND NOT archived";
-        tx.all(open, [], |row| row.get(0))?.into_iter().for_each(|id| tx.look_at(id));
-        Ok(())
+    let open = "SELECT id FROM threads WHERE parent IS NOT NULL AND NOT archived";
+    let open = app.read(|view| view.all(open, [], |row| row.get::<_, ThreadId>(0)))?;
+    open.chunks(50).try_for_each(|some| {
+        app.write(|tx| {
+            some.iter().for_each(|id| tx.look_at(*id));
+            Ok(())
+        })
     })
 }

@@ -4,7 +4,9 @@
 //! It stays where it is and the conversation says so, once. It goes on as soon as the mochi [may](release) begin turns.
 
 use super::{
-    Mochi, household, of_thread, schedule,
+    Mochi,
+    allowed::may_go_on,
+    household, of_thread, schedule,
     wakes::{is_spent, remark, spent_today},
 };
 use crate::{
@@ -53,7 +55,8 @@ impl Document for Held {
 /// Why a mochi begins no turn, what sets it free, and when that comes by itself.
 fn why(tx: &Tx, mochi: &Mochi) -> Result<Option<(String, String, Option<Time>)>> {
     let (name, thread) = (mochi.name(), mochi.thread());
-    let provider = tx.app.providers.get(&tx.get::<Thread>(thread)?.provider_id)?;
+    let row = tx.get::<Thread>(thread)?;
+    let provider = tx.app.providers.get(&row.provider_id)?;
     let (why, after) = match mochi.profile.own.status {
         Standing::Archived => (format!("{name} is archived"), "It will not run.".into()),
         Standing::Paused => (format!("{name} is paused"), format!("It runs once {name} resumes.")),
@@ -66,6 +69,10 @@ fn why(tx: &Tx, mochi: &Mochi) -> Result<Option<(String, String, Option<Time>)>>
                 "It runs once {} is turned on in Settings > Providers, or {name} moves to another model.",
                 provider.name
             ),
+        ),
+        Standing::Active if !may_go_on(tx, &row)? => (
+            format!("{name} may no longer use its account or its model"),
+            format!("It runs once {name} may again, or moves to another model."),
         ),
         Standing::Active if is_spent(tx, mochi)? => {
             let (spent, budget) = (spent_today(tx.app, tx, thread, tx.now)?, mochi.config().daily_budget_usd);

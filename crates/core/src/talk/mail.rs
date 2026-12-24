@@ -159,6 +159,10 @@ pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
     let is_open = |letter: &Letter| {
         matches!(letter.status, LetterStatus::Queued | LetterStatus::Received | LetterStatus::Uncertain)
     };
+    // What is said of another letter says nothing of this one, which is asked about again.
+    if receipt.id != id {
+        return Ok(());
+    }
     let Some(before) = letters::find(tx, id)?.filter(is_open) else { return Ok(()) };
     let after = stood(&before, receipt);
     if after != before {
@@ -238,7 +242,6 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
             return Ok(receipt(app, known));
         }
         let to = letter.to.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
-        let to = to.filter(|to| to.parent_thread_id.is_none());
         let Some(to) = to else { refuse!("recipient is unavailable or coordination is disabled") };
         if let Some(why) = refusal(tx, &to, machine)? {
             refuse!("{why}");

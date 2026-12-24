@@ -34,6 +34,8 @@ pub const AHEAD: usize = 32 << 20;
 const ASIDE: usize = 1 << 20;
 /// How long a child has to end by itself when the host is told to stop.
 const GRACE: Duration = Duration::from_secs(2);
+/// How long the host waits for them in all. Not even a kill ends one that waits for a folder on a machine that is gone.
+const LAST: Duration = Duration::from_secs(6);
 /// How long children go on with nothing to say and no core to say it to. `BOITE_HOST_ALONE` gives another number of
 /// seconds. `BOITE_KEEPER=0` gives none: a person who sets it wants nothing to outlive its core.
 const ALONE: Duration = Duration::from_secs(60 * 60);
@@ -57,7 +59,7 @@ pub async fn run(dir: &Path) -> Result<()> {
         core: None,
         cores: 0,
         last,
-        stopping: false,
+        stopped: None,
         events,
         keeper,
     };
@@ -65,7 +67,8 @@ pub async fn run(dir: &Path) -> Result<()> {
     host.connect(tokio::time::timeout(Duration::from_secs(10), listener.accept()).await??);
     while host.is_needed() {
         tokio::select! {
-            core = listener.accept() => host.connect(core?),
+            // The next core waits for a host of its own.
+            core = listener.accept(), if host.stopped.is_none() => host.connect(core?),
             () = orphans.ended() => orphans.bury(&host.running().map(|child| child.status.pid).collect::<Vec<_>>()),
             Some(news) = notes.recv() => host.tell(news, Bytes::new()),
             Some(event) = inbox.recv() => match event {
@@ -78,9 +81,11 @@ pub async fn run(dir: &Path) -> Result<()> {
                 Event::Hushed(child) => host.hushed(child),
                 Event::Exited(child, exit) => host.exited(child, exit),
             },
-            () = sleep_until((host.last + alone).into()), if host.core.is_none() && !host.stopping => host.stop(),
+            () = sleep_until((host.last + alone).into()), if host.core.is_none() && host.stopped.is_none() => host.stop(),
+            () = sleep_until((host.stopped.unwrap_or(host.last) + LAST).into()), if host.stopped.is_some() => break,
         }
     }
+    host.keeper.end();
     Ok(())
 }
 
@@ -128,7 +133,8 @@ struct Host {
     cores: u64,
     /// When there was a core for the last time, or a child wrote.
     last: Instant,
-    stopping: bool,
+    /// When it was told to stop.
+    stopped: Option<Instant>,
     events: mpsc::Sender<Event>,
     keeper: os::Keeper,
 }
@@ -136,8 +142,8 @@ struct Host {
 impl Host {
     fn is_needed(&self) -> bool {
         // A child that ended has a last word for the next core, until a core forgets it.
-        let children = self.children.values().any(|child| child.is_running() || !self.stopping);
-        children || self.core.is_some() && !self.stopping
+        let goes_on = self.stopped.is_none();
+        self.children.values().any(|child| child.is_running() || goes_on) || self.core.is_some() && goes_on
     }
 
     fn running(&self) -> impl Iterator<Item = &Child> {
@@ -246,12 +252,12 @@ impl Host {
     }
 
     fn stop(&mut self) {
-        self.stopping = true;
+        self.stopped.get_or_insert_with(Instant::now);
         self.running().for_each(|child| child.group.kill(GRACE));
     }
 
     fn spawn(&mut self, id: ChildId, spec: &Spec) -> Result<u32> {
-        ensure!(!self.stopping, "Boite is closing");
+        ensure!(self.stopped.is_none(), "Boite is closing");
         let own = if spec.program.is_empty() { os::program()? } else { spec.program.clone().into() };
         let mut command = Command::new(own);
         command.args(&spec.args);
@@ -338,8 +344,9 @@ impl Host {
 
     /// Looks at every process there is, which takes a while: no child waits for it.
     fn measure(&self, inside: Vec<ChildId>, traffic: bool) {
-        let running = self.children.iter().filter(|(_, child)| child.is_running());
-        let groups: Vec<_> = running.map(|(id, child)| (*id, child.group.clone())).collect();
+        // One that is over still says how those in it ended, until it is forgotten.
+        let asked = self.children.iter().filter(|(id, child)| child.is_running() || inside.contains(id));
+        let groups: Vec<_> = asked.map(|(id, child)| (*id, child.group.clone())).collect();
         let events = self.events.clone();
         spawn_blocking(move || {
             let table = Table::read();
@@ -357,7 +364,7 @@ impl Host {
 
     fn measured(&mut self, seen: Vec<Seen>) {
         let measure = |Seen { child: id, usage, inside, moved }| {
-            let child = self.children.get_mut(&id).filter(|child| child.is_running())?;
+            let child = self.children.get_mut(&id)?;
             let load = child.load(usage?);
             let since = child.since.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
             let [disk, network] = moved.map(|moved| child.traffic(moved)).unwrap_or_default();

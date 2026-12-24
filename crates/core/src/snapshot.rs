@@ -5,6 +5,7 @@
 //! nobody sees there. No filter runs: what one converts has no copy, only [a mark](Mark) that says whether it changed.
 
 mod endings;
+mod listed;
 
 use crate::{
     disk,
@@ -14,6 +15,7 @@ use crate::{
 };
 use api::ThreadId;
 use endings::endings;
+use listed::listed;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -100,11 +102,12 @@ pub struct Repository {
     ours: bool,
 }
 
-/// Refuses to keep copies of a folder outside git that has more in it than the work of anybody.
-pub fn refuse_vast(folder: &Path, copies: &Path) -> Result<()> {
+/// Refuses to keep copies of a folder that has more in it than the work of anybody, which git may say of one `in_git`.
+pub fn refuse_vast(folder: &Path, copies: &Path, in_git: bool) -> Result<()> {
     // Each copy would hold those before it, and the journal would go back with the files.
     let is_around_us = copies.starts_with(folder);
-    if is_around_us || folder.parent().is_none() || env::home_dir().is_none_or(|home| home.starts_with(folder)) {
+    let is_vast = || folder.parent().is_none() || env::home_dir().is_none_or(|home| home.starts_with(folder));
+    if is_around_us || !in_git && is_vast() {
         refuse!("{} holds too much to keep a copy.", folder.display());
     }
     Ok(())
@@ -123,7 +126,7 @@ impl Repository {
 
     /// One of ours, kept in `copies`, for a folder that is in none.
     pub async fn own(folder: &Path, copies: &Path) -> Result<Self> {
-        refuse_vast(folder, copies)?;
+        refuse_vast(folder, copies, false)?;
         let store = copies.join(token::hash(&*folder.to_string_lossy()));
         let git = Git::at(folder).with_store(store.clone());
         if !fs::try_exists(store.join("HEAD")).await? {
@@ -132,6 +135,9 @@ impl Repository {
             git.run(["init", "--quiet", "--template="]).await?;
             // Every file comes back as it was, whatever the person has git do to line endings.
             git.run(["config", "core.autocrlf", "false"]).await?;
+            // The person has not said what is no work of anybody, and secrets are not copied.
+            fs::create_dir_all(store.join("info")).await?;
+            fs::write(store.join("info").join("exclude"), "node_modules\n.boite\n.env*\n").await?;
         }
         Self::with_index(git, folder.into(), store, String::new(), true).await
     }
@@ -166,8 +172,7 @@ impl Repository {
     pub async fn snapshot(&self) -> Result<Snapshot> {
         // Left by a git that was killed.
         let _ = fs::remove_file(self.store.join("boite").join("index.lock")).await;
-        let changed = ["ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"];
-        let changed = self.git.run(changed).await?;
+        let changed = listed(&self.git, self.ours).await?;
         let converted = self.converted(&changed).await?;
         let (mut folders, mut files, mut large, mut bytes) = (vec![], vec![], BTreeMap::new(), 0);
         // A name with a slash at the end is another repository.

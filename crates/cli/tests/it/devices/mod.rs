@@ -341,6 +341,15 @@ async fn whoever_tries_too_often_is_refused_and_nobody_else() {
     assert_eq!(from("203.0.113.7").await.unwrap(), 429);
     assert_eq!(from("203.0.113.8").await.unwrap(), 4001);
     assert_eq!(knock(&address, &format!("Host: {address}")), 4001, "this machine never waits");
+    // A proxy that does not say whom it brings brings everybody.
+    let unnamed = || {
+        let address = address.clone();
+        spawn_blocking(move || knock(&address, "Host: box.example"))
+    };
+    for _ in 0..5 {
+        let tries: JoinSet<_> = (0..5).map(|_| unnamed()).collect();
+        assert!(tries.join_all().await.into_iter().all(|code| code.unwrap() == 4001));
+    }
     core.stop().await;
 }
 

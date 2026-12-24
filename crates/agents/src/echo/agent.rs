@@ -254,7 +254,9 @@ impl Agent {
             "/wake" => {
                 let (seconds, prompt) = rest.split_once(' ').unwrap_or((rest, ""));
                 let input = json!({ "delaySeconds": seconds.parse::<u64>().unwrap_or(60), "prompt": prompt });
-                say(&Output::Tool(Box::new(Tool { status: ToolStatus::Done, ..call(id, "ScheduleWakeup", input) })));
+                let output = Some(format!("Next wakeup scheduled (in {seconds}s)."));
+                let asks = call(id, "ScheduleWakeup", input);
+                say(&Output::Tool(Box::new(Tool { status: ToolStatus::Done, output, ..asks })));
             }
             "/tool" => {
                 let shell = call(id, "Shell", json!({ "command": format!("echo {rest}") }));

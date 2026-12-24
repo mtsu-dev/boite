@@ -1,10 +1,10 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, awaits_its_work, far, is_held, post, view};
+use super::{Given, Left, Parent, awaits_its_work, is_held, paused, post, view};
 use crate::{
     App, asks, background, contacts, council, drafts,
     error::{Result, log},
-    letters, mochis,
+    group, letters, mochis,
     store::{Document, Tx},
     timers::{self, Timer},
     turns, words, workflows, worktrees,
@@ -12,6 +12,7 @@ use crate::{
 use api::{
     ThreadId, Time, TurnId,
     letters::{LetterStatus, Origin},
+    team::{FolderState, OwnFolder, PauseOrigin},
     threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread, ThreadStatus},
     turns::{Execution, Operation, Turn, TurnStatus},
 };
@@ -138,8 +139,8 @@ async fn look(app: &'static App, turn: TurnId) -> Result<()> {
         let given = Given { left: Some(left), ..Given::of(tx, thread.id)? };
         given.put(tx, thread.id)?;
         tell(tx, &turn, &thread)?;
-        // A machine that has its parent waits to hear what became of the worktree.
-        far::stir(tx, thread.id)
+        // Whoever waits for it waits to hear what became of the worktree too, also where nothing is told.
+        Parent::of(tx, &thread)?.map_or(Ok(()), |parent| parent.sees(tx, thread.id))
     })
 }
 
@@ -168,9 +169,12 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     {
         return Ok(());
     }
-    // Whoever stopped all of it knows.
+    // Whoever stopped all of it knows, or put it away. Where a core was closed instead, no parent does.
     let knows = match &parent {
-        Parent::Here(parent) => parent.archived || is_held(tx, parent)?,
+        Parent::Here(parent) => {
+            let is_cut = matches!(paused(tx, parent.id)?, Some((PauseOrigin::Restart, _)));
+            parent.archived || child.archived || !is_cut && is_held(tx, parent)?
+        }
         Parent::Elsewhere(guest) => guest.silent.is_some_and(|at| turn.queued_at <= at),
     };
     if turn.status == TurnStatus::Stopped && knows {
@@ -192,11 +196,17 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
         None => {
             let status = serde_json::to_value(turn.status)?;
             let head = format!("{title}: {}", status.as_str().unwrap_or_default());
-            (head, folder.map(|folder| format!("\n{}", folder.line())).unwrap_or_default())
+            let tail = |folder: OwnFolder| match &parent {
+                Parent::Elsewhere(_) if folder.state == FolderState::Kept => {
+                    format!("\n{} It is on {}, where the branch stays.", folder.line(), group::own_name())
+                }
+                _ => format!("\n{}", folder.line()),
+            };
+            (head, folder.map(tail).unwrap_or_default())
         }
     };
     let room = LONGEST.saturating_sub(head.chars().count() + tail.chars().count() + 1);
-    let answer = view::start(&view::answer(tx, turn)?, turn, room);
+    let answer = view::start(tx, &view::answer(tx, turn)?, turn, room)?;
     let text = format!("{head}\n{answer}{tail}");
     let mut letter = parent.letter(tx, format!("result:{}", turn.id), Origin::Result, child, text)?;
     letter.checkpoint = awaits_its_work(child).then_some(true);
@@ -256,7 +266,7 @@ fn interrupted(tx: &mut Tx, child: &Thread, names: String, reason: Interruption,
     let words = reason.words();
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
-    let Some(turn) = turns::last(tx, id)? else { return Ok(()) };
+    let Some(turn) = turns::last_work(tx, id)? else { return Ok(()) };
     let Given { step, council, .. } = Given::of(tx, id)?;
     if let Some(council) = council {
         return council::through(tx, council, id, Some("its background work ended without waking it".into()));

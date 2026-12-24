@@ -22,7 +22,7 @@ use asks::Card;
 pub use launch::{address, launch};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, mem::take};
+use std::{collections::BTreeMap, mem::take, time::Duration};
 
 /// Its one model, as the gateway names it.
 pub const ROUTE: &str = "opencode_go/deepseek-v4.1-flash";
@@ -31,6 +31,8 @@ pub const EFFORTS: [&str; 4] = ["off", "low", "high", "max"];
 const MOST: &str = "max";
 /// What its window holds.
 const WINDOW: u64 = 1_000_000;
+/// How long it has to answer each thing that comes before a turn.
+const ANSWERS: Duration = Duration::from_secs(30);
 /// How the server that Boite speaks to calls itself.
 const SERVER: &str = "deepseek-harness-sdk-runtime";
 
@@ -363,6 +365,12 @@ impl Codec for Dsh {
 
     fn is_spent(&self) -> bool {
         self.state == State::Spent
+    }
+
+    fn unanswered(&self) -> Option<(String, Duration)> {
+        let waits = matches!(self.state, State::Opening | State::Starting);
+        let asked = self.rpc.unanswered().next().filter(|_| waits)?;
+        Some((format!("dsh did not answer {}", asked.method()), ANSWERS))
     }
 
     /// Nothing stops a summary.

@@ -31,13 +31,11 @@ use crate::{
     projects,
     settings::settings,
     store::{Db, Row, Tx, View},
-    threads as conversations,
-    timers::{self, Timer},
-    workflows,
+    threads as conversations, workflows,
 };
 use api::{
     Json, ThreadId, Time, TurnId,
-    team::{Child, FolderState, Machine},
+    team::{Child, Machine},
     threads::{Thread, ThreadStatus},
     turns::TurnStatus,
 };
@@ -319,15 +317,8 @@ fn admit_guest(db: &Db, from: &Member, guest: &Guest) -> Result<()> {
 /// How a child here stands, as its parent elsewhere is to see it.
 fn state(view: &View, guest: &Guest) -> Result<State> {
     let thread = view.get::<Thread>(guest.id)?;
-    let Child { thread: row, last_turn, result, needs_input, mut worktree, .. } = super::view::member(view, &thread)?;
+    let Child { thread: row, last_turn, result, needs_input, worktree, .. } = super::view::member(view, &thread)?;
     let project = projects::of(view, &thread)?.map(|project| project.name);
-    if let (Some(own), Some(turn)) = (&mut worktree, &last_turn)
-        && own.state == FolderState::Kept
-        && timers::is_set(view, &Timer::Result(turn.id))?
-    {
-        // Nobody looked yet at what the turn left there.
-        own.state = FolderState::Active;
-    }
     let restarting = thread.retry.is_some() && last_turn.as_ref().is_some_and(|turn| turn.finished_at.is_some());
     let workflow_stop = steps::ended(view, guest)?;
     let reports_watch_changes = true;

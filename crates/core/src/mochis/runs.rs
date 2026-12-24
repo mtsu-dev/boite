@@ -3,7 +3,7 @@
 use super::{Mochi, called, folder, routines, words::capped};
 use crate::{
     disk,
-    error::Result,
+    error::{Result, refuse},
     store::{Tx, View},
 };
 use api::{
@@ -84,7 +84,16 @@ pub fn list(view: &View, asked: CheckpointsParams) -> Result<Vec<Checkpoint>> {
         })
     };
     let runs = match asked.routine_id {
-        Some(routine) => of(&mochi.brain, routine).into_iter().take(SHOWN).collect(),
+        Some(routine) => {
+            let runs = of(&mochi.brain, routine);
+            if runs.is_empty() && !names.iter().any(|own| own.id == routine) {
+                refuse!(
+                    "agents.checkpoints.routineId: {routine} is no routine of {}; boite mochi routines lists them",
+                    mochi.name()
+                );
+            }
+            runs.into_iter().take(SHOWN).collect()
+        }
         None => {
             let folders = fs::read_dir(mochi.brain.join(FOLDER)).into_iter().flatten().flatten();
             let routines = folders.filter_map(|folder| folder.file_name().to_str()?.parse().ok());

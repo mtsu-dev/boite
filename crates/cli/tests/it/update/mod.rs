@@ -245,7 +245,7 @@ async fn answer(core: &mut Core, thread: &threads::Thread, text: &str) {
 #[tokio::test]
 async fn a_release_that_is_not_right_is_never_started() {
     let place = Installed::new().await;
-    let mut core = place.start(&[], &[]).await;
+    let core = place.start(&[], &[]).await;
     let (fine, other) = (about(NEW), about("3.0.9"));
     let program: (&str, &[u8]) = ("boite-core", b"#!/bin/sh\n");
     let packs: [(&Files, &str); 5] = [
@@ -266,9 +266,8 @@ async fn a_release_that_is_not_right_is_never_started() {
             place.offer("stable", NEW, JOURNAL, &sign(&key(8), b"another"));
         }
         assert_eq!(status(&core, true).await.version.as_deref(), Some(NEW));
-        core.heard();
         install(&core, NEW).await;
-        until(&mut core, Phase::Error).await;
+        soon("it fails", async || status(&core, false).await.phase == Phase::Error).await;
         stands(&core, why).await;
         if why.contains("full") {
             fs::remove_file(part).unwrap();

@@ -2,16 +2,17 @@
 
 use crate::{
     core::{Folder, soon, words},
-    mochis::{born, born_beside, count, routine, snapshot, until},
+    mochis::{born, born_beside, count, routine, settle, snapshot, until, woken},
     team::alone,
 };
 use api::{
     accounts, code,
-    mochis::{Configure, Ensure, GetBrain, NewSession, PassStatus, Profile, Save, SetLimits, SetRoot, Snapshot, Tell},
+    mochis::{Configure, Ensure, GetBrain, NewSession, PassStatus, Profile, Save, SetLimits, Snapshot, Tell},
     notebooks::{Read, Write},
     projects,
     residents::Act,
     routines, triggers,
+    turns::Operation,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -54,6 +55,28 @@ async fn a_long_event_from_outside_is_cut_and_one_too_many_is_refused() {
     core.stop().await;
 }
 
+/// Each turn costs its person something, and what sends events may send many at once.
+#[tokio::test]
+async fn events_from_outside_that_come_together_wake_it_once() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    for (key, text) in [("door", "it opened"), ("bell", "it rang"), ("door", "it closed")] {
+        core.ask::<Tell>(json!({ "agent": "pixel", "key": key, "text": text })).await;
+    }
+    assert_eq!(count(&folder, "SELECT count(*) FROM facts WHERE turn IS NULL"), 2, "each waits for others");
+
+    // Half a minute later, the end of a pause has the core look at them.
+    folder.journal().execute_batch("UPDATE facts SET at = 0").unwrap();
+    for paused in [true, false] {
+        core.ask::<SetLimits>(json!({ "paused": paused })).await;
+    }
+    let (_, told) = woken(&mut core, thread, Operation::Event).await;
+    assert!(told.contains("it closed") && told.contains("it rang") && !told.contains("it opened"), "{told}");
+    assert_eq!(snapshot(&core).await.status[0].today.wakes, 1);
+    core.stop().await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_link_leads_nowhere_out_of_the_folder_of_a_mochi() {
@@ -90,7 +113,7 @@ async fn a_link_above_the_folder_of_all_mochis_is_the_affair_of_its_person() {
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let [notes, disk] = ["notes", "disk"].map(|name| folder.path().join(name));
-    core.ask::<SetRoot>(json!({ "path": notes.join("mochis") })).await;
+    settle(&mut core, &notes.join("mochis")).await;
     fs::rename(&notes, &disk).unwrap();
     std::os::unix::fs::symlink(&disk, &notes).unwrap();
     let write = json!({ "threadId": thread, "name": "printer", "text": "It is blue." });

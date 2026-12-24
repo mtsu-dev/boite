@@ -1,6 +1,6 @@
 //! What Claude Code writes, turned into events: all of it but the [answer](super::message).
 
-use super::{Claude, Turn, failure, hooks, models, notices};
+use super::{Claude, failure, hooks, models, notices};
 use crate::{
     Background, Cached, Event, Failure, Out, Outcome,
     read::{list, string, words},
@@ -23,6 +23,7 @@ impl Claude {
         if line["parent_tool_use_id"].is_string() {
             return;
         }
+        out.events.extend(notices::logged(line, self.session.is_none()));
         let kind = words(&line["type"]);
         if let Some(turn) = self.turn.as_mut().filter(|_| kind == "user" || line["subtype"] == "compact_boundary") {
             turn.keeps(line);
@@ -167,7 +168,7 @@ impl Claude {
 
     /// A turn that nobody asked for.
     fn begins(&mut self, why: &str, is_wake: bool, out: &mut Out) {
-        self.turn = Some(Turn::default());
+        self.turn.get_or_insert_default();
         out.event(Event::Begin { text: why.into(), label: Some(why.into()), is_wake });
     }
 
@@ -196,8 +197,8 @@ impl Claude {
 
     fn taken_up(&mut self, line: &Value, out: &mut Out) {
         let (id, state) = (words(&line["command_uuid"]), words(&line["state"]));
-        // It had asked to be woken, and its own timer was first.
-        if self.turn.is_none() && state == "started" && line["wakeup_source"] == "loop_wakeup" {
+        // It had asked to be woken, and its own timer was first. It may do so in the middle of another turn.
+        if state == "started" && line["wakeup_source"] == "loop_wakeup" {
             self.begins("Scheduled wake", true, out);
         }
         let Some(turn) = &mut self.turn else { return };

@@ -9,6 +9,7 @@ mod kept;
 
 pub use blind::{To, blind, refuse_pictures};
 pub use hold::hold;
+pub use kept::take_over;
 
 use super::{Provider, origin::origin, pi};
 use crate::{

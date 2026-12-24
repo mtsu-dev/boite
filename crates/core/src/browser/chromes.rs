@@ -21,13 +21,13 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering::Relaxed},
     time::Duration,
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::spawn_blocking,
-    time::{Instant, sleep, sleep_until},
+    time::{Instant, sleep_until},
 };
 
 /// How long one with no tab waits for the next.
@@ -91,11 +91,29 @@ impl App {
             of.remove(&held.tab);
         }
         self.tabs_changed(thread, false);
+        // Its sign-ins end now: the next private tab may come before `follow` hears that this one is gone.
+        let private = self.browsers.chromes.0.lock().get(profiles::PRIVATE).cloned();
+        if let Some(chrome) = private.filter(|_| held.profile == profiles::PRIVATE) {
+            self.end_unused(profiles::PRIVATE, &chrome).await;
+        }
+    }
+
+    /// Ends the browser of a profile and says so, unless something needs it.
+    async fn end_unused(&self, profile: &str, chrome: &Arc<Chrome>) -> bool {
+        let _turn = self.repositories.lock(self.profile_folder(profile)).await;
+        // A tab came while this waited for its turn, maybe in the next browser.
+        if self.is_used(profile) {
+            return false;
+        }
+        self.browsers.chromes.0.lock().retain(|_, known| !Arc::ptr_eq(known, chrome));
+        self.end(profile, chrome).await;
+        true
     }
 
     /// A tab of a profile, on no page yet.
     pub(super) async fn new_tab(&'static self, profile: &str, running: &Running) -> Result<Arc<Tab>> {
         running.enter(Step::Start)?;
+        running.opens(profile);
         let chrome = self.chrome(profile).await?;
         running.enter(Step::Attach)?;
         chrome.open().await.map_err(failed)
@@ -103,10 +121,6 @@ impl App {
 
     /// Lets a tab sleep once nobody uses it. A turn at work comes back to its tab.
     pub(super) fn lull(&'static self, thread: ThreadId, tab: Arc<Tab>) {
-        // The app says when one of its views may.
-        if tab.is_hosted {
-            return;
-        }
         let works = move || {
             let schedule = self.read(|view| crate::turns::schedule(view));
             schedule.is_ok_and(|schedule| schedule.running.iter().any(|turn| turn.thread_id == thread))
@@ -146,6 +160,9 @@ impl App {
             }
         }
         self.browsers.chromes.0.lock().insert(profile.into(), chrome.clone());
+        if !self.browsers.is_pruned.load(Relaxed) {
+            super::prune(self);
+        }
         tokio::spawn(self.follow(profile.into(), chrome.clone(), heard));
         Ok(chrome)
     }
@@ -173,6 +190,8 @@ impl App {
                 refuse!("the agent browser could not start on {machine}: {error:#}")
             }
         };
+        let message = format!("Agent browser started for profile {profile}");
+        story::told(Level::Info, "browser", "browser.started", message, Value::Null);
         *self.browsers.brand.lock() = chrome.brand().map(|brand| (program, brand));
         Ok(chrome)
     }
@@ -181,11 +200,26 @@ impl App {
     async fn follow(&'static self, profile: String, chrome: Arc<Chrome>, mut heard: UnboundedReceiver<Told>) {
         let (mut changed, mut told) = (BTreeSet::new(), Instant::now());
         let mut keeps = Instant::now() + KEEPS;
+        let (mut had_tabs, mut ends) = (false, None);
         loop {
+            if self.is_used(&profile) {
+                (had_tabs, ends) = (true, None);
+            } else {
+                // A private one keeps nothing once its last tab is closed.
+                let waits = if had_tabs && profile == profiles::PRIVATE { Duration::ZERO } else { IDLE };
+                ends.get_or_insert_with(|| Instant::now() + waits);
+            }
             tokio::select! {
                 told = heard.recv() => match told {
                     Some(Told::Ended) | None => {
-                        for thread in self.browsers.without_lost() {
+                        let lost = self.browsers.without_lost();
+                        // One that is ended is taken from the others first.
+                        let is_ours = !chrome.is_hosted() && self.browsers.chromes.0.lock().contains_key(&profile);
+                        if is_ours && !lost.is_empty() {
+                            let message = format!("Agent browser for profile {profile} ended on its own with tabs open");
+                            story::told(Level::Warn, "browser", "browser.lost", message, Value::Null);
+                        }
+                        for thread in lost {
                             self.tabs_changed(thread, false);
                         }
                         break;
@@ -205,36 +239,40 @@ impl App {
                 }
                 () = sleep_until(keeps) => {
                     keeps = Instant::now() + KEEPS;
-                    if self.has_tabs(&profile) {
+                    if self.is_used(&profile) {
                         self.keep_cookies(&profile, &chrome).await;
                     }
                 }
-                () = sleep(IDLE), if changed.is_empty() && !self.has_tabs(&profile) => {
-                    let _turn = self.repositories.lock(self.profile_folder(&profile)).await;
-                    // A tab came while this waited for its turn.
-                    if self.has_tabs(&profile) {
-                        continue;
+                () = sleep_until(ends.unwrap_or(keeps)), if changed.is_empty() && ends.is_some() => {
+                    if self.end_unused(&profile, &chrome).await {
+                        break;
                     }
-                    self.browsers.chromes.0.lock().remove(&profile);
-                    self.end(&profile, &chrome).await;
-                    break;
                 }
             }
         }
+        let message = format!("Agent browser for profile {profile} ended");
+        story::told(Level::Info, "browser", "browser.ended", message, Value::Null);
         self.downloads_lost(&chrome);
         let same = |_: &String, known: &mut Arc<Chrome>| !Arc::ptr_eq(known, &chrome);
         self.browsers.chromes.0.lock().retain(same);
-        if profile == profiles::PRIVATE
-            && !chrome.is_hosted()
-            && let folder = self.profile_folder(&profile)
-            && let Ok(Err(error)) = spawn_blocking(move || host::remove_folder(&folder)).await
-        {
-            log!("the folder of private tabs stays until the next one: {error}");
+        if profile == profiles::PRIVATE && !chrome.is_hosted() {
+            let folder = self.profile_folder(&profile);
+            let _turn = self.repositories.lock(folder.clone()).await;
+            // The next private one may have it by now.
+            let is_free = !self.browsers.chromes.0.lock().contains_key(&profile);
+            if is_free && let Ok(Err(error)) = spawn_blocking(move || host::remove_folder(&folder)).await {
+                log!("the folder of private tabs stays until the next one: {error}");
+            }
         }
     }
 
-    fn has_tabs(&self, profile: &str) -> bool {
-        self.browsers.of.lock().values().any(|of| of.tabs.iter().any(|held| held.profile == profile))
+    /// Whether a tab, one that opens or a script needs the browser of a profile.
+    fn is_used(&self, profile: &str) -> bool {
+        self.browsers.of.lock().values().any(|of| {
+            let runs = of.scripts.values().any(|script| script.is_in(profile));
+            let opens = of.running.as_ref().is_some_and(|running| running.is_opening(profile));
+            runs || opens || of.tabs.iter().any(|held| held.profile == profile)
+        })
     }
 
     /// Takes in one thing that happened, and says whose tabs are others now.

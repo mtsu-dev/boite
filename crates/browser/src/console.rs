@@ -105,7 +105,8 @@ pub(crate) fn is_near(url: &str) -> bool {
     if scheme == "file" {
         return true;
     }
-    let place = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // A browser reads the one slash as the other.
+    let place = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     let place = place.rsplit_once('@').map_or(place, |(_, place)| place);
     if let Some((address, _)) = place.strip_prefix('[').and_then(|place| place.split_once(']')) {
         return address.parse().is_ok_and(|address: Ipv6Addr| {
@@ -151,6 +152,7 @@ mod tests {
             "http://ws./",
             "http://devbox:8080/",
             "http://localhost@example.com/",
+            r"http://example.com\@localhost/",
             "about:blank",
             "data:text/html,hi",
             "not a url",

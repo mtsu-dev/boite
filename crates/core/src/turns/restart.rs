@@ -4,11 +4,12 @@
 //! [cut](super::ends::End::Cut), and goes on by itself only if that was an accident, and a recent one.
 
 use super::{
+    after::Cause,
     check,
     ends::Again,
     has_running, last, prepare, pump, put_prompt, read_letters, resume,
     run::Run,
-    session::{agent::Agent, follow, lost, wake},
+    session::{Followed, agent::Agent, follow, lost, wake},
     work_lost,
 };
 use crate::{
@@ -28,14 +29,18 @@ use api::{
     threads::{BackgroundEnd, BackgroundRecord, Thread},
     turns::{HoldReason, QueueHold, Retry, Turn},
 };
+use futures_util::future::join_all;
 use host::Status;
 use serde_json::json;
 use std::{collections::HashMap, time::Duration};
+use tokio::time::timeout;
 
 /// A turn waits for a person after an absence this long: what it was about may be long settled.
 pub const ABSENCE: Duration = Duration::from_secs(60 * 60);
 /// The document a core leaves when it was told to end: whether somebody closed it, or the next one goes on.
 const CLOSED: &str = "closed";
+/// How long agents at work have to say what they used, once they end with their core.
+const LAST_COUNT: Duration = Duration::from_secs(2);
 /// Why the turns end that the core before this one had under way: no agent outlives it.
 pub const UPDATED: &str = "Boite was updated, and the agent did not survive it.";
 
@@ -45,10 +50,10 @@ pub struct Arrival {
     pub is_recent: bool,
     /// Somebody closed it.
     pub is_closed: bool,
-    /// It stopped the turn that is under way itself, for this one to go on with.
-    pub is_handed: bool,
-    /// What it had planned for the last turn.
-    pub retry: Option<Retry>,
+    /// When it stopped the turn that is under way itself, for this one to go on with.
+    pub handed: Option<Time>,
+    /// What it had planned for the last turn, and what had cut that one, if not a limit.
+    pub planned: Option<(Retry, Option<Cause>)>,
     /// What a person answered its agent, which never heard it.
     pub answers: Vec<String>,
     /// What its agent had running at rest or in a turn.
@@ -56,11 +61,24 @@ pub struct Arrival {
 }
 
 /// The core ends as it was told. If its agents end with it, the next one finds each conversation as it is now.
-pub fn leave(app: &'static App, ending: Ending) {
+pub async fn leave(app: &'static App, ending: Ending) {
     if ending.is_whole() {
-        app.sessions.lock().drain().for_each(|(_, followed)| followed.leave());
+        let mut followed: Vec<_> = app.sessions.lock().drain().map(|(_, followed)| followed).collect();
+        let _ = timeout(LAST_COUNT, join_all(followed.iter_mut().map(Followed::finish))).await;
+        followed.into_iter().for_each(Followed::leave);
     }
-    if let Err(error) = app.write(|tx| tx.put_document(CLOSED, &(ending == Ending::All))) {
+    let is_closed = ending == Ending::All;
+    if let Err(error) = app.write(|tx| {
+        let live = app.hub.lock().live().clone();
+        for (thread, running) in live.threads().filter_map(|thread| Some((thread, live.get(thread)?))) {
+            Run::leave(tx, thread, running)?;
+        }
+        if is_closed {
+            // What its agents have under way ends here, though the next core is the one that says so.
+            tx.execute("UPDATE runs SET data = json_set(data, '$.seen', ?1)", [tx.now])?;
+        }
+        tx.put_document(CLOSED, &is_closed)
+    }) {
         log!("the next start will take this for an accident: {error:?}");
     }
 }
@@ -87,12 +105,19 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let recent = run.as_ref().is_some_and(|run| run.seen + ABSENCE > Time::now());
         // Its service or its container can end the agents as well, however it was told to end.
         let again = match told {
-            Some(false) if recent => Again::HandedOver,
+            Some(true) => Again::Closed,
+            Some(false) if recent => Again::HandedOver(Time::now()),
             None if recent => Again::AfterCrash,
             _ => Again::IfAsked,
         };
-        if again == Again::IfAsked {
-            app.write(|tx| team::cut(tx, thread))?;
+        let goes_on = matches!(again, Again::HandedOver(_) | Again::AfterCrash);
+        // However long ago somebody closed it, that is when it ended.
+        let ended = run.as_ref().map(|run| run.seen).filter(|_| again == Again::Closed);
+        if !goes_on {
+            app.write(|tx| {
+                tx.now = ended.unwrap_or(tx.now);
+                team::cut(tx, thread)
+            })?;
         }
         let survivor = run.as_ref().and_then(|run| survivors.remove(&run.child));
         match (survivor, run) {
@@ -106,10 +131,13 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
             _ if idle => app.write(|tx| Run::forget(tx, thread))?,
             (_, run) => {
                 let why = "Boite was restarted, and the agent did not survive it.";
-                let unheard = run.filter(|run| again != Again::IfAsked && run.read == 0 && !run.interrupted);
+                let unheard = run.filter(|run| goes_on && run.read == 0 && !run.interrupted);
                 if let Err(error) = app.write(|tx| match unheard {
                     Some(run) if begins_again(tx, &run)? => Ok(()),
-                    _ => lost(tx, thread, why, again),
+                    _ => {
+                        tx.now = ended.unwrap_or(tx.now);
+                        lost(tx, thread, why, again)
+                    }
                 }) {
                     log!("{thread}: could not be closed: {error:?}");
                 }
@@ -142,7 +170,7 @@ fn begins_again(tx: &mut Tx, run: &Run) -> Result<bool> {
 /// A conversation of the Boite before this one goes on with all that was under way in it, as [after](recover) any other
 /// absence. It is called once the whole of it is here, in the change that says so.
 pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
-    let Arrival { is_recent, is_closed, is_handed, retry, answers, mut work } = arrival;
+    let Arrival { is_recent, is_closed, handed, planned, answers, mut work } = arrival;
     let goes_on = is_recent && !is_closed;
     if !goes_on {
         // Its round is over with the council, and no pause that somebody has to lift is worth that.
@@ -156,18 +184,21 @@ pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
     council::came_in(tx, thread, goes_on)?;
     let (left, was_at_rest) = (background::names(&work), !has_running(tx, thread)?);
     background::lose(tx, thread, &mut work, vec![], BackgroundEnd::CoreRestarted)?;
-    let again = match goes_on {
-        true if is_handed => Again::HandedOver,
-        true => Again::AfterCrash,
-        false => Again::IfAsked,
+    let again = match handed {
+        _ if !goes_on => Again::IfAsked,
+        Some(at) => Again::HandedOver(at),
+        None => Again::AfterCrash,
     };
     lost(tx, thread, UPDATED, again)?;
     if was_at_rest && goes_on && !left.is_empty() {
         work_lost(tx, thread, left)?;
     }
-    if let Some(retry) = retry.filter(|_| !is_closed)
+    if let Some((retry, cause)) = planned.filter(|_| !is_closed)
         && let Some(turn) = last(tx, thread)?.filter(|turn| turn.id == retry.turn_id)
     {
+        if cause.is_some() {
+            resume::note(tx, thread, |trouble| (trouble.cut, trouble.cause) = (retry.attempt, cause))?;
+        }
         resume::plan(tx, &turn, retry)?;
     }
     moves::came_in(tx, thread)?;

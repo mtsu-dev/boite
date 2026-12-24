@@ -12,9 +12,10 @@ use api::{
     },
     trace::KeepAwake,
 };
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::fs;
 
 pub async fn list(boite: Boite) -> Result<Said> {
     if let Some(action) = boite.args.words.first().filter(|word| *word != "list") {
@@ -162,20 +163,52 @@ fn named<T: DeserializeOwned>(boite: &Boite, option: &str) -> Result<Option<T>> 
     boite.args.text(option).map(read).transpose()
 }
 
-/// `30m`, `2h` or `1d` ago.
 fn since(boite: &Boite) -> Result<Option<Time>> {
-    let ago = |text: &str| {
-        let (count, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
-        let seconds = match unit {
-            "s" => 1,
-            "m" => 60,
-            "h" => 60 * 60,
-            "d" => 24 * 60 * 60,
-            _ => return None,
-        };
-        let ago = Duration::from_secs(count.parse::<u64>().ok()?.checked_mul(seconds)?);
-        Some(Time((Time::now().0 - i64::try_from(ago.as_millis()).ok()?).max(0)))
+    let read = |text| {
+        let at = moment(text, Time::now()).or_else(|| date(text));
+        at.with_context(|| format!("--since takes 30m, 2h, 1d or a date, not {text}"))
     };
-    let read = |text| ago(text).with_context(|| format!("--since takes 30m, 2h or 1d, not {text}"));
     boite.args.text("--since").map(read).transpose()
+}
+
+/// `30m`, `2h` or `1.5d` ago.
+fn moment(text: &str, now: Time) -> Option<Time> {
+    let (count, unit) = text.split_at(text.find(|letter: char| letter.is_ascii_alphabetic())?);
+    let seconds = match &*unit.to_ascii_lowercase() {
+        "s" => 1.0,
+        "m" | "min" => 60.0,
+        "h" => 3600.0,
+        "d" => 86_400.0,
+        _ => return None,
+    };
+    let ago = count.trim().parse::<f64>().ok().filter(|count| *count >= 0.0)? * seconds * 1000.0;
+    Some(Time((now.0 - ago as i64).max(0)))
+}
+
+/// A date as the lines of a log have it. A day alone is one of theirs, an hour without its zone one of this computer.
+fn date(text: &str) -> Option<Time> {
+    let zone = || if text.contains(':') { TimeZone::system() } else { TimeZone::UTC };
+    let here = || Some(text.parse::<DateTime>().ok()?.to_zoned(zone()).ok()?.timestamp());
+    let at = text.parse::<Timestamp>().ok().or_else(here)?;
+    Some(Time(at.as_millisecond().max(0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_is_read_from_a_while_ago_or_from_a_date() {
+        let now = Time(1_800_000_000_000);
+        let ago = |text| moment(text, now).map(|at| now.0 - at.0);
+        assert_eq!(
+            ["90s", "30m", "5min", "2H", "1.5d"].map(ago),
+            [90, 1800, 300, 7200, 129_600].map(|s| Some(s * 1000))
+        );
+        assert_eq!((moment("30000d", now), ago("2 weeks"), ago("-1h"), ago("h")), (Some(Time(0)), None, None, None));
+        let line = Time(1_798_106_400_120);
+        assert_eq!((date(&line.precise()), date(&line.iso())), (Some(line), Some(Time(1_798_106_400_000))));
+        assert_eq!(date("2026-12-24").map(Time::iso), Some("2026-12-24T00:00:00Z".into()));
+        assert!(date("2026-12-24T10:00").is_some() && date("yesterday").is_none());
+    }
 }

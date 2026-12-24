@@ -124,6 +124,10 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         "/door" => ("200 OK", "text/html", DOOR.into()),
         "/naps" => ("200 OK", "text/html", NAPS.into()),
         "/notes" => ("200 OK", "text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"", NOTES.into()),
+        "/files" => {
+            ("200 OK", "text/html", b"<title>Files</title><a href=/huge>Huge</a> <a href=/notes>Notes</a>".into())
+        }
+        "/huge" => ("200 OK", "application/zip\r\nContent-Disposition: attachment", b"PK".into()),
         "/client" => {
             let kind = "application/json\r\nContent-Disposition: attachment; filename=\"client.json\"";
             ("200 OK", kind, CLIENT.into())
@@ -136,9 +140,14 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         }
         _ => ("404 Not Found", "text/html", b"<title>Nothing</title>".to_vec()),
     };
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(&[head.as_bytes(), &body].concat()).ok()
+    let is_huge = first.contains(" /huge ");
+    let length = if is_huge { 3 << 30 } else { body.len() as u64 };
+    let head =
+        format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+    stream.write_all(&[head.as_bytes(), &body].concat()).ok()?;
+    if is_huge {
+        // The rest never comes: the browser hangs up first.
+        reader.read_line(&mut String::new()).ok()?;
+    }
+    Some(())
 }

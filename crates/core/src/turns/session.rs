@@ -41,7 +41,7 @@ use host::Status;
 use std::{collections::HashMap, mem::take, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{
     sync::Notify,
-    task::AbortHandle,
+    task::JoinHandle,
     time::{Instant, sleep_until},
 };
 
@@ -56,7 +56,7 @@ pub type Sessions = HashMap<ThreadId, Followed>;
 /// The task of a conversation, and the bell that says something waits for its agent.
 pub struct Followed {
     bell: Arc<Notify>,
-    task: AbortHandle,
+    task: JoinHandle<()>,
 }
 
 impl Followed {
@@ -64,13 +64,24 @@ impl Followed {
     pub fn leave(self) {
         self.task.abort();
     }
+
+    /// The agent ends with this core, once it was heard out.
+    pub async fn finish(&mut self) {
+        self.bell.notify_one();
+        let _ = (&mut self.task).await;
+    }
+}
+
+/// Whether the agents end with this core.
+fn ends_them(app: &App) -> bool {
+    app.ending.borrow().is_some_and(Ending::is_whole)
 }
 
 /// Something waits for the agent of a conversation: it is told now, and started if it has to be.
 pub fn wake(app: &'static App, thread: ThreadId) {
     let mut sessions = app.sessions.lock();
-    // The agents end with this core, and no other starts. What waits is in the journal for the next one.
-    if app.ending.borrow().is_some_and(Ending::is_whole) {
+    // No other agent starts. What waits is in the journal for the next core.
+    if ends_them(app) {
         return;
     }
     sessions.entry(thread).or_insert_with(|| follow(app, thread, None)).bell.notify_one();
@@ -145,7 +156,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
             Err(error) => log!("{thread}: could not be closed: {error:?}"),
         }
     });
-    Followed { bell, task: task.abort_handle() }
+    Followed { bell, task }
 }
 
 /// The agent of a conversation is gone, and did not say why: its turn ends with the reason.
@@ -159,9 +170,10 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
             let left = background::names(&run.background);
             run.lose_work(tx, vec![], BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
+                run.catch_up(tx)?;
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
-            } else if matches!(again, Again::AfterCrash | Again::HandedOver) && !left.is_empty() {
+            } else if matches!(again, Again::AfterCrash | Again::HandedOver(_)) && !left.is_empty() {
                 work_lost(tx, thread, left)?;
             }
             tx.then(move |app| {
@@ -322,7 +334,7 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
         }
         agent.digest().await?;
     }
-    while agent.exit.is_none() {
+    while agent.exit.is_none() && !ends_them(app) {
         let (at, due) = agent.next_due();
         // One that is kept for no time ends with its turn, whatever it still writes.
         if matches!(due, Due::Close) && at <= Instant::now() {
@@ -338,9 +350,9 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
                 }
                 agent.digest().await?;
             }
-            () = bell.notified() => agent.hand_over()?,
+            () = bell.notified() => if !ends_them(app) { agent.hand_over()? },
             () = sleep_until(at) => agent.act(due)?,
         }
     }
-    agent.leave().await
+    if ends_them(app) { agent.last_count().await } else { agent.leave().await }
 }

@@ -1,6 +1,6 @@
 //! What a child asks, brought to its parent, and what the two write to each other.
 
-use super::{Given, Parent, changed, ends::LONGEST, far, over, post};
+use super::{Given, Parent, changed, ends::LONGEST, far, over, post, spawn::is_open};
 use crate::{
     asks,
     error::{Error, Result, refuse},
@@ -15,7 +15,7 @@ use api::{
     RequestId, ThreadId,
     letters::{Letter, LetterStatus, Origin},
     questions::{Question, QuestionAnswer},
-    team::{Config, Need, SendParams, answer_form},
+    team::{Need, SendParams, answer_form},
     threads::{Asking, Thread},
 };
 use rusqlite::Row;
@@ -151,17 +151,9 @@ pub fn made(db: &Db, key: &str, text: &str, to: ThreadId) -> Result<Option<Lette
     }
 }
 
-/// Refuses what the agents of a team may not write while its owner has turned it off.
-pub fn is_open(tx: &Tx, root: ThreadId) -> Result<()> {
-    if !Config::of(tx, root)?.enabled {
-        refuse!("{}", super::spawn::OFF);
-    }
-    Ok(())
-}
-
-/// The same between conversations of this machine, which may not write to each other without end.
+/// Refuses what the agents of a team may not write now. Those of this machine may not write to each other without end.
 fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
-    is_open(tx, root)?;
+    is_open(tx, tx.caller, root)?;
     let hour = tx.now - Duration::from_secs(60 * 60);
     let sql = "SELECT count(*) FROM letters WHERE (sender = ?1 OR reader = ?1) AND data ->> 'createdAt' > ?2
                 AND data ->> 'origin' IN ('user', 'agent')";
@@ -214,7 +206,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
         give(tx, to.id, letter)?
     } else {
         post(tx, &letter)?;
-        letters::find(tx, &letter.id)?.unwrap_or(letter)
+        letters::sent(tx, letter)?
     };
     changed(tx, root);
     Ok(letter)
@@ -230,7 +222,7 @@ pub fn give(tx: &mut Tx, child: ThreadId, mut letter: Letter) -> Result<Letter> 
     // Its other letters wake it again too, unless a person chose otherwise.
     talk::resumed(tx, child)?;
     post(tx, &letter)?;
-    Ok(letters::find(tx, &letter.id)?.unwrap_or(letter))
+    letters::sent(tx, letter)
 }
 
 /// What the words of a parent do to the questions of its child. One that blocks takes them as its answer, or refuses

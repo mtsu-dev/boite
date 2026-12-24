@@ -295,7 +295,7 @@ async fn run(Ctx { app, .. }: Ctx, RunParams { thread_id, command, cwd }: RunPar
         return Err(Error::Invalid("cwd: expected the absolute path of a folder that exists".into()));
     }
     let desktop = open(app, thread_id, USUAL).await?;
-    let (program, followed) = programs::start(app, &desktop, command, &cwd).await?;
+    let (program, followed) = programs::start(app, thread_id, &desktop, command, &cwd).await?;
     let (child, ran) = (program.child, program.app.clone());
     let changed = edit(app, thread_id, &desktop.id, |desktop| desktop.add(program))?;
     let Some(desktop) = changed else {

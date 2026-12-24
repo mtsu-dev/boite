@@ -10,7 +10,7 @@ use api::{
     messages::Role,
     permissions::Requested,
     questions::Asked,
-    team,
+    talk, team,
     threads::{self, Thread},
     turns::{self, Turn},
 };
@@ -345,6 +345,21 @@ async fn a_round_goes_on_after_a_crash_and_ends_in_time() {
     core.stop().await;
 }
 
+/// A mochi starts with its subagents off, and the guide names the council to it all the same.
+#[tokio::test]
+async fn a_council_meets_where_subagents_are_off() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let off = json!({ "enabled": false, "paused": false, "profiles": [] });
+    core.ask::<team::Configure>(json!({ "threadId": id, "config": off })).await;
+    let council = convene(&core, id, &[("lister/small", "Score: 8/10"), ("lister/large", "Score: 6/10")]).await;
+    let (council, _) = told(&mut core, &council, 1).await;
+    core.ask::<Again>(json!({ "councilId": council.id })).await;
+    told(&mut core, &council, 2).await;
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_council_is_what_was_asked_for_or_there_is_none() {
     let folder = Folder::new();
@@ -392,6 +407,13 @@ async fn a_council_is_what_was_asked_for_or_there_is_none() {
     let refusal = core.refused::<turns::Start>(salon).await;
     assert!(refusal.message.contains("salon"), "{refusal:?}");
     assert_eq!(refusal.data, Some(json!({ "threadId": council.salon_thread_id })));
+    let to = json!({ "coreId": "local", "threadId": council.salon_thread_id });
+    let other = core.thread(&folder).await.id;
+    let letter = json!({ "threadId": other, "to": to, "text": "hello", "requestId": "salon" });
+    let refusal = core.refused::<talk::Send>(letter).await;
+    assert_eq!(refusal.message, "recipient is unavailable or coordination is disabled");
+    let found = core.ask::<talk::ListContacts>(json!({ "threadId": other })).await;
+    assert!(found.agents.iter().all(|one| one.thread_id != council.salon_thread_id), "{found:?}");
     let unknown = core.refused::<Stop>(json!({ "councilId": "cnl_none" })).await;
     assert_eq!(unknown.message, "council cnl_none not found; boite delegate list shows those of a thread");
     assert_eq!(unknown.data, Some(json!({ "councilId": "cnl_none" })));

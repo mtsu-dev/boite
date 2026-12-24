@@ -66,3 +66,20 @@ async fn a_mochi_without_subagents_reads_of_them_once_somebody_speaks_of_them() 
         assert_eq!(brain::told(&folder, thread).contains("Boite subagents"), is_told, "{prompt}");
     }
 }
+
+/// An agent that takes it with a prompt has it in its session: only what changed comes again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_part_of_the_guide_that_changed_comes_alone() {
+    let mut scene = crate::acp::fakes::Scene::open().await;
+    for (prompt, incidents, told) in
+        [("Task one", false, (true, false)), ("Task two", true, (false, true)), ("Task three", true, (false, false))]
+    {
+        scene.core.set(json!({ "incidents": incidents })).await;
+        scene.core.turn(scene.thread, prompt).await;
+        let heard = scene.heard();
+        let said = heard.iter().find(|line| line.contains("session/prompt") && line.contains(prompt)).unwrap();
+        assert_eq!((said.contains("You run in Boite"), said.contains("boite incidents")), told, "{prompt}");
+    }
+    scene.core.stop().await;
+}

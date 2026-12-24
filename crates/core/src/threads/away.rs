@@ -11,7 +11,7 @@ use crate::{
     error::{Error, Result, refuse},
     goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
-    moves, plugins, protected, pulls,
+    moves, panel_apps, plugins, protected, pulls,
     router::Ctx,
     secrets,
     settings::settings,
@@ -70,6 +70,10 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             // One that was away already keeps its dates: nothing new was put away.
             thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
             thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
+            if thread.archived && !archived {
+                // Whoever brings it back is about to go on with it.
+                thread.updated_at = now;
+            }
             thread.archived = archived;
             thread.archive_reason = by.clone().map(|by| ArchiveReason::Plugin { archived_at: now, by });
             thread.agent_done_at = None;
@@ -94,6 +98,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             workflows::stop(tx, id, "The thread was archived.")?;
             council::stop_round(tx, id, "The thread that started it was archived.")?;
             turns::stop_all(tx, id)?;
+            asks::close_all(tx, id)?;
             turns::review(tx, id);
             close_all(tx, id)?;
         }
@@ -129,6 +134,8 @@ pub fn finish(tx: &mut Tx, child: &Thread) -> Result<()> {
 pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
     let id = thread.id;
     let counts = |sql: &str| Ok::<_, Error>(tx.one::<i64>(sql, [id])?.is_some());
+    // Nobody watches a plugin that tidies up, and what a person paused would end with its conversation.
+    let is_plugin = plugins::actor(tx).is_some();
     let reason = if !turns::is_free(tx, id)? {
         "a turn is still running"
     } else if thread.background_work.is_some() {
@@ -139,11 +146,11 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
         "a move is still in progress"
     } else if letters::waits(tx, id)? {
         "a message is still waiting to be delivered"
-    } else if counts("SELECT 1 FROM workflows WHERE thread = ?1 AND data ->> 'status' = 'running'")? {
+    } else if workflows::is_at_work(tx, id)? || is_plugin && workflows::has_open(tx, id)? {
         "a workflow is still running"
     } else if tx.app.asides.lock().contains_key(&id) {
         "a side question is still open"
-    } else if plugins::actor(tx).is_some() && tx.app.hub.lock().is_written_in(id) {
+    } else if is_plugin && tx.app.hub.lock().is_written_in(id) {
         "unsent input is still open on a device"
     } else if counts("SELECT 1 FROM permissions WHERE thread = ?1 UNION ALL SELECT 1 FROM questions WHERE thread = ?1")?
     {
@@ -218,6 +225,9 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     for thread in all.iter().filter(|thread| !thread.archived) {
         tx.edit(thread.id, |thread: &mut Thread| thread.archived = true)?;
     }
+    if incognito {
+        transcripts::gone(tx, &all.iter().map(|thread| thread.id).collect::<Vec<_>>())?;
+    }
     for thread in all {
         let (id, archived) = (thread.id, thread.archived);
         // Or it would leave again the moment it comes back.
@@ -265,6 +275,10 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
 
 /// Its row is where it can come back from: nobody sees it any more.
 pub(super) fn removed(tx: &mut Tx, id: ThreadId, undoable: Option<bool>) -> Result<()> {
+    if undoable == Some(true) {
+        panel_apps::put_away(tx, id)?;
+        mochis::leave_desks(tx, id)?;
+    }
     tx.remove::<Thread>(id)?;
     afar::stir(tx, id)?;
     tx.emit(&Removed { thread_id: id, undoable });
@@ -310,6 +324,8 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
     tx.execute("DELETE FROM trash WHERE root = ?1", [thread_id])?;
     for thread in &threads {
         tx.put(thread)?;
+        panel_apps::bring_back(tx, thread.id)?;
+        mochis::back_on_desks(tx, thread.id)?;
         counted(tx, thread);
         created(tx, thread)?;
         import::wake(tx, thread.id)?;
@@ -370,6 +386,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     protected::erase(tx, thread);
     contacts::team_changed(tx, thread)?;
     messages::remove_all(tx, thread)?;
+    usage::forget(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM private WHERE id LIKE '%/' || ?1", [thread])?;
@@ -382,7 +399,9 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// For good: what was said in it goes too, and only what it used is remembered.
 pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    usage::keep(tx, thread)?;
+    // Or what a rewind still holds would count nowhere.
+    super::branch::forget(tx, thread)?;
+    usage::keep(tx, thread, None)?;
     erase(tx, thread)?;
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;
     tx.then(move |app| app.coming.forget(thread));

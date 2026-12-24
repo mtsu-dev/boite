@@ -139,6 +139,7 @@ impl Tab {
             /// What one pixel of the screen measures in the page.
             scale: f64,
         }
+        self.wake().await?;
         let View { x, y, width, height, scale } = self.main().call("view", &[]).await?;
         let mut asked = json!({ "format": "jpeg", "quality": quality, "captureBeyondViewport": false });
         if let Some(widest) = widest.map(f64::from).filter(|widest| width / scale > *widest) {

@@ -86,6 +86,12 @@ pub fn is_web(url: &str) -> bool {
         && !url.contains(|letter: char| letter.is_whitespace() || letter.is_control())
 }
 
+/// Whether a user name or a password is written in an address.
+pub fn has_login(url: &str) -> bool {
+    let host = url.split_once("://").and_then(|(_, rest)| rest.split(['/', '?', '#']).next());
+    host.is_some_and(|host| host.contains('@'))
+}
+
 fn is_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name.starts_with(|letter: char| letter.is_ascii_alphanumeric())
@@ -166,5 +172,18 @@ mod tests {
             assert_eq!(checked(&cwd, asked.clone()).is_ok(), wanted, "{asked:?}");
         }
         std::fs::remove_dir_all(cwd).unwrap();
+    }
+
+    #[test]
+    fn a_login_in_an_address_is_before_its_host() {
+        for (url, has) in [
+            ("https://ada:pass@ink.dev/tray", true),
+            ("https://ada@ink.dev?by=1", true),
+            ("https://ink.dev?by=ada@ink.dev", false),
+            ("https://ink.dev#@tray", false),
+            ("https://ink.dev/@ada", false),
+        ] {
+            assert_eq!(has_login(url), has, "{url}");
+        }
     }
 }

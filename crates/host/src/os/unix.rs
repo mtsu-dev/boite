@@ -49,7 +49,7 @@ use std::{
 };
 pub use system::{
     Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, graphics, launcher, machine,
-    share_memory, start_key,
+    read_once, share_memory, start_key,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -130,9 +130,9 @@ pub fn chat_apps() -> Vec<PathBuf> {
         ".flatpak/dev.vencord.Vesktop/xdg-run",
     ];
     let named = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"].into_iter().filter_map(env::var_os);
-    // They take the first there is, too.
-    let base = named.map(PathBuf::from).find(|base| base.is_absolute()).unwrap_or_else(|| "/tmp".into());
-    let folders = FOLDERS.iter().map(|folder| base.join(folder));
+    // They take the first there is, but one that was started outside the session had others.
+    let bases = named.map(PathBuf::from).chain(["/tmp".into()]).filter(|base| base.is_absolute());
+    let folders = bases.flat_map(|base| FOLDERS.map(|folder| base.join(folder)));
     let paths = folders.flat_map(|folder| (0..10).map(move |number| folder.join(format!("discord-ipc-{number}"))));
     paths.filter(|path| path.exists()).collect()
 }
@@ -224,6 +224,8 @@ impl Keeper {
     }
 
     pub fn hold(&self, _bounds: Bounds) {}
+
+    pub fn end(&self) {}
 }
 
 /// A child and everything it started, as one thing.

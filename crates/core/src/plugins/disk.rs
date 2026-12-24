@@ -24,6 +24,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+use tokio::task::spawn_blocking;
 
 const RECORD: &str = "installed.json";
 /// What comes, what it takes the place of, and what goes. No id begins with a dot.
@@ -281,11 +282,16 @@ fn away(folder: &Path) {
     let _ = fs::remove_dir_all(gone);
 }
 
-pub fn remove(app: &'static App, id: &str) -> Result<()> {
+pub async fn remove(app: &'static App, id: &str) -> Result<()> {
     let folder = folder(app, id);
-    away(&folder);
-    if folder.exists() {
-        refuse!("could not remove {}: another program still uses it.", folder.display());
+    let gone = folder.clone();
+    // Windows holds a program for a moment after it ended, and then nothing around it moves.
+    let removed = spawn_blocking(move || {
+        away(&gone);
+        host::remove_folder(&gone)
+    });
+    if let Err(error) = removed.await? {
+        refuse!("could not remove {}: another program still uses it ({error}).", folder.display());
     }
     Ok(())
 }

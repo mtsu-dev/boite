@@ -9,7 +9,7 @@ use api::worktrees::Start;
 use std::time::Duration;
 
 /// A conversation starts within this, whatever its remote does.
-pub(super) const REMOTE: Duration = Duration::from_millis(2500);
+const REMOTE: Duration = Duration::from_millis(2500);
 
 pub(super) async fn commit(git: &Git, name: &str) -> Result<Option<String>> {
     git.ask(["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).await
@@ -53,7 +53,8 @@ fn default_of(answer: &str) -> Option<(&str, &str)> {
     let mut lines = answer.lines().filter_map(|line| line.strip_suffix("\tHEAD"));
     let branch = lines.clone().find_map(|line| line.strip_prefix("ref: "))?;
     let head = lines.find(|line| !line.starts_with("ref: "))?;
-    branch.starts_with("refs/").then_some((branch, head))
+    let is_hash = matches!(head.len(), 40 | 64) && head.bytes().all(|byte| byte.is_ascii_hexdigit());
+    (is_hash && branch.starts_with("refs/")).then_some((branch, head))
 }
 
 struct Known {
@@ -108,9 +109,12 @@ mod tests {
 
     #[test]
     fn a_remote_names_a_branch_and_no_option() {
-        let answer = |branch: &str| format!("ref: {branch}\tHEAD\n0123abcd\tHEAD\n");
-        assert_eq!(default_of(&answer("refs/heads/main")), Some(("refs/heads/main", "0123abcd")));
-        assert_eq!(default_of(&answer("--upload-pack=touch")), None);
-        assert_eq!(default_of("0123abcd\tHEAD\n"), None);
+        let hash = "0123abcd".repeat(5);
+        let answer = |branch: &str, head: &str| format!("ref: {branch}\tHEAD\n{head}\tHEAD\n");
+        assert_eq!(default_of(&answer("refs/heads/main", &hash)), Some(("refs/heads/main", &*hash)));
+        assert_eq!(default_of(&answer("--upload-pack=touch", &hash)), None);
+        // A name would be looked up among the branches that are here.
+        assert_eq!(default_of(&answer("refs/heads/main", "main")), None);
+        assert_eq!(default_of(&format!("{hash}\tHEAD\n")), None);
     }
 }

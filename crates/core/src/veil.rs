@@ -155,6 +155,16 @@ impl Veil {
         if let Some(home) = env::home_dir() {
             veil.add(&home.to_string_lossy(), "~".into());
         }
+        // A worktree or a folder beside the projects says as much of the person as theirs do.
+        let latest = "SELECT data ->> 'cwd' FROM threads GROUP BY 1 ORDER BY max(updated) DESC LIMIT 1000";
+        let mut folders = view.all(latest, [], |row| row.get::<_, String>(0))?;
+        folders.retain(|folder| {
+            let known = folder.chars().next().and_then(|first| veil.known(first, folder));
+            known.is_none_or(|(_, called)| called == "~")
+        });
+        for folder in folders {
+            veil.add(&folder, veil.called("project", &folder));
+        }
         for user in ["USER", "USERNAME"].into_iter().filter_map(|name| env::var(name).ok()) {
             veil.word(&user, "<user>".into());
         }

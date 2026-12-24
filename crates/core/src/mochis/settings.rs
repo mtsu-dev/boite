@@ -21,6 +21,7 @@ use api::{
     mochi_settings::{ApplyParams, Ask, Key, ReadParams, Reading, RequestParams, Requested, Setting},
     mochis::{Choice, Config, Draft, Notify, Profile, Selection, Standing},
     questions::{QuestionAnswer, QuestionOption},
+    team::ModelChoice,
     threads::Thread,
 };
 use serde::de::DeserializeOwned;
@@ -76,8 +77,11 @@ pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
     let choices = |key| match key {
         Key::Status => Some(["active", "paused", "archived"].map(|status| choice(status, status)).into()),
         Key::Model => {
-            let own = models.choices.iter().filter(|it| is_granted(it.account_id));
-            Some(own.map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect())
+            // Those of its own agent come first, the older ones too: it may run on one.
+            let is_own = |it: &&ModelChoice| it.provider_id == thread.provider_id;
+            let others = models.choices.iter().filter(|it| !is_own(it));
+            let all = models.all().filter(is_own).chain(others).filter(|it| is_granted(it.account_id));
+            Some(all.map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect())
         }
         Key::Effort => Some(levels.iter().map(|level| choice(&level.id, &level.label)).collect())
             .filter(|all: &Vec<_>| !all.is_empty()),
@@ -247,10 +251,16 @@ async fn route(app: &'static App, mochi: &Mochi, key: Key, wanted: &Value) -> Re
         (_, false) => (None, Some(wanted)),
     };
     let thread = app.read(|view| view.get::<Thread>(mochi.thread()))?;
-    let chosen = profile::on(team::choose_for(app, &thread, model, effort, None).await?, own.permission_mode);
-    // A level that another model does not have is left when the choice is checked.
-    let effort = if key == Key::Model { own.effort } else { chosen.effort };
-    Ok(Some(Selection { effort, ..chosen }))
+    let chosen = team::choose_for(app, &thread, model.clone(), effort, None).await?;
+    let effort = match own.effort {
+        // A level that the other model does not have is left: it thinks as hard as it does by itself.
+        Some(level) if key == Key::Model => {
+            team::choose_for(app, &thread, model, Some(level), None).await.ok().and_then(|kept| kept.effort)
+        }
+        None if key == Key::Model => None,
+        _ => chosen.effort.clone(),
+    };
+    Ok(Some(Selection { effort, ..profile::on(chosen, own.permission_mode) }))
 }
 
 pub async fn request(ctx: Ctx, asked: RequestParams) -> Result<Requested> {

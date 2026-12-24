@@ -57,6 +57,7 @@ pub fn write_like(path: &Path, content: &[u8]) -> io::Result<()> {
 pub fn write_all(files: &[(String, String)], secret: impl Fn(&str) -> Option<String>) -> io::Result<()> {
     for (path, text) in files {
         let path = Path::new(path);
+        fs::create_dir_all(path.parent().unwrap_or(path))?;
         match secret(text) {
             Some(text) => write_private(path, text.as_bytes())?,
             None if fs::read_to_string(path).is_ok_and(|known| known == *text) => {}

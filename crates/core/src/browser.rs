@@ -47,6 +47,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
     task::{Context, Poll, Waker},
 };
 use tabs::Conversation;
@@ -82,6 +83,8 @@ pub struct Browsers {
     host: host::Host,
     of: Mutex<HashMap<ThreadId, Conversation>>,
     downloads: downloads::Downloads,
+    /// Whether what an earlier core left was looked for.
+    is_pruned: AtomicBool,
     tickets: Mutex<Vec<streams::Ticket>>,
     viewers: Mutex<viewers::Viewers>,
     presses: Mutex<presses::Presses>,
@@ -211,12 +214,15 @@ pub async fn gives_memory(app: &'static App) -> bool {
 
 /// The person has other profiles than before.
 pub fn settled(tx: &mut Tx) {
-    tx.then(|app| {
-        tokio::spawn(async move {
-            if let Err(error) = profiles::prune(app).await {
-                log!("browser profile cleanup failed: {error:?}");
-            }
-        });
+    tx.then(prune);
+}
+
+fn prune(app: &'static App) {
+    app.browsers.is_pruned.store(true, Relaxed);
+    tokio::spawn(async move {
+        if let Err(error) = profiles::prune(app).await {
+            log!("browser profile cleanup failed: {error:?}");
+        }
     });
 }
 

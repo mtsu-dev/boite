@@ -83,15 +83,22 @@ const Body = Object.getPrototypeOf(async () => {}).constructor;
 /** The line of the script an error comes from: a function made of a text has lines of its own above it. */
 const lineOf = (error, name) => { const at = String(error?.stack).split(name + ':')[1]; return at ? parseInt(at) - 2 : null; };
 
+/** What stopped a script, with the way out where it asked for what only a program or a page of the site has. */
+const told = why => {
+  const isOfPrograms = /\b(require|module|exports|process|Buffer|Bun|Deno|global|__dirname|__filename) is not defined|import statement|module specifier|imported module/;
+  if (isOfPrograms.test(why)) return `${why}. A script has page, args, console, sleep and what a web page has, nothing of Node or Bun: read files and start programs from your own shell, and pass what the script needs as args`;
+  return why === 'Failed to fetch' ? `${why}. A script has no site of its own: page.fetch(url) sends it from the open page` : why;
+};
+
 // Called by the text that `run.rs` puts after this one, as `next` is.
 // oxlint-disable-next-line no-unused-vars
 function start(source, name, args) {
   let body;
   try { body = new Body('page', 'args', 'console', 'sleep', `${source}\n//# sourceURL=${name}`); }
-  catch (error) { over = { over: true, steps, parse: error.message }; return; }
+  catch (error) { over = { over: true, steps, parse: told(error.message) }; return; }
   body(page, args, scope.console, scope.sleep).then(
     result => { over = { over: true, steps, result }; },
-    error => { const line = lineOf(error, name); over = { over: true, steps, where: error?.where ?? (line ? `${name} line ${line}` : name), error: error?.message ?? String(error) }; },
+    error => { const line = lineOf(error, name); over = { over: true, steps, where: error?.where ?? (line ? `${name} line ${line}` : name), error: error?.where ? error.message : told(error?.message ?? String(error)) }; },
   ).finally(() => ring());
 }
 /** Takes what the last steps gave, and returns what the script asks next, or how it ended. */

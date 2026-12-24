@@ -18,9 +18,10 @@ use api::{
 /// Of two pauses, the one that is harder to lift stays.
 fn rank(by: PauseOrigin) -> u8 {
     match by {
-        PauseOrigin::Restart | PauseOrigin::Agent => 0,
-        PauseOrigin::Stop => 1,
-        PauseOrigin::Owner => 2,
+        PauseOrigin::Restart => 0,
+        PauseOrigin::Agent => 1,
+        PauseOrigin::Stop => 2,
+        PauseOrigin::Owner => 3,
     }
 }
 
@@ -29,7 +30,9 @@ pub(super) fn pause(tx: &mut Tx, root: ThreadId, by: PauseOrigin) -> Result<()> 
     if before.paused && rank(before.paused_by.unwrap_or(PauseOrigin::Owner)) >= rank(by) {
         return Ok(());
     }
-    put_config(tx, root, &Config { paused: true, paused_by: Some(by), paused_at: Some(tx.now), ..before })
+    // What a closed core cut before its agent stopped the rest goes on with that rest.
+    let since = before.paused_at.filter(|_| by == PauseOrigin::Agent).unwrap_or(tx.now);
+    put_config(tx, root, &Config { paused: true, paused_by: Some(by), paused_at: Some(since), ..before })
 }
 
 /// Why the caller may not lift a pause, in words it can act on.
@@ -47,10 +50,12 @@ pub fn hold(db: &Db, caller: Caller, root: ThreadId, config: &Config) -> Result<
     })
 }
 
-/// Whether a person wrote to a conversation after something happened to it.
+/// Whether a person wrote to a conversation after something happened to it. A goal or a loop that goes on says what they
+/// once typed.
 pub fn wrote_since(db: &Db, thread: ThreadId, at: Option<Time>) -> Result<bool> {
-    let wrote = "SELECT 1 FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'
-                  AND data ->> 'createdAt' > ?2 LIMIT 1";
+    let wrote = "SELECT 1 FROM messages JOIN parts ON message = messages.seq AND idx = 0
+                  WHERE thread = ?1 AND messages.data ->> 'role' = 'user' AND messages.data ->> 'createdAt' > ?2
+                    AND head ->> 'activity' IS NULL LIMIT 1";
     Ok(db.one::<i64>(wrote, (thread, at.unwrap_or(Time(0))))?.is_some())
 }
 
@@ -256,7 +261,7 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
     };
     let mut agents = vec![];
     for member in members {
-        let Some(turn) = turns::last(tx, member.id)? else { continue };
+        let Some(turn) = turns::last_work(tx, member.id)? else { continue };
         // One that was just stopped may still be on its way to its end.
         let stops = turn.status == TurnStatus::Running && turns::is_stopping(tx, member.id)?;
         let was_paused = turn.status == TurnStatus::Stopped && since.is_some_and(|at| turn.finished_at >= Some(at));
@@ -268,6 +273,7 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
         }
         let turn = if stops { Turn { status: TurnStatus::Stopped, ..turn } } else { turn };
         if let Some(why) = cut_short(&member, &turn) {
+            unsay(tx, &turn)?;
             if !agent::holds(tx, member.id, &why)? {
                 take_up(tx, &member, &why)?;
             }
@@ -280,9 +286,18 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
     Ok(Resumed { unpaused, agents, runs })
 }
 
+/// A child goes on after all: its parent is not woken any more to hear how this turn was cut.
+fn unsay(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    let why = "The subagent goes on";
+    if turn.status != TurnStatus::Done {
+        letters::withdraw(tx, &format!("result:{}", turn.id), why)?;
+    }
+    letters::withdraw(tx, &format!("interrupted:{}", turn.id), why)
+}
+
 /// A child whose background work ended under it goes on with its task, unless its team stands still.
 pub fn go_on(tx: &mut Tx, child: &Thread) -> Result<()> {
-    let (Some(root), Some(turn)) = (child.parent_thread_id, turns::last(tx, child.id)?) else { return Ok(()) };
+    let (Some(root), Some(turn)) = (child.parent_thread_id, turns::last_work(tx, child.id)?) else { return Ok(()) };
     let is_cut = matches!(child.background_wait, Some(BackgroundWait::Interrupted { .. }));
     if !is_cut || paused(tx, root)?.is_some() {
         return Ok(());
@@ -296,7 +311,7 @@ pub fn go_on(tx: &mut Tx, child: &Thread) -> Result<()> {
 
 /// A child goes on with the task of its last turn, which something cut.
 pub fn take_up(tx: &mut Tx, child: &Thread, why: &str) -> Result<()> {
-    let Some(turn) = turns::last(tx, child.id)? else { return Ok(()) };
+    let Some(turn) = turns::last_work(tx, child.id)? else { return Ok(()) };
     let lead = format!(
         "Continue your task from where your last turn stopped ({why}). Check what is already done before redoing \
          anything, then finish and end with your result."

@@ -57,9 +57,9 @@ impl Child {
         self.is_agent && self.is_running() && self.status.received > 0 && !self.status.closed
     }
 
-    pub fn load(&mut self, Usage { processes, busy, memory }: Usage) -> Load {
+    pub fn load(&mut self, Usage { processes, busy, memory, resident }: Usage) -> Load {
         let (now, (then, before)) = (Instant::now(), self.measured);
-        (self.load.processes, self.load.memory) = (processes, memory);
+        (self.load.processes, self.load.memory, self.load.resident) = (processes, memory, resident);
         if now - then > MOMENT {
             let processors = available_parallelism().map_or(1, usize::from) as f32;
             // A process nobody waited for takes its time with it: the total can go down.

@@ -2,7 +2,8 @@
 
 use crate::{
     core::{Core, Folder, commands, soon, words},
-    mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
+    mochis::{back_later, born, born_beside, count, missed, routine, snapshot, until, woken},
+    mochis_passes::apart,
     team::{alone, spawn},
 };
 use api::{
@@ -46,7 +47,7 @@ impl Core {
     }
 
     /// Runs a routine now.
-    async fn runs(&self, routine: &Routine) -> TurnId {
+    pub async fn runs(&self, routine: &Routine) -> TurnId {
         self.ask::<routines::Run>(json!({ "routineId": routine.id, "requestId": TurnId::new() })).await.turn_id
     }
 
@@ -66,6 +67,8 @@ impl Core {
 }
 
 const WAITING: &str = "SELECT count(*) FROM facts WHERE turn IS NULL";
+/// Nothing more is waited for to come with an event.
+const GATHERED: &str = "UPDATE facts SET at = 0;";
 
 #[tokio::test]
 async fn what_nobody_asked_for_waits_while_a_mochi_may_not_begin() {
@@ -96,6 +99,7 @@ async fn what_nobody_asked_for_waits_while_a_mochi_may_not_begin() {
     assert!(held[1].contains("past the daily budget of $0.01. It runs tomorrow, or once"), "{held:?}");
     core.event("door", "it opened").await;
     assert_eq!(count(&folder, WAITING), 1);
+    folder.journal().execute_batch(GATHERED).unwrap();
     core.budget(id, Value::Null).await;
     let (_, told) = woken(&mut core, own, Operation::Coordination).await;
     assert!(told.contains("three"), "{told}");
@@ -125,7 +129,7 @@ async fn an_agent_turned_off_keeps_what_its_mochis_have_to_hear() {
     assert!(shown.state == State::Error && problem.ends_with("choose another model for Pixel in its settings."));
     core.event("door", "it opened").await;
 
-    let mut core = back_later(core, &folder, &missed(&due)).await;
+    let mut core = back_later(core, &folder, &format!("{GATHERED}{}", missed(&due))).await;
     let is_skipped = |one: &Routine| one.id == due.id && one.last_outcome == Some(Outcome::Skipped);
     until(&mut core, |snapshot| snapshot.routines.iter().any(is_skipped)).await;
     assert_eq!(count(&folder, WAITING), 1, "what is due then is skipped, and an event waits");
@@ -148,6 +152,7 @@ async fn a_stop_holds_what_happens_until_its_person_writes() {
     core.stop_turn(&turn).await;
     core.event("door", "it closed").await;
     assert_eq!(count(&folder, WAITING), 1);
+    folder.journal().execute_batch(GATHERED).unwrap();
     core.turn(own, "/say Go on.").await;
     let (_, told) = woken(&mut core, own, Operation::Event).await;
     assert!(told.contains("it closed"), "{told}");
@@ -179,6 +184,10 @@ async fn what_its_person_takes_back_stops_at_once() {
     assert_eq!(ended.status, TurnStatus::Stopped);
     let why = core.refused::<Start>(json!({ "threadId": own, "prompt": "/say Still there." })).await.message;
     assert!(why.contains("access was withdrawn from this mochi"), "{why}");
+    let late = spawn(&core, own, "/say Here.").await;
+    let ended = core.hear::<Finished>(|ended| ended.0.thread_id == late).await.0;
+    assert_eq!(ended.status, TurnStatus::Error, "nor does it have a subagent run there");
+    assert!(ended.error.is_some_and(|why| why.contains("access was withdrawn from this mochi")));
     grants(&core, json!([id])).await;
     let (_, told) = woken(&mut core, own, Operation::Delegation).await;
     assert!(told.contains(&child.to_string()), "it hears of what stopped once it may run: {told}");
@@ -189,6 +198,43 @@ async fn what_its_person_takes_back_stops_at_once() {
     assert_eq!((read.profiles.len(), read.account_grants.len()), (1, 0));
     let other = core.thread(&folder).await.id;
     assert!(core.refused::<Get>(json!({ "threadId": other })).await.message.contains("is no mochi's thread"));
+    core.stop().await;
+}
+
+/// A subagent runs on what is listed for those, and a routine apart on what its mochi may use as well.
+#[tokio::test]
+async fn what_works_for_it_stops_on_what_it_may_not_use() {
+    let folder = Folder::new();
+    folder.offers("lister", &["small", "large"]);
+    let mut core = Core::start(&folder).await;
+    let other = core.thread_with(&folder, "lister").await.id;
+    core.change(other, json!({ "model": "small" })).await;
+    let other = core.row(other).await;
+    let (id, own) = born_beside(&mut core, &other, "Pixel").await;
+    let child = spawn(&core, own, "/ask Which tray?").await;
+    core.hear::<api::questions::Asked>(|_| true).await;
+    let look = apart(&core, id, "/pause 60000").await;
+    core.runs(&look).await;
+
+    // One that names no model is on that of its mochi.
+    let unnamed = "UPDATE turns SET data = json_remove(data, '$.execution.model') WHERE thread = ?1";
+    assert_eq!(folder.journal().execute(unnamed, [child.to_string()]).unwrap(), 1);
+    let only_large = |config: &mut Value| {
+        let mut large = config["allowedRoutes"][0].clone();
+        large["model"] = json!("large");
+        config["subagents"]["profiles"] = json!([large]);
+    };
+    let asked = core.settings(id, only_large).await;
+    core.ask::<Configure>(asked).await;
+    let ended = core.hear::<Finished>(|ended| ended.0.thread_id == child).await.0;
+    assert_eq!(ended.status, TurnStatus::Stopped);
+    assert_eq!(snapshot(&core).await.status[0].passes.len(), 1);
+
+    let nobody = json!({ "grants": [{ "accountId": other.account_id, "agentIds": [] }] });
+    core.ask::<SetGrants>(nobody).await;
+    let shown = until(&mut core, |shown| shown.status[0].passes.is_empty()).await;
+    let stopped = shown.routines.iter().find(|routine| routine.id == look.id).unwrap();
+    assert_eq!(stopped.last_outcome, Some(Outcome::Stopped));
     core.stop().await;
 }
 

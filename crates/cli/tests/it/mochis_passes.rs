@@ -20,14 +20,14 @@ use serde_json::{Value, json};
 use std::fs;
 
 /// A script that the agent of a pass runs, and that waits for the file `go`.
-fn script(folder: &Folder, commands: &str) -> String {
+pub fn script(folder: &Folder, commands: &str) -> String {
     let (path, place) = (folder.path().join("look.sh"), sh(folder.path()));
     let waits = "while [ ! -e go ]; do sleep 0.02; done; rm go";
     fs::write(&path, format!("cd '{place}'\n{commands}\n{waits}\n")).unwrap();
     format!("/run sh {}", path.display())
 }
 
-fn go(folder: &Folder) {
+pub fn go(folder: &Folder) {
     fs::write(folder.path().join("go"), "").unwrap();
 }
 
@@ -244,7 +244,7 @@ async fn a_brief_is_prepared_apart_and_said_by_the_mochi() {
 }
 
 /// A prompt that the pass over it answers so.
-fn pass(answer: &str) -> String {
+pub fn pass(answer: &str) -> String {
     format!("/pass {answer}")
 }
 

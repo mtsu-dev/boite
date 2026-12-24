@@ -5,6 +5,7 @@ mod shown;
 use super::*;
 use crate::{About, Ask, PartEvent, Reply};
 use api::{
+    logs::Level,
     messages::{Tool, ToolStatus, Trigger},
     questions::QuestionAnswer,
     threads::{PermissionMode, Phase, Task, TaskStatus},
@@ -331,6 +332,15 @@ fn the_next_prompt_waits_for_a_summary() {
     let (_, asked) = talk.tell(Command::Compact);
     let (events, _) = talk.hear([refusal(&asked[0], "compactionUnavailable")]);
     assert!(matches!(&events[..], [Event::Done(Outcome::Failed { why: Failure::Other, .. })]), "{events:?}");
+}
+
+#[test]
+fn a_summary_that_fails_in_a_turn_is_in_the_log() {
+    let (mut talk, turn) = Talk::running(in_mode(PermissionMode::Default));
+    let item = json!({ "kind": "compaction", "itemId": "1", "status": "failed", "outcome": "failed",
+        "trigger": "auto", "reason": "no room" });
+    let (events, _) = talk.hear([notice("item/completed", json!({ "sessionId": "s", "turnId": turn, "item": item }))]);
+    assert_eq!(events, [Event::Log(Level::Warn, "muse: the automatic compaction failed: no room".into())]);
 }
 
 #[test]

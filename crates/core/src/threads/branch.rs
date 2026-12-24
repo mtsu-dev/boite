@@ -10,7 +10,7 @@ use super::{new::created, opened::whole, refuse_busy};
 use crate::{
     App,
     aside::Seen,
-    attachments, background, checkpoints, contacts, drafts,
+    asks, attachments, background, checkpoints, contacts, drafts,
     error::{Error, Result, log, refuse},
     goals, messages, moves,
     router::Ctx,
@@ -131,9 +131,12 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     let checkpoint = checkpoint(tx.app, tx, &thread, seq)?;
     let session = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
 
+    // What the agent left running may wait to be allowed something, in a conversation at rest.
+    asks::withdraw(tx, thread_id, None)?;
     forget(tx, thread_id)?;
     let under = ThreadId::new();
     moves::unsay(tx, &thread, seq)?;
+    asks::close_all(tx, thread_id)?;
     messages::move_from(tx, thread_id, seq, under)?;
     background::cut(tx, thread_id, seq)?;
     let activity = goals::cut(tx, thread_id, under)?;
@@ -228,7 +231,7 @@ fn go_on(
 pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if let Some(Held { under, .. }) = Rewind::of(tx, thread)?.0 {
         tx.execute("DELETE FROM checkpoints WHERE id IN (SELECT id FROM turns WHERE thread = ?1)", [under])?;
-        usage::keep(tx, under)?;
+        usage::keep(tx, under, Some(thread))?;
         messages::remove_all(tx, under)?;
         Rewind::forget(tx, thread)?;
     }
@@ -321,7 +324,7 @@ fn copy_to(
         cwd: own.map_or(source.cwd, |made| made.path.clone()),
         branch: own.map_or(source.branch, |made| Some(made.branch.clone())),
         worktree_start: own.map_or(source.worktree_start, |made| Some(made.start.clone())),
-        branch_naming_pending: false,
+        branch_naming_pending: own.is_some(),
         worktree_removed: None,
         folder_gone: None,
         id: ThreadId::new(),

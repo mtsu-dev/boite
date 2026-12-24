@@ -235,13 +235,19 @@ pub fn ready(tx: &Tx, reader: &Thread) -> Result<Vec<Letter>> {
     if reader.archived || !waits(tx, reader.id)? {
         return Ok(vec![]);
     }
-    let held = team::is_held(tx, reader)? || has_failed(tx, reader)?;
+    let (is_held, has_failed) = (team::is_held(tx, reader)?, has_failed(tx, reader)?);
+    // A council meets where subagents are off.
+    let is_off = is_held && !team::is_on(tx, reader.id)?;
+    let hears = |letter: &Letter| !has_failed && (!is_held || is_off && letter.id.starts_with(council::LETTER));
     // Those of a conversation to itself have [a turn of their own](crate::wakes).
     let waiting = "WHERE reader = ?1 AND sender <> reader AND status = 'received' ORDER BY seq";
     let mut ready = vec![];
     for letter in all(tx, waiting, [reader.id])? {
-        let is_ready =
-            if is_family(&letter) { !held } else { letter.expires_at > tx.now && talk::is_open(tx, tx.app, &letter)? };
+        let is_ready = if is_family(&letter) {
+            hears(&letter)
+        } else {
+            letter.expires_at > tx.now && talk::is_open(tx, tx.app, &letter)?
+        };
         if is_ready {
             ready.push(letter);
         }
@@ -293,6 +299,14 @@ pub fn back(tx: &mut Tx, message: i64) -> Result<Operation> {
     let operation = operation(&letters);
     stand(tx, letters, LetterStatus::Uncertain, Some(ABOUT_TO))?;
     Ok(operation)
+}
+
+/// A letter as whoever sent it hears of it. It arrived, also where a turn begins with it at once: one that reads
+/// "uncertain" sends it again.
+pub fn sent(db: &Db, letter: Letter) -> Result<Letter> {
+    let now = find(db, &letter.id)?.unwrap_or(letter);
+    let is_begun = now.status == LetterStatus::Uncertain;
+    Ok(if is_begun { Letter { status: LetterStatus::Received, error: None, ..now } } else { now })
 }
 
 /// These letters wait for their reader no more.

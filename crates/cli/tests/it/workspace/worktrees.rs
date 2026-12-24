@@ -201,6 +201,8 @@ async fn what_is_over_is_cleaned_up_while_nobody_looks() {
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
     let row = core.row(thread.id).await;
     assert_eq!((row.cwd == thread.cwd, row.worktree_removed), (true, None));
+    // Git knows no commit of a branch while it gives it another name.
+    soon("its branch has a name", async || !core.row(thread.id).await.branch_naming_pending).await;
     assert_eq!(git(Path::new(&row.cwd), &["log", "-1", "--format=%s"]), "later");
     core.stop().await;
 }
@@ -246,6 +248,59 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     assert_eq!((Path::new(&row.cwd), row.folder_gone), (&*path, None));
     soon("the build is over", async || core.row(thread.id).await.background_work.is_none()).await;
     assert_eq!(core.turn(thread.id, "here now").await.status, TurnStatus::Done);
+    core.stop().await;
+}
+
+/// What is new in it is counted from there.
+#[tokio::test]
+async fn a_branch_that_only_the_remote_has_starts_where_it_is_there() {
+    let folder = Folder::new();
+    let (path, remote) = (repository(&folder), folder.path().join("remote"));
+    git(folder.path(), &["clone", "-q", "--bare", &path.to_string_lossy(), "remote"]);
+    git(&path, &["remote", "add", "origin", &remote.to_string_lossy()]);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
+    git(Path::new(&thread.cwd), &["commit", "-q", "--allow-empty", "-m", "work"]);
+    let tip = git(Path::new(&thread.cwd), &["rev-parse", "HEAD"]);
+    git(&path, &["push", "-q", "origin", "mine"]);
+    git(&path, &["worktree", "remove", "--force", &thread.cwd]);
+    git(&path, &["branch", "-D", "mine"]);
+    // One that is far takes its time, and no other conversation waits for it.
+    let far = "touch .git/asked; sleep 4; until [ -e .git/told ]; do sleep 0.1; done; git-upload-pack";
+    git(&path, &["config", "remote.origin.uploadpack", far]);
+
+    let asked = json!({ "threadId": thread.id, "action": "worktree" });
+    let mut comes = Box::pin(core.ask::<worktrees::RecoverFolder>(asked));
+    let others = async {
+        soon("the remote is asked", async || path.join(".git/asked").exists()).await;
+        converse(&core, &project, json!({ "worktree": { "branch": "other" } })).await.unwrap();
+        write(&path, ".git/told", "");
+    };
+    tokio::select! {
+        _ = &mut comes => panic!("the others waited for the remote"),
+        () = others => {}
+    }
+    let row = comes.await.read().unwrap();
+    assert_eq!((row.cwd, row.worktree_start.unwrap().commit), (thread.cwd, tip));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn new_files_count_whatever_git_was_told_to_say_of_them() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    git(&path, &["config", "status.showUntrackedFiles", "no"]);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
+    write(Path::new(&thread.cwd), "work.txt", "nowhere else");
+    assert!(worktrees(&core, &project).await[0].dirty);
+    archive(&core, thread.id).await;
+    let removal = json!({ "projectId": project.id, "path": thread.cwd });
+    let refused = core.refused::<worktrees::Remove>(removal).await;
+    assert_eq!(refused.data.unwrap()["dirty"], true);
+    assert!(Path::new(&thread.cwd).join("work.txt").exists());
     core.stop().await;
 }
 

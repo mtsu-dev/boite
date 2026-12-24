@@ -312,7 +312,9 @@ An update, a restart or a crash of the core cuts no child: they are at work in t
 host. One that did not survive is taken up again by itself, and its parent hears
 nothing. After Boite was closed by its owner, or was away for more than an hour, the
 core pauses the teams of the children that were cut. A person who writes to the
-parent then has it read what became of them.
+parent then has it read what became of them. Where a person resumes the team
+instead, the parent hears only the results. A `delegate stop` of the parent makes
+that pause its own.
 
 A pause records who set it (`pausedBy`, `pausedAt`), and that decides whether
 the parent agent may lift it with `boite delegate resume`:
@@ -327,8 +329,9 @@ the parent agent may lift it with `boite delegate resume`:
 A pause saved before origins existed reads as the owner's. A refused resume
 says which pause holds and who lifts it, and so do a refused spawn and the guide
 of a paused team. The owner resumes any of them. Resume hands over the mail the
-team held at once, sends each child whose last turn stopped, failed or was
-interrupted a message to continue from where it stopped, and resumes the team's
+team held at once, but not how a child ended that it has go on. It sends each
+child whose last turn stopped, failed or was interrupted a message to continue
+from where it stopped, and resumes the team's
 [workflow](workflows.md) runs that a pause held, under the same rules. A child that
 somebody stopped by its name before the pause is left as it is: resume it by its
 name. A child

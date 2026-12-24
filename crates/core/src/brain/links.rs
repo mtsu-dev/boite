@@ -221,6 +221,8 @@ pub fn all(folder: Option<&Folder>, known: &Known) -> Vec<Link> {
             let is_ours = known.links.iter().any(|link| link.path == file && link.source == source);
             links.push(if let Some(wrong) = &wrong {
                 blocked(profile.name, &file, wrong.clone(), Some(Remedy::BrainAgentsMd))
+            } else if let Err(error) = profile.check() {
+                blocked(profile.name, &file, error.to_string(), None)
             } else if let Some((why, remedy)) = failed(&file) {
                 blocked(profile.name, &file, why, remedy)
             } else if leads_to(&file, &source) || file == source {

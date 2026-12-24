@@ -55,6 +55,15 @@ fn an_answer_is_for_the_stage_it_was_shown_for() {
     let (events, _) = talk.hear([notice("approval/resolved", json!({ "approvalId": "a" })), over(&turn, "cancelled")]);
     assert_eq!(events, [Event::Withdraw("a 0".into()), Event::Done(Outcome::Stopped)]);
 
+    let (mut talk, _) = Talk::running(in_mode(PermissionMode::Default));
+    for (decision, end) in
+        [("approvedForSession", Event::Granted("a 0".into())), ("denied", Event::Withdraw("a 0".into()))]
+    {
+        talk.hear([approval("approval/requested", 0)]);
+        let (events, _) = talk.hear([notice("approval/resolved", json!({ "approvalId": "a", "decision": decision }))]);
+        assert_eq!(events, [end], "{decision}");
+    }
+
     let (mut talk, _) = Talk::running(in_mode(PermissionMode::Yolo));
     let (events, asked) = talk.hear([approval("approval/requested", 0)]);
     assert_eq!((events, &asked[0]["params"]["choiceId"]), (vec![], &json!("once")), "nobody is asked");

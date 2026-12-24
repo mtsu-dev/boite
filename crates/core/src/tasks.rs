@@ -16,7 +16,7 @@ use api::{
     threads::{Task, TaskStatus, Thread},
 };
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 /// Nobody reads a longer list.
@@ -160,6 +160,16 @@ pub fn save(tx: &mut Tx, thread_id: ThreadId, now: Activity) -> Result<Activity>
     }
     tx.emit(&ActivityChanged { thread_id, activity: now.clone() });
     Ok(now)
+}
+
+/// The list, for the agent of a turn that takes up what another one left: its own memory of it may miss the end.
+pub fn reminder(db: &Db, thread: ThreadId) -> Result<String> {
+    let Activity { tasks, tasks_dismissed, .. } = activity(db, thread)?;
+    if tasks.is_empty() || tasks_dismissed {
+        return Ok(String::new());
+    }
+    let line = |task: &Task| format!("\n- [{}] {}", json!(task.status).as_str().unwrap_or_default(), task.text);
+    Ok(format!("\n\nThe thread's task list at resume:{}", tasks.iter().map(line).collect::<String>()))
 }
 
 pub fn are_done(tasks: &[Task]) -> bool {

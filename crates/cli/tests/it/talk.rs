@@ -9,8 +9,9 @@ use crate::{
 };
 use api::{
     ThreadId, accounts, activity, branches, composer,
-    letters::{LetterStatus, Origin},
+    letters::{End, LetterStatus, Origin},
     messages::{Role, Started},
+    permissions::Requested,
     projects,
     questions::{self, Asked, Question},
     settings, talk,
@@ -51,6 +52,23 @@ pub async fn stranger(core: &Core, folder: &Folder) -> ThreadId {
         "projectId": project, "providerId": "echo", "accountId": near.account_id, "subscribe": true
     });
     core.ask::<threads::Create>(far).await.read().unwrap().id
+}
+
+#[tokio::test]
+async fn an_agent_finds_the_last_things_that_were_said_of_something() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let [own, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    for prompt in ["First paint", "Then paint it", "Open the door", "At last a lick of paint"] {
+        core.turn(other, prompt).await;
+    }
+    let find = async |query: &str| {
+        let found = core.ask::<talk::Search>(json!({ "threadId": own, "query": query })).await.matches;
+        found.into_iter().flat_map(|found| found.excerpts).collect::<Vec<_>>()
+    };
+    // Its agent repeats each of them.
+    assert_eq!(find("paint").await, ["At last a lick of paint", "At last a lick of paint", "Then paint it"]);
+    assert_eq!(find("lick door").await[..2], ["At last a lick of paint", "Open the door"]);
 }
 
 #[tokio::test]
@@ -446,6 +464,27 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     core.stop().await;
 }
 
+/// One that works for another is found, read and written to as any other, also by those who work beside it.
+#[tokio::test]
+async fn an_agent_finds_the_subagents_of_another() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [lead, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    let child = spawn(&core, lead, "I sand the door\n/allow rest").await;
+    core.hear::<Requested>(|asked| asked.0.thread_id == child).await;
+    let lines = ["threads", "threads search sand door", &format!("send {child} Is it smooth?")];
+    let beside = spawn(&core, lead, &commands(lines)).await;
+    core.hear::<Finished>(|event| event.0.thread_id == beside).await;
+    let told = [core.last_words(beside).await, said(&mut core, other, &commands(lines)).await];
+    for told in told {
+        holds(&told, &["matched: ", "id: ", "status: "]);
+        assert!(told.matches(&child.to_string()).count() >= 2, "it is listed and found:\n{told}");
+    }
+    let wrote: Vec<_> = letters(&core, child).await.into_iter().map(|seen| seen.letter.from.thread_id).collect();
+    assert_eq!(wrote, [beside, other].map(End::from));
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_letter_has_a_conversation_go_on_after_an_error() {
     let folder = Folder::new();
@@ -470,6 +509,11 @@ async fn letters_wake_a_stopped_conversation_once_a_person_writes() {
     let turn = core.prompt(thread, "/hear").await;
     core.stop_turn(&turn).await;
     assert!(is_held(&core).await);
+    let other = core.thread(&folder).await.id;
+    let letter = json!({ "threadId": thread, "to": { "coreId": "local", "threadId": other }, "text": "Is it done?",
+        "requestId": "one" });
+    let why = core.refused::<talk::Send>(letter.clone()).await.message;
+    assert!(why.contains("this conversation was stopped"), "{why}");
     // The turn of a loop is no word of that person. What is said in it is.
     let tick = json!({ "threadId": thread, "loop": { "prompt": "/hear", "intervalMs": 0, "maxIterations": 1 } });
     core.ask::<activity::SetActivity>(tick).await;
@@ -483,6 +527,18 @@ async fn letters_wake_a_stopped_conversation_once_a_person_writes() {
     core.queue_up(thread, "what waited").await;
     core.stop_turn(&turn).await;
     assert!(!is_held(&core).await, "it is said now");
+    core.next_end(thread).await;
+
+    // Whoever stopped it before it tried again goes on with it: that puts it back to work too.
+    let turn = core.turn(thread, "the long job\n/fail out of credit").await;
+    core.ask::<turns::Stop>(json!({ "threadId": thread })).await;
+    assert!(is_held(&core).await);
+    core.ask::<turns::Resume>(json!({ "threadId": thread, "turnId": turn.id })).await;
+    assert!(!is_held(&core).await);
+    let config = json!({ "mode": "brief", "resources": "", "remote": false, "paused": true });
+    core.ask::<talk::Configure>(json!({ "threadId": thread, "config": config })).await;
+    let why = core.refused::<talk::Send>(letter).await.message;
+    assert!(why.contains("paused by the owner"), "{why}");
     core.stop().await;
 }
 

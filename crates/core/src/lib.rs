@@ -174,8 +174,8 @@ pub struct App {
     host: Host,
     routes: Routes,
     providers: Providers,
-    /// What the clients were told of the administrator's rules.
-    policy: Mutex<policy::Rules>,
+    /// The administrator's rules as they were last followed. Those in force are always read from their file.
+    policy_followed: Mutex<policy::Rules>,
     prices: Prices,
     /// What the [chat apps](presence) of this machine are told.
     presence: presence::Presence,
@@ -301,7 +301,7 @@ impl App {
             host,
             routes: methods::routes(),
             providers: Providers::default(),
-            policy: Mutex::new(policy::read()),
+            policy_followed: Mutex::new(policy::read()),
             prices: Prices::default(),
             presence: presence::Presence::default(),
             wake: Wake::default(),
@@ -376,7 +376,7 @@ impl App {
         // Its accounts first: an agent that has one needs no other.
         let old = import::open(self, import)?;
         providers::installs::settle(&self.dir);
-        providers::reload(self)?;
+        providers::start(self)?;
         bounds::start(self)?;
         accounts::start(self)?;
         let survivors = terminals::recover(self, survivors)?;

@@ -146,6 +146,10 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     // A client gives back what it was told, which here says nothing of what the person chose.
     change.retain(|name, _| experiments::runs(name) && !RETIRED.contains(&&**name));
     let mut wanted = check::read(&change).map_err(refused)?;
+    if let Some(name) = wanted.more.keys().next() {
+        let why = format!("{name} is not a setting this core knows");
+        return Err(Error::Wrong(why, json!({ "field": name })));
+    }
     if let Some(folder) = check::folder(&wanted)
         && !Path::new(folder).is_absolute()
     {

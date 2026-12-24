@@ -50,7 +50,7 @@ impl Muse {
             _ if running.is_none() => {}
             // A subagent asks in the name of a turn of its own.
             "approval/requested" | "approval/updated" => self.approval(method, params, out),
-            "approval/resolved" => self.resolved(&params["approvalId"], out),
+            "approval/resolved" => self.decided(params, out),
             "userInput/requested" => self.questions(params, out),
             "userInput/settled" => self.resolved(&params["userInputId"], out),
             _ if !is_current => {}

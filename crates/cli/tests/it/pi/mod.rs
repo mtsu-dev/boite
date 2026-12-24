@@ -9,6 +9,7 @@ pub use real::Set;
 use crate::{
     core::{Core, Folder, repository, soon},
     providers::describe,
+    titles::named,
 };
 use api::{
     ThreadId,
@@ -16,7 +17,7 @@ use api::{
     branches::{Fork, Memory},
     messages::Role,
     providers::{Probe, ProbeParams},
-    threads::Update,
+    threads::{TitleSource, Update},
     turns::{Switched, TurnStatus},
 };
 use serde_json::json;
@@ -153,6 +154,20 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
     assert!(started.lines().last().unwrap().contains("--no-session"), "{started}");
     assert!(!kept(hidden.id).exists());
+}
+
+#[tokio::test]
+async fn a_title_takes_pi_little_thought() {
+    let folder = Folder::new();
+    let mut core = Core::start_with(&folder, [install(&folder, PROGRAM)]).await;
+    let thread = core.thread_with(&folder, "pi").await.id;
+    core.change(thread, json!({ "model": "a/b", "effort": "high" })).await;
+    core.prompt(thread, "Fix the login").await;
+    assert_eq!(named(&mut core, 2).await.title_source, TitleSource::Agent);
+    core.stop().await;
+    let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
+    let apart = started.lines().find(|line| line.contains("--no-tools")).unwrap();
+    assert!(apart.ends_with("--model a/b --thinking low"), "{started}");
 }
 
 #[tokio::test]

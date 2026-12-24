@@ -1,10 +1,14 @@
 //! A goal or a loop, and what goes on beside it.
 
 use super::{GOAL, REACHED};
-use crate::core::{Core, Folder, PIXEL, words};
+use crate::{
+    core::{Core, Folder, PIXEL, words},
+    team::spawn,
+};
 use api::{
     activity::SetActivity,
     code, questions,
+    team::StopTeam,
     turns::{Finished, Operation, Stop, StopParams, TurnStatus},
     wakes::JobWake,
 };
@@ -46,6 +50,42 @@ async fn a_loop_goes_on_after_a_letter_that_failed() {
     assert_eq!(core.hear::<Finished>(over).await.0.status, TurnStatus::Error);
     let now = core.open(id).await["activity"]["loop"].take();
     assert!(now["status"] == "active" && now["nextRunAt"].is_number(), "{now}");
+    core.stop().await;
+}
+
+/// A goal pauses after twenty turns that say nothing of it: the runs of a loop are not among them.
+#[tokio::test]
+async fn a_loop_that_goes_on_leaves_the_count_of_a_goal() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.sets(id, json!({ "goal": { "objective": GOAL } })).await;
+    core.sets(id, json!({ "loop": { "prompt": "tick", "intervalMs": 3_600_000 } })).await;
+    core.says("not yet").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    core.control(id, "loop", "pause").await;
+    assert_eq!(core.control(id, "loop", "resume").await["loop"]["iterations"], 1);
+    let sql = "SELECT data FROM documents WHERE id = 'goal-since/' || ?1";
+    let since: String = folder.journal().query_row(sql, [id.to_string()], |row| row.get(0)).unwrap();
+    assert_eq!(since, "0", "counted from where the goal began");
+    core.stop().await;
+}
+
+/// What a loop says was typed before that.
+#[tokio::test]
+async fn a_loop_is_no_word_of_whoever_stopped_the_team() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    spawn(&core, id, "/pause 60000").await;
+    core.ask::<StopTeam>(json!({ "threadId": id })).await;
+    let resume = "/run boite delegate resume";
+    core.sets(id, json!({ "loop": { "prompt": resume, "intervalMs": 3_600_000 } })).await;
+    core.comes(|now| now["loop"]["iterations"] == 1 && now["loop"]["nextRunAt"].is_number()).await;
+    let held = "the owner stopped this conversation; once they write to it again, you may resume";
+    assert!(core.last_words(id).await.contains(held), "{}", core.last_words(id).await);
+    core.turn(id, resume).await;
+    assert!(core.last_words(id).await.contains("The team is no longer paused."));
     core.stop().await;
 }
 

@@ -1,7 +1,7 @@
 //! The core ends in the middle of something, and another one takes its place.
 
 use crate::{
-    core::{Core, Folder, PATIENCE, holds, runs, script, sh, soon, write},
+    core::{Core, Folder, PATIENCE, holds, runs, script, sh, soon, words, write},
     team::{alone, spawn},
 };
 use api::{
@@ -20,6 +20,8 @@ use std::{
     process::Command,
 };
 use tokio::time::timeout;
+#[cfg(unix)]
+use tokio::time::{Duration, sleep};
 
 #[tokio::test]
 async fn an_agent_outlives_its_core() {
@@ -151,11 +153,67 @@ async fn a_team_waits_for_a_person_once_somebody_closed_its_core() {
 
     // A person has it work, and it hears of that too.
     core.turn(parent, "Where are we?").await;
-    holds(&core.last_words(parent).await, &["Where are we?", "/slow 60000: error"]);
+    holds(&core.last_words(parent).await, &["Where are we?", "/slow 60000: stopped"]);
     let resumed = core.ask::<team::ResumeTeam>(team).await;
     assert_eq!((resumed.unpaused, resumed.agents), (true, vec![child]));
     let next = core.next_end(child).await;
     assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+    core.stop().await;
+}
+
+/// What goes on has not ended: the parent hears of it once, when it did.
+#[tokio::test]
+async fn a_person_has_a_team_go_on_that_a_closed_core_cut() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/slow 60000\nfar away").await;
+    core.hear::<messages::PartChanged>(|_| true).await;
+    core.stop().await;
+
+    let mut core = Core::reopen(&folder, parent).await;
+    core.subscribe(child).await;
+    let team = json!({ "threadId": parent });
+    soon("what became of the child is written down", async || {
+        !core.ask::<team::Get>(team.clone()).await.messages.is_empty()
+    })
+    .await;
+    assert_eq!(core.ask::<team::ResumeTeam>(team).await.agents, [child]);
+    assert_eq!(core.next_end(child).await.status, TurnStatus::Done);
+    core.next_end(parent).await;
+    // The end of the child would also join a turn that its parent has for nothing.
+    let told = core.messages(parent).await.iter().map(|message| words(&message.parts)).collect::<String>();
+    assert!(told.contains("/slow 60000: done") && !told.contains("/slow 60000: stopped"), "{told}");
+    core.stop().await;
+}
+
+/// It knows of its own stop, and one word has all of them go on.
+#[tokio::test]
+async fn an_agent_stops_what_goes_on_after_a_closed_core() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let cut = spawn(&core, parent, "/slow 60000\none").await;
+    core.hear::<messages::PartChanged>(|part| part.thread_id == cut).await;
+    let other = spawn(&core, parent, "/slow 60000\ntwo").await;
+    core.hear::<messages::PartChanged>(|part| part.thread_id == other).await;
+    core.stop().await;
+
+    let mut core = Core::reopen(&folder, parent).await;
+    core.subscribe(other).await;
+    let team = json!({ "threadId": parent });
+    soon("what became of both is written down", async || core.ask::<team::Get>(team.clone()).await.messages.len() == 2)
+        .await;
+    let turn = core.prompt(other, "/ask Go on?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    core.turn(parent, "/run boite delegate stop").await;
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Stopped);
+    let seen = core.ask::<team::Get>(team.clone()).await;
+    let results = seen.messages.iter().filter(|letter| letter.id.starts_with("result:")).count();
+    assert_eq!((results, seen.config.paused_by), (2, Some(PauseOrigin::Agent)));
+    let mut resumed = core.ask::<team::ResumeTeam>(team).await.agents;
+    resumed.sort_by_key(|id| *id != cut);
+    assert_eq!(resumed, [cut, other]);
     core.stop().await;
 }
 
@@ -169,7 +227,10 @@ async fn an_agent_outlives_a_restart_of_the_service_of_its_core_and_not_its_stop
     }
     let folder = Folder::new();
     let unit = format!("--unit=boite-test-{}", std::process::id());
-    let told = ["BOITE_DATA_DIR", "BOITE_ECHO", "BOITE_KEEP_AWAKE", "BOITE_TAILNET", "BOITE_WEB", "HOME", "PATH"];
+    let once = r#"rm "$0.once" 2> /dev/null && kill -TERM $$; exec /usr/bin/systemctl "$@""#;
+    let asks = script(&folder.path().join("asks/systemctl"), once);
+    let path = format!("PATH={}:{}", asks.parent().unwrap().display(), env::var("PATH").unwrap());
+    let told = ["BOITE_DATA_DIR", "BOITE_ECHO", "BOITE_KEEP_AWAKE", "BOITE_TAILNET", "BOITE_WEB", "HOME", &path];
     let told = told.map(|name| format!("--setenv={name}"));
     let words = ["--user", "--quiet", "--collect", "--pipe", "--wait", "--property=CPUWeight=70", &unit];
     let boite = [env!("CARGO_BIN_EXE_boite"), "core", "--port", "0"];
@@ -186,8 +247,13 @@ async fn an_agent_outlives_a_restart_of_the_service_of_its_core_and_not_its_stop
     let groups = fs::read_to_string(format!("/proc/{agent}/cgroup")).expect("it still runs");
     let own = groups.trim().rsplit('/').next().unwrap();
     assert!(own.starts_with("boite-host-"), "{groups}");
-    let shown = Command::new("systemctl").args(["--user", "show", own, "--property=CPUWeight"]).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&shown.stdout).trim(), "CPUWeight=70", "the limits of the service");
+    let shown = |what: &str| {
+        let shown = Command::new("systemctl").args(["--user", "show", own, what]).output().unwrap();
+        String::from_utf8(shown.stdout).unwrap()
+    };
+    assert_eq!(shown("--property=CPUWeight").trim(), "CPUWeight=70", "the limits of the service");
+    let last = shown("--property=Before");
+    assert!(last.contains(service), "a machine that goes down ends the core first, which ends its agents: {last}");
     core.subscribe(thread.id).await;
     core.reply(&asked, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
@@ -195,6 +261,8 @@ async fn an_agent_outlives_a_restart_of_the_service_of_its_core_and_not_its_stop
     core.prompt(thread.id, "/ask forever?").await;
     core.hear::<questions::Asked>(|_| true).await;
     let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+    // systemd ends all that is in the service then, and so may end what asks it why.
+    fs::write(asks.with_extension("once"), "").unwrap();
     assert!(systemd(&["stop", service]).success());
     core.ended().await;
     assert!(!runs(agent), "it ends with the service");
@@ -217,7 +285,7 @@ async fn cut(core: &Core, thread: ThreadId) -> (TurnStatus, bool) {
 #[cfg(unix)]
 #[tokio::test]
 async fn whoever_ends_it_says_what_becomes_of_its_agents() {
-    let (stopped, closed) = ((TurnStatus::Stopped, true), (TurnStatus::Error, false));
+    let (stopped, closed) = ((TurnStatus::Stopped, true), (TurnStatus::Stopped, false));
     for (signal, keeper, stays, turn) in [
         ("-TERM", "1", true, (TurnStatus::Running, false)),
         ("-TERM", "0", false, stopped),
@@ -241,6 +309,36 @@ async fn whoever_ends_it_says_what_becomes_of_its_agents() {
         assert_eq!(cut(&core, thread.id).await, turn, "after {signal}, {keeper}");
         core.stop().await;
     }
+}
+
+/// The system tells all that runs in a terminal that it closes, and the shell in there tells it again. And not even a kill ends a child that waits for a folder on a machine that is gone, and the host waits for its children.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_core_ends_whoever_hangs_up_and_whatever_its_host_does() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+    let host = Command::new("ps").args(["-oppid=", "-p", &agent.to_string()]).output().unwrap().stdout;
+    let host = String::from_utf8(host).unwrap();
+    let tell = |signal| assert!(Command::new("kill").args([signal, host.trim()]).status().unwrap().success());
+
+    tell("-STOP");
+    let pid = core.pid().to_string();
+    let closes = async {
+        loop {
+            Command::new("kill").args(["-HUP", &pid]).status().unwrap();
+            sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        () = core.ended() => {}
+        () = closes => {}
+    }
+    tell("-CONT");
+    soon("it does as it was told", async || !runs(agent)).await;
 }
 
 #[tokio::test]
@@ -295,6 +393,24 @@ async fn an_agent_the_journal_no_longer_understands_ends_alone() {
         core.subscribe(thread.id).await;
         assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
     }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_that_somebody_cut_by_closing_boite_keeps_its_count() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "one two\n/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    core.stop().await;
+
+    let core = Core::start(&folder).await;
+    let seen = core.open(thread.id).await;
+    let cut: Turn = serde_json::from_value(seen["turns"][0].clone()).unwrap();
+    assert_eq!((cut.id, cut.status), (turn.id, TurnStatus::Stopped));
+    let used = cut.usage.expect("its agent said it as it was stopped");
+    assert!(used.input_tokens > 0 && used.output_tokens > 0, "{used:?}");
     core.stop().await;
 }
 

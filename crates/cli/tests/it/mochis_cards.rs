@@ -3,7 +3,7 @@
 use crate::{
     core::{Core, Folder, commands, sh, soon, words},
     devices::Phone,
-    mochis::{born, count, missed, routine, snapshot, until},
+    mochis::{born, count, missed, routine, settle, snapshot, until},
     pulls::{GitHub, link, pull},
     team::alone,
 };
@@ -13,8 +13,8 @@ use api::{
     messages::{Part, PartChanged},
     mochi_settings::{Apply, ApplyParams, Key, Read, Request},
     mochis::{
-        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetAvatar, SetGrants, SetLimits,
-        SetRoot, Tell, Who,
+        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetAvatar, SetGrants, SetLimits, Tell,
+        Who,
     },
     panel::Requested,
     questions::{Answer, Asked, OpenPage, Question},
@@ -39,7 +39,7 @@ pub async fn next(core: &mut Core, thread: ThreadId) -> String {
 }
 
 /// The question that a command of an agent asks, once its turn is over.
-async fn raised(core: &mut Core, thread: ThreadId, command: &str) -> Question {
+pub async fn raised(core: &mut Core, thread: ThreadId, command: &str) -> Question {
     // The cards drawn before were heard too.
     core.heard();
     let turn = core.prompt(thread, &format!("/run boite {command}")).await;
@@ -271,7 +271,7 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     let who = Who { agent_id: Some(id), thread_id: None };
     let before = core.call::<GetBrain>(who).await.path;
     let brains = host::real(folder.path()).unwrap().join("brains");
-    let root = core.ask::<SetRoot>(json!({ "path": brains })).await;
+    let root = settle(&mut core, &brains).await;
     let after = core.call::<GetBrain>(who).await.path;
     assert!(root.custom && after.starts_with(brains.to_str().unwrap()), "{after}");
     assert!(fs::exists(format!("{after}/MEMORY.md")).unwrap() && !fs::exists(before).unwrap());

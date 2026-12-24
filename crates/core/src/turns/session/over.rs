@@ -14,14 +14,16 @@ use crate::{
         run::Run,
     },
 };
-use agents::Out;
+use agents::{Command, Event, Out};
 use api::{
     TurnId,
     logs::Level,
     threads::{BackgroundEnd, Thread},
 };
 use bytes::Buf;
+use host::Output;
 use serde_json::Value;
+use std::mem::take;
 use tokio::time::Instant;
 
 impl Agent {
@@ -32,6 +34,39 @@ impl Agent {
             self.close_at = None;
             self.kill_at = Some(Instant::now() + patience(PATIENCE));
             self.child.close_input();
+        }
+    }
+
+    /// Its core ends, and it as well. Most agents say what a turn used only as that ends, so one at work is stopped for its
+    /// count. Nothing else it says is taken: the next core finds the turn under way, and knows that it was cut.
+    pub async fn last_count(mut self) -> Result<()> {
+        if self.run.turn.is_none() || self.exit.is_some() || !self.codec.hears() {
+            return Ok(());
+        }
+        let mut out = Out::default();
+        self.codec.command(Command::Interrupt, &mut out);
+        loop {
+            if !out.stdin.is_empty() {
+                self.child.write(take(&mut out.stdin));
+            }
+            for event in take(&mut out.events) {
+                if let Event::Usage(usage) = event {
+                    let sql = "UPDATE runs SET data = json_set(data, '$.usage', json(?2)) WHERE id = ?1";
+                    let counted = (self.run.thread, serde_json::to_string(&usage)?);
+                    self.app.write(|tx| tx.execute(sql, counted))?;
+                } else if matches!(event, Event::Done(_)) {
+                    return Ok(());
+                }
+            }
+            match self.child.next().await {
+                Output::Wrote { bytes, .. } => self.line.extend_from_slice(&bytes),
+                Output::Exited(_) | Output::Lost(_) => return Ok(()),
+                Output::Started { .. } | Output::Errors(_) => {}
+            }
+            while let Some(end) = self.line.iter().position(|byte| *byte == b'\n') {
+                let line = self.line.split_to(end + 1);
+                self.codec.line(&String::from_utf8_lossy(&line[..end]), &mut out);
+            }
         }
     }
 
@@ -58,6 +93,9 @@ impl Agent {
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
         let again = if vanished { Again::AfterCrash } else { Again::AfterError };
+        // How each of those it started ended, where the system tells: it forgets them with the agent.
+        let is_told = host::FOLLOWS.0 == "events" && !vanished;
+        let last = if is_told { self.app.host.measure(vec![self.run.child]).await } else { vec![] };
         // What a person stops is no loss, nor is what Boite closes.
         let lost = if self.closed || self.run.interrupted { vec![] } else { self.codec.lost() };
         self.app.write(|tx| {
@@ -88,6 +126,9 @@ impl Agent {
             }
             if let Ok(pid) = self.process {
                 processes::end(tx, self.run.thread, pid, exit.code)?;
+            }
+            if let Some(last) = last.iter().find(|measure| measure.child == self.run.child) {
+                processes::note(tx, self.run.thread, &last.inside)?;
             }
             let is_idle = self.run.turn.is_none();
             Run::forget(tx, self.run.thread)?;

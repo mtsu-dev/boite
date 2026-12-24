@@ -200,7 +200,7 @@ How a core ends says what ends with it (`Ending` in `crates/core/src/server/mod.
 
 | What asks | Agents |
 | --- | --- |
-| **Stop this core** in the app (`core.shutdown`), `POST /shutdown`, Ctrl+C or a closed terminal | end with it, and their turns wait for a person |
+| **Stop this core** in the app (`core.shutdown`), `POST /shutdown`, Ctrl+C or a closed terminal | end with it, and their turns are stopped, not failed: each waits for a person |
 | A service that is stopped (`systemctl --user stop`, `boite-server stop` on a phone), SIGQUIT | end with it, and the next core takes their turns up |
 | A restart asked by a client (`core.restart`), an update (`/shutdown-for-update`, `/shutdown-if-idle`), any other SIGTERM | go on with the host |
 | A core that is killed or that crashes | go on with the host |

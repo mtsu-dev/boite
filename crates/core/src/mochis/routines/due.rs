@@ -1,6 +1,6 @@
 //! A routine whose moment came, by the clock or because its person says so, and how it went.
 
-use super::{arm, forget, has_full_access, is_spent, key, of};
+use super::{arm, forget, has_full_access, is_spent, key, of, of_key};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -32,6 +32,19 @@ struct Looks(bool);
 
 impl Document for Looks {
     const NAME: &'static str = "routine-looks";
+    type Id = RoutineId;
+}
+
+/// The mark of what a mochi had read of a check, while it was not told yet what that one found since.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Read {
+    check: Option<String>,
+    print: Option<String>,
+}
+
+impl Document for Read {
+    const NAME: &'static str = "routine-read";
     type Id = RoutineId;
 }
 
@@ -126,6 +139,36 @@ fn is_held(tx: &mut Tx, mochi: &Mochi, routine: &Routine) -> Result<bool> {
     Ok(is_spent)
 }
 
+/// What was due and waits for its mochi to be free is skipped too, once nothing may run for that one.
+pub fn let_go(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
+    if tx.find::<Thread>(mochi.thread())?.is_none() {
+        return Ok(());
+    }
+    for fact in facts::of(tx, "mochi = ?1 AND turn IS NULL AND substr(key, 1, 8) = 'routine:'", mochi.profile.id)? {
+        let Some(routine) = of_key(&fact.key).map(|id| tx.find::<Routine>(id)).transpose()?.flatten() else { continue };
+        if is_held(tx, mochi, &routine)? {
+            facts::untell(tx, mochi.profile.id, &fact.key)?;
+            missed(tx, routine.id, Outcome::Skipped)?;
+        }
+    }
+    Ok(())
+}
+
+/// Nothing was told of what a check found: it is news again the next time, and what its mochi read before is not.
+pub fn missed(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
+    let read = Read::of(tx, id)?;
+    Read::forget(tx, id)?;
+    tx.edit(id, |routine: &mut Routine| {
+        routine.check_seen = read.print.filter(|_| read.check == routine.check);
+        routine.last_outcome = Some(outcome);
+    })
+    .map(drop)
+}
+
+pub fn forget_read(tx: &mut Tx, id: RoutineId) -> Result<()> {
+    Read::forget(tx, id)
+}
+
 fn still_runs(db: &Db, routine: &Routine) -> Result<bool> {
     let last = routine.last_turn_id.map(|turn| db.find::<Turn>(turn)).transpose()?.flatten();
     Ok(last.is_some_and(|turn| matches!(turn.status, TurnStatus::Queued | TurnStatus::Running)))
@@ -135,7 +178,7 @@ fn wake(tx: &mut Tx, routine: &Routine, text: String, needs: bool) -> Result<()>
     facts::tell(tx, routine.agent_id, Fact { key: key(routine.id), text, needs, ..Fact::default() })
 }
 
-pub fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
+fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
     tx.edit(id, |routine: &mut Routine| routine.last_outcome = Some(outcome)).map(drop)
 }
 
@@ -153,8 +196,17 @@ pub fn looked(tx: &mut Tx, id: RoutineId, found: Option<&checks::Found>) -> Resu
     let Some(command) = &routine.check else { return Ok(()) };
     // What stopped printing is news again the day it prints the same.
     tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;
-    if found.print.is_none() || found.print == routine.check_seen {
+    if found.print.is_none() {
+        Read::forget(tx, id)?;
         return came_to(tx, id, Outcome::Nothing);
+    }
+    if found.print == routine.check_seen {
+        return came_to(tx, id, Outcome::Nothing);
+    }
+    // What it found before and nobody read yet is not what its mochi read.
+    let waits = facts::untold(tx, routine.agent_id, &key(id))?.is_some();
+    if !waits || Read::of(tx, id)?.check != routine.check {
+        Read { check: routine.check.clone(), print: routine.check_seen.clone() }.put(tx, id)?;
     }
     if routine.apart == Some(true) {
         let mochi = tx.get::<Mochi>(routine.agent_id)?;

@@ -1,14 +1,13 @@
 //! What the lines of a time come to: how many there are, the problems, the conversations they are about, and the machine.
 
 use super::{causes, reach};
-use crate::{
-    App, error::Result, logs, providers::Provider, router::Ctx, settings::settings, store::View, threads, veil::Veil,
-    words,
-};
+use crate::{App, error::Result, logs, router::Ctx, settings::settings, store::View, threads, veil::Veil, words};
 use api::{
     ThreadId, Time,
     logs::{Data, Environment, Installed, Level, Mentioned, Record, Summary, SummaryParams, Trouble},
+    policy::Fault,
     projects::Project,
+    settings::Settings,
     threads::Thread,
 };
 use host::machine;
@@ -17,6 +16,7 @@ use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
     env::consts::OS,
+    path::Path,
     process,
     sync::Arc,
     thread::available_parallelism,
@@ -25,6 +25,8 @@ use std::{
 use tokio::task::spawn_blocking;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How an agent stands that a conversation can start with.
+pub const AVAILABLE: &str = "available";
 
 /// The lines of a time as anybody may read them, the newest first, and what they come to.
 pub struct Told {
@@ -138,9 +140,6 @@ fn troubles(records: &[Record]) -> Vec<Trouble> {
 }
 
 fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
-    let Value::Object(settings) = serde_json::to_value(settings(view)?)? else {
-        unreachable!("settings are an object")
-    };
     let memory = machine::memory();
     let started_at = logs::started();
     Ok(Environment {
@@ -159,12 +158,35 @@ fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
         started_at,
         uptime_ms: (Time::now() - started_at).as_millis() as u64,
         trace: format!("{OS} {}", host::FOLLOWS.0),
-        providers: app.providers.all().iter().map(|provider| installed(provider, veil)).collect(),
-        settings: settings.into_iter().filter(|(_, value)| value.is_boolean() || value.is_number()).collect::<Data>(),
+        providers: installed(app, veil),
+        settings: chosen(&settings(view)?)?,
     })
 }
 
-fn installed(provider: &Provider, veil: &Veil) -> Installed {
-    let state = provider.runnable().map_or_else(|why| veil.text(&why.problem().message), |_| "available".into());
-    Installed { id: provider.id.clone(), version: provider.version().map(String::from), state }
+/// The settings that are a number or a switch, and of some others as much as names nothing of the person.
+fn chosen(settings: &Settings) -> Result<Data> {
+    let Value::Object(all) = serde_json::to_value(settings)? else { unreachable!("settings are an object") };
+    let mut chosen: Data = all.into_iter().filter(|(_, value)| value.is_boolean() || value.is_number()).collect();
+    let proxy = settings.subscription_proxy.as_ref().is_some_and(|proxy| proxy.enabled);
+    if let Some(by) = &settings.title_model {
+        chosen.insert("titleModel".into(), format!("{}/{}", by.provider_id.0, by.model.0).into());
+    }
+    chosen.insert("publicUrl".into(), if settings.public_url.is_some() { "set" } else { "unset" }.into());
+    chosen.insert("subscriptionProxy".into(), if proxy { "on" } else { "off" }.into());
+    Ok(chosen)
+}
+
+/// Every agent, and what each file that describes none has wrong.
+fn installed(app: &App, veil: &Veil) -> Vec<Installed> {
+    let all = app.providers.all();
+    let known = all.iter().map(|provider| {
+        let state = provider.runnable().map_or_else(|why| veil.text(&why.problem().message), |_| AVAILABLE.into());
+        Installed { id: provider.id.clone(), version: provider.version().map(String::from), state }
+    });
+    let rejected = app.providers.rejected().into_iter().map(|Fault { file, field, message, .. }| {
+        let name = Path::new(&file).file_name().unwrap_or_default().to_string_lossy();
+        let state = words::start(&veil.text(&format!("rejected: {field}: {message}")), 200);
+        Installed { id: veil.text(&name), version: None, state }
+    });
+    known.chain(rejected).collect()
 }

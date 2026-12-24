@@ -29,13 +29,9 @@ pub async fn gpus(processes: &[u32]) -> Option<Gpus> {
         // A Windows without a screen has no part that knows of cards.
         let cards = cards().unwrap_or_default();
         let figures = if cards.is_empty() { Figures::default() } else { Figures::read().unwrap_or_default() };
-        let shares = figures.engines.as_ref().map(|engines| {
-            let used = |pid: &u32| busiest(engines.iter().filter(|engine| engine.pid == *pid));
-            asked.iter().map(|pid| (*pid, used(pid).unwrap_or(0.0))).collect()
-        });
+        let shares = shares(&figures.engines, &asked);
         let with = |(card, mut gpu): (String, Card)| {
-            let engines = figures.engines.iter().flatten();
-            gpu.percent = busiest(engines.filter(|engine| engine.card == card));
+            gpu.percent = busiest(figures.engines.iter().filter(|engine| engine.card == card));
             gpu.used = figures.memory.get(&card).copied();
             gpu
         };
@@ -60,6 +56,12 @@ fn busiest<'a>(engines: impl Iterator<Item = &'a Engine>) -> Option<f64> {
         *sums.entry((&engine.card, &engine.name)).or_default() += engine.percent;
     }
     sums.into_values().reduce(f64::max).map(|most| most.min(100.0))
+}
+
+/// How busy each process keeps a card. A driver may count nothing: that is no reading either, never one at rest.
+fn shares(engines: &[Engine], asked: &[u32]) -> Option<HashMap<u32, f64>> {
+    let used = |pid: &u32| busiest(engines.iter().filter(|engine| engine.pid == *pid)).unwrap_or(0.0);
+    (!engines.is_empty()).then(|| asked.iter().map(|pid| (*pid, used(pid))).collect())
 }
 
 /// The cards by the name the counters have for them. A driver that only computes is none.
@@ -88,7 +90,7 @@ fn cards() -> Result<Vec<(String, Card)>> {
 
 #[derive(Default)]
 struct Figures {
-    engines: Option<Vec<Engine>>,
+    engines: Vec<Engine>,
     memory: HashMap<String, u64>,
 }
 
@@ -107,7 +109,7 @@ impl Figures {
             }
         }
         let engines = counters.all(engines).into_iter().filter_map(|(name, percent)| engine(&name, percent));
-        Ok(Self { engines: Some(engines.collect()), memory: used })
+        Ok(Self { engines: engines.collect(), memory: used })
     }
 }
 
@@ -191,6 +193,8 @@ mod tests {
         assert_eq!(busiest(engines.iter()), Some(55.0));
         assert_eq!(busiest(engines.iter().filter(|engine| engine.pid == 8)), Some(40.0));
         assert_eq!(busiest(engines.iter().filter(|engine| engine.pid == 5)), None);
+        assert_eq!(shares(&engines, &[8, 5]), Some([(8, 40.0), (5, 0.0)].into()));
+        assert_eq!(shares(&[], &[8]), None, "a driver that counts nothing says nothing");
     }
 
     #[test]

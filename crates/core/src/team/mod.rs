@@ -28,7 +28,7 @@ pub use guide::{guide, is_wanted, reminder};
 pub use models::{known, known_deep, levels};
 pub use over::{back, keep, look, sweep};
 pub use pause::{cut, go_on, is_let_be, left, let_read, stopped, take_up, unpause, unread, wrote_since};
-pub use spawn::{For, OFF, Ready, Wanted, born, prepare, ready};
+pub use spawn::{For, Ready, Wanted, born, prepare, ready};
 pub use view::{Used, answer, folder, result_ref, settlement, used};
 
 use crate::{
@@ -119,6 +119,13 @@ impl Document for Config {
 impl Document for Given {
     const NAME: &str = "child";
     type Id = ThreadId;
+}
+
+impl Given {
+    /// Whether its parent asked for it as a subagent, and hears of it by letter.
+    fn is_member(&self) -> bool {
+        self.step.is_none() && !self.job
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -255,16 +262,18 @@ pub fn awaits_its_work(child: &Thread) -> bool {
 /// Whether children other than those that wrote these letters will write soon. One whose plan is used up will not.
 pub fn others_write(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> {
     let wrote: HashSet<_> = letters.iter().filter_map(|letter| letter.from.thread_id.thread()).collect();
-    any_child(db, root, |child| is_running(child) && !wrote.contains(&child.id))
+    for child in children(db, root)?.iter().filter(|child| is_running(child) && !wrote.contains(&child.id)) {
+        // A step of a workflow tells its run.
+        if Given::of(db, child.id)?.is_member() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether children have something left to do.
 pub fn has_work(db: &Db, root: ThreadId) -> Result<bool> {
-    any_child(db, root, is_at_work)
-}
-
-fn any_child(db: &Db, root: ThreadId, is_so: impl Fn(&Thread) -> bool) -> Result<bool> {
-    for child in children(db, root)?.iter().filter(|child| is_so(child)) {
+    for child in children(db, root)?.iter().filter(|child| is_at_work(child)) {
         if !Given::of(db, child.id)?.job {
             return Ok(true);
         }

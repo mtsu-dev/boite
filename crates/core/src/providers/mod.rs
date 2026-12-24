@@ -35,7 +35,9 @@ use api::{
     AccountId, Json, ThreadId,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
     logs::Level,
-    merge, providers,
+    merge,
+    policy::Fault,
+    providers,
     threads::Thread,
 };
 pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
@@ -101,7 +103,7 @@ pub fn routes(routes: &mut Routes) {
         settle(ctx.app).await;
         Ok(listing(ctx.app))
     });
-    routes.call::<providers::Reload, _>(|ctx, _| reloaded(ctx, |_| Ok(())));
+    routes.call::<providers::Reload, _>(|ctx, _| reloaded(ctx, ask_again));
     routes.call::<providers::SetEnabled, _>(|ctx, asked| {
         reloaded(ctx, move |tx| {
             let provider = tx.app.providers.get(&asked.provider_id)?;
@@ -157,6 +159,19 @@ pub fn known(app: &'static App, id: ThreadId) -> Result<()> {
         Handle::current().block_on(settle(app));
     }
     Ok(())
+}
+
+pub fn start(app: &'static App) -> Result<()> {
+    app.write(ask_again)?;
+    reload(app)
+}
+
+/// Has the programs that would not say their version asked once more. What was missing then, such as the Node of a
+/// script, may be here now, and their files are the same.
+fn ask_again(tx: &mut Tx) -> Result<()> {
+    let mut versions: Versions = tx.document(VERSIONS)?;
+    let silent = versions.extract_if(.., |_, version| version.text.is_none()).count();
+    if silent == 0 { Ok(()) } else { tx.put_document(VERSIONS, &versions) }
 }
 
 /// Reads every file and looks for every agent, and gives a login to those that have none yet.
@@ -254,6 +269,11 @@ impl Providers {
 
     pub fn all(&self) -> Vec<Arc<Provider>> {
         self.now.lock().all.clone()
+    }
+
+    /// What is wrong with each file that describes none.
+    pub fn rejected(&self) -> Vec<Fault> {
+        self.now.lock().rejected.clone()
     }
 
     /// The programs that are the right ones only in a certain version, which nobody knows yet. Nothing of an agent that

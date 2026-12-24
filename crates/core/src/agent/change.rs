@@ -382,10 +382,7 @@ fn drop_it(tx: &mut Tx, change: &Change, target: ThreadId) -> Result<bool> {
 
 /// The turn that a change stopped or held back goes on, on what the conversation runs on now.
 fn let_go(tx: &mut Tx, change: &Change, target: ThreadId, is_made: bool) -> Result<bool> {
-    let thread = tx.get::<Thread>(target)?;
-    if thread.archived {
-        return Ok(false);
-    }
+    let Some(thread) = tx.find::<Thread>(target)?.filter(|thread| !thread.archived) else { return Ok(false) };
     if let Some(why) = &change.resumes {
         return team::take_up(tx, &thread, why).map(|()| true);
     }

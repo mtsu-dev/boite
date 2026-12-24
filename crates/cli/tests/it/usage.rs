@@ -6,11 +6,12 @@ use crate::{
 use api::{
     Empty, Time,
     logs::{Query, Read},
+    messages::Role,
     projects,
     threads::{AboutParams, Remove, ThreadParams},
     trash,
     turns::Usage,
-    usage::{History, HistoryParams, OfThread, Origin, Past, Totals},
+    usage::{Detail, History, HistoryParams, OfThread, Origin, Past, Totals},
 };
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -209,12 +210,48 @@ async fn turns_of_an_older_boite_are_told_apart() {
 }
 
 #[tokio::test]
+async fn an_answer_that_is_tried_again_counts_where_it_was_given() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let first = core.turn(thread.id, "one two three").await;
+    let take_out = async |core: &Core| {
+        core.rewind(thread.id, core.said_by(Role::User, thread.id).await[0]).await;
+    };
+    take_out(&core).await;
+    let again = core.turn(thread.id, "one two").await;
+
+    let now = past(&core).await;
+    assert_eq!((now.threads.len(), now.threads[0].turns, now.threads[0].usage.input_tokens), (1, 2, 5));
+    assert_eq!((now.projects.len(), now.projects[0].project_id), (1, thread.project_id));
+    let asked = api::usage::ThreadParams { thread_id: thread.id, edges: now.edges, provider_id: None };
+    let Detail { thread: whole, turns, .. } = core.call::<OfThread>(asked).await;
+    let ids: Vec<_> = turns.iter().map(|turn| turn.turn_id).collect();
+    assert_eq!((whole.turns, ids), (2, vec![first.id, again.id]));
+    let about = AboutParams { thread_id: Some(thread.id) };
+    assert_eq!(core.call::<api::usage::Get>(about).await.total.input_tokens, 5);
+
+    // It goes for good while the second answer can still be put back.
+    take_out(&core).await;
+    core.call::<Remove>(ThreadParams { thread_id: thread.id }).await;
+    core.stop().await;
+    folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
+    let core = Core::start(&folder).await;
+    assert!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().is_empty());
+    let gone = past(&core).await;
+    assert_eq!((gone.threads.len(), gone.projects[0].project_id, gone.projects[0].turns), (0, None, 2));
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn what_is_put_away_still_counts_and_what_was_private_never_did() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let secret = core.incognito("echo").await.id;
     core.turn(secret, "nobody may know").await;
-    assert_eq!(past(&core).await.incognito.input_tokens, 3);
+    core.rewind(secret, core.said_by(Role::User, secret).await[0]).await;
+    core.turn(secret, "nobody").await;
+    assert_eq!(past(&core).await.incognito.input_tokens, 4);
     core.call::<Remove>(ThreadParams { thread_id: secret }).await;
     assert!(past(&core).await.rows.is_empty());
 

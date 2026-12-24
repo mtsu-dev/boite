@@ -54,6 +54,11 @@ impl<T> Rpc<T> {
         self.sent
     }
 
+    /// What it has yet to answer, the oldest first.
+    pub fn unanswered(&self) -> impl Iterator<Item = &T> {
+        self.waiting.values()
+    }
+
     /// Reads a line, or `None` when it is no message or answers nothing that was asked. Codex leaves out `jsonrpc`.
     pub fn read(&mut self, line: &str) -> Option<Message<T>> {
         #[derive(Deserialize)]

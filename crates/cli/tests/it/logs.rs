@@ -2,6 +2,7 @@
 
 use crate::{
     core::{Core, Folder, script, soon},
+    devices::paired,
     providers::describe,
 };
 use api::{
@@ -11,7 +12,7 @@ use api::{
         Query, Read as ReadLog, Report, SummaryParams,
     },
     settings,
-    threads::{Thread, Update},
+    threads::{Subscribe, Thread, Update},
     trace::{Get, GetParams},
 };
 use serde_json::{Value, json};
@@ -66,6 +67,8 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     assert_eq!(core.ask::<Report>(said).await.accepted, 2);
     core.stop().await;
 
+    fs::create_dir_all(folder.data().join("providers")).unwrap();
+    fs::write(folder.data().join("providers/broken.json"), "{}").unwrap();
     let core = Core::start(&folder).await;
     let warnings = Query { min_level: Some(Level::Warn), thread_id: Some(thread.id), ..Query::default() };
     let kept = core.call::<ReadLog>(warnings.clone()).await;
@@ -88,6 +91,17 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     let mentioned = summary.threads.iter().find(|it| it.thread_id == thread.id).unwrap();
     // The end of the turn and why, and how its only attempt ended beside what the page said.
     assert_eq!((mentioned.errors, mentioned.warnings), (2, 2));
+
+    // A file that describes no agent is told of there too, and which model gives the titles.
+    let titles = json!({ "titleModel": { "providerId": "echo", "model": "default" } });
+    core.call::<settings::Set>(titles.as_object().unwrap().clone()).await;
+    let environment = core.call::<api::logs::Summarize>(SummaryParams::default()).await.environment;
+    let broken = environment.providers.iter().find(|it| it.id == "broken.json").expect("the file is named");
+    assert!(broken.state.starts_with("rejected: "), "{}", broken.state);
+    assert_eq!(
+        (&environment.settings["titleModel"], &environment.settings["publicUrl"]),
+        (&json!("echo/default"), &json!("unset"))
+    );
 
     let file = core.call::<ExportFile>(NoChoice {}).await;
     let host = core.url.trim_start_matches("http://");
@@ -113,7 +127,9 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     assert!(problems.contains(table), "{problems}");
     let exported = boite(&folder, &["logs", "export", "--out", "given.txt"]);
     assert!(exported.contains("\nwritten: given.txt") && folder.path().join("given.txt").exists(), "{exported}");
-    assert!(boite(&folder, &["logs", "--since", "yesterday"]).starts_with("error: --since takes 30m, 2h or 1d"));
+    assert!(
+        boite(&folder, &["logs", "--since", "yesterday"]).starts_with("error: --since takes 30m, 2h, 1d or a date")
+    );
     core.stop().await;
 }
 
@@ -229,6 +245,41 @@ async fn what_others_wrote_in_the_log_is_read_with_it() {
 }
 
 #[tokio::test]
+async fn a_phone_says_what_failed_only_under_what_it_has_open() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (thread, phone) = (core.thread(&folder).await.id, paired(&core).await);
+    let said = |event: &str| {
+        serde_json::from_value(json!({ "records": [{ "level": "warn", "at": 1, "source": "ui.page", "event": event,
+            "message": "m", "threadId": thread }] }))
+        .unwrap()
+    };
+    phone.call::<Report>(&said("before")).await.unwrap();
+    phone.call::<Subscribe>(&serde_json::from_value(json!({ "threadId": thread })).unwrap()).await.unwrap();
+    phone.call::<Report>(&said("after")).await.unwrap();
+    let kept = core.call::<ReadLog>(Query { source: Some("ui.page".into()), ..Query::default() }).await;
+    let under = |event: &str| kept.iter().find(|kept| kept.line.event == event).expect(event).line.thread_id;
+    assert_eq!((under("before"), under("after")), (None, Some(thread)));
+    core.stop().await;
+}
+
+/// A conversation works in a worktree or a folder that is of no project.
+#[tokio::test]
+async fn a_folder_beside_the_projects_is_as_personal_as_theirs() {
+    let folder = Folder::new();
+    let (core, thread) = failed(&folder).await;
+    let moved = "UPDATE threads SET data = json_set(data, '$.cwd', '/srv/divorce') WHERE id = ?1";
+    folder.journal().execute(moved, [thread.id.to_string()]).unwrap();
+    let said = json!({ "records": [{ "level": "warn", "at": 1, "source": "ui.page", "event": "crashed",
+        "message": "it broke in /srv/divorce/letter.txt" }] });
+    core.ask::<Report>(said).await;
+    let veiled = core.call::<ReadLog>(Query { anonymize: Some(true), ..Query::default() }).await;
+    let text = serde_json::to_string(&veiled).unwrap();
+    assert!(!text.contains("divorce") && text.contains(">/letter.txt"), "{text}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
     let folder = Folder::new();
     let (mut core, other) = failed(&folder).await;
@@ -258,6 +309,9 @@ async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
     let drafted = core.call::<api::logs::Issue>(draft).await;
     assert_eq!((drafted.gh, drafted.url.as_deref()), (Login::Unauthenticated, None));
     assert!(!drafted.body.contains("BBBB") && drafted.body.contains("turns/turn.finished"), "{}", drafted.body);
+    // This machine may have others.
+    let agents = drafted.body.lines().find_map(|line| line.strip_prefix("Agents: ")).unwrap_or_default();
+    assert!(agents.split(", ").any(|agent| agent == "echo -"), "{}", drafted.body);
     assert!(drafted.prefill_url.len() < 4000, "{}", drafted.prefill_url.len());
 
     let closed = json!({ "agentLogAccess": false });

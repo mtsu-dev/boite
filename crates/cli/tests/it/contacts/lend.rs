@@ -147,11 +147,11 @@ async fn is_lent(mut loan: Loan) {
     assert_eq!((&result["commit"], &result["dirty"]), (&json!(loan.base), &json!(false)));
     assert!(result["branch"].as_str().unwrap().starts_with("boite/sub-"));
     assert_eq!(loan.here(&job).await["result"], *result);
-    // Nobody finds the one that did it among those who work there. One that did not change yet names it.
+    // The one that did it is found among those who work there.
     let found = loan.bob.core().ask::<AsItIs<Threads>>(loan.scope(json!({}))).await;
     let worker = &done["worker"]["threadId"];
     let is_found = found["threads"].as_array().unwrap().iter().any(|one| one["ref"]["threadId"] == *worker);
-    assert_eq!(is_found, loan.ada.person.is_shipped, "{found}");
+    assert!(is_found, "{found}");
 
     // One that is done takes more.
     let more = loan.scope(json!({ "jobId": job["id"], "text": "And the roof", "requestId": "roof" }));
@@ -361,6 +361,11 @@ async fn what_was_made_for_somebody_else_is_a_commit() {
     let agent = Agent::of(loan.ada.core(), said.split_whitespace().find(is_token).unwrap());
 
     loan.ada.runs(&agent, "echo blue > door.txt").await.unwrap();
+    // A commit that fails leaves nothing in the way of the next one.
+    git(&project, &["config", "user.name", ""]);
+    let failed = loan.ada.uses(&agent, "boite_commit", json!({ "message": "Paint the door" })).await.unwrap_err();
+    assert!(failed.contains("git commit failed"), "{failed}");
+    git(&project, &["config", "user.name", "Ada"]);
     let commit = loan.ada.uses(&agent, "boite_commit", json!({ "message": "Paint the door" })).await.unwrap();
     loan.ada.core().reply(&asked, "yes").await;
     let done = loan.became(&job, "done").await;

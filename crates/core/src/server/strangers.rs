@@ -41,7 +41,9 @@ struct Place {
 /// Someone at the door, until they are in or gone.
 pub struct Knock {
     strangers: &'static Strangers,
-    place: usize,
+    /// `None` for those a proxy on this machine brings without a word on where they come from. They all have its address,
+    /// so the mistakes of one would close the door on everybody.
+    place: Option<usize>,
 }
 
 impl Strangers {
@@ -53,20 +55,26 @@ impl Strangers {
     /// `None` when there are too many, or when this address was wrong too often.
     pub fn knock(&'static self, from: IpAddr) -> Option<Knock> {
         // A home has a whole /64 of IPv6.
-        let network = match from.to_canonical() {
+        let from = from.to_canonical();
+        let network = match from {
             IpAddr::V4(from) => u64::from(from.to_bits()),
             IpAddr::V6(from) => (from.to_bits() >> 64) as u64,
         };
-        let place = self.chance.hash_one(network) as usize % PLACES;
+        let place = (!from.is_loopback()).then(|| self.chance.hash_one(network) as usize % PLACES);
         let places = &mut *self.places.lock();
-        let here = &mut places.all[place];
-        if here.since.elapsed() > MEMORY {
-            here.refused = 0;
-        }
-        if places.waiting >= WAITING || here.waiting >= WAITING_HERE || here.refused >= REFUSED {
+        if places.waiting >= WAITING {
             return None;
         }
-        here.waiting += 1;
+        if let Some(place) = place {
+            let here = &mut places.all[place];
+            if here.since.elapsed() > MEMORY {
+                here.refused = 0;
+            }
+            if here.waiting >= WAITING_HERE || here.refused >= REFUSED {
+                return None;
+            }
+            here.waiting += 1;
+        }
         places.waiting += 1;
         Some(Knock { strangers: self, place })
     }
@@ -75,8 +83,9 @@ impl Strangers {
 impl Knock {
     /// Counts a mistake, and makes it wait for its answer.
     pub async fn refused(&self) {
+        let Some(place) = self.place else { return };
         let refused = {
-            let here = &mut self.strangers.places.lock().all[self.place];
+            let here = &mut self.strangers.places.lock().all[place];
             if here.refused == 0 {
                 here.since = Instant::now();
             }
@@ -91,6 +100,8 @@ impl Drop for Knock {
     fn drop(&mut self) {
         let mut places = self.strangers.places.lock();
         places.waiting -= 1;
-        places.all[self.place].waiting -= 1;
+        if let Some(place) = self.place {
+            places.all[place].waiting -= 1;
+        }
     }
 }

@@ -39,6 +39,7 @@ const LATER: [(&str, &[(&str, &str)]); 41] = [
             ("quiet", "0"),
             ("stop_requested", "0"),
             ("waited", "NULL"),
+            ("waiting_since", "NULL"),
         ],
     ),
     ("turn_requests", &[("thread_id", "NULL"), ("request_id", "NULL"), ("turn_id", "NULL")]),

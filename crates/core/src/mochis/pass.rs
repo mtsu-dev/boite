@@ -56,8 +56,8 @@ pub struct Pass {
     pub turn: TurnId,
     pub at: Time,
     pub purpose: Purpose,
-    /// The notes of its mochi as it read them. For one that may do more than read, all of them, and as the core changed
-    /// them since.
+    /// The notes that it was shown whole, as they were then. For one that may do more than read, all those of its mochi,
+    /// and as the core changed them since.
     pub files: Files,
 }
 
@@ -112,8 +112,8 @@ impl Purpose {
 pub fn ready(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     let parent = tx.get::<Thread>(mochi.thread())?;
     tx.app.providers.get(&parent.provider_id)?.runnable()?;
-    let to = Selection { model: parent.model, effort: parent.effort, ..mochi.profile.own.selection.clone() };
-    Ok(team::Ready::beside(to, None))
+    let Thread { provider_id, account_id, model, effort, permission_mode, .. } = parent;
+    Ok(team::Ready::beside(Selection { provider_id, account_id, model, effort, permission_mode }, None))
 }
 
 /// What one runs on that has no tool, or why it cannot.

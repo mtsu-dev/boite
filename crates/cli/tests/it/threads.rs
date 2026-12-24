@@ -2,7 +2,7 @@
 
 use crate::core::{Core, Folder, soon};
 use api::{
-    Empty, MessageId, ThreadId,
+    Empty, MessageId, QuestionId, ThreadId,
     branches::{self, ForkParams, Memory, PointParams, RewindParams},
     capabilities,
     devices::Focus,
@@ -112,6 +112,57 @@ async fn a_fork_goes_on_from_where_it_was_taken() {
     core.say(cut.id, "three").await;
     assert!(core.last_words(cut.id).await.contains("User: two\n"));
     assert_eq!(core.messages(id).await.len(), 4, "the one it comes from is as it was");
+    core.stop().await;
+}
+
+/// A card that no agent waits for, and what its conversation counts once it is there.
+async fn card(core: &Core, thread: ThreadId) -> QuestionId {
+    let asked = core.ask::<questions::Ask>(json!({ "threadId": thread, "text": "Which one?" })).await;
+    assert_eq!(core.row(thread).await.open_questions, 1);
+    asked.question_id
+}
+
+#[tokio::test]
+async fn nobody_answers_a_card_of_a_conversation_put_away() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.say(id, "one").await;
+    let asked = card(&core, id).await;
+    core.ask::<threads::Archive>(json!({ "threadId": id })).await;
+    let told = core.hear::<questions::Answered>(|told| told.question_id == asked).await;
+    assert!(told.answer.is_none());
+    assert!(core.ask::<questions::List>(json!({})).await.is_empty());
+    core.ask::<threads::Archive>(json!({ "threadId": id, "archived": false })).await;
+    assert_eq!(core.row(id).await.open_questions, 0, "it does not wait again once back");
+    core.stop().await;
+}
+
+/// It stands with the latest ones again, and the next conversation is proposed in its project.
+#[tokio::test]
+async fn a_conversation_that_is_brought_back_is_the_latest() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.say(id, "one").await;
+    core.ask::<threads::Archive>(json!({ "threadId": id })).await;
+    let away = core.row(id).await.archived_at.unwrap();
+    core.ask::<threads::Archive>(json!({ "threadId": id, "archived": false })).await;
+    assert!(core.row(id).await.updated_at >= away);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_card_goes_with_the_prompt_it_came_after() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.say(id, "one").await;
+    let asked = card(&core, id).await;
+    core.rewind(id, core.said_by(Role::User, id).await[0]).await;
+    core.hear::<questions::Answered>(|told| told.question_id == asked).await;
+    assert!(core.ask::<questions::List>(json!({})).await.is_empty());
+    assert_eq!(core.row(id).await.open_questions, 0);
     core.stop().await;
 }
 

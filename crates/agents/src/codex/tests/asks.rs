@@ -72,3 +72,21 @@ fn a_stop_answers_whatever_waits() {
     assert_eq!(answers[..3], [(7, &word), (8, &call), (9, &none)]);
     assert_eq!((sent.len(), &sent[3]["method"]), (4, &json!("turn/interrupt")));
 }
+
+#[test]
+fn each_request_has_its_own_answers() {
+    let ask = |id: u64, names: &[&str]| {
+        let questions = names.iter().map(|name| json!({ "id": name, "question": "Which?" })).collect::<Vec<_>>();
+        json!({ "id": id, "method": "item/tool/requestUserInput", "params": { "questions": questions } })
+    };
+    let mut talk = Talk::running(Session::default());
+    let (events, _) = talk.hear([ask(7, &["a", "b"]), ask(8, &["a"])]);
+    let mut skips = |event: &Event| {
+        let Event::Ask(asked) = event else { panic!("{event:?}") };
+        talk.tell(Command::Answer { ask: asked.id.clone(), reply: Reply::Skipped }).1
+    };
+    let none = json!({ "answers": [] });
+    assert!(skips(&events[0]).is_empty());
+    assert_eq!(skips(&events[2])[0]["result"], json!({ "answers": { "a": none } }));
+    assert_eq!(skips(&events[1])[0]["result"], json!({ "answers": { "a": none, "b": none } }));
+}

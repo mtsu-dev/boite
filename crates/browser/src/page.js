@@ -4,6 +4,8 @@
   if (globalThis.boite) return;
   // An element keeps its ref for as long as it stays in the page. `listed` is what each was shown as, to find it again.
   const refs = new Map(), ids = new WeakMap(), listed = new Map();
+  // Those with an `onclick` that a script of the page gave them, which reads as nothing from here.
+  const clicked = new WeakSet();
   let last = 0, changed = performance.now();
   new MutationObserver(() => { changed = performance.now(); })
     .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -48,7 +50,7 @@
   const clickable = el => {
     if (!PLAIN.has(el.tagName)) return false;
     const stop = el.getAttribute('tabindex');
-    if (!el.hasAttribute('onclick') && !(stop !== null && Number(stop) >= 0)) {
+    if (!el.hasAttribute('onclick') && !clicked.has(el) && !(stop !== null && Number(stop) >= 0)) {
       if (styleOf(el).cursor !== 'pointer') return false;
       if (el.parentElement && styleOf(el.parentElement).cursor === 'pointer') return false;
     }
@@ -76,7 +78,7 @@
   const ticked = el => el.tagName === 'INPUT' ? el.checked : el.getAttribute('aria-checked') === 'true';
   const quoted = text => JSON.stringify(text);
   const describe = (el, is, called, ref, urls, hint) => {
-    const held = ' [' + (is === 'heading' ? 'level=' + (el.getAttribute('aria-level') || el.tagName.slice(1)) : ticked(el) ? 'checked' : 'unchecked') + ']';
+    const held = ' [' + (is === 'heading' ? 'level=' + (el.getAttribute('aria-level') || (/^H\d$/.test(el.tagName) ? el.tagName[1] : 2)) : ticked(el) ? 'checked' : 'unchecked') + ']';
     let text = is + (called && ' ' + quoted(called)) + (ref ? ` [ref=${ref}]` : '') + (is === 'heading' || TICKS.has(is) ? held : '');
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') text += ' [disabled]';
     if (el.hasAttribute('aria-expanded')) text += ` [expanded=${el.getAttribute('aria-expanded')}]`;
@@ -176,7 +178,8 @@
 
   // `frames` are those whose document only their own process can read: Rust puts their lines under theirs, then the
   // hints, in the room that is left.
-  const snapshot = ({ interactive, compact, depth: deepest, selector, urls, most, limit, frame = 0, base = 0 }) => {
+  const snapshot = ({ interactive, compact, depth: deepest, selector, urls, most, limit, frame = 0, base = 0, clicks = [] }) => {
+    if (clicks.length) { const all = document.querySelectorAll('*'); for (const at of clicks) if (all[at]) clicked.add(all[at]); }
     last ||= frame * BLOCK;
     for (const [ref, el] of refs) if (!el.deref()) refs.delete(ref);
     const out = [], frames = [], controls = [];
@@ -191,7 +194,11 @@
     const say = () => { if (words.length) put(wordsAt, 'text: ' + line(words.join(' '), 400)); words = []; };
     // What a line with nothing under it leaves when it says nothing by itself.
     const unlessEmpty = at => { if (out.length === at + 1 && !cut) size -= out.pop().length + 1; };
-    const children = (el, depth) => { for (const child of (el.shadowRoot ?? el).childNodes) walk(child, depth); };
+    const children = (el, depth) => {
+      // What a slot shows is a child of the element around it.
+      const shown = el.tagName === 'SLOT' ? el.assignedNodes() : [];
+      for (const child of shown.length ? shown : (el.shadowRoot ?? el).childNodes) walk(child, depth);
+    };
     const control = (el, is, depth) => {
       say();
       const acts = ACTS.has(is), called = name(el, is, interactive), at = out.length;

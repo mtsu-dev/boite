@@ -51,7 +51,7 @@ impl Limits {
 }
 
 /// In milliseconds. It says it in seconds, and once did in milliseconds.
-fn when(at: &Value) -> Option<i64> {
+pub(super) fn when(at: &Value) -> Option<i64> {
     at.as_i64().map(|at| if at < 1_000_000_000_000 { at * 1000 } else { at })
 }
 

@@ -2,7 +2,6 @@
 
 use super::apps::{self, App};
 use crate::{
-    Caller,
     error::{Result, refuse},
     router::{Ctx, Routes},
     update::VERSION,
@@ -138,8 +137,8 @@ async fn prefer(ctx: Ctx, said: Preferences) -> Result<Preferred> {
             Some(origin.clone())
         });
         let before = ctx.app.apps.lock().hear(ctx.client, app.clone(), from, |client| hub.knows(client));
-        // A phone may say that it is a desktop app too.
-        let near = hub.desktop(ctx.client).filter(|_| ctx.caller == Caller::Owner);
+        // A phone may say that it is a desktop app too. The one of another computer comes in as a device of the owner.
+        let near = hub.desktop(ctx.client).filter(|_| ctx.caller.principal() == "owner");
         let mut desktop = ctx.app.desktop.lock();
         if let Some(near) = near.filter(|near| *near || !desktop.near)
             && desktop.follow(&said, near)

@@ -75,6 +75,7 @@ fn answer(stream: TcpStream, version: &str) {
                 fs::write("clients", format!("{clients}{key}\n")).unwrap();
                 (200, json!({ "key": key }))
             }
+            "/quit" => std::process::exit(0),
             page if page.starts_with("/admin/api/accounts") => accounts(&head, &body),
             _ if !is_known => (401, json!({ "error": "unknown client" })),
             _ => (404, json!({})),
@@ -191,6 +192,11 @@ async fn a_gateway_serves_the_agents_of_this_machine() {
     core.ask::<Gateway>(json!({ "id": "douane", "action": "stop" })).await;
     becomes(&core, "stopped").await;
     TcpListener::bind(("127.0.0.1", port as u16)).unwrap();
+    core.ask::<Gateway>(json!({ "id": "douane", "action": "start" })).await;
+    becomes(&core, "running").await;
+    // It ends by itself, and well: nobody starts it again.
+    TcpStream::connect(("127.0.0.1", port as u16)).unwrap().write_all(b"GET /quit HTTP/1.1\r\n\r\n").unwrap();
+    assert_eq!(becomes(&core, "stopped").await["exitCode"], 0);
     core.ask::<Gateway>(json!({ "id": "douane", "action": "start" })).await;
     becomes(&core, "running").await;
     core.ask::<SetEnabled>(json!({ "id": "douane", "enabled": false })).await;

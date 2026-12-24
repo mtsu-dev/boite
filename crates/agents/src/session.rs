@@ -73,7 +73,8 @@ pub struct Session {
     pub bridges: Vec<Bridge>,
     /// The address at which the core asks the model for an agent that has no key.
     pub relay: Option<String>,
-    /// How full its window was when the last process ended, for an agent that repeats old counts.
+    /// How full its window was when the last process ended, for an agent that repeats old counts or says none after a
+    /// summary.
     pub measured: Option<threads::Context>,
     /// It is a person who goes on with this conversation, and who wants to be told what they might say next.
     pub suggests: bool,

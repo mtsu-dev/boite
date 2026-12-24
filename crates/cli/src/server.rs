@@ -93,7 +93,10 @@ fn lines(status: &Status) -> Vec<String> {
 pub async fn journal(boite: Boite) -> Result<Said> {
     let cursor = match &boite.args.words[..] {
         [] => None,
-        [table, row] => Some(json!({ "table": table, "afterRowid": row.parse::<u32>().ok() })),
+        [table, row] => {
+            let Ok(row) = row.parse::<u32>() else { usage!("journal-check expects a number as the rowid, got {row}") };
+            Some(json!({ "table": table, "afterRowid": row }))
+        }
         _ => usage!("journal-check expects no arguments or a cursor table and rowid"),
     };
     let limit: u32 = boite.args.value("--limit")?.unwrap_or(100);

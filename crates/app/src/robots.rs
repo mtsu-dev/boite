@@ -133,7 +133,7 @@ impl Robot {
         });
         let mut pick = |many: usize| numbers.next().unwrap_or_default() % many;
         let family = ["a", "b", "c", "d"][pick(4)];
-        let rest = [6, 18, 16, 12, 18, 4, 5].map(|many| pick(many).to_string());
+        let rest = [6, 18, 16, 18, 12, 4, 5].map(|many| pick(many).to_string());
         format!("bot:{family}.{}", rest.join("."))
     }
 
@@ -152,6 +152,14 @@ mod tests {
 
     fn numbers(robot: Robot) -> [u8; 7] {
         [robot.shape, robot.color, robot.eyes, robot.top, robot.mouth, robot.cheeks, robot.gear]
+    }
+
+    #[test]
+    fn another_robot_may_wear_any_part() {
+        let any = || Robot::any().split('.').skip(1).map(|part| part.parse::<usize>().unwrap()).collect::<Vec<_>>();
+        let most =
+            (0..2000).map(|_| any()).reduce(|most, one| most.into_iter().zip(one).map(|(a, b)| a.max(b)).collect());
+        assert_eq!(most.unwrap(), [5, 17, 15, 17, 11, 3, 4]);
     }
 
     /// The answers are those of `robots.ts`.

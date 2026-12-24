@@ -62,6 +62,13 @@ const GIVEN: &str = "
 const AWAY: &str = "
     SELECT each.value FROM settings, json_each(settings.value) AS each WHERE settings.key = 'remote-delegates:' || ?1";
 
+/// The last turn of a conversation, when that Boite cut it itself as it left for the next one and paused its letters as
+/// a stop does. One that says whose the stops are no longer does that.
+const CUT_ONLY: &str = "
+    SELECT 'true' FROM settings JOIN turns ON turns.rowid = (SELECT max(rowid) FROM turns WHERE thread_id = ?1)
+    WHERE key = 'restart-handoff' AND value ->> 'stopsAreUsers' IS NULL AND status = 'stopped' AND NOT stop_requested
+      AND finished_at >= value ->> 'at' - 42000";
+
 /// The jobs that ended and that an agent had yet to hear of.
 const ENDED: &str = "
     SELECT one.value FROM settings, json_each(settings.value -> ?1 -> 'pending') AS one WHERE settings.key = 'job-wakes'";
@@ -217,10 +224,15 @@ impl Old {
         })
     }
 
-    /// What a conversation lets others write to it, and whether that was paused for it.
+    /// What a conversation lets others write to it, and whether a person stopped its agent. That Boite noted a pause of
+    /// its own too, after a restart or a letter that could not wake it, and one like a stop for a turn that it cut
+    /// itself: none of them held anything back, or should have.
     pub(super) fn talk(&self, id: ThreadId) -> Result<Option<(talk::Config, bool)>> {
-        let is_paused = self.kept::<Value>("coordination-autopause", id)?;
-        Ok(self.kept::<Option<talk::Config>>("coordination", id)?.map(|config| (config, !is_paused.is_null())))
+        let Some(mut config) = self.kept::<Option<talk::Config>>("coordination", id)? else { return Ok(None) };
+        let why = self.kept::<Value>("coordination-autopause", id)?;
+        let is_stopped = why == "stop" && self.beside::<bool>(format!("a pause of {id}"), CUT_ONLY, [id])?.is_empty();
+        config.paused &= why.is_null() || is_stopped;
+        Ok(Some((config, is_stopped)))
     }
 
     /// Its goal, its loop and its tasks. A goal that other agents were to review is known by what it keeps of that.

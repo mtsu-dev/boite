@@ -2,27 +2,22 @@
 
 mod blocks;
 mod boiteos;
+mod told;
 
 pub use blocks::{Words, names};
+pub use told::{Former, compacted, take_over};
 
 use crate::{
     App, brain, contacts, context,
-    error::{Error, Result},
+    error::Result,
     memory, mochis, panel_apps, plugins,
     settings::settings,
     skills::{self, Reader},
     store::{Db, Document, Tx},
-    talk, team, token,
+    talk, team,
 };
 use agents::Protocol;
-use api::{
-    ThreadId, TurnId,
-    letters::Mode,
-    settings::Settings,
-    talk::Config,
-    threads::Thread,
-    turns::{Turn, TurnStatus},
-};
+use api::{letters::Mode, settings::Settings, talk::Config, threads::Thread, turns::Turn};
 use serde::{Deserialize, Serialize};
 
 /// What an agent reads once the owner turned the incidents on.
@@ -33,20 +28,51 @@ in a message names incident 123 of this project; `boite incidents [show <n>|take
 --why <text>]` reads and closes them. Never put a secret in one.
 ";
 
-/// All that the agent of a conversation is told beside its task: the rules of the conversation, then the rest unless it
-/// starts without.
+/// What an agent reads of its questions where it reads nothing else of Boite.
+const ASK: &str = "\
+Boite: to ask the user something without stopping, run `boite ask \"<question>\" [option ...]` and keep working on what \
+does not depend on it. The answer arrives later as a message quoting the question; if none comes, go on with a \
+sensible default and say which.
+";
+
+/// What a session is told again by itself once it changed.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Part {
+    /// Those of the conversation, from whoever started it.
+    Rules,
+    /// What Boite is and does, or what a mochi is.
+    Boite,
+    Talk,
+    Incidents,
+    Skills,
+    Plugins,
+    Apps,
+    Brain,
+    Team,
+}
+
+/// All that the agent of a conversation is told beside its task.
 pub fn instructions(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
+    Ok(parts(app, db, thread)?.into_iter().map(|(_, text)| text).collect())
+}
+
+/// The same in its parts: the rules of the conversation, then the rest unless it starts without.
+fn parts(app: &'static App, db: &Db, thread: &Thread) -> Result<Vec<(Part, String)>> {
     let context = thread.context_mode.as_ref();
-    let guide = if context.is_none_or(|context| context.guides) { guide(app, db, thread)? } else { String::new() };
-    Ok(context::instructions(context, guide))
+    let mut parts = vec![(Part::Rules, context::instructions(context, String::new()))];
+    if context.is_none_or(|context| context.guides) {
+        parts.extend(guide(app, db, thread)?);
+    }
+    Ok(parts)
 }
 
 /// What Boite says, and the [brain](crate::brain) of the person. A child is told its place in a team whatever they left
 /// out, and a mochi has a brain of its own, on its passes too.
-fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
+fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<Vec<(Part, String)>> {
     let words = Words::of(db)?;
     let mut team = team::guide(db, thread, &words)?.unwrap_or_default();
-    let machine = boiteos::guide(app.providers.get(&thread.provider_id)?.protocol);
+    let protocol = app.providers.get(&thread.provider_id)?.protocol;
+    let machine = boiteos::guide(protocol);
     if thread.agent_session_id.is_some() {
         let is_operator = contacts::is_operator(db, thread.id)?;
         let own = ["coordination.contactsSelf", "coordination.contactsLimits"].into_iter().filter(|_| is_operator);
@@ -55,13 +81,24 @@ fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
             // What it may not have is of no use to it until somebody speaks of that.
             team.clear();
         }
-        return Ok([mochis::guide(app, db, &words)?, machine, line(&words.several(own, " ")), team].concat());
+        let contacts = line(&words.several(own, " "));
+        return Ok(vec![
+            (Part::Boite, mochis::guide(app, db, &words)? + &machine),
+            (Part::Talk, contacts),
+            (Part::Team, team),
+        ]);
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {
         // Then only who works for another, or was asked to have others work, reads of that.
         let is_told = team::is_child(db, thread)? || team::is_wanted(db, thread.id)?;
-        return Ok(if is_told { shared + &team } else { shared });
+        // Codex has questions of its own that it does not stop for.
+        let asks = settings(db)?.async_questions && !matches!(protocol, Some(Protocol::Codex | Protocol::Echo));
+        return Ok(vec![
+            (Part::Brain, shared),
+            (Part::Boite, if asks { ASK.into() } else { String::new() }),
+            (Part::Team, if is_told { team } else { String::new() }),
+        ]);
     }
     let config = talk::config(db, thread.id)?;
     let contacts = match config.remote && contacts::has_some(db)? {
@@ -71,10 +108,18 @@ fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     };
     let talk = talk(&words, &config, contacts);
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
-    let plugins = plugins::guide(app, db)? + &panel_apps::guide(db, thread)?;
     let reader = if team::council(db, thread.id)?.is_some() { Reader::Member } else { Reader::Thread };
     let skills = skills::told(app, db, &words, reader)? + "\n";
-    Ok([&boite(db, thread, &words)?, &machine, &talk, incidents, &skills, &plugins, &shared, &team].concat())
+    Ok(vec![
+        (Part::Boite, boite(db, thread, &words)? + &machine),
+        (Part::Talk, talk),
+        (Part::Incidents, incidents.into()),
+        (Part::Skills, skills),
+        (Part::Plugins, plugins::guide(app, db)?),
+        (Part::Apps, panel_apps::guide(db, thread)?),
+        (Part::Brain, shared),
+        (Part::Team, team),
+    ])
 }
 
 /// What Boite is, and what each of its commands is for.
@@ -141,23 +186,10 @@ fn style(db: &Db, thread: &Thread, turn: &Turn) -> Result<String> {
     Ok(Words::of(db)?.several(["every.shortAnswers"], "\n\n"))
 }
 
-/// The instructions that a session was given with a prompt.
-#[derive(Default, Serialize, Deserialize)]
-struct Told {
-    hash: String,
-    generation: u64,
-    turn: Option<TurnId>,
-}
-
-impl Document for Told {
-    const NAME: &str = "guide";
-    type Id = ThreadId;
-}
-
 /// A prompt after all that Boite has to say ahead of it.
 pub fn before(tx: &mut Tx, turn: &Turn, prompt: &str) -> Result<String> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
-    let given = given(tx, &thread, turn)?;
+    let given = told::given(tx, &thread, turn)?;
     // What was said once is far away by the time it is of use.
     let after = if thread.session_id.is_some() && given.is_empty() && turn.execution.operation.is_none() {
         team::reminder(tx, &thread, prompt)?
@@ -167,28 +199,4 @@ pub fn before(tx: &mut Tx, turn: &Turn, prompt: &str) -> Result<String> {
     let noted = memory::before_prompt(tx, thread.id)?;
     let ahead = given + &noted + &mochis::before_prompt(tx, turn)? + &style(tx, &thread, turn)?;
     Ok(if ahead.is_empty() { format!("{prompt}{after}") } else { format!("{ahead}User request:\n{prompt}{after}") })
-}
-
-/// The instructions, for an agent that takes them nowhere else. Its session keeps them, so they come again only once
-/// they changed, or when the turn that brought them did not come to its end.
-fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String> {
-    let protocol = tx.app.providers.get(&thread.provider_id)?.protocol;
-    if protocol.is_none_or(Protocol::takes_instructions) {
-        return Ok(String::new());
-    }
-    let text = instructions(tx.app, tx, thread)?;
-    let now = Told { hash: token::hash(&text), generation: thread.session_generation, turn: Some(turn.id) };
-    let before = Told::of(tx, thread.id)?;
-    let is_same = (&before.hash, before.generation) == (&now.hash, now.generation);
-    let is_kept = |id| Ok::<_, Error>(tx.find::<Turn>(id)?.is_some_and(|turn| turn.status == TurnStatus::Done));
-    if text.is_empty() || is_same && thread.session_id.is_some() && before.turn.map_or(Ok(false), is_kept)? {
-        return Ok(String::new());
-    }
-    now.put(tx, thread.id)?;
-    Ok(text + "\n")
-}
-
-/// Its session was made shorter, and may have lost them.
-pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    Told::forget(tx, thread)
 }

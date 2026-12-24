@@ -8,7 +8,7 @@ use super::{
 };
 use crate::core::{Core, Folder, soon};
 use api::{
-    ThreadId, Time, TurnId, council,
+    ThreadId, Time, TurnId, council, talk,
     team::{self, PauseOrigin},
     threads::{self, ThreadParams},
     turns::{Start, Turn, TurnStatus},
@@ -89,6 +89,78 @@ impl Core {
     async fn council_of(&self, id: &str) -> council::Council {
         self.call::<council::Get>(council::CouncilParams { council_id: id.into() }).await.council
     }
+}
+
+/// The time in front of a card is none of its work, and neither is the time until this core came.
+#[tokio::test]
+async fn a_turn_that_was_cut_keeps_what_it_stood_on_a_person() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let newer = "ALTER TABLE turns ADD COLUMN waited; ALTER TABLE turns ADD COLUMN waiting_since";
+    before.db.execute_batch(newer).unwrap();
+    let (cut, crashed) = (before.thread(1, 900), before.thread(2, 800));
+    let was = before.turn(cut, 1, "stopped", "what was cut");
+    before.turn(crashed, 2, "running", "what was under way");
+    let sql = "UPDATE turns SET started_at = started_at - 40 * ?1, waited = 30 * ?1,
+        waiting_since = iif(status = 'running', started_at - 5 * ?1, NULL)";
+    before.db.execute(sql, [MINUTE]).unwrap();
+    let sql = "SELECT finished_at FROM turns WHERE id = ?1";
+    let left_at = before.db.query_row(sql, [was.to_string()], |row| row.get(0)).unwrap();
+    let cuts = json!([{ "turnId": was, "threadId": cut, "was": "running" }]);
+    before.keep("restart-handoff", &json!({ "at": Time::now(), "turns": cuts }));
+    before.left();
+    let core = Core::start(&folder).await;
+    let all = until(&core, cut, "it goes on", went_on).await;
+    let minutes = |count: i64| (count * MINUTE) as u64;
+    assert_eq!((all[0].waited, all[0].finished_at), (Some(minutes(30)), Some(Time(left_at))));
+    assert_eq!(all[1].waited, None, "nobody was asked again");
+    // That card was still open: it is over now, a minute after that Boite was.
+    let waited = until(&core, crashed, "it goes on as well", went_on).await[0].waited.unwrap();
+    assert!((minutes(36)..minutes(38)).contains(&waited), "{waited}");
+    core.stop().await;
+}
+
+/// What that Boite had planned is done after the same thing, and counted on from there.
+#[tokio::test]
+async fn what_was_to_go_on_says_after_what() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    before.db.execute_batch("CREATE TABLE background_observations (thread_id, payload)").unwrap();
+    let [waits, failed, compacted, lost] = [1, 2, 3, 4].map(|number| before.thread(number, 900 - number));
+    let left = [
+        (waits, "error", "error", 1, DAY),
+        (failed, "error", "error", 0, 0),
+        (compacted, "compaction", "done", 0, 0),
+        (lost, "background", "done", 0, 0),
+    ];
+    let mut plans = json!({});
+    for (number, (thread, reason, status, streak, wait)) in (1..).zip(left) {
+        let turn = before.turn(thread, number, status, if thread == failed { "/fail Out of luck" } else { "do it" });
+        let plan = json!({ "reason": reason, "turnId": turn, "at": Time::now().0 + wait, "prompt": "go on" });
+        plans[thread.to_string()] = json!({ "plan": plan, "streak": streak });
+        let record = json!({ "id": "tests", "kind": "shell", "description": "the tests", "toolId": null, "startedAt": 5,
+            "threadId": thread, "providerId": "echo", "sessionGeneration": 0, "parentTurnId": turn,
+            "checkpointTurnId": turn, "state": "cancelled", "observedAt": 7, "finishedAt": 7,
+            "reason": "core-restarted" });
+        let sql = "INSERT INTO background_observations VALUES (?1, ?2)";
+        before.db.execute(sql, params![thread.to_string(), record.to_string()]).unwrap();
+    }
+    before.db.execute("UPDATE turns SET error = 'No luck' WHERE status = 'error'", []).unwrap();
+    before.keep("resumes", &plans);
+    before.left();
+    let core = Core::start(&folder).await;
+    let planned = async |thread| core.row(thread).await.retry.map(|retry| (retry.attempt, retry.attempts));
+    soon("it is to go on", async || planned(waits).await == Some((2, 2))).await;
+    soon("it fails again", async || planned(failed).await == Some((2, 2))).await;
+    assert!(shows(&core, failed, "Resumed after an error").await);
+    let lead = "Your previous turn ended on an error before it finished: No luck";
+    assert_eq!((core.was_told(failed, lead).await, core.was_told(failed, "/fail Out of luck").await), (1, 2));
+    until(&core, compacted, "it answers after all", went_on).await;
+    assert!(shows(&core, compacted, "Resumed after a compaction").await);
+    until(&core, lost, "it looks at its work", went_on).await;
+    let lead = "Background work you started (the tests) ended without waking you: Boite or the PC restarted.";
+    assert_eq!(core.was_told(lost, lead).await, 1);
+    core.stop().await;
 }
 
 #[tokio::test]
@@ -244,4 +316,53 @@ async fn all_that_an_update_cut_goes_on() {
         assert_eq!(turns(&core, thread).await.len(), 2, "asked once more");
     }
     core.stop().await;
+}
+
+/// A restart there, a letter that could not wake its agent and a turn that its update cut each left a pause that nobody
+/// chose. Letters reach those conversations, and their agents may write.
+#[tokio::test]
+async fn only_what_a_person_held_back_stays_so() {
+    for says_whose in [false, true] {
+        let folder = Folder::new();
+        let before = Before::in_place(&folder);
+        before.db.execute_batch("ALTER TABLE turns ADD COLUMN stop_requested NOT NULL DEFAULT 0").unwrap();
+        let all = [1, 2, 3, 4, 5, 6, 7].map(|number| before.thread(number, 900 - number));
+        let [restarted, older, failed, cut, stopped, long_ago, paused] = all;
+        let whys = [json!("restart"), json!(true), json!("failure"), json!("stop"), json!("stop"), json!("stop")];
+        for (number, thread) in (1..).zip(all) {
+            before.turn(thread, number, "stopped", "do it");
+            let talk = json!({ "mode": "brief", "resources": "", "remote": false, "paused": true });
+            before.keep(&format!("coordination:{thread}"), &talk);
+        }
+        for (thread, why) in all.iter().zip(&whys) {
+            before.keep(&format!("coordination-autopause:{thread}"), why);
+        }
+        let now = Time::now();
+        let sql = "UPDATE turns SET finished_at = ?1, stop_requested = thread_id = ?2";
+        before.db.execute(sql, params![now, stopped.to_string()]).unwrap();
+        let sql = "UPDATE turns SET finished_at = ?1 WHERE thread_id = ?2";
+        before.db.execute(sql, params![now.0 - DAY, long_ago.to_string()]).unwrap();
+        let mut left = json!({ "at": now, "turns": [] });
+        if says_whose {
+            left["stopsAreUsers"] = json!(true);
+        }
+        before.keep("restart-handoff", &left);
+        before.left();
+
+        let core = Core::start(&folder).await;
+        all_here(&folder).await;
+        for (thread, is_held, is_own) in [
+            (restarted, false, false),
+            (older, false, false),
+            (failed, false, false),
+            (cut, says_whose, says_whose),
+            (stopped, true, true),
+            (long_ago, true, true),
+            (paused, true, false),
+        ] {
+            let seen = core.ask::<talk::Get>(json!({ "threadId": thread })).await;
+            assert_eq!((seen.config.paused, seen.auto_paused), (is_held, is_own), "{thread} {says_whose}");
+        }
+        core.stop().await;
+    }
 }

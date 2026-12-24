@@ -38,7 +38,7 @@ use tokio::{
 };
 
 /// What a page complained of last, for whoever asks.
-const COMPLAINTS: usize = 100;
+const COMPLAINTS: usize = 200;
 const PAST: usize = 100;
 
 pub struct Tab {
@@ -210,7 +210,7 @@ impl Tab {
             // The app says each title of its views.
             tokio::spawn(tab.clone().titles());
         }
-        prepare(&tab.session);
+        prepare(&tab.session, false);
         tokio::spawn(tab.clone().follow(events));
         tokio::spawn(tab.clone().follow_console(shown));
         tab

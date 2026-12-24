@@ -1,7 +1,7 @@
 //! What an agent is told of the subagents it can have. Whether they are paused is not in it: that changes too often for
 //! words that an agent keeps from one turn to the next.
 
-use super::{Given, far};
+use super::{Given, far, is_child, spawn};
 use crate::{
     council,
     error::Result,
@@ -9,6 +9,7 @@ use crate::{
     guide::Words,
     mochis,
     store::{Db, Document},
+    workflows,
 };
 use api::{
     ThreadId,
@@ -61,16 +62,11 @@ pub fn is_wanted(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(said.iter().flatten().any(is_about))
 }
 
-/// Nothing for a subagent, which has none and is told so with its task, but for one that sits on a council or looks for
-/// a mochi.
+/// A subagent has none. It is told what it is, as it was with its task: it forgets that one once its conversation is
+/// compacted.
 pub fn guide(db: &Db, thread: &Thread, words: &Words) -> Result<Option<String>> {
-    if thread.parent_thread_id.is_some() {
-        let given = Given::of(db, thread.id)?;
-        let told = given.council.map(|_| council::MEMBER);
-        return Ok(told.or(given.pass.then_some(mochis::PASS)).map(Into::into));
-    }
-    if far::guest(db, thread.id)?.is_some() {
-        return Ok(None);
+    if is_child(db, thread)? {
+        return role(db, thread);
     }
     let Config { enabled, any_model, profiles, .. } = Config::of(db, thread.id)?;
     if !enabled {
@@ -96,6 +92,17 @@ pub fn guide(db: &Db, thread: &Thread, words: &Words) -> Result<Option<String>> 
     let rest = ["brief", "results", "workflow", "council"].map(|name| words.get(&format!("delegation.{name}")));
     let rest = rest.into_iter().filter(|text| !text.is_empty()).map(|text| format!("- {text}\n"));
     Ok(Some(words.several(["delegation.head"], "\n") + &spawn + &rest.collect::<String>()))
+}
+
+fn role(db: &Db, child: &Thread) -> Result<Option<String>> {
+    let given = Given::of(db, child.id)?;
+    if given.council.is_some() || given.pass || given.job {
+        let told = given.council.map(|_| council::MEMBER);
+        return Ok(told.or(given.pass.then_some(mochis::PASS)).map(Into::into));
+    }
+    let step = given.step.map(|step| workflows::role(db, &step, child.id)).transpose()?.flatten();
+    let role = step.map_or_else(|| spawn::role(db, child), |role| Ok(Some(role)))?;
+    Ok(role.map(|role| role + "\n"))
 }
 
 /// How a person speaks of subagents and of councils, in the languages of the app.

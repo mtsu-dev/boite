@@ -293,6 +293,12 @@ async fn a_team_that_goes_on_takes_a_child_along_that_failed() {
     let parent = core.thread(&folder).await.id;
     let child = spawn(&core, parent, "/fail out of credit").await;
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    // Making room in its conversation says nothing of its task.
+    let compacted = core.ask::<threads::Compact>(json!({ "threadId": child })).await;
+    core.finished(compacted.id).await;
+    let shown = team_of(&core, parent).await.agents.remove(0);
+    assert_eq!(shown.last_turn.map(|turn| turn.status), Some(TurnStatus::Error));
+    assert!(shown.result.is_some_and(|said| said.starts_with("You are a Boite subagent of ")));
     let team = json!({ "threadId": parent });
     assert_eq!(core.ask::<team::ResumeTeam>(team.clone()).await.agents, [child]);
     let next = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;

@@ -386,8 +386,11 @@ pub enum ColorScheme {
 }
 
 /// A script that starts, or the answers to what one that runs has asked.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Script {
+    /// The one that runs, as the answer to its start named it: a conversation can have several.
+    #[serde(default, skip_serializing_if = "none")]
+    pub id: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub start: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
