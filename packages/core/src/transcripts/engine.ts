@@ -106,7 +106,7 @@ export class Transcripts {
 
   constructor(core: Core) {
     this.#core = core;
-    this.store = new TranscriptStore(core.dataDir);
+    this.store = new TranscriptStore(core.dataDir, message => core.log('warn', `transcript index: ${message}`));
   }
 
   /** The delays in force, or null while no mode was ever picked. */
@@ -222,7 +222,8 @@ export class Transcripts {
       if (naming === undefined || naming.length === 0) {
         // Files written to as their conversation left the journal are still that conversation's: they follow it.
         const owner = named === undefined ? this.store.leftover(raw.root, raw.id) : null;
-        if (owner !== null && owner.deletedAt !== null) {
+        // One still in the journal was noted for a purge that did not follow.
+        if (owner !== null && owner.deletedAt !== null && !threads.has(owner.id)) {
           // Only what the mode asks: a conversation erased under an earlier mode does not take its late files with it.
           const erase = due(policy.deletedEraseDays, owner.deletedAt, now);
           if (erase || due(policy.deletedCompactDays, owner.deletedAt, now)) steps.push({ kind: 'leftover', raw, thread: owner, erase, keepImages: !owner.imagesErased && !due(policy.imagesEraseDays, owner.deletedAt, now), bytes: raw.bytes });
@@ -457,6 +458,7 @@ export class Transcripts {
     const added = this.#file(threadId, target, raw.source, session.rawBytes, session, thread)
       + session.blobs.reduce((sum, blob) => sum + blob.stored, 0);
     if (!remove) return -added;
+    await this.store.synced();
     return await this.#removeRaw(raw) - added;
   }
 
@@ -473,11 +475,27 @@ export class Transcripts {
     }
   }
 
-  #purgeFamily(rootId: string, deletedAt: number) {
+  /**
+   * Lets a deleted family leave the journal; null when it stays for the next pass. From there on the index alone says
+   * whose its files are and what it used, so all of that is written first, and waited for.
+   */
+  async #release(step: { rootId: string; deletedAt: number }, owners: readonly { id: string; sessions: readonly RawSession[] }[]): Promise<{ purged: string[]; databases: OpenCodeDatabase[] } | null> {
     const journal = this.#core.journal;
-    let databases: OpenCodeDatabase[] = [];
-    const ids = journal.purgeDeletedFamily(rootId, deletedAt, family => { databases = threadDatabases(journal.db, family); });
-    return { purged: ids, databases };
+    const sessions = owners.flatMap(owner => owner.sessions);
+    for (const owner of owners) this.store.leave(owner.id, each(owner.sessions));
+    await this.store.synced();
+    // A session written while it was read is newer than its archive, and a mode applied meanwhile keeps the family:
+    // asked again after the last wait, with nothing between it and the purge.
+    let ready = true;
+    for (const raw of sessions) ready &&= await this.#ready(raw);
+    if (ready && !this.#halted() && this.#current()) {
+      let databases: OpenCodeDatabase[] = [];
+      const purged = journal.purgeDeletedFamily(step.rootId, step.deletedAt, family => { databases = threadDatabases(journal.db, family); });
+      // None when it was restored meanwhile.
+      if (purged.length > 0) return { purged, databases };
+    }
+    for (const raw of sessions) this.#settle(raw, true);
+    return null;
   }
 
   /** Removes the files of the sessions whose conversation just left the journal, and notes those that are gone. */
@@ -518,6 +536,7 @@ export class Transcripts {
         transcript: { source: raw.source, files: raw.files, toolResults: raw.toolResults, out: target.path, blobs: this.store.blobsDir, keepBlobs: true },
       });
       freed -= this.#file(thread.id, target, raw.source, session.rawBytes, session, this.#archived(thread)) + session.blobs.reduce((sum, blob) => sum + blob.stored, 0);
+      await this.store.synced();
       const after = this.#threads(step.threadId).get(step.threadId);
       // The archive stays either way; the files go only if the thread did not move meanwhile.
       if (after === undefined || after.rootId !== null || !QUIET.has(after.status) || after.updatedAt !== before) return freed;
@@ -555,20 +574,12 @@ export class Transcripts {
     }
     if (this.#halted() || !this.#current()) return -added;
     await readFamilyAhead(this.#core.journal, step.rootId);
-    // A session written while it was read is newer than its archive: the family stays for the next pass.
-    for (const raw of step.threads.flatMap(member => member.sessions)) if (!(await this.#ready(raw))) return -added;
-    // Asked again after the last wait, with nothing between it and the purge: a mode applied meanwhile keeps the family.
-    if (this.#halted() || !this.#current()) return -added;
-    for (const member of step.threads) this.store.leave(member.id, each(member.sessions));
-    // Everything is in the archive: the family leaves the journal, unless it was restored meanwhile.
-    const { purged, databases } = this.#purgeFamily(step.rootId, step.deletedAt);
-    if (purged.length === 0) {
-      for (const raw of step.threads.flatMap(member => member.sessions)) this.#settle(raw, true);
-      return -added;
-    }
-    for (const threadId of purged) this.#core.bus.emit('thread.removed', { threadId });
+    // Everything is in the archive: the family leaves the journal.
+    const left = await this.#release(step, step.threads);
+    if (left === null) return -added;
+    for (const threadId of left.purged) this.#core.bus.emit('thread.removed', { threadId });
     this.#core.bus.emit('thread.deletionsUpdated', {});
-    await removeTranscripts(this.#core, databases);
+    await removeTranscripts(this.#core, left.databases);
     return await this.#removeLeft(step.threads.flatMap(member => member.sessions)) - added;
   }
 
@@ -580,32 +591,27 @@ export class Transcripts {
     const members = step.threadIds.flatMap(id => threads.get(id) ?? []);
     // A session being read or written is not erased under its reader: the family waits for the next pass.
     for (const raw of step.sessions) if (!(await this.#ready(raw))) return 0;
-    if (!this.#current()) return 0;
-    const turns = new Map(members.map(thread => [thread.id, this.#core.journal.listTurns(thread.id)]));
-    if (step.sessions.length > 0) {
-      // The archive's row comes first: a session that outlives the purge is filed under it.
-      const root = members.find(thread => thread.id === step.rootId) ?? members[0];
-      if (root !== undefined) { this.store.putThread(this.#archived(root), now); this.store.leave(root.id, each(step.sessions)); }
-    }
-    const { purged, databases } = this.#purgeFamily(step.rootId, step.deletedAt);
-    if (purged.length === 0) {
-      for (const raw of step.sessions) this.#settle(raw, true);
-      return 0;
-    }
-    let freed = 0;
+    if (this.#halted() || !this.#current()) return 0;
     // The conversation goes; its row and its turns stay in the index, so its usage is still there to audit.
     for (const thread of members) {
-      if (!purged.includes(thread.id)) continue;
       this.store.putThread(this.#archived(thread), now);
-      this.store.putTurns(thread.id, (turns.get(thread.id) ?? []).map(turn => ({
+      this.store.putTurns(thread.id, this.#core.journal.listTurns(thread.id).map(turn => ({
         id: turn.id, status: turn.status, queuedAt: turn.queuedAt, startedAt: turn.startedAt, finishedAt: turn.finishedAt, usage: turn.usage, error: turn.error,
       })));
+    }
+    // A session that outlives the purge is filed under the root's row.
+    const root = members.find(thread => thread.id === step.rootId) ?? members[0];
+    const left = await this.#release(step, root === undefined ? [] : [{ id: root.id, sessions: step.sessions }]);
+    if (left === null) return 0;
+    let freed = 0;
+    for (const thread of members) {
+      if (!left.purged.includes(thread.id)) continue;
       freed += this.store.eraseThread(thread.id, now);
       this.#progress.erased += 1;
     }
-    for (const threadId of purged) this.#core.bus.emit('thread.removed', { threadId });
+    for (const threadId of left.purged) this.#core.bus.emit('thread.removed', { threadId });
     this.#core.bus.emit('thread.deletionsUpdated', {});
-    await removeTranscripts(this.#core, databases);
+    await removeTranscripts(this.#core, left.databases);
     return freed + await this.#removeLeft(step.sessions);
   }
 
