@@ -39,10 +39,12 @@ fn cards(db: &Db, thread: ThreadId) -> Result<(ProjectId, Vec<Todo>)> {
     Ok((project, Vec::of(db, project)?))
 }
 
-/// Takes over the cards that a project had elsewhere.
-pub fn take_over(tx: &mut Tx, project: ProjectId, todos: Vec<Todo>) -> Result<()> {
-    let todos = todos.into_iter().map(|todo| Todo { project_id: project, ..todo }).collect();
-    put(tx, project, todos)
+/// Takes over the cards that a project had elsewhere, in the place of those that `moved` there.
+pub fn take_over(tx: &mut Tx, project: ProjectId, todos: Vec<Todo>, moved: &[&str]) -> Result<()> {
+    let mut all = Vec::<Todo>::of(tx, project)?;
+    all.retain(|here| !moved.contains(&&*here.id) && todos.iter().all(|there| there.id != here.id));
+    all.extend(todos.into_iter().map(|todo| Todo { project_id: project, ..todo }));
+    put(tx, project, all)
 }
 
 /// The open ones first and the newest of each first, which is how everybody sees them.

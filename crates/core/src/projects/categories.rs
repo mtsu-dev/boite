@@ -86,10 +86,27 @@ pub fn remove_category(tx: &mut Tx, CategoryParams { category_id }: CategoryPara
     let mut all = known(tx, RemoveCategory::NAME)?;
     all.remove(place(&all, &category_id, RemoveCategory::NAME)?);
     keep(tx, &all)?;
-    for project in tx.rows::<Project>("WHERE data ->> 'category' = ?1", [category_id])? {
-        tx.put(&Project { category: None, ..project })?;
-    }
+    empty(tx, &category_id)?;
     Ok(DONE)
+}
+
+fn empty(tx: &mut Tx, category: &str) -> Result<()> {
+    let projects = tx.rows::<Project>("WHERE data ->> 'category' = ?1", [category])?;
+    projects.into_iter().try_for_each(|project| tx.put(&Project { category: None, ..project }))
+}
+
+/// What became of them in the Boite before this one: those that are another there, and those that are gone.
+pub fn follow_categories(tx: &mut Tx, there: Vec<Category>, gone: &[&str]) -> Result<()> {
+    let mut all = tx.document::<Vec<Category>>(CATEGORIES)?;
+    for one in there {
+        match all.iter_mut().find(|known| known.id == one.id) {
+            Some(known) => *known = one,
+            None => all.push(one),
+        }
+    }
+    all.retain(|one| !gone.contains(&&*one.id));
+    keep(tx, &all)?;
+    gone.iter().try_for_each(|id| empty(tx, id))
 }
 
 pub fn order_categories(tx: &mut Tx, OrderParams { category_ids }: OrderParams) -> Result<Vec<Category>> {

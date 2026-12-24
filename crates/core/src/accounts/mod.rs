@@ -30,6 +30,7 @@ use api::{
     threads::Thread,
 };
 pub use outfit::{counts_anew, outfit, scratch};
+pub use remove::gone;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -302,11 +303,33 @@ pub fn signed_out(tx: &mut Tx, id: AccountId) -> Result<()> {
     Ok(())
 }
 
-/// What the Boite before this one knew of its logins: whose own a person took out, and which their agents refused.
-pub fn take_over(tx: &mut Tx, removed: Vec<String>, refused: Vec<AccountId>) -> Result<()> {
+/// What became of an account in the Boite before this one, by the name it has here.
+pub fn follow(tx: &mut Tx, there: &Account) -> Result<()> {
+    // Its agent may have refused it here since, and somebody signed in again there.
+    if there.status == AccountStatus::Ok {
+        forget_refusal(tx, there.id)?;
+    }
+    tx.put(there)
+}
+
+/// What the Boite before this one knew of its logins: whose own a person took out, and which their agents refused. Each
+/// with whether that is still so.
+pub fn take_over(tx: &mut Tx, removed: Vec<(String, bool)>, refused: Vec<(AccountId, bool)>) -> Result<()> {
     let (mut gone, mut bad) = (tx.document::<BTreeSet<_>>(REMOVED)?, tx.document::<BTreeSet<_>>(REFUSED)?);
-    gone.extend(removed);
-    bad.extend(refused);
+    for (provider, is_so) in removed {
+        if is_so {
+            gone.insert(provider)
+        } else {
+            gone.remove(&provider)
+        };
+    }
+    for (id, is_so) in refused {
+        if is_so {
+            bad.insert(id)
+        } else {
+            bad.remove(&id)
+        };
+    }
     tx.put_document(REMOVED, &gone)?;
     tx.put_document(REFUSED, &bad)
 }

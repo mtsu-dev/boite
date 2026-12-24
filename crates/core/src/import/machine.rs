@@ -8,6 +8,7 @@ use super::{
     Import, JOURNAL, Mode, Old, journal,
     marks::{is_here, is_new, mark},
     rows,
+    since::Kind,
 };
 use crate::{
     accounts::{self, linked},
@@ -88,9 +89,25 @@ fn spent(mode: Mode) -> String {
 }
 
 impl Old {
-    /// Each thing once, before the core serves.
+    /// Each thing once, and again when it changed there, before the core serves.
     pub(super) fn machine(&self) -> Result<()> {
-        self.logins()?;
+        self.app.write(|tx| {
+            self.logins(tx)?;
+            let is_first = is_new(tx, "settings")?;
+            self.preferences(tx, is_first)?;
+            self.beside_them(tx, is_first)?;
+            if is_first {
+                self.agents()?;
+                self.releases();
+            }
+            self.devices(tx)
+        })?;
+        let drafts = "SELECT json_quote(id) FROM composer_records WHERE section = 'drafts'";
+        self.rows::<String>(drafts, [])?.iter().try_for_each(|id| self.draft("drafts", id))
+    }
+
+    /// What a person chose for the whole machine.
+    fn preferences(&self, tx: &mut Tx, is_first: bool) -> Result<()> {
         let (chosen, mut held) = self.chosen()?;
         // Connected and told to the agents, as there. Its links in their profiles are of whoever goes on in its place.
         let mut folder = self.setting::<Option<Config>>("brain")?;
@@ -102,85 +119,132 @@ impl Old {
         if self.lives_on() {
             held.extend(["autoRemoveWorktrees", "mochis"]);
         }
-        let links = self.setting::<Vec<brain::Ours>>("brain.links")?;
-        let (last_sync, pull_error) = (self.setting("brain.lastSync")?, self.setting("brain.pullError")?);
-        let switches = self.setting::<BTreeMap<String, bool>>("provider-switches")?;
         let asked = self.setting::<BTreeMap<AccountId, bool>>("quota-accounts")?;
         let unasked = asked.into_iter().filter(|(_, is_on)| !is_on).map(|(id, _)| id).collect::<Vec<_>>();
         let key = self.setting::<Option<String>>("subscription-proxy-key")?;
         let key = key.map_or(Value::Null, |text| json!({ "text": text, "revision": token::new() }));
-        let linked = self.setting::<Option<String>>(linked::PROGRAM)?;
-        let resets = self.setting::<BTreeMap<String, Value>>("quota-reset-attempts")?;
         let token = json!(self.setting::<Option<String>>("subscription-proxy-management-token")?);
-        let devices = self.beside::<Paired>("a paired device", DEVICES, [self.mode != Mode::Trial])?;
+        let linked = json!(self.setting::<Option<String>>(linked::PROGRAM)?);
+
+        self.blend(tx, is_first, "settings", settings::DOCUMENT, chosen)?;
+        self.blend(tx, is_first, "provider-switches", providers::SWITCHES, self.setting("provider-switches")?)?;
+        self.lay(tx, is_first, "quota-accounts", limits::OFF, json!(unasked))?;
+        self.lay(tx, is_first, "brain", brain::KEPT, json!(folder))?;
+        self.lay(tx, is_first, "subscription-proxy-key", gateway::KEY, key)?;
+        self.lay(tx, is_first, "subscription-proxy-management-token", gateway::TOKEN, token)?;
+        self.lay(tx, is_first, linked::PROGRAM, linked::PROGRAM, linked)?;
+        if is_first && !held.is_empty() {
+            log!("import: these settings stay off until you turn them on here: {}", held.join(", "));
+        }
+        Ok(())
+    }
+
+    /// What goes with them: what is kept of each, and what a person never sees in the settings.
+    fn beside_them(&self, tx: &mut Tx, is_first: bool) -> Result<()> {
+        let is_due = |rows: &[&str]| is_first || rows.iter().any(|row| self.since.has(Kind::Row, row));
+        if is_first || self.since.ran {
+            // That Boite reads what its agents wrote as they left it: until it is sure to stay away, all of it stays so.
+            transcripts::chosen(tx, if self.goes_on() { RETURN } else { transcripts::DAY })?;
+            whips::take_over(tx, &self.beside::<Crack>("a crack of the whip", WHIPS, [])?)?;
+        }
+        if self.goes_on() && is_due(&["brain.links", "brain.lastSync", "brain.pullError"]) {
+            let links = self.setting::<Vec<brain::Ours>>("brain.links")?;
+            brain::take_over(tx, links, self.setting("brain.lastSync")?, self.setting("brain.pullError")?)?;
+        }
+        if is_due(&["quota-reset-attempts"]) {
+            limits::reset::take_over(tx, self.setting("quota-reset-attempts")?)?;
+        }
+        let mut templates = self.beside::<Template>("a workflow that was kept", TEMPLATES, [])?;
+        templates.retain(|template| is_first || self.since.has(Kind::Template, &template.id));
+        workflows::take_over_templates(tx, templates, self.since.of(Kind::Template, ""))?;
+        let mut programs = self.beside::<(ProjectId, AllowedApp)>("a program that a project allows", PROGRAMS, [])?;
+        programs.retain(|(id, app)| is_first || self.since.has(Kind::Program, format!("{id}/{}", app.path)));
+        windows::take_over(tx, programs, self.since.of(Kind::Program, ""))?;
+
         let paused = self.setting::<Option<Limits>>("agents:limits")?.unwrap_or(Limits { paused: false });
-        let brains = self.brains()?;
-        let whips = self.beside::<Crack>("a crack of the whip", WHIPS, [])?;
-        let templates = self.beside::<Template>("a workflow that was kept", TEMPLATES, [])?;
-        let programs = self.beside::<(ProjectId, AllowedApp)>("a program that a project allows", PROGRAMS, [])?;
-        // That Boite reads what its agents wrote as they left it: until it is sure to stay away, all of it stays so.
-        let packs = if self.goes_on() { RETURN } else { transcripts::DAY };
-        self.app.write(|tx| {
-            if is_new(tx, "settings")? {
-                under(tx, settings::DOCUMENT, chosen.into())?;
-                transcripts::chosen(tx, packs)?;
-                under(tx, providers::SWITCHES, json!(switches))?;
-                under(tx, limits::OFF, json!(unasked))?;
-                under(tx, brain::KEPT, json!(folder))?;
-                if self.goes_on() {
-                    brain::take_over(tx, links, last_sync, pull_error)?;
-                }
-                under(tx, gateway::KEY, key)?;
-                under(tx, gateway::TOKEN, token)?;
-                under(tx, linked::PROGRAM, json!(linked))?;
-                limits::reset::take_over(tx, resets)?;
-                whips::take_over(tx, &whips)?;
-                workflows::take_over_templates(tx, templates)?;
-                windows::take_over(tx, programs)?;
-                // Their folders are the same: two nights at once would write the same memory.
-                let limits = if self.lives_on() { Limits { paused: true } } else { paused };
-                if limits.paused {
-                    mochis::set_limits(tx, limits)?;
-                }
-                brains.map_or(Ok(()), |root| mochis::live_in(tx, root))?;
-                self.agents()?;
-                self.releases();
-                #[derive(Default, Deserialize)]
-                struct Skips {
-                    skipped: BTreeMap<String, String>,
-                }
-                let skips = fs::read(self.folder.join("harness-updates.json"));
-                let skips = skips.map(|text| serde_json::from_slice(&text).unwrap_or_default());
-                providers::updates::take_over(tx, skips.unwrap_or_else(|_| Skips::default()).skipped)?;
-                if !held.is_empty() {
-                    log!("import: these settings stay off until you turn them on here: {}", held.join(", "));
-                }
+        // Their folders are the same: two nights at once would write the same memory.
+        let limits = if self.lives_on() { Limits { paused: true } } else { paused };
+        if is_due(&["agents:limits"]) && (limits.paused || !is_first) {
+            mochis::set_limits(tx, limits)?;
+        }
+        if is_due(&["agents:brain-root"]) {
+            mochis::live_in(tx, self.brains()?, is_first)?;
+        }
+        if is_first {
+            #[derive(Default, Deserialize)]
+            struct Skips {
+                skipped: BTreeMap<String, String>,
             }
-            for device in devices {
-                if is_new(tx, device.session.id)? {
-                    devices::take_over(tx, &device)?;
-                }
+            let skips = fs::read(self.folder.join("harness-updates.json"));
+            let skips = skips.map(|text| serde_json::from_slice(&text).unwrap_or_default());
+            providers::updates::take_over(tx, skips.unwrap_or_else(|_| Skips::default()).skipped)?;
+        }
+        Ok(())
+    }
+
+    /// One that was removed here stays out, and one that was removed there goes here too.
+    fn devices(&self, tx: &mut Tx) -> Result<()> {
+        for device in self.beside::<Paired>("a paired device", DEVICES, [self.mode != Mode::Trial])? {
+            let id = device.session.id;
+            if is_new(tx, id)? {
+                devices::take_over(tx, &device)?;
+            } else if self.since.has(Kind::Device, id) {
+                devices::follow(tx, id, Some(device))?;
             }
+        }
+        let gone = self.since.gone(Kind::Device).filter_map(|id| id.parse().ok());
+        gone.into_iter().try_for_each(|id| devices::follow(tx, id, None))
+    }
+
+    /// Writes a document of the machine: under what was chosen here the first time, and as it is there once it changed.
+    fn lay(&self, tx: &mut Tx, is_first: bool, row: &str, name: &str, there: Value) -> Result<()> {
+        if is_first {
+            under(tx, name, there)
+        } else if !self.since.has(Kind::Row, row) {
             Ok(())
-        })?;
-        let drafts = "SELECT json_quote(id) FROM composer_records WHERE section = 'drafts'";
-        self.rows::<String>(drafts, [])?.iter().try_for_each(|id| self.draft("drafts", id))
+        } else if there.is_null() {
+            tx.execute("DELETE FROM documents WHERE id = ?1", [name]).map(drop)
+        } else {
+            tx.put_document(name, &there)
+        }
+    }
+
+    /// The same for one that holds many things, each by itself.
+    fn blend(&self, tx: &mut Tx, is_first: bool, row: &str, name: &str, mut there: Map<String, Value>) -> Result<()> {
+        if is_first {
+            return under(tx, name, there.into());
+        }
+        let row = format!("{row}/");
+        let mut here = tx.document::<Map<String, Value>>(name)?;
+        for one in self.since.of(Kind::Entry, &row) {
+            match there.remove(one) {
+                Some(value) => here.insert(one.into(), value),
+                None => here.remove(one),
+            };
+        }
+        if self.since.of(Kind::Entry, &row).next().is_some() { tx.put_document(name, &here) } else { Ok(()) }
     }
 
     /// Whose own login a person took out, which ones were refused, and at which share of a plan they want to hear of it.
-    fn logins(&self) -> Result<()> {
-        let is_said = "SELECT json_quote(substr(key, length(?1))) FROM settings WHERE key GLOB ?1 AND value = 'true'";
-        let removed = self.beside("a login that was taken out", is_said, ["account-default-removed:*"])?;
-        let refused = self.beside("a login that was refused", is_said, ["account-auth-rejected:*"])?;
-        let (set, told) = (self.setting("quota-alerts")?, self.setting("quota-alerts.fired")?);
-        self.app.write(|tx| {
-            if !is_new(tx, "logins")? {
-                return Ok(());
-            }
-            accounts::take_over(tx, removed, refused)?;
-            // That Boite tells of it itself while it lives.
-            if self.lives_on() { Ok(()) } else { limits::alerts::take_over(tx, set, told) }
-        })
+    fn logins(&self, tx: &mut Tx) -> Result<()> {
+        let is_first = is_new(tx, "logins")?;
+        let said = |start: &str| -> Result<Vec<(String, bool)>> {
+            let is_so = "SELECT json_quote(substr(key, length(?1))) FROM settings WHERE key GLOB ?1 AND value = 'true'";
+            let so = self.beside::<String>("what became of a login", is_so, [format!("{start}*")])?;
+            let moved = self.since.of(Kind::Row, start).map(|name| (name.into(), so.iter().any(|one| one == name)));
+            Ok(if is_first { so.iter().map(|name| (name.clone(), true)).collect() } else { moved.collect() })
+        };
+        let refused = said("account-auth-rejected:")?.into_iter();
+        let refused = refused.filter_map(|(id, is_so)| Some((id.parse().ok()?, is_so)));
+        accounts::take_over(tx, said("account-default-removed:")?, refused.collect())?;
+        let moved: Vec<_> = self.since.of(Kind::Entry, "quota-alerts/").collect();
+        // That Boite tells of it itself while it lives.
+        if self.lives_on() || !is_first && moved.is_empty() {
+            return Ok(());
+        }
+        let mut set = self.setting::<BTreeMap<String, limits::alerts::Shares>>("quota-alerts")?;
+        set.retain(|account, _| is_first || moved.contains(&&**account));
+        limits::alerts::take_over(tx, set, self.setting("quota-alerts.fired")?, &moved)
     }
 
     /// The settings that a person chose, and those of them that stay off.
