@@ -94,8 +94,9 @@ async fn what_changed_before_a_turn_and_is_told_during_it_begins_the_next() {
     // Windows gives a file the time of its last tick.
     sleep(Duration::from_millis(20)).await;
     journal.execute_batch("ROLLBACK").unwrap();
-    let mut told = async || told(&mut core, thread).await.1["paths"].clone();
-    assert_eq!([told().await, told().await], [json!(["first.md"]), json!(["late.md"])]);
+    for name in ["first.md", "late.md"] {
+        assert_eq!(told(&mut core, thread).await.1["paths"], json!([name]));
+    }
     core.stop().await;
 }
 
