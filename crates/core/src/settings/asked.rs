@@ -70,6 +70,7 @@ const ASKABLE: [(&str, &str, &str, bool); 42] = [
     ("discordPresence", "general", "discord-presence", false),
     ("groupThreads", "machines", "machines", false),
     ("groupBots", "machines", "machines", false),
+    ("groupBuilds", "machines", "machines", false),
     ("agentBotCreation", "general", "agents-alone", false),
     ("coordinationReach", "general", "agents-alone", false),
     ("contacts", "experiments", "contacts", true),

@@ -240,6 +240,7 @@ impl Rules {
             ("listenOnLan", Rule::NetworkLan, closed(Rule::NetworkLan)),
             ("groupThreads", groups, closed(groups)),
             ("groupBots", groups, closed(groups)),
+            ("groupBuilds", groups, closed(groups)),
             ("autoInstallUpdates", app, update(app)),
             ("autoUpdateHarnesses", agents, update(agents)),
         ];

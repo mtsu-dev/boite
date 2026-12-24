@@ -6,7 +6,7 @@ use super::{
     visits,
 };
 use crate::{
-    App,
+    App, builds,
     contacts::{copies, machines, mirror, relay, route, through},
     error::{Error, Result},
     mochis::afar::{self, here as guests, wire as steward},
@@ -144,6 +144,9 @@ operations! {
     SettingRead = "setting.read", there::Which => there::Stand, there::read;
     /// It changed there.
     SettingChanged = "setting.changed", there::Stand => Value, there::heard;
+
+    /// A build of this machine is to run there: the [stream](crate::builds) that carries it opens with the answer.
+    OpenBuilds = "builds.open", builds::Open => builds::Opened, builds::open;
 }
 
 fn unknown(operation: &str) -> Error {

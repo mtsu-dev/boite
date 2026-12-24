@@ -19,6 +19,7 @@ mod background;
 mod bounds;
 mod brain;
 mod browser;
+pub mod builds;
 mod checkpoints;
 mod contacts;
 mod context;
@@ -167,6 +168,7 @@ pub struct App {
     keys: Keys,
     contacts: contacts::Live,
     group: group::Live,
+    builds: builds::Live,
     keybindings: keybindings::Told,
     hub: Hub,
     door: Mutex<Door>,
@@ -294,6 +296,7 @@ impl App {
             keys,
             contacts: contacts::Live::default(),
             group: group::Live::default(),
+            builds: builds::Live::default(),
             keybindings: keybindings::Told::default(),
             hub: Hub::default(),
             door: Mutex::default(),

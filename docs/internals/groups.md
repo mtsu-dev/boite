@@ -920,3 +920,39 @@ proxies, installs the phone app from the first one's address at phone width,
 scans the QR code the second one drew through Chromium's fake camera, lists and
 answers conversations on both with no origin set by hand, then removes the phone
 on one machine and shows every machine refusing it.
+
+## Builds of another machine
+
+`crates/core/src/builds/`. The program `fleet` of each machine decides which box
+runs a command; Boite only carries its link between two members. Boite never
+schedules, installs a fleet or looks at what passes.
+
+- **The switch** is `groupBuilds`, each machine's own, off by default. A Linux
+  machine with a fleet (its link socket, or the program on `PATH`) says
+  `features.fleet`, and only then do the settings show it. The others hear of it
+  as `setting.changed` (`key`, `value`, `able`), carried by visits, so a machine
+  that was off hears it when it is back.
+- **The list**: a core with a fleet writes `$XDG_CONFIG_HOME/fleet.d/boite.json`
+  (`~/.config` without it), mode 0600, one box for each member that lends itself.
+  It takes away only a file it wrote, and touches no other.
+- **Opening**: `boite builds link <machine>` upgrades `GET /builds/link/<machine>`
+  on its own core with the owner's token. That core asks `builds.open` with 32
+  fresh bytes and gets a ticket, good once and for 5 s, then upgrades
+  `GET /builds/stream` (`x-boite-peer`, `x-boite-ticket`) at the address that
+  answered. A member reached only through the owner's app cannot do it.
+- **The frames**: length (u32, big endian), then a kind and at most 64 KiB, sealed
+  with AES-256-GCM. HKDF-SHA256 of the fresh key, over both core ids and the
+  ticket, gives a key for each direction; the nonce counts frames and the length
+  is authenticated. Kinds: 0 data, 1 end of a direction, 2 ping, 3 fault (a code
+  and a sentence). The first frame is a ping, before which the far core joins
+  nothing. Each hop holds one frame, so a slow reader makes the sender wait.
+- **Its end**: a side is silent for at most 20 s and taken for lost after 70 s.
+  A frame that cannot be opened, a cut, a member removed or the switch turned off
+  ends the stream with a fault. The command exits with 255 and the reason, or 127
+  when that machine has no fleet.
+- **What runs** (`builds.runs`, `builds.ran`): `fleet watch` is read only while a
+  person has a conversation open and its Processes panel asked. A run belongs to
+  the conversations whose folder is in its `path`.
+
+`BOITE_FLEET_LINK` names the only socket to use; empty, the machine has no fleet.
+Tests set it, so that they never reach the fleet of a developer.

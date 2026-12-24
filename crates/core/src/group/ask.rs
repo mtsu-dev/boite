@@ -254,11 +254,14 @@ async fn put(
         Ok(first) => first,
         Err(error) if app.group.carriers.reach(to) => {
             let carried = bridge::carry(app, member, operation, payload, limit).await;
+            app.group.peers.lock().entry(to.clone()).or_default().carried = carried.is_ok();
             return carried.map_err(|carried| anyhow!("{error:#}; through the owner app: {carried:#}"));
         }
         Err(error) => return Err(error),
     };
-    app.group.peers.lock().entry(to.clone()).or_default().address = Some(address.clone());
+    let mut peers = app.group.peers.lock();
+    let peer = peers.entry(to.clone()).or_default();
+    (peer.address, peer.carried) = (Some(address.clone()), false);
     Ok((status, reply))
 }
 

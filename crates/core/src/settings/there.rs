@@ -3,7 +3,7 @@
 
 use super::{Settings, asked, settings};
 use crate::{
-    App,
+    App, builds,
     error::{Error, Result, refuse},
     group::{
         self, Member,
@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// What a machine lets the others of its group do on it.
-const SHARED: [&str; 2] = ["groupThreads", BOTS];
+const SHARED: [&str; 3] = ["groupThreads", BOTS, BUILDS];
 const BOTS: &str = "groupBots";
+const BUILDS: &str = "groupBuilds";
 
 #[derive(Serialize, Deserialize)]
 pub struct Which {
@@ -30,15 +31,26 @@ pub struct Which {
 pub struct Stand {
     key: String,
     pub value: bool,
+    /// Whether it can do so at all: a machine without a fleet lends itself to no build, whatever its owner wants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub able: Option<bool>,
+}
+
+impl Stand {
+    /// What the others are told of this machine and [builds].
+    pub fn of_builds(value: bool) -> Self {
+        Self { key: BUILDS.into(), value, able: Some(builds::has_fleet()) }
+    }
 }
 
 fn stand(settings: &Settings, key: &str) -> Result<Stand> {
     let value = match key {
         "groupThreads" => settings.group_threads,
         BOTS => settings.group_bots,
-        _ => return Err(Error::Invalid(format!("setting.key: expected {}", SHARED.join(" or ")))),
+        BUILDS => return Ok(Stand::of_builds(settings.group_builds)),
+        _ => return Err(Error::Invalid(format!("setting.key: expected {}", SHARED.join(", ")))),
     };
-    Ok(Stand { key: key.into(), value })
+    Ok(Stand { key: key.into(), value, able: None })
 }
 
 pub async fn read(app: &'static App, _: Member, Which { key }: Which) -> Result<Stand> {
@@ -50,6 +62,9 @@ pub async fn heard(app: &'static App, from: Member, now: Stand) -> Result<Value>
     app.write(|tx| {
         if now.key == BOTS {
             afar::allowed(tx, &from, now.value)?;
+        }
+        if now.key == BUILDS {
+            builds::told(tx, &from, &now)?;
         }
         settle(tx, &from, &now)
     })?;
@@ -70,13 +85,17 @@ pub fn changed(tx: &mut Tx, before: &Settings, now: &Settings) -> Result<()> {
     if before.group_bots != now.group_bots {
         afar::opened(tx, now.group_bots)?;
     }
-    for key in SHARED {
+    if before.group_builds != now.group_builds {
+        builds::moved(tx)?;
+    }
+    // That one waits for a machine that is off.
+    for key in SHARED.into_iter().filter(|key| *key != BUILDS) {
         let value = stand(now, key)?.value;
         if value == stand(before, key)?.value {
             continue;
         }
         for member in group::others(tx, tx.app)? {
-            let news = Stand { key: key.into(), value };
+            let news = Stand { key: key.into(), value, able: None };
             tx.then(move |app| {
                 drop(tokio::spawn(async move { ask::ask::<SettingChanged>(app, &member, &news).await }));
             });
@@ -99,6 +118,9 @@ pub async fn ask(app: &'static App, machine: &str, key: Option<&str>) -> Result<
         ),
         stand => stand?,
     };
+    if stand.able == Some(false) {
+        refuse!("{name} has no fleet, so it cannot run the builds of other machines, whatever its owner wants");
+    }
     Ok((there, stand))
 }
 
