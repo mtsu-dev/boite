@@ -32,6 +32,22 @@ test('the Windows E2E steps keep Chrome profiles and data directories on the run
   }
 });
 
+test('the Windows core shards and the installer job stop the Storage Service before anything else', () => {
+  // Its read of C:'s file table held a program start for up to 45 s, not always in the same test.
+  type Step = { if?: string; run?: string; 'continue-on-error'?: boolean };
+  const first = (file: string, job: string) => {
+    const { jobs } = Bun.YAML.parse(readFileSync(join(repo, '.github/workflows', file), 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
+    return jobs[job]!.steps[0]!;
+  };
+  // Linux and macOS share the core steps.
+  expect(first('ci.yml', 'core-windows-x64-1').if).toBe("runner.os == 'Windows'");
+  for (const step of [first('ci.yml', 'core-windows-x64-1'), first('ci.yml', 'core-windows-x64-2'), first('desktop.yml', 'windows')]) {
+    expect(step.run).toContain('Set-Service StorSvc -StartupType Disabled');
+    expect(step.run).toContain('Stop-Service StorSvc');
+    expect(step['continue-on-error']).toBe(true);
+  }
+});
+
 test('the native shell E2E step keeps test shells and their WebView2 profiles on the runner temp drive', () => {
   // On C:, the first document request waited for the fresh profile's cookie
   // database: 1.1 s on average and 10.4 s at worst, against 0.5 s at worst on

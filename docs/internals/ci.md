@@ -771,6 +771,41 @@ which every user downloads. On Windows `stage:core` no longer compiles `dist/boi
 2026-10-17, four alternating local runs of the old and new command, median
 5.4 s against 3.4 s, and a 105 MB write less.
 
+### The Storage Service of Windows runners
+
+Starting 11 to 12 minutes after a hosted Windows runner boots, its Storage
+Service (`StorSvc`) reads the whole file table of C: (`$Mft`, 1.45 GB). That
+takes about 40 s on an idle runner (run 51633727371), and C: stayed busy for 43
+to 113 s under the suite (run 51629452302). PowerShell, gcc, Git and Chrome are
+all on C:, and one that starts during that read without being in memory waits
+for it. In the 207 Windows core shards of 2026-12-23 and 24 that ran with it, 28
+tests took over 12 s more than usual between second 540 and 660 of the job, and
+9 in all the rest. It is not always the same test, and some passed their time
+limit: `terminals.run > Stop ends the command` took 30.3 s instead of 0.3 s (run
+51621426855, attempt 2). The Windows core shards and the Windows installer job
+therefore stop the service in their first step.
+
+Six fresh runners kept starting pwsh, gcc and Chrome, each emptied from memory
+first (run 51635983095, 2026-12-24). With the service left alone, the slowest
+start during the read took 18.8, 27.3 and 44.7 s, one per runner. With it
+stopped the read did not happen, and none of 900 starts passed 12.5 s, against 7
+of 948, five of them during the read. The suite then ran 12 times with the
+service stopped and 4 times without (run 51637680605), all green: no test was
+held at that point with it stopped, one for 4.9 s without. A test can still be
+held for some seconds in the first minute of the suite, while the first files
+load their programs from C:, and that is not this service.
+
+The installer job reaches the same moment in its shell tests: over 168 jobs from
+2026-12-20 to 24, 15 of them were held over 12 s in that window and 2 outside
+it. The E2E shards run then too and keep the service for now: no paired run has
+measured them.
+
+Another stall of the installer job is not this service. The first install of
+`installer-shortcuts.test.ts` can hang for 10 s on its first `CreateShortcut`,
+while the next ones run at their usual speed. It failed runs 50890178840,
+51636563916 and 51658530264, the last one with the service stopped. Its cause is
+not known.
+
 ### Bundle growth
 
 `bundle-size.yml` builds the UI and the core on Linux for every push to main,
