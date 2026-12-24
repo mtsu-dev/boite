@@ -14,6 +14,9 @@ use std::{
 };
 use tokio::process::{Child, Command};
 
+/// A program has only the outputs it is given here.
+pub fn own_output() {}
+
 /// A variable a child hands on to all it starts. It tells whose a process is that left the group and lost its parent.
 pub const MARK: &str = "BOITE_GROUP";
 
