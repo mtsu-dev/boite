@@ -745,8 +745,7 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.size == 'true'
     runs-on: ubuntu-24.04
-    # Most of it is the Rust core without a cache.
-    timeout-minutes: 40
+    timeout-minutes: 15
     permissions:
       contents: read
       # The base's and the published build's artifacts from main's runs.
@@ -759,23 +758,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: bun run build:ui
-      # The core that the packages hold (scripts/ci/core-kind.ts), and the crates it is made of.
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: bundle-size
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: bun apps/shell/scripts/build-core.ts
-      # What the pull request makes, to try it before anything is published.
-      - uses: ./.github/actions/upload-artifact
-        with:
-          name: boite-linux-x64
-          path: |
-            packages/core/dist/boite-core*
-            packages/ui/dist
-          retention-days: 3
+      - run: bun run build:core
       - name: Measure
         run: bun scripts/ci/budgets.ts measure .artifacts/bundle-sizes/bundle-sizes.json
       - name: Compare with the base and the ceiling
