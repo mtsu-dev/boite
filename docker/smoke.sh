@@ -26,7 +26,8 @@ ready() {
 ready
 test "$(docker exec "$name" id -u)" != 0
 docker cp "$script_dir/smoke.ts" "$name:/tmp/smoke.ts"
-if docker exec "$name" test -e /usr/local/bin/boite-launch; then
+# The Rust core starts a group itself.
+if ! docker exec "$name" test -e /app/boite-core; then
 # The group launcher under the default seccomp filter: its probe, a real admission natively when it passes, through the
 # sh watcher on a kernel or pidfd refusal its own pidfd calls confirm (any other refusal fails), and one through the watcher on every kernel.
 docker exec "$name" mkdir -p /tmp/launcher-smoke
