@@ -1336,9 +1336,9 @@ Production TypeScript, JavaScript, Svelte, Rust, Kotlin and Java files have a
 count. Two files above it have an allowance in
 `scripts/architecture/size-budget.json` that may only shrink:
 
-- `apps/android-server/termux/boite-server.ts`: the Termux controller ships as
-  one file, which `install.sh` fetches alone and an update copies alone. It
-  splits once the bootstrap carries a directory.
+- `apps/android-server/termux/boite-server.ts`: the Termux controller. The
+  package and `install.sh` build one file of it and of the files beside it that
+  it imports, so it can split.
 - `apps/shell/src-tauri/src/browser.rs`: the shell's browser surfaces, above
   the ceiling before Rust entered the check.
 
