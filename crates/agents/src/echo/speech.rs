@@ -10,7 +10,7 @@ use std::{env, iter, time::Duration};
 const PIECE: usize = 16;
 pub const PACE: Duration = Duration::from_millis(5);
 /// The pieces a text has at most, and one for a mochi: a whole conversation told again would take minutes.
-const PIECES: usize = 1000;
+const PIECES: usize = 250;
 const FEW_PIECES: usize = 100;
 /// What Boite says itself ahead of a request is long, and comes in larger pieces.
 const GUIDE: usize = 512;
