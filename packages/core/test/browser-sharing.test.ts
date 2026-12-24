@@ -613,6 +613,17 @@ real('a recording keeps every picture of a page that draws slower than the take'
   await agent.call('browser.command', { threadId, tabId, action: { kind: 'recording-discard', recordingId: recording!.id } });
 }, 150_000);
 
+real('a take stopped as soon as it starts still holds a video', async () => {
+  const { agent, threadId } = browserFixture;
+  await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/moving') } });
+  await agent.call('browser.command', { threadId, action: { kind: 'recording-start' } });
+  const { recording, tabId } = await agent.call('browser.command', { threadId, action: { kind: 'recording-stop' } });
+  expect(recording).toMatchObject({ mime: 'video/mp4', reason: 'stopped' });
+  const { value } = await agent.call('browser.command', { threadId, tabId, action: { kind: 'recording-read', recordingId: recording!.id, offset: 0, maxBytes: 1024 } });
+  expect(Buffer.from((value as { base64: string }).base64, 'base64').subarray(4, 8).toString()).toBe('ftyp');
+  await agent.call('browser.command', { threadId, tabId, action: { kind: 'recording-discard', recordingId: recording!.id } });
+}, 60_000);
+
 real('a recording is an MP4 made in the browser itself, and one left running when the turn ends is thrown away', async () => {
   const { harness, owner, agent, threadId } = browserFixture;
   const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/moving') } });

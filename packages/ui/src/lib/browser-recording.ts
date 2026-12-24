@@ -20,6 +20,8 @@ function unsupportedCodecError(codec: BrowserRecordingCodec, types: Record<Brows
 }
 /** Without a page frame for this long the video repeats its last one, so a still page stays in the timeline. */
 const IDLE_MS = 1000;
+/** How long a take asked to stop waits for its encoder's first picture. */
+const FIRST_PICTURE_MS = 10_000;
 
 /**
  * WebView2 starts its H.264 encoder once per process, about 0.7 s after the
@@ -227,9 +229,15 @@ export class BrowserRecorder {
     finally { this.starting = false; }
   }
   async stop(): Promise<BrowserRecording> {
-    if (!this.finish) throw new Error('no browser recording has started');
-    if (this.recorder?.state === 'recording') { this.halt(); this.recorder.stop(); }
-    return this.finish;
+    const { finish, recorder } = this;
+    if (!finish) throw new Error('no browser recording has started');
+    // An encoder stopped before its first picture loses what it was given, and the take would be an empty file.
+    for (const until = performance.now() + FIRST_PICTURE_MS; !this.size && recorder?.state === 'recording' && performance.now() < until;) {
+      recorder.requestData();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    if (recorder?.state === 'recording') { this.halt(); recorder.stop(); }
+    return finish;
   }
   async read(id: string, offset: number, maxBytes = LEGACY_CHUNK_BYTES): Promise<{ base64: string; nextOffset: number; done: boolean }> {
     if (!this.blob || this.result?.id !== id) throw new Error('recording not found in this browser tab');
