@@ -4,7 +4,7 @@ use super::{Machine, look, of, used, write};
 use crate::core::{Core, install, script};
 use api::{Time, accounts::QuotaStatus, threads::Updated, turns::TurnStatus};
 use serde_json::json;
-use std::path::Path;
+use std::{env::consts::EXE_SUFFIX, path::Path};
 
 const SUMMARY: &str = "/v1internal:retrieveUserQuotaSummary";
 const MODELS: &str = "/v1internal:fetchAvailableModels";
@@ -26,8 +26,9 @@ done"#;
 async fn open() -> (Machine, Core) {
     let machine = Machine::new().await;
     let data = machine.folder.data();
-    script(&data.join("agents/antigravity/releases/1.0.0/agy_acp_server.par"), SERVER);
-    install(&data, "antigravity", &["agy_acp_server.par"]);
+    let program = if cfg!(windows) { "agy_acp_server" } else { "agy_acp_server.par" };
+    script(&data.join("agents/antigravity/releases/1.0.0").join(program), SERVER);
+    install(&data, "antigravity", &[&format!("{program}{EXE_SUFFIX}")]);
     machine.web.give("/token", 200, json!({ "access_token": "lent", "expires_in": 3600 }));
     let others = json!({ "bucketId": "3p-5h", "window": "5h", "remainingFraction": 0.75 });
     machine.web.give(SUMMARY, 200, json!({ "buckets": [others] }));

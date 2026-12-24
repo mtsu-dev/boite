@@ -7,16 +7,17 @@ use super::{
 };
 use crate::{
     App,
-    error::{Result, refuse},
-    token,
+    error::{Error, Result, refuse},
+    token, update,
 };
 use api::{
     Time,
     accounts::{Account, Limits, Window},
 };
+use bytes::Bytes;
 use futures_util::future::join_all;
 use hyper::{
-    Request, StatusCode,
+    Request, Response, StatusCode,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT},
 };
 use parking_lot::Mutex;
@@ -37,10 +38,33 @@ struct SignIn {
     secret: String,
     refresh: String,
     project: Option<String>,
+    /// Who asks for it.
+    agent: String,
+}
+
+/// What the servers say for a key.
+#[derive(Default)]
+struct Said {
+    windows: Vec<Window>,
+    /// One of them does not take the key.
+    refused: bool,
+    /// Why one of them said nothing.
+    failure: Option<Error>,
+}
+
+impl Said {
+    fn lacks_gemini(&self) -> bool {
+        !self.windows.iter().any(is_gemini)
+    }
+
+    /// Gemini and the other models are limited apart: one side that is missing may be what a failure hides.
+    fn is_whole(&self) -> bool {
+        self.failure.is_none() || !self.lacks_gemini() && !self.windows.iter().all(is_gemini)
+    }
 }
 
 impl SignIn {
-    fn read(home: &Path) -> Result<Self> {
+    fn read(home: &Path, agent: String) -> Result<Self> {
         let file = fs::read(home.join("antigravity-acp/acp_token.json")).ok();
         let Some(file) = file.and_then(|text| serde_json::from_slice::<Value>(&text).ok()) else {
             refuse!("Sign in to Antigravity in Providers to see its limits.");
@@ -50,7 +74,7 @@ impl SignIn {
         let (Some(client), Some(secret), Some(refresh)) = (client, secret, refresh) else {
             refuse!("The Antigravity sign-in file has no refresh token. Sign in again in Providers.");
         };
-        Ok(Self { client, secret, refresh, project })
+        Ok(Self { client, secret, refresh, project, agent })
     }
 
     /// Its name among the keys that were lent: another sign-in never has those of this one.
@@ -65,19 +89,7 @@ impl SignIn {
             ("refresh_token", &*self.refresh),
             ("grant_type", "refresh_token"),
         ];
-        let Some(answer) = page::send(page::form(RENEWS, &fields)?).await else {
-            refuse!("Antigravity usage request failed. Check the connection and retry.");
-        };
-        match answer.status() {
-            StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED => refuse!("{EXPIRED}"),
-            status if !status.is_success() => {
-                refuse!("Antigravity usage returned HTTP {}. Retry in five minutes.", status.as_u16())
-            }
-            _ => {}
-        }
-        let Ok(said) = serde_json::from_slice::<Value>(answer.body()) else {
-            refuse!("Antigravity returned an invalid usage response.");
-        };
+        let Some(said) = said(page::send(page::form(RENEWS, &fields)?).await)? else { refuse!("{EXPIRED}") };
         let lasts = said["expires_in"].as_f64().filter(|seconds| *seconds > 0.0);
         let (Some(key), Some(lasts)) = (text(&said["access_token"]), lasts) else {
             refuse!("Google did not renew the Antigravity sign-in. Sign in again in Providers.");
@@ -87,49 +99,56 @@ impl SignIn {
         Ok(key)
     }
 
-    /// The windows for a key, and whether a server refused it.
-    async fn windows(&self, key: &str) -> Result<(Vec<Window>, bool)> {
-        let (found, refused) = self.ask(key, "retrieveUserQuotaSummary", groups).await?;
-        if !found.is_empty() {
-            return Ok((found, refused));
+    async fn windows(&self, key: &str) -> Result<Said> {
+        let mut found = self.ask(key, "retrieveUserQuotaSummary", groups).await?;
+        // The models still have the limits that the summary of an account leaves out.
+        if found.lacks_gemini() {
+            let models = self.ask(key, "fetchAvailableModels", models).await?;
+            let has_none = found.windows.is_empty();
+            found.windows.extend(models.windows.into_iter().filter(|window| has_none || is_gemini(window)));
+            found.refused |= models.refused;
+            found.failure = models.failure.or(found.failure);
         }
-        // An account that has no summary still has the limits of its models.
-        let (found, also) = self.ask(key, "fetchAvailableModels", models).await?;
-        Ok((found, refused || also))
+        Ok(found)
     }
 
-    async fn ask(&self, key: &str, what: &str, read: fn(&Value) -> Vec<Window>) -> Result<(Vec<Window>, bool)> {
+    async fn ask(&self, key: &str, what: &str, read: fn(&Value) -> Vec<Window>) -> Result<Said> {
         let body = self.project.as_ref().map_or_else(|| json!({}), |project| json!({ "project": project }));
-        let agent = format!(
-            "antigravity/hub/1.0.0 (aidev_client; os_type={}; arch={}; cl=963137146)",
-            consts::OS,
-            consts::ARCH
-        );
         let mut answers = Vec::new();
         for server in SERVERS {
             let request = Request::post(format!("{server}/v1internal:{what}"))
                 .header(AUTHORIZATION, format!("Bearer {key}"))
                 .header(CONTENT_TYPE, "application/json")
                 .header(ACCEPT, "application/json")
-                .header(USER_AGENT, &agent)
+                .header(USER_AGENT, &self.agent)
                 .body(serde_json::to_vec(&body)?)?;
             answers.push(page::send(request));
         }
-        let (mut found, mut refused) = (Vec::new(), false);
-        // One that fails says nothing: the other may answer.
-        for answer in join_all(answers).await.into_iter().flatten() {
-            refused |= matches!(answer.status(), StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED);
-            if answer.status().is_success() {
-                found.extend(read(&serde_json::from_slice(answer.body()).unwrap_or_default()));
+        let mut found = Said::default();
+        for answer in join_all(answers).await {
+            // It does not serve this account or this question, now or later: it hides nothing.
+            let is_no = |status| matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND);
+            if answer.as_ref().is_some_and(|answer| is_no(answer.status())) {
+                continue;
+            }
+            match said(answer) {
+                Ok(Some(said)) => found.windows.extend(read(&said)),
+                Ok(None) => found.refused = true,
+                Err(error) => found.failure = Some(error),
             }
         }
-        Ok((highest(found), refused))
+        found.windows = highest(found.windows);
+        Ok(found)
     }
 }
 
-pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
+/// The limits, and the failure that may hide others.
+pub async fn ask(app: &'static App, account: &Account) -> Result<(Limits, Option<Error>)> {
     let home = variable(app, account, "GEMINI_HOME")?.or_else(|| account.isolation_dir.clone()).unwrap_or_default();
-    let sign_in = SignIn::read(Path::new(&home))?;
+    let provider = app.providers.get(&account.provider_id)?;
+    let release = provider.profile.install.as_ref().map(|install| &*install.version).or_else(|| provider.version());
+    let agent = client(consts::OS, consts::ARCH, release.unwrap_or_default());
+    let sign_in = SignIn::read(Path::new(&home), agent)?;
     let lent = app.limits.lent.lock().get(&sign_in.name()).cloned();
     let lent = lent.filter(|(_, ends)| *ends - Time::now() > MARGIN).map(|(key, _)| key);
     let is_old = lent.is_some();
@@ -137,28 +156,72 @@ pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
         Some(key) => key,
         None => sign_in.renew(app).await?,
     };
-    let (mut windows, mut refused) = sign_in.windows(&key).await?;
+    let mut found = sign_in.windows(&key).await?;
     // Google can take a key back before its time. A new one that it refuses as well says that the sign-in is over.
-    if windows.is_empty() && refused && is_old {
-        (windows, refused) = sign_in.windows(&sign_in.renew(app).await?).await?;
+    if found.windows.is_empty() && found.refused && is_old {
+        found = sign_in.windows(&sign_in.renew(app).await?).await?;
     }
-    if windows.is_empty() && refused {
+    if found.windows.is_empty() && found.refused {
         app.limits.lent.lock().remove(&sign_in.name());
         refuse!("{EXPIRED}");
     }
-    if windows.is_empty() {
-        refuse!("Antigravity did not return usable quota information. Retry in five minutes.");
+    let is_whole = found.is_whole();
+    let Said { windows, failure, .. } = found;
+    match failure.filter(|_| !is_whole) {
+        Some(failure) if windows.is_empty() => Err(failure),
+        None if windows.is_empty() => {
+            refuse!("Antigravity did not return usable quota information. Retry in five minutes.")
+        }
+        failure => Ok((Limits { windows, ..Limits::default() }, failure)),
     }
-    Ok(Limits { windows, ..Limits::default() })
+}
+
+/// The agent that a sign-in belongs to, in its own words. Google picks the groups it answers with by this name:
+/// `antigravity/hub/1.0.0` gets none of Gemini.
+fn client(system: &str, processor: &str, release: &str) -> String {
+    let system = if system == "macos" { "darwin" } else { system };
+    let processor = match processor {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let release = release.trim_start_matches(|letter: char| !letter.is_ascii_digit());
+    let who = format!("aidev_client; os_type={system}; arch={processor}; host_path=boite/{}", *update::VERSION);
+    format!("antigravity/acp/{release} ({who}; proxy_client=antigravity/sdk)")
+}
+
+/// What a page says. Nothing when it does not take the sign-in, or the key.
+fn said(answer: Option<Response<Bytes>>) -> Result<Option<Value>> {
+    let Some(answer) = answer else {
+        refuse!("Antigravity usage request failed. Check the connection and retry.");
+    };
+    match answer.status() {
+        StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED => Ok(None),
+        status if !status.is_success() => {
+            refuse!("Antigravity usage returned HTTP {}. Retry in five minutes.", status.as_u16())
+        }
+        _ => match serde_json::from_slice(answer.body()) {
+            Ok(said) => Ok(Some(said)),
+            Err(_) => refuse!("Antigravity returned an invalid usage response."),
+        },
+    }
 }
 
 fn text(value: &Value) -> Option<String> {
     value.as_str().map(str::trim).filter(|text| !text.is_empty()).map(String::from)
 }
 
-fn seen(id: String, label: String, quota: &Value) -> Option<Window> {
-    let left = quota["remainingFraction"].as_f64()?.clamp(0.0, 1.0);
-    Some(window(&id, &label, (1.0 - left) * 100.0, &quota["resetTime"]))
+/// `omitted` is what a quota with a reset and no fraction has left. Without it, nobody knows, and it is left out.
+fn seen(id: &str, label: &str, quota: &Value, omitted: Option<f64>) -> Option<Window> {
+    let left = match &quota["remainingFraction"] {
+        Value::Null => omitted.filter(|_| window(id, label, 0.0, &quota["resetTime"]).resets_at.is_some()),
+        left => left.as_f64(),
+    };
+    Some(window(id, label, (1.0 - left?.clamp(0.0, 1.0)) * 100.0, &quota["resetTime"]))
+}
+
+fn is_gemini(window: &Window) -> bool {
+    window.id.starts_with("gemini-")
 }
 
 /// Of the windows that go by one name, the one that is used the most.
@@ -194,15 +257,18 @@ fn groups(said: &Value) -> Vec<Window> {
             Some("weekly") => "Weekly".into(),
             _ => text(&bucket["displayName"]).unwrap_or_else(|| "Quota".into()),
         };
-        seen(id, format!("{family} · {period}"), bucket)
+        seen(&id, &format!("{family} · {period}"), bucket, None)
     });
     windows.collect()
 }
 
+/// The fraction of a model is a plain number of proto3, which its JSON leaves out at zero. That of a bucket is optional,
+/// and written at zero.
 fn models(said: &Value) -> Vec<Window> {
     let family = |id: &str, model: &Value| match model["modelProvider"].as_str() {
-        Some("MODEL_PROVIDER_GOOGLE") => Some("Gemini"),
-        _ if id.starts_with("gemini-") => Some("Gemini"),
+        provider if provider == Some("MODEL_PROVIDER_GOOGLE") || id.starts_with("gemini-") => {
+            Some(if id.contains("argon") { "Gemini Argon" } else { "Gemini" })
+        }
         Some("MODEL_PROVIDER_ANTHROPIC") => Some("Claude"),
         _ if id.starts_with("claude-") => Some("Claude"),
         Some("MODEL_PROVIDER_OPENAI") => Some("GPT"),
@@ -213,7 +279,8 @@ fn models(said: &Value) -> Vec<Window> {
     let named = models.filter_map(|(id, model)| Some((family(id, model)?, model)));
     let windows = named.flat_map(|(family, model)| {
         [("quota", "Quota", "quotaInfo"), ("weekly", "Weekly", "weeklyQuotaInfo")].map(|(id, label, field)| {
-            seen(format!("{}-{id}", family.to_lowercase()), format!("{family} · {label}"), &model[field])
+            let id = format!("{}-{id}", family.to_lowercase().replace(' ', "-"));
+            seen(&id, &format!("{family} · {label}"), &model[field], Some(0.0))
         })
     });
     windows.flatten().collect()
@@ -244,8 +311,30 @@ mod tests {
             "claude-x": { "quotaInfo": { "remainingFraction": 0.9 }, "weeklyQuotaInfo": { "remainingFraction": 0.2 } },
             "claude-y": { "quotaInfo": { "remainingFraction": 0.4 } },
             "other": { "quotaInfo": { "remainingFraction": 0.1 } },
+            "gemini-4-argon": { "quotaInfo": { "remainingFraction": 0.4 } },
+            "gemini-4-neon": { "quotaInfo": { "resetTime": "2030-01-01T05:00:00Z" } },
+            "gemini-unread": { "weeklyQuotaInfo": {} },
         } }));
-        let expected = [row("claude-quota", "Claude · Quota", 60.0), row("claude-weekly", "Claude · Weekly", 80.0)];
+        let expected = [
+            row("claude-quota", "Claude · Quota", 60.0),
+            row("claude-weekly", "Claude · Weekly", 80.0),
+            row("gemini-argon-quota", "Gemini Argon · Quota", 60.0),
+            row("gemini-quota", "Gemini · Quota", 100.0),
+        ];
         assert_eq!(shown(models), expected);
+        let unknown = json!({ "buckets": [{ "bucketId": "gemini-5h", "resetTime": "2030-01-01T05:00:00Z" }] });
+        assert_eq!(shown(groups(&unknown)), [], "a bucket says it when nothing is left");
+    }
+
+    #[test]
+    fn google_hears_the_agent_of_the_sign_in() {
+        let said = |system: &str, processor: &str| {
+            let who = format!("aidev_client; os_type={system}; arch={processor}; host_path=boite/{}", *update::VERSION);
+            format!("antigravity/acp/1.5.2 ({who}; proxy_client=antigravity/sdk)")
+        };
+        let client = |system: &str, processor: &str| client(system, processor, "agy_acp_server_1.5.2");
+        assert_eq!(client("macos", "aarch64"), said("darwin", "arm64"));
+        assert_eq!(client("windows", "x86_64"), said("windows", "amd64"));
+        assert_eq!(client("linux", "x86_64"), said("linux", "amd64"));
     }
 }

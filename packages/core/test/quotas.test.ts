@@ -2,6 +2,7 @@ import { afterEach, expect, test, spyOn } from 'bun:test';
 import type { AccountQuota } from '@boite/contracts';
 import { QuotaStore, claudeQuotaWindows } from '../src/quotas.ts';
 import { claudeQuotaDetails, claudeUsageAgent, codexQuotaDetails, codexQuotaWindows, museQuotaReading } from '../src/quota-details.ts';
+import { PartialQuota } from '../src/antigravity-quota.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { codexQuotaError } from '../src/drivers/codex/models.ts';
@@ -349,4 +350,18 @@ test('an Antigravity account has its own limits row', async () => {
   const rows = await store.list();
   expect(rows.find((row) => row.accountId === account.id)).toMatchObject({ status: 'ready', enabled: true, windows: [{ id: 'gemini-5h', usedPercent: 30 }] });
   expect(read).toContain(account.id);
+});
+
+test('a partial reading updates what it read and keeps the last value of the rest, as stale', async () => {
+  harness = await startTestCore();
+  const account = harness.core.accounts.add({ providerId: 'antigravity', label: 'Google' });
+  const row = (id: string, usedPercent: number) => ({ id, label: id, usedPercent, resetsAt: null });
+  let read = async () => [row('gemini-5h', 30), row('3p-5h', 10)];
+  const store = new QuotaStore(harness.core, () => read());
+  expect(await store.readAccount(account.id, true)).toMatchObject({ status: 'ready' });
+  read = async () => { throw new PartialQuota('HTTP 429', [row('3p-5h', 20), row('3p-weekly', 5)]); };
+  harness.core.bus.emit('providers.updated', harness.core.providers.list());
+  expect(await store.readAccount(account.id, true, true)).toMatchObject({
+    status: 'unavailable', error: 'HTTP 429', windows: [row('gemini-5h', 30), row('3p-5h', 20), row('3p-weekly', 5)],
+  });
 });

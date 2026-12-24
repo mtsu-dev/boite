@@ -2,6 +2,7 @@ import { isOpenCode, OPENCODE_V2 } from './providers/opencode.ts';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Account, AccountQuota, QuotaAlertPeriod, QuotaReading, QuotaWindow } from '@boite/contracts';
+import { PartialQuota } from './antigravity-quota.ts';
 import type { Core } from './core.ts';
 import { homePath } from './paths.ts';
 import { invalidParams } from './errors.ts';
@@ -18,6 +19,9 @@ const CACHE_MS = 60_000;
 const RETRY_MS = 300_000;
 /** A session's readings stand in for reads only this long after a full read, which alone reports banked resets. */
 const OBSERVED_MS = 300_000;
+/** The rows of a partial reading over the ones already known: a window it leaves out keeps its last value. */
+const mergeWindows = (known: QuotaWindow[], read: QuotaWindow[]): QuotaWindow[] =>
+  [...known.map((old) => read.find((row) => row.id === old.id) ?? old), ...read.filter((row) => !known.some((old) => old.id === row.id))];
 /** A disabled spending budget alone does not report subscription usage. */
 function hasQuota(reading: QuotaReading): boolean {
   return reading.windows.length > 0 || reading.resetCredits !== undefined ||
@@ -300,8 +304,7 @@ export class QuotaStore {
     if (!previous || previous.status !== 'ready' || held.readAt === undefined || observedAt - held.readAt > OBSERVED_MS) return;
     if (previous.checkedAt != null && previous.checkedAt > observedAt) return;
     // A window the update leaves out keeps its last value; banked resets come only from a full read.
-    const windows = [...previous.windows.map((old) => reading.windows.find((row) => row.id === old.id) ?? old), ...reading.windows.filter((row) => !previous.windows.some((old) => old.id === row.id))];
-    const value: AccountQuota = { ...previous, label: base.label, providerName: base.providerName, windows, ...(reading.credits ? { credits: reading.credits } : {}),
+    const value: AccountQuota = { ...previous, label: base.label, providerName: base.providerName, windows: mergeWindows(previous.windows, reading.windows), ...(reading.credits ? { credits: reading.credits } : {}),
       status: 'ready', source: 'observation', checkedAt: observedAt, error: null };
     this.#cache.set(account.id, { value, retryAt: Date.now() + 10_000, readAt: held.readAt });
     this.#lastGood.set(account.id, { value, identity: account.identity });
@@ -421,7 +424,7 @@ export class QuotaStore {
         }
       } catch (error) {
         const kept = epoch === (this.#epochs.get(account.id) ?? 0) ? this.#kept(account) : undefined;
-        value = { ...(kept ?? base), label: base.label, providerName: base.providerName, status: 'unavailable', checkedAt: kept?.checkedAt ?? null,
+        value = { ...(kept ?? base), label: base.label, providerName: base.providerName, windows: mergeWindows(kept?.windows ?? [], error instanceof PartialQuota ? error.windows : []), status: 'unavailable', checkedAt: kept?.checkedAt ?? null,
           error: error instanceof Error ? error.message : 'Quota request failed.' };
       }
       if (generation === this.#generation && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0) && epoch === (this.#epochs.get(account.id) ?? 0)) this.#cache.set(account.id, value.status === 'ready' ? { value, retryAt: Date.now() + 10_000, readAt: value.checkedAt! } : { value, retryAt: Date.now() + RETRY_MS });

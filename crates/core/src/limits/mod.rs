@@ -32,7 +32,7 @@ use api::{
     AccountId, Method, Time,
     accounts::{
         Account, ConfigureQuota, ConfigureQuotaParams, CreditKind, Credits, Limits, Observation, Quota, QuotaProgress,
-        QuotaStatus, Quotas, QuotasParams, QuotasUpdated, ResetOutcome, ResetQuota, SetAlert,
+        QuotaStatus, Quotas, QuotasParams, QuotasUpdated, ResetOutcome, ResetQuota, SetAlert, Window,
     },
     logs::Level,
     policy::Rule,
@@ -158,15 +158,17 @@ impl Source {
         }
     }
 
-    async fn ask(self, app: &'static App, account: &Account) -> Result<Limits> {
-        match self {
+    /// The limits, and what went wrong when that may hide others.
+    async fn ask(self, app: &'static App, account: &Account) -> Result<(Limits, Option<Error>)> {
+        let limits = match self {
             Self::Claude => claude::ask(app, account).await,
             Self::Codex => codex::ask(app, account).await,
             Self::Grok => grok::ask(app, account).await,
             Self::OpenCode | Self::OpenCode2 => opencode::ask(app, account, self == Self::OpenCode2).await,
-            Self::Antigravity => antigravity::ask(app, account).await,
+            Self::Antigravity => return antigravity::ask(app, account).await,
             Self::Muse => Ok(Limits::default()),
-        }
+        };
+        limits.map(|limits| (limits, None))
     }
 }
 
@@ -242,11 +244,11 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
             return Ok(());
         }
         let ask = async {
-            let limits = source.ask(app, account).await?;
-            if !is_something(&limits) {
+            let found = source.ask(app, account).await?;
+            if !is_something(&found.0) {
                 refuse!("No subscription usage limits were returned. Retrying in five minutes.");
             }
-            Ok(limits)
+            Ok(found)
         };
         let late =
             || Error::Refused(format!("{} did not say its limits within {} s.", provider.name, PATIENCE.as_secs()));
@@ -256,17 +258,19 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
     app.limits.accounts.get((account.id, login.clone(), haste == Haste::Now), find).await
 }
 
-fn keep(tx: &mut Tx, account: &Account, found: Result<Limits>) -> Result<()> {
+fn keep(tx: &mut Tx, account: &Account, found: Result<(Limits, Option<Error>)>) -> Result<()> {
     // It signed in as somebody else since, or is gone.
     let now = tx.find::<Account>(account.id)?;
     if now.is_none_or(|now| now.login_revision != account.login_revision) || is_off(tx, account.id)? {
         return Ok(());
     }
-    let before = Reading::of(tx, account.id)?;
+    let mut before = Reading::of(tx, account.id)?;
     let asked = Some(tx.now);
-    let reading = match found {
-        Ok(limits) => Reading { limits, at: asked, asked, ..Reading::default() },
-        Err(error) => {
+    let (limits, failure) = found.unwrap_or_else(|error| (Limits::default(), Some(error)));
+    let reading = match failure {
+        None => Reading { limits, at: asked, asked, ..Reading::default() },
+        Some(error) => {
+            merge(&mut before.limits.windows, limits.windows);
             let message = format!("Reading the limits of account {} failed: {error:?}", account.id);
             let data = json!({ "accountId": account.id, "providerId": account.provider_id });
             story::told(Level::Warn, "quotas", "quota.read-failed", message, data);
@@ -277,6 +281,16 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<Limits>) -> Result<()> {
     tell(tx)
 }
 
+/// A window that is not said again stays as it was.
+fn merge(known: &mut Vec<Window>, said: Vec<Window>) {
+    for window in said {
+        match known.iter_mut().find(|known| known.id == window.id) {
+            Some(known) => *known = window,
+            None => known.push(window),
+        }
+    }
+}
+
 /// An agent says how far an account is. It may name only the windows that moved.
 pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
     if is_off(tx, account)? {
@@ -284,12 +298,7 @@ pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
     }
     let mut reading = Reading::of(tx, account)?;
     let before = reading.limits.clone();
-    for window in limits.windows {
-        match reading.limits.windows.iter_mut().find(|known| known.id == window.id) {
-            Some(known) => *known = window,
-            None => reading.limits.windows.push(window),
-        }
-    }
+    merge(&mut reading.limits.windows, limits.windows);
     // It says so with every answer, and it is worth a line of the journal only when it moved.
     if reading.limits != before || reading.error.is_some() {
         (reading.at, reading.heard, reading.error) = (Some(tx.now), true, None);
