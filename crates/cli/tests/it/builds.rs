@@ -172,8 +172,7 @@ async fn a_machine_that_lends_itself_is_reached_and_no_other() {
     let via: Vec<_> = list["boxes"][0]["via"].as_array().unwrap().iter().map(|word| word.as_str().unwrap()).collect();
     assert_eq!(via[1..5], ["builds", "link", &pair.id, "--data-dir"]);
     // The two are on one machine here, and the fleet takes a box with its own name for itself.
-    let host = fs::read_to_string("/etc/hostname").unwrap();
-    assert_eq!(list["boxes"][0]["name"], format!("{} 2", host.trim()));
+    assert_eq!(list["boxes"][0]["name"], format!("{} 2", host::hostname()));
     assert_eq!(fs::metadata(pair.listed()).unwrap().permissions().mode() & 0o777, 0o600);
     let own = pair.listed().with_file_name("own.json");
     fs::write(&own, "{}").unwrap();
