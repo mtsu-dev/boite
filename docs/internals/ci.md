@@ -800,7 +800,8 @@ Repeating `installer-shortcuts.test.ts` with programs emptied from memory (run
 51644306162, 2026-12-24), the two passes that met the read took 7.1 s, and
 20.8 s with three installs `had not exited after 10000 ms`, the failure of
 `main` in run 51636563916. The 109 other passes, 57 of them with the service
-stopped, all passed. The E2E shards run then too and still keep the service.
+stopped, all passed. The E2E shards run then too and keep the service for now:
+no paired run has measured them.
 
 ### Bundle growth
 
