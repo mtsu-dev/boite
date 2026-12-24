@@ -203,10 +203,9 @@ reports its own name (`Desktop`), never the inner ones. So:
   publishes it. No ruleset requires it.
 - `rust.yml` checks the [Rust core](rust.md) on its own on a pull request that
   changes `crates/`, `Cargo.*` or the workflow, or by hand; no ruleset requires
-  it. The nightly and the release candidate call it on the commit they publish,
-  and publish nothing when it fails, whichever core they pack. The tests of each
-  system run in parts at once: `scripts/ci/rust-part.sh` gives each module of the
-  program tests to the part with the fewest. Its two last jobs
+  it, and no other workflow calls it while builds pack the TypeScript core. The
+  tests of each system run in parts at once: `scripts/ci/rust-part.sh` gives each
+  module of the program tests to the part with the fewest. Its two last jobs
   run the end-to-end suite and the TypeScript core's own tests on the Rust core
   (`scripts/port/suite.ts`, `tests.ts`). They print what fails and never fail.
 - CodeQL reports alerts separately from the required checks. `codeql.yml`
@@ -1057,8 +1056,7 @@ The nightly runs at 03:23 UTC and accepts manual dispatches on `main`.
 enables them. An already published commit skips every build. An unpublished or
 failed build is eligible next time.
 
-The nightly does not run CI again, `rust.yml` apart, which `ci.yml` does not
-include. Its `CI passed` job (`scripts/ci/commit-ci.ts`)
+The nightly does not run CI again. Its `CI passed` job (`scripts/ci/commit-ci.ts`)
 accepts a green `ci` run for this exact commit, whether the push to main started
 it or the merge queue that landed it, manual runs on main included: a
 merge-queue merge's push run can be dropped or fail to start, and the queue's own

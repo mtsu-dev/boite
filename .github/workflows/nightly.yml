@@ -133,16 +133,6 @@ jobs:
     permissions:
       contents: read
 
-  # The core that these packages hold, on the three systems: its tests have a
-  # workflow of their own, which CI does not run (docs/internals/ci.md#check-names).
-  rust:
-    name: Rust
-    needs: prepare
-    if: needs.prepare.outputs.changed == 'true'
-    uses: ./.github/workflows/rust.yml
-    with:
-      ref: ${{ needs.prepare.outputs.sha }}
-
   # Boite Server, signed with the key of the native app, or the previous release's APK taken
   # back when apps/android-server outside termux/ and the key are unchanged
   # (docs/internals/android-server.md). Its version is its own too.
@@ -195,7 +185,7 @@ jobs:
   # from being deleted, so one taken before them outlived every failed build.
   publish:
     name: Publish release
-    needs: [prepare, desktop, rust, image, android-server, mobile]
+    needs: [prepare, desktop, image, android-server, mobile]
     if: ${{ !inputs.dry-run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30

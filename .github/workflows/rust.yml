@@ -2,8 +2,7 @@ name: rust
 
 # The Rust core (docs/internals/rust.md). It runs on its own on a pull request
 # that changes it, and no ruleset requires it (docs/internals/ci.md#check-names).
-# The nightly and a release candidate run it on the commit they publish, which
-# also saves the caches that pull requests restore; so does a run by hand on main.
+# A run by hand on main saves the caches that pull requests restore.
 
 on:
   pull_request:
