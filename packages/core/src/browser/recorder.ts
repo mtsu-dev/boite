@@ -20,6 +20,9 @@ import {
 } from '@boite/contracts';
 import type { Cdp } from './cdp.ts';
 
+/** How long a take asked to stop waits for its encoder's first picture. */
+const FIRST_PICTURE_MS = 10_000;
+
 /**
  * Defines `__boiteRecorder` in the helper page. A still page streams no frame,
  * so the last one is drawn again each second and the video keeps its length.
@@ -34,7 +37,15 @@ const RECORDER_SCRIPT = `window.__boiteRecorder = (() => {
     ctx.drawImage(page, (canvas.width - page.width * scale) / 2, (canvas.height - page.height * scale) / 2, page.width * scale, page.height * scale);
     track.requestFrame(); last = performance.now();
   };
-  const stop = () => { if (recorder && recorder.state === 'recording') recorder.stop(); return done; };
+  // An encoder stopped before its first picture loses what it was given, and the take would be an empty file.
+  const stop = async () => {
+    for (const until = performance.now() + ${FIRST_PICTURE_MS}; !size && recorder?.state === 'recording' && performance.now() < until;) {
+      recorder.requestData();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    if (recorder?.state === 'recording') recorder.stop();
+    return done;
+  };
   const decode = async () => {
     while (waiting) {
       const next = waiting; waiting = null;
