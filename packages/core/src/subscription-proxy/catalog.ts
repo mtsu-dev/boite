@@ -1,4 +1,4 @@
-import { DSH_GATEWAY_ROUTE, dshModels, nativeModelId, subscriptionProxyName, subscriptionProxyOnly, type ModelInfo, type Protocol } from '@boite/contracts';
+import { nativeModelId, subscriptionProxyName, subscriptionProxyOnly, type ModelInfo, type Protocol } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { ProviderDescriptor } from '@boite/contracts';
 import { unavailable } from '../errors.ts';
@@ -9,6 +9,7 @@ import { fillModelCapabilities, modelCapabilities, publicModel, type DiscoveredM
 import { activeSubscriptionProxy, proxyApiUrl } from './config.ts';
 import { antigravityOnly, proprietaryFamily, ANTIGRAVITY } from './routes.ts';
 import { boundedJson, MAX_BYTES } from '../subscription-proxy-quotas/decode.ts';
+import { dshCatalog } from './dsh-sources.ts';
 import { openCodeModels, speedTwinIds } from './opencode.ts';
 
 const MAX_MODEL_BYTES = 4 * MAX_BYTES;
@@ -102,11 +103,11 @@ export async function readSubscriptionProxyModels(core: Core, provider: Provider
   if (!body || typeof body !== 'object' || !Array.isArray(body.data) || body.data.length > 10_000) throw unavailable('Subscription proxy model discovery expected a bounded data array');
   const rows = catalogRows(body.data);
   if (isOpenCode(provider.id)) return openCodeModels(core, proxy, rows);
-  // DeepSeek Harness spends one route and offers that model alone, as its descriptor names it: the gateway's
-  // other models never join, and its row (name, efforts) does not replace the fixed one.
+  // DeepSeek Harness offers the gateway's DeepSeek models alone, each under the name of the subscription that serves it.
   if (subscriptionProxyOnly(provider)) {
-    if (!rows.some(row => row.id === DSH_GATEWAY_ROUTE)) throw unavailable(`${subscriptionProxyName(proxy.kind)} does not serve ${DSH_GATEWAY_ROUTE}, the only model ${provider.name} runs on`);
-    return dshModels();
+    const models = dshCatalog(rows);
+    if (!models.length) throw unavailable(`${subscriptionProxyName(proxy.kind)} serves no DeepSeek V4 model or newer, which ${provider.name} runs on`);
+    return models;
   }
   const claude = provider.protocol === 'claude-sdk';
   const offered = rows.filter(row => nativeRouteOffered(row, claude));

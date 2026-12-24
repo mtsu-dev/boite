@@ -1,4 +1,4 @@
-import { type ModelInfo, type ProviderSummary } from '@boite/contracts';
+import { DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE, dshModel, type ModelInfo, type ProviderSummary } from '@boite/contracts';
 import { DATA_DIR } from './shared.ts';
 
 /** The managed provider of the seed: a release Boite downloads, 468 MB of it. */
@@ -127,4 +127,16 @@ export const PROBE_PROVIDERS: Pick<ProviderSummary, 'id' | 'name' | 'protocol' |
   { id: 'grok', name: 'Grok', protocol: 'acp', login: { kind: 'command' }, acpSteering: true },
   { id: 'muse', name: 'Muse Code', protocol: 'muse', login: { kind: 'command' } },
   { id: 'vibe', name: 'Mistral Vibe', protocol: 'acp', login: { kind: 'terminal' } }
+];
+
+/** What a Douane with several DeepSeek sources gives DeepSeek Harness, as the core's `dshCatalog` lists it. */
+export const DSH_GATEWAY_MODELS: readonly ModelInfo[] = [
+  dshModel(DSH_AUTO_MODEL, 'DeepSeek Flash'),
+  dshModel('opendesign/deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash 1214'),
+  dshModel('opendesign/deepseek-v4.1-flash-eco', 'DeepSeek V4.1 Flash Eco'),
+  dshModel('opencode_go/deepseek-v4-pro', 'DeepSeek V4 Pro', ['off', 'high', 'max']),
+  dshModel(DSH_GATEWAY_ROUTE, 'DeepSeek V4.1 Flash 1214'),
+  dshModel('opencode_go/deepseek-v4.1-flash-fast', 'DeepSeek V4.1 Flash 1214 Fast'),
+  dshModel('mistral/deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'),
+  dshModel('openrouter/deepseek/deepseek-v4-pro-0813', 'DeepSeek V4 Pro 0813'),
 ];

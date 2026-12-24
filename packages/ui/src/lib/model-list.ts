@@ -1,5 +1,5 @@
-import type { ModelInfo } from '@boite/contracts';
-import type { FavoriteModel } from './model-order';
+import { DSH_PROVIDER_ID, dshSourceName, type ModelInfo } from '@boite/contracts';
+import { isNamedModel, orderedModels, type FavoriteModel } from './model-order';
 
 /**
  * Rows the model column draws before its show-all row while nothing is typed.
@@ -22,6 +22,22 @@ export function modelSource(model: ModelInfo): string {
   if (provider !== 'douane' && provider !== 'cliproxyapi') return provider;
   const upstream = model.id.indexOf('/', slash + 1);
   return upstream > slash + 1 ? model.id.slice(0, upstream) : provider;
+}
+
+/** The rows of one provider's column. DeepSeek Harness's come sorted by source, Auto first. */
+export function pickerModels(providerId: string, models: ModelInfo[]): ModelInfo[] {
+  return providerId === DSH_PROVIDER_ID ? models.filter(isNamedModel) : orderedModels(models);
+}
+
+/** The words over a group: the route as the agent writes it, or who serves a DeepSeek model. */
+export function groupLabel(providerId: string | undefined, key: string): string {
+  return providerId === DSH_PROVIDER_ID ? dshSourceName(key) : key;
+}
+
+/** A row under its group's label, which its name (`dshModel`) need not repeat. */
+export function nameInGroup(model: ModelInfo, label: string): string {
+  const suffix = ` · ${label}`;
+  return model.name.endsWith(suffix) ? model.name.slice(0, -suffix.length) : model.name;
 }
 
 /** One label per prefix, the groups in the order the agent first mentioned each. */

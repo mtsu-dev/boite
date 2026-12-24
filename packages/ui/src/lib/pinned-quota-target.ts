@@ -1,9 +1,7 @@
-import { DSH_GATEWAY_POOL, DSH_PROVIDER_ID, subscriptionProxyOf, subscriptionProxyOnly, type AccountQuota, type ProviderSummary, type Settings } from '@boite/contracts';
+import { DSH_PROVIDER_ID, dshPools, subscriptionProxyOf, subscriptionProxyOnly, type AccountQuota, type ProviderSummary, type Settings } from '@boite/contracts';
 
 /** The upstream route wins over names inside it: openrouter/anthropic/claude is OpenRouter. */
 function gatewayProvider(model: string | null, provider: Pick<ProviderSummary, 'id' | 'protocol'>): string | null {
-  // DeepSeek Harness spends one route of Douane's OpenCode Go pool, whatever model it names.
-  if (provider.id === DSH_PROVIDER_ID) return DSH_GATEWAY_POOL;
   let route = model?.trim().toLowerCase() ?? '';
   while (/^(douane|cliproxyapi)\//.test(route)) route = route.slice(route.indexOf('/') + 1);
   const slash = route.indexOf('/');
@@ -34,6 +32,10 @@ export function pinnedQuotaRows(
   const gatewayModel = /^(douane|cliproxyapi)\//i.test(choice.model?.trim() ?? '');
   if (!proxy || (openCode && !gatewayModel)) {
     return rows.filter(row => !row.gateway && row.providerId === choice.providerId);
+  }
+  // Auto draws from several of the gateway's pools, a named DeepSeek source from its own.
+  if (provider.id === DSH_PROVIDER_ID) {
+    return dshPools(choice.model).flatMap(pool => rows.filter(row => row.gateway?.kind === proxy.kind && row.providerId === pool));
   }
   const upstream = gatewayProvider(choice.model, provider);
   return rows.filter(row => row.gateway?.kind === proxy.kind && row.providerId === upstream);

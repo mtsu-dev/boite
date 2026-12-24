@@ -1,5 +1,6 @@
 import type { GatewayQuotaProvider, QuotaReading, QuotaWindow } from './accounts';
 import type { ProviderDescriptor } from './providers';
+import { DSH_PROVIDER_ID, dshPools } from './dsh';
 import { subscriptionProxyOnly, type SubscriptionProxy } from './subscription-proxy';
 
 /**
@@ -101,8 +102,6 @@ const GATEWAY_ALIAS: Record<string, string[]> = {
   openai: ['codex', 'openai'],
   // Douane reports Muse's native subscription as its Meta pool.
   muse: ['meta'],
-  // DeepSeek Harness spends Douane's OpenCode Go subscription alone (`DSH_GATEWAY_POOL`).
-  dsh: ['opencode_go'],
 };
 
 function gatewayCandidates(provider: RouteProvider, model: string | null): string[] {
@@ -126,6 +125,11 @@ function gatewayCandidates(provider: RouteProvider, model: string | null): strin
 
 /** The Douane pool a selection draws from: the model's vendor prefix first, then the provider. */
 export function matchGatewayProvider(providers: GatewayQuotaProvider[], provider: RouteProvider, model: string | null): GatewayQuotaProvider | null {
+  if (provider.id === DSH_PROVIDER_ID) {
+    // Auto moves between several pools, so their entries count as one: room in any is room.
+    const pools = dshPools(model).flatMap(id => providers.filter(entry => entry.providerId.toLowerCase() === id));
+    return pools.length ? { ...pools[0]!, entries: pools.flatMap(pool => pool.entries) } : null;
+  }
   for (const candidate of gatewayCandidates(provider, model)) {
     const found = providers.find((entry) => entry.providerId.toLowerCase() === candidate);
     if (found !== undefined) return found;

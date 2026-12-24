@@ -18,7 +18,7 @@ you can [choose a model](models.md) and start a conversation.
 | [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) | Nous Research | Install it yourself | Install it yourself | From Boite, by choosing a model and its key |
 | [Mistral Vibe](https://github.com/mistralai/mistral-vibe#installation) | Mistral AI | Install it yourself | Install it yourself | From Boite, in a browser or with a Vibe key |
 | [pi](https://github.com/earendil-works/pi) | Earendil Works | Install it yourself | Install it yourself | Type `/login` in Boite's sign-in terminal |
-| [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) | DeepSeek | Use a connected Linux or Mac host | Install it yourself | OpenCode Go in Douane |
+| [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) | DeepSeek | Use a connected Linux or Mac host | Install it yourself | A subscription with DeepSeek in Douane |
 
 ## Connect an agent
 

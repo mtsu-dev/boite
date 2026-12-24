@@ -219,7 +219,7 @@ test('DeepSeek Harness asks for Douane, opens its card, and reads ready once Dou
   flushSync();
   // No sign-in of its own and no app to check again: one step, the gateway.
   expect(row('dsh')?.getAttribute('data-step')).toBe('gateway');
-  expect(row('dsh')?.querySelector('[data-testid="provider-needs"]')?.textContent).toBe('Needs an OpenCode Go plan in Douane.');
+  expect(row('dsh')?.querySelector('[data-testid="provider-needs"]')?.textContent).toBe('Needs a subscription with DeepSeek in Douane.');
   press(row('dsh'), 'provider-gateway');
   expect(shown).toHaveBeenCalledWith('accounts', 'subscription-proxy', { flash: true });
   press(row('dsh'), 'provider-details-toggle');
