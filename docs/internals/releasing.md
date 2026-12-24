@@ -522,7 +522,8 @@ Core lookup order:
    the installed case, and it is also what the end to end suite drives, which is why
    a stale staged core is refused rather than tolerated. When `core/main.js` is
    beside it too, the program is Bun and that file is its script: the TypeScript
-   core on Windows.
+   core on Windows. A shell that packs the Rust core passes over such a file: an
+   update could not delete it because something held it open.
 3. `target/debug/boite`, then `target/release/boite`, when a repository root is
    found above the executable. A shell built with `ts` in `boite.core` takes
    `packages/core/dist/main.js` through bun instead, then

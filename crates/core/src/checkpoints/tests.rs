@@ -76,7 +76,7 @@ impl Place {
             None => Repository::own(&self.cwd, &self.all.join("copies")).await,
         };
         let ended = match again {
-            Ok(again) => end_in(&again, &noted).await,
+            Ok(again) => end_in(&again, Head::read(&self.cwd).await, &noted).await,
             Err(error) => Err(error),
         };
         match ended {
@@ -279,4 +279,15 @@ async fn no_program_of_the_repository_runs() {
     assert!(why.starts_with("app.ts is converted by a filter"), "{why}");
     assert!(!place.all.join("ran").exists());
     assert_eq!(place.read("app.ts").as_deref(), Some("a"));
+}
+
+#[tokio::test]
+async fn a_branch_that_gets_its_name_as_the_turn_ends_keeps_the_files() {
+    let place = Place::new("named");
+    place.run("git init -q -b wt-1; printf one > app.ts; git add .; git commit -qm first");
+    let (repository, noted) = place.turn("printf agent > app.ts").await;
+    let head = Head::read(&place.cwd).await;
+    place.run("git branch -m wt-1 write-a-file");
+    let (after, _) = end_in(&repository, head, &noted).await.unwrap();
+    assert_eq!(after.tree, noted.after.unwrap().tree);
 }

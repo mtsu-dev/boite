@@ -106,6 +106,8 @@ impl Core {
         let env = put(&folder);
         let mut child = Command::new(program)
             .args(["core", "--port", "0"])
+            // The agents of this machine are real, and the core waits for the version of each before it names any.
+            .env("BOITE_HOST_AGENTS", "0")
             .envs(env)
             .env("HOME", &folder)
             .env("USERPROFILE", &folder)
@@ -208,7 +210,8 @@ impl Drop for Core {
             eprintln!("the core did not take the order: {answer}");
         }
         self.child.wait().unwrap();
-        fs::remove_dir_all(&self.folder).unwrap();
+        // Windows keeps the folder of a program that ended a moment ago.
+        let _ = fs::remove_dir_all(&self.folder);
     }
 }
 

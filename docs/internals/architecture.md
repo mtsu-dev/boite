@@ -200,8 +200,9 @@ How a core ends says what ends with it (`Ending` in `crates/core/src/server/mod.
 
 | What asks | Agents |
 | --- | --- |
-| **Stop this core** in the app (`core.shutdown`), `POST /shutdown`, Ctrl+C or a closed terminal | end with it |
-| A restart asked by a client (`core.restart`), an update (`/shutdown-for-update`, `/shutdown-if-idle`), SIGTERM | go on with the host |
+| **Stop this core** in the app (`core.shutdown`), `POST /shutdown`, Ctrl+C or a closed terminal | end with it, and their turns wait for a person |
+| A service that is stopped (`systemctl --user stop`, `boite-server stop` on a phone), SIGQUIT | end with it, and the next core takes their turns up |
+| A restart asked by a client (`core.restart`), an update (`/shutdown-for-update`, `/shutdown-if-idle`), any other SIGTERM | go on with the host |
 | A core that is killed or that crashes | go on with the host |
 | A machine that restarts, a container that stops | end with the machine |
 
@@ -215,8 +216,11 @@ The next core asks the host what still runs and goes on with it. A host it canno
 speak to, since `VERSION` in `crates/host/src/frame.rs` changed, is ended with all
 it runs, and another takes its place. A turn whose
 agent is gone is taken up again when the core was away for less than an hour
-(`crates/core/src/turns/restart.rs`); after that it waits for a person. A host
-whose core never comes back ends its agents an hour after their last word.
+(`crates/core/src/turns/restart.rs`); after that it waits for a person. When the
+last core was told to end, it is stopped and goes on at once, after a restart;
+when it was killed, it is an error that goes on three seconds later, after a
+crash. A host whose core never comes back ends its agents an hour after their
+last word.
 [A turn](rust.md#a-turn) has the rules, and [restart handoff](restart-handoff.md)
 those of the TypeScript core.
 

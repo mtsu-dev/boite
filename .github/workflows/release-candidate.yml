@@ -96,6 +96,9 @@ jobs:
   rust:
     needs: version
     uses: ./.github/workflows/rust.yml
+    with:
+      # The native window is in no package yet, and holds none back.
+      apart: boite-app
 
   image:
     needs: version

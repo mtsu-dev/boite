@@ -19,6 +19,10 @@ on:
         description: The commit to test; empty tests the caller's own.
         type: string
         default: ''
+      apart:
+        description: The crates whose tests to leave out.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -31,6 +35,8 @@ env:
   CARGO_BUILD_JOBS: 8
   # A panic names its line without it, and each program is 200 MB with it.
   CARGO_PROFILE_DEV_DEBUG: 0
+  # For scripts/ci/rust-part.sh.
+  APART: ${{ inputs.apart }}
 
 jobs:
   checks:

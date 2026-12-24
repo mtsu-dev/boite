@@ -123,8 +123,9 @@ fn a_person_reads_what_is_left_of_a_subscription() {
         let limits = json!({ "rateLimits": { "primary": window(100, 300), "secondary": window(60, 10080) } });
         write(&at.join("limits.json"), &limits);
         let path = format!("{}:/usr/bin:/bin", folder.join("bin").display());
-        // The internet is a port where nothing listens.
-        vec![("CODEX_HOME", at.display().to_string()), ("PATH", path), ("BOITE_WEB", "127.0.0.1:9".into())]
+        // The agent is the one put here, and the internet a port where nothing listens.
+        let web = ("BOITE_WEB", "127.0.0.1:9".into());
+        vec![("BOITE_HOST_AGENTS", "1".into()), ("CODEX_HOME", at.display().to_string()), ("PATH", path), web]
     });
     let Some(core) = started else { return };
     let mut window = core.window();

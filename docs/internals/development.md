@@ -43,8 +43,9 @@ its program.
 
 Ctrl+C ends the core and all that it started. SIGTERM ends the core alone: its
 host goes on with the agents for the next core of that folder, for an hour after
-their last word. `BOITE_KEEPER=0` has nothing outlive a scratch core. Stop it
-before removing its directory.
+their last word. SIGQUIT ends them too, and the next core takes their turns up.
+`BOITE_KEEPER=0` has nothing outlive a scratch core. Stop it before removing its
+directory.
 
 One core holds `<dataDir>/core.lock` (`crates/core/src/server/lock.rs`). Another
 refuses to start on the same data and names the process that has it. The

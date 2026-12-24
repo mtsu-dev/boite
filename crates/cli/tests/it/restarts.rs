@@ -5,11 +5,11 @@ use crate::{
     team::{alone, spawn},
 };
 use api::{
-    composer, messages, questions, resources,
+    ThreadId, composer, messages, questions, resources,
     team::{self, PauseOrigin},
-    turns::{self, Operation, TurnStatus},
+    turns::{self, Operation, Turn, TurnStatus},
 };
-use host::Host;
+use host::{Host, Output, Spec};
 use serde_json::json;
 use std::{
     env, fs,
@@ -36,6 +36,27 @@ async fn an_agent_outlives_its_core() {
     assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, words, "every word, once");
     core.stop().await;
+}
+
+/// The host hears it at any time, before it greets the next core too.
+#[tokio::test]
+async fn an_agent_that_complains_outlives_its_core() {
+    let (folder, program) = (Folder::new(), Path::new(env!("CARGO_BIN_EXE_boite")));
+    let [shell, flag, script] = if cfg!(windows) {
+        ["cmd", "/c", "for /l %i in (0,0,1) do @echo no 1>&2"]
+    } else {
+        ["sh", "-c", "while :; do echo no >&2; done"]
+    };
+    let spec = Spec { program: shell.into(), args: vec![flag.into(), script.into()], ..Spec::default() };
+    let (mut host, _) = Host::connect(folder.path(), program).await.unwrap();
+    let mut agent = host.spawn(Host::new_child().unwrap(), spec);
+    while !matches!(agent.next().await, Output::Errors(_)) {}
+    for _ in 0..5 {
+        let left;
+        (host, left) = Host::connect(folder.path(), program).await.unwrap();
+        assert_eq!(left.iter().map(|it| (it.child, it.exit)).collect::<Vec<_>>(), [(agent.id, None)]);
+    }
+    host.stop().await;
 }
 
 /// The desktop app reads the output of its core to the end.
@@ -138,10 +159,10 @@ async fn a_team_waits_for_a_person_once_somebody_closed_its_core() {
     core.stop().await;
 }
 
-/// A service that stops ends all that its programs started, and the desktop starts Boite as one.
+/// systemd ends all that is in a service with it, and says the same to one that stops as to one that starts again.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn an_agent_outlives_the_service_of_its_core() {
+async fn an_agent_outlives_a_restart_of_the_service_of_its_core_and_not_its_stop() {
     let systemd = |words: &[&str]| Command::new("systemctl").arg("--user").args(words).output().unwrap().status;
     if !Command::new("systemctl").args(["--user", "show-environment"]).output().is_ok_and(|it| it.status.success()) {
         return eprintln!("skipped: whoever runs this has no systemd");
@@ -158,35 +179,67 @@ async fn an_agent_outlives_the_service_of_its_core() {
     let turn = core.prompt(thread.id, "/ask still there?").await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
-    assert!(systemd(&["stop", unit.trim_start_matches("--unit=")]).success());
-    core.crash().await;
+    let service = unit.trim_start_matches("--unit=");
+    assert!(systemd(&["restart", service]).success());
+    core.follow(&folder).await;
 
     let groups = fs::read_to_string(format!("/proc/{agent}/cgroup")).expect("it still runs");
     let own = groups.trim().rsplit('/').next().unwrap();
     assert!(own.starts_with("boite-host-"), "{groups}");
     let shown = Command::new("systemctl").args(["--user", "show", own, "--property=CPUWeight"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&shown.stdout).trim(), "CPUWeight=70", "the limits of the service");
-    let mut core = Core::start(&folder).await;
+    core.subscribe(thread.id).await;
     core.reply(&asked, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+
+    core.prompt(thread.id, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+    assert!(systemd(&["stop", service]).success());
+    core.ended().await;
+    assert!(!runs(agent), "it ends with the service");
+    let core = Core::start(&folder).await;
+    assert_eq!(cut(&core, thread.id).await, (TurnStatus::Stopped, true), "the next core takes the turn up");
     core.stop().await;
 }
 
-/// A service restarts, and a person who ends Boite in a terminal wants all of it to end. Windows has no signals.
+/// What became of the turn that asked, and whether another goes on with it.
+#[cfg(unix)]
+async fn cut(core: &Core, thread: ThreadId) -> (TurnStatus, bool) {
+    let seen = core.open(thread).await;
+    let turns: Vec<Turn> = serde_json::from_value(seen["turns"].clone()).unwrap();
+    let cut = turns.iter().rfind(|turn| turn.execution.operation.is_none()).unwrap();
+    (cut.status, seen["retry"].is_object() || turns.last().unwrap().id != cut.id)
+}
+
+/// A service restarts, or is stopped until later, and what ends the agents of a core that restarts is no accident. A
+/// person who ends Boite in a terminal wants all of it to end. Windows has no signals.
 #[cfg(unix)]
 #[tokio::test]
 async fn whoever_ends_it_says_what_becomes_of_its_agents() {
-    for (signal, stays) in [("-TERM", true), ("-INT", false), ("-HUP", false)] {
+    let (stopped, closed) = ((TurnStatus::Stopped, true), (TurnStatus::Error, false));
+    for (signal, keeper, stays, turn) in [
+        ("-TERM", "1", true, (TurnStatus::Running, false)),
+        ("-TERM", "0", false, stopped),
+        ("-QUIT", "1", false, stopped),
+        ("-INT", "1", false, closed),
+        ("-HUP", "1", false, closed),
+    ] {
         let folder = Folder::new();
-        let mut core = Core::start(&folder).await;
+        let mut core = Core::start_with(&folder, [("BOITE_KEEPER", keeper.into())]).await;
         let thread = core.thread(&folder).await;
         core.prompt(thread.id, "/ask forever?").await;
         core.hear::<questions::Asked>(|_| true).await;
         let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
         assert!(Command::new("kill").args([signal, &core.pid().to_string()]).status().unwrap().success());
         core.ended().await;
+        if keeper == "0" {
+            soon("nothing outlives it", async || !runs(agent)).await;
+        }
         assert_eq!(runs(agent), stays, "after {signal}");
-        Core::start(&folder).await.stop().await;
+        let core = Core::start(&folder).await;
+        assert_eq!(cut(&core, thread.id).await, turn, "after {signal}, {keeper}");
+        core.stop().await;
     }
 }
 

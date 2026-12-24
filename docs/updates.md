@@ -156,7 +156,7 @@ meanwhile shows once Boite is back.
 - Some versions also replace the part of Boite that runs the agents. A server
   then waits until no turn and no terminal runs before it installs, and
   Cancel ends the wait.
-- A turn that was cut all the same continues as Resumed after a crash. The
+- A turn that was cut all the same continues as Resumed after a restart. The
   agent is asked to check the results of interrupted commands before going
   on.
 - If an agent is being installed or updated at that moment, Boite restarts

@@ -19,7 +19,7 @@ pub use changes::Changes;
 pub use fence::fence;
 pub use network::adapters;
 pub use sandbox::Walls;
-pub use service::apart;
+pub use service::{apart, is_stopped};
 pub use traffic::traffic;
 pub use tree::Tree;
 

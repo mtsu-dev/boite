@@ -194,20 +194,22 @@ async fn read_from(app: &'static App, account: Account, sign_in: bool, mut agent
     if let Some(kept) = last()?.filter(|kept| Some(kept.probed_at) != before) {
         return Ok(kept);
     }
-    let mut from = String::new();
+    let mut now = String::new();
     // What changes while the agent reads it is of neither time: that is read once more, by a new agent.
     for _ in 0..2 {
         let provider = app.providers.get(&account.provider_id)?;
         accounts::prepare(app, &provider, &account);
-        from = origin(&provider, &account);
+        let from = origin(&provider, &account);
         let listed = list(app, &provider, &account, agent.take()).await;
-        if origin(&provider, &account) == from {
+        now = origin(&provider, &account);
+        if now == from {
             let done = listed.and_then(|listed| listed.keep(app, &provider, &account, &from, sign_in));
             note(app, account.id, &from, done.as_ref().is_ok_and(|(_, is_whole)| *is_whole));
             return done.map(|(catalog, _)| catalog);
         }
     }
-    note(app, account.id, &from, false);
+    // An agent that writes in what it reads would else be started again at each look.
+    note(app, account.id, &now, false);
     refuse!("the agent or its model configuration changed twice during discovery; refresh models")
 }
 

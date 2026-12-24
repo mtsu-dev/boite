@@ -127,10 +127,12 @@ updates with owner access: Update installs, Cancel stops a download, and a
 failed update restores the previous version and its data. Update installs the
 newest version of the server's channel, even one released after the version
 shown. Agents keep working meanwhile ([what happens to running
-agents](updates.md#what-happens-to-running-agents)). The systemd server
-updates only when it runs from the folder laid out above, and only when its
-account can write that folder and the one around it. On the server:
-`boite server check`, `boite server update`, `boite server cancel`.
+agents](updates.md#what-happens-to-running-agents)), and while the server
+restarts. Stopping it (`systemctl --user stop boite`, or `boite-server stop` on
+a phone) ends them; when it starts again within an hour, their turns go on. The
+systemd server updates only when it runs from the folder laid out above, and
+only when its account can write that folder and the one around it. On the
+server: `boite server check`, `boite server update`, `boite server cancel`.
 
 ### Choose a server channel
 

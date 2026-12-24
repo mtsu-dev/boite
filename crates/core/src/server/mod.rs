@@ -46,6 +46,7 @@ use api::{
     core::{CoreInfo, Endpoint, Restart, Shutdown},
     policy::Rule,
 };
+use host::Wish;
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
@@ -91,12 +92,21 @@ struct Server {
 /// What ends with the core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
-    /// The agents too.
+    /// The agents too: a person closed Boite, and their turns wait for one.
     All,
+    /// The agents too, whose turns the next core takes up: the service of this one is stopped.
+    Stop,
     /// Nothing else: the next core finds the agents where this one left them.
     Core,
     /// The same, and this process has to become [the one that brings the next](update::change).
     Update,
+}
+
+impl Ending {
+    /// Whether nothing that this core started outlives it.
+    pub fn is_whole(self) -> bool {
+        matches!(self, Self::All | Self::Stop)
+    }
 }
 
 /// Ends the core only if no agent works.
@@ -228,8 +238,8 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     drafts::ready::close(app).await;
     app.hub.lock().close();
     app.secrets.wipe();
-    if ending == Ending::All {
-        turns::abandon(app);
+    turns::leave(app, ending);
+    if ending.is_whole() {
         incognito::forget_all(app);
         // Before anything ends: whoever waits for an agent or a command takes its end for a failure of that one.
         app.store.close();
@@ -238,14 +248,14 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     desktop::pointer::close(app).await;
     desktop::computer::close(app).await;
     turns::close_copies(app);
-    if ending == Ending::All {
+    if ending.is_whole() {
         app.host.stop().await;
         let _ = incognito::erase_all(app).await;
     }
     // Every connection holds on to this until it said goodbye.
     let _ = tokio::join!(timeout(Duration::from_secs(1), app.ending.closed()), app.telemetry.close());
     drop(here);
-    if ending != Ending::All {
+    if !ending.is_whole() {
         // The host goes on with the agents. A voice model is of no use to anybody, and holds gigabytes and our file.
         speech::close(app).await;
     }
@@ -260,7 +270,11 @@ impl Server {
         let mut ending = self.app.ending.subscribe();
         tokio::select! {
             Ok(ending) = ending.wait_for(Option::is_some) => ending.unwrap_or(Ending::All),
-            is_wish = host::told_to_end() => if is_wish { Ending::All } else { Ending::Core },
+            wish = host::told_to_end() => match wish {
+                Wish::Close => Ending::All,
+                Wish::Stop => Ending::Stop,
+                Wish::Restart => Ending::Core,
+            },
         }
     }
 
@@ -363,7 +377,7 @@ impl Server {
         if !is_now && pid != Some(&self.info.pid.to_string()) {
             return no(StatusCode::PRECONDITION_FAILED, "pid must name this core process");
         }
-        if path == IF_IDLE && (ending == Some(Ending::All) || ending.is_none() && self.is_busy()) {
+        if path == IF_IDLE && (ending.is_some_and(Ending::is_whole) || ending.is_none() && self.is_busy()) {
             return no(StatusCode::CONFLICT, "Agents are at work. Try again once they are done.");
         }
         if !is_now && !updates::are_done(self.app) {

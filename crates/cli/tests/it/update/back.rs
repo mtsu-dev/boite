@@ -1,10 +1,10 @@
 //! A release that cannot take over gives the place back, wherever it stops.
 
 use super::{Installed, JOURNAL, NEW, about, answer, install, stands, status};
-use crate::core::soon;
+use crate::core::{Core, Folder, soon};
 use api::{questions, turns::TurnStatus};
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
 /// What happens before it is the core: one that hangs, and one that ends after it changed the journal.
 #[tokio::test]
@@ -138,5 +138,31 @@ async fn an_update_that_was_cut_off_is_forgotten() {
     let core = place.start(&[], &[]).await;
     assert_eq!(status(&core, false).await.error, None);
     assert!(!data.join("update.json").exists());
+    core.stop().await;
+}
+
+/// Whoever goes back to a Boite of before this one updates it by a copy of the data folder, without `LEFT_OUT`. That copy
+/// ends at a socket, a pipe or a folder it cannot open.
+#[tokio::test]
+async fn a_boite_of_before_can_copy_the_folder() {
+    const LEFT_OUT: &str = "checkpoints browser attachments attachment-uploads artifacts logs speech agent-workspaces";
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "/ask still there?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+
+    let mut folders = vec![folder.data()];
+    while let Some(inside) = folders.pop() {
+        let listed = fs::read_dir(&inside).unwrap().map(|entry| entry.unwrap().path());
+        let is_copied = |path: &PathBuf| {
+            path.parent() != Some(&folder.data()) || !LEFT_OUT.split(' ').any(|name| path.ends_with(name))
+        };
+        for path in listed.filter(is_copied) {
+            let kind = fs::symlink_metadata(&path).unwrap().file_type();
+            assert!(kind.is_dir() || kind.is_file() || kind.is_symlink(), "{} stops an update", path.display());
+            folders.extend(kind.is_dir().then_some(path));
+        }
+    }
     core.stop().await;
 }

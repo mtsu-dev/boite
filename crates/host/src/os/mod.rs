@@ -54,6 +54,17 @@ pub fn program() -> io::Result<PathBuf> {
     Ok([own, next].into_iter().find(|place| place.exists()).unwrap_or(kept))
 }
 
+/// What is to become of all that this process started, for whoever has it end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    /// It ends too: a person closes this one.
+    Close,
+    /// It ends too, and is taken up when this one is back: its service is stopped.
+    Stop,
+    /// It goes on: its service starts again at once.
+    Restart,
+}
+
 /// Whether to look into a folder, by its path in the one that is watched.
 pub type Enters = Box<dyn Fn(&str) -> bool + Send + Sync>;
 

@@ -77,7 +77,7 @@ impl Window<'_> {
 
 #[test]
 fn a_person_talks_to_a_mochi() {
-    let Some(core) = Core::paced("mochi", 1) else { return };
+    let Some(core) = Core::paced("mochi", 0) else { return };
     core.conversation("A garden", "Hello");
     let mut window = core.window();
     // The window hears of the one that comes while it is open.
@@ -99,7 +99,7 @@ fn a_person_talks_to_a_mochi() {
 #[test]
 fn a_mochi_has_its_head_its_menu_and_its_side() {
     // It says all that it is told first, and then reads it again to remember: that is over soon.
-    let Some(core) = Core::paced("mochi-side", 1) else { return };
+    let Some(core) = Core::paced("mochi-side", 0) else { return };
     let id = core.mochi("Olive", None);
     let followed = core.conversation("The kitchen", "/say Painted.");
     core.call::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": followed, "watched": true }));
@@ -144,7 +144,7 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
 #[test]
 fn a_person_takes_back_what_a_mochi_tidied() {
     // A pass begins after the one that runs, which has all of the first answer to say again.
-    let Some(core) = Core::paced("mochi-night", 1) else { return };
+    let Some(core) = Core::paced("mochi-night", 0) else { return };
     let id = core.mochi("Olive", None);
     let brain = || core.call::<GetBrain>(json!({ "agentId": id }));
     let mut window = core.window();
@@ -172,7 +172,7 @@ fn a_person_takes_back_what_a_mochi_tidied() {
 
 #[test]
 fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
-    let Some(core) = Core::paced("mochi-card", 1) else { return };
+    let Some(core) = Core::paced("mochi-card", 0) else { return };
     core.mochi("Olive", None);
     let mut window = core.window();
     window.press("Olive, Done");
@@ -201,7 +201,7 @@ fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
 
 #[test]
 fn the_key_of_a_remote_access_is_shown_once() {
-    let Some(core) = Core::paced("mochi-remote", 1) else { return };
+    let Some(core) = Core::paced("mochi-remote", 0) else { return };
     core.mochi("Olive", None);
     core.call::<api::settings::Set>(json!({ "remoteAccess": true }));
     let mut window = core.window();

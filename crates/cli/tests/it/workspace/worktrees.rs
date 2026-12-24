@@ -201,6 +201,8 @@ async fn what_is_over_is_cleaned_up_while_nobody_looks() {
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
     let row = core.row(thread.id).await;
     assert_eq!((row.cwd == thread.cwd, row.worktree_removed), (true, None));
+    // Git knows no commit of a branch while it gives it another name.
+    soon("its branch has a name", async || !core.row(thread.id).await.branch_naming_pending).await;
     assert_eq!(git(Path::new(&row.cwd), &["log", "-1", "--format=%s"]), "later");
     core.stop().await;
 }

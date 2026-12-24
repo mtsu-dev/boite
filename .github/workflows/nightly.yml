@@ -142,6 +142,8 @@ jobs:
     uses: ./.github/workflows/rust.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
+      # The native window is in no package yet, and holds none back.
+      apart: boite-app
 
   # Boite Server, signed with the key of the native app, or the previous release's APK taken
   # back when apps/android-server outside termux/ and the key are unchanged

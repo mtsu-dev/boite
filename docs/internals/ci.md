@@ -259,8 +259,9 @@ The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
 - `rust.yml` tests the program itself. A pull request that changes `crates/`,
   `.cargo/`, `Cargo.*` or the workflow runs it, and so does a run by hand. The
   nightly and the release candidate call it on the commit they publish and
-  publish nothing when it fails. No ruleset requires it and the merge queue does
-  not run it, so read it on a pull request before queueing.
+  publish nothing when it fails. They leave out the tests of the native window
+  (`crates/app/`), which no package holds yet. No ruleset requires it and the
+  merge queue does not run it, so read it on a pull request before queueing.
 - `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
   the program selects the desktop jobs, which pack it and open the installed
   package, the server images, `Bundle size`, and the E2E shards and the stress

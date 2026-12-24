@@ -65,7 +65,7 @@ Everything lives in `~/.boite-server`: `config.json`, the supervisor's
 | Command | What it does |
 | --- | --- |
 | `install [--channel stable\|nightly] [--bundle <zip>] [--no-claude]` | First install, also run by `install.sh`. |
-| `start`, `stop`, `restart` | `stop` asks the core to end and kills it after 60 s. |
+| `start`, `stop`, `restart` | `stop` asks the core to end with its agents (`SIGQUIT`) and kills it after 60 s. `restart` and `update` ask with `SIGTERM`, which agents outlive. |
 | `status [--quick]` | `--quick` leaves out the agents' versions, which take seconds to read. |
 | `pair [--owner]` | A one-time link for a phone or browser, or with `--owner` for a desktop app. |
 | `update [--check] [--force] [--bundle <zip>]` | The newest release of the channel. |

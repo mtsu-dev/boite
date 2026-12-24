@@ -262,7 +262,10 @@ async fn what_was_put_away_can_come_back() {
     let url = "https://github.com/o/r/pull/7";
     let known = json!({ "head": "a", "passed": [], "conflicting": false, "behind": false, "queued": false,
         "remarksThrough": "2026-01-01T00:00:00Z", "remarkIds": [] });
-    let watch = json!([{ "url": url, "repository": "o/r", "number": 7, "since": 5, "seen": null, "memory": known,
+    // An older version did not say whether it was behind.
+    let seen = json!({ "checkedAt": 6, "head": "a", "base": "main", "checks": { "total": 0, "running": 0, "failed": 0 },
+        "conflicting": false, "queue": null });
+    let watch = json!([{ "url": url, "repository": "o/r", "number": 7, "since": 5, "seen": seen, "memory": known,
         "pending": [] }]);
     before.keep(&format!("pr-watches:{watches}"), &watch);
     before.left();

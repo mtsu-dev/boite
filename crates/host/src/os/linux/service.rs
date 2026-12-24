@@ -33,6 +33,21 @@ pub fn apart() -> Option<Command> {
     Some(starts)
 }
 
+/// Whether somebody stops the service this process is in, which hears the same as one that starts again.
+pub fn is_stopped() -> bool {
+    let jobs = |groups: String| {
+        let mut asks = Command::new("systemctl");
+        asks.args(["--user", "list-jobs", "--plain", "--no-legend", service(&groups)?]).stderr(Stdio::null());
+        String::from_utf8(asks.output().ok()?.stdout).ok()
+    };
+    fs::read_to_string("/proc/self/cgroup").ok().and_then(jobs).is_some_and(|jobs| is_stop(&jobs))
+}
+
+/// Whether the job of a service is to stop it: its number, its name, what it does and how far it is.
+fn is_stop(jobs: &str) -> bool {
+    jobs.lines().any(|job| job.split_whitespace().nth(2) == Some("stop"))
+}
+
 /// The service of the person that these groups are in. One of the system has no such person to ask.
 fn service(groups: &str) -> Option<&str> {
     let path = groups.lines().find_map(|line| line.strip_prefix("0::"))?;
@@ -55,5 +70,12 @@ mod tests {
         assert_eq!(is(""), None);
         assert_eq!(service("0::/system.slice/boite.service\n"), None);
         assert_eq!(service("0::/\n"), None);
+    }
+
+    #[test]
+    fn a_service_that_starts_again_is_not_stopped() {
+        assert!(is_stop("  412 boite.service stop running\n"));
+        assert!(!is_stop("412 boite.service restart running\n"));
+        assert!(!is_stop(""));
     }
 }

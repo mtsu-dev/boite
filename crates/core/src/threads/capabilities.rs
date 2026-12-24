@@ -16,10 +16,9 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
     let can = |what: &str| provider.as_ref().is_some_and(|provider| provider.can(what));
     let has = |sql: &str| Ok::<_, crate::error::Error>(view.one::<i64>(sql, [thread_id])?.is_some());
 
+    let account = view.find::<Account>(thread.account_id)?;
     let away = match &provider {
-        Some(provider) if provider.runnable().is_ok() => {
-            view.find::<Account>(thread.account_id)?.is_none().then_some(Reason::AccountUnavailable)
-        }
+        Some(provider) if provider.runnable().is_ok() => account.is_none().then_some(Reason::AccountUnavailable),
         Some(provider) if !provider.enabled => Some(Reason::ProviderDisabled),
         _ => Some(Reason::ProviderUnavailable),
     };
@@ -39,12 +38,12 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
     };
 
     let known = protocol.is_some();
-    let sees = match &provider {
-        Some(provider) => {
+    let sees = match (&provider, &account) {
+        (Some(provider), Some(account)) => {
             let to = models::To { model: thread.model.as_deref(), cwd: Some(&thread.cwd), thread: Some(&thread) };
-            models::blind(view.app, view, provider, &view.get(thread.account_id)?, &to)?.is_none()
+            models::blind(view.app, view, provider, account, &to)?.is_none()
         }
-        None => false,
+        _ => can("images"),
     };
     let goes_back = protocol.is_some_and(Protocol::goes_back);
     // One that is put away can still be copied, not cut. That of a mochi has no other beside it.

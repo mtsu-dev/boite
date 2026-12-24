@@ -90,7 +90,8 @@ fn repo_root() -> Option<PathBuf> {
 /// A `core/main.js` beside it means the sidecar is the Bun runtime under the
 /// core's name (the Windows installer, see `stage-sidecar.ts`) and the bundle is
 /// its script, with its Workers beside it; without one the sidecar is the core
-/// and takes nothing.
+/// and takes nothing. The Rust core has no script: one that is there stayed
+/// from the core before it, as an update deletes no file in use.
 fn sidecar() -> Result<Option<(PathBuf, Vec<String>)>, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let name = if cfg!(windows) {
@@ -101,15 +102,15 @@ fn sidecar() -> Result<Option<(PathBuf, Vec<String>)>, String> {
     let directory = exe.parent().ok_or("the shell executable has no parent directory")?;
     let path = directory.join(name);
     if !path.exists() { return Ok(None); }
-    let args = bundle_args(directory);
+    let args = bundle_args(directory, env!("BOITE_PACKED_CORE"));
     #[cfg(windows)]
     if !args.is_empty() { check_workers(directory)?; }
     Ok(Some((path, args)))
 }
 
-fn bundle_args(directory: &Path) -> Vec<String> {
+fn bundle_args(directory: &Path, packed: &str) -> Vec<String> {
     let bundle = directory.join("core").join("main.js");
-    if bundle.is_file() {
+    if packed != "rust" && bundle.is_file() {
         vec![bundle.display().to_string()]
     } else {
         Vec::new()
@@ -240,9 +241,11 @@ mod tests {
     fn a_bundle_beside_the_sidecar_becomes_its_script() {
         let directory = std::env::temp_dir().join(format!("boite-bundle-{}", std::process::id()));
         std::fs::create_dir_all(directory.join("core")).unwrap();
-        assert!(super::bundle_args(&directory).is_empty());
+        assert!(super::bundle_args(&directory, "ts").is_empty());
         std::fs::write(directory.join("core").join("main.js"), "").unwrap();
-        assert_eq!(super::bundle_args(&directory), vec![directory.join("core").join("main.js").display().to_string()]);
+        assert_eq!(super::bundle_args(&directory, "ts"), vec![directory.join("core").join("main.js").display().to_string()]);
+        // With it, no core that runs would be this app's own: each start would end the one at work with its agents.
+        assert!(super::bundle_args(&directory, "rust").is_empty());
         std::fs::remove_dir_all(directory).unwrap();
     }
 

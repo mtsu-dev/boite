@@ -588,10 +588,10 @@ own, `boite-host-<ms>`, with the `MemoryHigh`, `MemoryMax` and `CPUWeight` of th
 service (`crates/host/src/os/linux/service.rs`). So
 `systemctl --user restart boite` cuts no turn, whoever asks for it: the core ends on
 `SIGTERM` within seconds, the host goes on, and the next core takes it over. That is
-also how files replaced by hand come into use. After
-`systemctl --user stop boite` the host goes on with what it runs, until its children
-said nothing for an hour. To end the agents too, stop them in the app first, or
-stop the unit of the host as well.
+also how files replaced by hand come into use. `systemctl --user stop boite` ends
+the agents too: `SIGTERM` is all a service hears in both cases, so the core asks
+systemd which of the two it is (`systemctl --user list-jobs`). The next core takes
+the cut turns up again, for an hour.
 
 In a unit of the system (`/etc/systemd/system`) or in a container the host stays in
 the group of the service and ends with it. The next core then takes the cut turns

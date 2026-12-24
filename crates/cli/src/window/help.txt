@@ -17,4 +17,4 @@ An app the project has not allowed waits up to 10 minutes for the owner's answer
 on a consent card. Password managers and the sign-in screen are never captured;
 a minimized window is refused (restore it first: boite never restores or focuses).
 Reading a picture costs about width x height / 750 tokens: keep --max low and
---crop to what matters.
+--crop to what matters. For emulators and simulators use boite device.

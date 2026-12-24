@@ -55,8 +55,8 @@ pub fn check(db: &Db, asked: &MergeParams) -> Result<Vec<MochiId>> {
     text("name", &asked.name, 100, true)?;
     let mut ids = asked.agent_ids.clone();
     ids.sort_by_key(|id| *id != asked.into);
-    if !(2..=MOST).contains(&ids.iter().collect::<HashSet<_>>().len()) || ids.len() > MOST {
-        return Err(refused("agentIds", "expected two or more mochis of this machine".into()));
+    if !(2..=MOST).contains(&ids.len()) || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+        return Err(refused("agentIds", "expected two or more mochis of this machine, each once".into()));
     }
     if ids[0] != asked.into {
         let why = "expected one of agentIds, the mochi whose face and route the merged one takes";

@@ -47,6 +47,8 @@ const ALL: u32 = 1 << 16;
 const LAST: Duration = Duration::from_secs(2);
 /// Those whose complaint is an answer: there is no such name.
 const QUESTIONS: [&str; 5] = ["rev-parse", "symbolic-ref", "show-ref", "merge-base", "check-ignore"];
+/// Those that answer "no" with a 1 and no word: a setting nobody made, two things that differ, an object not there.
+const SILENT_NO: [&str; 3] = ["config", "diff", "cat-file"];
 
 /// The name of a tree without files, in either format of git.
 const NOTHING: [&str; 2] =
@@ -213,9 +215,8 @@ impl Git {
             Some(output) if !output.status.success() => {
                 let said = String::from_utf8_lossy(&output.stderr);
                 let code = output.status.code().unwrap_or(-1);
-                let is_answer = QUESTIONS.contains(&what) || is_outside(&said);
                 let why = first(&said).unwrap_or_default();
-                if is_answer {
+                if is_answer(what, code, &said) {
                     log!(Debug, "{of}git {what} ended with {code} after {took:.1} s: {why}");
                 } else {
                     self.warn("git.failed", format!("git {what} ended with {code} after {took:.1} s: {why}"));
@@ -319,6 +320,12 @@ fn first(said: &str) -> Option<&str> {
     said.lines().map(str::trim).find(|line| !line.is_empty())
 }
 
+/// Whether what ended with that code has answered, and did not fail.
+fn is_answer(what: &str, code: i32, said: &str) -> bool {
+    let is_no = code == 1 && first(said).is_none() && SILENT_NO.contains(&what);
+    QUESTIONS.contains(&what) || is_no || is_outside(said)
+}
+
 fn is_outside(said: &str) -> bool {
     said.to_lowercase().contains("not a git repository")
 }
@@ -359,5 +366,15 @@ mod tests {
         let git = Git::at(std::env::temp_dir()).within(Duration::from_secs(1));
         let refused = git.run(["-c", "alias.wait=!sleep 60", "wait"]).await.unwrap_err();
         assert_eq!(refused.problem().message, "git wait did not answer within 1 s");
+    }
+
+    #[test]
+    fn a_setting_nobody_made_is_no_failure_of_git() {
+        for what in ["config", "diff", "cat-file"] {
+            assert!(is_answer(what, 1, ""), "git {what}");
+            assert!(!is_answer(what, 128, "fatal: bad config line 3"), "git {what}");
+        }
+        assert!(is_answer("status", 128, "fatal: not a git repository"));
+        assert!(!is_answer("commit", 1, ""), "it says why on its other output");
     }
 }

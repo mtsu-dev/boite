@@ -53,6 +53,8 @@ pub fn env(app: &App, thread: ThreadId, token: &str, mut own: Env) -> Result<Env
         (env::URL.into(), Some(app.url.clone())),
         (env::TOKEN.into(), Some(token.into())),
         (env::THREAD.into(), Some(thread.to_string())),
+        // A Boite that an agent starts to work on it has a folder of its own, not the one this core was given.
+        ("BOITE_DATA_DIR".into(), None),
     ]);
     Ok(own)
 }

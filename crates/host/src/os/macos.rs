@@ -28,6 +28,11 @@ pub fn apart() -> Option<std::process::Command> {
     None
 }
 
+/// Nor says more than that this process is to end.
+pub fn is_stopped() -> bool {
+    false
+}
+
 /// Nothing here keeps conversations apart.
 pub fn launcher() -> Option<&'static str> {
     None

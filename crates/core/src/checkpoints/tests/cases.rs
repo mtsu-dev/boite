@@ -3,7 +3,7 @@
 /// What was there before the turn, what the turn does, what goes back, and what is then in some files.
 pub type Case = (&'static str, &'static str, (usize, usize, &'static [&'static str]), &'static str);
 
-pub const GIT: [(&str, Case); 21] = [
+pub const GIT: [(&str, Case); 24] = [
     ("a pull", ("", "printf a > app.ts; printf a > notes.md; PULL", (2, 3, &[]), "initial v2 new")),
     (
         "a pull and an edit of what it brought",
@@ -45,6 +45,21 @@ pub const GIT: [(&str, Case); 21] = [
         ),
     ),
     ("a branch where it was", ("", "git switch -qc topic; printf a > app.ts", (1, 0, &[]), "initial v1 -")),
+    // Boite names the branch of a worktree while its first turn runs.
+    ("a branch that gets a name", ("", "printf a > app.ts; git branch -m topic", (1, 0, &[]), "initial v1 -")),
+    (
+        "a branch that gets a name, then a pull",
+        ("", "git branch -m topic; PULL; printf a > app.ts", (1, 3, &[]), "initial v2 new"),
+    ),
+    (
+        "a branch in a table that gets a name",
+        (
+            "rm -rf .git; git init -q --ref-format=reftable; git add .; git commit -qm base",
+            "printf a > app.ts; git branch -m topic",
+            (1, 0, &[]),
+            "initial v1 -",
+        ),
+    ),
     (
         "other rules of what is ignored",
         (
