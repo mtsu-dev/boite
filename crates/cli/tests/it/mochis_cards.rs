@@ -69,6 +69,8 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
     }
     assert_eq!(count(&folder, "SELECT count(*) FROM questions"), 0, "nobody is asked for what cannot be");
 
+    // The page of a mochi shows its cards, and opens no conversation for that.
+    core.unsubscribe(thread).await;
     // The card changes nothing. Its person does, there or in the settings, and the agent hears how it went.
     let card = raised(&mut core, thread, "settings mochi request notify morning-only --why Quieter").await;
     let said = core.last_words(thread).await;
@@ -222,7 +224,7 @@ async fn it_hears_of_a_turn_that_says_nothing_and_not_of_everything() {
 
     // One that comes again takes the place of the first. The others are counted.
     for key in (0..75).chain(0..5) {
-        core.ask::<Tell>(tell(key)).await;
+        drop(core.attempt::<Tell>(tell(key)).await);
     }
     let external = count(&folder, "SELECT count(*) FROM facts WHERE key LIKE 'external:%'");
     assert!((57..=60).contains(&external), "{external}");
@@ -245,9 +247,16 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     assert_eq!(snapshot(&core).await.watches[0].origin, api::mochis::Origin::Entrusted);
     assert!(core.ask::<Entrust>(json!({ "threadId": other.id, "agentId": null })).await.is_none());
 
-    // Who may use an account is said for each of them.
+    // Who may use an account is said for each of them, and what it runs is proposed to no other.
+    let is_offered = async || {
+        let read = core.ask::<Read>(json!({ "threadId": thread })).await;
+        let choices = read.settings.into_iter().find(|one| one.key == Key::Model).unwrap().choices.unwrap();
+        choices.iter().any(|choice| choice.id == "echo/echo")
+    };
+    assert!(is_offered().await);
     let grants = json!({ "grants": [{ "accountId": other.account_id, "agentIds": [] }] });
     core.ask::<SetGrants>(grants).await;
+    assert!(!is_offered().await);
     let config = core.call::<GetConfig>(MochiParams { agent_id: id }).await;
     let revision = snapshot(&core).await.profiles[0].revision;
     let asked = json!({ "agentId": id, "expectedRevision": revision, "config": config });

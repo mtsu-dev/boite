@@ -8,9 +8,11 @@ use crate::{
     team::spawn,
 };
 use api::{
+    branches::Fork,
     contacts::{Decide, DecideMail, Update},
-    designs,
+    designs, desktop,
     logs::{Query, Read as ReadLog},
+    messages::Role,
     talk,
     threads::{self, TrustContactHistory},
     turns,
@@ -62,6 +64,14 @@ async fn what_a_contact_wrote_waits_for_the_owner() {
     let [line] = &logged[..] else { panic!("one line: {logged:?}") };
     assert_eq!(line.line.thread_id, Some(thread));
     assert!(line.line.message.contains(sent["id"].as_str().unwrap()), "{}", line.line.message);
+
+    // A copy of the conversation has his words in it too.
+    let last = ada.core().said_by(Role::Assistant, thread).await[0];
+    let copy = ada.core().ask::<Fork>(json!({ "threadId": thread, "messageId": last })).await.read().unwrap().id;
+    let shown = ada.core().ask::<AsItIs<threads::Get>>(json!({ "threadId": copy })).await;
+    assert_eq!(held(&shown), (&by_bob, &json!(true)));
+    let told = said(&mut ada.person.core, copy, &commands(["browser status"])).await;
+    holds(&told, &["browser.command: this conversation is handling contact instructions"]);
 
     // With one that has tools nothing goes on there, before she says that it is fine.
     let mode = json!({ "threadId": ada.thread, "permissionMode": "bypassPermissions" });
@@ -136,6 +146,8 @@ async fn what_was_read_of_a_shared_project_stays_its_own() {
             ada.core().rests(thread).await;
             let told = said(&mut ada.person.core, thread, &commands(["browser status"])).await;
             holds(&told, &["shared file policy: this tool has no enforceable shared execution boundary"]);
+            let refused = ada.core().refused::<desktop::Start>(json!({ "threadId": thread })).await;
+            assert!(refused.message.contains("runs under execution protection"), "{}", refused.message);
         }
     }
 }

@@ -114,6 +114,7 @@ impl Old {
         let token = json!(self.setting::<Option<String>>("subscription-proxy-management-token")?);
         let devices = self.beside::<Paired>("a paired device", DEVICES, [self.mode != Mode::Trial])?;
         let paused = self.setting::<Option<Limits>>("agents:limits")?.unwrap_or(Limits { paused: false });
+        let brains = self.brains()?;
         let whips = self.beside::<Crack>("a crack of the whip", WHIPS, [])?;
         let templates = self.beside::<Template>("a workflow that was kept", TEMPLATES, [])?;
         let programs = self.beside::<(ProjectId, AllowedApp)>("a program that a project allows", PROGRAMS, [])?;
@@ -141,6 +142,7 @@ impl Old {
                 if limits.paused {
                     mochis::set_limits(tx, limits)?;
                 }
+                brains.map_or(Ok(()), |root| mochis::live_in(tx, root))?;
                 self.agents()?;
                 self.releases();
                 #[derive(Default, Deserialize)]
@@ -167,10 +169,9 @@ impl Old {
 
     /// Whose own login a person took out, which ones were refused, and at which share of a plan they want to hear of it.
     fn logins(&self) -> Result<()> {
-        let is_said = "SELECT json_quote(substr(key, length(?1) + 1)) FROM settings
-            WHERE substr(key, 1, length(?1)) = ?1 AND value = 'true'";
-        let removed = self.beside("a login that was taken out", is_said, ["account-default-removed:"])?;
-        let refused = self.beside("a login that was refused", is_said, ["account-auth-rejected:"])?;
+        let is_said = "SELECT json_quote(substr(key, length(?1))) FROM settings WHERE key GLOB ?1 AND value = 'true'";
+        let removed = self.beside("a login that was taken out", is_said, ["account-default-removed:*"])?;
+        let refused = self.beside("a login that was refused", is_said, ["account-auth-rejected:*"])?;
         let (set, told) = (self.setting("quota-alerts")?, self.setting("quota-alerts.fired")?);
         self.app.write(|tx| {
             if !is_new(tx, "logins")? {
@@ -185,9 +186,9 @@ impl Old {
     /// The settings that a person chose, and those of them that stay off.
     fn chosen(&self) -> Result<(Map<String, Value>, Vec<&'static str>)> {
         let mut chosen = self.setting::<Map<String, Value>>("settings")?;
-        if self.had_contacts()? {
-            chosen.entry("contacts").or_insert(json!(true));
-        }
+        // From before that was a setting: agents did both.
+        chosen.entry("agentBotCreation").or_insert(json!("free"));
+        chosen.entry("coordinationReach").or_insert(json!("group"));
         let mut held = vec![];
         for name in HELD.into_iter().filter(|_| !self.goes_on()) {
             let value = chosen.remove(name).unwrap_or_default();
@@ -277,7 +278,7 @@ fn push_keys(folder: &Path) -> Result<Option<(String, String)>> {
 }
 
 /// Writes a document of the old Boite under what was chosen here already.
-fn under(tx: &mut Tx, name: &str, there: Value) -> Result<()> {
+pub(super) fn under(tx: &mut Tx, name: &str, there: Value) -> Result<()> {
     if there.is_null() {
         return Ok(());
     }

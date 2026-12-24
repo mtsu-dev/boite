@@ -12,6 +12,7 @@ use crate::{
     App, protected,
     server::{Body, reply, whole},
     store::Document as _,
+    turns::prepared,
 };
 use agents::rpc::Fault;
 use api::{
@@ -45,7 +46,7 @@ pub fn is_here(path: &str) -> bool {
 pub async fn answer(app: &'static App, thread: ThreadId, request: Request<Incoming>) -> Response<Body> {
     let entry = request.uri().path()[ROUTE.len()..].trim_matches('/').to_string();
     let found = app.read(|view| {
-        let thread = view.get::<Thread>(thread)?;
+        let thread = prepared::conversation(app, view, thread)?;
         // An agent may still have a server where nobody is signed in any more, and is told that when it asks.
         let servers = if entry.is_empty() { of(app, view, &thread) } else { within_reach(view, &thread) }?;
         let edition = Kept::of(view, entry.clone())?.edition;

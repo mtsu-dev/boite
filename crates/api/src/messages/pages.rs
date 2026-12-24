@@ -21,7 +21,8 @@ pub struct ListParams {
     pub light: Light,
 }
 
-/// A run of messages, oldest first. `before` and `after` name where the pages next to it start, `null` at an end.
+/// A run of messages, oldest first. `before` and `after` name where the pages next to it start: `null` at an end, and
+/// `before` in a page that was asked for `after` a message.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {

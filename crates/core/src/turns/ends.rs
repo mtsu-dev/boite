@@ -8,11 +8,11 @@
 //! What can go on later is told to [`resume`].
 
 use super::{
-    active, add,
+    LEAVE, active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
-    clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, resets,
-    resume, warm,
+    clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, queue,
+    resets, resume, session, warm,
 };
 use crate::{
     accounts::{set_status, signed_out},
@@ -57,6 +57,8 @@ pub enum End {
 pub enum Again {
     /// The core or the machine went away under it.
     AfterCrash,
+    /// The Boite before this one stopped it as it left, for this one to go on with. That is no failure.
+    HandedOver,
     /// Its agent failed, or ended before its answer did.
     AfterError,
     /// Somebody wanted it to stop, or it would only be cut again.
@@ -112,13 +114,8 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             Failure::Unsure if was_unsure(tx, &turn, &message)? && resume::tell_again(tx, &turn)? => {
                 leave_open(tx, &turn)
             }
-            Failure::Limit { resets_at } => {
-                let resets_at = resets_at.map(api::Time).filter(|at| *at > tx.now);
-                limited::after_limit(tx, &turn, resets_at.or_else(|| resets::read(&message, tx.now)))?;
-                close(tx, turn, TurnStatus::Error, Some(message))
-            }
-            Failure::LimitFor { millis } => {
-                limited::after_limit(tx, &turn, Some(api::Time(tx.now.0 + millis)))?;
+            Failure::Limit { .. } | Failure::LimitFor { .. } | Failure::Cap { .. } => {
+                limited::after_limit(tx, &turn, resets::after(why, &message, tx.now))?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {
@@ -145,7 +142,10 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         }
         End::Cut { why, again } => {
             resume::after_cut(tx, &turn, again, &why)?;
-            close(tx, turn, TurnStatus::Error, Some(why))
+            match again {
+                Again::HandedOver => close_as(tx, turn, TurnStatus::Stopped, None, false),
+                _ => close(tx, turn, TurnStatus::Error, Some(why)),
+            }
         }
     }
 }
@@ -174,6 +174,11 @@ fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
 
 /// A turn is over, and its conversation is free for the next one.
 fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> Result<()> {
+    close_as(tx, turn, status, error, status == TurnStatus::Stopped)
+}
+
+/// The same, with whether somebody stopped it.
+fn close_as(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>, is_stopped: bool) -> Result<()> {
     let (now, thread) = (tx.now, turn.thread_id);
     secrets::turn_over(tx, &turn)?;
     pause::forget(tx, turn.id)?;
@@ -186,9 +191,12 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
         let state = if error.is_some() { MessageState::Error } else { MessageState::Complete };
         messages::close(tx, turn.id, state)?;
-        carry_over(tx, thread, status)?;
-        // The rest of what it had yet to be told was about this turn.
-        tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
+        carry_over(tx, thread, is_stopped)?;
+        // The rest of what it had yet to be told was about this turn, unless it has to go now.
+        tx.execute("DELETE FROM commands WHERE thread = ?1 AND data <> ?2", (thread, LEAVE))?;
+        if tx.one::<i64>("SELECT 1 FROM commands WHERE thread = ?1", [thread])?.is_some() {
+            session::review(tx, thread);
+        }
         tx.live(move |live| live.clear(thread));
         let id = turn.id;
         // It is noted already when its agent said the end itself.
@@ -248,7 +256,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     titles::consider(tx, thread)?;
     bounds::rested(tx, thread, turn.id);
     // Whoever stopped it, letters do not start it again before somebody writes.
-    if status == TurnStatus::Stopped && turn.started_at.is_some() && rest.is_empty() && !is_ping(&turn) {
+    if is_stopped && turn.started_at.is_some() && rest.is_empty() && !is_ping(&turn) {
         talk::stopped(tx, thread)?;
     }
     if !is_ping(&turn) {
@@ -275,7 +283,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
 
 /// What was added to a turn and no agent heard, by a person or in letters, is said in turns of its own. What the core
 /// itself had to say waits for one, and so does what a person added to a turn that they stopped.
-fn carry_over(tx: &mut Tx, thread: ThreadId, how: TurnStatus) -> Result<()> {
+fn carry_over(tx: &mut Tx, thread: ThreadId, is_stopped: bool) -> Result<()> {
     let untold =
         "SELECT data ->> '$.Steer.added' FROM commands WHERE thread = ?1 AND data ->> '$.Steer.added' IS NOT NULL
           ORDER BY 1";
@@ -290,13 +298,13 @@ fn carry_over(tx: &mut Tx, thread: ThreadId, how: TurnStatus) -> Result<()> {
     let thread = tx.get::<Thread>(thread)?;
     for message in untold {
         let is_letters = messages::head(tx, message)?.role == Role::System;
-        if how == TurnStatus::Stopped && !is_letters {
+        if is_stopped && !is_letters {
             continue;
         }
         let operation = if is_letters { Some(letters::back(tx, message)?) } else { None };
         let mut next = new_turn(&thread, tx.now, operation);
         next.queued_at = messages::move_to(tx, message, next.id)?;
-        tx.put(&next)?;
+        queue(tx, &next)?;
     }
     Ok(())
 }
@@ -308,8 +316,8 @@ pub fn give_back(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
         return Ok(());
     }
     let said_in = messages::head(tx, message)?.turn_id;
-    let how = tx.get::<Turn>(said_in)?.status;
-    carry_over(tx, thread, how)?;
+    let is_stopped = tx.get::<Turn>(said_in)?.status == TurnStatus::Stopped;
+    carry_over(tx, thread, is_stopped)?;
     pump(tx, thread)
 }
 

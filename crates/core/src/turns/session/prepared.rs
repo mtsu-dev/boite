@@ -8,10 +8,10 @@ use crate::{
     App, accounts,
     agent::{self, door},
     disk::write_all,
-    error::{Result, log},
+    error::{Error, Result, log},
     processes, protected,
     providers::{dsh, updates},
-    store::Tx,
+    store::{Db, Tx},
     turns::execution,
 };
 use agents::{Codec, Env, Out, Protocol, Session, TOKEN};
@@ -74,13 +74,14 @@ impl Begun {
             scratch: accounts::scratch(&session.quirks, session.home.as_deref()),
             ..Spec::default()
         };
-        let spec = match protocol {
+        let mut spec = match protocol {
             Protocol::Dsh => dsh::enclose(app, tx, thread, session, spec)?,
             _ => spec,
         };
         write_all(&launch.files, |text| text.contains(TOKEN).then(|| text.replace(TOKEN, &token)))?;
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let program = (spec.program.clone(), line);
+        spec.program = agent::on_host(app, spec.program);
         Ok(Self {
             id,
             token,
@@ -136,6 +137,8 @@ impl Begun {
 }
 
 pub struct Prepared {
+    /// What its conversation will be. Nobody finds it anywhere else yet.
+    thread: Thread,
     wanted: Wanted,
     pub begun: Begun,
     _ear: Ear,
@@ -203,22 +206,26 @@ pub fn start(app: &'static App, thread: &Thread) -> Result<()> {
             return Ok(None);
         }
         let (protocol, session, env) = outfit(app, tx, thread.clone(), execution(thread), (None, None))?;
-        // It would ask this core for its tools at once, which knows no such agent.
-        if !session.servers.is_empty() {
-            return Ok(None);
-        }
         let wanted = (protocol, session, env);
         let begun = Begun::new(app, tx, thread, &wanted)?;
         Ok(Some((begun, (wanted.0, wanted.1.running(), wanted.2))))
     })?;
     let Some((mut begun, wanted)) = begun else { return Ok(()) };
+    // Whoever asks for its servers has to know it by then.
+    let mut prepared = app.prepared.lock();
+    app.mcp.begin(thread.id, begun.env.clone());
     if let Err(spec) = begun.child {
         begun.child = Ok(app.host.spawn(begun.id, spec));
         begun.tell();
     }
-    let mut prepared = app.prepared.lock();
-    prepared.insert(thread.id, Prepared { wanted, begun, _ear: Ear::new(app, thread.id) });
+    prepared.insert(thread.id, Prepared { thread: thread.clone(), wanted, begun, _ear: Ear::new(app, thread.id) });
     Ok(())
+}
+
+/// The conversation of an agent, which may not be there yet.
+pub fn conversation(app: &App, db: &Db, id: ThreadId) -> Result<Thread> {
+    let early = || app.prepared.lock().get(&id).map(|prepared| prepared.thread.clone());
+    db.find(id)?.or_else(early).ok_or_else(|| Error::missing("conversation", id))
 }
 
 pub fn take_one(app: &App, thread: ThreadId) -> Option<Prepared> {
@@ -238,6 +245,7 @@ pub fn note(app: &'static App, thread: ThreadId) -> Result<()> {
 /// There will be no such conversation, or it wants another agent.
 pub async fn discard(app: &'static App, thread: ThreadId) {
     let Some(prepared) = take_one(app, thread) else { return };
+    app.mcp.leave(thread);
     let pid = prepared.begun.pid();
     prepared.discard().await;
     let gone = app.write(|tx| {

@@ -8,6 +8,7 @@ mod share;
 
 use crate::{
     core::{Core, Folder, script, sh},
+    problems::problems,
     providers::{alone, describe},
 };
 use api::{
@@ -194,6 +195,8 @@ async fn a_program_signs_someone_in() {
     core.call::<accounts::SignInInput>(input("wrong")).await;
     let failed = core.hear::<Login>(|login| login.state == LoginState::Failed).await;
     assert_eq!((&*failed.output, failed.exit_code), ("Wrong code", Some(3)));
+    let known = problems(&core).await;
+    assert!(known.contains(&("accounts/account.login.failed".into(), Some("signer".into()))), "{known:?}");
 
     core.call::<accounts::SignIn>(of(id)).await;
     core.call::<accounts::SignInInput>(input("right")).await;

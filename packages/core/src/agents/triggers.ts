@@ -3,13 +3,13 @@ import { lstat, readlink, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import {
   AGENT_MAIL_NOTE, AGENT_TRIGGERS_MAX, AGENT_TRIGGER_INCIDENTS_PER_WAKE, AGENT_TRIGGER_WEBHOOK_ROUTE, pullRequestAddress,
-  type AgentMailItem, type AgentTriggerIncident, type RpcEvents, type AgentProfile, type AgentTrigger, type AgentTriggerEvent, type AgentTriggerPrEvent, type RpcParams, type RpcResult, type ThreadId, type Turn,
+  type AgentMailItem, type AgentTriggerIncident, type RpcEvents, type AgentProfile, type AgentTrigger, type AgentTriggerEvent, type AgentTriggerPrEvent, type RpcParams, type RpcResult, type ThreadId,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { incidentsEnabled } from '../incidents.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { newId, newToken } from '../ids.ts';
-import { PATHS_PER_EVENT, TriggerRootProbes, WatchLimitError, watchTriggerFiles } from './trigger-files.ts';
+import { PATHS_PER_EVENT, TriggerRootProbes, WatchLimitError, watchTriggerFiles, type FileTurn } from './trigger-files.ts';
 import { SecretPruner } from './secret-prune.ts';
 import { TriggerSecrets, WEBHOOK_TRIGGER_ID } from './trigger-secrets.ts';
 import { triggerConfig } from './trigger-validation.ts';
@@ -87,6 +87,8 @@ function projectOf(trigger: Pick<AgentTrigger, 'source'>): string | null {
   return 'projectId' in trigger.source ? trigger.source.projectId : null;
 }
 
+const fileTurnKey = (agentId: string, projectId: string) => `${agentId}:${projectId}`;
+
 export class AgentTriggers {
   readonly #core: Core;
   readonly #watches = new Map<string, FileWatch>();
@@ -97,7 +99,8 @@ export class AgentTriggers {
   readonly #pendingTests = new Map<string, PendingWake>();
   readonly #testFiredAt = new Map<string, TestStamp | null>();
   readonly #webhookAt = new Map<string, number | null>();
-  readonly #activeFileTurns = new Map<string, { agentId: string; projectId: string }>();
+  /** The last file-trigger turn of each mochi on each project (`fileTurnKey`). */
+  readonly #fileTurns = new Map<string, { turnId: string; triggerId: string; paths: ReadonlySet<string>; previousEnd: number; end: number | null }>();
   readonly #seenDigests = new Map<string, number>();
   readonly #shutdown = new AbortController();
   readonly #off: () => void;
@@ -116,8 +119,6 @@ export class AgentTriggers {
       if (name === 'project.removed' || name === 'project.added' || name === 'project.updated') {
         const projectId = 'projectId' in payload ? payload.projectId : 'id' in payload ? payload.id : null;
         this.syncWatches(undefined, typeof projectId === 'string' ? projectId : undefined);
-      } else if (name === 'turn.finished') {
-        this.#activeFileTurns.delete((payload as Turn).id);
       } else if (name === 'incidents.changed') {
         this.incidentChanged(payload as RpcEvents['incidents.changed']);
       }
@@ -485,7 +486,7 @@ export class AgentTriggers {
           this.#watchStatus(trigger.id, undefined, undefined);
         },
         failed,
-        suppressed: () => this.#hasActiveFileTurn(trigger.agentId, projectId),
+        fileTurn: () => this.#fileTurn(trigger, projectId),
       }, undefined, {
         realPath: anchor?.realPath ?? undefined,
         allowInitialLink: !fromRetry && anchor === null,
@@ -525,14 +526,16 @@ export class AgentTriggers {
     this.#seenDigests.set(key, now + WEBHOOK_REPLAY_WINDOW_MS);
   }
 
-  #hasActiveFileTurn(agentId: string, projectId: string): boolean {
-    for (const [turnId, entry] of this.#activeFileTurns) {
-      if (entry.agentId !== agentId || entry.projectId !== projectId) continue;
-      const turn = this.#core.journal.getTurn(turnId);
-      if (turn && turn.finishedAt === null) return true;
-      this.#activeFileTurns.delete(turnId);
+  #fileTurn(trigger: AgentTrigger, projectId: string): FileTurn | null {
+    const last = this.#fileTurns.get(fileTurnKey(trigger.agentId, projectId));
+    if (!last || last.end !== null) return null;
+    const turn = this.#core.journal.getTurn(last.turnId);
+    if (!turn || turn.finishedAt !== null) {
+      last.end = turn?.finishedAt ?? Date.now();
+      return null;
     }
-    return false;
+    // The wake of another trigger told this one nothing.
+    return { startedAt: turn.startedAt, previousEnd: last.previousEnd, paths: last.triggerId === trigger.id ? last.paths : new Set() };
   }
 
   #readAnchor(id: string): WatchAnchor | null {
@@ -737,8 +740,11 @@ export class AgentTriggers {
     queue.delete(trigger.id);
     const turnId = attempt?.turn?.id ?? null;
     const outcome = turnId ? 'fired' : held === 'failed' ? 'error' : 'skipped';
-    if (turnId && !wake.test && trigger.source.kind === 'file') {
-      this.#activeFileTurns.set(turnId, { agentId: trigger.agentId, projectId: trigger.source.projectId });
+    if (turnId && !wake.test && trigger.source.kind === 'file' && wake.event.kind === 'file') {
+      const key = fileTurnKey(trigger.agentId, trigger.source.projectId);
+      const previous = this.#fileTurns.get(key);
+      const previousEnd = previous ? previous.end ?? this.#core.journal.getTurn(previous.turnId)?.finishedAt ?? 0 : 0;
+      this.#fileTurns.set(key, { turnId, triggerId: trigger.id, paths: new Set(wake.event.paths), previousEnd, end: null });
     }
     const now = at ?? Date.now();
     const stamp = turnId ? now : null;
@@ -829,7 +835,7 @@ export class AgentTriggers {
     this.#webhookAt.clear();
     this.#pending.clear();
     this.#pendingTests.clear();
-    this.#activeFileTurns.clear();
+    this.#fileTurns.clear();
     this.#seenDigests.clear();
   }
 }

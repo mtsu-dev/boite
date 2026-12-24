@@ -6,7 +6,7 @@
 use crate::{App, error::log, router::Routes};
 use api::trace::{KeepAwake, Vigil};
 use host::Awake;
-use std::{env, time::Duration};
+use std::{env, mem::replace, time::Duration};
 use tokio::{
     sync::watch,
     time::{sleep, timeout},
@@ -45,12 +45,18 @@ pub fn start(app: &'static App) {
         return;
     }
     tokio::spawn(async move {
+        let mut is_refused = false;
         while wanted.wait_for(|wanted| *wanted).await.is_ok() {
             let Some(mut awake) = Awake::hold().await else {
-                log!("this machine refuses to be kept awake: it may fall asleep while agents work");
+                if !replace(&mut is_refused, true) {
+                    log!("this machine refuses to be kept awake: it may fall asleep while agents work");
+                }
                 vigil.send_replace(Vigil { held: false, available: false });
-                return;
+                // Asked again with the next work, or once the person turned it off and on.
+                let _ = wanted.wait_for(|wanted| !wanted).await;
+                continue;
             };
+            is_refused = false;
             vigil.send_replace(Vigil { held: true, available: true });
             tokio::select! {
                 () = rested(&mut wanted) => {}

@@ -17,8 +17,8 @@ pub use view::View;
 use crate::error::{Error, Result, log};
 use anyhow::{Context, ensure};
 use api::{Json, Time};
-use parking_lot::Mutex;
-use rusqlite::{Connection, OptionalExtension, Params, config::DbConfig, types::FromSql};
+use parking_lot::{Mutex, MutexGuard};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, config::DbConfig, types::FromSql};
 use serde::de::DeserializeOwned;
 use std::{
     fs,
@@ -27,6 +27,7 @@ use std::{
     thread,
     time::Duration,
 };
+use tokio::task::block_in_place;
 
 /// What makes a journal, in order: the first step from nothing, each other from the version before it. Once a person
 /// lives on this core, none of them changes any more: a new shape is one more file at the end, an `include_str!` each,
@@ -34,21 +35,6 @@ use std::{
 const STEPS: &[&str] = &[
     // One a line, which they also count on.
     include_str!("schema.sql"),
-    include_str!("wakers.sql"),
-    include_str!("shelved.sql"),
-    include_str!("names.sql"),
-    include_str!("panel_apps.sql"),
-    include_str!("contacts.sql"),
-    include_str!("letters.sql"),
-    include_str!("requests.sql"),
-    include_str!("doors.sql"),
-    include_str!("native.sql"),
-    include_str!("desk.sql"),
-    include_str!("mailboxes.sql"),
-    include_str!("chats.sql"),
-    include_str!("spent.sql"),
-    include_str!("afar.sql"),
-    include_str!("shared.sql"),
 ];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
@@ -57,6 +43,8 @@ pub const VERSION: usize = STEPS.len();
 const SPARE: i64 = 4096;
 const PIECE: i64 = 1024;
 const PAUSE: Duration = Duration::from_millis(50);
+/// How long whoever asks for something waits while another program holds the journal.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 pub struct Store {
     path: PathBuf,
@@ -94,6 +82,16 @@ impl Store {
         if let Some(wrote) = self.wrote.get() {
             let _ = wrote.try_send(());
         }
+    }
+
+    /// The journal, for one change after the other. Whoever asks for one does not wait for ever behind one that waits.
+    fn writer(&self, is_asked: bool) -> Result<MutexGuard<'_, Db>> {
+        if let Some(db) = self.writer.try_lock() {
+            return Ok(db);
+        }
+        block_in_place(|| {
+            if is_asked { self.writer.try_lock_for(2 * PATIENCE).ok_or_else(held) } else { Ok(self.writer.lock()) }
+        })
     }
 
     pub fn reader(&self) -> Result<Db> {
@@ -172,16 +170,22 @@ fn undo(path: &Path, steps: &[&str]) -> Result<()> {
     Ok(migrate(&Db::open(path, "")?, steps)?)
 }
 
+fn held() -> Error {
+    Error::Unavailable("The journal of Boite is busy. Another program may hold it: try again in a moment.".into())
+}
+
 /// A connection, for reading.
 pub struct Db(Connection);
 
 impl Db {
     fn open(path: &Path, settings: &str) -> Result<Self> {
         let db = Connection::open(path)?;
-        db.busy_timeout(Duration::from_secs(5))?;
+        db.busy_timeout(PATIENCE)?;
         // The last to close would move the log into the file, wherever that leads.
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         db.set_prepared_statement_cache_capacity(128);
+        // A change of more than 64 KiB would open a file to undo it from, and some disks wait for each one.
+        db.execute_batch("PRAGMA temp_store = MEMORY;")?;
         db.execute_batch(settings)?;
         Ok(Self(db))
     }
@@ -192,6 +196,33 @@ impl Db {
         let db = Self::open(Path::new(":memory:"), "").unwrap();
         migrate(&db, STEPS).unwrap();
         db
+    }
+
+    /// Begins a change. While another program holds the journal, the other tasks of this thread go on, and what the core
+    /// does by itself, such as a turn that runs, waits for as long as that lasts: it has written nothing yet. Says whether
+    /// it had to wait.
+    fn begin(&self, is_asked: bool) -> Result<bool> {
+        let begin = || match self.0.execute_batch("BEGIN IMMEDIATE") {
+            Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => Ok(false),
+            begun => begun.map(|()| true),
+        };
+        self.0.busy_timeout(Duration::ZERO)?;
+        let begun = begin();
+        self.0.busy_timeout(PATIENCE)?;
+        if begun? {
+            return Ok(false);
+        }
+        if block_in_place(begin)? {
+            return Ok(true);
+        }
+        if is_asked {
+            return Err(held());
+        }
+        log!(Error, "journal: another program holds it, and what this core does waits for that to end");
+        block_in_place(|| {
+            while !begin()? {}
+            Ok(true)
+        })
     }
 
     fn checkpoint(&self) -> Result<()> {
@@ -276,6 +307,18 @@ mod tests {
     /// What `store` says of itself: its version, and the words in it.
     fn told(db: &Db) -> (usize, Vec<String>) {
         (version(&db.0).unwrap(), db.all("SELECT * FROM said", [], |row| row.get(0)).unwrap())
+    }
+
+    #[test]
+    fn nothing_is_put_aside_on_the_disk() {
+        let folder = std::env::temp_dir().join(format!("boite-aside-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let store = Store::open(&folder.join("journal")).unwrap();
+        let place = |db: &Db| db.one::<i64>("PRAGMA temp_store", []).unwrap();
+        let (writer, reader) = (place(&store.writer.lock()), place(&store.reader().unwrap()));
+        assert_eq!((writer, reader), (Some(2), Some(2)));
+        drop(store);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

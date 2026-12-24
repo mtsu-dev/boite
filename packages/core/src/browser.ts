@@ -49,7 +49,7 @@ import { RemoteDrive, type StreamHandle, type StreamPeer } from './browser/remot
 import { shrunkScreenshot } from './browser/shrink.ts';
 import type { Engine, Tab } from './browser/types.ts';
 import { SETTLED_VIEWPORT_SCRIPT } from './browser/scripts.ts';
-import { screenTurns, takeTurn } from './browser/frames.ts';
+import { raised, screenTurns, takeTurn } from './browser/frames.ts';
 import { givenBack, setAppearance, setViewport } from './browser/view-settings.ts';
 import { automate, awaitDocument, documentToken, PAGE_ACTIONS, settleLoaded } from './browser/automation.ts';
 import { pageFrames } from './browser/page-frames.ts';
@@ -742,11 +742,11 @@ export class AgentBrowser {
         refuseConsolePicture(tab.url);
         // The core's own browser draws at `renderScale()`: its picture is given at the page's size (`shrink.ts`).
         // A page that cannot shrink it gets Chromium's own scaled capture; the desktop app's webview is left as its display draws it.
-        const shrunk = tab.engine.hosted ? null : await this.#screen(tab, () => shrunkScreenshot((method, params) => this.#send(tab, method, params))).catch(() => null);
+        const shrunk = tab.engine.hosted ? null : await this.#screen(tab, raised(tab, () => shrunkScreenshot((method, params) => this.#send(tab, method, params)))).catch(() => null);
         // The page may have moved to the console while it was taken: the picture is checked against where the tab is now.
         if (shrunk) { refuseConsolePicture(tab.url); return { tabId: tab.id, screenshot: { mime: 'image/png', base64: shrunk } }; }
         const clip = tab.engine.hosted ? null : await this.#evaluate(tab, '({x:scrollX,y:scrollY,width:innerWidth,height:innerHeight,scale:1/(devicePixelRatio||1)})', 5000).catch(() => null) as Record<string, number> | null;
-        const shot = await this.#screen(tab, () => this.#send(tab, 'Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, ...(clip ? { clip } : {}) }), clip !== null) as { data?: string };
+        const shot = await this.#screen(tab, raised(tab, () => this.#send(tab, 'Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, ...(clip ? { clip } : {}) })), clip !== null) as { data?: string };
         if (typeof shot.data !== 'string') throw refused('the browser did not return a PNG screenshot');
         refuseConsolePicture(tab.url);
         return { tabId: tab.id, screenshot: { mime: 'image/png', base64: shot.data } };
@@ -779,7 +779,7 @@ export class AgentBrowser {
         tab.discarded = false;
         const recorder = new TabRecorder(tab.engine.cdp, tab.sessionId, this.#machine, () => consolePage(tab.url));
         tab.recorder = recorder;
-        try { await this.#screen(tab, () => recorder.start(action.frameRate ?? DEFAULT_BROWSER_RECORDING_FRAME_RATE, action.codec ?? DEFAULT_BROWSER_RECORDING_CODEC)); }
+        try { await this.#screen(tab, raised(tab, () => recorder.start(action.frameRate ?? DEFAULT_BROWSER_RECORDING_FRAME_RATE, action.codec ?? DEFAULT_BROWSER_RECORDING_CODEC))); }
         catch (error) { if (tab.recorder === recorder) tab.recorder = null; throw refused(error instanceof Error ? error.message : String(error)); }
         return done();
       }

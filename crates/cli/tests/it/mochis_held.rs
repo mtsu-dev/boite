@@ -23,7 +23,7 @@ impl Core {
     }
 
     /// The settings of a mochi as they are, with one of them other.
-    async fn settings(&self, id: MochiId, change: impl FnOnce(&mut Value)) -> Value {
+    pub async fn settings(&self, id: MochiId, change: impl FnOnce(&mut Value)) -> Value {
         let mut config = json!(self.call::<GetConfig>(MochiParams { agent_id: id }).await);
         change(&mut config);
         let revision = snapshot(self).await.profiles.iter().find(|profile| profile.id == id).map(|own| own.revision);

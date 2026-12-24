@@ -23,11 +23,11 @@ mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use chosen::{Chosen, choose_for, profile};
-pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
+pub use ends::{ended, not_woken, recover, settle, unfollowed, wakes_by, work_ended};
 pub use guide::{guide, is_wanted, reminder};
-pub use models::{known, levels};
+pub use models::{known, known_deep, levels};
 pub use over::{back, keep, look, sweep};
-pub use pause::{go_on, left, let_read, stopped, take_up, unpause, wrote_since};
+pub use pause::{cut, go_on, is_let_be, left, let_read, stopped, take_up, unpause, unread, wrote_since};
 pub use spawn::{For, OFF, Ready, Wanted, born, prepare, ready};
 pub use view::{Used, answer, folder, result_ref, settlement, used};
 
@@ -183,9 +183,14 @@ fn put_config(tx: &mut Tx, root: ThreadId, config: &Config) -> Result<()> {
     contacts::team_changed(tx, root)
 }
 
-/// Takes over what a conversation of the core before this one has as a parent, and as a child.
+/// Takes over what a conversation of the core before this one has as a parent, and as a child. Its team waits still if a
+/// child that came in first had it [wait](cut).
 pub fn take_over(tx: &mut Tx, id: ThreadId, config: Option<Config>, given: Option<Given>) -> Result<()> {
+    let waits = paused(tx, id)?.is_some_and(|(by, _)| by == PauseOrigin::Restart);
     config.map_or(Ok(()), |config| config.put(tx, id))?;
+    if waits {
+        pause::pause(tx, id, PauseOrigin::Restart)?;
+    }
     given.map_or(Ok(()), |given| given.put(tx, id))
 }
 
@@ -267,10 +272,18 @@ fn any_child(db: &Db, root: ThreadId, is_so: impl Fn(&Thread) -> bool) -> Result
     Ok(false)
 }
 
-/// Whether an agent is not to be woken by its team.
+/// Whether somebody here still works for a conversation, which has more to say then. Nobody waits for a pass of a mochi.
+pub fn is_awaiting(db: &Db, root: ThreadId) -> Result<bool> {
+    let children = "WHERE parent = ?1 AND NOT archived AND NOT EXISTS
+                      (SELECT 1 FROM documents WHERE id = 'child/' || threads.id AND documents.data ->> 'pass')";
+    Ok(db.rows::<Thread>(children, [root])?.iter().any(is_at_work))
+}
+
+/// Whether an agent is not to be told what its team wrote. After a restart it hears it once somebody has it work.
 pub fn is_held(db: &Db, reader: &Thread) -> Result<bool> {
-    let config = Config::of(db, reader.parent_thread_id.unwrap_or(reader.id))?;
-    Ok(config.paused || !config.enabled)
+    let Config { enabled, paused, paused_by, .. } = Config::of(db, reader.parent_thread_id.unwrap_or(reader.id))?;
+    let hears = paused_by == Some(PauseOrigin::Restart) && reader.status == ThreadStatus::Running;
+    Ok(paused && !hears || !enabled)
 }
 
 /// Writes a letter and has it read, as soon as its reader can.

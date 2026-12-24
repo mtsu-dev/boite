@@ -7,7 +7,7 @@ use crate::{
 };
 use std::{
     collections::{HashMap, VecDeque},
-    io,
+    env, io,
     mem::take,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     process,
@@ -33,7 +33,8 @@ use windows_sys::{
             },
             Threading::{
                 GetExitCodeProcess, GetProcessIoCounters, GetProcessTimes, INFINITE, IO_COUNTERS, OpenProcess,
-                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
+                PROCESS_NAME_NATIVE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+                QueryFullProcessImageNameW, TerminateProcess,
             },
         },
     },
@@ -119,7 +120,10 @@ impl Told {
     }
 
     pub fn running(&self) -> Vec<Process> {
-        lock(&self.heard).running.values().map(|known| known.process(false)).collect()
+        let running = &mut lock(&self.heard).running;
+        running.values_mut().for_each(Known::read);
+        running.retain(|_, known| !known.is_console());
+        running.values().map(|known| known.process(false)).collect()
     }
 
     /// Those that ended since this was last asked.
@@ -153,13 +157,18 @@ impl Heard {
             JOB_OBJECT_MSG_NEW_PROCESS => {
                 self.keeper.iter().for_each(|(keeper, whose)| keeper.enter(pid, whose));
                 // One that ended before it could be opened is one nobody can say anything about.
-                let Some(known) = Known::open(pid) else { return };
+                let Some(known) = Known::open(pid).filter(|known| !known.is_console()) else { return };
                 self.kin.insert(pid, Arc::new(known.kin(&self.kin)));
                 self.running.insert(pid, known);
             }
             JOB_OBJECT_MSG_EXIT_PROCESS | JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS => {
                 self.keeper.iter().for_each(|(keeper, _)| keeper.leave(pid));
-                let Some(process) = self.running.remove(&pid).map(|known| known.process(true)) else { return };
+                let Some(mut known) = self.running.remove(&pid) else { return };
+                known.read();
+                if known.is_console() {
+                    return;
+                }
+                let process = known.process(true);
                 if let (Some(kin), Some(Ended { at, code })) = (self.kin.get(&pid), process.ended) {
                     let _ = kin.ended.set((code, at));
                 }
@@ -202,15 +211,24 @@ impl Known {
         // Six words, of which the last is the number of the parent.
         let mut basic = [0_usize; 6];
         known.first.parent = known.ask(ProcessBasicInformation, &mut basic).map(|()| basic[5] as u32);
-        known.first.program = known.program();
-        // The length of a text in bytes, its address, then the text.
-        let mut line = vec![0_usize; 8 << 10];
-        known.first.line = known.ask(ProcessCommandLineInformation, &mut line).map(|()| {
-            let halves =
-                line[2..].iter().flat_map(|word| (0..size_of::<usize>() / 2).map(move |at| (word >> (16 * at)) as u16));
-            String::from_utf16_lossy(&halves.take((line[0] & 0xffff) / 2).collect::<Vec<_>>())
-        });
+        known.read();
         Some(known)
+    }
+
+    /// Reads its file and its command line, unless they are known. A job tells of a process before all of that is
+    /// written.
+    fn read(&mut self) {
+        if self.first.program.is_empty() {
+            self.first.program = self.program();
+        }
+        if self.first.line.is_none() {
+            self.first.line = self.line();
+        }
+    }
+
+    /// Whether it is what Windows gives a program whose output is read: nobody started that one.
+    fn is_console(&self) -> bool {
+        is_console(&self.first.program, self.first.line.as_deref())
     }
 
     fn ask(&self, class: i32, answer: &mut [usize]) -> Option<()> {
@@ -222,13 +240,28 @@ impl Known {
         (status >= 0).then_some(())
     }
 
+    /// As the kernel writes it for one that only starts or that is over: its path has no letter then.
     fn program(&self) -> String {
-        let mut name = wide(&"\0".repeat(1023));
-        let mut length = name.len() as u32;
-        // SAFETY: the system writes no more than the length it is given, and says how much that was.
-        let named =
-            unsafe { QueryFullProcessImageNameW(self.handle.as_raw_handle(), 0, name.as_mut_ptr(), &raw mut length) };
-        String::from_utf16_lossy(&name[..if named == 0 { 0 } else { length as usize }])
+        let named = |form| {
+            let mut name = wide(&"\0".repeat(1023));
+            let mut length = name.len() as u32;
+            let handle = self.handle.as_raw_handle();
+            // SAFETY: the system writes no more than the length it is given, and says how much that was.
+            let is_named = unsafe { QueryFullProcessImageNameW(handle, form, name.as_mut_ptr(), &raw mut length) } != 0;
+            is_named.then(|| String::from_utf16_lossy(&name[..length as usize]))
+        };
+        named(PROCESS_NAME_WIN32).or_else(|| named(PROCESS_NAME_NATIVE)).unwrap_or_default()
+    }
+
+    fn line(&self) -> Option<String> {
+        // The length of a text in bytes, its address, then the text.
+        let mut line = vec![0_usize; 8 << 10];
+        self.ask(ProcessCommandLineInformation, &mut line)?;
+        let halves =
+            line[2..].iter().flat_map(|word| (0..size_of::<usize>() / 2).map(move |at| (word >> (16 * at)) as u16));
+        let line = String::from_utf16_lossy(&halves.take((line[0] & 0xffff) / 2).collect::<Vec<_>>());
+        // Its length is there before its text.
+        (!line.trim_matches('\0').is_empty()).then_some(line)
     }
 
     /// What those it starts will know of it, among all that are `known`.
@@ -272,6 +305,23 @@ impl Known {
     }
 }
 
+/// Of one that just started, only its `line` may say so: that starts the file of the system, whole.
+fn is_console(program: &str, line: Option<&str>) -> bool {
+    let program = program.to_lowercase();
+    if !program.is_empty() {
+        return [r"\conhost.exe", r"\openconsole.exe"].iter().any(|name| program.ends_with(name));
+    }
+    let line = line.unwrap_or_default().trim_start();
+    let file = match line.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next(),
+        None => line.split_whitespace().next(),
+    };
+    let file = file.unwrap_or_default().to_lowercase();
+    let file = file.strip_prefix(r"\??\").or(file.strip_prefix(r"\\?\")).unwrap_or(&file);
+    let system = env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
+    file.strip_prefix(&*system) == Some(r"\system32\conhost.exe")
+}
+
 /// Tenths of a microsecond.
 fn tenths(time: FILETIME) -> u64 {
     u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)
@@ -310,5 +360,23 @@ pub fn end_process(pid: u32) {
         if !process.is_null() {
             TerminateProcess(OwnedHandle::from_raw_handle(process).as_raw_handle(), 9);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_console_is_told_by_its_file_or_by_all_it_was_started_with() {
+        assert!(is_console(r"C:\Windows\System32\OpenConsole.exe", None));
+        assert!(is_console("", Some(r"\??\C:\Windows\system32\conhost.exe 0x4")));
+        assert!(is_console("", Some(r#""C:\Windows\System32\conhost.exe" 0x4"#)));
+        // A program that has the name in it is one that somebody started.
+        assert!(!is_console(r"C:\bun\bun.exe", Some("conhost.exe 0x4")));
+        assert!(!is_console("", Some(r"C:\Tools\conhost.exe helpers\worker.exe --run")));
+        assert!(!is_console("", Some(r"C:\Windows\System32\conhost.exe.bak\worker.exe")));
+        assert!(!is_console("", Some(r#""C:\Windows\System32\conhost.exe tools\worker.exe" --run"#)));
+        assert!(!is_console("", None));
     }
 }

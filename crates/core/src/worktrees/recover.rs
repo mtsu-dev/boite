@@ -84,7 +84,8 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
 /// when the folder is not there.
 pub fn present(app: &'static App, id: ThreadId) -> Result<()> {
     let thread = app.read(|view| view.find::<Thread>(id))?;
-    match thread.filter(|thread| !thread.archived && !Path::new(&thread.cwd).is_dir()) {
+    let works_here = |thread: &Thread| !thread.archived && !moves::is_locked(thread);
+    match thread.filter(|thread| works_here(thread) && !Path::new(&thread.cwd).is_dir()) {
         Some(_) => Handle::current().block_on(ready(app, id, None)).map(drop),
         None => Ok(()),
     }
@@ -137,7 +138,7 @@ fn unfit(thread: ThreadId, field: &str, expected: &str, message: impl Into<Strin
 
 fn movable(db: &Db, id: ThreadId) -> Result<Thread> {
     let thread = db.get::<Thread>(id)?;
-    moves::refuse_leaving(&thread)?;
+    moves::refuse_locked(&thread)?;
     let wrong = |expected: &str, message: &str| Err(unfit(id, "threadId", expected, message));
     if thread.archived {
         return wrong(

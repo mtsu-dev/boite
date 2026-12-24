@@ -3,7 +3,7 @@
 //! One leaves in the change that makes a turn of it, under its own id: a client that sent it as well, or a core that
 //! stopped in between, makes one turn of it. One that cannot leave stays, says why, and holds those behind it.
 
-use super::{attached, find, key_of, save};
+use super::{attached, find, key_of, launch::find_folder, save};
 use crate::{
     attachments::place_all,
     error::{Error, Result, refuse},
@@ -16,12 +16,15 @@ use api::{
     accounts::{Account, AccountStatus},
     activity::{SetActivityParams, Typed},
     composer::{Choice, Input, Key, Queued, Request, Section, Value},
-    messages::{Attachment, SentFrom},
+    messages::{Attachment, Kind, SentFrom},
     projects::Project,
     threads::{Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
-use std::{fmt::Display, path::PathBuf};
+use std::{
+    fmt::Display,
+    path::{Path, PathBuf},
+};
 
 /// In the words of `COMPACTION_FAILED` in `packages/contracts/src/composer.ts`, which the clients look for.
 const COMPACTION_FAILED: &str = "The compaction before this message failed; send it as is or compact again.";
@@ -54,13 +57,15 @@ pub fn drop_sent(db: &Db, key: &Key, input: &mut Input) -> Result<()> {
 }
 
 /// Says on each prompt what it is for, if its client did not: the person may choose something else before it leaves.
+/// One of a terminal, which chose nothing, runs on what its conversation is on by then.
 pub fn choose(tx: &Tx, key: &Key, value: &mut Value) -> Result<()> {
-    let of_thread = |id: ThreadId| tx.find::<Thread>(id).map(|thread| thread.map(chosen));
     for item in &mut value.input.queued {
-        if item.choice.is_none() {
+        let from_terminal = item.id.starts_with("cli_")
+            || item.request.as_ref().is_some_and(|request| item.id == turns::request_in(&key.id, &request.id));
+        if item.choice.is_none() && !from_terminal {
             let written = choice(item).or(value.choice.as_ref().and_then(Option::as_ref)).cloned();
             item.choice = match (written, key.section, key.id.parse()) {
-                (None, Section::Inputs, Ok(thread)) => of_thread(thread)?,
+                (None, Section::Inputs, Ok(thread)) => tx.find::<Thread>(thread)?.map(chosen),
                 (written, ..) => written,
             };
         }
@@ -71,12 +76,6 @@ pub fn choose(tx: &Tx, key: &Key, value: &mut Value) -> Result<()> {
 fn chosen(thread: Thread) -> Choice {
     let Thread { provider_id, account_id, permission_mode, model, effort, speed, .. } = thread;
     Choice { provider_id, account_id, permission_mode, model, effort, speed: Some(speed) }
-}
-
-/// Whether a prompt waits that did not before.
-pub fn is_longer(before: Option<&Value>, value: &Value) -> bool {
-    let known = |id: &str| before.is_some_and(|before| before.input.queued.iter().any(|item| item.id == id));
-    value.input.queued.iter().any(|item| !known(&item.id))
 }
 
 /// A person wants the first prompt to go as it is, if it still is the one they saw.
@@ -98,11 +97,13 @@ pub fn insist(value: &mut Value, seen: Option<&str>) -> bool {
 /// A conversation is free: its next prompts leave, unless they could only fail one after the other.
 pub fn next(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(row) = tx.find::<Thread>(thread)?.filter(|row| !is_held(row)) else { return Ok(()) };
-    if row.recovery.is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit) {
-        return hold(tx, key_of(thread), "The usage limit of this account was reached. Send it again once it is back.");
-    }
     let record = find(tx, key_of(thread))?;
     let account = head(record.value.as_ref()).and_then(choice).map_or(row.account_id, |choice| choice.account_id);
+    let limit = row.recovery.filter(|recovery| recovery.kind == RecoveryKind::UsageLimit);
+    let used_up = limit.map(|limit| tx.get::<Turn>(limit.turn_id)).transpose()?;
+    if used_up.is_some_and(|turn| turn.execution.account_id == account) {
+        return hold(tx, key_of(thread), "The usage limit of this account was reached. Send it again once it is back.");
+    }
     if tx.find::<Account>(account)?.is_some_and(|account| account.status == AccountStatus::Unauthenticated) {
         return hold(tx, key_of(thread), "This account is signed out. Sign in again, then send it.");
     }
@@ -120,6 +121,10 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(id)? else { return pause(tx, id) };
     let mut record = find(tx, key_of(id))?;
     if head(record.value.as_ref()).is_none() || is_held(&thread) || is_put_away(tx, thread.project_id)? {
+        return Ok(());
+    }
+    if !Path::new(&thread.cwd).is_dir() {
+        find_folder(tx, id);
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
@@ -151,7 +156,7 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
     let made = match Typed::read(&first.text) {
         Some(Err(lacking)) => refuse!("{lacking}"),
         Some(Ok(_)) if !references.is_empty() => refuse!("Activity commands do not accept page references."),
-        Some(Ok(typed)) => begin(tx, thread_id, typed, attachments)?.to_string(),
+        Some(Ok(typed)) => begin(tx, thread_id, typed, attachments, choice(first))?.to_string(),
         None => {
             let said = StartParams {
                 thread_id,
@@ -250,13 +255,19 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
 }
 
 /// Whether the first prompts wait for the end of a turn, and could be told once it is over. One that could not says so
-/// at once, and the turn goes on.
-pub fn is_due(tx: &mut Tx, turn: TurnId) -> Result<bool> {
+/// at once, and the turn goes on. `sees`: the agent of the turn takes pictures.
+pub fn is_due(tx: &mut Tx, turn: TurnId, sees: bool) -> Result<bool> {
     let turn = tx.get::<Turn>(turn)?;
     let mut record = find(tx, key_of(turn.thread_id))?;
     let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
     let Some(first) = head(record.value.as_ref()).filter(|_| !is_asked) else { return Ok(false) };
-    let mut why = turns::refusal(tx, turn.thread_id, choice(first), &attached(tx, &first.attachments)?)?;
+    let files = attached(tx, &first.attachments)?;
+    let mut why = turns::refusal(tx, turn.thread_id, choice(first), &files)?;
+    let on = &turn.execution;
+    let is_same = choice(first).is_none_or(|choice| choice.account_id == on.account_id);
+    if why.is_none() && !sees && is_same && files.iter().any(|file| file.kind == Kind::Image) {
+        why = Some(format!("{} takes no images", tx.app.providers.get(&on.provider_id)?.name));
+    }
     let cwd = PathBuf::from(tx.get::<Thread>(turn.thread_id)?.cwd);
     if why.is_none() && !cwd.is_dir() {
         why = Some(files::gone(turn.thread_id, &cwd).problem().message);
@@ -276,12 +287,18 @@ pub fn catch_up(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 }
 
 /// Sets a goal or a loop, which makes its own turns. Gives the conversation that has it.
-fn begin(tx: &mut Tx, thread_id: ThreadId, typed: Typed, attachments: Vec<Attachment>) -> Result<ThreadId> {
+fn begin(
+    tx: &mut Tx,
+    thread_id: ThreadId,
+    typed: Typed,
+    attachments: Vec<Attachment>,
+    choice: Option<&Choice>,
+) -> Result<ThreadId> {
     let (goal, r#loop) = match typed {
         Typed::Goal(goal) => (Some(Some(goal)), None),
         Typed::Loop(it) => (None, Some(Some(it))),
     };
-    goals::set(tx, SetActivityParams { thread_id, goal, r#loop, attachments })?;
+    goals::set_on(tx, SetActivityParams { thread_id, goal, r#loop, attachments }, choice)?;
     Ok(thread_id)
 }
 

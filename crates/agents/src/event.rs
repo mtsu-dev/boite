@@ -148,7 +148,9 @@ pub enum Event {
     Model(String),
     /// How hard the turn thinks from here on, as it was [asked to](crate::Codec::retune).
     Effort(Option<String>),
-    /// The same for its speed.
+    /// The same before its agent was told what the turn is for, so it starts on it.
+    Begins(Option<String>),
+    /// How fast it works from here on.
     Speed(Option<String>),
     /// It took the permission mode that it was asked to [allow](crate::Codec::allow), or `None` when it did not.
     Mode(Option<PermissionMode>),
@@ -279,7 +281,9 @@ pub enum Failure {
     SignedOut,
     /// Waiting for the plan's limit to reset, at that time in milliseconds when the agent said it.
     Limit { resets_at: Option<i64> },
-    /// The same, for as many milliseconds from now.
+    /// The same of a cap on what is spent. A time in its message is not when that ends.
+    Cap { resets_at: Option<i64> },
+    /// The same as a limit, for as many milliseconds from now.
     LimitFor { millis: i64 },
     /// Trying again in a moment.
     Busy,

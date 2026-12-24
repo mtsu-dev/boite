@@ -37,7 +37,7 @@ pub struct Tx<'a> {
     pub caller: Caller,
     /// The connection that asked for it, if one did.
     pub client: Option<ClientId>,
-    /// When the change is made: one moment for all it writes.
+    /// When the change is made: one moment for all it writes, after what it had to wait for.
     pub now: Time,
     db: &'a Db,
     /// Whether something was written.
@@ -94,7 +94,7 @@ impl App {
         client: Option<ClientId>,
         change: &mut dyn FnMut(&mut Tx) -> Result<()>,
     ) -> Result<()> {
-        let db = self.store.writer.lock();
+        let db = self.store.writer(client.is_some())?;
         let mut tx = Tx {
             app: self,
             caller,
@@ -159,7 +159,9 @@ impl Tx<'_> {
     /// Any other statement. Says how many rows it touched.
     pub fn execute(&mut self, sql: &str, params: impl Params) -> Result<usize> {
         if !self.wrote {
-            self.db.0.execute_batch("BEGIN IMMEDIATE")?;
+            if self.db.begin(self.client.is_some())? {
+                self.now = Time::now();
+            }
             self.wrote = true;
         }
         Ok(self.db.0.prepare_cached(sql)?.execute(params)?)

@@ -1,7 +1,7 @@
 //! What Codex is told, and when: a conversation, its turns, and what changes while one runs.
 
 use super::{Asked, Change, Codex, State, protected, settings};
-use crate::{Command, Out, Prompt, Session};
+use crate::{Command, Event, Out, Prompt, Session};
 use serde_json::{Value, json};
 use std::mem::{discriminant, take};
 
@@ -44,15 +44,9 @@ impl Codex {
 
     /// Tells Codex whatever it can take now.
     pub(super) fn go_on(&mut self, out: &mut Out) {
-        while !self.waiting.is_empty() {
+        while !self.waiting.is_empty() && !self.waits_for_skills() {
             match (&self.state, &self.waiting[0]) {
                 (State::Shut, Command::Prompt(_) | Command::Compact) => return self.open_thread(out),
-                // It may name a skill.
-                (State::Ready, Command::Prompt(prompt))
-                    if prompt.text.trim_start().starts_with('/') && self.skill_lists.0 != self.skill_lists.1 =>
-                {
-                    return;
-                }
                 (State::Opening | State::Starting, _) | (State::Running(_), Command::Prompt(_) | Command::Compact) => {
                     return;
                 }
@@ -80,6 +74,9 @@ impl Codex {
                 // The turn they were for is over.
                 (Command::Steer(prompt), _) => out.untold(&prompt),
                 (Command::Interrupt | Command::Answer { .. }, _) => {}
+            }
+            if self.state == State::Starting && self.session.asked_model().is_none() {
+                out.events.extend(self.served.clone().map(Event::Model));
             }
         }
         self.tune(out);

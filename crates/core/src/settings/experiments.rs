@@ -3,7 +3,7 @@
 use super::apps::{self, App};
 use crate::{
     Caller,
-    error::Result,
+    error::{Result, refuse},
     router::{Ctx, Routes},
     update::VERSION,
 };
@@ -110,6 +110,14 @@ fn is_not_in(first: Build) -> Option<String> {
 /// Whether this build has an experiment.
 pub fn has(id: &str) -> bool {
     EXPERIMENTS.iter().all(|(name, first, _)| *name != id || build(&VERSION) >= *first)
+}
+
+/// Refuses what this build has no part of.
+pub fn refuse_without(id: &str) -> Result<()> {
+    match has_no_switch(id) {
+        Some(why) if !has(id) => refuse!({ "feature": id }, "{why}"),
+        _ => Ok(()),
+    }
 }
 
 pub fn build(version: &str) -> Build {

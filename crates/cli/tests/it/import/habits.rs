@@ -6,14 +6,15 @@ use super::{
     logged,
     next::{MINUTE, all_here},
 };
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, write};
 use api::{
     Time,
     merges::Undo,
-    mochis::{Get, GetParams, Origin, Standing},
+    mochis::{Get, GetBrain, GetParams, Origin, SetRoot, Standing},
     notebooks::{ListTidies, UndoTidy},
     questions::Ask,
 };
+use rusqlite::params;
 use serde_json::json;
 
 #[tokio::test]
@@ -50,6 +51,19 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
     before.keep(&format!("agents:tidy:{id}"), &json!({ "end": 9, "tried": 9, "notes": [night] }));
     let handoff = json!({ "by": "user", "note": "Look at the ink first", "turnId": null });
     before.keep(&format!("agents:handoff:{own}"), &handoff);
+    // The conversation began anew at the second of these, and was made shorter three times since.
+    let sql = "CREATE TABLE message_compactions (message_id TEXT PRIMARY KEY, thread_id, count)";
+    before.db.execute(sql, []).unwrap();
+    for (number, count) in [(11, 4), (12, 0), (13, 2), (14, 1)] {
+        let row = params![format!("msg_{number:020}"), own.to_string(), format!("trn_{:020}", 1), number];
+        let sql = "INSERT INTO messages VALUES (?1, ?2, ?3, 'system', '[]', 'complete', ?4)";
+        before.db.execute(sql, row).unwrap();
+        let sql = "INSERT INTO message_compactions VALUES (?1, ?2, ?3)";
+        before.db.execute(sql, params![format!("msg_{number:020}"), own.to_string(), count]).unwrap();
+    }
+    let began =
+        json!({ "messageId": format!("msg_{:020}", 12), "turnId": format!("trn_{:020}", 1), "at": 12, "by": "user" });
+    before.keep(&format!("history-start:{own}"), &began);
     before.left();
 
     let mut core = Core::start(&folder).await;
@@ -78,8 +92,111 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
     core.turn(own, "and now").await;
     let told = core.last_words(own).await;
     assert!(told.contains("Look at the ink first"), "its new session is told what it was to be told: {told}");
+    assert!(told.contains("compacted 3 times since your last new conversation (1970-01-01)"), "{told}");
     core.stop().await;
     assert!(logged(&folder).contains("1 conversations left the desks of the mochis"));
+}
+
+/// One from before a mochi had a prompt of its own, whose Boite told nothing of that yet or had done so.
+#[tokio::test]
+async fn a_mochi_hears_once_which_instructions_no_longer_reach_it() {
+    for is_told in [false, true] {
+        let folder = Folder::new();
+        let before = Before::in_place(&folder);
+        let own = before.thread(1, 900);
+        let id = a_mochi(&before, own);
+        before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+        let rules = folder.path().join("rules");
+        write(&rules, "AGENTS.md", "Always say please.\n");
+        before.keep("brain", &json!({ "path": rules, "enabled": true }));
+        if is_told {
+            before.keep(&format!("agents:own-prompt:{id}"), &json!({ "turnId": null }));
+        }
+        before.left();
+
+        let mut core = Core::start(&folder).await;
+        core.turn(own, "and now").await;
+        let told = core.last_words(own).await;
+        let file = host::real(rules.join("AGENTS.md")).unwrap();
+        let line = format!("no longer reach you; you work from your own brain. They are in:\n- {}\n", file.display());
+        assert_eq!(told.contains(&line), !is_told, "{told}");
+        core.turn(own, "and then").await;
+        let told = core.last_words(own).await;
+        assert!(told.contains("and then") && !told.contains("no longer reach you"), "{told}");
+        core.stop().await;
+    }
+}
+
+/// Those that its agent found by itself in the folder of its person are named too.
+#[tokio::test]
+async fn a_mochi_hears_of_the_instructions_that_its_agent_read_by_itself() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let own = before.thread(1, 900);
+    a_mochi(&before, own);
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    let claude = "UPDATE agent_entities SET data = json_set(data, '$.selection.providerId', 'claude')";
+    before.db.execute(&format!("{claude} WHERE kind = 'profile'"), []).unwrap();
+    let home = folder.path().join("home").join(".claude");
+    write(&home, "CLAUDE.md", "Always say please.\n");
+    before.left();
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let told = "SELECT data FROM documents WHERE id = 'told/' || ?1";
+    let told = folder.journal().query_row(told, [own], |row| row.get::<_, String>(0)).unwrap();
+    let file = json!(format!("- {}", host::real(home.join("CLAUDE.md")).unwrap().display())).to_string();
+    assert!(told.contains(file.trim_matches('"')), "{told}");
+    core.stop().await;
+}
+
+/// The folder that a person chose for them went to another disk since, and a link stands where it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_mochi_finds_its_folder_behind_a_link() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let own = before.thread(1, 900);
+    let id = a_mochi(&before, own);
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    let [disk, link] = ["disk", "notes"].map(|name| folder.path().join(name));
+    write(&disk, "mochis/pixel/AGENTS.md", "Always say please.\n");
+    std::os::unix::fs::symlink(&disk, &link).unwrap();
+    before.keep("agents:brain-root", &json!(link.join("mochis")));
+    before.keep(&format!("agents:brain-dir:{id}"), &json!("pixel"));
+    before.left();
+
+    let mut core = Core::start(&folder).await;
+    let brain = core.ask::<GetBrain>(json!({ "agentId": id })).await;
+    assert_eq!(brain.instructions, "Always say please.\n");
+    core.turn(own, "and now").await;
+    let told = core.last_words(own).await;
+    assert!(told.contains("Always say please."), "{told}");
+    core.stop().await;
+}
+
+/// It is still the one that they see and can change, and all of them can go back to where they would be without it.
+#[tokio::test]
+async fn the_folder_that_a_person_chose_for_mochis_is_still_chosen() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let id = a_mochi(&before, before.thread(1, 900));
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    write(folder.path(), "notes/pixel/AGENTS.md", "Always say please.\n");
+    let notes = host::real(folder.path().join("notes")).unwrap();
+    before.keep("agents:brain-root", &json!(notes));
+    before.keep(&format!("agents:brain-dir:{id}"), &json!("pixel"));
+    before.left();
+
+    let core = Core::start(&folder).await;
+    let root = core.call::<Get>(GetParams::default()).await.brain_root;
+    assert_eq!((&*root.path, root.custom), (notes.to_str().unwrap(), true));
+    let root = core.ask::<SetRoot>(json!({ "path": null })).await;
+    let brain = core.ask::<GetBrain>(json!({ "agentId": id })).await;
+    assert!(!root.custom && brain.path.starts_with(&root.path), "{}", brain.path);
+    assert_eq!(brain.instructions, "Always say please.\n");
+    assert!(!notes.join("pixel").exists());
+    core.stop().await;
 }
 
 /// The one that it was made of is as it was, and has what came on the desk since.

@@ -59,8 +59,10 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
         always::forget(tx, thread.id)?;
     }
     tx.put(&thread)?;
-    if has_moved {
+    if (thread.account_id, &thread.model) != (before.account_id, &before.model) {
         turns::moved(tx, &thread)?;
+    }
+    if has_moved {
         turns::chosen(tx, &before, &thread)?;
     }
     let thread = tx.get::<Thread>(thread.id)?;

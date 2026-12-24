@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { connect } from '../src/client.ts';
-import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 // A wait a failed test leaves behind must not settle into a later test: bun
 // fails whatever test runs when a stray rejection or throw lands, and that
@@ -55,4 +56,25 @@ test('a core that goes away rejects a pending event wait at once', async () => {
   await wait;
   expect((caught as Error).message).toStartWith('the socket closed');
   expect(Date.now() - started).toBeLessThan(4000);
+});
+
+test('a machine that stands still takes no more than a second from a wait, and a wait still ends at its limit', async () => {
+  const h = await startTestCore(); cores.push(h);
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  let ready = false;
+  const event = client.next('thread.updated', thread => thread.id === threadId && thread.title === 'Later', 2_500);
+  const condition = waitFor(() => ready, 2_500);
+  const renamed = client.call('threads.update', { threadId, title: 'Later' });
+  setTimeout(() => setTimeout(() => { ready = true; }, 50), 50);
+  // Nothing in this process runs for longer than either wait may last.
+  Bun.sleepSync(3_000);
+  expect((await event).title).toBe('Later');
+  await condition;
+  await renamed;
+
+  const started = performance.now();
+  expect(await thrown(waitFor(() => false, 300))).toThrow('timed out waiting for a condition');
+  expect(await thrown(client.next('turn.finished', undefined, 300))).toThrow('timed out waiting for turn.finished');
+  expect(performance.now() - started).toBeGreaterThanOrEqual(598);
 });

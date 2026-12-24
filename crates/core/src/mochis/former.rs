@@ -11,7 +11,7 @@ pub use super::{
     tidy::Nights,
 };
 
-use super::{Mochi, state};
+use super::{Mochi, state, told};
 use crate::{
     error::Result,
     store::{Document, Tx},
@@ -29,6 +29,8 @@ pub struct Habits {
     pub spotted: Option<Spotted>,
     /// How many of its turns its person has yet to read.
     pub unread: u32,
+    /// What it hears once of the instructions that no longer reach it.
+    pub left_out: Option<String>,
 }
 
 impl Habits {
@@ -39,6 +41,7 @@ impl Habits {
         self.merged.map_or(Ok(()), |merged| merged.put(tx, id))?;
         self.answers.map_or(Ok(()), |answers| answers.take_over(tx, thread))?;
         self.session.map_or(Ok(()), |session| session.take_over(tx, thread))?;
+        self.left_out.map_or(Ok(()), |left_out| told::once(tx, thread, left_out))?;
         self.spotted.map_or(Ok(()), |spotted| spotted.put(tx, thread))?;
         state::take_over(tx, thread, self.unread)
     }

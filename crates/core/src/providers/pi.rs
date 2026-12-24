@@ -1,9 +1,12 @@
 //! The files of pi. Boite says what its conversations are called and in which folder each is written, so it also finds
 //! where to go on from, and can copy one up to there.
 
+mod start;
+
 use super::{Provider, models};
 use crate::{
     App,
+    accounts::share::{PI, read_by_pi},
     disk::write_private,
     error::Result,
     files::modified,
@@ -12,11 +15,15 @@ use crate::{
     token,
 };
 use agents::{
-    Compaction, Env, Session,
-    pi::{file, models::vendor},
+    Compaction, Env, Protocol, Session,
+    pi::{
+        file::{self, Resumed},
+        models::vendor,
+    },
 };
 use api::{Time, accounts::Account, settings::CompactionPolicy, threads::Thread};
 use serde_json::json;
+use start::Settings;
 use std::{
     env, fs,
     io::{Read, Seek, SeekFrom},
@@ -30,8 +37,7 @@ const MODELS: &str = "models.json";
 
 /// What a conversation of pi starts with, besides what each agent does.
 pub fn complete(app: &App, db: &Db, thread: &Thread, account: &Account, session: &mut Session) -> Result<()> {
-    let folder = account.isolation_dir.as_ref().map_or_else(|| app.dir.clone(), PathBuf::from);
-    let kept = folder.join(CONVERSATIONS).join(thread.id.to_string());
+    let kept = conversations(app, account).join(thread.id.to_string());
     if !session.private {
         fs::create_dir_all(&kept)?;
     }
@@ -40,6 +46,42 @@ pub fn complete(app: &App, db: &Db, thread: &Thread, account: &Account, session:
     session.name = session.resume.is_none().then(|| agents::uuid('4'));
     session.compaction = background(compaction(&settings(db)?, thread));
     Ok(())
+}
+
+/// Where all those of an account are.
+fn conversations(app: &App, account: &Account) -> PathBuf {
+    account.isolation_dir.as_ref().map_or_else(|| app.dir.clone(), PathBuf::from).join(CONVERSATIONS)
+}
+
+/// What pi goes on with in a conversation, from where it goes on. `None` where it starts anew.
+pub fn resumed(app: &App, account: &Account, thread: &Thread) -> Option<Resumed> {
+    let path = find(&conversations(app, account), thread.session_id.as_deref()?)?;
+    file::resumed(&fs::read_to_string(path).ok()?, &as_pi_sees(&thread.cwd), thread.session_resume_at.as_deref())
+}
+
+/// What tells which model a new conversation takes in a folder, unless only pi can tell.
+pub fn starts_with(provider: &Provider, own: &Env, cwd: &str) -> Option<Settings> {
+    let folder = as_pi_sees(cwd);
+    Settings::read(&provider.profile.launch.args, &agent_folder(own, &folder), &folder)
+}
+
+/// Whether nothing but its arguments tells pi which model to run where it lists them.
+pub fn is_free(app: &App, provider: &Provider, account: &Account) -> bool {
+    let own = provider.env(account.isolation_dir.as_deref());
+    let told = || starts_with(provider, &own, &app.dir.join("empty").to_string_lossy());
+    provider.protocol == Some(Protocol::Pi) && told().is_some_and(|told| told.is_named || told.say_nothing())
+}
+
+/// The folders whose files tell pi what to run.
+pub fn told_in(provider: &Provider, account: &Account, cwd: &str) -> [PathBuf; 2] {
+    let own = provider.env(account.isolation_dir.as_deref());
+    [Path::new(cwd).join(".pi"), agent_folder(&own, Path::new(cwd))]
+}
+
+/// A folder as a program that starts there has it: only Windows leaves it as it was named.
+fn as_pi_sees(cwd: &str) -> PathBuf {
+    let real = if cfg!(windows) { None } else { host::real(cwd).ok() };
+    real.unwrap_or_else(|| cwd.into())
 }
 
 /// Who serves the model, as far as the list of its account tells, and which of its own files pi is to have read.
@@ -64,14 +106,11 @@ pub fn changed(own: &Env, cwd: &str, then: Time) -> bool {
 
 /// Where pi has the settings of an account.
 fn agent_folder(own: &Env, cwd: &Path) -> PathBuf {
-    const VARIABLE: &str = "PI_CODING_AGENT_DIR";
-    let home = env::home_dir().unwrap_or_default();
-    let set = own.iter().rev().find(|(name, _)| name == VARIABLE).map(|(_, value)| value.clone());
-    let set = set.unwrap_or_else(|| env::var(VARIABLE).ok()).filter(|folder| !folder.is_empty());
-    match set.as_deref() {
-        None => home.join(".pi").join("agent"),
-        Some("~") => home,
-        Some(folder) => folder.strip_prefix("~/").map_or_else(|| cwd.join(folder), |rest| home.join(rest)),
+    let set = own.iter().rev().find(|(name, _)| name == PI).map(|(_, value)| value.clone());
+    let set = set.unwrap_or_else(|| env::var(PI).ok()).filter(|folder| !folder.is_empty());
+    match set {
+        None => env::home_dir().unwrap_or_default().join(".pi").join("agent"),
+        Some(folder) => cwd.join(read_by_pi(&folder)),
     }
 }
 
@@ -155,12 +194,14 @@ mod tests {
     fn a_list_is_no_longer_that_of_a_file_that_changed() {
         let folder = env::temp_dir().join(format!("boite-pi-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
-        let own = |at: &str| vec![("PI_CODING_AGENT_DIR".to_string(), Some(at.to_string()))];
+        let own = |at: &str| vec![(PI.to_string(), Some(at.to_string()))];
         let at = |then: i64| changed(&own(folder.to_str().unwrap()), "/", Time(then));
         assert!(!at(0), "it has no file");
         fs::write(folder.join(MODELS), "{}").unwrap();
         assert_eq!((at(0), at(i64::MAX)), (true, false));
         assert!(changed(&own("here"), "/", Time(i64::MAX)), "each folder has its own");
+        let address = format!("file://{}", folder.to_str().unwrap());
+        assert!(!changed(&own(&address), "/", Time(i64::MAX)) && changed(&own(&address), "/", Time(0)));
         fs::remove_dir_all(&folder).unwrap();
     }
 }

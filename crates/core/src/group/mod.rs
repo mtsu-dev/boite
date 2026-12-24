@@ -19,7 +19,7 @@ pub mod links;
 mod merge;
 mod notify;
 mod operations;
-mod quota;
+pub mod quota;
 pub mod readers;
 mod roster;
 pub mod seal;
@@ -31,10 +31,10 @@ pub use ask::{ROUTE as ASK, first, hear};
 pub use begin::is_entering;
 pub use clients::{admit, end, refuse_removed, sign_in};
 pub use join::{ROUTE as JOIN, unknown, welcome};
-pub use notify::{away, forward, subscribed};
+pub use notify::{away, forward, notified_by, subscribed};
 pub use roster::{Member, Roster};
 pub use tickets::enter;
-pub use visits::{call, has_answered, soon, visit};
+pub use visits::{call, has_answered, is_away, soon, visit};
 
 use crate::{
     App, Caller, contacts, devices,
@@ -60,7 +60,7 @@ use begin::{Entering, begin, create, ensure};
 use bridge::Carriers;
 use futures_util::future::join_all;
 use parking_lot::Mutex;
-use quota::Quota;
+use quota::{Asker, Quota};
 use roster::{Admission, Card, Served};
 use serde_json::json;
 use std::{
@@ -83,6 +83,9 @@ const FAREWELL: Duration = Duration::from_secs(6);
 #[derive(Default)]
 pub struct Live {
     pub peers: Mutex<HashMap<String, Peer>>,
+    /// What each machine and each contact asked for lately. Whoever leaves the group stays in it: what they said could
+    /// still be said again.
+    askers: Mutex<HashMap<String, Asker>>,
     invited: Mutex<HashMap<String, join::Invited>>,
     /// How many machines came with an invitation.
     came: Mutex<Quota>,

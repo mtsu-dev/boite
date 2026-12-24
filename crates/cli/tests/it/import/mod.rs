@@ -9,6 +9,7 @@ mod cut;
 mod elsewhere;
 mod first;
 mod habits;
+mod handed;
 mod kept;
 mod left;
 mod next;
@@ -57,7 +58,7 @@ const TABLES: &str = "
     CREATE TABLE sessions (id TEXT PRIMARY KEY, token_hash, client_name, client_version, created_at, last_seen_at, role);
     CREATE TABLE delegated_agents (thread_id TEXT PRIMARY KEY, root_id, profile_id, task);
     CREATE TABLE delegation_messages (id TEXT PRIMARY KEY, root_id, status, created_at, data);
-    CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, root_id, data);
+    CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, root_id, status, data);
     CREATE TABLE workflow_steps (thread_id TEXT PRIMARY KEY, run_id, step_key);
     CREATE TABLE debates (id TEXT PRIMARY KEY, parent_thread_id, data, created_at);
     CREATE TABLE debate_posts (debate_id, seq, id TEXT UNIQUE, round, author, text, to_id, in_reply_to, created_at);
@@ -192,7 +193,7 @@ async fn all_that_was_said_before_is_here() {
     let link = json!([{ "url": url, "host": "github.com", "repository": "o/r", "number": 7, "title": "", "state": "MERGED",
         "draft": false, "head": "a", "base": "main", "headRepository": "o/r", "checkedAt": 1 }]);
     let card = json!([{ "id": "todo", "projectId": "prj_00000000000000000001", "text": "a card", "status": "open",
-        "threadId": old, "goalThreadId": null, "createdAt": 1, "updatedAt": 1 }]);
+        "threadId": old, "goalThreadId": null, "createdAt": 1, "updatedAt": 1 }, { "id": "older", "done": true }]);
     before.keep(&format!("linked-pull-requests:{old}"), &link);
     let removed = json!({ "path": "/gone", "branch": "b", "branchDeleted": true, "reason": "clean", "removedAt": 1 });
     before.keep(&format!("worktree-removed:{old}"), &removed);

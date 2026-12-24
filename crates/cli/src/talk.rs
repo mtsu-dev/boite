@@ -12,8 +12,8 @@ use api::{
     Time,
     letters::{Address, End, LetterStatus, Mode},
     talk::{
-        Contact, ENTRIES, Get, ListContacts, Page, Read, ReadParams, Search, SearchParams, Seen, Send, SendParams,
-        Talk, Wait, WaitParams,
+        Contact, Directory, DirectoryParams, ENTRIES, Get, ListContacts, Page, Read, ReadParams, Search, SearchParams,
+        Seen, Send, SendParams, Talk, Wait, WaitParams,
     },
     threads::ThreadParams,
 };
@@ -35,6 +35,8 @@ const UNKNOWN: &str = "warning: recipient activity is unknown; sending or replyi
 pub struct Around {
     pub own: Address,
     pub others: Vec<Contact>,
+    /// The machines that did not say which ones they have.
+    silent: Vec<String>,
 }
 
 impl Around {
@@ -55,16 +57,21 @@ pub async fn own(boite: &Boite) -> Result<Talk> {
 /// under that id, and one the list leaves out too: the core says whether it may be read. Any other address but a whole
 /// one names exactly one of those within reach.
 pub fn resolve(typed: &str, around: &Around) -> Result<Address> {
-    let (own, target) = (&around.own.core_id, typed.strip_prefix('@').unwrap_or(typed));
+    let (own, target) = (&around.own.core_id, bare(typed));
     let (machine, id) = match target.split('/').collect::<Vec<_>>()[..] {
         [id] if !id.is_empty() => (None, id),
         [machine, id] if !machine.is_empty() && !id.is_empty() => (Some(machine), id),
         _ => usage!("thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>, got {target}"),
     };
     let nobody = || {
+        // It may well be at one of those.
+        let silent = match around.silent.join(", ") {
+            names if names.is_empty() => names,
+            names => format!(" (unavailable, so not searched: {names})"),
+        };
         anyhow::anyhow!(
-            "thread {target}: no reachable thread has this address; boite threads lists them, boite threads find \
-             <words> searches them"
+            "thread {target}: no reachable thread has this address{silent}; boite threads lists them, boite threads \
+             find <words> searches them"
         )
     };
     let thread_id: End = id.parse().map_err(|_| nobody())?;
@@ -87,19 +94,36 @@ pub fn resolve(typed: &str, around: &Around) -> Result<Address> {
 
 /// Whether a conversation is at the machine that has this name, or whose id starts like this.
 pub fn is_at(one: &Contact, machine: &str, own: &str) -> bool {
-    let is_start = machine.len() >= 6 && one.core_id.starts_with(machine);
-    dashed(&one.machine).eq_ignore_ascii_case(machine) || is_start || (machine == "here" && one.core_id == own)
+    let is_id = machine.len() >= 6 && machine.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    goes_by(&one.machine, machine)
+        || is_id && one.core_id.starts_with(machine)
+        || (machine == "here" && one.core_id == own)
+}
+
+/// Whether a machine has this name: a space is a dash there, and capitals do not matter.
+pub fn goes_by(name: &str, typed: &str) -> bool {
+    dashed(name).to_lowercase() == dashed(typed).to_lowercase()
+}
+
+/// Those that the conversation reaches: all of them, or what the core finds when it looks for one address.
+pub async fn within_reach(boite: &Boite, address: Option<String>) -> Result<Directory> {
+    boite.call::<ListContacts>(DirectoryParams { thread_id: boite.thread()?, address }).await
 }
 
 /// What is around the conversation, as far as an address needs it: a whole one, or `@thr_x`, is asked of nobody.
-pub async fn around(boite: &Boite, typed: Option<&str>) -> Result<Around> {
-    let is_alone = typed.is_some_and(|typed| match typed.strip_prefix('@').unwrap_or(typed).split_once('/') {
-        Some((core, _)) => core.len() == 64,
-        None => typed.starts_with('@'),
-    });
+pub async fn around(boite: &Boite, typed: &str) -> Result<Around> {
+    let target = bare(typed);
+    let is_alone = target.split_once('/').map_or(typed != target, |(core, _)| core.len() == 64);
     let own = own(boite).await?.own;
-    let others = if is_alone { vec![] } else { boite.call::<ListContacts>(of(boite)?).await?.agents };
-    Ok(Around { own, others })
+    if is_alone {
+        return Ok(Around { own, others: vec![], silent: vec![] });
+    }
+    let Directory { agents: others, unavailable: silent } = within_reach(boite, Some(target.into())).await?;
+    Ok(Around { own, others, silent })
+}
+
+fn bare(typed: &str) -> &str {
+    typed.strip_prefix('@').unwrap_or(typed)
 }
 
 pub fn away(machines: &[String]) -> impl Iterator<Item = String> {
@@ -109,7 +133,7 @@ pub fn away(machines: &[String]) -> impl Iterator<Item = String> {
 pub async fn list(boite: &Boite) -> Result<Said> {
     let project = boite.args.text("--project");
     let own = own(boite).await?.own.core_id;
-    let mut found = boite.call::<ListContacts>(of(boite)?).await?;
+    let mut found = within_reach(boite, None).await?;
     found.agents.retain(|one| project.is_none_or(|name| is_named(one.project.as_ref(), name)));
     let mut lines: Vec<_> = found.agents.iter().map(|one| contact(one, &own)).collect();
     if lines.is_empty() {
@@ -156,7 +180,7 @@ pub async fn read(boite: &Boite) -> Result<Said> {
     let thread_id = boite.thread()?;
     // What a new session is given of its own past leads to its own calls.
     let is_own = typed.trim_start_matches('@') == thread_id.to_string();
-    let around = around(boite, Some(if is_own { "@" } else { typed })).await?;
+    let around = around(boite, if is_own { "@" } else { typed }).await?;
     let target = if is_own { around.own.clone() } else { resolve(typed, &around)? };
     let limit = args.value("--last")?;
     let page = Page {
@@ -197,7 +221,7 @@ pub async fn read(boite: &Boite) -> Result<Said> {
 
 pub async fn log(boite: Boite) -> Result<Said> {
     let typed = boite.word(0, "a thread from boite threads")?;
-    let to = resolve(typed, &around(&boite, None).await?)?;
+    let to = resolve(typed, &around(&boite, typed).await?)?;
     let Talk { own, messages, .. } = own(&boite).await?;
     let is_theirs = |Seen { letter: it, .. }: &&Seen| {
         it.to == to || (&it.from.core_id, &it.from.thread_id) == (&to.core_id, &to.thread_id)
@@ -223,8 +247,9 @@ pub async fn inbox(boite: Boite) -> Result<Said> {
 }
 
 pub async fn wait(boite: Boite) -> Result<Said> {
-    let around = around(&boite, None).await?;
-    let from = boite.args.words.first().map(|typed| resolve(typed, &around)).transpose()?;
+    let typed = boite.args.words.first();
+    let around = around(&boite, typed.map_or("@", |typed| typed)).await?;
+    let from = typed.map(|typed| resolve(typed, &around)).transpose()?;
     Said::new(answers(&boite, from, &around.own).await?, &())
 }
 
@@ -254,7 +279,8 @@ pub async fn send(boite: Boite) -> Result<Said> {
 
 /// To a conversation by its address.
 pub async fn write(boite: &Boite, typed: &str, text: String) -> Result<Said> {
-    let around = around(boite, Some(typed).filter(|typed| typed.contains('/'))).await?;
+    // The core is asked for `@thr_x` too: what it says of it comes before the letter.
+    let around = around(boite, bare(typed)).await?;
     let to = resolve(typed, &around)?;
     deliver(boite, &around, to, text, None).await
 }
@@ -271,8 +297,9 @@ pub async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
         usage!("reply needs an incoming message id from threads inbox");
     };
     let to = Address { core_id: letter.from.core_id.clone(), thread_id: letter.from.thread_id.clone() };
-    let others = boite.call::<ListContacts>(of(boite)?).await?.agents;
-    deliver(boite, &Around { own, others }, to, text, Some(id.into())).await
+    let address = format!("{}/{}", to.core_id, to.thread_id);
+    let Directory { agents: others, unavailable: silent } = within_reach(boite, Some(address)).await?;
+    deliver(boite, &Around { own, others, silent }, to, text, Some(id.into())).await
 }
 
 async fn deliver(boite: &Boite, around: &Around, to: Address, text: String, reply_to: Option<String>) -> Result<Said> {

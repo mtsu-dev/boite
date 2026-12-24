@@ -57,6 +57,12 @@ pub static VERSION: LazyLock<String> = LazyLock::new(|| {
     said.map_or_else(|| option_env!("BOITE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")).into(), |about| about.version)
 });
 
+/// Whether the core of `dir` is that of a server, a phone or a container. What brings it another version, or looks after
+/// it, only knows what it answers.
+pub fn is_server(program: &Path, dir: &Path) -> bool {
+    !matches!(Place::of(program, dir), Ok(Place::Elsewhere))
+}
+
 pub struct Updates {
     /// Changed only in a change of the journal.
     state: watch::Sender<State>,

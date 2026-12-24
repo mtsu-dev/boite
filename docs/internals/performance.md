@@ -239,6 +239,17 @@ synchronous loop. Indexes on the session each turn's `execution` and
 went from a median of 193.5 ms (max 324 ms, 4.1 s for the 20 asks) to under
 0.2 ms. Building both indexes on those 200,000 turns took 750 ms, once, at the
 first start of a core that has them.
+The same question went on reading all of `threads` and `settings`, 6,900 pages
+and 18 ms in memory on a journal of 14,357 threads (2026-12-23), until an index
+on `threads (session_id)` and a range of keys replaced both.
+
+The index of the transcript archive had a rollback journal, whose commits each
+wait for the disk several times over: 35 ms on a busy btrfs server, on the
+event loop, up to a second when the disk is loaded. There, filing 45
+conversations held the loop for 5.5 s in all, and noting whose files they were
+for 1.8 s in one go. With a WAL checkpointed from a Worker the same writes take
+12 ms and 2 ms; the pass waits for the disk itself, 8 ms at a time and off the
+loop ([the pass](transcripts.md#the-pass)).
 
 On a 17 GB journal whose disk took 10 to 15 ms per page, the length of a stall
 is the number of 4 KiB pages one tick reads. On 2026-12-23, counting them on a

@@ -270,7 +270,7 @@ async fn a_refusal_names_what_is_wrong() {
         assert_eq!(field(method, asked.clone()).await, (code::INVALID_PARAMS, name.into(), false), "{method} {asked}");
     }
     let many = command("hello-threads", json!(vec!["a"; 300]), here.to_str().unwrap());
-    assert_eq!(field("plugins.command", many).await, (code::INVALID_PARAMS, "args".into(), true));
+    assert_eq!(field("plugins.command", many).await, (code::INVALID_PARAMS, "args".into(), false));
 
     // The same address, on the card of an agent.
     let thread = core.thread(&folder).await.id;

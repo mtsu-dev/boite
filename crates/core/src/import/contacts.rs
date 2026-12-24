@@ -1,9 +1,10 @@
 //! The contacts, and what is between each of them and the person of this machine.
 
-use super::{Mode, Old, marks::is_new};
-use crate::{contacts, error::Result};
+use super::{Mode, Old, machine::under, marks::is_new};
+use crate::{contacts, error::Result, settings};
 use api::ThreadId;
-use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::de::DeserializeOwned;
+use serde_json::json;
 use std::fs;
 
 const EACH: &str = "SELECT one.value FROM settings, json_each(settings.value) AS one
@@ -17,9 +18,10 @@ const MESSAGES: &str = "
 const ANSWERS: &str = "
     SELECT json_array(mailbox, data -> '$.wire') FROM contact_route_letters WHERE direction = 'in'";
 
-/// What a finding of the reviewer closed, whatever another machine of the group still says of it.
+/// The projects that the reviewer closed to a contact, each a list of the two, whatever another machine of the group still
+/// says of them.
 const BARRED: &str = "
-    SELECT substr(key, 24) FROM settings WHERE key LIKE 'contact-policy-revoked:%' AND value = 'true'";
+    SELECT substr(key, 24) FROM settings WHERE key GLOB 'contact-policy-revoked:*' AND value = 'true'";
 
 /// The cards that wait for the owner, by the name of their question.
 const CARDS: &str = "SELECT json_array(one.key, json(one.value)) FROM settings, json_each(settings.value) AS one
@@ -31,7 +33,6 @@ const WAITING: &str = "SELECT json_quote(seq) FROM contact_chat_wakes ORDER BY s
 /// What the Operator did of what the chat asked for.
 const WORK: &str = "SELECT json_array(seq, outcome, project, brief, threadId) FROM contact_chat_work";
 
-/// The projects that the reviewer closed to a contact, each a list of the two.
 /// Whom a conversation read, where that Boite wrote nothing down of it.
 const READ: &str = "
     SELECT DISTINCT json_quote(data ->> '$.contact.coreId') FROM coordination_letters
@@ -86,22 +87,21 @@ impl Old {
             called_off: self.each("contacts:hand-cancels")?,
             receipts: self.each("contacts:move-receipts")?,
         };
-        self.app.write(|tx| if is_new(tx, "contacts")? { contacts::take_over(tx, former) } else { Ok(()) })?;
+        self.app.write(|tx| {
+            if !is_new(tx, "contacts")? {
+                return Ok(());
+            }
+            contacts::take_over(tx, former)?;
+            // From before anybody had to turn them on. Those that a group told of which it left since are gone by now.
+            let had = self.goes_on() && !contacts::copies::everybody(tx)?.is_empty();
+            if had { under(tx, settings::DOCUMENT, json!({ "contacts": true })) } else { Ok(()) }
+        })?;
         // In its own folder the key is where it was.
         let (there, here) = (self.folder.join(contacts::KEY), self.app.dir.join(contacts::KEY));
         if self.mode == Mode::Machine && there.exists() && !here.exists() {
             fs::copy(there, here)?;
         }
         Ok(())
-    }
-
-    /// Whether that Boite had some, or another machine for it, from before anybody had to turn them on.
-    pub(super) fn had_contacts(&self) -> Result<bool> {
-        let mut had = false;
-        for name in ["contacts", "contacts:relayed", "contacts:held"] {
-            had |= !self.each::<IgnoredAny>(name)?.is_empty();
-        }
-        Ok(had)
     }
 
     /// Each of a list. One that cannot be read takes no other with it.

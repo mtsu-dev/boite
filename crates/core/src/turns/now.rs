@@ -1,7 +1,7 @@
 //! What runs, what waits, and which turn came last.
 
 use super::{Run, pause::PAUSED, warm::is_ping};
-use crate::{error::Result, store::Db};
+use crate::{agent, error::Result, goals, store::Db};
 use api::{
     ThreadId, TurnId,
     scheduler::{Queued, Running, Schedule},
@@ -111,6 +111,13 @@ pub fn last_own(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
                 AND coalesce(data ->> '$.execution.operation', '') <> 'keepalive'
                 ORDER BY queued DESC, rowid DESC LIMIT 1";
     Ok(db.rows(last, [thread])?.pop())
+}
+
+/// Whether a turn is only a person's, who may want it to end for the next prompt: nobody else waits for what comes of
+/// it, and nothing goes on after it.
+pub fn can_be_cut(db: &Db, turn: TurnId) -> Result<bool> {
+    let Turn { thread_id: thread, execution, .. } = db.get(turn)?;
+    Ok(execution.operation.is_none() && !goals::goes_on(db, thread)? && !agent::is_awaited(db, thread)?)
 }
 
 /// Whether a turn is no work, only what keeps a conversation in shape: making room, or staying warm.

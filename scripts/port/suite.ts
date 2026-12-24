@@ -80,8 +80,8 @@ async function run(file: string, folder: string): Promise<Outcome> {
   // The core says on its error output what it was asked and does not have. The tests read there too.
   const [core, log, pids] = ['sh', 'log', 'pids'].map((kind) => join(folder, `${file}.${kind}`)) as [string, string, string];
   const env = alone(folder, file);
+  env['BOITE_E2E_CORE'] = values.core === 'ts' ? 'ts' : core;
   if (values.core !== 'ts') {
-    env['BOITE_E2E_CORE'] = core;
     writeFileSync(core, `#!/bin/bash\necho $$ >>"${pids}"\nexec "${resolve(ROOT, values.core)}" "$@" 2> >(tee -a "${log}" >&2)\n`, { mode: 0o755 });
   }
   const command = ['bun', 'test', `tests/e2e/${file}`];

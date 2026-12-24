@@ -83,6 +83,9 @@ pub struct Member {
 #[serde(rename_all = "camelCase")]
 pub struct Council {
     pub id: CouncilId,
+    /// A debate from before there were councils: nobody gave a score in it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub legacy: bool,
     pub request: String,
     /// Where the answers go.
     pub parent_thread_id: ThreadId,

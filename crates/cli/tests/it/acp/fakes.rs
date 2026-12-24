@@ -10,14 +10,15 @@ use api::{
     providers::{AddLocal, Reload, RemoveLocal},
     team::{self, Native, NativeSource},
     threads::{Compact, PermissionMode},
-    turns::TurnStatus,
+    turns::{Finished, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt};
 use tokio::task::spawn_blocking;
 
 /// Writes down each line it hears beside it. It has no command, and one that is `slow` only ends when it is told to: with
-/// a `step`, it first runs a tool until the test writes in its pipe. It `holds` its end until then as well.
+/// a `step`, it first runs a tool until the test writes in its pipe. It `holds` its end until then as well. With `one
+/// step` it says that it is done after its tool, unless it was told to stop by the time that Boite answers it.
 const AGENT: &str = r#"
 text() { rest=${line#*\"$1\":\"}; echo "${rest%%\"*}"; }
 say() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
@@ -50,6 +51,11 @@ while read -r line; do
                     tell '"tool_call","toolCallId":"t","title":"Step","kind":"execute","status":"in_progress"'
                     read -r _ < "$0.step"
                     tell '"tool_call_update","toolCallId":"t","status":"completed"' ;;
+                *'one step'*)
+                    tell '"tool_call","toolCallId":"t","title":"Step","kind":"execute","status":"in_progress"'
+                    read -r _ < "$0.step"
+                    tell '"tool_call_update","toolCallId":"t","status":"completed"'
+                    left=1; say '"id":99,"method":"left"' ;;
                 *'delegates"'*)
                     given='{"description":"reviewer","prompt":"Review the parser"}'
                     tell "\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Task\",\"status\":\"in_progress\",\"rawInput\":$given"
@@ -65,7 +71,8 @@ while read -r line; do
             esac ;;
         session/cancel)
             case "$asked" in *'holds a slow step"'*) read -r _ < "$0.step" ;; esac
-            line=$asked; answer '{"stopReason":"cancelled"}' ;;
+            line=$asked; left=; answer '{"stopReason":"cancelled"}' ;;
+        '{') if [ -n "$left" ]; then line=$asked; left=; speak "Done."; answer '{"stopReason":"end_turn"}'; fi ;;
     esac
 done
 echo "ended" >> "$0.heard""#;
@@ -104,12 +111,27 @@ impl Scene {
 
     /// Writes `now` behind the prompt that runs.
     pub async fn queue(&self, paused: bool) {
-        let key = json!({ "section": "inputs", "id": self.thread });
+        self.queue_in(self.thread, paused).await;
+    }
+
+    pub async fn queue_in(&self, thread: ThreadId, paused: bool) {
+        let queued = json!([{ "id": format!("next in {thread}"), "text": "now", "attachments": [] }]);
+        self.waits(thread, queued, paused).await;
+    }
+
+    /// The prompts that wait in a conversation are these.
+    pub async fn waits(&self, thread: ThreadId, queued: Value, paused: bool) {
+        let key = json!({ "section": "inputs", "id": thread });
         let revision = self.core.ask::<composer::Get>(key).await.revision;
-        let queued = json!([{ "id": "next", "text": "now", "attachments": [] }]);
         let input = json!({ "text": "", "attachments": [], "queued": queued, "paused": paused });
-        let put = json!({ "section": "inputs", "id": self.thread, "expectedRevision": revision, "value": { "input": input } });
+        let put =
+            json!({ "section": "inputs", "id": thread, "expectedRevision": revision, "value": { "input": input } });
         assert!(self.core.ask::<composer::Put>(put).await.accepted);
+    }
+
+    /// The next turn that ends.
+    pub async fn ends(&mut self) -> Turn {
+        self.core.hear::<Finished>(|_| true).await.0
     }
 
     /// Another core goes on with it.

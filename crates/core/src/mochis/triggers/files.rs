@@ -8,7 +8,7 @@ use super::{
     all,
     glob::Glob,
     may_wake,
-    waiting::{Held, PATHS, Root, caught, note, skip},
+    waiting::{Held, Last, PATHS, Root, caught, note, skip},
 };
 use crate::{
     App,
@@ -16,7 +16,7 @@ use crate::{
     store::{Db, Document, Tx},
 };
 use api::{
-    ProjectId, TriggerId,
+    ProjectId, Time, TriggerId,
     projects::Project,
     triggers::{Event, Source, Trigger, Unwatched},
     turns::{Turn, TurnStatus},
@@ -41,6 +41,8 @@ const FOLDERS: usize = 512;
 /// How long one that cannot watch leaves it. In the end, and where there are too many folders, it is as long as this.
 const SOON: Duration = Duration::from_secs(2);
 const LATER: Duration = Duration::from_secs(60);
+/// How long after a change the system may still tell of it.
+const LATE: Duration = Duration::from_secs(10);
 const NEVER: [&str; 3] = [".git", "node_modules", ".boite"];
 /// What tools write. A pattern that names one means it.
 const WRITTEN: [&str; 9] = ["dist", "target", ".venv", "venv", "__pycache__", ".next", ".nuxt", "build", "coverage"];
@@ -172,13 +174,13 @@ async fn listen(
     app.write(ready).map_err(said)?;
     loop {
         let mut batch = Batch::default();
-        batch.add(app, id, what.project, &seen, tree.next().await?).map_err(said)?;
+        batch.add(app, id, what, &seen, tree.next().await?).await?;
         if batch.paths.is_empty() {
             continue;
         }
         let until = Instant::now() + what.debounce;
         while let Ok(more) = timeout_at(until, tree.next()).await {
-            batch.add(app, id, what.project, &seen, more?).map_err(said)?;
+            batch.add(app, id, what, &seen, more?).await?;
         }
         if !is_same() {
             return Err(io::Error::other("another folder took its place"));
@@ -204,20 +206,28 @@ struct Batch {
 }
 
 impl Batch {
-    fn add(
+    async fn add(
         &mut self,
         app: &'static App,
         id: TriggerId,
-        project: ProjectId,
+        what: &What,
         seen: &Seen,
         paths: Vec<String>,
-    ) -> Result<()> {
-        let mut new = paths.into_iter().filter(|path| seen.holds(path)).peekable();
-        // What a mochi writes itself, in the turn that such a change began, would wake it for ever.
-        if new.peek().is_none() || app.read(|view| is_its_own(view, id, project))? {
+    ) -> io::Result<()> {
+        let mut new: Vec<_> = paths.into_iter().filter(|path| seen.holds(path)).collect();
+        if new.is_empty() {
             return Ok(());
         }
-        for path in new.filter(|path| !self.paths.contains(path)).collect::<Vec<_>>() {
+        // What a mochi writes itself, in the turn that such a change began, would wake it for ever.
+        if let Some(own) = app.read(|view| at_work(view, id, what.project)).map_err(said)? {
+            let (root, now) = (what.root.real.clone(), Time::now());
+            let others = spawn_blocking(move || {
+                new.retain(|path| !own.has_made(&root, path, now));
+                new
+            });
+            new = others.await?;
+        }
+        for path in new.into_iter().filter(|path| !self.paths.contains(path)).collect::<Vec<_>>() {
             if self.paths.len() < PATHS {
                 self.paths.insert(path)
             } else {
@@ -228,18 +238,65 @@ impl Batch {
     }
 }
 
-fn is_its_own(db: &Db, id: TriggerId, project: ProjectId) -> Result<bool> {
-    let Some(trigger) = db.find::<Trigger>(id)? else { return Ok(true) };
-    for other in super::of(db, trigger.own.agent_id)? {
-        if !matches!(other.own.source, Source::File { project_id, .. } if project_id == project) {
-            continue;
+/// The turn of a mochi on what changed in a project, while it is under way.
+struct Own {
+    began: Option<Time>,
+    /// What it was told of, and when the one before it ended.
+    told: Vec<String>,
+    after: Option<Time>,
+}
+
+impl Own {
+    /// Whether it made a change that the system tells of `now`, or knows it. Somebody else may have made it before the
+    /// turn, and after the last one: the file says when it changed.
+    fn has_made(&self, root: &Path, path: &str, now: Time) -> bool {
+        if self.told.iter().any(|told| told == path) {
+            return true;
         }
-        let turn = Held::of(db, other.id)?.turn.map(|turn| db.find::<Turn>(turn)).transpose()?.flatten();
-        if turn.is_some_and(|turn| matches!(turn.status, TurnStatus::Queued | TurnStatus::Running)) {
-            return Ok(true);
+        let Some(began) = self.began else { return false };
+        // The rest of a long turn has nothing of before to be told, and may write a lot.
+        if now - began > LATE {
+            return true;
+        }
+        // Not when its bytes were written, which a copy or a move keeps. One that is gone says nothing.
+        let is_late = host::look(&root.join(path)).is_ok_and(|found| {
+            let changed = Time((found.changed / 1_000_000) as i64);
+            changed < began && self.after.is_none_or(|after| changed > after) && now - changed <= LATE
+        });
+        !is_late
+    }
+}
+
+/// The turn that is under way for what changed in a project, of the mochi of a trigger.
+fn at_work(db: &Db, id: TriggerId, project: ProjectId) -> Result<Option<Own>> {
+    let Some(trigger) = db.find::<Trigger>(id)? else { return Ok(None) };
+    let last = last(db, &trigger, project)?;
+    let own = last.into_iter().find(|(_, _, turn)| matches!(turn.status, TurnStatus::Queued | TurnStatus::Running));
+    Ok(own.map(|(of, Last { paths, after, .. }, turn)| {
+        // Another trigger told it nothing that this one knows.
+        Own { began: turn.started_at, told: if of == id { paths } else { vec![] }, after }
+    }))
+}
+
+/// When the last turn ended that the mochi of a trigger had for what changed in its project.
+pub fn last_end(db: &Db, id: TriggerId) -> Result<Option<Time>> {
+    let trigger = db.get::<Trigger>(id)?;
+    let Source::File { project_id, .. } = trigger.own.source else { return Ok(None) };
+    Ok(last(db, &trigger, project_id)?.into_iter().filter_map(|(_, _, turn)| turn.finished_at).max())
+}
+
+/// The last turn of each trigger that a mochi has on the files of a project.
+fn last(db: &Db, trigger: &Trigger, project: ProjectId) -> Result<Vec<(TriggerId, Last, Turn)>> {
+    let mut all = vec![];
+    for other in super::of(db, trigger.own.agent_id)? {
+        if matches!(other.own.source, Source::File { project_id, .. } if project_id == project)
+            && let Some(last) = Held::of(db, other.id)?.last
+            && let Some(turn) = db.find::<Turn>(last.turn)?
+        {
+            all.push((other.id, last, turn));
         }
     }
-    Ok(false)
+    Ok(all)
 }
 
 /// Which files count.
@@ -288,4 +345,33 @@ fn ignored(root: &Path) -> Vec<String> {
         line.strip_suffix('/').unwrap_or(line).to_lowercase()
     });
     names.filter(|name| !name.is_empty() && !name.contains(['*', '?', '[', ']', '\\', '/'])).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LATE, Own};
+    use api::Time;
+    use std::{env, fs, process, time::Duration};
+
+    #[test]
+    fn a_change_is_of_the_turn_unless_its_file_says_that_it_was_there_before() {
+        let folder = env::temp_dir().join(format!("boite-changed-{}", process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("a.md"), "x").unwrap();
+        let changed = Time((host::look(&folder.join("a.md")).unwrap().changed / 1_000_000) as i64);
+        let (soon, ms) = (changed + Duration::from_millis(5), Duration::from_millis(1));
+        let has_made = |path: &str, began: Option<Time>, after: Option<Time>, now: Time| {
+            Own { began, told: vec!["told.md".into()], after }.has_made(&folder, path, now)
+        };
+        assert!(!has_made("a.md", Some(changed + ms), None, soon), "told late");
+        assert!(!has_made("a.md", Some(changed + ms), Some(changed - ms), soon), "after the turn before");
+        assert!(!has_made("a.md", None, None, soon), "it has done nothing yet");
+        assert!(has_made("told.md", None, None, soon), "it knows");
+        assert!(has_made("a.md", Some(changed), None, soon), "made since it began");
+        assert!(has_made("a.md", Some(changed + ms), Some(changed), soon), "made by the turn before");
+        assert!(has_made("a.md", Some(changed + LATE), None, changed + LATE + ms), "only read");
+        assert!(has_made("a.md", Some(changed + ms), None, changed + LATE + ms + ms), "nothing comes that late");
+        assert!(has_made("gone.md", Some(changed + ms), None, soon), "nothing says when it went");
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

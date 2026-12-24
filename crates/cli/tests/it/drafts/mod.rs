@@ -1,8 +1,11 @@
 //! What a person writes: how it follows them from one device to another, and how it leaves by itself.
 
+mod elsewhere;
+mod held;
 mod private;
 mod queue;
 mod ready;
+mod stops;
 
 use self::queue::item;
 use crate::core::{Core, Folder, soon};
@@ -18,7 +21,7 @@ use client::Client;
 use serde_json::{Value, json};
 use std::fs;
 
-fn key(section: Section, id: impl ToString) -> Key {
+pub fn key(section: Section, id: impl ToString) -> Key {
     Key { section, id: id.to_string() }
 }
 
@@ -46,7 +49,7 @@ async fn put(client: &Client, key: &Key, seen: u64, value: Value) -> Record {
 }
 
 /// Keeps a file, and gives what names it in a record.
-async fn keep(core: &Core, file: Attachment) -> Value {
+pub async fn keep(core: &Core, file: Attachment) -> Value {
     let named =
         Named { kind: file.kind, mime_type: file.mime_type.clone(), name: file.name.clone(), asset_id: String::new() };
     let Asset { asset_id } =
@@ -59,7 +62,7 @@ fn text(record: &Record) -> &str {
 }
 
 /// The prompts of a record that wait, and why the first one does.
-fn waiting(record: &Record) -> (Vec<&str>, Option<&str>) {
+pub fn waiting(record: &Record) -> (Vec<&str>, Option<&str>) {
     let queued = record.value.as_ref().map_or(&[][..], |value| &value.input.queued);
     let why = queued.first().and_then(|first| first.request.as_ref()?.failed.as_deref());
     (queued.iter().map(|item| &*item.text).collect(), why)

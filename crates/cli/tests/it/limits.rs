@@ -2,13 +2,14 @@
 
 mod others;
 mod resets;
+mod spark;
 
 use crate::{
-    core::{Core, Folder, script},
+    core::{Core, Folder, script, soon},
     stage::Stage,
 };
 use api::{
-    Time,
+    ThreadId, Time,
     accounts::{self, Period, Quota, QuotaStatus, ResetOutcome},
     gateway, installs,
     threads::{self, Thread},
@@ -160,6 +161,11 @@ async fn a_plan_is_read_when_someone_looks_and_no_more_often() {
     let quotas = core.call::<accounts::ConfigureQuota>(off).await;
     let row = of(&quotas, "claude");
     assert_eq!((row.status, row.enabled, used(row).len()), (QuotaStatus::Disabled, false, 0));
+    let silent = &quotas.iter().find(|row| row.status == QuotaStatus::Unsupported).unwrap().provider_id;
+    let off = accounts::ConfigureQuotaParams { account_id: core.account(silent).await.unwrap().id, enabled: false };
+    let quotas = core.call::<accounts::ConfigureQuota>(off).await;
+    let row = of(&quotas, silent);
+    assert_eq!((row.status, row.enabled), (QuotaStatus::Unsupported, false), "{silent} never tells");
     look(&core).await;
     assert_eq!(machine.asked("usage"), 0, "nobody wants to know");
     core.stop().await;
@@ -302,5 +308,39 @@ async fn a_conversation_held_by_a_limit_goes_on_where_there_is_room() {
     let goes_on = |told: &turns::Started| told.0.execution.operation == Some(Operation::Resume);
     let turn = core.hear::<turns::Started>(goes_on).await.0;
     assert_eq!((&*turn.execution.provider_id, turn.execution.model.as_deref()), ("claude", Some("opus")));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_that_waits_for_its_plan_is_left_as_it_is() {
+    let machine = Machine::new().await;
+    let mut core = machine.core().await;
+    let other = core.account("claude").await.unwrap().id;
+    let change = async |core: &Core, thread: ThreadId, what: Value| {
+        let mut params = json!({ "threadId": thread });
+        params.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+        core.ask::<threads::Update>(params).await;
+        core.row(thread).await
+    };
+
+    // What it may do says nothing of who pays.
+    let waits = core.thread(&machine.folder).await.id;
+    core.turn(waits, "/limit 600000").await;
+    let planned = core.row(waits).await.retry.unwrap();
+    let row = change(&core, waits, json!({ "permissionMode": "bypassPermissions" })).await;
+    assert_eq!(row.retry, Some(planned));
+
+    // Whoever gave it up, or stopped it, goes on with it themselves.
+    assert!(core.ask::<turns::CancelRetry>(json!({ "threadId": waits })).await.cancelled);
+    let stopped = core.thread(&machine.folder).await.id;
+    core.turn(stopped, "/limit 0").await;
+    soon("nobody knows when", async || core.row(stopped).await.retry.is_none()).await;
+    core.ask::<turns::Stop>(json!({ "threadId": stopped })).await;
+    machine.web.give("/api/oauth/usage", 200, claude(50.0));
+    for thread in [waits, stopped] {
+        let row = change(&core, thread, json!({ "accountId": other })).await;
+        assert_eq!(row.retry, None, "{thread}");
+        assert!(row.recovery.is_some(), "{thread}");
+    }
     core.stop().await;
 }

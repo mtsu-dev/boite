@@ -34,6 +34,12 @@ impl Tab {
         Ok(())
     }
 
+    /// Puts it in front of the others: Chrome can take 30 s for the picture of a tab behind another one, awake or not.
+    /// Which one the desktop app shows is a person's choice.
+    pub(crate) async fn raise(&self) -> Result<()> {
+        if self.is_hosted { Ok(()) } else { self.session.order("Page.bringToFront", json!({})).await }
+    }
+
     /// When somebody last needed the page, if it sleeps now and holds memory.
     pub fn sleeps_since(&self) -> Option<Instant> {
         let asleep = self.asleep.try_lock().is_ok_and(|asleep| *asleep);

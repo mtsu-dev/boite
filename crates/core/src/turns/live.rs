@@ -93,6 +93,14 @@ pub fn took(run: &mut Run, tx: &mut Tx, turn: Option<TurnId>, change: impl FnOnc
     edit(tx, turn, change).map(drop)
 }
 
+/// The same for an effort, where the agent was not told yet what the turn is for: it starts on it.
+pub fn begins(run: &mut Run, tx: &mut Tx, turn: Option<TurnId>, effort: Option<String>) -> Result<()> {
+    run.session.effort.clone_from(&effort);
+    let Some(turn) = turn else { return Ok(()) };
+    edit(tx, turn, |on| on.effort.clone_from(&effort))?;
+    switched::say_again(tx, turn, Some(effort))
+}
+
 /// What a turn runs on changes. Once that is all the conversation has, it is the same choice.
 fn edit(tx: &mut Tx, turn: TurnId, change: impl FnOnce(&mut Execution)) -> Result<Turn> {
     let thread = tx.get::<Thread>(tx.get::<Turn>(turn)?.thread_id)?;

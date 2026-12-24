@@ -953,7 +953,9 @@ four at once by default; `BOITE_TEST_WORKERS` accepts 1 to 8, and
 `bun run --cwd packages/core test:serial` uses one. The runner preserves full
 output and does not retry or skip failures. Its default case deadline is
 60 seconds; pass `--timeout` to override. Use `bun test <file> -t <name>` for
-a focused regression. UI Vitest allows 15 seconds per test; the app's `waitFor`
+a focused regression. In core tests, `waitFor` and `client.next` count at most
+one second of a pause of the event loop: a hosted Mac can stand still for
+several, longer than the wait lasts. UI Vitest allows 15 seconds per test; the app's `waitFor`
 uses eight seconds so failures include page text.
 
 Owner CLI fixtures remove `AGENT_ENV` from their child environment: an agent's
@@ -1307,6 +1309,9 @@ bun run bench/idle-rss.ts    # bare Bun and core idle readings at 4.5 s and 75 s
 bun run bench/agent-startup.ts --offline --runs 7 --delay-ms 150 --output /tmp/agent-startup.json
 ```
 
+A bench that starts a core measures the one that packages hold. When that is the
+Rust core, `bun run stage:core` builds it first.
+
 All use fresh data. The agent-startup benchmark requires `--offline`, uses a
 scripted native process and checks cleanup and attachment preservation. Its
 directory and sparse-worktree samples measure synthetic startup, not provider
@@ -1331,9 +1336,9 @@ Production TypeScript, JavaScript, Svelte, Rust, Kotlin and Java files have a
 count. Two files above it have an allowance in
 `scripts/architecture/size-budget.json` that may only shrink:
 
-- `apps/android-server/termux/boite-server.ts`: the Termux controller ships as
-  one file, which `install.sh` fetches alone and an update copies alone. It
-  splits once the bootstrap carries a directory.
+- `apps/android-server/termux/boite-server.ts`: the Termux controller. The
+  package and `install.sh` build one file of it and of the files beside it that
+  it imports, so it can split.
 - `apps/shell/src-tauri/src/browser.rs`: the shell's browser surfaces, above
   the ceiling before Rust entered the check.
 

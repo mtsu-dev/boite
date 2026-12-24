@@ -161,8 +161,10 @@ export class KeptAgents implements CommitHook {
     this.#forcing = true;
     // After the driver read what just came: the commit covers its events.
     setImmediate(() => {
-      this.#forcing = false;
-      this.#core.journal.persistMessages();
+      this.#core.journal.unattended.once('kept agent output', () => {
+        this.#forcing = false;
+        this.#core.journal.persistMessages();
+      });
     });
   }
 }

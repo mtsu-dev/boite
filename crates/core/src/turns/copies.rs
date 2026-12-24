@@ -7,6 +7,7 @@
 //! of a copy: the next one takes another.
 
 mod file;
+mod make;
 
 use super::{
     compact::{near, tokens},
@@ -16,19 +17,18 @@ use super::{
 };
 use crate::{
     App,
-    ask::Apart,
-    error::{Result, log, refuse},
+    error::{Result, log},
     guide,
     logs::story,
     messages::{self, Place, Since},
     mochis,
+    providers::codex,
     settings::{compaction, limit, settings},
     store::Tx,
 };
-use agents::{Command, Event, Outcome, Prompt, Protocol, Stand};
+use agents::{Command, Prompt, Protocol, Stand};
 use api::{
     AccountId, MessageId, ThreadId, TurnId,
-    accounts::Account,
     branches::Checkpoint,
     logs::Level,
     messages::{Head, MessageState, Part, Role, Trigger},
@@ -37,13 +37,12 @@ use api::{
     turns::{Operation, Turn, TurnStatus},
 };
 use file::{join, remove};
+use make::make;
 use parking_lot::Mutex;
 use serde_json::json;
-use std::{collections::HashMap, mem::take, path::PathBuf, time::Duration};
-use tokio::{select, sync::oneshot, time::timeout};
+use std::{collections::HashMap, mem::take, path::PathBuf};
+use tokio::sync::oneshot;
 
-/// How long a summary may take.
-const PATIENCE: Duration = Duration::from_secs(300);
 /// How many copies may fail in a row before the conversation is only compacted in a turn.
 const TRIES: u32 = 2;
 /// How much may have been said after a copy that nobody knows the size of, in tokens.
@@ -56,7 +55,7 @@ const WHOLE: &str = "Your context was compacted ahead of time: the summary above
 #[derive(Default)]
 pub struct Copies {
     known: Mutex<HashMap<ThreadId, Known>>,
-    /// Those that do the same by themselves, as [one of them](Event::SumsUpEarly) said.
+    /// Those that do the same by themselves, as [one of them](agents::Event::SumsUpEarly) said.
     early: Mutex<Vec<Protocol>>,
 }
 
@@ -296,6 +295,10 @@ fn source(db: &Tx, thread: &Thread) -> Result<Option<Source>> {
     let Some(session) = thread.session_id.clone() else { return Ok(None) };
     let provider = db.app.providers.get(&thread.provider_id)?;
     let Some(protocol) = provider.protocol.filter(|protocol| protocol.compacts_a_copy()) else { return Ok(None) };
+    // It makes room by itself then.
+    if protocol == Protocol::Codex && codex::starts_at(db, &provider, thread, &rules)?.is_some() {
+        return Ok(None);
+    }
     let (generation, account, model) = (thread.session_generation, thread.account_id, thread.model.clone());
     Ok(Some(Source { session, generation, protocol, account, model, cwd: thread.cwd.clone(), rules }))
 }
@@ -325,91 +328,6 @@ fn begin(tx: &mut Tx, thread: &Thread, of: Source, from: Point) -> bool {
         drop(tokio::spawn(make(app, id, of, from, unwanted)));
     });
     true
-}
-
-/// Makes a copy, and has its conversation looked at again.
-async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwanted: oneshot::Receiver<()>) {
-    let mut name = None;
-    let made = select! {
-        made = timeout(PATIENCE, compacted(app, id, &of, &from, &mut name)) => Some(made),
-        _ = unwanted => None,
-    };
-    let file = name.and_then(|name| file::of(app, &of, &name));
-    let made = match made {
-        None => return file.map_or((), remove),
-        Some(Ok(Ok(made))) => Ok(Made { file: file.clone(), ..made }),
-        Some(Ok(Err(error))) => Err(error.problem().message),
-        Some(Err(_)) => Err(format!("it was still running after {} s", PATIENCE.as_secs())),
-    };
-    if let Err(why) = &made {
-        let message = format!("Background compaction dropped: {why}");
-        let event = ("turns", "background-compaction.dropped");
-        story::about(id, Level::Info, event, message, json!({ "reason": why }));
-        file.into_iter().for_each(remove);
-    }
-    {
-        let mut all = app.copies.known.lock();
-        let is_this = |known: &&mut Known| known.copy.as_ref().is_some_and(|copy| copy.from.entry == from.entry);
-        let Some(known) = all.get_mut(&id).filter(is_this) else {
-            return made.ok().and_then(|made| made.file).map_or((), remove);
-        };
-        match (made, &mut known.copy) {
-            (Ok(made), Some(copy)) => copy.made = Some(made),
-            (_, copy) => (*copy, known.failures) = (None, known.failures + 1),
-        }
-    }
-    let looked =
-        app.write(|tx| tx.find::<Thread>(id)?.map_or(Ok(()), |thread| super::compact::consider(tx, thread.id)));
-    if let Err(error) = looked {
-        log!("{id}: could not be compacted once its copy was: {error:?}");
-    }
-    // The agent of a turn may wait for it.
-    session::ring(app, id);
-}
-
-/// Has the agent compact a copy of a session. Its name is there as soon as it has one.
-async fn compacted(
-    app: &'static App,
-    id: ThreadId,
-    of: &Source,
-    from: &Point,
-    name: &mut Option<String>,
-) -> Result<Made> {
-    let account = app.read(|view| view.get::<Account>(of.account))?;
-    let (protocol, mut session, env) = app.write(|tx| session::wanted(app, tx, id))?;
-    session.model.clone_from(&of.model);
-    (session.resume, session.resume_at) = (Some(of.session.clone()), Some(from.entry.clone()));
-    session.servers.clear();
-    (session.suggests, session.sums_up, session.attaches) = (false, false, false);
-    if let Some(rules) = &mut session.compaction {
-        rules.tokens = None;
-    }
-    let mut agent = Apart::ready(app, &account, (protocol, session, env))?;
-    agent.tell(Command::Compact);
-    let (mut compacted, mut read, mut window) = (None, None, None);
-    loop {
-        match agent.next().await? {
-            Event::Session { id, .. } if id != of.session => *name = Some(id),
-            Event::Part(part) => {
-                if let Part::Compaction { post_tokens, .. } = part.0 {
-                    compacted = Some(post_tokens);
-                }
-            }
-            Event::Context { tokens, window: size, .. } => {
-                window = size.or(window);
-                read = compacted.is_some().then_some(tokens);
-            }
-            Event::Ask(_) => refuse!("its agent wanted to act"),
-            Event::Done(Outcome::Done) => break,
-            Event::Done(Outcome::Stopped) => refuse!("its agent stopped"),
-            Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
-            _ => {}
-        }
-    }
-    let (Some(session), Some(tokens)) = (name.clone(), compacted) else { refuse!("its agent did not compact it") };
-    // The request for the summary itself read all there was before.
-    let tokens = tokens.or(read.filter(|read| *read < from.full));
-    Ok(Made { session, file: None, tokens, window })
 }
 
 /// The conversation goes on in the copy, unless that would soon be full as well: whether the copy has all that was said

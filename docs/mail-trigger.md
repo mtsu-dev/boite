@@ -131,12 +131,11 @@ Its pages on Personal mode do not say whether a Personal mode client counts as
 one. If your mailbox loses its access every week, that is the likely cause:
 press Reconnect, and no mail of the week is lost.
 
-Your Google client accepts the sign-in only at the redirect address you
-registered, and that address names the port Boite listens on. Boite keeps its
-port from one start to the next. If Google's page says redirect_uri_mismatch,
-another program took the port while Boite was closed: close that program,
-start Boite again and press Reconnect. Renewing access every hour needs no
-port.
+If Reconnect says a port is taken by another program, close that program
+and press Reconnect again: your Google client accepts the sign-in only at
+the redirect address you registered, and that address names the port. Boite
+keeps the port, so the address never changes on its own. Renewing access
+every hour needs no port.
 
 Disconnect, in the trigger's form, stops reading this mailbox: its Mail
 triggers stop waking the mochi, and the Gmail server stays connected. To

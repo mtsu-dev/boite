@@ -6,7 +6,7 @@ use crate::{
     core::{Core, Folder, git, repository, soon, write},
 };
 use api::{
-    ThreadId,
+    ThreadId, Time,
     projects::Project,
     providers, questions,
     resources::KillTree,
@@ -189,7 +189,8 @@ async fn what_is_over_is_cleaned_up_while_nobody_looks() {
     let due = folder.journal().execute("UPDATE timers SET at = 0 WHERE what = '\"Cleanup\"'", []);
     assert_eq!(due.unwrap(), 1);
     // It sets a timer, so the core looks at them all.
-    archive(&core, other.id).await;
+    let later = Time::now().0 + 3_600_000;
+    core.ask::<threads::Snooze>(json!({ "threadId": other.id, "until": later })).await;
     soon("its row says that it went", async || core.row(thread.id).await.worktree_removed.is_some()).await;
     assert!(!Path::new(&thread.cwd).exists());
 
@@ -222,7 +223,9 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
 
     taken(&core, &thread).await;
-    assert_eq!(core.turn(thread.id, "/leave 600000 the build\nagain").await.status, TurnStatus::Done);
+    // Where the agent has to go before its folder, a build that goes with it brings a turn of its own.
+    let again = if cfg!(windows) { "again" } else { "/leave 600000 the build\nagain" };
+    assert_eq!(core.turn(thread.id, again).await.status, TurnStatus::Done);
     assert!(Path::new(&thread.cwd).join("src/main.rs").exists());
 
     taken(&core, &thread).await;
@@ -259,14 +262,13 @@ async fn a_turn_that_found_no_folder_goes_on_once_it_is_back() {
     };
     let check = json!({ "threadId": thread.id, "action": "check" });
     for can_run in [false, true] {
-        core.prompt(thread.id, "/ask Which color?").await;
+        core.prompt(thread.id, "/ask Which color?\n/fail spawn ENOENT").await;
         let question = core.hear::<questions::Asked>(|_| true).await.0;
-        core.queue_up(thread.id, "/say The door is open").await;
         fs::rename(cwd, &aside).unwrap();
         core.reply(&question, "Red").await;
-        core.next_end(thread.id).await;
         let failed = core.next_end(thread.id).await;
         assert_eq!(failed.status, TurnStatus::Error);
+        soon("the folder is missed", async || core.row(thread.id).await.folder_gone.is_some()).await;
         let still = core.ask::<worktrees::RecoverFolder>(check.clone()).await.read().unwrap();
         assert_eq!(still.folder_gone.unwrap().turn_id, Some(failed.id));
 
@@ -276,7 +278,6 @@ async fn a_turn_that_found_no_folder_goes_on_once_it_is_back() {
         assert_eq!((back.folder_gone, back.recovery.is_some()), (None, !can_run), "a person can still resume it");
         if can_run {
             assert_eq!(core.next_end(thread.id).await.status, TurnStatus::Done);
-            assert_eq!(core.last_words(thread.id).await, "The door is open");
         }
         switch(&core, true).await;
     }

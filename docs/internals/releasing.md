@@ -175,6 +175,13 @@ without Bun on PATH, and verify an echo turn executing `boite where`.
 [Platform readiness](portability.md) separates that coverage from native webview,
 notification, provider-login and older-OS checks.
 
+`scripts/ci/desktop-upgrade.ts` takes two packages of one kind, the last release
+and a new one, on a machine of a workflow. It installs the first, has a life in it
+(conversations, a mochi, a paired device, a secret, a turn at work), updates it to
+the second as the shell's updater does, updates that one over itself and goes back.
+After each step everything is there and works, and no process of the old core is
+left. No workflow runs it yet, and the signature of the update is not checked by it.
+
 macOS requires 13.0 or newer and includes the JIT entitlements needed by the
 [compiled Bun runtime](https://bun.sh/docs/bundler/executables). CI starts an
 ad-hoc signed bundle when Developer ID/notarization credentials are absent.
@@ -245,8 +252,8 @@ What this page says of Bun's runtime, the `core` directory, the workers and
 - `crate-licenses.txt`, among the files of the interface, has the licence of every
   crate in the program. `apps/shell/scripts/crate-licenses.ts` writes it, and
   stops the build at a licence that is not in its list.
-- On Windows the program has the Visual C++ runtime in it (`.cargo/config.toml`), as
-  a clean Windows has none. `build-core.ts` stops at one that asks for it.
+- On Windows the program has the Visual C++ runtime in it, as a clean Windows has
+  none. `build-core.ts` builds it so, and stops at a program that asks for one.
 - The program carries no publisher's signature on Windows, so each new one pays
   the inspection at its first start that Bun's signed runtime does not. The
   process that holds the agents runs from a copy in the data folder, so that an

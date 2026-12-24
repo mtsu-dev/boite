@@ -203,8 +203,9 @@ reports its own name (`Desktop`), never the inner ones. So:
   publishes it. No ruleset requires it.
 - `rust.yml` checks the [Rust core](rust.md) on its own on a pull request that
   changes `crates/`, `Cargo.*` or the workflow, or by hand; no ruleset requires
-  it. The nightly and the release candidate call it on the commit they publish,
-  and publish nothing when it fails, whichever core they pack. Its two last jobs
+  it, and no other workflow calls it while builds pack the TypeScript core. The
+  tests of each system run in parts at once: `scripts/ci/rust-part.sh` gives each
+  module of the program tests to the part with the fewest. Its two last jobs
   run the end-to-end suite and the TypeScript core's own tests on the Rust core
   (`scripts/port/suite.ts`, `tests.ts`). They print what fails and never fail.
 - CodeQL reports alerts separately from the required checks. `codeql.yml`
@@ -213,6 +214,11 @@ reports its own name (`Desktop`), never the inner ones. So:
   to those projects or Java/Kotlin sources. Both workflows also run weekly.
 - A job skipped because its dependency failed counts as passed in a ruleset, so
   the ruleset requires every job of each needs chain (`Plan`, `Build UI`).
+  `Build core` is the exception. It makes the Windows program of `crates/` that
+  the E2E shards and the stress test start when builds pack
+  [the Rust core](releasing.md#which-core-is-packed), and main keeps it by the
+  hash of what its build reads. Those jobs run after every result of it, and
+  fail without the file.
 - Each Mac suite keeps its required check name on a separate job.
   `Core tests (macOS x64)` needs all three Intel shards and
   `Core tests (macOS arm64)` needs both Arm shards. Each check follows the
@@ -262,7 +268,11 @@ Warm/full runs use both architectures of
 each OS. The core suite follows the same rule: a group runs it on Linux x64 and
 Windows, and warm/full runs add Linux ARM64, macOS ARM64 and `Core tests
 (macOS x64)` on `macos-15-intel` (`coreRunners` in `changes.ts`). The Intel
-job took 322 to 409 s a PR on a scarce runner (2026-10-17). The other Mac jobs
+job took 322 to 409 s a PR on a scarce runner (2026-10-17). Its three shards
+stop at 20 minutes, not 15: from 2026-12-21 to 2026-12-23 their tests took 588 s
+at the median and up to 856 s, and a slow runner took 4 of the last 62 past the
+old limit with no test failed. A stuck test file still ends after 5 minutes
+(`fileDeadlineMs` in `packages/core/bin/test.ts`). The other Mac jobs
 left the queue on 2026-12-17: three groups asked for nine Mac jobs where the
 organization runs five at a time, so in the 36 groups that passed from
 2026-12-15 to 2026-12-17 the arm64 Mac core suite ended 21.5 minutes after the
@@ -1046,8 +1056,7 @@ The nightly runs at 03:23 UTC and accepts manual dispatches on `main`.
 enables them. An already published commit skips every build. An unpublished or
 failed build is eligible next time.
 
-The nightly does not run CI again, `rust.yml` apart, which `ci.yml` does not
-include. Its `CI passed` job (`scripts/ci/commit-ci.ts`)
+The nightly does not run CI again. Its `CI passed` job (`scripts/ci/commit-ci.ts`)
 accepts a green `ci` run for this exact commit, whether the push to main started
 it or the merge queue that landed it, manual runs on main included: a
 merge-queue merge's push run can be dropped or fail to start, and the queue's own

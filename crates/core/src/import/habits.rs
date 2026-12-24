@@ -2,11 +2,19 @@
 
 use super::{Old, marks::is_new};
 use crate::{
+    accounts::share::usual,
+    brain::INSTRUCTIONS,
     error::{Result, log},
     mochis::former::{self, Follow, Habits},
+    providers::is_on_host,
 };
-use api::{MochiId, ThreadId, Time, mochis::Profile};
-use std::{collections::HashMap, time::Duration};
+use api::{MochiId, ThreadId, Time, brain::Config, mochis::Profile};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// What the runs of its routines came to. The brief said when it last told what was new for the conversation `?2`.
 const PAST: &str = "
@@ -56,17 +64,21 @@ const ANSWERS: &str = "
       'refused', json(coalesce(value -> 'refusedAlone', '[]')))
     FROM settings WHERE key = 'agents:decisions:' || ?1";
 
-/// Its session: who wanted the last one, how often that was compacted, and what is asked for the next.
+/// Its session: who wanted the last one, how often that was compacted, and what is asked for the next. All that is said
+/// in it stands behind the message that it began with.
 const SESSION: &str = "
-    WITH began (at, by) AS (SELECT max(value ->> 'at'), value ->> 'by' FROM settings WHERE key = 'history-start:' || ?1),
-      compacted (count, at) AS (SELECT coalesce(sum(count), 0), max(created_at)
+    WITH began (at, by, place) AS (SELECT max(value ->> 'at'), value ->> 'by',
+          (SELECT rowid FROM messages WHERE id = value ->> 'messageId')
+        FROM settings WHERE key = 'history-start:' || ?1),
+      compacted (count, last) AS (SELECT coalesce(sum(count), 0), max(messages.rowid)
         FROM message_compactions JOIN messages ON messages.id = message_id, began
-        WHERE message_compactions.thread_id = ?1 AND count > 0 AND created_at >= coalesce(began.at, 0))
+        WHERE message_compactions.thread_id = ?1 AND count > 0 AND messages.rowid > coalesce(place, 0))
     SELECT json_object(
       'handoff', json((SELECT value FROM settings WHERE key = 'agents:handoff:' || ?1)),
       'sessions', json_object('asked', json((SELECT value FROM settings WHERE key = 'agents:new-session:' || ?1)),
         'began', json(iif(by IN ('mochi', 'user'), json_array(by, began.at), 'null')),
-        'compactions', compacted.count, 'compacted', compacted.at))
+        'compactions', compacted.count,
+        'compacted', (SELECT created_at FROM messages WHERE rowid = compacted.last)))
     FROM began, compacted";
 
 const SPOTTED: &str = "SELECT json(value -> 'at') FROM settings WHERE key = 'agents:spotted:' || ?1";
@@ -87,15 +99,30 @@ const DESKS: &str = "
       'pulls', json((SELECT json_group_array(json(pull)) FROM (
         SELECT value AS pull FROM json_each(one.value, '$.below')
         UNION ALL SELECT one.value -> 'pr' WHERE one.value ->> 'pr' IS NOT NULL)))))
-    FROM settings AS desks, json_each(desks.value) AS one WHERE desks.key LIKE 'resident-follow:%'";
+    FROM settings AS desks, json_each(desks.value) AS one WHERE desks.key GLOB 'resident-follow:*'";
 
 /// How long the same card is held back.
 const HOLD: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long it is remembered of a conversation that its mochi had nothing to say of it.
 pub const PACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// Where an agent looks for the instructions of its person by itself, for one that does not when it is a mochi.
+fn of_agent(provider: &str, cwd: &Path) -> Vec<PathBuf> {
+    let at = |variable, name| usual(variable).map(|folder| folder.join(name));
+    match provider {
+        "claude" => {
+            let names = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
+            let above = cwd.ancestors().flat_map(|folder| names.map(|name| folder.join(name)));
+            at("CLAUDE_CONFIG_DIR", "CLAUDE.md").into_iter().chain(above).collect()
+        }
+        "pi" => at("PI_CODING_AGENT_DIR", "AGENTS.md").into_iter().collect(),
+        "dsh" => ["DSH_HOME", "DSH_AGENTS_HOME"].into_iter().filter_map(|home| at(home, "AGENTS.md")).collect(),
+        _ => vec![],
+    }
+}
+
 impl Old {
-    pub(super) fn habits(&self, profile: &Profile, thread: ThreadId) -> Result<Habits> {
+    pub(super) fn habits(&self, profile: &Profile, thread: ThreadId, brain: &Path) -> Result<Habits> {
         let (id, name) = (profile.id, &profile.own.name);
         let of = |what: &str| format!("{what} of {id}");
         Ok(Habits {
@@ -106,7 +133,40 @@ impl Old {
             session: self.beside(of("the session"), SESSION, [thread])?.pop(),
             spotted: self.beside(of("the last find"), SPOTTED, [id])?.pop(),
             unread: self.kept("agents:unread", thread)?,
+            left_out: self.left_out(profile, thread, brain)?,
         })
+    }
+
+    /// What it hears once when it was made before a mochi had a prompt of its own: that Boite told it on its next turn,
+    /// and there was none since.
+    fn left_out(&self, profile: &Profile, thread: ThreadId, brain: &Path) -> Result<Option<String>> {
+        if self.kept::<Option<Value>>("agents:own-prompt", profile.id)?.is_some() {
+            return Ok(None);
+        }
+        let (provider, mut all) = (&profile.own.selection.provider_id, vec![]);
+        if let Some(Config { path: Some(folder), enabled: true, .. }) = self.setting("brain")? {
+            let ours = INSTRUCTIONS.iter().filter(|(_, whose)| whose.is_none_or(|whose| whose == provider.as_str()));
+            all.extend(ours.map(|(file, _)| Path::new(&folder).join(file)));
+        }
+        if is_on_host() {
+            let cwd = self.needed::<PathBuf>("SELECT json_quote(cwd) FROM threads WHERE id = ?1", [thread])?;
+            all.extend(of_agent(provider.as_str(), &cwd.unwrap_or_default()));
+        }
+        let mut files: Vec<String> = vec![];
+        for file in all.iter().filter(|file| file.is_file()).filter_map(|file| host::real(file).ok()) {
+            let line = format!("- {}", file.display());
+            if !files.contains(&line) {
+                files.push(line);
+            }
+        }
+        let own = brain.join("AGENTS.md");
+        Ok((!files.is_empty()).then(|| {
+            format!(
+                "Boite: the instructions your user wrote for their own sessions no longer reach you; you work from your own brain. They are in:\n{}\nRead them once. Copy into your own AGENTS.md ({}) only the rules on how to talk to the user (language, tone) and on what must never be done, when they matter for your role; nothing about commands, tools, hooks or how a coding session works. Then tell the user in one line what you kept.",
+                files.join("\n"),
+                own.display()
+            )
+        }))
     }
 
     /// What every mochi follows, once all the conversations are on the list.

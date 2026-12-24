@@ -1,16 +1,23 @@
 //! A browser with no window: starts it, keeps the tabs it opens, and hears what happens to them.
 
 use crate::{
-    program::{self, IDENTITY, Identity, address, flags, last_line},
+    program::{self, IDENTITY, Identity, LastWords, address, flags},
     tab::Tab,
     wire::{Event, Session, Wire},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use host::{Driven, drive};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    process::{ExitStatus, Stdio},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     process::Command,
     sync::{
@@ -25,6 +32,7 @@ pub const NOWHERE: &str = "about:blank";
 /// A disk that spins, a first start that fills a profile, and a guard that reads the program first.
 pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(60);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
+const QUITS_WITHIN: Duration = Duration::from_millis(500);
 
 /// What happens to a browser that nobody asked for.
 pub enum Told {
@@ -132,7 +140,7 @@ impl Chrome {
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let mut driven = drive(command).with_context(|| format!("could not start {}", program.display()))?;
-        let last = last_line(driven.child.stderr.take());
+        let last = LastWords::of(driven.child.stderr.take().context("it has no errors")?);
         let (to, from) = driven.pipe.take().context("it has no pipe")?;
         let (root, events) = Wire::piped(to, from).session("");
         let chrome = Arc::new(Self::of(root, Some(driven.into()), told));
@@ -140,11 +148,25 @@ impl Chrome {
         if let Err(error) =
             timeout(STARTS_WITHIN, chrome.meet(folder, downloads, rename)).await.unwrap_or_else(|late| Err(late.into()))
         {
+            let program = program.display();
+            // Asked before it is told to end, which would pass for the reason.
+            let why = match chrome.quit().await {
+                Some(status) => {
+                    format!("{program} exited while starting ({status}); another process may hold its profile folder")
+                }
+                None => format!("{program} did not start: {error:#}"),
+            };
             chrome.end().await;
-            let last = last.lock().clone();
-            return Err(error.context(format!("{} did not start: {last}", program.display())));
+            let last = last.said().await;
+            bail!("{why}{}{last}", if last.is_empty() { "" } else { ". It last wrote: " });
         }
         Ok(chrome)
+    }
+
+    /// How it ended by itself. Its connection closes a moment before.
+    async fn quit(&self) -> Option<ExitStatus> {
+        let mut driven = self.driven.as_ref()?.lock().await;
+        timeout(QUITS_WITHIN, driven.child.wait()).await.ok()?.ok()
     }
 
     pub(crate) fn of(root: Session, driven: Option<tokio::sync::Mutex<Driven>>, told: UnboundedSender<Told>) -> Self {

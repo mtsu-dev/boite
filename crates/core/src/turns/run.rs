@@ -63,6 +63,9 @@ pub struct Run {
     pub codec: Value,
     /// How much of its output the journal has.
     pub read: u64,
+    /// That is inside a line too long to be one, which goes as it comes.
+    #[serde(default)]
+    pub skips: bool,
     /// How much was ever written to it, and the end of that, which the host may not have.
     pub written: u64,
     pub unsure: String,
@@ -128,6 +131,9 @@ pub struct Run {
     /// It has started what nobody wants any more, or goes on as nobody wants it to: it is told to stop.
     #[serde(skip)]
     pub unwanted: bool,
+    /// The end of what it said on its error stream since its last turn.
+    #[serde(skip)]
+    pub complaint: String,
     /// The last call that ended between two steps of its turn, for what was written before that and comes after.
     #[serde(default)]
     pub last_call: Option<(TurnId, String)>,
@@ -169,6 +175,7 @@ impl Run {
             env: hash(env),
             codec,
             read: 0,
+            skips: false,
             written: 0,
             unsure: String::new(),
             seen: Time::now(),
@@ -187,6 +194,7 @@ impl Run {
             background: vec![],
             jobs: vec![],
             unwanted: false,
+            complaint: String::new(),
             writing: None,
             requests: vec![],
             usage: None,
@@ -262,6 +270,7 @@ impl Run {
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
             (Event::Effort(effort), turn) => live::took(self, tx, turn, |session| session.effort = effort),
+            (Event::Begins(effort), turn) => live::begins(self, tx, turn, effort),
             (Event::Speed(speed), turn) => live::took(self, tx, turn, |session| session.speed = speed),
             (Event::Warning(why), _) => {
                 log!("{thread_id}: {why}");

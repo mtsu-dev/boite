@@ -1,12 +1,14 @@
 //! What the agents of two people do together: letters, questions to an owner, and what waits for one.
 
-use super::{Person, meet};
+use super::{Person, meet, relay::list};
 use crate::{core::Core, group::AsItIs};
 use api::{
     Empty, ThreadId,
-    contacts::{CancelRequest, CloseProject, Configure, Decide, DecideMail, Get, OpenProject, SendHuman, Updated},
+    contacts::{
+        CancelRequest, CloseProject, Configure, Decide, DecideMail, Get, OpenProject, Remove, SendHuman, Updated,
+    },
     messages,
-    talk::{self, Ask, Changed, ListContacts, People, Read, Search},
+    talk::{self, Ask, Changed, People, Read, Search},
     threads::ThreadParams,
 };
 use serde_json::{Value, json};
@@ -117,7 +119,7 @@ async fn work_together(host: Person, mut guest: Person) {
     let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
 
     // Nothing is open, so nobody is there to write to.
-    let found = bob.core().call::<AsItIs<ListContacts>>(bob.at()).await;
+    let found = list(&bob).await;
     assert_eq!((&found["agents"], &found["unavailable"]), (&json!([]), &json!([])));
     let early = bob.send(&ada, "Too early").await;
     assert_eq!(bob.became(&early).await["status"], "rejected");
@@ -125,7 +127,7 @@ async fn work_together(host: Person, mut guest: Person) {
     // An open project shows who works in it, and what was said there only when it is open to read.
     ada.open(&bob, false).await;
     bob.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
-    let found = bob.core().call::<AsItIs<ListContacts>>(bob.at()).await;
+    let found = list(&bob).await;
     assert_eq!(found["agents"][0]["threadId"], json!(ada.thread));
     assert_eq!((&found["agents"][0]["coreId"], &found["agents"][0]["machine"]), (&json!(host_id), &json!("Ada")));
     let page = json!({ "threadId": bob.thread, "target": { "coreId": host_id, "threadId": ada.thread } });
@@ -188,6 +190,34 @@ async fn an_agent_of_a_boite_that_did_not_change_yet_writes_here() {
     work_together(Person::new("Ada").await, shipped).await;
 }
 
+/// Who writes to a contact hears back for a while, but not in a project that a finding closed. Only its owner opens it.
+#[tokio::test]
+async fn what_a_finding_closed_hears_no_answer() {
+    let mut guest = Person::new("Bob").await;
+    let (host, [host_id, guest_id]) = meet(Person::new("Ada").await, &mut guest).await;
+    let mut ada = Desk::new(host, &host_id, "I paint the shed").await;
+    let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    ada.open(&bob, false).await;
+    bob.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
+
+    let journal = bob.person.folder.data().join("boite.db");
+    let barred = json!([[host_id, bob.project]]).to_string();
+    let closed = async {
+        let journal = rusqlite::Connection::open(journal).unwrap();
+        journal.execute("REPLACE INTO documents (id, data) VALUES ('contacts:barred', ?1)", [barred]).unwrap();
+    };
+    bob.person = bob.person.away(closed).await;
+    bob.person.linked(&host_id).await;
+    bob.send(&ada, "Which colour do you need?").await;
+    ada.hears("Which colour do you need?").await;
+    let sent = ada.send(&bob, "The blue one").await;
+    assert_eq!(ada.became(&sent).await["status"], "rejected");
+
+    bob.open(&ada, false).await;
+    ada.send(&bob, "Or the red one").await;
+    bob.hears("Or the red one").await;
+}
+
 /// Bob's agent asks Ada for a project. She refuses it, then opens it.
 async fn ask(host: Person, mut guest: Person) {
     let (host, [host_id, guest_id]) = meet(host, &mut guest).await;
@@ -222,6 +252,19 @@ async fn ask(host: Person, mut guest: Person) {
     bob.core().ask::<AsItIs<CancelRequest>>(json!({ "id": asked["id"] })).await;
     let ended = |it: &Value| it["text"] != "Never mind" || it["status"] == "cancelled";
     ada.until(|state| state["requests"].as_array().unwrap().iter().all(ended)).await;
+
+    // Nothing is left of what was asked of somebody who is no contact any more, and the conversation shows that.
+    if bob.person.is_shipped {
+        return;
+    }
+    let thread = bob.thread;
+    bob.core().rests(thread).await;
+    bob.core().subscribe(thread).await;
+    bob.person.core.heard();
+    bob.core().ask::<AsItIs<Remove>>(json!({ "coreId": host_id })).await;
+    bob.person.core.hear::<Changed>(|event| event.thread_id == thread).await;
+    let talk = bob.core().call::<AsItIs<talk::Get>>(bob.at()).await;
+    assert!(!talk.to_string().contains("Never mind"), "{talk}");
 }
 
 #[tokio::test]

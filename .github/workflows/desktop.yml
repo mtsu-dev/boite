@@ -110,8 +110,7 @@ jobs:
     runs-on: windows-2025
     # A published build compiles the shell and its dependencies with fat LTO,
     # which the cache saved from pull-request settings does not hold.
-    # Without a cache the Rust core adds about 15 minutes to either.
-    timeout-minutes: ${{ inputs.sign-updates && 75 || 50 }}
+    timeout-minutes: ${{ inputs.sign-updates && 60 || 35 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -129,10 +128,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          # The second is the Rust core's (docs/internals/releasing.md#which-core-is-packed).
-          workspaces: |
-            apps/shell/src-tauri -> target
-            . -> target
+          workspaces: apps/shell/src-tauri -> target
           # v2: v1 held crates built with an explicit release profile, which no build uses any more.
           # A published build's profile changes every crate's flags, so it has
           # a cache of its own, which the nightly saves from main.
@@ -238,8 +234,7 @@ jobs:
     runs-on: ubuntu-22.04
     # A published build compiles the shell and its dependencies with fat LTO,
     # which the cache saved from pull-request settings does not hold.
-    # Without a cache the Rust core adds about 15 minutes to either.
-    timeout-minutes: ${{ inputs.sign-updates && 75 || 50 }}
+    timeout-minutes: ${{ inputs.sign-updates && 60 || 35 }}
     env:
       PORTABLE_ID: linux-x64
       PORTABLE_RUNNER: ubuntu-22.04
@@ -277,9 +272,7 @@ jobs:
           targets: ${{ env.BOITE_TARGET }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          workspaces: |
-            apps/shell/src-tauri -> target
-            . -> target
+          workspaces: apps/shell/src-tauri -> target
           # Per runner and target: a cache built on Ubuntu 24.04 restored on 22.04 left crates rustc could not load.
           # v2: v1 held crates built with an explicit release profile, which no build uses any more.
           # A published build has its own, as on Windows.
@@ -344,7 +337,6 @@ jobs:
           sudo dpkg -i "$BUNDLE_DIR"/deb/*.deb
           bash apps/shell/scripts/linux-symbols.sh verify /usr/bin/boite-shell "$RUNNER_TEMP/boite-shell.debug"
           # The group launcher as the package and its installation hold it: the one built here, a static executable, 0755.
-          # The Rust core starts a group itself, and then no package holds one.
           bun scripts/ci/linux-package-launcher.ts deb "$BUNDLE_DIR"/deb/*.deb packages/core/dist/boite-launch
           bun scripts/ci/linux-package-launcher.ts root / packages/core/dist/boite-launch
           dbus-run-session -- xvfb-run -a bun scripts/ci/desktop-smoke.ts /usr/bin/boite-shell
@@ -454,8 +446,7 @@ jobs:
           file=$(bun scripts/ci/server-bundle.ts "$RUNNER_TEMP/desktop-bundles")
           version=$(bun -e 'console.log(require("./package.json").version)')
           bun run --cwd apps/shell tauri signer sign --password '' --app-version "$version" "$file"
-          # One bundle for every phone, from x64: the scripts of the TypeScript core run anywhere,
-          # and the runner's Android NDK links the Rust one.
+          # The Android server ships the core's scripts, the same on every runner: one bundle, from x64.
           if [ "$PORTABLE_ID" = linux-x64 ]; then
             file=$(bun scripts/ci/android-server-bundle.ts "$RUNNER_TEMP/desktop-bundles")
             bun run --cwd apps/shell tauri signer sign --password '' --app-version "$version" "$file"
@@ -483,7 +474,7 @@ jobs:
     name: Linux arm64
     if: inputs.enabled && contains(inputs.platforms, '"id":"linux-arm64"')
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: ${{ inputs.sign-updates && 75 || 50 }}
+    timeout-minutes: ${{ inputs.sign-updates && 60 || 35 }}
     env:
       PORTABLE_ID: linux-arm64
       PORTABLE_RUNNER: ubuntu-22.04-arm
@@ -494,7 +485,7 @@ jobs:
     name: macOS arm64
     if: inputs.enabled && contains(inputs.platforms, '"id":"macos-arm64"')
     runs-on: macos-15
-    timeout-minutes: ${{ inputs.sign-updates && 75 || 50 }}
+    timeout-minutes: ${{ inputs.sign-updates && 60 || 35 }}
     env:
       PORTABLE_ID: macos-arm64
       PORTABLE_RUNNER: macos-15
@@ -505,7 +496,7 @@ jobs:
     name: macOS x64
     if: inputs.enabled && contains(inputs.platforms, '"id":"macos-x64"')
     runs-on: macos-15
-    timeout-minutes: ${{ inputs.sign-updates && 75 || 50 }}
+    timeout-minutes: ${{ inputs.sign-updates && 60 || 35 }}
     env:
       PORTABLE_ID: macos-x64
       PORTABLE_RUNNER: macos-15

@@ -10,8 +10,13 @@ use std::{
     env,
     path::{MAIN_SEPARATOR, Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, BufReader},
+    task::JoinHandle,
+    time::timeout,
+};
 
 /// Names the browser to use. No other is looked for then.
 pub const VARIABLE: &str = "BOITE_BROWSER";
@@ -148,16 +153,31 @@ pub fn address(path: &Path) -> String {
     format!("file:///{}", escaped.collect::<String>().trim_start_matches('/'))
 }
 
-/// The last thing a browser wrote of itself, which says why one does not start.
-pub fn last_line(errors: Option<impl AsyncRead + Send + Unpin + 'static>) -> Arc<Mutex<String>> {
-    let last = Arc::new(Mutex::new(String::new()));
-    if let Some(errors) = errors {
-        let (kept, mut lines) = (last.clone(), BufReader::new(errors).lines());
-        tokio::spawn(async move {
+/// The end of what a browser writes of itself, which says why one does not start.
+pub struct LastWords {
+    said: Arc<Mutex<String>>,
+    reads: JoinHandle<()>,
+}
+
+impl LastWords {
+    /// Reads for as long as it writes: nobody else does.
+    pub fn of(errors: impl AsyncRead + Send + Unpin + 'static) -> Self {
+        let said = Arc::<Mutex<String>>::default();
+        let (kept, mut lines) = (said.clone(), BufReader::new(errors).lines());
+        let reads = tokio::spawn(async move {
             while let Ok(Some(line)) = lines.next_line().await {
-                *kept.lock() = line.chars().take(400).collect();
+                let mut kept = kept.lock();
+                line.split_whitespace().for_each(|word| kept.extend([word, " "]));
+                let too_much = kept.char_indices().rev().nth(399).map_or(0, |(at, _)| at);
+                kept.drain(..too_much);
             }
         });
+        Self { said, reads }
     }
-    last
+
+    /// Of one that is over. What it started may hold its errors open.
+    pub async fn said(self) -> String {
+        let _ = timeout(Duration::from_millis(200), self.reads).await;
+        self.said.lock().trim().into()
+    }
 }

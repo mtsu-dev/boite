@@ -64,7 +64,7 @@ pub struct HistoryParams {
     #[serde(default, skip_serializing_if = "none", deserialize_with = "here")]
     pub after: Option<i64>,
     /// Messages of this side whose fate the client does not know yet. With `after` only.
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, deserialize_with = "here", skip_serializing_if = "none")]
     pub pending: Option<Vec<i64>>,
 }
 

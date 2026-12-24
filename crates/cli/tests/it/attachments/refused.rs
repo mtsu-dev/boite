@@ -6,14 +6,19 @@ use crate::{
     workspace::head,
 };
 use api::{
-    attachments::{Begin, BeginParams, Read, Upload, UploadParams},
+    ById,
+    attachments::{Begin, BeginParams, Cancel, PIECE, Read, Upload, UploadParams},
     code,
     messages::Role,
     threads::{self, ThreadParams},
     turns,
 };
 use serde_json::json;
-use std::fs;
+use std::{
+    fs::{self, File},
+    io::Read as _,
+};
+use tokio::task::spawn_blocking;
 
 #[tokio::test]
 async fn a_file_that_did_not_come_says_whether_to_send_it_again() {
@@ -45,6 +50,38 @@ async fn a_file_that_did_not_come_says_whether_to_send_it_again() {
     let large = core.refused::<Begin>(json!({ "name": "a", "mimeType": "a/b", "bytes": (1_u64 << 53) - 1 })).await;
     assert!(large.message.contains("not enough free space"), "{large:?}");
     assert!(inside(&folder.data().join("incoming")).is_empty());
+
+    // Nor does one that would fit alone, beside another that is on its way.
+    let (free, _) = host::room(&folder.data()).unwrap();
+    let most = json!({ "name": "a", "mimeType": "a/b", "bytes": free / 5 * 3 });
+    let first = core.ask::<Begin>(most.clone()).await.id;
+    let second = core.refused::<Begin>(most.clone()).await;
+    assert!(second.message.contains("not enough free space"), "{second:?}");
+    core.call::<Cancel>(ById { id: first }).await;
+    core.ask::<Begin>(most).await;
+    core.stop().await;
+}
+
+/// As on a disk so slow that its client waits no longer.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_is_taken_back_while_it_is_written_is_gone() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let id = core.call::<Begin>(begin(2 * PIECE)).await.id;
+    let incoming = folder.data().join("incoming");
+    let slow = incoming.join(&id);
+    fs::remove_file(&slow).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&slow).status().unwrap().success());
+    let take_back = async {
+        let mut disk = spawn_blocking(move || File::open(slow)).await.unwrap().unwrap();
+        core.call::<Cancel>(ById { id: id.clone() }).await;
+        spawn_blocking(move || disk.read_to_end(&mut vec![])).await.unwrap().unwrap();
+    };
+    let piece = vec![7; PIECE];
+    let (written, ()) = tokio::join!(append(&core.client, &id, 0, &piece), take_back);
+    assert_eq!(written.unwrap_err(), "id: expected an active upload on this connection");
+    assert!(inside(&incoming).is_empty());
     core.stop().await;
 }
 

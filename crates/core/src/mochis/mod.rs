@@ -68,7 +68,7 @@ pub use facts::{Fact, hears, taken_up, tell, untell, untold};
 pub use given::{End, over as goal_over, put_away};
 pub use guide::guide;
 pub use held::{Source, holds};
-pub use household::{revoke, uses};
+pub use household::{live_in, revoke, uses};
 pub use merge::absent;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
@@ -78,7 +78,7 @@ pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
 pub use told::{before_prompt, compacted};
-pub use wakes::{consider, consider_all};
+pub use wakes::{consider, consider_all, remark};
 
 use household::{Household, household, put_household, root};
 
@@ -194,7 +194,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Note>(folder::note);
     routes.call::<PutOnDesk, _>(desk::watch);
     routes.write::<Entrust>(given::entrust);
-    routes.write::<Tell>(facts::from_outside);
+    routes.call::<Tell, _>(facts::from_outside);
     remote::routes(routes);
     merge::routes(routes);
     routes.read::<api::domains::List>(domains::list);

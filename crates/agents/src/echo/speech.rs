@@ -9,8 +9,9 @@ use std::{env, iter, time::Duration};
 /// How much of a text it says at once, and how long it waits then.
 const PIECE: usize = 16;
 pub const PACE: Duration = Duration::from_millis(5);
-/// The pieces a text for a mochi has at most.
-const PIECES: usize = 100;
+/// The pieces a text has at most, and one for a mochi: a whole conversation told again would take minutes.
+const PIECES: usize = 250;
+const FEW_PIECES: usize = 100;
 /// What Boite says itself ahead of a request is long, and comes in larger pieces.
 const GUIDE: usize = 512;
 const REQUEST: &str = "User request:\n";
@@ -32,9 +33,10 @@ impl Agent {
             }
             return Ok(());
         }
-        let few = if env::var_os(MOCHI).is_some() { text.chars().count().div_ceil(PIECES) } else { 0 };
+        let most = if env::var_os(MOCHI).is_some() { FEW_PIECES } else { PIECES };
+        let size = text.chars().count().div_ceil(most).max(PIECE);
         let (guide, text) = text.split_at(text.find(REQUEST).map_or(0, |at| at + REQUEST.len()));
-        for piece in pieces(guide, GUIDE).chain(pieces(text, few.max(PIECE))) {
+        for piece in pieces(guide, GUIDE).chain(pieces(text, size)) {
             self.tell(piece);
             self.pause(PACE)?;
         }

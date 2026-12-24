@@ -1,6 +1,10 @@
 //! A prompt that a person sends from a terminal, which has no queue of its own to show.
 
-use super::{find, key_of, queue::request, save};
+use super::{
+    find, key_of,
+    queue::{leave, request},
+    save,
+};
 use crate::{
     error::{Error, Result},
     moves, origin,
@@ -12,6 +16,7 @@ use api::{
     threads::Thread,
     turns::{StartParams, Turn, TurnStatus},
 };
+use std::path::Path;
 
 /// It is said at once where nothing is in its way, and else waits where the person sees it.
 pub fn say(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
@@ -28,12 +33,17 @@ pub fn say(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
         team::back(tx, thread_id)?;
     }
     let is_empty = record.value.as_ref().is_none_or(|value| value.input.queued.is_empty());
+    let is_next = is_empty && turns::is_free(tx, thread_id)?;
     // Nothing is written down of a private one: its prompt is the next turn from now on.
-    if sent.is_some() || thread.incognito || is_empty && turns::is_free(tx, thread_id)? {
-        begin(tx, asked, sent)
-    } else {
-        wait(tx, asked, own, record)
+    if sent.is_some() || thread.incognito || is_next && Path::new(&thread.cwd).is_dir() {
+        return begin(tx, asked, sent);
     }
+    let told = wait(tx, asked, own, record)?;
+    if is_next {
+        // Its folder is looked for first.
+        leave(tx, thread_id)?;
+    }
+    Ok(told)
 }
 
 /// Makes a turn of a prompt, unless it is one already.

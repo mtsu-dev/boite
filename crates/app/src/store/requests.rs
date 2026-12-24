@@ -1,11 +1,12 @@
 //! What waits on the person.
 
-use super::Store;
+use super::{Change, Store};
 use api::{
     QuestionId, RequestId, ThreadId, Time,
     messages::Part,
     permissions::Permission,
     questions::Question,
+    threads::{Thread, ThreadStatus},
     windows::{Ask, PATIENCE},
 };
 
@@ -66,6 +67,13 @@ impl Store {
     /// What waits in a conversation or for one of its subagents, the first that was asked.
     pub fn request(&self, thread: ThreadId) -> Option<&Request> {
         self.requests.iter().rfind(|asked| self.root(asked.thread()) == thread)
+    }
+
+    /// Whether a conversation asks something else than it did. The core says what only to a window that has it open.
+    pub fn asks_anew(&self, change: &Change) -> bool {
+        let Change::Thread(now) = change else { return false };
+        let asks = |thread: &Thread| (thread.status == ThreadStatus::Waiting, thread.open_questions);
+        asks(now) != self.threads.get(now.id).map_or((false, 0), asks)
     }
 
     /// Reads in the conversation on screen which windows its agent waits to look at: only its messages say so. Says

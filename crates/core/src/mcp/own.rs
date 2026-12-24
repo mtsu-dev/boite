@@ -2,7 +2,7 @@
 //! needed or not: here one starts when something is asked of it. The others stay with Claude, and so does one whose
 //! command has a variable in it, which only Claude fills in.
 
-use super::door;
+use super::{door, session::Env};
 use crate::App;
 use agents::{Protocol, Session};
 use api::{
@@ -46,8 +46,8 @@ pub fn is_own(server: &str) -> bool {
     server.starts_with(PART)
 }
 
-/// The entries for an agent that is about to start.
-pub fn entries(app: &App, protocol: Protocol, session: &Session) -> Vec<agents::Server> {
+/// The entries for an agent that is about to start with these variables.
+pub fn entries(app: &App, protocol: Protocol, session: &Session, env: &Env) -> Vec<agents::Server> {
     if protocol != Protocol::Claude || session.context.as_ref().is_some_and(|context| !context.mcp) {
         return vec![];
     }
@@ -57,15 +57,18 @@ pub fn entries(app: &App, protocol: Protocol, session: &Session) -> Vec<agents::
         let url = format!("{}{}/{PART}{name}", app.url, door::ROUTE);
         agents::Server { url, name: server.name, edition: 0 }
     };
-    servers(app, session.home.clone(), &session.cwd).into_iter().map(entry).collect()
+    servers(app, home(env).or_else(|| session.home.clone()), &session.cwd).into_iter().map(entry).collect()
 }
 
 /// The server of an entry.
 pub fn of(app: &App, thread: &Thread, entry: &str) -> Option<Server> {
     let name = percent_decode_str(entry.strip_prefix(PART)?).decode_utf8().ok()?;
     let env = app.mcp.sessions.env(thread.id)?;
-    let home = env.iter().rev().find(|(name, _)| name == FOLDER).and_then(|(_, value)| value.clone());
-    servers(app, home, &thread.cwd).into_iter().find(|server| server.name == name)
+    servers(app, home(&env), &thread.cwd).into_iter().find(|server| server.name == name)
+}
+
+fn home(env: &Env) -> Option<String> {
+    env.iter().rev().find(|(name, _)| name == FOLDER)?.1.clone()
 }
 
 fn servers(app: &App, home: Option<String>, folder: &str) -> Vec<Server> {
@@ -73,7 +76,8 @@ fn servers(app: &App, home: Option<String>, folder: &str) -> Vec<Server> {
         return vec![];
     }
     let folder_of = home.map(PathBuf::from).or_else(|| env::var_os(FOLDER).map(PathBuf::from));
-    let Some(folder_of) = folder_of.or_else(env::home_dir) else { return vec![] };
+    let folder_of = folder_of.filter(|folder| folder != Path::new("")).or_else(env::home_dir);
+    let Some(folder_of) = folder_of else { return vec![] };
     let found = app.mcp.files.read(folder_of.join(FILE));
     let off = [folder.to_string(), folder.replace('\\', "/")].iter().find_map(|folder| found.off.get(folder));
     let is_on = |server: &&Server| off.is_none_or(|off| !off.contains(&server.name));

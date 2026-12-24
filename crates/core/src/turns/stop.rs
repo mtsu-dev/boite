@@ -1,10 +1,10 @@
 //! Stopping what goes on in a conversation: its turn, those that wait, and what was left running.
 
 use super::{
-    active,
+    LEAVE, active,
     alone::read_letters,
     ends::{End, end},
-    pause, pump, resume, tell, warm,
+    has_running, pause, pump, put, resume, tell, warm,
 };
 use crate::{
     agent, drafts,
@@ -30,7 +30,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
         talk::stopped(tx, thread_id)?;
         pulls::stop(tx, thread_id)?;
         stop(tx, turn)?;
-        return Ok(Stopped { stopped: true, pending: None });
+        return Ok(Stopped { stopped: true, pending: team::far::unheard(tx, thread_id, None)? });
     }
     let team = turns.is_empty() && team::stopped(tx, thread_id)?;
     let is_all = turns.is_empty() && expected_turn_id.is_none();
@@ -39,11 +39,19 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
         talk::stopped(tx, thread_id)?;
     }
     let rest = is_all && stop_rest(tx, thread_id)?;
-    Ok(Stopped { stopped: team || rest, pending: None })
+    Ok(Stopped { stopped: team || rest, pending: team::far::unheard(tx, thread_id, None)? })
 }
 
-/// Ends a turn, or has the agent that works on it do so.
+/// Ends a turn for a person, who wants nothing of it to go on: its agent goes, with all it left running.
 pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    if turn.status == TurnStatus::Running {
+        put(tx, turn.thread_id, LEAVE)?;
+    }
+    interrupt(tx, turn)
+}
+
+/// Ends a turn, or has the agent that works on it do so, which stays for the next one.
+pub fn interrupt(tx: &mut Tx, turn: &Turn) -> Result<()> {
     pause::forget(tx, turn.id)?;
     let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
     if tx.one::<i64>(at_work, (turn.thread_id, turn.id))?.is_some() {
@@ -62,7 +70,12 @@ pub fn is_stopping(db: &Db, thread: ThreadId) -> Result<bool> {
 
 /// Ends what the agent of a conversation left running.
 pub fn stop_background(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if tx.get::<Thread>(thread)?.background_work.is_some() { tell(tx, thread, &Command::Interrupt) } else { Ok(()) }
+    if tx.get::<Thread>(thread)?.background_work.is_none() {
+        return Ok(());
+    }
+    put(tx, thread, LEAVE)?;
+    // It can begin a turn by itself before it hears that.
+    tell(tx, thread, &Command::Interrupt)
 }
 
 /// A turn that waits to begin does not.
@@ -74,8 +87,9 @@ pub fn drop_queued(tx: &mut Tx, turn: TurnId) -> Result<()> {
 fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let Thread { background_work, wake, .. } = tx.get(thread)?;
     let (watched, woken) = (pulls::stop(tx, thread)?, wakes::forget(tx, thread)?);
-    if background_work.is_some() {
-        tell(tx, thread, &Command::Interrupt)?;
+    // With a turn that still ends, it was told already.
+    if !has_running(tx, thread)? {
+        stop_background(tx, thread)?;
     }
     if wake.is_some() {
         tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
@@ -93,7 +107,7 @@ pub fn make_way(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     match active(tx, thread)?.first() {
         // A person has something to answer first.
         _ if status == ThreadStatus::Waiting => Ok(()),
-        Some(turn) if turn.status == TurnStatus::Running => stop(tx, turn),
+        Some(turn) if turn.status == TurnStatus::Running => interrupt(tx, turn),
         None if retry.is_some() => resume::give_up(tx, thread),
         _ => Ok(()),
     }
@@ -111,7 +125,11 @@ pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// A person gives up what was planned.
 pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
-    let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
+    let Thread { retry, recovery, .. } = tx.get(thread_id)?;
+    if let Some(cut) = recovery {
+        resume::note(tx, thread_id, |trouble| trouble.let_be = Some(cut.turn_id))?;
+    }
+    let Some(retry) = retry else { return Ok(Cancelled { cancelled: false }) };
     if retry.kind != RetryKind::Capacity {
         stay(tx, retry.turn_id)?;
     } else {

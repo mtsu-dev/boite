@@ -94,7 +94,8 @@ async function longTurn(client: CoreClient, task: string, options: LongTurn = {}
     } });
   } });
   try {
-    const done = client.next('turn.finished', t => t.threadId !== undefined && h.core.journal.getThread(t.threadId)?.parentThreadId != null);
+    // One event for some forty steps: about 0.3 s, and more than the usual 5 s once on a slow Intel Mac runner.
+    const done = client.next('turn.finished', t => t.threadId !== undefined && h.core.journal.getThread(t.threadId)?.parentThreadId != null, 20_000);
     const { childId } = await child(client, task);
     const turn = await done;
     const thread = await client.call('threads.get', { threadId: childId });
@@ -124,7 +125,8 @@ describe('background compaction', () => {
     const staged = spyOn(h.core.threads.spawns, 'stageResult');
     const client = await h.connect();
     try {
-      const done = client.next('turn.finished', t => t.threadId !== undefined && h.core.journal.getThread(t.threadId)?.parentThreadId != null);
+      // As in `longTurn`: one event for a whole long turn.
+      const done = client.next('turn.finished', t => t.threadId !== undefined && h.core.journal.getThread(t.threadId)?.parentThreadId != null, 20_000);
       const { childId } = await child(client, TOOLS(40));
       const turn = await done;
       expect(turn.threadId).toBe(childId);

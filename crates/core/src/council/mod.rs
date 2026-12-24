@@ -9,11 +9,13 @@
 //! conversation that started the council, and is on no list of its own.
 
 mod advance;
+mod restart;
 mod salon;
 mod seats;
 mod start;
 mod words;
 
+pub use restart::{came_in, take_over};
 pub use words::MEMBER;
 
 use crate::{
@@ -57,6 +59,9 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.read::<Table>(|view, OwnParams { council_id, .. }| {
         let council = own(view, view.caller, &council_id)?;
+        if council.legacy {
+            refuse!({ "councilId": council.id }, "a debate from before the council has no scores, so no table");
+        }
         Ok(Scores { table: council.table(), council })
     });
     routes.write::<Write>(salon::write);
@@ -306,27 +311,6 @@ fn stop(tx: &mut Tx, mut council: Council, why: &str) -> Result<Council> {
         letters::reword(tx, &letter(&council), &words::again(council.id), words::CLOSED)?;
     }
     perform(tx, &mut council, acts, None)
-}
-
-/// Takes over a council of the core before this one, with its own among `said`. If there is a reason `why`, no round of it
-/// goes on here. Whoever has not heard of one that ended before `old` never will.
-pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: Option<&str>, old: Time) -> Result<()> {
-    tx.execute("DELETE FROM posts WHERE council = ?1", [council.id])?;
-    for one in said.iter().filter(|one| one.council_id == council.id) {
-        post(tx, one.clone())?;
-    }
-    let is_open = council.status == Status::Running;
-    match (why, council.round_deadline) {
-        _ if !is_open => {}
-        (Some(why), _) => {
-            advance::stop(&mut council, why, tx.now);
-            post(tx, blank(tx, &council, SYSTEM, why.into()))?;
-        }
-        (None, Some(at)) => timers::set(tx, &Timer::Round(council.id), at)?,
-        (None, None) => {}
-    }
-    council.delivered |= why.is_some() || !is_open && council.updated_at < old;
-    tx.put(&council)
 }
 
 fn find(db: &Db, id: &str) -> Result<Council> {

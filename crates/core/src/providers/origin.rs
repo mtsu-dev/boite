@@ -6,7 +6,10 @@ use super::{
     find::{behind, wrapped},
 };
 use crate::{
-    accounts::{linked, share},
+    accounts::{
+        linked,
+        share::{self, PI},
+    },
     token,
 };
 use api::accounts::Account;
@@ -15,9 +18,6 @@ use std::{
     env,
     path::{Path, PathBuf},
 };
-
-/// The variable that says where pi keeps what it knows.
-const PI: &str = "PI_CODING_AGENT_DIR";
 
 /// What all of it is now. No file is read: each stands for where it leads, its size and its dates.
 pub fn origin(provider: &Provider, account: &Account) -> String {
@@ -56,9 +56,7 @@ fn sources(provider: &Provider, account: &Account) -> Vec<PathBuf> {
             shared.flat_map(|shared| &shared.paths).any(|shared| Path::new(path).starts_with(shared))
         };
         let person = share::home(provider, variable).filter(|_| own.is_none() || is_shared(path));
-        let is_of_pi = variable == PI;
-        let homes = own.into_iter().chain(person).map(|home| if is_of_pi { read_by_pi(home) } else { home });
-        files.extend(homes.map(|home| home.join(path)));
+        files.extend(own.into_iter().chain(person).map(|home| home.join(path)));
     };
     for source in &provider.model_sources {
         if let Some(variable) = &source.variable {
@@ -75,36 +73,4 @@ fn sources(provider: &Provider, account: &Account) -> Vec<PathBuf> {
     // One that follows the folder the agent works in is nobody's in particular.
     files.retain(|file| file.is_absolute());
     files
-}
-
-/// Pi takes a home written as `~` and an address of a file, which mean nothing to the system.
-fn read_by_pi(folder: PathBuf) -> PathBuf {
-    let Some(text) = folder.to_str() else { return folder };
-    if let Some(path) = text.strip_prefix("file://") {
-        return path.into();
-    }
-    let inside = text.strip_prefix('~').filter(|inside| inside.is_empty() || inside.starts_with('/'));
-    let home = inside.and_then(|inside| Some(env::home_dir()?.join(inside.trim_start_matches('/'))));
-    home.unwrap_or(folder)
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_folder_of_pi_is_where_pi_reads_it() {
-        let home = env::home_dir().unwrap();
-        for (written, read) in [
-            ("~/external", home.join("external")),
-            ("~", home.clone()),
-            ("file:///srv/pi", "/srv/pi".into()),
-            ("/srv/pi", "/srv/pi".into()),
-            ("~other/pi", "~other/pi".into()),
-            // It follows the folder that pi starts in.
-            ("relative/agent", "relative/agent".into()),
-        ] {
-            assert_eq!(read_by_pi(written.into()), read);
-        }
-    }
 }

@@ -77,6 +77,19 @@ test('pull requests affecting the desktop or phone client run focused browser E2
   }
 });
 
+test('the core of crates/ is built once for the jobs that start one, when builds pack it', () => {
+  const built = (file: string, mode: Parameters<typeof plan>[1], rust = true) => plan(affectedChecks([file], rust), mode, false, rust).e2eCore;
+  for (const file of ['packages/ui/src/App.svelte', 'crates/core/src/lib.rs', 'tests/e2e/ui.test.ts']) {
+    expect(built(file, 'queue'), file).toBe(true);
+    expect(built(file, 'queue', false), file).toBe(false);
+  }
+  expect(built('tests/stress/drivers.test.ts', 'queue')).toBe(true);
+  expect(built('docs/internals/ci.md', 'queue')).toBe(false);
+  // A pull request starts one for its focused browser tests alone.
+  expect(built('packages/ui/src/App.svelte', 'pr')).toBe(true);
+  expect(built('crates/core/src/lib.rs', 'pr')).toBe(false);
+});
+
 test('stress fixtures and their bench helpers require the bounded stress suite', () => {
   for (const file of ['tests/stress/drivers.test.ts', 'tests/stress/lib/protocol-load.ts', 'bench/agent-stress.ts', 'bench/lib/health.ts']) {
     expect(affectedChecks([file])).toEqual({ ...none, web: true, stress: true });
@@ -120,6 +133,9 @@ test('a change of the Rust core builds what holds it, once the packages do', () 
     expect(affectedChecks([file], true), file).toEqual({ ...none, desktop: true, shellRust: true, server: true });
     expect(affectedChecks([file], false), file).toEqual(none);
   }
+  const words = ['crates/core/src/guide/blocks.txt'];
+  expect(affectedChecks(words, true)).toEqual({ ...none, web: true, desktop: true, shellRust: true, server: true });
+  expect(affectedChecks(words, false)).toEqual({ ...none, web: true });
 });
 
 const root = new URL('../../', import.meta.url).pathname;

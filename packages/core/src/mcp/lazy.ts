@@ -608,7 +608,9 @@ export class LazyMcp {
   }
 
   #save(session: Session, manifest: Manifest): void {
-    if (this.#core.journal.isClosed() || !this.#sessions.has(session.id)) return;
-    this.#core.journal.setSetting(session.manifestKey, session.managed ? { ...manifest, fingerprint: session.fingerprint } : manifest);
+    this.#core.journal.unattended.run('MCP tool lists', () => {
+      if (this.#core.journal.isClosed() || !this.#sessions.has(session.id)) return;
+      this.#core.journal.setSetting(session.manifestKey, session.managed ? { ...manifest, fingerprint: session.fingerprint } : manifest);
+    });
   }
 }

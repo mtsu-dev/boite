@@ -56,7 +56,6 @@ Those of a conversation, whose key ends with its id:
 | `background-loss:` with a `retryFingerprint` | the person had cut that prompt out again |
 | `delegation-composer-result:`, `delegation-follow-up-end:`, `delegation-episode:`, `delegation-turns:` | how much a team may still start for one request, and whose result was on the way: counted anew, and a result that was never told is told |
 | `delegation-retiring:` | a child that was done and only waited for its watches: this core sees the same by itself |
-| `delegation-restart-cut` | `restart-handoff` names the same turns, and is read |
 | `remote-retiring:` | children on another machine that it had never named, of a parent that is deleted. They end there by themselves, and stay in the list there |
 | `remote-delegation-reports:` | what the other machine was to hear: it hears how the child stands now |
 | `history-start:` | read for the conversation of a mochi, which is the only one that has more than one beginning |
@@ -76,7 +75,7 @@ Those of the mochis:
 | `agents:apart-run:`, `agents:tidy-run:`, `agents:keeper:` | a pass that was under way ends: its conversation is put away and is not taken up. What it had been told goes back to the mochi, which is read |
 | `agents:memory-pass:` | what the last pass did, shown beside the next one |
 | `agents:budget-noted:` | that the thread says already why nothing wakes the mochi today: it may say so twice on the day of the update |
-| `agents:morning-offer:`, `agents:own-prompt:` | that a mochi was told once of something that was new in that Boite: this one does not tell it |
+| `agents:morning-offer:` | that a mochi was told once of something that was new in that Boite: this one does not tell it |
 | `agents:context:` | which of its notes its session has read: it is given all of them once more |
 | `agents:pace:` | read, but for `wakes`: what a turn was told that ran as that Boite ended. That turn is taken up with all of it in its prompt |
 | `agents:stall:` | since when a conversation is silent: seen again in what it said last |

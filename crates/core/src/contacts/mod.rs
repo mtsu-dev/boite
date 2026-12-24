@@ -71,7 +71,7 @@ pub use ask::hear;
 pub use face::face;
 use face::{Card, card, own_face};
 pub use former::{Former, Heard, take_over};
-pub use held::{hold, read, refuse_around, refuse_letter, refuse_tool, refuse_turn, started};
+pub use held::{copied, hold, read, refuse_around, refuse_letter, refuse_tool, refuse_turn, started};
 pub use hello::greet;
 pub use invite::{due, is_awaited};
 pub use join::{ROUTE as JOIN, welcome};
@@ -87,7 +87,7 @@ pub use relations::left;
 pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
 pub use shared::{
-    Former as FormerShared, FormerWork, base, bound, caught, check_files, check_offer, drop_job, end_job,
+    Former as FormerShared, FormerWork, base, belongs, bound, caught, check_files, check_offer, drop_job, end_job,
     ended as work_ended, job, refuse_pieces, refuse_turn as refuse_work, still, take_job,
     take_over as take_over_shared, team_changed,
 };
@@ -211,7 +211,6 @@ struct Peer {
     news: Arc<Notify>,
     /// How far its clock is ahead of this one, in milliseconds.
     ahead: i64,
-    often: ask::Often,
     full: Option<messages::Full>,
 }
 
@@ -261,6 +260,7 @@ pub fn start(app: &'static App) -> Result<()> {
         tx.then(funnel::settle);
         tx.then(mirror::settle);
         tx.then(handing::settle);
+        tx.then(handover::resume);
         Ok(())
     })
 }
@@ -294,6 +294,7 @@ pub fn switched(app: &'static App) {
     machines::switched(app);
     mirror::settle(app);
     handing::settle(app);
+    handover::resume(app);
     app.reach.asked.notify_one();
     app.hub.lock().emit(&Updated {});
 }

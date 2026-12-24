@@ -17,6 +17,7 @@ use crate::{
     files::{self, Reader},
     markup,
     router::{Ctx, Routes},
+    settings::experiments,
     token,
 };
 use api::{
@@ -57,6 +58,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.call::<Annotate, _>(|ctx, asked| at_work(ctx, asked.thread_id, move |desk| desk.annotate(asked)));
     routes.call::<Import, _>(|ctx, asked| async move {
+        experiments::refuse_without("design")?;
         let fetched = import::fetch(&asked.source).await?;
         at_work(ctx, asked.thread_id, move |desk| {
             let made = import::read(&desk.cwd, asked.source, fetched, asked.title)?;
@@ -82,6 +84,7 @@ async fn at_work<T: Send + 'static>(
     thread: ThreadId,
     work: impl FnOnce(Desk) -> Result<T> + Send + 'static,
 ) -> Result<T> {
+    experiments::refuse_without("design")?;
     contacts::refuse_around(ctx.app, thread)?;
     let (cwd, reader) = files::folder_for(ctx, thread).await?;
     spawn_blocking(move || work(Desk { ctx, cwd, reader })).await?

@@ -34,7 +34,15 @@ impl Old {
         let groups = self.beside::<Vec<Category>>("the groups", groups, [])?.pop().unwrap_or_default();
         let (mut todos, mut incidents) = (vec![], vec![]);
         for Project { id, .. } in &projects {
-            todos.push(self.kept("todos", id)?);
+            let mut cards = vec![];
+            // A version long ago wrote some in another shape, which stay there alone.
+            for card in self.kept::<Vec<serde_json::Value>>("todos", id)? {
+                match serde_json::from_value(card) {
+                    Ok(card) => cards.push(card),
+                    Err(error) => self.stays(format!("todos:{id}"), error.into())?,
+                }
+            }
+            todos.push(cards);
             let known = "SELECT value -> '$.incidents' FROM settings WHERE key = ?1";
             let known = self.beside::<Vec<Incident>>(format!("incidents:{id}"), known, [format!("incidents:{id}")])?;
             incidents.push(known.into_iter().flatten().collect());

@@ -24,6 +24,7 @@ use api::{
     threads::{Command, Thread},
 };
 use folder::Folder;
+pub use folder::INSTRUCTIONS;
 use links::Failure;
 pub use links::Ours;
 use parking_lot::Mutex;

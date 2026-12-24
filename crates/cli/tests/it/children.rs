@@ -7,11 +7,12 @@ use crate::{
 use api::{
     ThreadId, council,
     letters::LetterStatus,
-    messages::Role,
-    permissions::Requested,
+    messages::{PartChanged, Role},
+    permissions::{Requested, Resolved},
+    questions::{Answered, Asked},
     talk,
     team::{self, Settlement, Team},
-    threads::{self, ThreadStatus, Updated},
+    threads::{self, SubscribeParams, ThreadStatus, Updated},
     turns::{self, Finished, Operation, TurnStatus},
 };
 use serde_json::json;
@@ -120,7 +121,7 @@ async fn a_result_waits_for_the_others_five_minutes_at_most() {
     let why = team.messages[0].error.as_deref();
     assert_eq!(why, Some("Held until the other subagents finish, 5 min at most"));
     assert!(core.messages(parent).await.is_empty());
-    core.stop().await;
+    core.crash().await;
 
     let journal = folder.journal();
     journal
@@ -215,6 +216,60 @@ async fn a_stop_where_no_child_works_pauses_nobody() {
     assert!(team_of(&core, parent).await.config.paused);
 }
 
+/// Whoever stops a child: what its parent wrote to it before that does not start it again.
+#[tokio::test]
+async fn a_child_that_is_stopped_does_not_go_on_for_what_it_did_not_read() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    for is_owner in [false, true] {
+        let child = spawn(&core, parent, &format!("/alone\n/allow rest {is_owner}")).await;
+        core.hear::<Requested>(|event| event.0.thread_id == child).await;
+        let more = json!({ "threadId": parent, "toThreadId": child, "text": "and the tests?",
+                           "requestId": format!("more {is_owner}") });
+        let sent = core.ask::<team::Send>(more).await;
+        assert_eq!(sent.status, LetterStatus::Received);
+        if is_owner {
+            core.ask::<turns::Stop>(json!({ "threadId": child })).await;
+        } else {
+            core.ask::<team::StopTeam>(json!({ "threadId": parent, "agentId": child })).await;
+        }
+        let cut = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
+        assert_eq!((cut.status, core.row(child).await.status), (TurnStatus::Stopped, ThreadStatus::Idle));
+        let letters = team_of(&core, parent).await.messages;
+        let letter = letters.iter().find(|letter| letter.id == sent.id).unwrap();
+        assert_eq!((letter.status, letter.error.as_deref()), (LetterStatus::Rejected, Some("Agent stopped")));
+    }
+}
+
+#[tokio::test]
+async fn whoever_stops_a_team_hears_no_more_of_it() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    spawn(&core, parent, "/say [sleep:60000]").await;
+    let on_news = core.hear::<turns::Started>(|event| event.0.thread_id == parent).await.0.id;
+    assert_eq!(core.ask::<team::StopTeam>(json!({ "threadId": parent })).await.stopped, 1);
+    let turn = core.finished(on_news).await;
+    assert_eq!((turn.execution.operation, turn.status), (Some(Operation::Delegation), TurnStatus::Stopped));
+    assert!(team_of(&core, parent).await.config.paused);
+
+    // Nor when a crash cut what it was at, and it goes on with that.
+    core.ask::<team::ResumeTeam>(json!({ "threadId": parent })).await;
+    spawn(&core, parent, "/say [sleep:60001]").await;
+    core.hear::<turns::Started>(|event| event.0.thread_id == parent).await;
+    core.hear::<PartChanged>(|event| event.thread_id == parent).await;
+    core.crash().await;
+    folder.goes_down();
+    let mut core = Core::reopen(&folder, parent).await;
+    let again = core.hear::<turns::Started>(|event| event.0.thread_id == parent).await.0.id;
+    core.ask::<team::StopTeam>(json!({ "threadId": parent })).await;
+    let turn = core.finished(again).await;
+    assert_eq!((turn.execution.operation, turn.status), (Some(Operation::Resume), TurnStatus::Stopped));
+    assert!(team_of(&core, parent).await.config.paused);
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_child_goes_on_though_its_stop_is_still_on_its_way() {
     let folder = Folder::new();
@@ -229,6 +284,21 @@ async fn a_child_goes_on_though_its_stop_is_still_on_its_way() {
     assert_eq!(cut.status, TurnStatus::Stopped);
     let next = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
     assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+}
+
+#[tokio::test]
+async fn a_team_that_goes_on_takes_a_child_along_that_failed() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/fail out of credit").await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let team = json!({ "threadId": parent });
+    assert_eq!(core.ask::<team::ResumeTeam>(team.clone()).await.agents, [child]);
+    let next = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
+    assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+    holds(&core.last_words(child).await, &["your last turn stopped (it ended error: out of credit)"]);
+    assert!(core.ask::<team::ResumeTeam>(team).await.agents.is_empty(), "it is done now");
 }
 
 #[tokio::test]
@@ -280,4 +350,33 @@ async fn a_child_that_reached_its_limit_has_its_result_once_it_went_on() {
     let end = core.messages(patient).await.last().unwrap().head.turn_id;
     let told = team_of(&core, parent).await.messages;
     assert!(told.iter().any(|letter| letter.id == format!("result:{end}")), "the turn it went on in");
+}
+
+/// A person meets a subagent where its parent is open. No other window hears what it asks, or raises it.
+#[tokio::test]
+async fn what_a_child_asks_is_heard_where_its_parent_is_open() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (parent, other) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let (window, mut heard) = core.another().await;
+    window.call::<threads::Subscribe>(&SubscribeParams { thread_id: other, channels: None }).await.unwrap();
+
+    let child = spawn(&core, parent, "/ask Which port?\n/allow rm -rf target").await;
+    let asked = core.hear::<Asked>(|event| event.0.thread_id == child).await.0;
+    core.reply(&asked, "8080").await;
+    core.hear::<Answered>(|event| event.question_id == asked.id).await;
+    let wanted = core.hear::<Requested>(|event| event.0.thread_id == child).await.0;
+    core.allow(wanted.id).await;
+    core.hear::<Resolved>(|event| event.request_id == wanted.id).await;
+
+    // What its own conversation asks is the first it hears of any.
+    core.prompt(other, "/ask Which shed?").await;
+    let first = loop {
+        let told = heard.next().await.unwrap();
+        assert!(!told.is::<Answered>() && !told.is::<Requested>() && !told.is::<Resolved>(), "{}", told.text());
+        if told.is::<Asked>() {
+            break told.read::<Asked>().unwrap().0;
+        }
+    };
+    assert_eq!((first.thread_id, &*first.text), (other, "Which shed?"));
 }

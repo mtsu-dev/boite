@@ -233,21 +233,26 @@ fn again(
         return Ok(());
     }
     change(tx, &known.core_id, |known| {
-        let (as_handed, mut now): (Vec<_>, Vec<_>) =
-            mem::take(&mut known.grants).into_iter().partition(|grant| before.contains(grant));
-        for grant in &one.grants {
-            let is_it = |other: &Grant| (&other.machine, &other.project_id) == (&grant.machine, &grant.project_id);
-            // The owner may have closed it here since.
-            let is_closed = before.iter().any(is_it) && !as_handed.iter().any(is_it);
-            if !is_closed && !now.iter().any(is_it) {
-                now.push(grant.clone());
-            }
-        }
-        known.grants = now;
+        known.grants = open(mem::take(&mut known.grants), &before, &one.grants);
         known.sync_pending += 1;
         Ok(())
     })?;
     reach::shut(tx, &known.core_id, CLOSED)
+}
+
+/// What is open to it here, now that the other machine says `handed` and said `before` then.
+fn open(here: Vec<Grant>, before: &[Grant], handed: &[Grant]) -> Vec<Grant> {
+    let (as_handed, mut now): (Vec<_>, Vec<_>) = here.into_iter().partition(|grant| before.contains(grant));
+    for grant in handed {
+        let is_it = |other: &Grant| (&other.machine, &other.project_id) == (&grant.machine, &grant.project_id);
+        // The owner may have closed it here since. One opened again there has another time.
+        let is_same = |other: &Grant| is_it(other) && other.granted_at == grant.granted_at;
+        let is_closed = before.iter().any(is_same) && !as_handed.iter().any(is_it);
+        if !is_closed && !now.iter().any(is_it) {
+            now.push(grant.clone());
+        }
+    }
+    now
 }
 
 /// The owner removed the contact at the machine that handed it over. It goes here too, or what came with it does.
@@ -296,4 +301,30 @@ pub fn waits(app: &'static App, from: &Known, operation: &str, said: &str) -> Re
         keep(tx, all)?;
         Ok(waits)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_closed_here_stays_closed_until_it_is_opened_again() {
+        let grant = |project: &str, at| Grant {
+            project_id: project.into(),
+            read_threads: false,
+            granted_at: Time(at),
+            machine: None,
+            name: None,
+        };
+        let handed = [grant("alpha", 1), grant("beta", 1)];
+        // Closed here, it is said again as it was.
+        let here = open(vec![handed[1].clone()], &handed, &handed);
+        assert_eq!(here, [handed[1].clone()]);
+        // The owner opened it again there.
+        let anew = [grant("alpha", 2), handed[1].clone()];
+        assert_eq!(open(here, &handed, &anew), anew);
+        // Closed there, it is so here. What was opened here stays.
+        let own = grant("gamma", 3);
+        assert_eq!(open(vec![handed[0].clone(), own.clone()], &handed, &[]), [own]);
+    }
 }

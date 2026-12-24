@@ -7,6 +7,8 @@ mod answers;
 mod assets;
 mod lock;
 mod magic_dns;
+mod opening;
+mod others;
 mod proxies;
 mod reach;
 mod relay;
@@ -37,7 +39,7 @@ use crate::{
     store::Tx,
     tickets, token, turns, update,
 };
-use answers::{too_many, too_old};
+use answers::too_old;
 use anyhow::{Context, Result};
 use api::{
     DONE, Done, Time,
@@ -47,12 +49,13 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER, VARY},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CONTENT_TYPE, HeaderValue, ORIGIN, VARY},
     server::conn::http1,
     service::service_fn,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lock::Lock;
+use opening::Opening;
 use reach::{Door, Listening};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -73,6 +76,7 @@ pub use answers::{Body, reply, text, whole};
 pub use reach::{Reach, rank};
 pub(crate) use who::LOOPBACK;
 pub use who::bearer;
+use who::elsewhere;
 
 struct Server {
     app: &'static App,
@@ -119,7 +123,7 @@ fn end(tx: &mut Tx, what: Ending) -> Done {
 
 /// How this core is found, in the data folder. The next one keeps its token and its port, so that the clients come
 /// back by themselves.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
     host: String,
@@ -134,6 +138,12 @@ struct Record {
     start_key: Option<String>,
     #[serde(default)]
     version: String,
+}
+
+impl Record {
+    fn write(&self, path: &Path) -> Result<()> {
+        Ok(write_private(path, &serde_json::to_vec(self)?)?)
+    }
 }
 
 /// How a core starts.
@@ -159,7 +169,17 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let _lock = Lock::take(dir, last.as_ref().map(|last| last.pid)).await?;
     let listener = reach::listen(&start, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
-    let token = last.map_or_else(token::new, |last| last.token);
+    let mut written = Record {
+        host: address.ip().to_string(),
+        port: address.port(),
+        token: last.map_or_else(token::new, |last| last.token),
+        pid: process::id(),
+        started_at: Time::now(),
+        start_key: host::start_key(),
+        version: update::VERSION.clone(),
+    };
+    let token = written.token.clone();
+    let opening = Opening::begin(listener, &record, &written, opening::patience(program, dir));
     // Whoever had this folder before this core left it all that is here.
     let is_own = |import: &Import| same_file(import.folder, dir);
     let import = start.import.filter(|import| !is_own(import)).or_else(|| Import::next(dir));
@@ -174,17 +194,10 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
         let change = Map::from_iter([("publicUrl".into(), url.into())]);
         app.write(|tx| settings::set(tx, change)).map_err(Error::into_anyhow)?;
     }
-    let info = about::info(app, dir, Endpoint { host: address.ip().to_string(), port: address.port() });
-    let written = Record {
-        host: info.endpoint.host.clone(),
-        port: info.endpoint.port,
-        token: token.clone(),
-        pid: info.pid,
-        started_at: info.started_at,
-        start_key: host::start_key(),
-        version: info.version.clone(),
-    };
-    write_private(&record, &serde_json::to_vec(&written)?)?;
+    let listener = opening.end().await?;
+    let info = about::info(app, dir, Endpoint { host: written.host.clone(), port: written.port });
+    written.started_at = info.started_at;
+    written.write(&record)?;
     // Whatever fails before this, a new core gives the place back.
     update::settle(app).map_err(Error::into_anyhow)?;
     let chosen = env::var_os("BOITE_UI_DIR").filter(|ui| !ui.is_empty());
@@ -290,13 +303,7 @@ impl Server {
                     .flatten()
                     .unwrap_or_else(|| reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." })))
             }
-            (_, "/health") => {
-                // Whoever asks from elsewhere is only told that it is there.
-                let near = self.origin(request.headers(), from).is_none();
-                let info =
-                    json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null });
-                reply(StatusCode::OK, &if near { info } else { json!({ "ok": true }) })
-            }
+            (_, "/health") => about::health(request.headers(), from),
             (method, "/shutdown" | "/shutdown-for-update" | IF_IDLE) if method != Method::POST => {
                 let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "POST only" }));
                 answer.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
@@ -333,97 +340,11 @@ impl Server {
         }
     }
 
-    /// Who speaks at a door that is open to anybody, through a proxy of the owner or not. None is this machine.
-    fn sender(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
-        proxies::behind(self.app, headers, from).or_else(|| self.origin(headers, from))
-    }
-
-    /// A service outside says what happened. One that is wrong too often is heard no more, from however many addresses
-    /// of its network it comes.
-    async fn webhook(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let distant = self.sender(request.headers(), from);
-        if distant.is_some_and(|distant| self.strangers.knock(distant).is_none()) {
-            return too_many();
-        }
-        let answer = webhook::answer(self.app, request, distant.unwrap_or(from)).await;
-        // To come too soon, or twice, is no mistake.
-        let is_wrong = matches!(answer.status().as_u16(), 400 | 401 | 404 | 405 | 408 | 413)
-            || answer.status() == StatusCode::TOO_MANY_REQUESTS && !answer.headers().contains_key(RETRY_AFTER);
-        if let Some(knock) = distant.filter(|_| is_wrong).and_then(|distant| self.strangers.knock(distant)) {
-            knock.refused().await;
-        }
-        answer
-    }
-
-    /// Another machine of the group speaks, or one that comes with an invitation.
-    async fn machine(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let from = self.origin(request.headers(), from).unwrap_or(from);
-        let Some(knock) = self.strangers.knock(from) else { return too_many() };
-        let refusal = if request.uri().path() == group::JOIN {
-            match group::welcome(self.app, request).await {
-                Some(answer) => return answer,
-                None => group::unknown(),
-            }
-        } else {
-            match group::hear(self.app, request).await {
-                Ok(heard) => {
-                    drop(knock);
-                    return heard.answer(self.app).await.reply();
-                }
-                Err(refusal) => refusal,
-            }
-        };
-        if refusal.status() == StatusCode::FORBIDDEN {
-            knock.refused().await;
-        }
-        refusal
-    }
-
-    /// An agent outside Boite speaks to a mochi.
-    async fn outsider(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let Some(from) = self.sender(request.headers(), from) else {
-            return mochis::remote::answer(self.app, request).await;
-        };
-        let Some(knock) = self.strangers.knock(from) else { return too_many() };
-        let answer = mochis::remote::answer(self.app, request).await;
-        let wrong = [StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED];
-        if wrong.contains(&answer.status()) {
-            knock.refused().await;
-        }
-        answer
-    }
-
-    /// The machine of somebody else speaks: a contact, or one that comes with an invitation.
-    async fn contact(
-        &'static self,
-        request: Request<Incoming>,
-        from: IpAddr,
-        door: watch::Receiver<()>,
-    ) -> Response<Body> {
-        let from = self.origin(request.headers(), from).unwrap_or(from);
-        let Some(knock) = self.strangers.knock(from) else { return too_many() };
-        let answer = match request.uri().path() {
-            contacts::JOIN => contacts::welcome(self.app, request).await,
-            contacts::LINK => contacts::greet(self.app, request, door),
-            _ => match contacts::hear(self.app, request).await {
-                Ok(heard) => {
-                    drop(knock);
-                    return heard.answer(self.app).await.reply();
-                }
-                Err(refusal) => refusal,
-            },
-        };
-        if answer.status() == StatusCode::FORBIDDEN {
-            knock.refused().await;
-        }
-        answer
-    }
-
     /// Ends the core for its owner, who speaks from this machine and names the process that is to end: another one may
     /// have taken its place since they looked.
     fn end(&self, request: &Request<Incoming>, from: IpAddr) -> Response<Body> {
         let no = |status, why| reply(status, &json!({ "error": why }));
-        if self.origin(request.headers(), from).is_some() {
+        if elsewhere(request.headers(), from).is_some() {
             return no(StatusCode::FORBIDDEN, "The core only ends from its own machine.");
         }
         if !bearer(request.headers()).is_some_and(|token| self.is_owner(token)) {

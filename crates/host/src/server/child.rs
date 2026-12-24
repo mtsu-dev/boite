@@ -2,7 +2,7 @@
 
 use super::{Event, traffic::Watched};
 use crate::{
-    frame::{Load, Status, Traffic},
+    frame::{ChildId, Load, Status, Traffic},
     os::{Group, Moved, Screen, Usage},
 };
 use bytes::Bytes;
@@ -15,7 +15,13 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::{OwnedSemaphorePermit, Semaphore, mpsc},
+    time::sleep,
 };
+
+/// How long an agent that closed its output has to end.
+const ENDS: Duration = Duration::from_secs(1);
+/// Why it is ended if it does not, for whoever reads how its turn went.
+pub const MUTE: &[u8] = b"\nIt closed its output and went on without it, so Boite ended it.";
 
 /// A share of the processor over less than this says nothing: the last one stands.
 const MOMENT: Duration = Duration::from_millis(400);
@@ -46,15 +52,20 @@ impl Child {
         self.status.exit.is_none()
     }
 
+    /// It is an agent that somebody talks to, and nobody hears it any more.
+    pub fn is_mute(&self) -> bool {
+        self.is_agent && self.is_running() && self.status.received > 0 && !self.status.closed
+    }
+
     pub fn load(&mut self, Usage { processes, busy, memory }: Usage) -> Load {
         let (now, (then, before)) = (Instant::now(), self.measured);
+        (self.load.processes, self.load.memory) = (processes, memory);
         if now - then > MOMENT {
             let processors = available_parallelism().map_or(1, usize::from) as f32;
             // A process nobody waited for takes its time with it: the total can go down.
             let share = busy.saturating_sub(before).as_secs_f32() / (now - then).as_secs_f32() / processors;
             // One decimal is all a screen shows.
-            let cpu_percent = (share * 1000.0).round() / 10.0;
-            self.load = Load { processes, cpu_percent, memory };
+            self.load.cpu_percent = (share * 1000.0).round() / 10.0;
             self.measured = (now, busy);
         }
         self.load
@@ -118,6 +129,19 @@ pub async fn follow(
             return;
         }
     }
+}
+
+/// The same for its output, whose room [`Child::forget`] gives back.
+pub async fn hear(pipe: impl AsyncRead + Unpin, events: mpsc::Sender<Event>, room: Arc<Semaphore>, child: ChildId) {
+    let wrote = |bytes, room: OwnedSemaphorePermit| {
+        room.forget();
+        Event::Wrote(child, bytes)
+    };
+    follow(pipe, events.clone(), room, wrote).await;
+    tokio::spawn(async move {
+        sleep(ENDS).await;
+        let _ = events.send(Event::Hushed(child)).await;
+    });
 }
 
 pub async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::UnboundedReceiver<Bytes>) {

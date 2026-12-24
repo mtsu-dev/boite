@@ -17,15 +17,22 @@ impl Run {
         breakdown: Option<Breakdown>,
     ) -> Result<()> {
         let known = self.context.take().unwrap_or_default();
-        let (window, waits) = (window.or(known.window), known.pending.is_some());
+        let window = window.or(known.window);
+        let is_news = known.pending.is_some() || window != known.window;
         // An agent may say the same size again without it. One that does not add up is of another count.
         let breakdown = breakdown
             .filter(|of| (of.input + of.cache + of.output).abs_diff(tokens) <= 1)
             .or(known.breakdown.filter(|_| known.tokens == tokens));
-        self.context = Some(Context { tokens, window, at: tx.now, breakdown, ..Context::default() });
-        // Every answer moves it a little. The row follows by steps that someone could see, and at once when it waits.
+        let context = Context { tokens, window, at: tx.now, breakdown, ..Context::default() };
+        self.context = Some(context.clone());
+        if is_news {
+            // Nobody knew how full it was, or of how much.
+            self.context_shown = tokens;
+            return self.hold(tx, context);
+        }
+        // Every answer moves it a little. The row follows by steps that someone could see.
         let moved = tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100;
-        if waits || moved { self.show_context(tx) } else { Ok(()) }
+        if moved { self.show_context(tx) } else { Ok(()) }
     }
 
     /// The conversation is shorter from here on. What is left of it is not known until the agent measures it.

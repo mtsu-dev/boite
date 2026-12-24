@@ -3,7 +3,7 @@
 //! It is one [fact](crate::mochis::facts) for a trigger, whose text is the whole prompt and is written again when more
 //! joins it, and one more for a test. A mochi that is put away, or that spent its budget, lets it go.
 
-use super::may_wake;
+use super::{files, may_wake};
 use crate::{
     error::Result,
     mochis::{
@@ -46,9 +46,18 @@ pub struct Held {
     pub fired_at: Option<Time>,
     /// When a webhook last came, and has begun none yet.
     pub tried_at: Option<Time>,
-    /// The last turn that it began for files.
-    pub turn: Option<TurnId>,
+    pub last: Option<Last>,
     pub root: Option<Root>,
+}
+
+/// The last turn that a trigger began for files.
+#[derive(Serialize, Deserialize)]
+pub struct Last {
+    pub turn: TurnId,
+    /// What it was told of.
+    pub paths: Vec<String>,
+    /// When the one before it ended, whichever trigger of the same mochi on that project began it.
+    pub after: Option<Time>,
 }
 
 /// The folder of a project, and where it really was when somebody asked to watch it.
@@ -202,8 +211,8 @@ pub fn began(tx: &mut Tx, key: &str, turn: TurnId) -> Result<()> {
         turns::remember(tx, Some(&request), turn)?;
     }
     let event = held.event.take();
-    if matches!(event, Some(Event::File { .. })) {
-        held.turn = Some(turn);
+    if let Some(Event::File { paths, .. }) = &event {
+        held.last = Some(Last { turn, paths: paths.clone(), after: files::last_end(tx, id)? });
     }
     held.put(tx, id)?;
     if let Some(Event::Mail { mails, .. }) = event { mail::delivered(tx, id, &mails) } else { Ok(()) }

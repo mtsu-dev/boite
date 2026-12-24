@@ -161,9 +161,8 @@ identifiers, pending deletion and the last choice receipt, outside the applicati
 
 ## Repairing consent state
 
-With an unreadable or invalid `telemetry.json` the host starts, sends nothing, and
-refuses the choice, the export and the deletion until the file is repaired. It keeps
-the file as it is because its `forget` array may contain pending deletion requests and
+An unreadable or invalid `telemetry.json` stops host startup. The host preserves
+the file because its `forget` array may contain pending deletion requests and
 its `installId` may identify an enhanced profile still to delete. It does not
 replace the file with defaults.
 

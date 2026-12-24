@@ -4,7 +4,7 @@
 //! kept. It ends with the answer, or as soon as nobody waits for one.
 
 use crate::{
-    App, accounts, attachments,
+    App, accounts, agent, attachments,
     errand::{Errand, Said, patience},
     error::{Error, Result, refuse},
     gateway,
@@ -42,7 +42,7 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     let answer = async {
         loop {
             let mut agent = Apart::start(app, &account, wanted.clone())?;
-            attachments::load(&mut prompt.attachments, agent.codec.widest())?;
+            attachments::load(&mut prompt, agent.codec.widest())?;
             // An answer that nobody waits for any more is not worth its price.
             agent.agent.may_finish(None);
             agent.tell(Command::Prompt(prompt.clone()));
@@ -62,13 +62,16 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
 
 /// Starts the agent of an account, where nothing was said to it yet.
 pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(Protocol, Session, Errand)> {
+    launch(app, account, outfit(app, account, wanted)?)
+}
+
+fn outfit(app: &'static App, account: &Account, wanted: Session) -> Result<(Protocol, Session, Env)> {
     // An agent looks at the project it starts in: this one has nothing to look at.
     let folder = app.dir.join("empty");
     fs::create_dir_all(&folder)?;
     let session = Session { cwd: folder.to_string_lossy().into_owned(), ..wanted };
     // A change, although it writes nothing in the journal: two accounts can share the files this prepares.
-    let ready = app.write(|tx| accounts::outfit(app, tx, account, session))?;
-    launch(app, account, ready)
+    app.write(|tx| accounts::outfit(app, tx, account, session))
 }
 
 /// The same with what was made ready for it.
@@ -80,12 +83,16 @@ fn launch(
     let Launch { program, args, env, .. } = protocol.launch(&session);
     let scratch = accounts::scratch(&session.quirks, session.home.as_deref());
     let env = [env, own].concat();
+    let program = agent::on_host(app, program);
     let spec = Spec { program, args, env, cwd: session.cwd.clone(), scratch, ..Spec::default() };
     let mut errand = Errand::with(app, account.id, spec)?;
     // It renews a login as it starts, and may have answered before that is done.
     errand.may_finish((protocol == Protocol::Claude).then(|| patience(GOODBYE)));
     Ok((protocol, session, errand))
 }
+
+/// An agent of the protocol that signed somebody in, and what it answered when it was greeted.
+pub type SignedIn = (Errand, String);
 
 /// An agent the core speaks to for itself. It ends when this is dropped.
 pub struct Apart {
@@ -112,6 +119,16 @@ impl Apart {
         Ok(Self::with(name, launch(app, account, ready)?))
     }
 
+    /// One that already runs. It was greeted there as it would be here.
+    pub fn signed_in(app: &'static App, account: &Account, wanted: Session, (agent, hello): SignedIn) -> Result<Self> {
+        let name = app.providers.get(&account.provider_id)?.name.clone();
+        let (protocol, session, _) = outfit(app, account, wanted)?;
+        let mut apart = Self::with(name, (protocol, session, agent));
+        apart.out = Out::default();
+        apart.codec.line(&hello, &mut apart.out);
+        Ok(apart)
+    }
+
     fn with(name: String, (protocol, session, agent): (Protocol, Session, Errand)) -> Self {
         let mut out = Out::default();
         let codec = protocol.open(&session, &mut out);
@@ -120,6 +137,17 @@ impl Apart {
 
     pub fn tell(&mut self, command: Command) {
         self.codec.command(command, &mut self.out);
+    }
+
+    /// Lets it go, and waits until nothing of it writes any more. Gives what nobody heard of it.
+    pub async fn over(mut self) -> VecDeque<Event> {
+        for said in self.agent.over().await {
+            if let Said::Line(line) = said {
+                self.codec.line(&line, &mut self.out);
+            }
+        }
+        self.said.extend(self.out.events);
+        self.said
     }
 
     fn lacks_model(&self, why: &Error) -> bool {

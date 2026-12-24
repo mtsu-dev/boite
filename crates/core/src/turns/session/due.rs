@@ -24,6 +24,8 @@ pub const PATIENCE: Duration = Duration::from_secs(5);
 const DIES: Duration = Duration::from_secs(2);
 /// How long it has to stop its turn. A person waits for it.
 const STOPS: Duration = Duration::from_secs(4);
+/// How long it has to go after that, with what it left running.
+pub const GOES: Duration = Duration::from_secs(2);
 /// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
 const ONLY_COPY: u32 = 60;
 /// How long it has to tell of what it left running, once that ended.
@@ -48,8 +50,8 @@ impl Agent {
     /// What has to happen later if nothing else does first.
     pub fn settle(&mut self) -> Result<()> {
         let now = Instant::now();
-        if self.run.has_unseen() {
-            self.show_at.get_or_insert(now + GLANCE);
+        if let Some(bytes) = self.run.unseen() {
+            self.show_at.get_or_insert(now + pace(bytes));
         }
         if self.closed {
             return Ok(());
@@ -180,8 +182,24 @@ impl Agent {
     }
 }
 
+/// How long what runs can say more before it is shown again: a phone has 16 KB a second of it, whatever it prints.
+fn pace(bytes: usize) -> Duration {
+    GLANCE.max(Duration::from_millis(bytes as u64 / 16))
+}
+
 /// Whether a prompt is on its way to the agent, and waits for its folder or for the copy of its files.
 fn is_held(app: &'static App, thread: ThreadId) -> Result<bool> {
     let held = "SELECT 1 FROM commands WHERE thread = ?1 AND held IS NOT NULL LIMIT 1";
     app.read(|view| Ok(view.one::<i64>(held, [thread])?.is_some()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, GLANCE, pace};
+
+    #[test]
+    fn a_command_that_prints_a_lot_is_shown_less_often() {
+        assert_eq!((pace(0), pace(1500)), (GLANCE, GLANCE));
+        assert_eq!(pace(32 << 10), Duration::from_secs(2) + Duration::from_millis(48));
+    }
 }

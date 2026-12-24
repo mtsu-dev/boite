@@ -1,7 +1,7 @@
 //! The mochi of the contacts: what the agents of two people ask goes through it, and it settles with its owner what
 //! becomes of that.
 
-use super::{Person, letters::Desk, meet};
+use super::{Person, letters::Desk, meet, relay::list};
 use crate::{
     core::{holds, words},
     group::AsItIs,
@@ -152,7 +152,7 @@ async fn find_somebody(host: Person, guest: Person) {
     // Whoever is not in touch with anybody there sees nobody there, and writes to nobody.
     ada.open(&bob, true).await;
     bob.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
-    let found = bob.core().call::<AsItIs<talk::ListContacts>>(bob.at()).await;
+    let found = list(&bob).await;
     assert!(!found.to_string().contains(&ada.id), "{found}");
     let there = json!({ "coreId": ada.id, "threadId": ada.thread });
     let look = json!({ "threadId": bob.thread, "target": there });

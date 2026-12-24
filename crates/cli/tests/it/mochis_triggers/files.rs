@@ -8,7 +8,8 @@ use crate::{
 };
 use api::triggers::{Outcome, Save, Unwatched};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
+use tokio::time::sleep;
 
 #[tokio::test]
 async fn files_that_change_together_are_told_together() {
@@ -62,6 +63,40 @@ async fn files_that_change_together_are_told_together() {
     })
     .await;
     assert_eq!(others(told(&mut core, thread).await.1), ["src/back.rs"]);
+    core.stop().await;
+}
+
+/// The system says that a file changed when it can. The turn that another one began may be under way by then.
+#[tokio::test]
+async fn what_changed_before_a_turn_and_is_told_during_it_begins_the_next() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (mochi, thread) = born(&mut core, &folder, "Pixel").await;
+    let (at, project) = (folder.path().join("project"), project(&core, &folder).await);
+    let source = json!({ "kind": "file", "projectId": project, "patterns": ["*.md"], "debounceMs": 50 });
+    let prompt = format!("/slow 20\nLook at this.\n/run touch {}/own.md", at.display());
+    let trigger = made(&core, mochi, source, json!({ "prompt": prompt })).await.trigger;
+    soon("it listens", async || {
+        write(&at, "on.md", "x");
+        the(&snapshot(&core).await, &trigger).last_outcome == Some(Outcome::Fired)
+    })
+    .await;
+    told(&mut core, thread).await;
+    // Its cooldown is over, so that the next change begins a turn at once.
+    sleep(Duration::from_secs(1)).await;
+
+    // While the journal is held, the core cannot say what it has gathered, nor hear of more.
+    let journal = folder.journal();
+    journal.execute_batch("BEGIN IMMEDIATE").unwrap();
+    write(&at, "first.md", "x");
+    sleep(Duration::from_millis(500)).await;
+    write(&at, "late.md", "x");
+    // Windows gives a file the time of its last tick.
+    sleep(Duration::from_millis(20)).await;
+    journal.execute_batch("ROLLBACK").unwrap();
+    for name in ["first.md", "late.md"] {
+        assert_eq!(told(&mut core, thread).await.1["paths"], json!([name]));
+    }
     core.stop().await;
 }
 

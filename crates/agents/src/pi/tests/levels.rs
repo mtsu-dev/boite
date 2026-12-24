@@ -54,7 +54,7 @@ fn before_a_prompt_only_the_last_choice_counts() {
     let (own, high) = (on("a/b", None), on("a/b", Some("high")));
     let mut talk = Talk::new(&high);
     talk.tell(prompt("go"));
-    assert_eq!(retuned(&mut talk, &high, &own).0, [Event::Effort(None)], "it did not even say its own yet");
+    assert_eq!(retuned(&mut talk, &high, &own).0, [Event::Begins(None)], "it did not even say its own yet");
     talk.does("get_commands", json!({}));
     talk.does("get_state", state("b", false));
     assert_eq!(talk.does("get_available_models", json!({ "models": [model("b")] })).1, ["prompt"]);
@@ -69,7 +69,7 @@ fn another_model_does_not_inherit_what_was_asked_of_the_last_one() {
     talk.does("prompt", json!({ "disposition": "handled" }));
     talk.does("get_session_stats", json!({}));
     // What it can run is asked for again, not saved.
-    talk.pi.listed.insert("a/c".into());
+    talk.pi.listed.extend(Pair::guessed("a/c"));
     assert!(talk.adapts(&high, &next));
     assert_eq!(talk.tell(prompt("go")).1, ["set_thinking_level"]);
     assert_eq!(levels(&talk), ["medium"]);

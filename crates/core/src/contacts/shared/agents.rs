@@ -45,6 +45,16 @@ fn scopes(db: &Db, thread: ThreadId, contact: &str) -> Result<Vec<Kept>> {
     Ok(all)
 }
 
+/// Whether the project of a conversation and one of a contact belong together.
+pub fn belongs(db: &Db, thread: ThreadId, contact: &str) -> Result<bool> {
+    for kept in scopes(db, thread, contact)? {
+        if kept.is_active(db)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn scope(thread_id: ThreadId, kept: &Kept) -> Scope {
     Scope { thread_id, shared_project_id: kept.shared.id.clone() }
 }

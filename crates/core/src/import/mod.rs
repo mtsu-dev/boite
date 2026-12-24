@@ -110,10 +110,13 @@ pub struct Old {
     /// How much was written since the log was last emptied.
     logged: Cell<usize>,
     said: Cell<usize>,
+    /// The last place of a conversation that came in [further](Old::further) than it was there.
+    moved: Cell<i64>,
     /// How much could not be read.
     unread: Cell<usize>,
     /// The projects that were taken off the list, and when.
     gone: HashMap<ProjectId, Time>,
+    passes: HashSet<ThreadId>,
     /// Until this core serves.
     starting: Option<Starting>,
 }
@@ -147,6 +150,7 @@ impl Old {
         if goes_on {
             old.left = old.was_left()?;
             old.gone()?;
+            old.passes = old.beside("a pass of a mochi", rows::PASSES, [])?.into_iter().collect();
         }
         old.machine()?;
         old.plugins()?;
@@ -165,10 +169,10 @@ impl Old {
     }
 
     fn of(app: &'static App, folder: &Path, mode: Mode, db: Connection) -> Self {
-        let (accounts, projects, left, gone) = Default::default();
-        let (logged, said, unread, starting) = Default::default();
+        let (accounts, projects, left, gone, passes) = Default::default();
+        let (logged, said, moved, unread, starting) = Default::default();
         let folder = folder.into();
-        Self { app, folder, mode, db, accounts, projects, left, logged, said, unread, gone, starting }
+        Self { app, folder, mode, db, accounts, projects, left, logged, said, moved, unread, gone, passes, starting }
     }
 
     fn goes_on(&self) -> bool {

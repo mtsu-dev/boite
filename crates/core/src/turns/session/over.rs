@@ -5,6 +5,7 @@ use crate::{
     App, checkpoints,
     errand::patience,
     error::Result,
+    logs::story,
     processes,
     providers::dsh,
     turns::{
@@ -16,9 +17,11 @@ use crate::{
 use agents::Out;
 use api::{
     TurnId,
+    logs::Level,
     threads::{BackgroundEnd, Thread},
 };
 use bytes::Buf;
+use serde_json::Value;
 use tokio::time::Instant;
 
 impl Agent {
@@ -49,8 +52,9 @@ impl Agent {
             self.commit(|_, _, _| Ok(out))?;
         }
         let exit = self.exit.unwrap_or_default();
-        self.complaint += &self.mask.rest(&self.app.secrets.known);
-        let complaint = dsh::explain(self.complaint.trim());
+        self.run.complaint += &self.mask.rest(&self.app.secrets.known);
+        let said = self.run.complaint.trim().to_string();
+        let complaint = dsh::explain(&said);
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
         let again = if vanished { Again::AfterCrash } else { Again::AfterError };
@@ -58,14 +62,20 @@ impl Agent {
         let lost = if self.closed || self.run.interrupted { vec![] } else { self.codec.lost() };
         self.app.write(|tx| {
             self.run.lose_work(tx, lost, BackgroundEnd::SessionEnded)?;
+            let how = match (exit.code, exit.signal) {
+                (Some(code), _) => format!("exited with code {code}"),
+                (None, Some(signal)) => format!("was ended by signal {signal}"),
+                (None, None) => "could not run".into(),
+            };
+            let agent = tx.get::<Thread>(self.run.thread)?.provider_id;
+            if exit.code.is_none() && exit.signal.is_none() && !vanished {
+                let event = (&*agent, "driver.process.spawn-failed");
+                let message = format!("the {agent} agent could not be started");
+                story::about(self.run.thread, Level::Warn, event, message, Value::Null);
+            }
             if let Some(turn) = self.run.turn {
-                let how = match (exit.code, exit.signal) {
-                    (Some(code), _) => format!("exited with code {code}"),
-                    (None, Some(signal)) => format!("was ended by signal {signal}"),
-                    (None, None) => "could not run".into(),
-                };
                 let said = if complaint.is_empty() { String::new() } else { format!(": {complaint}") };
-                let why = format!("the {} agent {how}{said}", tx.get::<Thread>(self.run.thread)?.provider_id);
+                let why = format!("the {agent} agent {how}{said}");
                 let is_unborn = (self.run.read == 0 || self.codec.unanswered().is_some()) && !self.run.interrupted;
                 if !is_unborn
                     || !self.run.protocol.starts_again(exit.code, complaint)
@@ -73,6 +83,8 @@ impl Agent {
                 {
                     self.run.end(tx, turn, End::Cut { why, again })?;
                 }
+            } else if !self.closed && !vanished && exit.code != Some(0) {
+                story::crashed(self.run.thread, &agent, &how, &said);
             }
             if let Ok(pid) = self.process {
                 processes::end(tx, self.run.thread, pid, exit.code)?;

@@ -224,7 +224,7 @@ export class SecretStore {
     this.core.bus.emit('message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
     let resolve: (result: AskResult) => void = () => undefined;
     const done = new Promise<AskResult>(settle => { resolve = settle; });
-    const timer = setTimeout(() => { const live = this.#pending.get(request.id); if (live) this.#settle(live, 'timed_out', null); }, minutes * 60_000);
+    const timer = setTimeout(() => this.core.journal.unattended.run('secret card', () => { const live = this.#pending.get(request.id); if (live) this.#settle(live, 'timed_out', null); }), minutes * 60_000);
     const pending: Pending = { request, messageId: message.id, partIndex: 0, part, timer, waiters: 0, done, resolve };
     this.#pending.set(request.id, pending);
     markRunning(this.core, thread.id);
@@ -241,7 +241,7 @@ export class SecretStore {
       const off = connection?.onClose?.(() => {
         pending.waiters -= 1;
         reject(refused('secrets.ask: the connection closed before the card was answered'));
-        if (pending.waiters === 0 && !this.core.journal.isClosed()) this.#settle(pending, 'cancelled', null);
+        this.core.journal.unattended.run('secret card', () => { if (pending.waiters === 0 && !this.core.journal.isClosed()) this.#settle(pending, 'cancelled', null); });
       });
       void pending.done.then((result) => { off?.(); resolve(result); });
     });
@@ -251,14 +251,15 @@ export class SecretStore {
   #settle(pending: Pending, status: SecretAskOutcome, ref: string | null, touchStatus = true, kept?: { lifetime: SecretLifetime; expiresAt: number }): void {
     const { request } = pending;
     if (this.#pending.get(request.id) !== pending) return;
-    this.#pending.delete(request.id);
-    clearTimeout(pending.timer);
     const threadId = request.threadId;
     const part: SecretPart = { ...pending.part, status, ref, ...(kept ? { lifetime: kept.lifetime } : {}) };
     this.core.journal.append(
       { type: 'message.part', threadId, version: 1, payload: { messageId: pending.messageId, partIndex: pending.partIndex, part } },
       () => this.core.journal.setMessagePart(pending.messageId, pending.partIndex, part),
     );
+    // Only once written: a write that fails leaves a card that can still be answered or expire.
+    this.#pending.delete(request.id);
+    clearTimeout(pending.timer);
     this.core.bus.emit('message.part', { threadId, messageId: pending.messageId, partIndex: pending.partIndex, part });
     this.index.update(data => { data.cards = data.cards.filter(card => card.requestId !== request.id); });
     this.core.bus.emit('secret.resolved', { requestId: request.id, threadId, status, ref, ...(kept ? { lifetime: kept.lifetime } : {}) });

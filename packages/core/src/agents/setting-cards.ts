@@ -129,16 +129,20 @@ export class AgentSettingCards {
     return loggedInAccount(this.#core.accounts.list().filter(account => account.providerId === providerId))?.id;
   }
 
-  /** Every model a card may move the agent to: its provider's, then the current ones of each other provider signed in here. */
-  #modelChoices(agent: AgentProfile, ctx: AgentSettingContext): AgentSettingChoice[] {
+  /**
+   * Every model a card may move the agent to: its provider's, then the current ones of each other provider signed in
+   * here. A model listed for an account passes a card's check (`#context`) when the agent may use that account, so the
+   * account is asked once: checking each of 800 models read the disk as often and held the core for a second.
+   */
+  #modelChoices(agent: AgentProfile): AgentSettingChoice[] {
     const providers = this.#core.providers.available().sort((a, b) => Number(b.id === agent.selection.providerId) - Number(a.id === agent.selection.providerId));
     return providers.flatMap(summary => {
       const accountId = this.#accountOn(agent, summary.id);
-      if (accountId === undefined) return [];
+      if (accountId === undefined || !this.#store.resident.accountAllowed(agent.id, accountId)) return [];
       const own = summary.id === agent.selection.providerId;
       return modelsFor(this.#core.providers.require(summary.id), accountId).filter(model => own || !model.legacy)
         .map(model => ({ id: `${summary.id}/${model.id}`, label: model.name }));
-    }).filter(choice => ctx.model(choice.id).ok);
+    });
   }
 
   async read(params: AgentSettingsReadParams): Promise<AgentSettingsReading> {
@@ -149,7 +153,7 @@ export class AgentSettingCards {
     const settings = AGENT_SETTING_KEYS.map((key): AgentSettingReading => {
       const value = agentSettingValue(agent, ctx.config, key, ctx.morning);
       if (key === 'status') return { key, value, choices: AGENT_STATUSES.map(status => ({ id: status, label: status })) };
-      if (key === 'model') return { key, value, choices: this.#modelChoices(agent, ctx) };
+      if (key === 'model') return { key, value, choices: this.#modelChoices(agent) };
       if (key === 'effort' && model?.effort?.levels.length) return { key, value, choices: model.effort.levels.map(level => ({ id: level.id, label: level.label })) };
       return { key, value };
     });

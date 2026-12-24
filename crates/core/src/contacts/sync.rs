@@ -6,6 +6,7 @@ use crate::{
     App,
     error::{Error, Result},
     group,
+    words::text,
 };
 use api::contacts::{Bot, Capabilities, Contact, Offer, Role, SharedProject};
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,9 @@ use std::collections::BTreeMap;
 const FIELD: &str = "sync.origin";
 /// How many projects one side opens to the other.
 const OFFERS: usize = 256;
+/// How long the names in it are, in characters.
+const ID: usize = 128;
+const NAME: usize = 200;
 /// What this Boite does with a contact. A name says one thing for ever: the other side does without what is not here.
 /// `contactsBot` is a Boite that tells a conversation from a project in what it is asked, with a mochi or without.
 /// With the last three it [follows](super::follow) a contact to another machine of its group.
@@ -91,6 +95,8 @@ pub async fn hear(app: &'static App, from: Known, news: News) -> Result<Heard> {
     if offers.len() > OFFERS {
         return Err(Error::Invalid(format!("sync.offers: expected up to {OFFERS} projects")));
     }
+    offers.iter().try_for_each(named)?;
+    let bot = bot.map(shown).transpose()?;
     let own = |offer: &Offer| {
         let is_own =
             |shared: &SharedProject| shared.owner_core_id == from.core_id && shared.project_id == offer.project_id;
@@ -99,7 +105,8 @@ pub async fn hear(app: &'static App, from: Known, news: News) -> Result<Heard> {
     if !offers.iter().all(own) {
         return Err(Error::Refused("sync.offers: expected the contact owner and matching project id".into()));
     }
-    let spoken = capabilities.into_iter().filter(|(_, version)| *version == 1).map(|(name, _)| (name, 1));
+    let is_known = |(name, version): &(String, Value)| ABLE.contains(&&**name) && *version == 1;
+    let spoken = capabilities.into_iter().filter(is_known).map(|(name, _)| (name, 1));
     let capabilities = Some(spoken.collect::<Capabilities>()).filter(|all| !all.is_empty());
     let origin = origin.filter(|_| from.role == Role::Guest).and_then(|origin| moved(&from, origin));
     let group = group.map(|name| invite::machine(&name, "sync.group")).transpose()?;
@@ -131,6 +138,22 @@ pub async fn hear(app: &'static App, from: Known, news: News) -> Result<Heard> {
     Ok(Heard { ok: true })
 }
 
+/// What it opens is kept, and shown to people and agents here: it has no more words than a project has.
+fn named(offer: &Offer) -> Result<()> {
+    text("sync.offers.projectId", &offer.project_id, ID, true)?;
+    text("sync.offers.name", &offer.name, NAME, true)?;
+    match &offer.shared_project {
+        Some(shared) => text("sync.offers.sharedProject.coreId", &shared.core_id, ID, true).map(drop),
+        None => Ok(()),
+    }
+}
+
+/// The same of the mochi that speaks for it.
+fn shown(bot: Bot) -> Result<Bot> {
+    let title = text("sync.bot.title", &bot.title, NAME, true)?;
+    Ok(Bot { thread_id: text("sync.bot.threadId", &bot.thread_id, ID, true)?, title })
+}
+
 /// Another address on the road that this contact is called by. What it says again changes nothing: the owner may have
 /// written another one since.
 fn moved(known: &Known, origin: Origin) -> Option<String> {
@@ -157,4 +180,31 @@ pub fn told(app: &'static App, known: &Known) -> Result<()> {
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_contact_names_is_no_longer_than_a_name() {
+        let shared = |core_id: String| {
+            Some(SharedProject { owner_core_id: "them".into(), core_id, project_id: "their-project".into() })
+        };
+        let offer = |project_id: String, name: String, shared_project| Offer { project_id, name, shared_project };
+        let (id, name) = ("i".repeat(ID), "n".repeat(NAME));
+        assert!(named(&offer(id.clone(), name.clone(), shared(id.clone()))).is_ok());
+        for wrong in [
+            offer(id.clone() + "i", name.clone(), None),
+            offer(String::new(), name.clone(), None),
+            offer(id.clone(), name.clone() + "n", None),
+            offer(id.clone(), " ".into(), None),
+            offer(id.clone(), name.clone(), shared(id.clone() + "i")),
+        ] {
+            assert!(named(&wrong).is_err(), "{wrong:?}");
+        }
+        assert!(shown(Bot { thread_id: id.clone(), title: name.clone() }).is_ok());
+        assert!(shown(Bot { thread_id: id.clone(), title: name + "n" }).is_err());
+        assert!(shown(Bot { thread_id: id + "i", title: "Operator".into() }).is_err());
+    }
 }

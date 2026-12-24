@@ -326,6 +326,12 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
     })
 }
 
+/// Whether the agent that started a conversation has yet to hear of its first turn.
+pub fn is_awaited(db: &Db, id: ThreadId) -> Result<bool> {
+    let Some(Started { by, is_told: false, .. }) = Option::<Started>::of(db, id)? else { return Ok(false) };
+    Ok(is_heard(db, &by)? && letters::find(db, &note_letter(id))?.is_none())
+}
+
 /// How the first turn of a conversation went, for the agent that started it. That is told once: the letter has the name
 /// of the conversation.
 pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
@@ -346,14 +352,20 @@ pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     send_back(tx, &thread, started.by, words::start(&format!("{head}{answer}"), LONGEST))
 }
 
-fn send_back(tx: &mut Tx, thread: &Thread, By { link: by, machine, is_mochi }: By, text: String) -> Result<()> {
-    let (name, starter) = (note_letter(thread.id), tx.find::<Thread>(by.thread_id)?);
+/// Whether the one that started a conversation hears of it in a letter.
+fn is_heard(db: &Db, By { link, machine, is_mochi }: &By) -> Result<bool> {
     // The desk of a mochi tells it, of this turn and the next ones.
-    let hears = |starter: &Thread| !starter.archived && starter.agent_session_id.is_none();
-    let is_heard = !is_mochi && (machine.is_some() || starter.as_ref().is_some_and(hears));
-    if !is_heard || letters::find(tx, &name)?.is_some() {
+    let hears = |starter: Thread| !starter.archived && starter.agent_session_id.is_none();
+    Ok(!is_mochi && (machine.is_some() || db.find(link.thread_id)?.is_some_and(hears)))
+}
+
+fn send_back(tx: &mut Tx, thread: &Thread, by: By, text: String) -> Result<()> {
+    let name = note_letter(thread.id);
+    if !is_heard(tx, &by)? || letters::find(tx, &name)?.is_some() {
         return Ok(());
     }
+    let By { link: by, machine, .. } = by;
+    let starter = tx.find::<Thread>(by.thread_id)?;
     let expires: Time = tx.now + KEPT;
     let letter = letters::new(tx, name, Origin::Agent, thread, starter.as_ref().unwrap_or(thread), text);
     let letter = match machine {

@@ -6,21 +6,43 @@ mod setup;
 mod sorting;
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, PATIENCE},
     mochis::{born, snapshot, until, woken},
 };
 use api::{
     MailboxId, MochiId, ThreadId,
-    mails::{Access, Mailbox},
+    mails::{Access, Connect, Connecting, Mailbox},
     mochis::Snapshot,
     triggers::{Save, Trigger},
     turns::Operation,
 };
 use google::Google;
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
 
 fn the(shown: &Snapshot, id: MailboxId) -> Mailbox {
     shown.mailboxes.iter().find(|mailbox| mailbox.id == id).unwrap().clone()
+}
+
+/// A person begins to sign in to a mailbox. Google sends them back to a port that it was told before, and another test
+/// may have that one for a moment.
+async fn begun(core: &Core, asked: Value) -> Connecting {
+    let begins = async {
+        loop {
+            match core.attempt::<Connect>(asked.clone()).await {
+                Ok(connecting) => return connecting,
+                Err(why) => assert!(why.message.contains("is taken by another program"), "{}", why.message),
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    };
+    timeout(PATIENCE, begins).await.expect("the port is free again")
+}
+
+/// The page where a person signs in to a mailbox again.
+async fn page(core: &Core, mailbox: MailboxId) -> String {
+    begun(core, json!({ "mailboxId": mailbox })).await.url.unwrap()
 }
 
 async fn until_is(core: &mut Core, id: MailboxId, access: Access) -> Mailbox {

@@ -188,7 +188,7 @@ pub async fn show(boite: Boite) -> Result<Said> {
 /// A conversation as an agent sees one that is not its own to drive: who is there, and the last answer. What it asks is
 /// its owner's.
 async fn within_reach(boite: &Boite, typed: &str) -> Result<Said> {
-    let around = talk::around(boite, Some(typed)).await?;
+    let around = talk::around(boite, typed).await?;
     let (thread_id, target) = (boite.thread()?, talk::resolve(typed, &around)?);
     let page = |page| boite.call::<api::talk::Read>(ReadParams { thread_id, target: target.clone(), page });
     let read = page(api::talk::Page { limit: Some(20), ..Default::default() }).await?;

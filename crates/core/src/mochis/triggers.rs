@@ -116,12 +116,17 @@ pub fn is_open(db: &Db, project: ProjectId) -> Result<bool> {
     Ok(project.is_some_and(|it| it.archived != Some(true) && it.kind != Some(ProjectKind::Drafts)))
 }
 
+/// The one that Boite came with works in none.
+fn works_in(db: &Db, mochi: &Mochi, project: ProjectId) -> Result<bool> {
+    Ok(mochi.profile.builtin.is_none() && is_open(db, project)?)
+}
+
 /// Whether there is somebody to wake, for something that may be watched.
 fn may_wake(db: &Db, trigger: &Trigger) -> Result<bool> {
     let Some(mochi) = db.find::<Mochi>(trigger.own.agent_id)? else { return Ok(false) };
     let is_there = match &trigger.own.source {
         Source::Mail { mailbox_id, .. } => mail::is_of(db, *mailbox_id, mochi.profile.id)?,
-        source => source.project().map_or(Ok(true), |project| is_open(db, project))?,
+        source => source.project().map_or(Ok(true), |project| works_in(db, &mochi, project))?,
     };
     Ok(trigger.own.enabled && mochi.profile.own.status == Standing::Active && is_there)
 }
@@ -194,7 +199,7 @@ fn refuse_change(tx: &Tx, own: &Draft, before: Option<&Trigger>, seen: Option<u6
     // Its project may have been put away since. It can still be turned off.
     if let Some(project) = own.source.project()
         && (own.enabled || !was.is_some_and(|was| is_same_place(was, &own.source)))
-        && !is_open(tx, project)?
+        && !works_in(tx, &owner, project)?
     {
         refuse!("source.projectId: expected an active local project outside drafts");
     }

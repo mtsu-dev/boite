@@ -17,5 +17,5 @@ boite mochi mail: a mochi's mailboxes and its Mail triggers, read-only through t
   boite mochi mail disconnect <mailbox-id>
                                  stop reading the mailbox; the Gmail connector
                                  stays signed in (MCP Servers signs it out)
-A Mail trigger is created only with boite mochi trigger, as the Go on its plan card names it ({"id":…,"enabled":false} turns one off).
+A Mail trigger is created only with boite mochi trigger, as the Go on its plan card names it ({"id":"<id>","enabled":false} turns one off).
 boite mochi trigger-test wakes once with a sample mail and reads nothing from the mailbox.

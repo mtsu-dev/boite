@@ -1,6 +1,8 @@
 //! A conversation whose folder is there before its first message is sent, and is gone when it never is.
 
 use crate::core::{Core, Folder, git, repository, soon};
+#[cfg(target_os = "linux")]
+use crate::mcp::{Agent, notes};
 use api::{
     Empty,
     composer::{Prepare, Release},
@@ -137,6 +139,34 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     assert_eq!(running(&core, hidden).await, 0);
     let doors = folder.journal().query_row("SELECT count(*) FROM doors", [], |row| row.get(0));
     assert_eq!(doors, Ok(2), "nobody speaks for a conversation that never came to be");
+    core.stop().await;
+}
+
+/// Its servers answer it before anybody sees its conversation, and go on once it is there.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agent_with_servers_starts_as_early() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    core.keep_agents().await;
+    notes(&core, &folder).await;
+    let drafts = core.call::<Drafts>(Empty {}).await;
+    let place = host::real(&drafts.path).unwrap();
+    let choice = with(&chosen(&core, drafts.id, "with-servers").await, "subscribe", true);
+    core.ask::<Prepare>(choice.clone()).await;
+    let there = place.join(&inside(&place)[0]);
+    let token = || {
+        let variables = fs::read_to_string(format!("/proc/{}/environ", at_work(&there).first()?)).ok()?;
+        variables.split('\0').find_map(|one| Some(one.strip_prefix("BOITE_AGENT_TOKEN=")?.to_string()))
+    };
+    soon("its agent runs", async || token().is_some()).await;
+    let (own, agent) = (at_work(&there), Agent::of(&core, &token().unwrap()));
+    let said = agent.call("notes", "read_note").await.unwrap();
+    assert!(said.starts_with("The note says 1789"), "{said}");
+    let sent = create(&core, choice).await;
+    let answer = core.answer(sent.id, "/shell echo $PPID").await;
+    assert!(answer.contains(&own[0]), "{answer} is not {own:?}");
+    assert_eq!(agent.call("notes", "read_note").await.unwrap(), said, "from the same process");
     core.stop().await;
 }
 

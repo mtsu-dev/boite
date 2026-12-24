@@ -80,7 +80,10 @@ copy of what has to be done: it wakes something that reads the journal.
 
 An event names its `Audience`: everybody, those who have a conversation open,
 those who watch one thing. The same value is the key a client watches
-(`Tx::watch`), so a new kind of audience is one variant and no new list.
+(`Tx::watch`), so a new kind of audience is one variant and no new list. What an
+agent asks a person goes to those who have its conversation open, or that of its
+parent (`asks::hearers`). The question of a mochi goes to everybody, for its page
+shows it. Any other client reads them with `permissions.list` and `questions.list`.
 
 ## The door
 
@@ -101,6 +104,9 @@ closing one ends the connections that came through it.
   order lets one through.
 - Whoever comes from elsewhere and cannot say who they are waits longer each
   time, then is refused (`server/strangers.rs`).
+- A client on this machine hears every piece of a text that is written. One
+  that comes from elsewhere hears the first at once, then what was added every
+  150 ms (`hub/pace.rs`), before anything that was said after it.
 
 A data folder has one core. It holds `core.lock` for as long as it runs, and the
 next one names it and leaves. The file goes with the core: the installer on
@@ -168,6 +174,9 @@ one takes over from, so its words and its signed texts change in neither.
   `group/ask.rs` signs and seals it and tries every address with the same nonce,
   so it is done once at most. An answer can get lost, so an operation has to bear
   being asked again.
+- What one may ask in a minute is counted in `group/quota.rs`, for a machine and
+  for a contact alike. Leaving the group or ending the link starts no new minute,
+  and what was turned away is not heard when it is said again.
 - What waits for a machine leaves by `Timer::Visit` (`group/visits.rs`), one row
   a machine, set by `group::call` in the change that makes something wait. A
   visit tells the list, then what waits (`tell`), and takes the row away when
@@ -357,6 +366,9 @@ the document (`schema.sql`).
   ([the next Boite](#the-next-boite)). A step is one transaction,
   changes nothing but the journal, and leaves each document readable by the
   structs of the day. A journal newer than the program is refused.
+- Another program may hold the file: a backup, a database viewer. A request gives
+  up after a few seconds and says so (`UNAVAILABLE`). What the core writes by
+  itself waits, for as long as it takes: a turn loses nothing of what was said.
 - What is erased leaves room in the file, which the next records take. Past 16 MB
   of it the file gives the rest back to the disk, a piece at a time, on the
   thread that empties the log.
@@ -592,7 +604,9 @@ write: the host keeps it until the journal has it.
   request of its own (`turns/clock.rs`).
 - A person who presses stop waits for it: an agent has four seconds to end its
   turn before its process is ended, and one that still starts is ended at once
-  (`Codec::hears`, `turns/session/due.rs`). The next prompt resumes its session.
+  (`Codec::hears`, `turns/session/due.rs`). Its process goes in any case, with what
+  it left running (`LEAVE`, `turns/stop.rs`), and the next prompt has another resume
+  its session. What only makes way for a message or for another model stays.
 - An agent has 90 seconds to begin a turn (`BEGINS`): one that never says a word is
   ended, and another begins it with all that was said. One that left work running, or
   jobs of its own that are due later (`Event::Jobs`), is kept for them. What it takes
@@ -615,6 +629,9 @@ write: the host keeps it until the journal has it.
   (`turns/switched.rs`), and no agent reads that.
 - A host that dies takes its agents with it: their turns end with the reason,
   and the next agent brings another host.
+- An agent that closes its output is ended a second later, if it goes on: what
+  waits for its word would wait for ever. A line of over 16 MB is left out, with
+  a word in the log, and the turn goes on.
 - A host whose core never comes back ends its agents an hour after their last
   word (`BOITE_HOST_ALONE`, in seconds). With `BOITE_KEEPER=0` they end as soon
   as the core leaves.
@@ -648,6 +665,11 @@ hands them over. `talk/` decides who may write to whom, and marks a letter stale
 after 15 minutes (`Timer::Stale`); those between a parent and its child never
 are. What an agent asks for its own conversation (`agent/`) waits for the end of
 its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
+
+A team whose child was at work when somebody closed the core, or when it went away
+for over an hour, is paused (`team::cut`), as a workflow is. Its parent is not woken
+to hear that the child was cut: it reads that with the next prompt of a person.
+After any other restart the children go on.
 
 An agent that lost an answer asks again with the same request id, and gets what
 the first one made (`requests.rs`). A command that waits for an answer, a letter
@@ -715,7 +737,9 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
 - What happens outside is a trigger (`triggers.rs`): a webhook, the files of a
   project, a pull request, an incident or a mail. Each is taken in once, under
   a name that `requests` keeps, and becomes a fact, or waits there
-  (`triggers/waiting.rs`) while a cooldown, a turn or a pause holds it.
+  (`triggers/waiting.rs`) while a cooldown, a turn or a pause holds it. What
+  changes in a project while a mochi has a turn about its files is that turn's own,
+  but for a file that says it changed before (`Own::has_made`, `triggers/files.rs`).
 - A mail is read through the Gmail server of MCP and no other way (`mail/`). A
   mailbox follows that server, and `Timer::Mail` checks it while a trigger that
   is on reads it, for Gmail tells nobody. A mail leaves its queue with the turn
@@ -857,16 +881,22 @@ merges.
   for an agent that lists nothing itself.
 - A model says which sounds it listens to (`Model::media`), and `drafts.media`
   answers for the one that a draft is about to go to. Without it a sound is a file.
+- A prompt with pictures is refused before it is sent when its model sees none
+  (`providers/models/blind.rs`). Where nobody chose the model, pi takes one from its
+  own files, so the core reads them the way pi does (`providers/pi/start.rs`), and
+  refuses nothing when an extension or a script could change what they say.
 - What the context of a conversation is made of (`Context::breakdown`) is kept from
   an agent that says so: the app warns from it before a prompt that a cold cache
   makes dear.
 - A list that an agent gives again while it runs (the skills of Codex) counts by
   the order it was asked in: an older answer is dropped, and a prompt that calls a
-  skill waits for the last one.
+  skill waits for the last one, for five seconds at most.
 - What Boite sets in Codex goes with each conversation, over what the person set
   (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
   does not open a conversation with a key it cannot read, so a new one waits for
-  the release that `initialize` says it is.
+  the release that `initialize` says it is. An older one copies the whole of a
+  conversation that was to end at a turn, and does not say so: the copy is looked at
+  before its first prompt, and one that knows too much is left for a new one.
 - Muse Code says the efforts of its models only in a catalog of its own folder
   (`muse/catalog.rs`). Words added to one of its turns that it did not read before
   the end start another turn by themselves: for Boite, the turn goes on.
@@ -912,6 +942,8 @@ merges.
   prompt has another process, unless this one left something running.
 - An agent that takes no words while it works ends its prompt between two calls
   for the message that waits (`Codec::yields`), and gets it with the next prompt.
+  Not once its answer has begun, nor while a goal, or the agent that started the
+  conversation, waits for what comes of the turn (`turns/now.rs`).
 - Antigravity writes more of its end in its own files than it says. The codec
   asks (`Look`), and `turns/session/look.rs` reads.
 - The agents that an agent starts by itself are in `Tool::native_agents` of the

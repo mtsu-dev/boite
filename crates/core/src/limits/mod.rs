@@ -18,9 +18,10 @@ pub use alerts::{due, title};
 
 use crate::{
     App,
-    error::{Error, Result, log, refuse},
+    error::{Error, Result, refuse},
     gateway::{self, quotas},
     hub::{ClientId, Frame, To},
+    logs::story,
     policy,
     providers::Provider,
     router::{Caller, Ctx, Routes},
@@ -33,10 +34,12 @@ use api::{
         Account, ConfigureQuota, ConfigureQuotaParams, CreditKind, Credits, Limits, Observation, Quota, QuotaProgress,
         QuotaStatus, Quotas, QuotasParams, QuotasUpdated, ResetOutcome, ResetQuota, SetAlert,
     },
+    logs::Level,
     policy::Rule,
 };
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     collections::{BTreeSet, HashMap},
     env,
@@ -264,7 +267,9 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<Limits>) -> Result<()> {
     let reading = match found {
         Ok(limits) => Reading { limits, at: asked, asked, ..Reading::default() },
         Err(error) => {
-            log!("limits of {}: {error:?}", account.id);
+            let message = format!("Reading the limits of account {} failed: {error:?}", account.id);
+            let data = json!({ "accountId": account.id, "providerId": account.provider_id });
+            story::told(Level::Warn, "quotas", "quota.read-failed", message, data);
             Reading { asked, error: Some(error.problem().message), ..before }
         }
     };
@@ -315,10 +320,7 @@ pub fn tell(tx: &mut Tx) -> Result<()> {
 }
 
 fn configure(tx: &mut Tx, ConfigureQuotaParams { account_id, enabled }: ConfigureQuotaParams) -> Result<Vec<Quota>> {
-    let account = tx.get::<Account>(account_id)?;
-    if Source::of(&*tx.app.providers.get(&account.provider_id)?, &account).is_none() {
-        refuse!("{} does not say how much of its plan is used.", account.label);
-    }
+    tx.get::<Account>(account_id)?;
     let mut off: BTreeSet<AccountId> = tx.document(OFF)?;
     let is_new = if enabled { off.remove(&account_id) } else { off.insert(account_id) };
     if is_new {

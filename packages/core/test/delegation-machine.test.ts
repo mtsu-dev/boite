@@ -11,7 +11,7 @@ import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { invalidParams } from '../src/errors.ts';
 import { PARENT_REFUSED_RESUME } from '../src/delegation/quota-resume.ts';
 import { LIMIT_RESUME, LimitResumes } from '../src/threads/limit-resume.ts';
-import { echoThread, holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { delivered, echoThread, holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { scripted } from './agent-fixture.ts';
 import { rejection, thrown } from './settle.ts';
 
@@ -949,9 +949,10 @@ test('a subagent on another machine runs on the parent\'s model there, or on the
   expect(named.profileId).toBe('twin/twin-b');
 
   // A model the PC lacks: refused with the PC's list, and no delegation.start is sent.
+  // Two machines that just met also swap their mochis, about 2 s later: that request is not counted.
   const asked: string[] = [];
   const request = desk.core.coordination.request.bind(desk.core.coordination);
-  desk.core.coordination.request = ((peer, operation, payload) => { asked.push(operation); return request(peer, operation, payload); }) as typeof desk.core.coordination.request;
+  desk.core.coordination.request = ((peer, operation, payload) => { if (operation !== 'bot.roster') asked.push(operation); return request(peer, operation, payload); }) as typeof desk.core.coordination.request;
   const before = pc.core.journal.listThreads().length;
   const missing = await cli(['delegate', 'spawn', 'Read the notes', '--machine', machine, '--project', 'notes', '--model', 'echo/missing', '--request-id', 'model-3']);
   expect(missing.err).toContain(`model: no installed model matches "echo/missing"; run boite delegate models --machine ${machine}`);
@@ -1062,8 +1063,7 @@ test('a result the member could not send waits there, and arrives once the calle
   expect((await owner.call('delegation.get', { threadId })).agents[0]?.result ?? null).toBeNull();
 
   away = false;
-  await pc.core.delegation.remote.flush(deskId);
-  expect(pc.core.delegation.remote.waiting(deskId).reports).toBe(0);
+  await delivered(pc.core, deskId);
   await waitFor(() => wakes(threadId) === 1);
   expect(desk.core.delegation.remote.child(threadId, child.thread.id)?.state?.result).toBe('Done in notes');
 });
@@ -1102,8 +1102,7 @@ test('a remote Stop result arrives while the parent team is paused after restart
     expect(letters()).toEqual([]);
     expect(pc.core.delegation.remote.waiting(deskId).reports).toBeGreaterThan(0);
   } finally { resumed.core.journal.db.exec('DROP TRIGGER reject_stop_result'); }
-  await pc.core.delegation.remote.flush(deskId);
-  await waitFor(() => pc.core.delegation.remote.waiting(deskId).reports === 0);
+  await delivered(pc.core, deskId);
   expect(letters()).toEqual([{ status: 'received' }]);
   expect(wakes(threadId)).toBe(1);
   const owner = await resumed.connect();
@@ -1326,8 +1325,8 @@ test('archiving a parent or removing its project retires an unnamed remote child
   await waitFor(() => held.has(child.id));
   await owner.call('threads.archive', { threadId });
   away = false;
-  await pc.core.delegation.remote.flush(deskId);
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(pc.core, deskId);
+  await delivered(desk.core, pcId);
   // Before, the archive skipped the child it could not name yet, and it kept working there.
   expect(pc.core.threads.require(child.id).archived).toBe(true);
   expect(held.has(child.id)).toBe(false);
@@ -1345,8 +1344,8 @@ test('archiving a parent or removing its project retires an unnamed remote child
   expect(desk.core.journal.getThread(other.id)).toBeNull();
   expect(desk.core.delegation.remote.has(other.id)).toBe(true);
   away = false;
-  await pc.core.delegation.remote.flush(deskId);
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(pc.core, deskId);
+  await delivered(desk.core, pcId);
   expect(pc.core.threads.require(orphan.id).archived).toBe(true);
   expect(held.has(orphan.id)).toBe(false);
 
@@ -1372,9 +1371,8 @@ test('a remote Stop is retried when its intent could not be stored', async () =>
     expect(pc.core.journal.stopRequested(turn.id)).toBe(false);
     expect(held.has(child.id)).toBe(true);
   } finally { pc.core.journal.db.exec('DROP TRIGGER reject_stop'); }
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(desk.core, pcId);
   await waitFor(() => pc.core.journal.getTurn(turn.id)?.status === 'stopped');
-  expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(0);
   expect(pc.core.delegation.remote.parentOf(child.id)?.stop).toBeGreaterThan(0);
 });
 
@@ -1402,8 +1400,7 @@ test('a remote Stop resumes applying its committed intent after cleanup fails', 
   expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(1);
   expect(held.has(child.id)).toBe(true);
   pc.core.coordination.pause = pause;
-  await desk.core.delegation.remote.flush(pcId);
-  await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
+  await delivered(desk.core, pcId);
   expect(held.has(child.id)).toBe(false);
   await waitFor(() => pc.core.journal.getTurn(turn.id)?.status === 'stopped');
 });
@@ -1443,8 +1440,7 @@ test('a retried remote Stop cancels old mail and leaves later questions open', a
   const { questionId } = await pcOwner.call('questions.ask', { threadId: child.id, text: 'Which index?', options: [] });
 
   desk.core.coordination.request = request;
-  await desk.core.delegation.remote.flush(pcId);
-  expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(0);
+  await delivered(desk.core, pcId);
   expect(mail('rejected')).toEqual({ count: pending });
   expect(await pcOwner.call('questions.list', { threadId: child.id })).toEqual([expect.objectContaining({ id: questionId, turnId: later.id })]);
 });
@@ -1487,10 +1483,7 @@ test.each([
   if (legacy) db.query("UPDATE delegation_messages SET status = 'uncertain', data = json_set(data, '$.status', 'uncertain', '$.error', ?) WHERE id = ?")
     .run(`Queued for provider turn ${turnId}`, letter.id);
   await owner.call('delegation.stop', { threadId, agentId: child.id });
-  await desk.core.delegation.remote.flush(pcId);
-  // flush leaves a send already on its way, as when an answer from that machine
-  // started one: the Stop is applied there once it leaves this outbox.
-  await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
+  await delivered(desk.core, pcId);
   expect(stored()).toEqual({ status, error });
 });
 
@@ -1557,10 +1550,9 @@ test('retrying Stop cleanup keeps the result already owed to a paused parent', a
 
   await owner.call('delegation.stop', { threadId });
   expect(desk.core.delegation.config(threadId)).toMatchObject({ paused: true, pausedBy: 'stop' });
-  await desk.core.delegation.remote.flush(pcId);
-  expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(0);
+  await delivered(desk.core, pcId);
   pc.core.coordination.request = report;
-  await pc.core.delegation.remote.flush(deskId);
+  await delivered(pc.core, deskId);
   expect(desk.core.journal.db.query('SELECT status FROM delegation_messages WHERE sender_id = ? AND request_id = ?')
     .get(`${pcId}:${child.id}`, `result:${turn.id}`)).toEqual({ status: 'received' });
   expect(wakes(threadId)).toBe(0);
@@ -1584,7 +1576,7 @@ test.each(['before delivery', 'after delivery', 'with a write retry', 'between t
   pc.core.coordination.request = (peer, operation, payload) => operation === 'delegation.report' && away
     ? Promise.reject(new Error('parent offline')) : report(peer, operation, payload);
   await owner.call('delegation.stop', { threadId, agentId: child.id });
-  if (when === 'after delivery') await desk.core.delegation.remote.flush(pcId);
+  if (when === 'after delivery') await delivered(desk.core, pcId);
   await owner.call('delegation.stop', { threadId });
   expect(desk.core.delegation.config(threadId).paused).toBe(true);
   if (queued) await owner.call('delegation.stop', { threadId, agentId: child.id });
@@ -1597,11 +1589,11 @@ test.each(['before delivery', 'after delivery', 'with a write retry', 'between t
     await desk.core.delegation.remote.flush(pcId);
     expect(held.has(child.id)).toBe(true);
   }
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(desk.core, pcId);
   await waitFor(() => pc.core.journal.getTurn(turn.id)?.status === 'stopped');
   await waitFor(() => pc.core.delegation.remote.waiting(deskId).reports > 0);
   away = false;
-  await pc.core.delegation.remote.flush(deskId);
+  await delivered(pc.core, deskId);
   const letters = () => desk.core.journal.db.query('SELECT status FROM delegation_messages WHERE sender_id = ? AND request_id = ?')
     .all(`${pcId}:${child.id}`, `result:${turn.id}`);
   expect(letters()).toEqual([{ status: 'received' }]);
@@ -1628,17 +1620,17 @@ test('a remote instruction applies pending Stops in order before opening its own
   await owner.call('delegation.send', { threadId, toThreadId: child.id, requestId: 'new-page', text: 'Read another page HOLD-ON' });
   await waitFor(() => held.has(child.id) && pc.core.journal.runningTurn(child.id)?.id !== first.id);
   const second = pc.core.journal.runningTurn(child.id)!;
-  await pc.core.delegation.remote.flush(deskId);
+  await delivered(pc.core, deskId);
   const result = (turnId: string) => desk.core.journal.db.query('SELECT 1 FROM delegation_messages WHERE sender_id = ? AND request_id = ?')
     .get(`${pcId}:${child.id}`, `result:${turnId}`);
   expect(result(first.id)).not.toBeNull();
   await owner.call('delegation.stop', { threadId });
   expect(desk.core.delegation.remote.waiting(pcId).stops).toBeGreaterThan(0);
   away = false;
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(desk.core, pcId);
   await waitFor(() => pc.core.journal.getTurn(second.id)?.status === 'stopped');
   await owner.call('delegation.configure', { threadId, config });
-  await pc.core.delegation.remote.flush(deskId);
+  await delivered(pc.core, deskId);
   expect(result(second.id)).toBeNull();
 });
 
@@ -1662,8 +1654,8 @@ test('a team Stop waits for an unnamed remote child to report', async () => {
   expect(await owner.call('delegation.stop', { threadId })).toEqual({ stopped: 1 });
   expect(desk.core.delegation.config(threadId).paused).toBe(true);
   away = false;
-  await pc.core.delegation.remote.flush(deskId);
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(pc.core, deskId);
+  await delivered(desk.core, pcId);
   expect(held.has(child.id)).toBe(false);
 });
 
@@ -1701,11 +1693,11 @@ test.each(['running', 'queued'] as const)('a remote team Stop of a %s turn sends
     ? Promise.reject(new Error('parent offline')) : report(peer, operation, payload);
 
   expect(await owner.call('delegation.stop', { threadId })).toEqual({ stopped: 1 });
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(desk.core, pcId);
   await waitFor(() => pc.core.journal.getTurn(turn.id)?.status === 'stopped');
   await owner.call('delegation.configure', { threadId, config });
   away = false;
-  await pc.core.delegation.remote.flush(deskId);
+  await delivered(pc.core, deskId);
   await waitFor(() => desk.core.delegation.remote.child(threadId, child.id)?.state?.lastTurn?.status === 'stopped');
   expect(desk.core.journal.db.query('SELECT 1 FROM delegation_messages WHERE sender_id = ? AND request_id = ?')
     .get(`${pcId}:${child.id}`, `result:${turn.id}`)).toBeNull();
@@ -1736,10 +1728,7 @@ test('a stop sent again because its answer was lost does not stop the instructio
   // The same stop arrives again, from the outbox or the transport's own retry.
   dropReply = false;
   await request(desk.core.group.peers().find(peer => peer.coreId === pcId)!, 'delegation.stop', lost);
-  await desk.core.delegation.remote.flush(pcId);
-  // flush returns at once while the outbox's own send is on its way: on a slow runner the stop's first
-  // timer fires inside this window and that send takes the stop again. Wait for it to land before checking.
-  await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
+  await delivered(desk.core, pcId);
   // Before, the same stop was applied again and cut the new instruction too.
   expect(held.has(child.thread.id)).toBe(true);
   expect(pc.core.journal.listTurns(child.thread.id)[1]?.status).toBe('running');
@@ -1757,8 +1746,7 @@ test('a stop sent again because its answer was lost does not stop the instructio
   await waitFor(() => held.has(child.thread.id) && pc.core.journal.listTurns(child.thread.id)[2]?.status === 'running');
   expect(pc.core.journal.listTurns(child.thread.id)[1]?.status).toBe('stopped');
   blocked = false;
-  await desk.core.delegation.remote.flush(pcId);
-  expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(0);
+  await delivered(desk.core, pcId);
   expect(held.has(child.thread.id)).toBe(true);
   expect(pc.core.journal.listTurns(child.thread.id)[2]?.status).toBe('running');
 });
@@ -1785,7 +1773,7 @@ test('a stop asked after an instruction cancels it, whether it lands while that 
   await asked.promise;
   stops = true;
   desk.core.delegation.remote.stop(threadId, child.thread.id);
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(desk.core, pcId);
   slow.resolve();
   expect(await waiting).toThrow('a stop asked after this instruction');
   expect(held.has(child.thread.id)).toBe(false);
@@ -1798,7 +1786,7 @@ test('a stop asked after an instruction cancels it, whether it lands while that 
   transit = gate.promise;
   const late = send('Read the last page HOLD-ON', 'overtaken-late');
   desk.core.delegation.remote.stop(threadId, child.thread.id);
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(desk.core, pcId);
   gate.resolve();
   expect(await late).toThrow('a stop asked after this instruction');
   expect(held.has(child.thread.id)).toBe(false);
@@ -1909,8 +1897,8 @@ test('a stop asked by request id before that machine named the child stops it on
   expect(desk.core.delegation.remote.stopRequest(threadId, 'stop-unnamed')).toBe(true);
   expect(desk.core.delegation.remote.stopRequest(threadId, 'never-asked')).toBe(false);
   away = false;
-  await pc.core.delegation.remote.flush(deskId);
-  await desk.core.delegation.remote.flush(pcId);
+  await delivered(pc.core, deskId);
+  await delivered(desk.core, pcId);
   expect(held.has(child.id)).toBe(false);
   expect(pc.core.threads.require(child.id).archived).toBe(false);
   expect(desk.core.delegation.remote.child(threadId, child.id)?.stopping).toBeUndefined();
@@ -1942,7 +1930,7 @@ test('a restart of the child\'s machine keeps the child at work for its parent u
   const other = await spawn('Read more HOLD-ON', '--project', 'notes', '--request-id', 'restart-second');
   await waitFor(() => held.has(child.thread.id) && held.has(other.thread.id));
   await pc.core.threads.handoff.begin(0);
-  await pc.core.delegation.remote.flush(deskId);
+  await delivered(pc.core, deskId);
   const seen = (id: string) => desk.core.delegation.remote.child(threadId, id)!;
   const agent = async (id: string) => (await owner.call('delegation.get', { threadId })).agents.find(entry => entry.thread.id === id)!;
   expect(seen(child.thread.id).state?.lastTurn?.status).toBe('stopped');

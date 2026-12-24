@@ -4,7 +4,7 @@ use crate::{
     contacts,
     error::{Error, Result, refuse},
     mochis, moves,
-    providers::models,
+    providers::models::{self, To},
     store::Tx,
     threads,
 };
@@ -13,6 +13,7 @@ use api::{
     composer::Choice,
     messages::{Attachment, Kind},
     threads::Thread,
+    turns::Turn,
 };
 
 /// Refuses a turn that could not run.
@@ -38,8 +39,8 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
 /// Why a prompt that waits could not be said, if it could not.
 pub fn refusal(db: &Tx, thread: ThreadId, choice: Option<&Choice>, files: &[Attachment]) -> Result<Option<String>> {
     let mut thread = db.get::<Thread>(thread)?;
-    if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id) {
-        thread.model.clone_from(&choice.model);
+    if let Some(Choice { provider_id, account_id, model, .. }) = choice.cloned() {
+        (thread.provider_id, thread.account_id, thread.model) = (provider_id, account_id, model);
     }
     match check(db, &thread, None).and_then(|()| check_images(db, &thread, files)) {
         Ok(()) => Ok(None),
@@ -48,13 +49,15 @@ pub fn refusal(db: &Tx, thread: ThreadId, choice: Option<&Choice>, files: &[Atta
     }
 }
 
-pub(super) fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
-    if sent.iter().any(|attachment| attachment.kind == Kind::Image)
-        && let provider = db.app.providers.get(&thread.provider_id)?
-        && let account = db.get(thread.account_id)?
-        && let Some(blind) = models::blind(db, &provider, &account, (thread.model.as_deref(), &thread.cwd))?
-    {
-        refuse!("{blind} takes no images: send the prompt without them");
-    }
-    Ok(())
+pub fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
+    let has_pictures = sent.iter().any(|attachment| attachment.kind == Kind::Image);
+    if has_pictures { models::refuse_pictures(db.app, db, thread) } else { Ok(()) }
+}
+
+/// Whether the agent of a turn can be given images.
+pub fn sees(db: &Tx, Turn { thread_id, execution: on, .. }: &Turn) -> Result<bool> {
+    let (provider, account) = (db.app.providers.get(&on.provider_id)?, db.get(on.account_id)?);
+    let thread = db.get::<Thread>(*thread_id)?;
+    let to = To { model: on.model.as_deref(), cwd: Some(&thread.cwd), thread: Some(&thread) };
+    Ok(models::blind(db.app, db, &provider, &account, &to)?.is_none())
 }

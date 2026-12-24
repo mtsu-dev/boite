@@ -1,6 +1,6 @@
 //! `boite` in a terminal: the one of an agent, and the one of the owner.
 
-use crate::core::{Core, Folder, commands, words};
+use crate::core::{Core, Folder, commands, soon, words};
 use api::{
     agent::env,
     questions::{self, Asked},
@@ -71,7 +71,13 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
     assert!(added.contains("\nname: Mine\n") && added.ends_with("\ngit: no"), "{added}");
     let started = boite(&["thread", "new", "mine", "/ask ready?", "--model", "echo/echo"]).unwrap();
     let id = started.lines().next().unwrap().strip_prefix("thread: ").unwrap().to_string();
-    let question = core.hear::<Asked>(|_| true).await.0;
+    let mut asked = vec![];
+    soon("its agent asks", async || {
+        asked = core.ask::<questions::List>(serde_json::json!({})).await;
+        !asked.is_empty()
+    })
+    .await;
+    let question = asked.remove(0);
     let busy = "error: threadId: a turn is still running; expected an idle conversation family";
     assert_eq!(boite(&["thread", "done", &id]).unwrap_err(), busy);
     let shown = boite(&["thread", "show", &id]).unwrap();

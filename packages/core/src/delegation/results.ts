@@ -3,7 +3,7 @@ import type { EventPayload } from '../bus.ts';
 import type { Core } from '../core.ts';
 import type { Journal } from '../journal.ts';
 import type { Connection } from '../router.ts';
-import { invalidParams, messageOf, refused } from '../errors.ts';
+import { invalidParams, journalLocked, messageOf, refused } from '../errors.ts';
 import { spoken } from '../coordination-lookup.ts';
 import { threadRevision } from '../journal/thread-versions.ts';
 import { usageGroups } from '../journal/usage-sums.ts';
@@ -77,13 +77,19 @@ export function sendChildResult(core: Core, turn: Turn, child: ThreadSummary, pa
       ...(checkpoint ? { checkpoint: true } : {}), ...(quietResult(core, child.id, turn) ? { quiet: true } : {}),
     });
   };
-  try {
-    if (owed) core.bus.afterCommit(() => core.journal.db.transaction(() => {
-      send();
-      clearComposerResult(core, turn.id);
-    })());
-    else send();
-  } catch (error) { core.log('warn', `delegation result ${child.id}: ${messageOf(error)}`); }
+  // Sent once however often it is tried: the request id names the turn.
+  core.journal.unattended.run('subagent result', () => {
+    try {
+      if (owed) core.bus.afterCommit(() => core.journal.db.transaction(() => {
+        send();
+        clearComposerResult(core, turn.id);
+      })());
+      else send();
+    } catch (error) {
+      if (journalLocked(error)) throw error;
+      core.log('warn', `delegation result ${child.id}: ${messageOf(error)}`);
+    }
+  });
 }
 
 /** Resolve the current recipient, dropping obligations for teams that can no longer receive them. */

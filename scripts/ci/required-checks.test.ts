@@ -60,6 +60,8 @@ test('every job a needs chain runs through is in the list, so a skip after a fai
     for (const need of [job.needs ?? []].flat()) {
       // A shard reports through the job that runs after it whatever its result.
       if (shards.get(need) === id) continue;
+      // It runs after every result of this one, and fails without its file (e2e-harness.test.ts).
+      if (need === 'e2e-core') continue;
       for (const check of jobChecks('ci.yml', need, ci.jobs[need]!)) expect(names).toContain(check);
     }
   }
@@ -87,7 +89,7 @@ test('a sharded check reports through one job of its name, which fails unless ev
       const shard = ci.jobs[id]!;
       expect(shards.get(id)).toBe(check);
       expect(names).not.toContain(shard.name!);
-      expect(shard).toMatchObject({ needs: 'changes', 'timeout-minutes': 15 });
+      expect(shard).toMatchObject({ needs: 'changes', 'timeout-minutes': runner === 'macOS x64' ? 20 : 15 });
       expect(job.if).toBe(`\${{ !cancelled() && ${shard.if} }}`);
     }
     expect(job.steps).toHaveLength(1);
@@ -148,8 +150,9 @@ test('only the plan decides which jobs run, the same way for a pull request and 
       expect(job.if).toBe("github.event_name == 'pull_request' && (needs.changes.outputs.core == 'true' || needs.changes.outputs.web == 'true')");
       continue;
     }
-    // A sharded check's own job runs after its shards, on the same plan output.
-    const plan = shardJobs(ci.jobs).has(id) || ![...shardJobs(ci.jobs).values()].includes(id) ? job.if : /^\$\{\{ !cancelled\(\) && (.*) \}\}$/.exec(job.if ?? '')?.[1];
+    // A sharded check's own job runs after its shards, on the same plan output. So does what starts the core of `Build core`.
+    const afterAll = [...shardJobs(ci.jobs).values()].includes(id) || [job.needs].flat().includes('e2e-core');
+    const plan = afterAll ? /^\$\{\{ !cancelled\(\) && (?:needs\.ui\.result == 'success' && )?\(?(.*?)\)? \}\}$/.exec(job.if ?? '')?.[1] : job.if;
     expect(plan, id).toStartWith('needs.changes.outputs.');
     expect(job.if, id).not.toContain('github.');
   }

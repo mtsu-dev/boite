@@ -1,9 +1,9 @@
 //! What Codex does in a turn, as the parts of a message: text, reasoning, cards, tasks.
 
-use super::{Codex, State, asks::options, inside};
+use super::{Codex, State, inside};
 use crate::{
     Background, Event, Out,
-    read::{list, text, words},
+    read::{list, options, text, words},
 };
 use api::{
     messages::{Part, Tool, ToolStatus, Trigger},

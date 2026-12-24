@@ -13,7 +13,9 @@ mod state;
 pub use change::{answered, distrust, holds, moved, put_away, rested, stays};
 pub use done::{ended, goes_on, held, read, works_on};
 pub use projects::told;
-pub use start::{By, PROMPT, TITLE, answer, begin, note, note_letter, spawned, start_with, started_by, started_there};
+pub use start::{
+    By, PROMPT, TITLE, answer, begin, is_awaited, note, note_letter, spawned, start_with, started_by, started_there,
+};
 
 use crate::{App, error::Result, router::Routes, store::View};
 use agents::Env;
@@ -63,6 +65,12 @@ pub fn command(app: &App, path: OsString) -> Result<Env> {
     let path = join_paths(folder.into_iter().chain(split_paths(&path)))?;
     let text = |value: &OsStr| Some(value.to_string_lossy().into_owned());
     Ok(vec![("PATH".into(), text(&path)), (env::CORE.into(), text(app.program.as_os_str()))])
+}
+
+/// The program of an agent for the host. The echo is this very program, and the host starts what it runs itself: no
+/// installer has to replace that one.
+pub fn on_host(app: &App, program: String) -> String {
+    if *app.program.as_os_str() == *program { String::new() } else { program }
 }
 
 fn place(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Place> {

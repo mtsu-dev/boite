@@ -90,7 +90,7 @@ export class RemoteDelegation {
       if (link) this.#parents.set(key.slice(PARENT.length), link);
     }
     // Once the rest of the core is built: what waited goes, and each child here tells its parent where it stands now.
-    this.#boot = setTimeout(() => this.#start(), 0);
+    this.#boot = setTimeout(() => this.#core.journal.unattended.run('remote subagents', () => this.#start()), 0);
     this.#boot.unref?.();
   }
 

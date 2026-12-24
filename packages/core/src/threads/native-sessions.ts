@@ -102,13 +102,13 @@ export function threadSessions(db: Database, threadIds: readonly string[]): Tran
 /**
  * Whether any thread still in the journal names the session: a fork can
  * resume its source's. Asked right before each removal, so a thread that
- * took the session up while the purge was waiting on the disk keeps it. The
- * turns are found through their session indexes (`schema.ts`); the LIKE only
- * narrows the few account settings.
+ * took the session up while the purge was waiting on the disk keeps it. Each
+ * part goes through an index (`schema.ts`): on the settings a range of keys,
+ * since a LIKE on the key reads the whole table.
  */
 export function sessionReferenced(db: Database, sessionId: string): boolean {
   return db.query(`SELECT 1 FROM threads WHERE session_id = ?1
-    UNION ALL SELECT 1 FROM settings WHERE key LIKE 'account-sessions:%' AND value LIKE '%' || ?1 || '%' AND json_valid(value)
+    UNION ALL SELECT 1 FROM settings WHERE key >= 'account-sessions:' AND key < 'account-sessions;' AND value LIKE '%' || ?1 || '%' AND json_valid(value)
       AND EXISTS (SELECT 1 FROM json_each(settings.value, '$.saved') AS saved WHERE json_extract(saved.value, '$.sessionId') = ?1)
     UNION ALL SELECT 1 FROM turns WHERE ${TURN_EXECUTION_SESSION} = ?1
     UNION ALL SELECT 1 FROM turns WHERE ${TURN_CHECKPOINT_SESSION} = ?1

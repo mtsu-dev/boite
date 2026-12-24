@@ -7,7 +7,11 @@ use crate::{
     App,
     error::{Error, Result, log},
     group::{
-        ask::{Asked, LARGEST, LARGEST_ANSWER, Operation, PEER, ROUTE, Reply, answered, closed, named, whole_body},
+        ask::{
+            Asked, LARGEST, LARGEST_ANSWER, Operation, PEER, ROUTE, Reply, TOO_MUCH, answered, closed, named,
+            whole_body,
+        },
+        quota::{self, Turn},
         seal::{Answer, SEALED, SIGNATURE},
     },
     policy,
@@ -22,12 +26,9 @@ use serde_json::{
     value::{RawValue, to_raw_value},
 };
 use std::time::Duration;
-use tokio::time::Instant;
 
 /// How long a contact has to answer.
 pub const LIMIT: Duration = Duration::from_secs(5);
-/// How many times one may ask in a minute.
-const OFTEN: u32 = 120;
 const MINUTE: Duration = Duration::from_secs(60);
 /// The same as [`OFF`] in the words of the first cores that had contacts: they know them by heart, and wait then.
 const OFF_THERE: &str = "contacts are off on this machine (Settings, General, What agents may do alone); ask the owner to turn them on with: boite settings request contacts true --why \"<reason>\"";
@@ -39,28 +40,6 @@ pub struct Said {
     pub status: StatusCode,
     pub body: Vec<u8>,
     pub is_sealed: bool,
-}
-
-/// How often a contact asked lately.
-pub struct Often {
-    since: Instant,
-    times: u32,
-}
-
-impl Default for Often {
-    fn default() -> Self {
-        Self { since: Instant::now(), times: 0 }
-    }
-}
-
-impl Often {
-    /// How long it has to wait, if it asked too often.
-    fn wait(&mut self) -> Option<Duration> {
-        if self.since.elapsed() > MINUTE {
-            *self = Self::default();
-        }
-        (self.times >= OFTEN).then(|| MINUTE.saturating_sub(self.since.elapsed()) + Duration::from_millis(1))
-    }
 }
 
 /// Asks a contact. A refusal is its last word. With [`Error::Unavailable`] it may answer later.
@@ -93,6 +72,9 @@ pub async fn ask_raw(
         return match reply.error {
             None => reply.result.map_or_else(|| Ok(to_raw_value(&())?), Ok),
             Some(error) if status == StatusCode::BAD_REQUEST && !is_off_there(&error) => Err(Error::Refused(error)),
+            Some(_) if status == StatusCode::TOO_MANY_REQUESTS => {
+                Err(Error::Unavailable(format!("{name}: {TOO_MUCH}")))
+            }
             Some(error) => Err(Error::Unavailable(format!("{name}: {error}"))),
         };
     }
@@ -193,17 +175,11 @@ fn listen(app: &'static App, from: &str, is_sealed: bool, body: &[u8]) -> Result
     if !heard.asked.is_fresh() {
         return Err(heard.say(app, StatusCode::CONFLICT, Reply::clock()));
     }
-    let wait = app.contacts.peers.lock().entry(from.into()).or_default().often.wait();
-    if let Some(wait) = wait {
-        let (error, retry_ms) = (Some("peer rate limit".into()), Some(wait.as_millis() as u64));
-        return Err(heard.say(app, StatusCode::TOO_MANY_REQUESTS, Reply { error, retry_ms, ..Reply::default() }));
+    match heard.asked.turn(app, quota::OTHER) {
+        Turn::Now => Ok(heard),
+        Turn::Again => Err(plain(StatusCode::FORBIDDEN, "invalid signed message")),
+        Turn::Later(wait) => Err(heard.say(app, StatusCode::TOO_MANY_REQUESTS, Reply::later(wait))),
     }
-    // Before it is counted: whoever repeats what a contact said does not speak for it.
-    if !heard.asked.is_first(app) {
-        return Err(plain(StatusCode::FORBIDDEN, "invalid signed message"));
-    }
-    app.contacts.peers.lock().entry(from.into()).or_default().often.times += 1;
-    Ok(heard)
 }
 
 impl Said {
@@ -232,7 +208,12 @@ impl Heard {
             Ok(true) => return refuse(StatusCode::SERVICE_UNAVAILABLE, taken::HELD.into()),
             Err(error) => log!("contacts: what {} says does not wait: {error:?}", self.from.core_id),
         }
-        match operations::run(app, self.from.clone(), operation, self.asked.body()).await {
+        let answered = operations::run(app, self.from.clone(), operation, self.asked.body()).await;
+        // It may have taken a while, and the owner turned contacts off meanwhile.
+        if let Some(why) = why_off(app) {
+            return refuse(StatusCode::BAD_REQUEST, why);
+        }
+        match answered {
             Ok(result) => self.say(app, StatusCode::OK, Reply { result: Some(result), ..Reply::default() }),
             Err(Error::Internal(error)) => {
                 log!("contacts: {operation} of {}: {error:?}", self.from.core_id);

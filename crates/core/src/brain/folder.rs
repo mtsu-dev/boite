@@ -27,7 +27,7 @@ const DESCRIPTION: usize = 2000;
 
 pub const AGENTS: &str = "AGENTS.md";
 /// With the only agent that reads it, when it is not for all.
-const INSTRUCTIONS: [(&str, Option<&str>); 4] =
+pub const INSTRUCTIONS: [(&str, Option<&str>); 4] =
     [(AGENTS, None), (".agents/AGENTS.md", None), ("CLAUDE.md", Some("claude")), ("GEMINI.md", Some("antigravity"))];
 const CATALOGS: [&str; 7] =
     ["skills", ".agents/skills", ".claude/skills", ".codex/skills", "plugins", ".claude/plugins", ".codex/plugins"];

@@ -102,7 +102,8 @@ pub fn all(db: &Db) -> Result<Vec<Kept>> {
     db.document(DOCUMENT)
 }
 
-/// Keeps all that wait and the last that were decided, and tells the conversations that asked for those that moved.
+/// Keeps all that wait and the last that were decided, and tells the conversations that asked for those that moved or
+/// are gone.
 pub fn keep(tx: &mut Tx, requests: Vec<Kept>) -> Result<()> {
     let before = all(tx)?;
     let (mut after, mut decided): (Vec<_>, Vec<_>) = requests.into_iter().partition(Kept::waits);
@@ -111,7 +112,10 @@ pub fn keep(tx: &mut Tx, requests: Vec<Kept>) -> Result<()> {
     after.append(&mut decided);
     tx.put_document(DOCUMENT, &after)?;
     let (mut moved, operator) = (BTreeSet::new(), operator::living(tx)?);
-    for request in after.iter().filter(|request| !before.contains(request)) {
+    let is_same =
+        |one: &Kept, other: &Kept| (&one.shown.id, one.shown.direction) == (&other.shown.id, other.shown.direction);
+    let gone = before.iter().filter(|request| !after.iter().any(|other| is_same(request, other)));
+    for request in after.iter().filter(|request| !before.contains(request)).chain(gone) {
         let Request { from, direction, .. } = &request.shown;
         let is_asked_here = *direction == Direction::Out && from.core_id == tx.app.keys.id;
         moved.extend(from.thread_id.thread().filter(|_| is_asked_here));

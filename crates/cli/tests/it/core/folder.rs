@@ -1,6 +1,6 @@
 //! The folder of a test, and the project in it.
 
-use super::PATIENCE;
+use super::{PATIENCE, story::Story};
 use api::ThreadId;
 use serde_json::{Value, json};
 use std::{
@@ -14,8 +14,8 @@ use std::{
 const AGENTS: [&str; 11] =
     ["agy", "claude", "codex", "dsh", "grok", "hermes", "muse", "opencode", "opencode2", "pi", "vibe-acp"];
 
-/// A folder that goes with the test.
-pub struct Folder(PathBuf);
+/// A folder that goes with the test, and what the cores in it say of their work.
+pub struct Folder(PathBuf, pub Story);
 
 impl Folder {
     pub fn new() -> Self {
@@ -28,7 +28,12 @@ impl Folder {
         ));
         fs::create_dir_all(folder.join("project")).unwrap();
         fs::create_dir(folder.join("bin")).unwrap();
-        Self(folder)
+        Self::at(folder)
+    }
+
+    pub fn at(folder: PathBuf) -> Self {
+        let story = Story::beside(&folder);
+        Self(folder, story)
     }
 
     pub fn path(&self) -> &Path {
@@ -38,6 +43,11 @@ impl Folder {
     /// Where the core keeps everything.
     pub fn data(&self) -> PathBuf {
         self.0.join("data")
+    }
+
+    /// The machine went down with the core that just crashed: nothing the host started is left.
+    pub fn goes_down(&self) {
+        self.journal().execute("UPDATE runs SET data = json_set(data, '$.child', 1)", []).unwrap();
     }
 
     /// The home folder of whoever its core works for.

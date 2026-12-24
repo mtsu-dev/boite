@@ -6,13 +6,10 @@
 use super::{Dsh, State};
 use crate::{
     About, Ask, Event, Out, Reply,
-    read::{list, string, text, words},
+    read::{list, options, string, text, words},
     rpc,
 };
-use api::{
-    questions::QuestionOption,
-    threads::{PermissionMode, Phase},
-};
+use api::threads::{PermissionMode, Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::mem::take;
@@ -85,16 +82,10 @@ impl Dsh {
         if words(&asked["question"]).is_empty() {
             return card.cancel(out);
         }
-        // dsh names an option by its label.
-        let option = |option: &Value| {
-            let label = text(&option["label"]);
-            let description = string(&option["description"]).filter(|description| !description.is_empty());
-            QuestionOption { id: label.clone(), label, description }
-        };
         let texts = ["header", "question", "detail"].map(|name| words(&asked[name]));
         let about = About::Question {
             text: texts.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n"),
-            options: list(&asked["options"]).map(option).collect(),
+            options: options(asked),
             allow_text: asked["intent"]["kind"] != "approval",
             multiple: asked["multiSelect"] == true,
         };

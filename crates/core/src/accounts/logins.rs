@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     App,
+    ask::SignedIn,
     errand::Errand,
     error::{Error, Result, log, refuse},
     providers::{self, Provider, behind, models},
@@ -150,15 +151,15 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
         Ok(Some((account, provider)))
     });
     match found {
-        Ok(Some((account, provider))) => read_models(app, account, provider),
+        Ok(Some((account, provider))) => read_models(app, account, provider, None),
         Ok(None) => {}
         Err(error) => log!("sign-in of {id}: {error:?}"),
     }
 }
 
-fn read_models(app: &'static App, account: Account, provider: Arc<Provider>) {
+fn read_models(app: &'static App, account: Account, provider: Arc<Provider>, agent: Option<SignedIn>) {
     tokio::spawn(async move {
-        if let Err(Error::Internal(error)) = models::read(app, account, true).await {
+        if let Err(Error::Internal(error)) = models::read_signed_in(app, account, agent).await {
             log!("models of {}: {error:?}", provider.name);
         }
     });
@@ -219,7 +220,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
         errand.write(talk.open());
     }
     tokio::spawn(async move {
-        let attempt = Attempt { app, account, provider, talk, news, orders: hears };
+        let attempt = Attempt { app, account, provider, talk, news, orders: hears, agent: None };
         if let Err(error) = attempt.run(errand).await {
             log!("sign-in of {id}: {error:?}");
         }

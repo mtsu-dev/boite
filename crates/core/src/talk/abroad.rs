@@ -8,14 +8,15 @@ use crate::{
     group::{self, Member, ask, links},
     router::Ctx,
     store::{Db, View},
+    team::far,
     words::start,
 };
 use api::{
     Empty, ThreadId,
     letters::{Address, HERE, Mode},
     settings::Reach,
-    talk::{Contact, Directory, Match, Matches, ReadParams, SearchParams, Transcript},
-    threads::{Thread, ThreadParams},
+    talk::{Contact, Directory, DirectoryParams, Match, Matches, ReadParams, SearchParams, Transcript},
+    threads::Thread,
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -53,9 +54,11 @@ pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'stati
     })
 }
 
-/// The same for what goes from here, which the owner of this machine allows or not.
+/// The same for what goes from here, which the owner of this machine allows or not. Two projects that belong together
+/// have their own rule: the setting keeps no conversation of the one from the contact that has the other.
 pub fn held(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static str>> {
     match reach(db, thread.id)? {
+        _ if contacts::belongs(db, thread.id, machine)? => refusal(db, thread, machine),
         Reach::Project => Ok(Some(out_of_reach!("project", "another machine", "group"))),
         Reach::Machine => Ok(Some(out_of_reach!("machine", "another machine", "group"))),
         Reach::Group => refusal(db, thread, machine),
@@ -124,18 +127,49 @@ fn left<T>(found: Vec<(Member, T)>, still: &[Member]) -> impl Iterator<Item = (M
     found.into_iter().filter(|(from, _)| still.iter().any(|one| one.card.core_id == from.card.core_id))
 }
 
-pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Directory> {
-    let (mut agents, machines, own) = app.read(|view| {
+/// Those that the machine in an address may be, of the ones that the conversation reaches: none of them for this machine,
+/// and `None` for a name that no machine has.
+fn named(view: &View, thread: ThreadId, wanted: &str) -> Result<Option<Vec<Member>>> {
+    let mut found = reached(view, thread)?;
+    found.retain(|other| far::is_called(other, wanted));
+    let is_here = matches!(wanted, "" | "here") || far::goes_by((&group::own_name(), &view.app.keys.id), wanted);
+    Ok((is_here || !found.is_empty()).then_some(found))
+}
+
+/// A whole list costs a question to every machine, and one more to each contact behind them. For one address only the
+/// machine that it names is asked, and its word is the last unless it answers without the conversation: a contact may go
+/// by the same name.
+pub async fn directory(Ctx { app, .. }: Ctx, asked: DirectoryParams) -> Result<Directory> {
+    let DirectoryParams { thread_id, address } = asked;
+    if let Some(address) = address {
+        let (machine, id) = address.rsplit_once('/').unwrap_or(("", &address));
+        if let Some(machines) = app.read(|view| named(view, thread_id, machine))? {
+            let near = list(app, thread_id, Some(machines)).await?;
+            if !near.unavailable.is_empty() || near.agents.iter().any(|one| one.thread_id.to_string() == id) {
+                return Ok(near);
+            }
+        }
+    }
+    list(app, thread_id, None).await
+}
+
+/// The conversations that one reaches, here and at every machine, or at `only` some without the contacts behind them.
+async fn list(app: &'static App, thread_id: ThreadId, only: Option<Vec<Member>>) -> Result<Directory> {
+    let is_whole = only.is_none();
+    let (machines, own) = app.read(|view| {
         let own = (view.get::<Thread>(thread_id)?.archived, config(view, thread_id)?);
-        Ok((directory::reachable(view, thread_id)?, reached(view, thread_id)?, own))
+        Ok((only.map_or_else(|| reached(view, thread_id), Ok)?, own))
     })?;
     if own.0 || own.1.mode == Mode::Off {
         return Ok(Directory { agents: vec![], unavailable: vec![] });
     }
     let asked = everywhere::<ask::Directory>(app, machines, Empty {});
-    let ((found, mut unavailable), others) = tokio::join!(asked, contacts::directory(app, thread_id));
+    let others = async { if is_whole { contacts::directory(app, thread_id).await } else { Ok(Default::default()) } };
+    let ((found, mut unavailable), others) = tokio::join!(asked, others);
     let others = others?;
-    let (still, may) = app.read(|view| still(view, thread_id, own.1.remote))?;
+    // The others took their time: those here are the ones of now.
+    let ((still, may), mut agents) =
+        app.read(|view| Ok((still(view, thread_id, own.1.remote)?, directory::reachable(view, thread_id)?)))?;
     agents.extend(left(found, &still).flat_map(|(from, all)| all.into_iter().map(move |one| theirs(&from, one))));
     agents.extend(others.0.into_iter().filter(may));
     unavailable.extend(others.1);
@@ -145,11 +179,9 @@ pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadP
 
 pub async fn search(Ctx { app, .. }: Ctx, SearchParams { thread_id, query }: SearchParams) -> Result<Matches> {
     let words = directory::words(&query)?;
-    let (mut matches, machines, own) = app.read(|view| {
+    let (machines, own) = app.read(|view| {
         let own = (view.get::<Thread>(thread_id)?.archived, config(view, thread_id)?);
-        let reachable = directory::reachable(view, thread_id)?;
-        let found = directory::find(view, reachable, &words, &directory::Chat::Open)?;
-        Ok((found, reached(view, thread_id)?, own))
+        Ok((reached(view, thread_id)?, own))
     })?;
     if own.0 || own.1.mode == Mode::Off {
         return Ok(Matches { matches: vec![], unavailable: vec![] });
@@ -157,7 +189,10 @@ pub async fn search(Ctx { app, .. }: Ctx, SearchParams { thread_id, query }: Sea
     let asked = everywhere::<ask::Search>(app, machines, Words { words: words.clone() });
     let ((found, mut unavailable), others) = tokio::join!(asked, contacts::search(app, thread_id, &words));
     let others = others?;
-    let (still, may) = app.read(|view| still(view, thread_id, own.1.remote))?;
+    let ((still, may), mut matches) = app.read(|view| {
+        let still = still(view, thread_id, own.1.remote)?;
+        Ok((still, directory::find(view, directory::reachable(view, thread_id)?, &words, &directory::Chat::Open)?))
+    })?;
     matches.iter_mut().for_each(|Match { contact, .. }| name_us(app, &mut contact.core_id, &mut contact.machine));
     for (from, all) in left(found, &still) {
         matches.extend(all.into_iter().map(|one| Match { contact: theirs(&from, one.contact), ..one }));

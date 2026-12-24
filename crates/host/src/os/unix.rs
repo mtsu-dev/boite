@@ -1,18 +1,18 @@
 //! Linux and macOS.
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 use super::linux as system;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use super::macos as system;
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 pub use system::mouse;
 pub(super) mod family;
 mod files;
 mod look;
 mod terminal;
 
-pub use family::Table;
+pub use family::{Table, own_output};
 pub use files::*;
 pub use look::{look, look_at, make_file, open_itself};
 pub use system::{SIMULATORS, Walls, computer, desktop, view};

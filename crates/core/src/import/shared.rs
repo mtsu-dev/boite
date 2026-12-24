@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 const ASSOCIATIONS: &str = "SELECT json_array(json(data), contact_id, project_id) FROM shared_projects ORDER BY rowid";
 
 const HOSTS: &str = "SELECT json_array(substr(key, 21), value ->> '$') FROM settings
-    WHERE key LIKE 'shared-compute-host:%' AND json_type(value) = 'text'";
+    WHERE key GLOB 'shared-compute-host:*' AND json_type(value) = 'text'";
 
 const REVIEWERS: &str = "SELECT json_array(association_id, json(data)) FROM shared_review_config";
 

@@ -6,8 +6,9 @@ use super::{
     local,
     provider::Source,
 };
-use crate::{App, accounts::linked, error::log};
-use api::policy::Fault;
+use crate::{App, accounts::linked, error::log, logs::story};
+use api::{logs::Level, policy::Fault};
+use serde_json::json;
 use std::{collections::BTreeMap, env, path::Path, sync::Arc};
 
 macro_rules! shipped {
@@ -85,7 +86,8 @@ impl Heard {
         }
         let rejected = now.rejected.len();
         if rejected != self.rejected && rejected > 0 {
-            log!("{rejected} provider descriptors were rejected; Settings > Providers lists why");
+            let message = format!("{rejected} provider descriptors were rejected; Settings > Providers lists why");
+            story::told(Level::Warn, "providers", "provider.rejected", message, json!({ "rejected": rejected }));
         }
         self.rejected = rejected;
     }

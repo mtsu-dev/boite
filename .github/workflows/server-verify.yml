@@ -28,8 +28,7 @@ jobs:
     name: verify server (amd64)
     if: inputs.enabled
     runs-on: ubuntu-24.04
-    # The Rust core is built in the image: 15 minutes of it without a cache.
-    timeout-minutes: 45
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
@@ -49,8 +48,7 @@ jobs:
     name: verify server (arm64)
     if: inputs.enabled
     runs-on: ubuntu-24.04-arm
-    # The Rust core is built in the image: 15 minutes of it without a cache.
-    timeout-minutes: 45
+    timeout-minutes: 25
     permissions:
       contents: read
     env:

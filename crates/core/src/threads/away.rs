@@ -3,7 +3,7 @@
 //! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
 //! stays in place until [`tidy`] finds that its time has come: here, or in the journal of the Boite before this one.
 
-use super::{family, new::created, row, shown};
+use super::{family, left_with, new::created, row, shown};
 use crate::{
     agent::{self, door},
     artifacts::previews,
@@ -105,20 +105,10 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         turns::read_letters(tx, thread_id)?;
     }
     tidy(tx)?;
-    let thread = tx.get(thread_id)?;
-    row(tx, &thread)
-}
-
-/// A conversation and those that were put away with it: they come back as they were. One that was done before stays so.
-fn left_with(tx: &Tx, thread: &Thread) -> Result<Vec<ThreadId>> {
-    let mut all = vec![thread.id];
-    for id in family(tx, thread.id)?.into_iter().filter(|id| *id != thread.id) {
-        let child = tx.get::<Thread>(id)?;
-        if child.archived_at == thread.archived_at {
-            all.push(id);
-        }
-    }
-    Ok(all)
+    let row = row(tx, &tx.get(thread_id)?)?;
+    let unheard = if archived { far::unheard(tx, thread_id, None)? } else { None };
+    let Some(stops) = unheard else { return Ok(row) };
+    Ok(Json::trusted(merge(row.text(), &format!(r#"{{"pendingRemoteStops":{stops}}}"#))))
 }
 
 /// A child is over: it is done, and its agent leaves the machine.
