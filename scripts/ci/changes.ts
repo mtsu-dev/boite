@@ -12,8 +12,8 @@ export const CI_WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/desk
  */
 export const REPOSITORY_SCRIPTS = ['changelog.ts', 'commit-ci.ts', 'feature-modules.ts', 'nightly-retry.ts', 'nightly.ts', 'pr-comment.ts', 'pr-title.ts', 'queue-health.ts', 'server-provenance.ts', 'version-note.ts'].map((name) => `scripts/ci/${name}`);
 
-/** The script tests the Windows installer job runs (desktop.yml), and the helper they share. */
-export const INSTALLER_SCRIPTS = ['installer-hooks.test.ts', 'installer-shortcuts.test.ts', 'installed-cli-windows.test.ts', 'stop-core.test.ts', 'installer-prerequisites.ts', 'installer-prerequisites.test.ts'].map((name) => `scripts/ci/${name}`);
+/** The script tests the Windows installer job runs (desktop.yml), and their helpers. */
+export const INSTALLER_SCRIPTS = ['installer-hooks.test.ts', 'installer-shortcuts.test.ts', 'installed-cli-windows.test.ts', 'stop-core.test.ts', 'installer-prerequisites.ts', 'installer-prerequisites.test.ts', 'stall-trace.ts', 'stall-trace.test.ts'].map((name) => `scripts/ci/${name}`);
 
 // Unknown files run the complete suite. Documentation-only PRs still get the
 // required job, so branch protection never waits for a filtered-out workflow.

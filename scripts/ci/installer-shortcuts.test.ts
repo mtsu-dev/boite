@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameS
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { installerPrerequisites } from './installer-prerequisites.ts';
+import { stallTrace } from './stall-trace.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const { nsis: NSIS, generated: GENERATED, ready } = installerPrerequisites({ root: ROOT });
@@ -192,6 +193,7 @@ describe.skipIf(!ready)('installer shortcuts', () => {
         elapsedMs: Date.now() - at, exit: child.exitCode, result: code ?? 'rejected',
         lastPhase: trace.trim().split(/\r?\n/).at(-1) ?? null, trace,
         stdout: stdout.snapshot(), stderr: stderr.snapshot() }));
+      if (code === 'stalled') console.error(`installer stall ${runId}\n${await stallTrace(child.pid, scratch).catch(() => 'no trace')}`);
       throw error;
     } finally {
       if (code === 'stalled') {
