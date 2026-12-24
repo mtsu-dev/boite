@@ -177,10 +177,9 @@ dynamic imports. It rejects cycles, runtime cross-imports, contracts importing
 runtimes, native backends imported outside their boundary and internal imports
 of entry modules. Svelte component scripts count as modules; type-only imports
 do not. Rust, Kotlin and Java have no import graph here. Unmapped workspace
-exports fail. The same check enforces 900 source lines, the shell's Rust and the
-Android sources included, or a shrinking allowance in
-`scripts/architecture/size-budget.json`. It does not read `crates/`: clippy and
-the house rules hold those.
+exports fail. The same check enforces 900 source lines, `crates/`, the shell's
+Rust and the Android sources included, or a shrinking allowance in
+`scripts/architecture/size-budget.json`.
 `bun run audit:complexity` provides an advisory ranking, not a CI threshold.
 [Development](development.md#architecture-checks) owns the commands and scope.
 

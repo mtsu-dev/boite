@@ -15,7 +15,7 @@ bun run test
 bun run test:shell
 bun run build:shell   # builds the UI and stages the core
 bun run apps/shell/scripts/stage-sidecar.ts
-bun run e2e
+bun run e2e           # on target/debug/boite, or the core BOITE_E2E_CORE names
 ```
 
 ## Boundaries

@@ -159,8 +159,8 @@ script tests.
 Architecture checks reject runtime dependency cycles, forbidden package imports
 and production files above 900 lines. The graph reads TypeScript, JavaScript and
 the scripts of Svelte components; the size check also reads the Rust of the
-shell and the launcher and the Kotlin and Java of both Android apps
-([development](development.md#architecture-checks)). Two files have a
+core, the shell and the launcher and the Kotlin and Java of both Android apps
+([development](development.md#architecture-checks)). One file has a
 ratcheting allowance in `scripts/architecture/size-budget.json`: no file is
 exempt. Complexity reporting is advisory. Missing translations warn on PRs and nightlies; the release version
 job requires every sentence ([language](language.md)).
@@ -276,6 +276,7 @@ of `packages/core`, the way back. Green there says nothing of the core that ship
 | `cargo test --workspace`: the crates, and the whole program at work with a data folder of its own, in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a release |
 | `scripts/port/wire.ts`: all that these tests heard, against `packages/contracts` | Linux x64 | a release |
 | `scripts/port/update.ts`: a server of the TypeScript core updates itself to this one, and goes back | Linux x64 | a release |
+| `bun test scripts/dev` with this core: `bun run dev:instance`, which `ci.yml` tests with the TypeScript one | Linux x64 | a release |
 | The program asks for no Visual C++ runtime, which a clean Windows does not have | Windows x64 | a release |
 | `Rust core (end-to-end)`: the end-to-end suite on this core (`scripts/port/suite.ts`) | Linux x64 | nothing: it prints what fails in the summary of the job |
 | `Rust core (TypeScript tests)`: the TypeScript core's own tests on this core (`scripts/port/tests.ts`) | Linux x64 | nothing, the same way |

@@ -121,6 +121,10 @@ jobs:
       - name: What the tests heard, against the contract
         if: ${{ !cancelled() }}
         run: bun scripts/port/wire.ts "$RUNNER_TEMP/wire.tsv"
+      # The checks of a pull request compile nothing, and run these on the TypeScript core.
+      - name: bun run dev:instance on this core
+        if: ${{ !cancelled() && startsWith(env.PART, '1/') }}
+        run: BOITE_E2E_CORE=target/debug/boite bun test scripts/dev
       - name: A server of the TypeScript core becomes this one, and goes back
         if: ${{ !cancelled() && startsWith(env.PART, '1/') }}
         run: |

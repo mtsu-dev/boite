@@ -11,10 +11,10 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { PAIR_QUERY_PARAM } from '../../packages/contracts/src/index.ts';
 import { ensureStampedUi, stampedUiIsFresh } from '../../tests/e2e/lib/prod-ui.ts';
 import { processPlatform } from '../../packages/core/src/platform/index.ts';
-import { BRANCH_SCHEMA, copyDevData, coreUrl, devDataDir, lockHolder, messages, schemaState } from './dev-data.ts';
+import { BARE_CORE, cliCommand, coreCommand, coreEnv, coreSchema, described, missing, SHELL_CORE, sourceSchema } from './dev-core.ts';
+import { copyDevData, coreUrl, devDataDir, lockHolder, messages, schemaState } from './dev-data.ts';
 
 const ROOT = resolve(import.meta.dir, '..', '..');
-const MAIN = join(ROOT, 'packages', 'core', 'src', 'main.ts');
 const READY = /boite-core ready (\S+)/;
 const TEMP_PREFIX = 'boite-dev-instance-';
 const RUN = 'bun run dev:instance';
@@ -36,7 +36,10 @@ options of start:
   --no-build   serve packages/ui/dist as it is
   --env K=V    one more variable for the core; inherited BOITE_* variables are never passed on,
                and none that chooses the data directory is accepted
-  --timeout N  seconds to wait for the ready line (default 90)`;
+  --timeout N  seconds to wait for the ready line (default 90)
+
+The core is the one that builds pack (boite.core in package.json): target/debug/boite, or the program that
+BOITE_E2E_CORE names. BOITE_E2E_CORE=ts starts the TypeScript one from its sources.`;
 
 /** What decides where a core or a shell keeps its data. None is taken from --env: the directory checked is the one opened. */
 const DATA_VARIABLES = new Set(['BOITE_DATA_DIR', 'XDG_DATA_HOME', 'HOME', 'USERPROFILE', 'LOCALAPPDATA']);
@@ -107,6 +110,8 @@ export function parseArgs(argv: string[]): Options {
 }
 
 interface State {
+  /** The core that runs, as `dev-core.ts` names it. A state without one is of the TypeScript core. */
+  core?: string;
   /** The core: captured at spawn, or read from `core.json` of the shell this script launched. */
   pid: number;
   /** Which run of `pid` that was (`processIdentity`); null where the OS would not say. */
@@ -172,9 +177,9 @@ async function refuseUnidentified(child: ReturnType<typeof spawn>, what: string,
 }
 
 /** Signals a run this script spawned; one that exited since the check is already what was asked for. */
-function signal(pid: number): void {
+function signal(pid: number, name: NodeJS.Signals = 'SIGTERM'): void {
   try {
-    process.kill(pid);
+    process.kill(pid, name);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
   }
@@ -196,13 +201,13 @@ function coreFile(dataDir: string): Record<string, unknown> | null {
 const say = (text: string): void => { process.stdout.write(`${text}\n`); };
 
 /** The environment of what this script starts: none of the caller's own Boite identity or data directory. */
-function childEnv(options: Options): Record<string, string> {
+function childEnv(options: Pick<Options, 'echo'>): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
     if (value !== undefined && !name.startsWith('BOITE_')) env[name] = value;
   }
   if (options.echo) env.BOITE_ECHO = '1';
-  return { ...env, ...options.env };
+  return env;
 }
 
 function tail(file: string, lines = 30): string {
@@ -229,12 +234,13 @@ function removeTemporary(state: Pick<State, 'mode' | 'dataDir'>): void {
   rmSync(state.dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-async function startCore(options: Options, dataDir: string, temporary: boolean, log: string): Promise<Started> {
+async function startCore(core: string, options: Options, dataDir: string, temporary: boolean, log: string): Promise<Started> {
   const out = openSync(log, 'w', 0o600);
   // Always the directory this script checked: `--data-dir` wins over anything in the environment.
   // A free port for temporary data; the real Dev data keeps the port its last run bound.
-  const args = [MAIN, '--channel', 'dev', '--data-dir', dataDir, ...(temporary ? ['--port', '0'] : [])];
-  const child = spawn(process.execPath, args, { cwd: ROOT, env: childEnv(options), detached: true, stdio: ['ignore', out, out], windowsHide: true });
+  const [program, ...args] = coreCommand(core, ['--channel', 'dev', '--data-dir', dataDir, ...(temporary ? ['--port', '0'] : [])]);
+  const env = { ...childEnv(options), ...coreEnv(core), ...options.env };
+  const child = spawn(program!, args, { cwd: ROOT, env, detached: true, stdio: ['ignore', out, out], windowsHide: true });
   closeSync(out);
   let exited = false;
   child.once('exit', () => { exited = true; });
@@ -249,10 +255,10 @@ async function startCore(options: Options, dataDir: string, temporary: boolean, 
     throw new Refusal(`the core ${exited ? 'exited before it was ready' : `printed no ready line in ${options.timeoutMs / 1000} s and was stopped`}. Its output (${log}):\n${tail(log)}`, 1);
   }
   child.unref();
-  return { pid, identity, url };
+  return { core, pid, identity, url };
 }
 
-interface Started { pid: number; identity: string | null; url: string; shellPid?: number; shellIdentity?: string | null }
+interface Started { core: string; pid: number; identity: string | null; url: string; shellPid?: number; shellIdentity?: string | null }
 
 function run(cmd: string[], what: string): void {
   // The build's own output goes to stderr, so stdout stays what this command reports.
@@ -272,7 +278,7 @@ async function startShell(options: Options, devDir: string, log: string): Promis
   const directory = devDir;
   const launchedAt = Date.now();
   const out = openSync(log, 'w', 0o600);
-  const child = spawn(executable, [], { cwd: ROOT, env: { ...childEnv(options), BOITE_SHELL_HIDDEN: '1' }, detached: true, stdio: ['ignore', out, out], windowsHide: true });
+  const child = spawn(executable, [], { cwd: ROOT, env: { ...childEnv(options), ...options.env, BOITE_SHELL_HIDDEN: '1' }, detached: true, stdio: ['ignore', out, out], windowsHide: true });
   closeSync(out);
   let exited = false;
   child.once('exit', () => { exited = true; });
@@ -293,7 +299,17 @@ async function startShell(options: Options, devDir: string, log: string): Promis
   child.unref();
   const identity = processIdentity(core.pid);
   if (identity === null) await refuseUnidentified(child, 'Boite Dev shell', () => exited, ` Its core (pid ${core.pid}) gave none either and may still be running.`);
-  return { ...core, identity, shellPid, shellIdentity };
+  return { ...core, core: SHELL_CORE, identity, shellPid, shellIdentity };
+}
+
+/** The journal schema the core of this start brings data to. A shell that is still to be built gets the sources' own. */
+function schemaOf(core: string, options: Options, shell: boolean): number {
+  return shell && (options.build || missing(core) !== null) ? sourceSchema(core) : coreSchema(core);
+}
+
+function refuseMissing(core: string): void {
+  const why = missing(core);
+  if (why !== null) throw new Refusal(why, 5);
 }
 
 async function start(options: Options): Promise<void> {
@@ -306,7 +322,9 @@ async function start(options: Options): Promise<void> {
   // A live pid that cannot be told from that run keeps the data: a leaked directory is safe, a live run's is not.
   const known = running?.identity !== null && running?.identity !== undefined;
   if (running !== null && (!alive(running.pid) || (known && processIdentity(running.pid) !== null))) removeTemporary(running);
-  const schema = schemaState(devDir);
+  const core = options.shell ? SHELL_CORE : BARE_CORE;
+  if (!options.shell) refuseMissing(core);
+  const schema = schemaState(devDir, schemaOf(core, options, options.shell));
   let dataDir: string | null = null;
   let mode: State['mode'] = 'dev';
   if (options.scratch) mode = 'scratch';
@@ -325,8 +343,9 @@ async function start(options: Options): Promise<void> {
     const fresh = stampedUiIsFresh();
     if (!fresh) process.stderr.write('building the UI (packages/ui/dist is missing or older than its sources)\n');
     ensureStampedUi();
-    say(`ui      ${fresh ? 'packages/ui/dist is up to date' : 'rebuilt packages/ui/dist'}; the core runs from this checkout's sources`);
+    say(`ui      ${fresh ? 'packages/ui/dist is up to date' : 'rebuilt packages/ui/dist'}`);
   }
+  if (!options.shell) say(`core    ${described(core)}`);
 
   if (mode !== 'dev') {
     dataDir = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
@@ -347,7 +366,7 @@ async function start(options: Options): Promise<void> {
   const log = statePath(devDir).replace(/\.json$/, '.log');
   let started: Started;
   try {
-    started = options.shell ? await startShell(options, devDir, log) : await startCore(options, dataDir ?? devDir, dataDir !== null, log);
+    started = options.shell ? await startShell(options, devDir, log) : await startCore(core, options, dataDir ?? devDir, dataDir !== null, log);
   } catch (error) {
     if (dataDir !== null) removeTemporary({ mode, dataDir });
     throw error;
@@ -410,13 +429,16 @@ async function restart(options: Options): Promise<void> {
   if (holder !== null && (holder.pid !== state.pid || !ours(state.pid, state.identity))) {
     throw new Refusal(messages.held(state.dataDir, holder), 3);
   }
-  const schema = schemaState(state.dataDir);
+  // The core that ran goes on, unless this call names another.
+  const shell = state.shellPid !== undefined;
+  const core = shell ? SHELL_CORE : process.env.BOITE_E2E_CORE === undefined ? state.core ?? BARE_CORE : BARE_CORE;
+  if (!shell) refuseMissing(core);
+  const schema = schemaState(state.dataDir, schemaOf(core, options, shell));
   if (schema.kind === 'newer') throw new Refusal(messages.newer(state.dataDir, schema.found, schema.branch), 4);
   if (schema.kind === 'older' && state.mode === 'dev' && !options.migrate) throw new Refusal(messages.older(state.dataDir, schema.found, schema.branch), 4);
 
   // Finish the build before committing to shutdown. The shell only launches
   // after the former process exits so it cannot start over the accepted handoff.
-  const shell = state.shellPid !== undefined;
   if (options.build && !shell) ensureStampedUi();
   if (state.shellPid !== undefined && ours(state.shellPid, state.shellIdentity)) {
     signal(state.shellPid);
@@ -426,7 +448,7 @@ async function restart(options: Options): Promise<void> {
   }
   if (holder !== null && ours(state.pid, state.identity)) await handoffDevCore(state);
   const launch = { ...options, echo: options.echo || state.echo === true };
-  const started = shell ? await startShell(launch, state.dataDir, state.log) : await startCore(launch, state.dataDir, false, state.log);
+  const started = shell ? await startShell(launch, state.dataDir, state.log) : await startCore(core, launch, state.dataDir, false, state.log);
   saveState(devDir, { ...state, ...started, echo: launch.echo, startedAt: Date.now() });
   say(`boite-core ready ${started.url}\ndata    ${state.dataDir} (kept for restart)\nprocess pid ${started.pid}, output in ${state.log}`);
 }
@@ -467,8 +489,8 @@ async function stop(): Promise<void> {
     }
     let gone = await waitFor(stillOurs, record?.pid === state.pid ? 20_000 : 0, () => false);
     if (gone === null && state.shellPid === undefined && ours(state.pid, state.identity)) {
-      // The run this script spawned, checked again at the moment of the signal.
-      signal(state.pid);
+      // The run this script spawned, checked again at the moment of the signal. SIGTERM would leave the agents of a Rust core at work.
+      signal(state.pid, 'SIGINT');
       gone = await waitFor(stillOurs, 15_000, () => false);
     }
     if (gone === null) throw new Refusal(`the core (pid ${state.pid}) did not stop; its data ${state.dataDir} was kept`, 1);
@@ -499,11 +521,9 @@ function ownerLink(state: State): string {
  */
 function cli(args: string[]): number {
   const state = runningState();
-  const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (value !== undefined && !name.startsWith('BOITE_')) env[name] = value;
-  }
-  const result = spawnSync(process.execPath, [MAIN, 'cli', '--data-dir', state.dataDir, ...args], { env, stdio: 'inherit', windowsHide: true });
+  const env = { ...childEnv({ echo: false }), BOITE_DATA_DIR: state.dataDir };
+  const [program, ...words] = cliCommand(state.core ?? 'ts', args);
+  const result = spawnSync(program!, words, { env, stdio: 'inherit', windowsHide: true });
   return result.status ?? 1;
 }
 
@@ -549,7 +569,7 @@ async function main(argv: string[]): Promise<void> {
   else if (options.command === 'capture') await capture(options);
   else if (options.command === 'status') {
     const state = readState(devDataDir());
-    if (state === null || !ours(state.pid, state.identity)) say(`This checkout runs no Dev instance. Journal schema of this branch: ${BRANCH_SCHEMA}.`);
+    if (state === null || !ours(state.pid, state.identity)) say(`This checkout runs no Dev instance. Journal schema of this branch: ${sourceSchema(BARE_CORE)}.`);
     else say(`running ${state.url}, pid ${state.pid}, data ${state.dataDir} (${state.mode}), output in ${state.log}`);
   } else throw new Refusal(`unknown command ${options.command}\n\n${USAGE}`, 2);
 }
