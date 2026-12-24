@@ -225,8 +225,9 @@ the event that should wake it and say what to do when it wakes.
   machine. Enter comma-separated paths or patterns such as `src/**/*.{ts,tsx}`,
   or leave them blank for all source paths. Boite groups changes before
   waking the mochi, skips ignored, dependency, build and Git folders, and
-  ignores changes in that project while one of that mochi's file-trigger turns
-  on that project is running (edits during chat, routine or pull-request turns
+  ignores changes made in that project while one of that mochi's file-trigger
+  turns on that project is running, yours included (an edit made just before
+  the turn waits for the next wake; edits during chat, routine or pull-request turns
   still trigger, and two mochis watching the same project can wake each other up
   to their cooldown and daily budget).
   The trigger shows when Boite cannot watch the project (for example, if it

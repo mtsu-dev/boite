@@ -657,6 +657,7 @@ export function ensureIndexes(db: Database): void {
   // read of every turn per session, on the core's thread, a fifth of a second each at 200k turns.
   db.exec(`CREATE INDEX IF NOT EXISTS turns_execution_session ON turns ${TURN_EXECUTION_SESSION}`);
   db.exec(`CREATE INDEX IF NOT EXISTS turns_checkpoint_session ON turns ${TURN_CHECKPOINT_SESSION}`);
+  db.exec('CREATE INDEX IF NOT EXISTS threads_session ON threads (session_id) WHERE session_id IS NOT NULL');
   // The few event types read back. Without them, restoring asynchronous questions
   // at startup read the whole events table, and every thread open walked all of
   // its thread's events for memory notices.

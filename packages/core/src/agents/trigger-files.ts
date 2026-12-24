@@ -8,14 +8,20 @@ const DEFAULT_IGNORED = new Set([...ALWAYS_IGNORED, 'dist', 'target', '.venv', '
 const GITIGNORE_MAX_BYTES = 64 * 1024;
 export const PATHS_PER_EVENT = 50;
 export const MAX_WATCH_DIRS = 512;
+/** How long after an edit its report can still arrive during the turn it came before. */
+const LATE_REPORT_MS = 10_000;
 
 export class WatchLimitError extends Error {}
 
+/** The mochi's own file-trigger turn at work: when it started, null until it does, when the one before ended, and the paths its wake named. */
+export type FileTurn = { startedAt: number | null; previousEnd: number; paths: ReadonlySet<string> };
+/** One report of the system: when it arrived, and the turn that ran then. */
+type Report = { at: number; turn: FileTurn | null };
 type WatchCallbacks = {
   publish: (paths: string[], more: number) => void;
   ready: () => void;
   failed: (error: unknown) => void;
-  suppressed?: () => boolean;
+  fileTurn?: () => FileTurn | null;
 };
 type RootAnchor = {
   realPath?: string;
@@ -113,7 +119,7 @@ export function watchTriggerFiles(
   patterns: string[],
   debounceMs: number,
   roots: TriggerRootProbes,
-  { publish, ready, failed, suppressed }: WatchCallbacks,
+  { publish, ready, failed, fileTurn }: WatchCallbacks,
   maxWatchDirs = MAX_WATCH_DIRS,
   anchor?: RootAnchor,
 ): { close: () => void; checkRoot: (validated?: () => void) => void } {
@@ -191,9 +197,29 @@ export function watchTriggerFiles(
     });
   }
 
+  function matches(relative: string) {
+    return !patterns.length || patterns.some((pattern, index) => relative === pattern || relative.startsWith(pattern + '/') || globs[index]!.match(relative));
+  }
+
+  /**
+   * Whether a change reported during the mochi's own file turn is left out. It is the mochi's unless the file
+   * last changed just before the turn began, and after the one before: then only its report is late.
+   */
+  async function ownChange({ at, turn }: Report, relative: string): Promise<boolean> {
+    if (!turn) return false;
+    if (turn.paths.has(relative)) return true;
+    if (turn.startedAt === null) return false;
+    // Past that delay no edit made before the turn is still awaited: no lookup for each file a long turn writes.
+    if (at - turn.startedAt > LATE_REPORT_MS || !matches(relative)) return true;
+    try {
+      // The change time, not the modification time: a move or a copy can carry an old one.
+      const changedAt = Number((await lstat(join(folder, relative), { bigint: true })).ctimeMs);
+      return changedAt >= turn.startedAt || changedAt <= turn.previousEnd || at - changedAt > LATE_REPORT_MS;
+    } catch { return true; }
+  }
+
   function record(relative: string) {
-    if (suppressed?.()) return;
-    if (patterns.length && !patterns.some((pattern, index) => relative === pattern || relative.startsWith(pattern + '/') || globs[index]!.match(relative))) return;
+    if (!matches(relative)) return;
     if (!changed.has(relative)) {
       if (changed.size < PATHS_PER_EVENT) changed.add(relative);
       else overflow++;
@@ -243,7 +269,7 @@ export function watchTriggerFiles(
     return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES' || code === 'EPERM' || code === 'ELOOP';
   }
 
-  async function scan(directory: string, reportNew: boolean, watcher: FSWatcher, recheckExisting = false) {
+  async function scan(directory: string, report: Report | null, watcher: FSWatcher, recheckExisting = false) {
     const prefix = directory ? directory + '/' : '';
     const existingChildren = recheckExisting ? new Map<string, { watcher: FSWatcher; dev: bigint; ino: bigint }>() : undefined;
     if (existingChildren) {
@@ -283,8 +309,11 @@ export function watchTriggerFiles(
             return;
           }
         }
-        if (lookups.get(relative)?.parent?.watcher !== watcher) await addTree(relative, reportNew, parent);
-      } else if (reportNew && entry.isFile()) record(relative);
+        if (lookups.get(relative)?.parent?.watcher !== watcher) await addTree(relative, report, parent);
+      } else if (report && entry.isFile() && !await ownChange(report, relative)) {
+        if (watches.get(directory)?.watcher !== watcher) return;
+        record(relative);
+      }
     }
     if (seenDirs && existingChildren && watches.get(directory)?.watcher === watcher) {
       for (const [watched, entry] of existingChildren) {
@@ -295,23 +324,25 @@ export function watchTriggerFiles(
 
   async function changedIn(directory: string, watcher: FSWatcher, event: string, name: string | null) {
     if (watches.get(directory)?.watcher !== watcher) return;
-    const wasSuppressed = suppressed?.() ?? false;
+    // Read before any lookup: a change seen during the turn is still judged against it once it has ended.
+    const report: Report = { at: Date.now(), turn: fileTurn?.() ?? null };
     // A readable project can have an unwatchable parent. Be conservative there.
     if (!directory && !parentWatch && parentFolder !== folder
       && (name === null || (event === 'rename' && rootKey(name) === rootName))) {
       roots.invalidate(folder);
     }
     if (name === null) {
-      await scan(directory, !wasSuppressed, watcher, true);
+      await scan(directory, report, watcher, true);
       return;
     }
     if (ignored(name)) return;
     const relative = childOf(directory, name);
     if (event === 'rename') {
       if (watches.has(relative)) removeTree(relative);
-      if (mayMatch(relative) && !await addTree(relative, !wasSuppressed, { directory, watcher })) return;
+      if (mayMatch(relative) && !await addTree(relative, report, { directory, watcher })) return;
     }
-    if (!wasSuppressed && watches.get(directory)?.watcher === watcher && !watches.has(relative)) record(relative);
+    if (await ownChange(report, relative)) return;
+    if (watches.get(directory)?.watcher === watcher && !watches.has(relative)) record(relative);
   }
 
   function failure(error: unknown) {
@@ -320,7 +351,7 @@ export function watchTriggerFiles(
     failed(error);
   }
 
-  async function addTree(directory: string, reportNew: boolean, parent?: WatchedDirectory, rootStats?: BigIntStats): Promise<boolean> {
+  async function addTree(directory: string, report: Report | null, parent?: WatchedDirectory, rootStats?: BigIntStats): Promise<boolean> {
     const parentIsCurrent = () => !signal.aborted && (!parent || watches.get(parent.directory)?.watcher === parent.watcher);
     if (!parentIsCurrent() || watches.has(directory)) return false;
     // Each rename supersedes the lookup for that path, even when it finds a file.
@@ -353,7 +384,10 @@ export function watchTriggerFiles(
     }
     watches.set(directory, { watcher, dev: stats?.dev ?? 0n, ino: stats?.ino ?? 0n });
     watcher.on('error', error => watchError(directory, watcher, error));
-    await scan(directory, reportNew, watcher);
+    // A folder the turn moved here keeps the dates of its files: its own date tells.
+    const startedAt = report?.turn?.startedAt;
+    const moved = startedAt != null && stats !== undefined && Number(stats.ctimeMs) >= startedAt;
+    await scan(directory, moved ? null : report, watcher);
     return watches.get(directory)?.watcher === watcher;
   }
 
@@ -420,7 +454,7 @@ export function watchTriggerFiles(
     if (signal.aborted) return;
     watchRootEntry();
     // Non-recursive watches let ignored directories stay outside the OS watcher tree.
-    await addTree('', false, undefined, initial.stats);
+    await addTree('', null, undefined, initial.stats);
     if (signal.aborted) return;
     await assertRoot(initial);
     if (signal.aborted) return;

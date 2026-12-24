@@ -8,8 +8,9 @@ import { Core } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
 import { claudeProjectFolder } from '../src/imports/claude.ts';
 import { claudeSessionFixture, FIXTURE_SESSION_ID } from './fixtures/claude-session.ts';
+import { sessionReferenced } from '../src/threads/native-sessions.ts';
 import { removeTranscripts } from '../src/threads/transcript-purge.ts';
-import { echoThread, startTestCore, testProject, TEST_VERSION } from './harness.ts';
+import { echoThread, fullScans, startTestCore, testProject, TEST_VERSION } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -88,6 +89,12 @@ test('a purge removes every session the thread kept in an isolated account, side
   expect(existsSync(shared.side)).toBe(true);
   expect(existsSync(stranger.file)).toBe(true);
   expect(removed.sort()).toEqual([current.file, current.side, earlier.file, earlier.side].sort());
+});
+
+test('whether a thread still names a session is asked of indexes alone', () => {
+  const scans = (['threads', 'turns', 'settings'] as const).map(table => fullScans(harness, table));
+  expect(sessionReferenced(harness.core.journal.db, EARLIER)).toBe(false);
+  expect(scans.flatMap(seen => seen())).toEqual([]);
 });
 
 test('a purge never touches transcripts outside a directory Boite made for the account', async () => {

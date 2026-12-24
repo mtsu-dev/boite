@@ -239,6 +239,9 @@ synchronous loop. Indexes on the session each turn's `execution` and
 went from a median of 193.5 ms (max 324 ms, 4.1 s for the 20 asks) to under
 0.2 ms. Building both indexes on those 200,000 turns took 750 ms, once, at the
 first start of a core that has them.
+The same question went on reading all of `threads` and `settings`, 6,900 pages
+and 18 ms in memory on a journal of 14,357 threads (2026-12-23), until an index
+on `threads (session_id)` and a range of keys replaced both.
 
 On a 17 GB journal whose disk took 10 to 15 ms per page, the length of a stall
 is the number of 4 KiB pages one tick reads. On 2026-12-23, counting them on a

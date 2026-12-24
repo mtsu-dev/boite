@@ -269,7 +269,11 @@ Warm/full runs use both architectures of
 each OS. The core suite follows the same rule: a group runs it on Linux x64 and
 Windows, and warm/full runs add Linux ARM64, macOS ARM64 and `Core tests
 (macOS x64)` on `macos-15-intel` (`coreRunners` in `changes.ts`). The Intel
-job took 322 to 409 s a PR on a scarce runner (2026-10-17). The other Mac jobs
+job took 322 to 409 s a PR on a scarce runner (2026-10-17). Its three shards
+stop at 20 minutes, not 15: from 2026-12-21 to 2026-12-23 their tests took 588 s
+at the median and up to 856 s, and a slow runner took 4 of the last 62 past the
+old limit with no test failed. A stuck test file still ends after 5 minutes
+(`fileDeadlineMs` in `packages/core/bin/test.ts`). The other Mac jobs
 left the queue on 2026-12-17: three groups asked for nine Mac jobs where the
 organization runs five at a time, so in the 36 groups that passed from
 2026-12-15 to 2026-12-17 the arm64 Mac core suite ended 21.5 minutes after the

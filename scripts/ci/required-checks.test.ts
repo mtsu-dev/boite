@@ -89,7 +89,7 @@ test('a sharded check reports through one job of its name, which fails unless ev
       const shard = ci.jobs[id]!;
       expect(shards.get(id)).toBe(check);
       expect(names).not.toContain(shard.name!);
-      expect(shard).toMatchObject({ needs: 'changes', 'timeout-minutes': 15 });
+      expect(shard).toMatchObject({ needs: 'changes', 'timeout-minutes': runner === 'macOS x64' ? 20 : 15 });
       expect(job.if).toBe(`\${{ !cancelled() && ${shard.if} }}`);
     }
     expect(job.steps).toHaveLength(1);

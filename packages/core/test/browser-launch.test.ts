@@ -31,3 +31,19 @@ test.each(['throw', 'reject'] as const)('a live browser surfaces a stop failure 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Before, a browser that quit as it started only said that it had closed its DevTools pipe, and what it wrote was thrown away.
+test('a browser that quits while starting is named with its exit and the last it wrote', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-browser-launch-'));
+  const spawn: SpawnBrowser = (_path, _args, options) => {
+    const proc = Bun.spawn({
+      cmd: [process.execPath, '-e', "console.error('[1:2:ERROR] the profile\\n  is damaged'); process.exit(7)"],
+      stdio: ['ignore', 'pipe', 'pipe', ...Array.from({ length: options.extraPipes ?? 0 }, () => 'pipe' as const)] as never,
+    });
+    return { proc, fds: (proc.stdio as unknown[]).slice(3).map(Number), exited: proc.exited, stop: async () => { proc.kill(); await proc.exited; } } as unknown as ReturnType<SpawnBrowser>;
+  };
+  try {
+    const { reason } = await rejection(startChromium(spawn, 'chromium', dir, 10_000));
+    expect((reason as Error).message).toBe('the browser exited while starting (code 7); another process may hold its profile folder. It last wrote: [1:2:ERROR] the profile is damaged');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
