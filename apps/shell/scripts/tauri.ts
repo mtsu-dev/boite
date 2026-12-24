@@ -1,6 +1,7 @@
 /** The Tauri CLI with what each platform's packaging needs: the host's maintained ELF tools on Linux, the core bundle overlay on Windows. */
 import { resolve } from 'node:path';
 import { chmodSync, copyFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { RUST_CORE } from '../../../scripts/ci/core-kind.ts';
 import { shellBuildMarker, shellProvenanceProblem, type ShellChannel } from './shell-artifact.ts';
 import { shellTarget } from './targets.ts';
 
@@ -37,6 +38,10 @@ if (process.platform === 'win32' && bundleConfig !== -1) {
 // A Linux core looks for its launcher beside itself, so it ships as a second sidecar in the same directory (stage-sidecar.ts).
 if (process.platform === 'linux' && bundleConfig !== -1) {
   args.splice(bundleConfig + 1, 0, '--config', 'src-tauri/tauri.bundle.linux.conf.json');
+}
+// The Rust core is one file: what the others ship beside theirs is taken out again.
+if (RUST_CORE && bundleConfig !== -1) {
+  args.splice(bundleConfig + (process.platform === 'darwin' ? 1 : 3), 0, '--config', 'src-tauri/tauri.bundle.rust.conf.json');
 }
 const shell = resolve(import.meta.dir, '..');
 const root = resolve(shell, '../..');

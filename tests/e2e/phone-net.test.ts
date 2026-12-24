@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { BrowserPage } from './lib/cdp.ts';
 import { pairingUrlOf, startCore, type RunningCore } from './lib/core.ts';
 import { mobileAction, screensSettled } from './lib/mobile.ts';
+import { programOf } from './lib/program.ts';
 import { connect } from '../../packages/core/src/client.ts';
 
 /*
@@ -51,7 +52,7 @@ beforeAll(async () => {
   stateDir = mkdtempSync(join(tmpdir(), 'boite-e2e-tailscale-'));
   statePath = join(stateDir, 'state.json');
   writeState();
-  core = await startCore({ env: { BOITE_TAILSCALE_CLI: FAKE_CLI, FAKE_TAILSCALE_STATE: statePath } });
+  core = await startCore({ env: { BOITE_TAILSCALE_CLI: await programOf(FAKE_CLI, join(stateDir, 'tailscale')), FAKE_TAILSCALE_STATE: statePath } });
   desk = await BrowserPage.launch({ url: pairingUrlOf(core) });
   await desk.send('Emulation.setDeviceMetricsOverride', DESKTOP);
 }, 60_000);

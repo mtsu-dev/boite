@@ -1,0 +1,22 @@
+boite desktop <command> [args]   backend: Codex Computer Use (macOS)
+The ChatGPT app's Codex Computer Use drives the apps; Boite runs no model in it,
+each command is one action. The first use of an app asks the owner on a card.
+  status                          the backend, the broker and this desktop
+  run <app> [args...]             start an app (TextEdit, a .app) in the background
+  stop                            stop the broker and every app run started
+  list-apps                       the apps, by the name --app takes
+  app-state --app <app>           its accessibility tree with element indexes and a
+                                  screenshot, saved as a file whose path is printed
+  click --app <app> @N | --x X --y Y [--button left|right|middle] [--count N]
+  type --app <app> "text"         type into the focused element
+  key --app <app> <key>           press a key or a combination: Return, cmd+s
+  set-value --app <app> @N "value"
+  secondary-action --app <app> @N <action>   an accessibility action of the element
+  select-text --app <app> @N "text" [--prefix P] [--suffix S] [--selection text|cursor_before|cursor_after]
+  scroll --app <app> @N --direction up|down|left|right [--pages N]
+  drag --app <app> --from X,Y --to X,Y
+Every action takes --json-args '<json>', the tool's own arguments (list_apps,
+get_app_state, click, type_text, press_key, set_value, perform_secondary_action,
+select_text, scroll, drag), which win over the flags. Element indexes come from
+the last app-state. --json prints the whole answer. Archiving the conversation
+stops the broker.

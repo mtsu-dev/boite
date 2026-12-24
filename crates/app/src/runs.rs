@@ -1,0 +1,275 @@
+//! What an agent did between two things it said: one line, which opens on each step, and a step on what came of it.
+
+mod line;
+mod step;
+
+pub use line::{Line, under};
+
+use crate::{
+    edits,
+    said::Scene,
+    sheet::{Sheet, meta},
+    store::Message,
+    texts::Text,
+    theme::{Face, TEXT_BODY, Theme, icon},
+    tool::{self},
+    words::Words,
+    work::Source,
+};
+use api::{
+    Time, TurnId,
+    messages::{Decision, Part, Thinking, ToolStatus},
+    steps::Deed,
+};
+use egui::{Color32, Rect, pos2};
+use step::{Step, steps};
+
+const THINKING: Text = Text("Thinking", "Réflexion");
+pub const LINE: f32 = 30.0;
+pub const MIDDLE: f32 = LINE / 2.0;
+pub const GAP: f32 = 4.0;
+/// How far the steps stand in, and what a step opens on in its own line.
+const IN: f32 = 23.0;
+pub const CARD: f32 = 32.0;
+/// What took less than this has no time.
+const SOON: i64 = 1000;
+
+/// What a person opened. Everything is folded until then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fold {
+    /// By its first step.
+    Run(Source),
+    Step(Source),
+    /// All of an output that was cut.
+    Output(Source),
+    /// The files a turn changed, one of them by its first change, and what changed in all.
+    Files(TurnId),
+    File(Source),
+    Diff(TurnId),
+    Team(TurnId),
+}
+
+/// What a message is made of: something that was said, or steps without a word between them.
+#[derive(Debug, PartialEq)]
+pub enum Piece {
+    Part(usize),
+    Run(Vec<usize>),
+}
+
+pub fn pieces(parts: &[Part]) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let step = match part {
+            Part::Text(text) if text.text.trim().is_empty() => continue,
+            Part::Thinking(thought) if !shows(thought) => continue,
+            Part::Thinking(_) | Part::Tool(_) | Part::Permission { .. } => true,
+            _ => false,
+        };
+        match pieces.last_mut() {
+            Some(Piece::Run(run)) if step => run.push(index),
+            _ if step => pieces.push(Piece::Run(vec![index])),
+            _ => pieces.push(Piece::Part(index)),
+        }
+    }
+    pieces
+}
+
+/// A thought nobody wrote down shows once it lasts.
+fn shows(thought: &Thinking) -> bool {
+    let lasts = |from: Time| thought.finished_at.flatten().is_none_or(|to| to.0 - from.0 >= SOON);
+    thought.title.is_some() || !thought.text.trim().is_empty() || thought.started_at.is_some_and(lasts)
+}
+
+pub fn card(scene: &Scene, from: Source, width: f32) -> Option<Sheet> {
+    let part = scene.open.part(from.0, from.1)?;
+    tool::card(scene.set, from, part, scene.folds.contains(&Fold::Output(from)), width)
+}
+
+pub fn file(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// A run, and what the whole turn changed when its last change is here. Nothing when all of it waits for the person.
+pub fn run(scene: &Scene, message: &Message, run: &[usize], width: f32) -> Sheet {
+    let turn = message.head.turn_id;
+    let goes = scene.open.running().is_some_and(|running| running.id == turn);
+    let steps = steps(scene.set.words, message, run, goes);
+    let (mut edits, last) = edits::of(scene, turn);
+    if last.is_none_or(|(id, index)| id != message.head.id || !run.contains(&index)) {
+        edits.clear();
+    }
+    let room = if edits.is_empty() { width } else { width - 160.0 };
+    let mut sheet = match &*steps {
+        [] => return Sheet::default(),
+        [step] => step.line(scene, (edits.is_empty(), true), room),
+        steps => head(scene, steps, room),
+    };
+    if !edits.is_empty() {
+        edits::show(scene, &mut sheet, turn, &edits, width);
+    }
+    match &*steps {
+        [step] => {
+            if let Some(card) = step.card(scene, width) {
+                under(&mut sheet, &card, CARD);
+                sheet.size.y += 8.0;
+            }
+        }
+        steps if scene.folds.contains(&Fold::Run(steps[0].from)) => {
+            let top = sheet.size.y + GAP;
+            for step in steps {
+                under(&mut sheet, &step.line(scene, (true, false), width - IN), IN);
+                if let Some(card) = step.card(scene, width - IN) {
+                    under(&mut sheet, &card, IN + CARD);
+                    sheet.size.y += 8.0;
+                }
+            }
+            let rail = Rect::from_min_max(pos2(15.0, top), pos2(16.0, sheet.size.y + 4.0));
+            sheet.fill(rail, 0, scene.set.theme.border, Color32::TRANSPARENT);
+            sheet.size.y += GAP;
+        }
+        _ => {}
+    }
+    sheet
+}
+
+/// What a run says of all its steps.
+fn head(scene: &Scene, steps: &[Step], width: f32) -> Sheet {
+    let Scene { set, folds, .. } = *scene;
+    let fold = Fold::Run(steps[0].from);
+    let open = folds.contains(&fold);
+    let live = steps.iter().rfind(|step| step.live);
+    let last = steps.iter().rfind(|step| step.call().is_some());
+    let says = label(set.words, steps);
+    let mut line = Line::new(set);
+    let from = steps.iter().filter_map(|step| step.times().0).min_by_key(|from| from.0);
+    let to = steps.iter().filter_map(|step| step.times().1).max_by_key(|to| to.0);
+    line.time(from, to, live.is_some(), open);
+    let verdicts: Vec<_> = steps.iter().filter_map(|step| step.verdict).collect();
+    let denied = verdicts.iter().find(|verdict| **verdict == Decision::Deny);
+    line.verdict(denied.or(verdicts.first()).copied());
+    let failed = steps.iter().filter(|step| step.failed()).count();
+    if failed > 0 {
+        line.add(8.0, set.icon(icon::WARNING, 12.0, set.theme.muted));
+        line.add(4.0, meta(set, failed.to_string(), set.theme.muted));
+        line.tells = format!(", {}", set.words.issues(failed));
+    }
+    let mark = live.or(last).map_or(icon::BRAIN, Step::mark);
+    line.end(mark, &says, Theme::text(Face::Text, TEXT_BODY, set.theme.muted), width, Some((open, fold)))
+}
+
+/// What it does, else what its agent said it did, else how many things of each kind.
+fn label(words: &Words, steps: &[Step]) -> String {
+    let calls = || steps.iter().filter_map(|step| Some((step, step.call()?)));
+    if let Some((step, call)) = calls().rfind(|(step, _)| step.live) {
+        let about = call.input.get("description").and_then(|about| about.as_str()?.lines().next());
+        let command = tool::deed(call) == Deed::Command;
+        return match about.filter(|_| command) {
+            Some(about) => about.into(),
+            None if command => format!("{} {}", words.did(Deed::Command, false), step.about.name),
+            None => step.says(words),
+        };
+    }
+    let thinks = steps.last().filter(|last| last.live);
+    if thinks.is_some() || calls().next().is_none() {
+        let said = steps.iter().rfind(|step| !step.about.name.is_empty());
+        return thinks.or(said).map_or_else(|| words.say(THINKING).into(), |thought| thought.says(words));
+    }
+    let mut said: Vec<&str> = Vec::new();
+    for summary in calls().map(|(_, call)| call.summary.as_deref().unwrap_or_default().trim()) {
+        if !said.contains(&summary) {
+            said.push(summary);
+        }
+    }
+    if !said.contains(&"") {
+        return said.join(" · ");
+    }
+    // An edit counts its files, and one that did not happen is only an attempt.
+    let mut clauses: Vec<(Option<Deed>, usize, Vec<&str>)> = Vec::new();
+    for (_, call) in calls() {
+        let deed = tool::deed(call);
+        let tried = call.status == ToolStatus::Denied || deed == Deed::Edit && call.status != ToolStatus::Done;
+        let (kind, file) = ((!tried).then_some(deed), tool::subject(call).filter(|_| deed == Deed::Edit && !tried));
+        let at = clauses.iter().position(|(known, ..)| *known == kind).unwrap_or_else(|| {
+            clauses.push((kind, 0, Vec::new()));
+            clauses.len() - 1
+        });
+        let (_, count, files) = &mut clauses[at];
+        if file.is_none_or(|file| !files.contains(&file)) {
+            *count += 1;
+            files.extend(file);
+        }
+    }
+    let said = |(kind, count, _): &(Option<Deed>, usize, Vec<&str>)| {
+        kind.map_or_else(|| words.tried(*count), |deed| words.deeds(deed, *count))
+    };
+    words.sentence(&clauses.iter().map(said).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{
+        MessageId, ThreadId,
+        messages::{Head, MessageState, Role, Tool},
+    };
+    use serde_json::json;
+
+    fn call(deed: Deed, input: serde_json::Value, status: ToolStatus) -> Part {
+        Part::Tool(Tool { name: "Tool".into(), deed: Some(deed), input, status, ..Tool::default() })
+    }
+
+    fn said(words: &str, parts: Vec<Part>, goes: bool) -> String {
+        let (words, run) = (Words::of(words), (0..parts.len()).collect::<Vec<_>>());
+        let head = Head {
+            id: MessageId::new(),
+            thread_id: ThreadId::new(),
+            turn_id: TurnId::new(),
+            role: Role::Assistant,
+            state: MessageState::Complete,
+            created_at: Time(0),
+        };
+        label(words, &steps(words, &Message { head, parts, revision: 0, done: 0 }, &run, goes))
+    }
+
+    #[test]
+    fn what_is_done_without_a_word_between_is_one_run() {
+        let thought = |text: &str| Part::Thinking(Thinking { text: text.into(), ..Thinking::default() });
+        let read = || call(Deed::Read, json!({ "file_path": "a" }), ToolStatus::Done);
+        let parts =
+            [thought("Why"), read(), "\n".to_string().into(), read(), "Here".to_string().into(), thought(""), read()];
+        assert_eq!(pieces(&parts), [Piece::Run(vec![0, 1, 3]), Piece::Part(4), Piece::Run(vec![6])]);
+    }
+
+    #[test]
+    fn a_run_says_how_many_things_of_each_kind_it_did() {
+        let edit = |file: &str, status| call(Deed::Edit, json!({ "file_path": file }), status);
+        let parts = || {
+            vec![
+                call(Deed::Command, json!({ "command": "ls" }), ToolStatus::Error),
+                edit("a", ToolStatus::Done),
+                edit("a", ToolStatus::Done),
+                edit("b", ToolStatus::Denied),
+                call(Deed::Read, json!({ "file_path": "c" }), ToolStatus::Done),
+            ]
+        };
+        let french = "1 commande exécutée, 1 fichier modifié, tentative de 1 appel et 1 fichier lu";
+        assert_eq!(said("fr", parts(), true), french);
+        assert_eq!(said("en", parts(), true), "Ran 1 command, changed 1 file, attempted 1 call and read 1 file");
+        let mut live = parts();
+        live.push(edit("src/d.rs", ToolStatus::Running));
+        assert_eq!(said("fr", live.clone(), true), "Modifie d.rs");
+        let french = "1 commande exécutée, 1 fichier modifié, tentative de 2 appels et 1 fichier lu";
+        assert_eq!(said("fr", live, false), french, "a stop cut the last one");
+        let asks = json!({ "command": "ls -l", "description": "Lists the files" });
+        assert_eq!(said("en", vec![call(Deed::Command, asks, ToolStatus::Running)], true), "Lists the files");
+    }
+
+    #[test]
+    fn a_run_that_says_what_it_did_is_not_counted() {
+        let ran = |summary: &str| {
+            let call = Tool { status: ToolStatus::Done, deed: Some(Deed::Command), ..Tool::default() };
+            Part::Tool(Tool { summary: Some(summary.into()), ..call })
+        };
+        assert_eq!(said("en", vec![ran("Built it"), ran("Tested it"), ran("Built it")], true), "Built it · Tested it");
+    }
+}

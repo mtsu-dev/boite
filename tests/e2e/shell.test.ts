@@ -10,6 +10,7 @@ import { describeShell, TAURI_READY, waitForShellPage, withShellState, type Shel
 import { freshDataDir, killProcessTree, removeDirectory, startCore } from './lib/core.ts';
 import { shellProvenanceProblem } from '../../apps/shell/scripts/shell-artifact.ts';
 import { shellTarget } from '../../apps/shell/scripts/targets.ts';
+import { RUST_CORE } from '../../scripts/ci/core-kind.ts';
 
 const TIMEOUT = 120_000;
 const READY_TIMEOUT_MS = 30_000;
@@ -24,8 +25,8 @@ const EXE = process.env.BOITE_E2E_SHELL_EXE ?? join(ROOT, 'apps', 'shell', 'src-
 const SCREENSHOT = join(import.meta.dir, '.artifacts', 'shell.png');
 
 const CORE_SUFFIX = process.platform === 'win32' ? '.exe' : '';
-/** The core this shell starts, run by hand: on Windows the runtime beside the shell and the bundle it runs. */
-const PACKAGED_CORE = [join(dirname(EXE), `boite-core${CORE_SUFFIX}`), ...(process.platform === 'win32' ? [join(dirname(EXE), 'core', 'main.js')] : [])];
+/** The core this shell starts, run by hand: one program, or on Windows the runtime of the TypeScript one and its bundle. */
+const PACKAGED_CORE = [join(dirname(EXE), `boite-core${CORE_SUFFIX}`), ...(process.platform === 'win32' && !RUST_CORE ? [join(dirname(EXE), 'core', 'main.js')] : [])];
 const SOURCE_ROOTS = [
   join(ROOT, 'packages', 'core', 'src'),
   join(ROOT, 'packages', 'contracts', 'src'),
@@ -92,10 +93,11 @@ function staleCoreReason(): string | null {
   const sidecar = join(dirname(EXE), `boite-core${CORE_SUFFIX}`);
   const built = existsSync(sidecar) ? sidecar : join(ROOT, 'packages', 'core', 'dist', 'main.js');
   if (!existsSync(built)) return null;
-  // On Windows the sidecar is the runtime and the core is the bundle beside it, which is the file that goes stale.
+  // On Windows the sidecar of the TypeScript core is the runtime and the core is the bundle beside it, which is the file that goes stale.
   const bundle = join(dirname(sidecar), 'core', 'main.js');
-  const newest = newestSource(SOURCE_ROOTS, SOURCE_EXTENSIONS);
-  for (const artifact of [built, ...(built === sidecar && process.platform === 'win32' ? [bundle] : []), join(dirname(built), 'jobs-worker.js'), join(dirname(built), 'guard-worker.js'), join(dirname(built), 'artifact-retention-worker.js')]) {
+  const newest = RUST_CORE ? newestSource([join(ROOT, 'crates')], ['.rs', '.sql', '.toml']) : newestSource(SOURCE_ROOTS, SOURCE_EXTENSIONS);
+  const workers = RUST_CORE ? [] : ['jobs-worker.js', 'guard-worker.js', 'artifact-retention-worker.js'].map(name => join(dirname(built), name));
+  for (const artifact of [built, ...(!RUST_CORE && built === sidecar && process.platform === 'win32' ? [bundle] : []), ...workers]) {
     if (!existsSync(artifact)) return `missing core artifact: ${artifact}. Run bun run stage:core`;
     const builtAtMs = statSync(artifact).mtimeMs;
     if (newest !== null && builtAtMs < newest.mtimeMs) {

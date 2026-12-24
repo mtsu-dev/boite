@@ -1,0 +1,281 @@
+//! What is shown beside a conversation: how full it is, how long it is kept, its commands, and what could be asked next.
+//! A few lines of shell play a Claude Code that says what each test wrote.
+
+use crate::{
+    accounts,
+    core::{Core, Folder, script, sh, soon},
+    providers::describe,
+    team,
+    turns::turns,
+};
+use api::{
+    ThreadId,
+    activity::SuggestionChanged,
+    team::Get,
+    threads::{Compact, CompactParams},
+    turns::{Turn, TurnStatus},
+};
+use serde_json::{Value, json};
+use std::fs;
+
+/// What it says to its prompt of that number is in a file of that name. A word in it is a file that it waits for.
+/// It guesses what comes next when it was asked to, and writes down whether it was.
+const PLAYED: &str = r#"all="$*"
+case "$all" in *--max-turns*) exit 1;; *stream-json*) ;; *) exit 1;; esac
+while read -r line; do
+    id=${line##*'"request_id":"'}
+    said='{}'
+    case "$line" in
+        *'"subtype":"initialize"'*)
+            guesses=no
+            case "$line" in *'"promptSuggestions":true'*) guesses=yes;; esac
+            echo "$guesses" >> "HERE/guesses"
+            said=$(cat "HERE/begins");;
+        *'"type":"user"'*)
+            echo turn >> "HERE/turns"
+            uuid=${line##*'"uuid":"'}
+            echo '{"type":"system","subtype":"init","session_id":"s1","model":"one","permissionMode":"default"}'
+            printf '{"type":"command_lifecycle","command_uuid":"%s","state":"started"}\n' "${uuid%%'"'*}"
+            while read -r answer; do
+                case "$answer" in
+                    '{'*) printf '%s\n' "$answer";;
+                    *) while [ ! -e "HERE/$answer" ]; do sleep 0.05; done;;
+                esac
+            done < "HERE/$(($(wc -l < "HERE/turns")))"
+            [ "$guesses" = no ] || echo '{"type":"prompt_suggestion","suggestion":"Run the tests"}'
+            continue;;
+    esac
+    printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "${id%%'"'*}" "$said"
+done"#;
+
+/// A conversation with one that says this, turn by turn, in the same process unless something has it start again.
+async fn played(says: &[&[Value]]) -> (Folder, Core, ThreadId) {
+    let folder = Folder::new();
+    let here = folder.path().join("here");
+    fs::create_dir(&here).unwrap();
+    let commands = json!([
+        { "name": "shout", "description": "In capitals", "argumentHint": "<text>" },
+        { "name": "whisper", "description": "", "argumentHint": "" },
+    ]);
+    fs::write(here.join("begins"), json!({ "commands": commands }).to_string()).unwrap();
+    for (number, lines) in says.iter().enumerate() {
+        let line = |line: &Value| line.as_str().map_or_else(|| line.to_string(), String::from) + "\n";
+        fs::write(here.join((number + 1).to_string()), lines.iter().map(line).collect::<String>()).unwrap();
+    }
+    let program = script(&folder.path().join("played"), &PLAYED.replace("HERE", &sh(&here)));
+    let models = ["one", "two"].map(|id| json!({ "id": id, "name": id }));
+    let more = json!({ "protocol": "claude-sdk", "models": models });
+    describe(&folder, "played", json!([{ "kind": "file", "value": program }]), more);
+    let core = Core::start(&folder).await;
+    core.keep_agents().await;
+    core.set(json!({ "autoCompact": null })).await;
+    let thread = core.thread_with(&folder, "played").await.id;
+    core.change(thread, json!({ "model": "one" })).await;
+    (folder, core, thread)
+}
+
+/// It has its prompt of that number.
+async fn has(folder: &Folder, number: usize) {
+    let told = || fs::read_to_string(folder.path().join("here/turns")).unwrap_or_default().lines().count();
+    soon("it has its prompt", async || told() == number).await;
+}
+
+/// It goes on from where it waits.
+fn go_on(folder: &Folder, word: &str) {
+    fs::write(folder.path().join("here").join(word), "").unwrap();
+}
+
+/// A request to its model, by itself or for the call of an agent of its own.
+fn asks(call: Option<&str>, usage: Value) -> Value {
+    let message = json!({ "id": format!("m{usage}"), "model": "one", "usage": usage });
+    json!({ "type": "stream_event", "event": { "type": "message_start", "message": message }, "parent_tool_use_id": call })
+}
+
+fn says(call: Option<&str>, block: Value) -> Value {
+    let message = json!({ "id": "said", "role": "assistant", "model": "one", "content": [block] });
+    json!({ "type": "assistant", "message": message, "parent_tool_use_id": call })
+}
+
+/// It sums up what was said, and may say how much is left.
+fn sums_up(left: Option<u64>) -> Value {
+    let about = json!({ "trigger": "manual", "pre_tokens": 95_000, "post_tokens": left });
+    json!({ "type": "system", "subtype": "compact_boundary", "uuid": "cut", "compact_metadata": about })
+}
+
+/// It is done, and may say how large the window of its model is.
+fn ends(window: Option<u64>) -> Value {
+    let used = window.map(|window| json!({ "one": { "contextWindow": window } }));
+    json!({ "type": "result", "subtype": "success", "is_error": false, "result": "", "modelUsage": used })
+}
+
+fn is_done(turn: &Turn) {
+    assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Done, None));
+}
+
+/// How full the conversation is, and of how much.
+async fn meter(core: &Core, thread: ThreadId) -> (u64, Option<u64>) {
+    core.row(thread).await.context.map(|context| (context.tokens, context.window)).unwrap_or_default()
+}
+
+async fn compact(core: &Core, thread_id: ThreadId) -> Turn {
+    core.call::<Compact>(CompactParams { thread_id, expected_selection_version: None }).await
+}
+
+#[tokio::test]
+async fn what_an_agent_of_its_own_says_is_no_part_of_the_conversation() {
+    let (short, long) = (json!({ "ephemeral_5m_input_tokens": 900 }), json!({ "ephemeral_1h_input_tokens": 9000 }));
+    let input = json!({ "description": "Parser review", "prompt": "Review the parser", "model": "small" });
+    let result = json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "The parser is fine." }]);
+    let turn = [
+        asks(None, json!({ "input_tokens": 5, "cache_creation_input_tokens": 900, "cache_creation": short })),
+        says(None, json!({ "type": "tool_use", "id": "t1", "name": "Agent", "input": input })),
+        asks(Some("t1"), json!({ "input_tokens": 50_000, "cache_creation": long })),
+        says(Some("t1"), json!({ "type": "text", "text": "I read it on my own." })),
+        json!({ "type": "user", "message": { "content": result } }),
+        ends(None),
+    ];
+    let (_folder, mut core, thread) = played(&[&turn]).await;
+    is_done(&core.turn(thread, "Review").await);
+    let own = core.ask::<Get>(json!({ "threadId": thread })).await.native_agents;
+    let [own] = &own[..] else { panic!("{own:?}") };
+    let own = ["name", "model", "status", "result"].map(|field| json!(own)[field].clone());
+    assert_eq!(own, ["Parser review", "small", "done", "The parser is fine."]);
+    let said = json!(core.messages(thread).await).to_string();
+    assert!(!said.contains("on my own"), "{said}");
+    assert_eq!(meter(&core, thread).await.0, 905);
+    assert_eq!(core.row(thread).await.prompt_cache.unwrap().ttl_seconds, 300, "its own request was the last");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn its_commands_are_those_it_named_last() {
+    let changes = json!({ "type": "system", "subtype": "commands_changed",
+        "commands": [{ "name": "yell", "description": "Louder", "argumentHint": "" }] });
+    let (_folder, mut core, thread) = played(&[&[ends(None)], &[changes, ends(None)]]).await;
+    is_done(&core.turn(thread, "hello").await);
+    let first = json!([
+        { "name": "shout", "description": "In capitals", "hint": "<text>" },
+        { "name": "whisper", "description": null, "hint": null },
+    ]);
+    assert_eq!(core.open(thread).await["commands"], first);
+    is_done(&core.turn(thread, "again").await);
+    let then = json!([{ "name": "yell", "description": "Louder", "hint": null }]);
+    assert_eq!(core.open(thread).await["commands"], then);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_compaction_makes_room_before_its_turn_is_over() {
+    let full = || asks(None, json!({ "input_tokens": 95_000 }));
+    let says: [&[Value]; 2] =
+        [&[full(), ends(Some(200_000))], &[full(), sums_up(Some(20_000)), json!("go"), ends(None)]];
+    let (folder, mut core, thread) = played(&says).await;
+    is_done(&core.turn(thread, "fill it").await);
+    assert_eq!(meter(&core, thread).await, (95_000, Some(200_000)));
+    let turn = compact(&core, thread).await;
+    soon("there is room", async || meter(&core, thread).await == (20_000, Some(200_000))).await;
+    assert_eq!(turns(&core, thread).await[1].status, TurnStatus::Running);
+    go_on(&folder, "go");
+    is_done(&core.finished(turn.id).await);
+    assert_eq!(meter(&core, thread).await, (20_000, Some(200_000)));
+    core.stop().await;
+}
+
+/// Its person chooses another model while it works. What the turn says is of the model that it was asked for.
+#[tokio::test]
+async fn a_turn_tells_nothing_of_a_model_that_was_chosen_meanwhile() {
+    let hour = |tokens: u64| json!({ "input_tokens": tokens, "cache_creation": { "ephemeral_1h_input_tokens": 9 } });
+    let says: [&[Value]; 3] = [
+        &[asks(None, hour(95_000)), ends(Some(200_000))],
+        &[json!("go"), asks(None, hour(95_000)), sums_up(Some(20_000)), ends(Some(200_000))],
+        &[asks(None, json!({ "input_tokens": 40_000 })), json!("on"), ends(Some(1_000_000))],
+    ];
+    let (folder, mut core, thread) = played(&says).await;
+    is_done(&core.turn(thread, "fill it").await);
+    let turn = compact(&core, thread).await;
+    has(&folder, 2).await;
+    assert_eq!(core.change(thread, json!({ "model": "two" })).await.context.unwrap().window, None);
+    go_on(&folder, "go");
+    is_done(&core.finished(turn.id).await);
+    assert_eq!(meter(&core, thread).await, (20_000, None), "nobody said how large the other one is");
+    let kept = core.row(thread).await.prompt_cache.unwrap().model;
+    assert_eq!(kept.as_deref(), Some("one"), "the other one has read nothing yet");
+
+    let turn = core.prompt(thread, "go on").await;
+    soon("it is measured", async || meter(&core, thread).await.0 == 40_000).await;
+    assert_eq!(meter(&core, thread).await, (40_000, None), "it has not said so yet");
+    go_on(&folder, "on");
+    is_done(&core.finished(turn.id).await);
+    assert_eq!(meter(&core, thread).await, (40_000, Some(1_000_000)));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_compaction_for_the_account_that_was_left_is_in_its_session() {
+    let full = |window| [asks(None, json!({ "input_tokens": 95_000 })), ends(Some(window))];
+    let sums_up = [json!("go"), sums_up(None), ends(None)];
+    let (folder, mut core, thread) = played(&[&full(200_000), &full(1_000_000), &sums_up]).await;
+    is_done(&core.turn(thread, "fill it").await);
+    let first = core.row(thread).await.account_id;
+    let second = accounts::add(&core, "played", false).await.id;
+    let goes = |account| json!({ "accountId": account, "requireSavedSession": true });
+    core.change(thread, json!({ "accountId": second, "model": "one" })).await;
+    is_done(&core.turn(thread, "fill the other").await);
+    core.change(thread, goes(first)).await;
+    let turn = compact(&core, thread).await;
+    has(&folder, 3).await;
+    core.change(thread, goes(second)).await;
+    assert_eq!(meter(&core, thread).await, (95_000, Some(1_000_000)));
+    go_on(&folder, "go");
+    is_done(&core.finished(turn.id).await);
+    assert_eq!(meter(&core, thread).await, (95_000, Some(1_000_000)));
+    let back = core.change(thread, goes(first)).await.context.unwrap();
+    assert_eq!((back.tokens, back.window, back.pending), (0, Some(200_000), Some(true)));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_was_only_read_is_kept_for_as_long_as_before() {
+    let read = json!({ "input_tokens": 5, "cache_read_input_tokens": 900 });
+    let wrote = json!({ "input_tokens": 5, "cache_creation": { "ephemeral_1h_input_tokens": 900 } });
+    let ends = |read| {
+        let mut end = ends(None);
+        end["usage"] = json!({ "input_tokens": 5, "cache_read_input_tokens": read });
+        end
+    };
+    let read = [asks(None, read), ends(900)];
+    let (_folder, mut core, thread) = played(&[&[asks(None, wrote), ends(0)], &read, &read]).await;
+    is_done(&core.turn(thread, "hello").await);
+    let before = core.row(thread).await.prompt_cache.unwrap();
+    assert_eq!((before.ttl_seconds, before.read_tokens), (3600, 0));
+    is_done(&core.turn(thread, "again").await);
+    let after = core.row(thread).await.prompt_cache.unwrap();
+    assert_eq!((after.ttl_seconds, after.read_tokens), (3600, 900));
+    assert!(after.at > before.at, "it begins again");
+    // How long another model keeps it, nobody has said.
+    core.change(thread, json!({ "model": "two" })).await;
+    is_done(&core.turn(thread, "with another").await);
+    assert_eq!(json!(core.row(thread).await.prompt_cache), json!(after));
+    core.stop().await;
+}
+
+/// A guess is one more request to a model.
+#[tokio::test]
+async fn what_could_be_asked_next_is_guessed_for_a_person_who_wants_it() {
+    let end = [ends(None)];
+    let (folder, mut core, thread) = played(&[&end, &end, &end, &end]).await;
+    is_done(&core.turn(thread, "hello").await);
+    let told = core.hear::<SuggestionChanged>(|told| told.suggestion.is_some()).await.suggestion.unwrap();
+    assert_eq!(told.text, "Run the tests");
+    team::spawn(&core, thread, "Look at the tests").await;
+    soon(
+        "its child is done, and it knows",
+        async || matches!(&turns(&core, thread).await[..], [_, told] if told.status == TurnStatus::Done),
+    )
+    .await;
+    core.set(json!({ "promptSuggestions": false })).await;
+    is_done(&core.turn(thread, "again").await);
+    let asked = fs::read_to_string(folder.path().join("here/guesses")).unwrap();
+    assert_eq!(asked.lines().collect::<Vec<_>>(), ["yes", "no", "no"], "for the child, and once it is turned off");
+    core.stop().await;
+}

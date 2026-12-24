@@ -6,15 +6,13 @@ import { PROTOCOL_VERSION, RPC_PATH, RpcCloseCode } from '../../packages/contrac
 import type {
   Account,
   MessagePart,
-  ProcessRecord,
   Project,
   ThreadSummary,
   Usage,
 } from '../../packages/contracts/src/index.ts';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
-import corePackage from '../../packages/core/package.json';
-import { removeDirectory, startCore, type RunningCore } from './lib/core.ts';
-import { SUITE_VERSION } from './lib/suite-build.ts';
+import { CORE_VERSION, removeDirectory, STAMPED_CORE_VERSION, startCore, type RunningCore } from './lib/core.ts';
+import { startWatched, type WatchedProcess } from './lib/watched-process.ts';
 
 const TIMEOUT = 60_000;
 
@@ -23,6 +21,7 @@ let client: CoreClient;
 let projectDir: string;
 let project: Project;
 let thread: ThreadSummary;
+let traced: WatchedProcess;
 let firstTurnUsage: Usage | null = null;
 
 beforeAll(async () => {
@@ -120,11 +119,11 @@ test(
 test(
   'a core announces the build the suite names, and the stamped version with none',
   async () => {
-    expect(client.core.version).toBe(SUITE_VERSION);
+    expect(client.core.version).toBe(CORE_VERSION);
     const stamped = await startCore({ env: { BOITE_BUILD_VERSION: '' } });
     const stampedClient = await connect(stamped.url, stamped.token);
     try {
-      expect(stampedClient.core.version).toBe(corePackage.version);
+      expect(stampedClient.core.version).toBe(STAMPED_CORE_VERSION);
     } finally {
       stampedClient.close();
       await stamped.stop();
@@ -193,14 +192,19 @@ test(
 test(
   'one turn streams text, a tool, a permission and a process',
   async () => {
-    const deltas: string[] = [];
     const parts: MessagePart[] = [];
-    const started: ProcessRecord[] = [];
-    const exited: ProcessRecord[] = [];
-    const offDelta = client.on('message.delta', (event) => deltas.push(event.text));
-    const offPart = client.on('message.part', (event) => parts.push(event.part));
-    const offStarted = client.on('process.started', (record) => started.push(record));
-    const offExited = client.on('process.exited', (record) => exited.push(record));
+    // The text as a client draws it: a part comes whole, then what is added to it.
+    const texts = new Map<string, string>();
+    let deltas = 0;
+    const offDelta = client.on('message.delta', ({ messageId, partIndex, text }) => {
+      deltas += 1;
+      texts.set(`${messageId}/${partIndex}`, (texts.get(`${messageId}/${partIndex}`) ?? '') + text);
+    });
+    const offPart = client.on('message.part', ({ messageId, partIndex, part }) => {
+      parts.push(part);
+      if (part.type === 'text') texts.set(`${messageId}/${partIndex}`, part.text);
+    });
+    traced = startWatched(client, core.dataDir);
 
     const finished = client.next<'turn.finished'>(
       'turn.finished',
@@ -215,7 +219,7 @@ test(
 
     const turn = await client.call('turns.start', {
       threadId: thread.id,
-      prompt: 'e2e [tool] [permission] [spawn:echo traced]',
+      prompt: `e2e [tool] [permission] ${traced.prompt}`,
     });
     expect(['queued', 'running']).toContain(turn.status);
 
@@ -230,31 +234,33 @@ test(
     await client.call('permissions.answer', { requestId: permission.id, decision: 'allow' });
     expect((await resolved).decision).toBe('allow');
 
+    const started = await traced.started;
+    traced.release();
+    const exited = await traced.exited;
     const done = await finished;
     offDelta();
     offPart();
-    offStarted();
-    offExited();
 
     expect(done.status).toBe('done');
     expect(done.usage).not.toBeNull();
     expect(done.usage?.outputTokens).toBeGreaterThan(0);
     firstTurnUsage = done.usage;
 
-    const text = deltas.join('');
+    expect(deltas).toBeGreaterThan(0);
+    const text = [...texts.values()].join('');
     expect(text).toContain('e2e');
     expect(text).toContain('allowed');
-    expect(text).toContain('traced');
+    expect(text).toContain('let go');
 
     const tool = parts.find((part) => part.type === 'tool' && part.status === 'done');
     expect(tool).toBeDefined();
     const permissionPart = parts.find((part) => part.type === 'permission' && part.decision === 'allow');
     expect(permissionPart).toBeDefined();
 
-    expect(started.length).toBeGreaterThan(0);
-    expect(exited.length).toBeGreaterThan(0);
-    expect(started[0]?.threadId).toBe(thread.id);
-    expect(exited[0]?.exitedAt).not.toBeNull();
+    expect(started.threadId).toBe(thread.id);
+    expect(started.exitedAt).toBeNull();
+    expect(exited.threadId).toBe(thread.id);
+    expect(exited.exitedAt).not.toBeNull();
   },
   TIMEOUT,
 );
@@ -263,9 +269,10 @@ test(
   'the trace and the resources carry that process',
   async () => {
     const records = await client.call('trace.get', { threadId: thread.id });
-    expect(records.length).toBeGreaterThan(0);
-    expect(records[0]?.threadId).toBe(thread.id);
-    expect(records[0]?.exitedAt).not.toBeNull();
+    const { pid } = await traced.started;
+    const record = records.find((entry) => entry.pid === pid);
+    expect(record?.threadId).toBe(thread.id);
+    expect(record?.exitedAt).not.toBeNull();
 
     // The task manager is live: a thread lists there only while something runs.
     const resources = await client.call('resources.list', {});

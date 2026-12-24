@@ -1,0 +1,21 @@
+usage: boite design <action> [args]
+
+  list                                     list designs in .boite/designs/
+  create <title> [--slug s] [--from-project]
+                                           create a new design workspace
+  open [slug] [--frame <id>]               open the design canvas in the panel
+  inspect <slug>                           print frames, tweaks, and open pins
+  delete <slug>                            delete a design (owner only)
+  frame add <slug> <id> [title] [--title t] [--file path] [--width 1280] [--height 800] [--device desktop|tablet|mobile|none]
+                                           add or update an artboard (HTML from --file, or preserves existing file)
+  frame link <slug> <from> <to> [--label text]
+                                           connect two artboards with a flow arrow
+  frame remove <slug> <id>                 remove an artboard from the canvas
+  import <path-or-figma-url> [--slug s] [--title t] [--kind figma-file|claude-design|figma-api|html] [--token t]
+                                           import .fig, Figma URL, Claude Design .zip/.html, or HTML (file paths must be inside this checkout)
+  extract [slug] [--slug s]                extract CSS tokens and components from this repo
+  resolve <slug> <annotation-id> [--reopen]
+                                           mark a user pin/annotation resolved (or reopen it)
+
+Files live in .boite/designs/<slug>/ (design.json, tokens.css, frames/*.html, assets/*).
+Edit tokens.css or frames/*.html directly to live-reload; use boite design for design.json changes.

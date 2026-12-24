@@ -469,6 +469,9 @@ three variables and one PATH entry, put there by
 | `BOITE_AGENT_TOKEN`| a token minted for this thread, in memory only   |
 | `PATH`             | the directory holding `boite` and `boite.cmd` (and `boite.exe` in an installed Windows app), first |
 
+`BOITE_DATA_DIR` is taken out of it: a Boite that an agent starts, as when it
+works on Boite, must not open the folder of the core it runs in.
+
 The CLI says hello with that token and becomes the `agent` principal of that
 one thread. `AGENT_METHODS` in `packages/contracts/src/access.ts` lists its allowed
 calls and reasons. Each call is bound to that authenticated thread; delegation

@@ -1,0 +1,59 @@
+//! What Codex says of the person's hooks.
+
+use super::{Asked, Codex};
+use crate::{
+    Event, Out,
+    hooks::ended,
+    read::{list, text},
+};
+use api::hooks::{Outcome, Ran};
+use serde_json::{Value, json};
+
+impl Codex {
+    /// Codex runs none that nobody reviewed in it, and says so only when it is asked.
+    pub(super) fn list_hooks(&mut self, out: &mut Out) {
+        if self.runs_hooks() {
+            self.rpc.ask(out, "hooks/list", json!({ "cwds": [self.session.cwd] }), Asked::Hooks);
+        }
+    }
+
+    pub(super) fn hooks_listed(listed: &Value, out: &mut Out) {
+        for hook in list(&listed["data"]).flat_map(|folder| list(&folder["hooks"])) {
+            let why = match hook["trustStatus"].as_str() {
+                _ if hook["enabled"] == false => continue,
+                Some("untrusted") => "not reviewed yet, so Codex skips it until it is reviewed in Codex",
+                Some("modified") => {
+                    "changed since it was reviewed, so Codex skips it until it is reviewed again in Codex"
+                }
+                _ => continue,
+            };
+            out.event(Event::Hook(ran(hook, Outcome::Skipped, why.into())));
+        }
+    }
+
+    pub(super) fn hook_ran(&mut self, run: &Value, in_turn: bool, out: &mut Out) {
+        let outcome = match run["status"].as_str() {
+            Some("completed") => Outcome::Ok,
+            Some("failed") => Outcome::Failed,
+            Some("blocked") => Outcome::Blocked,
+            Some("stopped") => Outcome::Stopped,
+            _ => return,
+        };
+        // What it gives the agent to read is no reason.
+        let entries = list(&run["entries"]).filter(|entry| entry["kind"] != "context");
+        let said = entries.filter_map(|entry| entry["text"].as_str()).map(str::trim).filter(|text| !text.is_empty());
+        let said = said.collect::<Vec<_>>().join("\n");
+        // A call that was refused shows it itself.
+        let ends = outcome == Outcome::Stopped || outcome == Outcome::Blocked && run["eventName"] == "userPromptSubmit";
+        if in_turn && ends {
+            self.turn.writing.stop();
+            out.event(ended(&text(&run["eventName"]), outcome, &said));
+        }
+        out.event(Event::Hook(ran(run, outcome, said)));
+    }
+}
+
+fn ran(hook: &Value, outcome: Outcome, said: String) -> Ran {
+    let message = Some(said).filter(|said| !said.is_empty() && outcome != Outcome::Ok);
+    Ran { event: text(&hook["eventName"]), name: text(&hook["sourcePath"]), outcome, message }
+}

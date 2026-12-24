@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import type { ServerWebSocket } from 'bun';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startUi } from './lib/ui.ts';
-import { startCore, type RunningCore } from './lib/core.ts';
-import { mobileAction } from './lib/mobile.ts';
+import { RUST_CORE, startCore, type RunningCore } from './lib/core.ts';
+import { mobileAction, screensSettled } from './lib/mobile.ts';
 import { codeVideo } from './lib/qr-video.ts';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 
@@ -119,7 +119,7 @@ beforeAll(async () => {
   ui = await startUi(port);
   uiUrl = `http://127.0.0.1:${port}`;
   const made = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=a.test',
-    '-addext', 'subjectAltName=DNS:a.test,IP:127.0.0.1', '-keyout', join(scratch, 'key.pem'), '-out', join(scratch, 'cert.pem')], { stdout: 'ignore', stderr: 'pipe' });
+    '-addext', 'subjectAltName=DNS:a.test,IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:FALSE', '-keyout', join(scratch, 'key.pem'), '-out', join(scratch, 'cert.pem')], { stdout: 'ignore', stderr: 'pipe' });
   if (made.exitCode !== 0) throw new Error(`openssl could not make a certificate: ${made.stderr.toString()}`);
   tls = { key: readFileSync(join(scratch, 'key.pem'), 'utf8'), cert: readFileSync(join(scratch, 'cert.pem'), 'utf8') };
 }, 90_000);
@@ -142,7 +142,8 @@ let deviceId = '';
 
 test('a phone installed from one machine scans the code of another and lists and opens the conversations of both', async () => {
   // The first machine reaches the second at its proxy, whose certificate was made for this run.
-  const trusting = { env: { NODE_TLS_REJECT_UNAUTHORIZED: '0' } };
+  const cert = join(scratch, 'cert.pem');
+  const trusting = { env: { NODE_EXTRA_CA_CERTS: cert, SSL_CERT_FILE: cert } };
   first = await startCore(trusting);
   second = await startCore(trusting);
   cores.push(first, second);
@@ -215,6 +216,8 @@ test('a phone installed from one machine scans the code of another and lists and
     await phone.click(id(`mobile-thread-${thread}`));
     await phone.waitFor(`globalThis.__boiteTest.workspace.active.openThread?.id === ${JSON.stringify(thread)}`);
     await phone.waitFor(`document.querySelector('${id('composer-input')}')`);
+    // It answers while the conversation still slides in, and the place that a click takes for Send is an old one then.
+    if (RUST_CORE) await phone.waitFor(screensSettled);
     await phone.type(id('composer-input'), words);
     await phone.click(`${id('composer-send')}:enabled`);
     await phone.waitFor(`document.querySelector('${id('chat')}')?.textContent.split(${JSON.stringify(words)}).length > 2`, 20_000);

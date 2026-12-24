@@ -388,7 +388,11 @@ installer, is skipped. They then find the
 `boite-core.exe` processes running that install's exact file, plus a core
 hosted by `bun.exe` when its PID matches `core.json` and its parsed arguments
 name that install's `core/main.js` and data directory. Other Bun processes
-are left alone. Accepting the interactive prompt authorizes a restart handoff
+are left alone. The program of the Rust core is also the command line of its
+agents and what listens to a dictation: a process of that file whose first
+argument is a word other than `core` is no core. It never holds an installation
+back; once the core is gone it has ten seconds to end, then it is ended, since
+it holds the file. Accepting the interactive prompt authorizes a restart handoff
 for the resident core. The installer verifies the expected PID in the reply and
 gives the core up to 60 seconds to exit. Silent and passive installations, and
 cores without handoff support, require idle admission with a 15-second exit
@@ -399,6 +403,10 @@ another file and is left alone. The stop script opens no window. Once the core
 is stopped, the install hook removes the install's `core/` and `ui/`
 directories before the copy, and the uninstall hook removes them as well, so
 no earlier build's hashed chunks remain ([releasing](releasing.md#what-the-installer-holds)).
+[The Rust core](rust.md#the-next-boite) is the same file at the same place and
+answers the same requests. What outlives it on Windows, the host of the agents
+and their terminals, runs from a copy in the data folder, so the installer finds
+nothing of the install in use.
 `scripts/ci/installer-hooks.test.ts` builds the
 hooks into the generated installer script and runs them over a shell that
 restarts its core; it needs a Windows `build:shell` first. Local runs skip without fixtures;

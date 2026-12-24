@@ -1,0 +1,39 @@
+[package]
+name = "boite-app"
+description = "Boite as a native window."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "app"
+
+[dependencies]
+# The screen of a terminal: what a program prints, read into cells. Its own shell (`tty`) is not used.
+alacritty_terminal = "0.26"
+anyhow.workspace = true
+api.workspace = true
+base64.workspace = true
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+client.workspace = true
+egui = { version = "0.38", default-features = false }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "links", "system_fonts", "wayland", "x11"] }
+iana-time-zone = "0.1"
+image.workspace = true
+pulldown-cmark.workspace = true
+qrcode = { version = "0.15", default-features = false }
+rfd = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+sys-locale = "0.3.2"
+tokio.workspace = true
+unicode-normalization.workspace = true
+# What egui draws its letters with.
+vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_pipeline"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }

@@ -1,0 +1,20 @@
+boite window <command> [args] [--json]
+  list                           the desktop windows: id, process, PID, size, state;
+                                 titles only for apps the project allows
+  screenshot <target> [--output <file.png>] [--max <px>] [--crop x,y,w,h]
+                                 save the window as a PNG (default: a folder of the
+                                 conversation). --max is the longest side, 1280 by
+                                 default, 0 for full size. --crop in pixels, or in
+                                 fractions such as 0.5,0,0.5,0.5
+  clip <target> --seconds <s> [--fps <n>] [--output <file.png>] [--max <px>]
+                                 a labelled contact sheet of up to 10 s at up to 4 fps
+                                 (2 by default), as one PNG
+  watch <target>                 show the window live in the user's Window panel
+  close                          empty the Window panel
+<target> is --id <id>, --process <name> or --title <part of the title>. Several
+matches are refused with the candidates: pick one by --id.
+An app the project has not allowed waits up to 10 minutes for the owner's answer
+on a consent card. Password managers and the sign-in screen are never captured;
+a minimized window is refused (restore it first: boite never restores or focuses).
+Reading a picture costs about width x height / 750 tokens: keep --max low and
+--crop to what matters. For emulators and simulators use boite device.

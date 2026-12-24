@@ -11,13 +11,14 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage, findBrowser } from '../../tests/e2e/lib/cdp.ts';
-import { pairingUrlOf, type RunningCore, startCore } from '../../tests/e2e/lib/core.ts';
+import { RUST_CORE } from '../../scripts/ci/core-kind.ts';
+import { PACKED_CORE, pairingUrlOf, type RunningCore, startCore } from '../../tests/e2e/lib/core.ts';
 import { commandOf, evict, type Groups, now, parentOf, PROBE, probeRun, tree, until } from './lib.ts';
 import type { Stage } from './stage.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
 /** The compiled core and the built UI of this checkout, or the ones a before/after comparison names. */
-const CORE = process.env.ADEMARK_BOITE_CORE || join(ROOT, 'packages', 'core', 'dist', 'boite-core-linux-x64');
+const CORE = process.env.ADEMARK_BOITE_CORE || (RUST_CORE ? PACKED_CORE : join(ROOT, 'packages', 'core', 'dist', 'boite-core-linux-x64'));
 const UI = process.env.ADEMARK_BOITE_UI || join(ROOT, 'packages', 'ui', 'dist');
 const COMPOSER = '[data-testid="composer-input"]';
 const COMPOSER_VALUE = `(document.querySelector('${COMPOSER}')?.value ?? '')`;
@@ -52,7 +53,7 @@ export class BoiteApp {
   #typed = 0;
 
   constructor(options: BoiteOptions) {
-    if (!existsSync(CORE)) throw new Error(`the compiled core is missing: run \`bun run build:core:linux\` (${CORE})`);
+    if (!existsSync(CORE)) throw new Error(`the compiled core is missing: run \`bun run ${RUST_CORE ? 'stage:core' : 'build:core:linux'}\` (${CORE})`);
     if (!existsSync(join(UI, 'index.html'))) throw new Error(`the UI build is missing: run \`bun run build:ui\` (${UI})`);
     this.#options = options;
     this.#dataDir = join(options.out, 'data');

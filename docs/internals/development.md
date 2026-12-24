@@ -1147,7 +1147,9 @@ Bun's baseline runtime, with `core/main.js` and split chunks in the adjacent
 `boite-core.exe`; a bench that times the compiled core on Windows needs
 `bun run build:core:exe` first. Other platforms use the compiled core. Windows verifies the
 runtime archive's SHA-256 and executable signature and caches it under
-`node_modules/.cache` for the running Bun version.
+`node_modules/.cache` for the running Bun version. The
+[Rust core](releasing.md#which-core-is-packed) is one program on every system,
+with none of the files below but the shims.
 
 The JavaScript build minifies identifiers as well as whitespace and syntax;
 function names in its stacks can differ from the source. The compiled sidecar
@@ -1307,6 +1309,9 @@ bun run bench/idle-rss.ts    # bare Bun and core idle readings at 4.5 s and 75 s
 bun run bench/agent-startup.ts --offline --runs 7 --delay-ms 150 --output /tmp/agent-startup.json
 ```
 
+A bench that starts a core measures the one that packages hold. When that is the
+Rust core, `bun run stage:core` builds it first.
+
 All use fresh data. The agent-startup benchmark requires `--offline`, uses a
 scripted native process and checks cleanup and attachment preservation. Its
 directory and sparse-worktree samples measure synthetic startup, not provider
@@ -1331,9 +1336,9 @@ Production TypeScript, JavaScript, Svelte, Rust, Kotlin and Java files have a
 count. Two files above it have an allowance in
 `scripts/architecture/size-budget.json` that may only shrink:
 
-- `apps/android-server/termux/boite-server.ts`: the Termux controller ships as
-  one file, which `install.sh` fetches alone and an update copies alone. It
-  splits once the bootstrap carries a directory.
+- `apps/android-server/termux/boite-server.ts`: the Termux controller. The
+  package and `install.sh` build one file of it and of the files beside it that
+  it imports, so it can split.
 - `apps/shell/src-tauri/src/browser.rs`: the shell's browser surfaces, above
   the ceiling before Rust entered the check.
 

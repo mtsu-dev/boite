@@ -53,10 +53,12 @@ test('desktop and paired phone upload files, preserve bytes and show downloadabl
       await page.waitFor('document.querySelector("[data-testid=thread-header][data-status]")?.dataset.status === "idle"');
       const updated = await client.call('threads.get', { threadId: thread.id });
       const user = updated.messages.filter(m => m.role === 'user').at(-1)!;
-      const file = user.parts.find(p => p.type === 'file')!;
-      expect(file.type === 'file' && Buffer.from(file.data, 'base64').toString()).toBe(body);
+      const partIndex = user.parts.findIndex(p => p.type === 'file');
+      // A page may leave the bytes out: this is what reads them for any client.
+      const file = await client.call('messages.attachment', { threadId: thread.id, messageId: user.id, partIndex });
+      expect(Buffer.from(file.data, 'base64').toString()).toBe(body);
       const reply = updated.messages.filter(m => m.role === 'assistant').at(-1)!.parts.filter(p => p.type === 'text').map(p => p.text).join('');
-      const referenceLine = reply.split('\n').find(line => line.startsWith('{"name":'));
+      const referenceLine = reply.split('\n').find(line => line.startsWith('{') && line.includes('"path":'));
       expect(referenceLine).toBeDefined();
       const reference = JSON.parse(referenceLine!);
       expect(reference).toMatchObject({ name, bytes: Buffer.byteLength(body) });

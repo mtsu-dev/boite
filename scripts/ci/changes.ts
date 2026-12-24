@@ -1,4 +1,5 @@
 import { appendFileSync } from 'node:fs';
+import { RUST_CORE } from './core-kind.ts';
 import { assignShards, e2eFiles, NATIVE, readDurations } from './e2e-shards.ts';
 
 /** The workflows a `ci` run executes: itself and the ones it calls. */
@@ -16,9 +17,11 @@ export const INSTALLER_SCRIPTS = ['installer-hooks.test.ts', 'installer-shortcut
 
 // Unknown files run the complete suite. Documentation-only PRs still get the
 // required job, so branch protection never waits for a filtered-out workflow.
-export function affectedChecks(files: string[]) {
+export function affectedChecks(files: string[], rust = RUST_CORE) {
   const checks = { core: false, web: false, desktop: false, shellRust: false, server: false, androidServer: false, telemetry: false, e2eTypes: false, stress: false, browser: false };
   for (const file of files) {
+    // The UI shows the same words, whichever core builds pack (instruction-blocks.test.ts).
+    if (file === 'crates/core/src/guide/blocks.txt') checks.web = true;
     if (
       /^(docs\/.*\.md|README\.md|AGENTS\.md|CONTRIBUTING\.md|SECURITY\.md|CODE_OF_CONDUCT\.md|LICENSE)$/.test(file) ||
       /^\.github\/(ISSUE_TEMPLATE\/|pull_request_template\.md$|topics\.json$|CODEOWNERS$|labeler\.yml$)/.test(file) ||
@@ -32,11 +35,16 @@ export function affectedChecks(files: string[]) {
       (/^\.github\/workflows\/[^/]+\.yml$/.test(file) && !CI_WORKFLOWS.includes(file)) ||
       (/^scripts\/ci\/[^/]+\.test\.ts$/.test(file) && file !== 'scripts/ci/changes.test.ts' && !INSTALLER_SCRIPTS.includes(file)) ||
       REPOSITORY_SCRIPTS.includes(file) ||
+      // The core and the window in Rust have their tests in a workflow of their own (rust.yml).
+      (/^(crates\/|Cargo\.(toml|lock)$)/.test(file) && (!rust || /^crates\/(app\/|[^/]+\/tests\/)/.test(file))) ||
       // The native Android app has its own workflow (mobile.yml); its
       // package.json is a workspace member and stays a shared input.
       (file.startsWith('apps/mobile/') && file !== 'apps/mobile/package.json')
     ) continue;
-    if (file.startsWith('apps/android-server/termux/')) {
+    if (/^(crates\/|Cargo\.(toml|lock)$)/.test(file)) {
+      // The core that every package and the server image hold. The shell's build.rs counts the steps of its journal.
+      checks.desktop = checks.shellRust = checks.server = true;
+    } else if (file.startsWith('apps/android-server/termux/')) {
       // The release bundle: the core suite packs it, the web job type-checks
       // it and the Linux x64 desktop job builds it. The changes job always
       // runs its tests.
@@ -181,17 +189,19 @@ type Plan = ReturnType<typeof affectedChecks> & {
   nativeWindows: boolean;
   e2e: boolean;
   e2ePr: boolean;
+  /** The jobs that start the core which builds pack need the one of `crates/` built first. */
+  e2eCore: boolean;
   portable: string;
   coreRunners: string;
   skipE2E?: string;
 };
 
-export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nativeWindows = false): Plan {
+export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nativeWindows = false, rust = RUST_CORE): Plan {
   if (mode === 'pr') {
-    const pr = plan({ ...checks, desktop: false, server: false, androidServer: false, stress: false }, 'queue', nativeWindows);
+    const pr = plan({ ...checks, desktop: false, server: false, androidServer: false, stress: false }, 'queue', nativeWindows, rust);
     const runners = nativeWindows ? CORE_QUEUE.filter((runner) => runner.os === 'ubuntu-24.04' || runner.os === 'windows-2025') : CORE_PR;
     // The queue skips Bundle size, which compares a pull request with its base.
-    return { ...pr, size: checks.desktop, e2ePr: checks.browser, coreRunners: JSON.stringify(runners) };
+    return { ...pr, size: checks.desktop, e2ePr: checks.browser, e2eCore: rust && checks.browser, coreRunners: JSON.stringify(runners) };
   }
   return {
     ...checks,
@@ -202,6 +212,7 @@ export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nati
     e2eTypes: checks.e2eTypes && !checks.web,
     e2e: checks.desktop,
     e2ePr: false,
+    e2eCore: rust && (checks.desktop || checks.stress),
     portable: JSON.stringify(mode === 'queue' ? PORTABLE_QUEUE : PORTABLE_ALL),
     coreRunners: JSON.stringify(mode === 'queue' ? CORE_QUEUE : CORE_ALL),
   };
@@ -248,9 +259,9 @@ function skippedBrowserShards(entries: string[]): string | undefined {
     .flatMap((shard, index) => shard.files.some(file => entries.includes(file)) ? [] : [index + 1]).join(',');
 }
 
-export function queuePlan(checks: ReturnType<typeof affectedChecks>, nativeWindows: boolean, tests?: string[]) {
-  if (!tests?.length) return plan(checks, 'queue', nativeWindows);
-  const jobs = plan(checks, 'queue', nativeWindows || needsNativeWindows(tests));
+export function queuePlan(checks: ReturnType<typeof affectedChecks>, nativeWindows: boolean, tests?: string[], rust = RUST_CORE) {
+  if (!tests?.length) return plan(checks, 'queue', nativeWindows, rust);
+  const jobs = plan(checks, 'queue', nativeWindows || needsNativeWindows(tests), rust);
   const browser = tests.filter(file => file.startsWith('tests/e2e/') && file !== NATIVE);
   const skipE2E = skippedBrowserShards(browser);
   if (skipE2E === undefined) return jobs;
@@ -261,6 +272,7 @@ export function queuePlan(checks: ReturnType<typeof affectedChecks>, nativeWindo
     ...jobs,
     desktop: tests.includes(NATIVE) || browser.some(file => nativeBrowserTests.includes(file)),
     e2e: browser.length > 0,
+    e2eCore: rust && browser.length > 0,
     skipE2E,
     stress: false,
     server: false,

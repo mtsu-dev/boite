@@ -123,6 +123,7 @@ dependency is required too.
 | Other `bench/` files, `scripts/architecture/`, `packages/plugin-sdk/`, `examples/plugins/` | Full type checks and UI tests; the repository checks run the SDK's tests |
 | `packages/core/` | All checks except the shell's Rust tests and the APKs |
 | `packages/contracts/` | All checks except the shell's Rust tests and the Boite Server APK |
+| `crates/`, `Cargo.toml`, `Cargo.lock` | `rust.yml`; when builds pack [the Rust core](releasing.md#which-core-is-packed), also desktop/E2E, the shell's Rust tests and Docker, for all but the native window (`crates/app/`) and the tests of the crates |
 | Dependencies, shared builds, `ci.yml`, `desktop.yml`, `server-verify.yml`, the selection itself and unknown paths | All checks |
 | Release or manual full run | All checks, except jobs the caller replaces through explicit inputs |
 
@@ -200,12 +201,24 @@ reports its own name (`Desktop`), never the inner ones. So:
   is not part of `ci.yml`: it runs on its own on a pull request that changes
   `apps/mobile/` or the workflow, unsigned, and the nightly signs and
   publishes it. No ruleset requires it.
+- `rust.yml` checks the [Rust core](rust.md) on its own on a pull request that
+  changes `crates/`, `Cargo.*` or the workflow, or by hand; no ruleset requires
+  it, and no other workflow calls it while builds pack the TypeScript core. The
+  tests of each system run in parts at once: `scripts/ci/rust-part.sh` gives each
+  module of the program tests to the part with the fewest. Its two last jobs
+  run the end-to-end suite and the TypeScript core's own tests on the Rust core
+  (`scripts/port/suite.ts`, `tests.ts`). They print what fails and never fail.
 - CodeQL reports alerts separately from the required checks. `codeql.yml`
   scans Actions, C/C++, JavaScript/TypeScript and Rust on pull requests and
   pushes to main. `codeql-android.yml` traces both Android builds on changes
   to those projects or Java/Kotlin sources. Both workflows also run weekly.
 - A job skipped because its dependency failed counts as passed in a ruleset, so
   the ruleset requires every job of each needs chain (`Plan`, `Build UI`).
+  `Build core` is the exception. It makes the Windows program of `crates/` that
+  the E2E shards and the stress test start when builds pack
+  [the Rust core](releasing.md#which-core-is-packed), and main keeps it by the
+  hash of what its build reads. Those jobs run after every result of it, and
+  fail without the file.
 - Each Mac suite keeps its required check name on a separate job.
   `Core tests (macOS x64)` needs all three Intel shards and
   `Core tests (macOS arm64)` needs both Arm shards. Each check follows the
@@ -764,7 +777,10 @@ which every user downloads. On Windows `stage:core` no longer compiles `dist/boi
 one job that the next push never cancels, and measures four sizes with
 `scripts/ci/budgets.ts`: the UI entry chunk, the UI files without their `.br`
 and `.gz` copies, the core `dist/main.js`, and all emitted core JavaScript with
-lazy chunks and workers, excluding native binaries and source maps. It keeps
+lazy chunks and workers, excluding native binaries and source maps. When builds
+pack [the Rust core](releasing.md#which-core-is-packed), its program is measured
+in place of the last two; a measure of the core that is not built is 0 and
+compared with nothing. It keeps
 them 90 days as the `bundle-sizes` artifact. The `Bundle size` job in `ci.yml`
 measures a pull request the same way when the desktop build covers its change. No file in the repository
 holds a limit, so a pull request never edits a shared one to grow.
@@ -805,7 +821,10 @@ Codex app server (`CODEX_FAKE_REPLAY`) and the fake ACP agent
 (`ACP_FAKE_REPLAY`), which keep the recorded thread and session ids. A client
 the core serves as remote, like a phone, opens the empty thread with the
 parameters a phone sends (`thread-preload.ts`), watches the turn to
-`turn.finished`, then a second one reopens the finished thread.
+`turn.finished`, then a second one reopens the finished thread. It is the
+TypeScript core that replays, whichever core builds pack: identifiers and the
+clock have to stand still for the bytes to be the same twice, and only that core
+lets a bench hold them.
 
 The timers that join deltas before they go out, the bus's 16 ms window, a
 remote socket's 80 ms and 250 ms holds and the 1 s beat of a running Codex

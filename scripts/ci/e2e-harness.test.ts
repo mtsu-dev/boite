@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 
 const repo = join(import.meta.dir, '../..');
 
@@ -63,6 +63,34 @@ test('every E2E shard stops a hung run before its job limit and uploads the repo
   }
   const upload = workflow.slice(workflow.indexOf('name: e2e-${{ env.E2E_SHARD }}-failure-captures') - 300);
   expect(upload).toMatch(/if: failure\(\) \|\| cancelled\(\)\n\s+with:\n\s+name: e2e-\$\{\{ env\.E2E_SHARD \}\}-failure-captures\n\s+path: tests\/e2e\/\.artifacts\//);
+});
+
+// A job that a failed need skips counts as passed in the ruleset, which does not require `Build core`.
+test('what starts the core that builds pack runs without it too, and fails', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8')) as {
+    jobs: Record<string, { if: string; needs: string[]; steps: { if?: string; uses?: string; with?: Record<string, string> }[] }>;
+  };
+  for (const id of ['e2e-1', 'e2e-2', 'e2e-3', 'e2e-4', 'e2e-5', 'stress']) {
+    const job = jobs[id]!;
+    expect(job.needs, id).toEqual(['changes', 'ui', 'e2e-core']);
+    expect(job.if, id).toStartWith("${{ !cancelled() && needs.ui.result == 'success' && ");
+    const fetched = job.steps.find((step) => step.uses?.startsWith('actions/download-artifact@') && step.with?.name === 'e2e-core');
+    expect(fetched, id).toMatchObject({ if: "needs.changes.outputs.e2eCore == 'true'", with: { path: 'target/debug' } });
+  }
+});
+
+test('the core main keeps is made again whenever a file its build reads changes', () => {
+  const workflow = readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8');
+  const key = /key: e2e-core-\$\{\{ hashFiles\((.+)\) \}\}/.exec(workflow)?.[1] ?? '';
+  const globs = [...key.matchAll(/'([^']+)'/g)].map(([, glob]) => glob!);
+  const wanted = (file: string) => globs.some((glob) => !glob.startsWith('!') && new Bun.Glob(glob).match(file));
+  const outside = new Set<string>();
+  for (const file of new Bun.Glob('crates/*/src/**/*.rs').scanSync(repo)) {
+    const source = readFileSync(join(repo, file), 'utf8');
+    for (const [path] of source.matchAll(/(?:\.\.\/){3,}[\w./-]*/g)) outside.add(posix.join(posix.dirname(file.replaceAll('\\', '/')), path));
+  }
+  expect(outside.size).toBeGreaterThan(3);
+  expect([...outside].filter((file) => !wanted(file.endsWith('/') ? `${file}one` : file))).toEqual([]);
 });
 
 test('the focused PR run exercises desktop and paired phone and retains its results', () => {

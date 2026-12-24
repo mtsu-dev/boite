@@ -96,9 +96,10 @@ else
   trap 'rm -rf "$work"' EXIT
   base="https://raw.githubusercontent.com/$REPOSITORY/$REF/apps/android-server/termux"
   curl -fsSL --retry 3 -o "$work/boite-server.ts" "$base/boite-server.ts"
-  # Older refs already ship a standalone controller.
-  if grep -Fq "from './minisign.ts'" "$work/boite-server.ts"; then
-    curl -fsSL --retry 3 -o "$work/minisign.ts" "$base/minisign.ts"
+  # The files beside it that it imports come with it. Older refs already ship a standalone controller.
+  imports=$(grep -oE "from '\./[A-Za-z0-9_-]+\.ts'" "$work/boite-server.ts" | cut -d"'" -f2 || true)
+  if [ -n "$imports" ]; then
+    for file in $imports; do curl -fsSL --retry 3 -o "$work/${file#./}" "$base/${file#./}"; done
     "$ROOT/bin/bun" build "$work/boite-server.ts" --target=bun --outfile="$controller.tmp"
   else
     mv "$work/boite-server.ts" "$controller.tmp"

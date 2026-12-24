@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import { connect } from '../../packages/core/src/client.ts';
@@ -75,7 +76,8 @@ test('live output after published files stays at the bottom on desktop and paire
       await page.waitFor(`(() => { const box = document.querySelector('[data-testid=timeline]'); return !document.querySelector('[data-testid=jump-to-latest]') && box.scrollHeight - box.scrollTop - box.clientHeight <= 1; })()`);
       const [permission] = await client.call('permissions.list', { threadId: thread.id });
       await client.call('permissions.answer', { requestId: permission!.id, decision: 'allow' });
-      await page.waitFor('Array.from(document.querySelectorAll("[data-testid=message] [data-testid=text-part]")).some(part => part.textContent.includes("Checking the next change."))');
+      // The prompt has these words too: they are waited for below the file.
+      await page.waitFor('Array.from(document.querySelectorAll("[data-testid=message]")).at(-1)?.textContent.includes("Checking the next change.")');
       const snapshot = await client.call('threads.get', { threadId: thread.id });
       const continued = snapshot.messages.at(-1)!;
       expect(continued.id).not.toBe(file.id);
@@ -208,8 +210,10 @@ test('agent deliverables and file links open in chat on desktop and paired phone
   const core = await startCore();
   const client = await connect(core.url, core.token);
   let page: BrowserPage | undefined;
+  // Outside the core's own folder, which holds its logins: a core may keep a paired device out of all of it.
+  const folder = mkdtempSync(join(tmpdir(), 'boite-e2e-handoff-'));
   try {
-    const projectDir = join(core.dataDir, '.boite', 'worktrees', 'handoff');
+    const projectDir = join(folder, '.boite', 'worktrees', 'handoff');
     mkdirSync(projectDir, { recursive: true });
     const project = await client.call('projects.add', { path: projectDir, name: 'Deliverables' });
     const account = (await client.call('accounts.list', {})).find(a => a.providerId === 'echo')!;
@@ -250,8 +254,13 @@ test('agent deliverables and file links open in chat on desktop and paired phone
       await page.waitFor('document.querySelector("[data-testid=artifact-download]")');
       if (mobile) await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       expect(await page.evaluate('document.querySelector("[data-testid=artifact-download]").download')).toBe('handoff.pdf');
-      const downloaded = await page.evaluate<string>('fetch(document.querySelector("[data-testid=artifact-download]").href).then(r => r.text())');
-      expect(downloaded).toBe(pdf.toString());
+      const downloads = join(core.dataDir, mobile ? 'phone-downloads' : 'desktop-downloads');
+      mkdirSync(downloads);
+      await page.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+      await page.click('[data-testid=artifact-download]');
+      const downloaded = join(downloads, 'handoff.pdf');
+      for (const deadline = Date.now() + 10_000; !(existsSync(downloaded) && statSync(downloaded).size === pdf.length) && Date.now() < deadline;) await Bun.sleep(50);
+      expect(readFileSync(downloaded).equals(pdf)).toBe(true);
       expect(await page.evaluate(`document.querySelector('[data-testid=text-part] a[href="https://example.com/review"]') !== null`)).toBe(true);
       // Published images are already visible; their preview needs no extra click.
       await page.waitFor('document.querySelector("[data-testid=artifact-copy]")?.naturalWidth === 192');
@@ -294,5 +303,5 @@ test('agent deliverables and file links open in chat on desktop and paired phone
       expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
       await page.close(); page = undefined;
     }
-  } finally { await page?.close(); client.close(); await core.stop(); }
+  } finally { await page?.close(); client.close(); await core.stop(); rmSync(folder, { recursive: true, force: true }); }
 }, 90_000);

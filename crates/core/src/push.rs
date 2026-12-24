@@ -1,0 +1,404 @@
+//! Notifications on the devices of the person, by the push service of each browser.
+//!
+//! News is a row, written in the change it tells of and taken away in the one that hands it over, so it goes out
+//! once or not at all. A request goes at once: nobody waits longer than they have to. The end of a turn waits for as
+//! long as somebody looks at its conversation, on any screen, and is forgotten if they touch it.
+
+mod excerpt;
+mod seal;
+
+use crate::{
+    App, asks,
+    devices::{self, Paired},
+    error::{Error, Result, log, refuse},
+    group, limits,
+    logs::story,
+    policy,
+    router::{Ctx, Routes},
+    settings::settings,
+    store::{Db, Row, Tx},
+    team, turns, web, words,
+};
+use api::{
+    DONE, Done, SessionId, ThreadId, Time,
+    accounts::{Period, QuotaAlert},
+    logs::Level,
+    permissions::Permission,
+    policy::Rule,
+    push::{
+        Kind, Kinds, Label, Notification, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Values,
+        Wanted,
+    },
+    questions::Question,
+    secrets::SecretRequest,
+    settings::SettingAsk,
+    threads::Thread,
+    turns::{Turn, TurnStatus},
+    windows,
+};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
+use excerpt::excerpt;
+use hyper::{
+    Request, StatusCode, Uri,
+    header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE},
+};
+use ring::{
+    digest::{SHA256, digest},
+    signature::KeyPair,
+};
+use serde::{Deserialize, Serialize};
+use tokio::time::sleep;
+
+/// The services of the browsers there are. An address of a device is somewhere this core sends to, so it cannot be
+/// just anywhere.
+const SERVICES: [&str; 2] = ["fcm.googleapis.com", "updates.push.services.mozilla.com"];
+const FAMILIES: [&str; 2] = [".push.apple.com", ".notify.windows.com"];
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<Status>(|view, _| {
+        let push = devices::own(view, view.caller)?.push;
+        let public_key = BASE64.encode(view.app.keys.push.public_key());
+        let subscribed = push.is_some();
+        let mut wanted = push.map(|push| push.wanted).unwrap_or_default();
+        wanted.kinds = wanted.kinds.or(subscribed.then(|| Kind::ALL.into()));
+        Ok(Subscribed { public_key, subscribed, wanted })
+    });
+    routes.write::<Subscribe>(subscribe);
+    routes.write::<Kinds>(|tx, wanted| {
+        let Paired { session, push: Some(push), .. } = devices::own(tx, tx.caller)? else { return Err(off()) };
+        change(tx, session.id, Some(Subscription { wanted, ..push }))
+    });
+    routes.write::<Unsubscribe>(|tx, _| {
+        let id = devices::own(tx, tx.caller)?.session.id;
+        change(tx, id, None)
+    });
+    routes.call::<Test, _>(|Ctx { app, caller, .. }, _| async move {
+        let paired = app.read(|view| devices::own(view, caller))?;
+        let body = "Notifications are connected".into();
+        let connected = Label::Connected;
+        send(app, &paired, &note(None, "test".into(), body, Some(connected), None)).await?;
+        Ok(DONE)
+    });
+}
+
+fn off() -> Error {
+    Error::Refused("Turn on the notifications of this device first.".into())
+}
+
+fn change(tx: &mut Tx, id: SessionId, push: Option<Subscription>) -> Result<Done> {
+    tx.edit::<Paired>(id, |paired| paired.push = push)?;
+    Ok(DONE)
+}
+
+fn subscribe(tx: &mut Tx, push: Subscription) -> Result<Done> {
+    let paired = devices::own(tx, tx.caller)?;
+    if let Some(home) = group::notified_by(tx, tx.app, &paired)? {
+        refuse!("notifications of this device come through {home}, the machine it was paired with: enable them there");
+    }
+    let own = paired.session.id;
+    let known = push.endpoint.parse::<Uri>().ok().filter(|to| {
+        let bare = to.authority().is_some_and(|authority| Some(authority.as_str()) == to.host());
+        let service = to.host().unwrap_or_default();
+        let known = SERVICES.contains(&service) || FAMILIES.iter().any(|family| service.ends_with(family));
+        to.scheme_str() == Some("https") && bare && known
+    });
+    if known.is_none() || push.endpoint.len() > 4096 {
+        let services = "an Apple, Google, Mozilla or Windows push service";
+        return Err(Error::Invalid(format!("push.subscribe endpoint must use HTTPS on {services}")));
+    }
+    for (name, key, size) in [("p256dh", &push.keys.p256dh, 65), ("auth", &push.keys.auth, 16)] {
+        if BASE64.decode(key).map_or(0, |key| key.len()) != size {
+            return Err(Error::Invalid(format!("push.subscribe keys.{name} must be a {size}-byte base64url key")));
+        }
+    }
+    seal::seal(&push.keys, b"")
+        .map_err(|_| Error::Invalid("push.subscribe keys.p256dh must be a valid P-256 public key".into()))?;
+    // The same browser under a new link: the old device is not there any more.
+    let same = "WHERE data ->> '$.push.endpoint' = ?1";
+    for before in tx.rows::<Paired>(same, [&push.endpoint])? {
+        change(tx, before.id(), None)?;
+    }
+    change(tx, own, Some(push))?;
+    let paired = tx.get::<Paired>(own)?;
+    group::subscribed(tx, &paired)?;
+    Ok(DONE)
+}
+
+/// Something to tell, until it is handed over.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct News {
+    /// None for what is about no conversation.
+    thread_id: Option<ThreadId>,
+    at: Time,
+    /// Without its title and its count, which can change until it leaves.
+    note: Notification,
+    /// Somebody has to answer.
+    urgent: bool,
+    /// Whoever hears of these kinds has already heard enough.
+    covered: Vec<Kind>,
+}
+
+fn note(
+    thread_id: Option<ThreadId>,
+    tag: String,
+    body: String,
+    label: Option<Label>,
+    kind: Option<Kind>,
+) -> Notification {
+    Notification { title: "Boite".into(), body, thread_id, tag, label, values: None, kind, badge: None, core: None }
+}
+
+pub fn permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
+    let target = ["command", "file_path", "path", "url", "pattern"]
+        .into_iter()
+        .find_map(|name| asked.input[name].as_str().filter(|target| !target.trim().is_empty()));
+    let what = match (&asked.description, target) {
+        (Some(description), _) => description.clone(),
+        (None, Some(target)) => format!("{}: {target}", asked.tool_name),
+        (None, None) => asked.tool_name.clone(),
+    };
+    request(tx, asked.thread_id, asked.id.to_string(), &what, Kind::Approvals)
+}
+
+pub fn question(tx: &mut Tx, asked: &Question) -> Result<()> {
+    request(tx, asked.thread_id, asked.id.to_string(), &asked.text, kind(asked))
+}
+
+/// Only that somebody is wanted.
+pub fn secret(tx: &mut Tx, asked: &SecretRequest) -> Result<()> {
+    request(tx, asked.thread_id, asked.id.to_string(), "", Kind::Questions)
+}
+
+/// An agent wants to look at the window of a program.
+pub fn capture(tx: &mut Tx, thread: ThreadId, asked: &windows::Ask) -> Result<()> {
+    let what = format!("Wants to capture {}", asked.process);
+    request(tx, thread, asked.request_id.to_string(), &what, Kind::Approvals)
+}
+
+/// A card that applies a change is an approval, whether its agent waits for it or not.
+fn kind(asked: &Question) -> Kind {
+    let changes = matches!(asked.setting, Some(SettingAsk::Change { .. })) || asked.model_switch == Some(true);
+    if changes || asked.agent_setting.is_some() || asked.mail_access.is_some() {
+        Kind::Approvals
+    } else if asked.r#async == Some(true) && asked.decision.is_none() && asked.setting.is_none() {
+        Kind::Optional
+    } else {
+        Kind::Questions
+    }
+}
+
+fn request(tx: &mut Tx, thread: ThreadId, id: String, what: &str, kind: Kind) -> Result<()> {
+    let (body, label) = match excerpt(what) {
+        empty if empty.is_empty() => ("Needs your answer".into(), Some(Label::NeedsYou)),
+        body => (body, None),
+    };
+    let note = note(Some(thread), format!("request-{id}"), body, label, Some(kind));
+    tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: true, covered: vec![] })
+}
+
+/// A plan is nearly used up.
+pub fn limit(tx: &mut Tx, alert: &QuotaAlert) -> Result<()> {
+    let percent = (100.0 - alert.window.used_percent).floor().max(0.0) as u32;
+    let (name, label) = match alert.period {
+        Period::Weekly => ("Weekly", Label::LimitWeekly),
+        Period::FiveHour => ("5-hour", Label::LimitFiveHour),
+    };
+    let (tag, body) =
+        (format!("limit-{}-{}", alert.account_id, alert.window.id), format!("{name} limit: {percent}% left"));
+    let note = Notification {
+        title: limits::title(alert),
+        values: Some(Values { percent: percent.to_string() }),
+        ..note(None, tag, body, Some(label), Some(Kind::Limits))
+    };
+    tell(tx, News { thread_id: None, at: tx.now, note, urgent: true, covered: vec![] })
+}
+
+/// A turn is over. A stop is the person's own doing, and the result of a helper is for the agent that asked.
+pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    let (thread, id) = (turn.thread_id, turn.id);
+    let failed = turn.status == TurnStatus::Error;
+    let about = tx.get::<Thread>(thread)?;
+    if !(failed || turn.status == TurnStatus::Done)
+        || turns::is_upkeep(turn)
+        || team::is_child(tx, &about)?
+        || !failed && team::is_awaiting(tx, thread)?
+        || !is_heard(tx)?
+    {
+        return Ok(());
+    }
+    let (body, label, kind, covered) = if failed {
+        // Its own words are often those of a program.
+        ("The agent encountered an error".into(), Some(Label::Failed), Kind::Errors, vec![])
+    } else {
+        let open = asks::questions(tx, Some(thread))?;
+        let covered = open.iter().filter(|asked| asked.turn_id == id).map(kind).collect();
+        let said = "SELECT head ->> 'text' FROM messages JOIN parts ON message = messages.seq WHERE turn = ?1
+            AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text' ORDER BY messages.seq DESC, idx DESC";
+        let said = tx.all(said, [id], |row| row.get::<_, String>(0))?;
+        let last = said.iter().map(|said| excerpt(said)).find(|said| !said.is_empty());
+        let label = last.is_none().then_some(Label::Done);
+        // The words of a mochi are for its person, where a conversation only says that it is done.
+        let is_direct = last.is_some() && about.agent_session_id.is_some();
+        let kind = if is_direct { Kind::Direct } else { Kind::Finished };
+        (last.unwrap_or_else(|| "Done".into()), label, kind, covered)
+    };
+    let note = note(Some(thread), format!("turn-{id}"), body, label, Some(kind));
+    tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: false, covered })
+}
+
+fn is_heard(tx: &Tx) -> Result<bool> {
+    let here = tx.one::<i64>("SELECT 1 FROM sessions WHERE data ->> 'push' IS NOT NULL LIMIT 1", [])?;
+    Ok(here.is_some() || !group::away(tx, tx.app)?.is_empty())
+}
+
+fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
+    if is_heard(tx)? {
+        let about = news.thread_id.map(|thread| tx.get::<Thread>(thread)).transpose()?;
+        if about.is_some_and(|thread| thread.is_private()) {
+            // A device keeps what it showed for longer than such a conversation lasts.
+            let label = if news.note.kind == Some(Kind::Finished) { Label::Done } else { Label::NeedsYou };
+            news.note.body = "Incognito conversation".into();
+            news.note.label.get_or_insert(label);
+        }
+        tx.insert("INSERT INTO news (data) VALUES (?1)", [serde_json::to_string(&news)?])?;
+        tx.then(|app| app.news.notify_one());
+    }
+    Ok(())
+}
+
+/// Hands over what is due, whenever there is news or a look at a conversation is over.
+pub fn start(app: &'static App) {
+    tokio::spawn(async move {
+        loop {
+            let next = hand_over(app).unwrap_or_else(|error| {
+                log!("notifications: {error:?}");
+                None
+            });
+            tokio::select! {
+                () = app.news.notified() => {}
+                () = sleep(next.map_or_else(Default::default, |next| next - Time::now())), if next.is_some() => {}
+            }
+        }
+    });
+}
+
+/// Gives the moment to look again, if somebody looks at a conversation that has news.
+fn hand_over(app: &'static App) -> Result<Option<Time>> {
+    if app.read(|view| view.one::<i64>("SELECT 1 FROM news LIMIT 1", []))?.is_none() {
+        return Ok(None);
+    }
+    let (due, through, next) = app.write(|tx| {
+        let mut next: Option<Time> = None;
+        let (mut due, mut through) = (vec![], vec![]);
+        let read = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?));
+        for (seq, news) in tx.all("SELECT seq, data FROM news ORDER BY seq", [], read)? {
+            let news: News = serde_json::from_str(&news)?;
+            let looks: Vec<_> =
+                news.thread_id.map_or_else(Vec::new, |thread| tx.app.hub.lock().looking(thread).collect());
+            if let Some(until) = looks.iter().map(|(_, until)| *until).max().filter(|_| !news.urgent) {
+                next = Some(next.map_or(until, |next| next.min(until)));
+                continue;
+            }
+            tx.execute("DELETE FROM news WHERE seq = ?1", [seq])?;
+            let note = match news.thread_id {
+                None => news.note,
+                Some(id) => {
+                    let Some(thread) = tx.find::<Thread>(id)? else { continue };
+                    let title = if thread.is_private() { news.note.title } else { words::start(&thread.title, 200) };
+                    Notification { title, badge: Some(badge(tx, Some(id))?), ..news.note }
+                }
+            };
+            for paired in tx.rows::<Paired>("WHERE data ->> 'push' IS NOT NULL", [])? {
+                let looks = looks.iter().any(|(who, _)| devices::is(*who, paired.id()));
+                let wants = paired.push.as_ref().is_some_and(|push| wants(&push.wanted, note.kind, &news.covered));
+                if wants && !looks {
+                    due.push((paired, note.clone()));
+                }
+            }
+            for away in group::away(tx, tx.app)? {
+                if !looks.iter().any(|(who, _)| devices::is(*who, away.paired.id())) {
+                    through.push((away, note.clone(), news.covered.clone()));
+                }
+            }
+        }
+        Ok((due, through, next))
+    })?;
+    for (away, note, covered) in through {
+        tokio::spawn(group::forward(app, away, note, covered));
+    }
+    for (paired, note) in due {
+        tokio::spawn(async move { send(app, &paired, &note).await });
+    }
+    Ok(next)
+}
+
+/// News of another machine for a device of this one: whether it is subscribed. Its icon counts what waits at both.
+pub fn relayed(app: &'static App, from: &str, paired: Paired, note: Notification, covered: &[Kind]) -> Result<bool> {
+    let Some(push) = &paired.push else { return Ok(false) };
+    if wants(&push.wanted, note.kind, covered) {
+        let badge = note.badge.unwrap_or_default() + app.read(|view| badge(view, None))?;
+        // It never takes the place of news of this machine.
+        let tag = format!("{}:{}", &from[..16], note.tag);
+        let note = Notification { tag, badge: Some(badge), core: Some(from.into()), ..note };
+        tokio::spawn(async move { send(app, &paired, &note).await });
+    }
+    Ok(true)
+}
+
+/// How many conversations wait for the person, this one with them if there is one.
+fn badge(db: &Db, thread: Option<ThreadId>) -> Result<u32> {
+    let sql = "SELECT count(*) FROM threads WHERE NOT archived AND (id = ?1 OR data ->> 'unread'
+        OR data ->> 'status' = 'waiting' OR id IN (SELECT thread FROM questions))";
+    Ok(db.one(sql, [thread])?.unwrap_or_default())
+}
+
+fn wants(wanted: &Wanted, kind: Option<Kind>, covered: &[Kind]) -> bool {
+    if covered.iter().any(|other| wants(wanted, Some(*other), &[])) {
+        return false;
+    }
+    let Some(kind) = kind else { return true };
+    match (&wanted.phone_kinds, &wanted.kinds) {
+        (Some(kinds), _) => kinds.contains(&kind),
+        (None, Some(kinds)) => kinds.contains(&kind.wide()),
+        (None, None) => true,
+    }
+}
+
+async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result<()> {
+    let Some(push) = &paired.push else { return Err(off()) };
+    policy::check(Rule::NetworkPush)?;
+    let service: Uri = push.endpoint.parse()?;
+    let service = service.host().unwrap_or_default();
+    let owner = app.read(|view| settings(view))?.public_url;
+    let owner = owner.as_ref().map_or("https://github.com/mtsu-dev/boite", |own| &own.0);
+    let core = note.core.clone().or_else(|| paired.has_key().then(|| app.keys.id.clone()));
+    let sealed = seal::seal(&push.keys, &serde_json::to_vec(&Notification { core, ..note.clone() })?)?;
+    let request = Request::post(&push.endpoint)
+        .header(AUTHORIZATION, seal::sign(&app.keys.push, &format!("https://{service}"), owner)?)
+        .header(CONTENT_ENCODING, "aes128gcm")
+        .header(CONTENT_TYPE, "application/octet-stream")
+        .header("ttl", "300")
+        .header("urgency", "normal")
+        // It takes the place of an older one about the same thing that still waits there.
+        .header("topic", &BASE64.encode(digest(&SHA256, note.tag.as_bytes()))[..32])
+        .body(sealed)?;
+    let status = match web::send(request).await {
+        Ok(answer) if answer.status().is_success() => return Ok(()),
+        Ok(answer) => Some(answer.status()),
+        Err(_) => None,
+    };
+    let id = paired.id();
+    if matches!(status, Some(StatusCode::NOT_FOUND | StatusCode::GONE)) {
+        app.write(|tx| {
+            let now = tx.find::<Paired>(id)?.and_then(|paired| paired.push);
+            let same = now.is_some_and(|now| now.endpoint == push.endpoint);
+            if same { change(tx, id, None).map(drop) } else { Ok(()) }
+        })?;
+    }
+    // Nothing else: the rest of the address is the device's own, and an error can hold it.
+    let why = status.map_or_else(|| "it did not answer".into(), |status| status.as_u16().to_string());
+    let message = format!("A notification for {id} by {service} failed: {why}");
+    story::told(Level::Warn, "push", "push.failed", message, serde_json::Value::Null);
+    refuse!("The notification could not be delivered: {why}.")
+}

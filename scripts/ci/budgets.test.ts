@@ -23,6 +23,7 @@ test('measures all emitted core JavaScript including workers and lazy chunks, ex
   const core = join(root, 'packages', 'core', 'dist');
   mkdirSync(join(core, 'workers'), { recursive: true });
   const html = '<script type="module" crossorigin src="./assets/index-A1.js"></script>';
+  writeFileSync(join(root, 'package.json'), '{}');
   writeFileSync(join(ui, 'index.html'), html);
   writeFileSync(join(ui, 'assets', 'index-A1.js'), 'x'.repeat(100));
   writeFileSync(join(ui, 'assets', 'index-A1.js.br'), 'x'.repeat(40));
@@ -34,11 +35,28 @@ test('measures all emitted core JavaScript including workers and lazy chunks, ex
   writeFileSync(join(core, 'workers', 'guard-worker.js'), 'x'.repeat(25));
   writeFileSync(join(core, 'main.js.map'), 'x'.repeat(300));
   writeFileSync(join(core, 'boite-core.exe'), 'x'.repeat(10_000));
-  expect(measure(root)).toEqual({ uiEntryChunk: 100, uiDist: html.length + 130, coreBundle: 70, coreJavaScript: 240 });
+  expect(measure(root)).toEqual({ uiEntryChunk: 100, uiDist: html.length + 130, coreBundle: 70, coreJavaScript: 240, coreProgram: 0 });
+
+  writeFileSync(join(root, 'package.json'), '{"boite":{"core":"rust"}}');
+  writeFileSync(join(core, 'boite-core'), 'x'.repeat(9_000));
+  expect(measure(root)).toEqual({ uiEntryChunk: 100, uiDist: html.length + 130, coreBundle: 0, coreJavaScript: 0, coreProgram: 9_000 });
 });
 
-const base: Sizes = { uiEntryChunk: 500_000, uiDist: 5_000_000, coreBundle: 1_000_000, coreJavaScript: 4_000_000 };
+const base: Sizes = { uiEntryChunk: 500_000, uiDist: 5_000_000, coreBundle: 1_000_000, coreJavaScript: 4_000_000, coreProgram: 0 };
 const reference = { sizes: base, source: '`a1b2c3d4` (main bundle-sizes artifact)' };
+
+test('the first program is compared with no script, and the UI still is', () => {
+  const head = { ...base, coreBundle: 0, coreJavaScript: 0, coreProgram: 40_000_000 };
+  const limit = { sizes: ceiling(base), source: 'v2.0.0' };
+  const verdict = judge(head, reference, limit, undefined);
+  expect(verdict.errors).toEqual([]);
+  expect(verdict.report).toContain('| coreProgram | 40,000,000 | n/a | n/a | n/a |');
+  expect(verdict.report).not.toContain('coreBundle');
+  const [error] = judge({ ...head, uiDist: base.uiDist + 50_000 }, reference, limit, undefined).errors;
+  expect(error).toContain('uiDist +50,000');
+  const grown = judge({ ...head, coreProgram: 41_000_000 }, { ...reference, sizes: head }, undefined, undefined);
+  expect(grown.errors[0]).toContain('coreProgram +1,000,000');
+});
 
 test('growth up to 0.1 % passes without a reason, more needs one in the body', () => {
   expect(judge({ ...base, uiDist: base.uiDist + 5_000 }, reference, undefined, undefined).errors).toEqual([]);
@@ -53,7 +71,7 @@ test('growth up to 0.1 % passes without a reason, more needs one in the body', (
 
 test('the ceiling is the published build plus 2 %, and a reason does not lift it', () => {
   const limit = { sizes: ceiling(base), source: 'v2.0.0-nightly.20261018.2 at `0011aabb`' };
-  expect(limit.sizes).toEqual({ uiEntryChunk: 510_000, uiDist: 5_100_000, coreBundle: 1_020_000, coreJavaScript: 4_080_000 });
+  expect(limit.sizes).toEqual({ uiEntryChunk: 510_000, uiDist: 5_100_000, coreBundle: 1_020_000, coreJavaScript: 4_080_000, coreProgram: 0 });
   expect(judge({ ...base, uiDist: 5_100_000 }, reference, limit, 'reason').errors).toEqual([]);
   expect(judge({ ...base, uiDist: 5_100_001 }, reference, limit, 'reason').errors).toEqual([
     'uiDist: 5,100,001 bytes, above its 5,100,000-byte ceiling (v2.0.0-nightly.20261018.2 at `0011aabb` plus 2 %). Shrink the change; the ceiling rises only when a nightly or a release is published.',

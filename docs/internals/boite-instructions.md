@@ -11,7 +11,10 @@ editable. The core builds prompts from these defaults and the Settings card
 reads the same list, so the two never part. Adding a block means adding it
 there, placing it in the core with `boiteInstruction(edits, id)` under the
 condition that already decides whether it is sent, and giving it a label in
-`lib/strings/<language>/boiteInstructions.ts`.
+`lib/strings/<language>/boiteInstructions.ts`. [The Rust core](rust.md) reads the
+editable blocks from `crates/core/src/guide/blocks.txt`: a new one, and each change
+of a text, goes there too, and `instruction-blocks.test.ts` of the UI fails until
+it does.
 
 | Group | Where it is written | Blocks |
 | --- | --- | --- |

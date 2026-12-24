@@ -7,7 +7,8 @@
 # Only this install's executable or the Bun PID in core.json running its
 # entry bundle is touched. Accepting the install prompt requests a restart
 # handoff. Silent installs and cores without handoff support require idle
-# admission. Uninstall requests ordinary shutdown.
+# admission. Uninstall requests ordinary shutdown. The other commands of the
+# program run from the same file: they get time to end, once the core is gone.
 
 # installer-hooks.test.ts names a file here to learn which scripts ran; a
 # trace that cannot be written never stops the script.
@@ -51,25 +52,48 @@ function Test-BunCore($process, $core) {
     [IO.Path]::GetFullPath($arguments[$dataIndex + 1]) -ieq [IO.Path]::GetFullPath($env:BOITE_STOP_DIR)
 }
 
-function Get-Cores {
+# The program of the Rust core is also the command line of its agents, what
+# listens to a dictation and the trial of an update. Each of those begins with
+# a word, where a core has an option, `core` or the path of its bundle. A
+# command line that cannot be read counts as a core.
+function Test-Command($process, $core) {
+  if (($core -and [int]$process.ProcessId -eq [int]$core.pid) -or !$process.CommandLine) { return $false }
+  $arguments = [BoiteStopArgv]::Parse($process.CommandLine)
+  return $arguments.Length -gt 1 -and $arguments[1] -cmatch '^[a-z][a-z-]*$' -and @('core', 'change') -notcontains $arguments[1]
+}
+
+function Get-Running([bool]$commands) {
   $core = $null
   try { $core = Get-Content -Raw -LiteralPath (Join-Path $env:BOITE_STOP_DIR 'core.json') -ErrorAction Stop | ConvertFrom-Json } catch {}
   @(Get-CimInstance Win32_Process -Filter "Name='boite-core.exe' OR Name='bun.exe'" -ErrorAction Stop |
-    Where-Object { $_.ExecutablePath -and (([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $exe) -or
-      ($_.Name -ieq 'bun.exe' -and (Test-BunCore $_ $core))) } |
+    Where-Object { $_.ExecutablePath -and
+      (([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $exe -and (Test-Command $_ $core) -eq $commands) -or
+      (!$commands -and $_.Name -ieq 'bun.exe' -and (Test-BunCore $_ $core))) } |
     ForEach-Object { [int]$_.ProcessId })
 }
+
+function Get-Cores { Get-Running $false }
 
 function Wait-Cores([int]$seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Cores).Count -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
 }
 
+# They hold the file: ten seconds to end by themselves, as those of an agent do
+# when its core stops it, then they are ended.
+function Stop-Commands {
+  foreach ($seconds in 10, 5) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Running $true).Count -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    foreach ($id in (Get-Running $true)) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+  }
+}
+
 try { $running = Get-Cores } catch {
   Write-Output 'Boite could not identify its running core. No files were replaced.'
   exit 2
 }
-if ($running.Count -eq 0) { exit 0 }
+if ($running.Count -eq 0) { Stop-Commands; exit 0 }
 
 if ($env:BOITE_STOP_IDLE -eq '1') {
   try {
@@ -95,6 +119,7 @@ if ($env:BOITE_STOP_IDLE -eq '1') {
     if ($response.StatusCode -ne 202 -or $ack.ok -ne $true -or $ack.pid -ne $core.pid) { throw 'update admission must acknowledge the expected core pid' }
     Wait-Cores $exitSeconds
     if ((Get-Cores).Count -gt 0) { throw 'the admitted core did not exit' }
+    Stop-Commands
     exit 0
   } catch {
     Write-Output 'Boite could not confirm safe update admission and core exit. Let its work finish, then retry installation.'
@@ -117,4 +142,5 @@ Wait-Cores 15
 foreach ($id in (Get-Cores)) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
 Wait-Cores 5
 if ((Get-Cores).Count -gt 0) { exit 2 }
+Stop-Commands
 exit 0
