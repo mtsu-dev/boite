@@ -752,6 +752,37 @@ describe('WsClient', () => {
     } finally { client.close(); vi.useRealTimers(); }
   });
 
+  test.each([false, true])('a page return while a machine is being connected does not fail that connection: it ends as the new socket does (hello already sent: %s)', async (sent) => {
+    const { client, sockets } = withSockets('http://127.0.0.1:8777', 'key');
+    const outcome = (connecting: Promise<CoreInfo>) => connecting.then((core) => core.pid, (error: Error) => error.message);
+    const connecting = outcome(client.connect());
+    const first = take(sockets, 0);
+    if (sent) first.open();
+    // The browser hid the page and showed it again: the socket out may be dead, so another one opens.
+    void client.resume().catch(() => undefined);
+    expect([sockets.length, first.closed]).toEqual([2, true]);
+    const second = take(sockets, 1);
+    second.open();
+    second.receive({ id: second.frame(0).id, result: { core: CORE, principal: 'owner' } });
+    expect(await connecting).toBe(CORE.pid);
+    client.close();
+
+    // Refused or closed after such a return, the connection still says so.
+    const refused = withSockets('http://127.0.0.1:8777', 'key');
+    const ending = outcome(refused.client.connect());
+    void refused.client.resume().catch(() => undefined);
+    const last = take(refused.sockets, 1);
+    last.open();
+    last.receive({ id: last.frame(0).id, error: { code: RpcErrorCode.Unauthorized, message: 'wrong key' } });
+    expect(await ending).toBe('wrong key');
+    refused.client.close();
+    const closed = withSockets('http://127.0.0.1:8777', 'key');
+    const stopping = outcome(closed.client.connect());
+    void closed.client.resume().catch(() => undefined);
+    closed.client.close();
+    expect(await stopping).toBe('connection replaced');
+  });
+
   test('resuming on a socket that answers keeps it, and the call it carries', async () => {
     const { client, sockets } = withSockets('https://core.test', 'session');
     const states: string[] = [];
