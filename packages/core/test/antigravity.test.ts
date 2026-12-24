@@ -282,7 +282,7 @@ test('a Gemini thread whose limit names no date resumes at the reset Google repo
   const google = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (url: string | URL | Request, options?: RequestInit) => {
     const address = String(url instanceof Request ? url.url : url);
     if (address === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'resume-access', expires_in: 3600 });
-    if (!address.includes('cloudcode-pa.googleapis.com')) return real(url, options);
+    if (!['cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com'].includes(new URL(address).hostname)) return real(url, options);
     if (!address.endsWith(':retrieveUserQuotaSummary')) return new Response('', { status: 404 });
     const groups = [{ displayName: 'Claude and GPT', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.9 }] }];
     // The Gemini groups go to the agent alone: the retired hub client gets an answer without them (#1690).
