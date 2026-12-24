@@ -311,6 +311,13 @@ impl Core {
         self.ended().await;
     }
 
+    /// Ends the Boite before this one as an update does. It cuts what is under way, for the next one to go on with.
+    pub async fn hand_over(self) {
+        let path = format!("/shutdown-for-update?pid={}", self.pid());
+        assert!(order(&self.url, &self.token, &path), "it leaves for the next one");
+        self.ended().await;
+    }
+
     /// It was told to end, and does.
     pub async fn ended(mut self) {
         self.wait().await;
@@ -346,9 +353,14 @@ fn accepted<M: Method>(answer: Result<M::Answer, Problem>) -> M::Answer {
 }
 
 pub fn shut_down(url: &str, token: &str) -> bool {
+    order(url, token, "/shutdown")
+}
+
+/// Has a core do what is asked for at a path, and says whether it takes the order.
+fn order(url: &str, token: &str, path: &str) -> bool {
     let Ok(mut stream) = TcpStream::connect(url.trim_start_matches("http://")) else { return false };
     let request = format!(
-        "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
     );
     let mut answer = [0; 12];
     // One that is stuck as it closes takes the connection, and never answers.

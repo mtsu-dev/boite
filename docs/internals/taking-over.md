@@ -56,7 +56,6 @@ Those of a conversation, whose key ends with its id:
 | `background-loss:` with a `retryFingerprint` | the person had cut that prompt out again |
 | `delegation-composer-result:`, `delegation-follow-up-end:`, `delegation-episode:`, `delegation-turns:` | how much a team may still start for one request, and whose result was on the way: counted anew, and a result that was never told is told |
 | `delegation-retiring:` | a child that was done and only waited for its watches: this core sees the same by itself |
-| `delegation-restart-cut` | `restart-handoff` names the same turns, and is read |
 | `remote-retiring:` | children on another machine that it had never named, of a parent that is deleted. They end there by themselves, and stay in the list there |
 | `remote-delegation-reports:` | what the other machine was to hear: it hears how the child stands now |
 | `history-start:` | read for the conversation of a mochi, which is the only one that has more than one beginning |

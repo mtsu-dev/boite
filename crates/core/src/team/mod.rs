@@ -183,9 +183,14 @@ fn put_config(tx: &mut Tx, root: ThreadId, config: &Config) -> Result<()> {
     contacts::team_changed(tx, root)
 }
 
-/// Takes over what a conversation of the core before this one has as a parent, and as a child.
+/// Takes over what a conversation of the core before this one has as a parent, and as a child. Its team waits still if a
+/// child that came in first had it [wait](cut).
 pub fn take_over(tx: &mut Tx, id: ThreadId, config: Option<Config>, given: Option<Given>) -> Result<()> {
+    let waits = paused(tx, id)?.is_some_and(|(by, _)| by == PauseOrigin::Restart);
     config.map_or(Ok(()), |config| config.put(tx, id))?;
+    if waits {
+        pause::pause(tx, id, PauseOrigin::Restart)?;
+    }
     given.map_or(Ok(()), |given| given.put(tx, id))
 }
 

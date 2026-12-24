@@ -45,7 +45,7 @@ impl Before {
     }
 
     /// Something happened there last so long ago.
-    fn ended(&self, ago: i64) {
+    pub(super) fn ended(&self, ago: i64) {
         let sql = "INSERT INTO events (ts, type, version, payload) VALUES (?1, 'x', 1, '{}')";
         self.db.execute("DELETE FROM events", []).unwrap();
         self.db.execute(sql, [Time::now().0 - ago]).unwrap();
@@ -144,6 +144,8 @@ async fn what_was_under_way_goes_on() {
     soon("the draft is a conversation", async || core.threads().await.len() == 5).await;
     let resumed = until(&core, cut, "the turn that was cut is taken up", done(2)).await;
     assert_eq!((resumed[0].id, resumed[1].status), (was, TurnStatus::Done));
+    assert_eq!((resumed[0].status, &resumed[0].error), (TurnStatus::Stopped, &None), "that is no failure");
+    assert!(super::handed::shows(&core, cut, "Resumed after a restart").await);
     let looped = until(&core, again, "the loop goes on", done(2)).await;
     assert_eq!(looped[1].status, TurnStatus::Done);
     let said = core.last_words(again).await;

@@ -206,6 +206,7 @@ pub fn after_cut(tx: &mut Tx, turn: &Turn, again: Again, why: &str) -> Result<()
     match again {
         Again::IfAsked => Ok(()),
         Again::AfterCrash => go_on_after(tx, turn, Cause::Crash),
+        Again::HandedOver => go_on_after(tx, turn, Cause::Restart),
         Again::AfterError => {
             let failed = turn.clone();
             tx.then(move |app| drop(tokio::spawn(look_for_folder(app, failed))));

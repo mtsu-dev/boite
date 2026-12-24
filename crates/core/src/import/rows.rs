@@ -71,11 +71,35 @@ pub fn threads(mode: Mode) -> String {
 pub const TRASH: &str = "SELECT json_array(thread_id, root_id, deleted_at, json(iif(archived, 'true', 'false')))
     FROM thread_deletions";
 
+/// The turns that it stopped itself as it left for the next one, unless one that is no older than `?1` took them up
+/// already. A subagent is named apart, and goes on if nothing else happened to it and its team may work.
+pub const CUT: &str = "
+    SELECT json_array(cut.thread, turns.id, cut.was) FROM (
+        SELECT one.value ->> 'threadId' AS thread, one.value ->> 'turnId' AS turn, one.value ->> 'was' AS was
+        FROM settings, json_each(settings.value, '$.turns') AS one
+        WHERE settings.key = 'restart-handoff' AND settings.value ->> 'at' > ?1
+          AND one.value ->> 'admittedTurnId' IS NULL AND one.value ->> 'composerOnly' IS NULL
+          AND one.value ->> 'queuedInput' IS NULL
+      UNION SELECT child.id, one.value ->> 'turnId', 'running'
+        FROM settings, json_each(settings.value) AS one JOIN threads AS child ON child.id = one.value ->> 'childId'
+        LEFT JOIN threads AS root ON root.id = child.parent_thread_id
+        LEFT JOIN settings AS config ON config.key = 'delegation:' || root.id
+        WHERE settings.key = 'delegation-restart-cut' AND NOT child.archived
+          AND (child.parent_thread_id IS NULL OR NOT root.archived
+            AND coalesce(config.value ->> 'enabled', 1) AND NOT coalesce(config.value ->> 'paused', 0))
+          AND one.value ->> 'turnId' = (SELECT id FROM turns WHERE thread_id = child.id ORDER BY rowid DESC LIMIT 1)
+          AND (SELECT status FROM turns WHERE id = one.value ->> 'turnId') = 'stopped'
+    ) AS cut JOIN turns ON turns.id = cut.turn
+    WHERE NOT stop_requested AND json_type(execution, '$.queuedInputSession') IS NULL
+      AND NOT coalesce(execution ->> 'queuedInputInterrupted', 0)";
+
 /// The conversations with something under way, which go on as soon as they are here. A mochi may begin a turn any time.
 pub const UNDER_WAY: &str = "
     SELECT json_quote(thread_id) FROM turns WHERE status IN ('queued', 'running')
     UNION SELECT json_quote(one.value ->> 'threadId') FROM settings, json_each(settings.value, '$.turns') AS one
       WHERE settings.key = 'restart-handoff'
+    UNION SELECT json_quote(one.value ->> 'childId') FROM settings, json_each(settings.value) AS one
+      WHERE settings.key = 'delegation-restart-cut'
     UNION SELECT json_quote(id) FROM threads WHERE agent_session_id IS NOT NULL
     UNION SELECT json_quote(substr(key, 10)) FROM settings
       WHERE key LIKE 'activity:thr%' AND value LIKE '%\"active\"%'

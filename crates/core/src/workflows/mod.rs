@@ -33,6 +33,7 @@ use crate::{
     router::Routes,
     store::{Db, Row, Tx},
     team::{self, far},
+    timers::{self, Timer},
     turns,
 };
 use advance::{Act, End, executions};
@@ -231,8 +232,21 @@ fn go_on(tx: &mut Tx, mut run: Run, is_recent: bool) -> Result<()> {
 
 /// The runs that a conversation started in the core before this one go on, once it is here with all who work on them.
 pub fn came_in(tx: &mut Tx, root: ThreadId, is_recent: bool) -> Result<()> {
-    let runs = tx.rows::<Run>("WHERE thread = ?1 AND state = 'running'", [root])?;
-    runs.into_iter().try_for_each(|run| go_on(tx, run, is_recent))
+    for run in tx.rows::<Run>("WHERE thread = ?1 AND state = 'running'", [root])? {
+        let steps = run.nodes.iter().flat_map(|node| &node.instances);
+        let at_work = steps.filter(|one| one.status == StepStatus::Running).filter_map(|one| one.thread_id);
+        let at_work = at_work.collect::<Vec<_>>();
+        go_on(tx, run, is_recent)?;
+        at_work.into_iter().try_for_each(|step| counts(tx, step))?;
+    }
+    Ok(())
+}
+
+/// The turn of a step that was over before its run could hear of it is looked at now.
+fn counts(tx: &mut Tx, step: ThreadId) -> Result<()> {
+    let is_over = tx.find::<Thread>(step)?.is_some_and(|thread| thread.retry.is_none()) && turns::is_free(tx, step)?;
+    let last = if is_over { turns::last_work(tx, step)? } else { None };
+    last.map_or(Ok(()), |turn| timers::set(tx, &Timer::Result(turn.id), tx.now))
 }
 
 /// Takes over a run of the core before this one. If there is a reason `why`, it is over: nobody here works on its steps.
