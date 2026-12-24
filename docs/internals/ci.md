@@ -782,7 +782,8 @@ for it. In 20 of the 87 Windows core shards read from 2026-12-23 and 24, a test
 was held at that point, 7 to 11 minutes into the job and not always the same
 one, and some passed their time limit: `terminals.run > Stop ends the command`
 took 30.3 s instead of 0.3 s (run 51621426855, attempt 2). The Windows core
-shards therefore stop the service in their first step.
+shards and the Windows installer job therefore stop the service in their first
+step.
 
 Six fresh runners kept starting pwsh, gcc and Chrome, each emptied from memory
 first (run 51635983095, 2026-12-24). With the service left alone, the slowest
@@ -793,6 +794,13 @@ service stopped and 4 times without (run 51637680605), all green: no test was
 held at that point with it stopped, one for 4.9 s without. A test can still be
 held for some seconds in the first minute of the suite, while the first files
 load their programs from C:, and that is not this service.
+
+The installer job reaches the same moment in its installer and shell tests.
+Repeating `installer-shortcuts.test.ts` with programs emptied from memory (run
+51644306162, 2026-12-24), the two passes that met the read took 7.1 s, and
+20.8 s with three installs `had not exited after 10000 ms`, the failure of
+`main` in run 51636563916. The 109 other passes, 57 of them with the service
+stopped, all passed. The E2E shards run then too and still keep the service.
 
 ### Bundle growth
 

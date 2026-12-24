@@ -32,15 +32,19 @@ test('the Windows E2E steps keep Chrome profiles and data directories on the run
   }
 });
 
-test('the Windows core shards stop the Storage Service before anything else', () => {
+test('the Windows core shards and the installer job stop the Storage Service before anything else', () => {
   // Its read of C:'s file table held a program start for up to 45 s, not always in the same test.
-  const { jobs } = Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8')) as { jobs: Record<string, { steps: { if?: string; run?: string; 'continue-on-error'?: boolean }[] }> };
-  for (const job of ['core-windows-x64-1', 'core-windows-x64-2']) {
-    const first = jobs[job]!.steps[0]!;
-    expect(first.if).toBe("runner.os == 'Windows'");
-    expect(first.run).toContain('Set-Service StorSvc -StartupType Disabled');
-    expect(first.run).toContain('Stop-Service StorSvc');
-    expect(first['continue-on-error']).toBe(true);
+  type Step = { if?: string; run?: string; 'continue-on-error'?: boolean };
+  const first = (file: string, job: string) => {
+    const { jobs } = Bun.YAML.parse(readFileSync(join(repo, '.github/workflows', file), 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
+    return jobs[job]!.steps[0]!;
+  };
+  // Linux and macOS share the core steps.
+  expect(first('ci.yml', 'core-windows-x64-1').if).toBe("runner.os == 'Windows'");
+  for (const step of [first('ci.yml', 'core-windows-x64-1'), first('ci.yml', 'core-windows-x64-2'), first('desktop.yml', 'windows')]) {
+    expect(step.run).toContain('Set-Service StorSvc -StartupType Disabled');
+    expect(step.run).toContain('Stop-Service StorSvc');
+    expect(step['continue-on-error']).toBe(true);
   }
 });
 
