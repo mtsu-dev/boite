@@ -53,9 +53,10 @@ impl Desk {
             match self.core().attempt::<AsItIs<Threads>>(scope.clone()).await {
                 Ok(found) if wanted(&found) => return found,
                 Ok(_) => drop(self.person.core.hear::<Changed>(|_| true).await),
-                // It asked under what it knew before it heard that the other side changed it.
+                // It asked under what it knew before it heard that the other side changed it, or heard it meanwhile.
                 Err(problem) => {
-                    assert!(problem.message.contains("grantRevision"), "{problem:?}");
+                    let is_late = ["grantRevision", "changed during request"].map(|it| problem.message.contains(it));
+                    assert!(is_late.contains(&true), "{problem:?}");
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             }
