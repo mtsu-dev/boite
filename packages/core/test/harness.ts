@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OPEN_AGENT_DEFAULTS, testBuildVersion, type RpcEvents, type Settings, type Turn } from '@boite/contracts';
-import { connect } from '../src/client.ts';
+import { connect, LONGEST_PAUSE_MS } from '../src/client.ts';
 import type { CoreClient } from '../src/client.ts';
 import { Core, CORE_VERSION, type CoreOptions } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
@@ -260,9 +260,10 @@ export function rolledBackArchive(harness: TestCore, threadId: string): unknown 
  * running test on any late rejection, so a wait left behind by a failed test
  * (its predicate now reading a closed journal) would otherwise fail the next test,
  * whose own wait then fails the one after, down the whole file.
+ * One pause takes at most `LONGEST_PAUSE_MS` from the limit: CI runners stand still for seconds.
  */
 export function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
-  const started = Date.now();
+  let left = timeoutMs, seen = performance.now();
   const generation = stops;
   // Capture the waiting fixture, before the timer loses its caller's stack.
   const timeout = new Error('timed out waiting for a condition');
@@ -280,7 +281,10 @@ export function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<voi
         resolve();
         return;
       }
-      if (Date.now() - started > timeoutMs) {
+      const now = performance.now();
+      left -= Math.min(now - seen, LONGEST_PAUSE_MS);
+      seen = now;
+      if (left < 0) {
         reject(timeout);
         return;
       }

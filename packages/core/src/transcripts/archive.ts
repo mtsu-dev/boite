@@ -5,6 +5,7 @@
  */
 
 import { createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { constants, createZstdDecompress } from 'node:zlib';
 import type { TranscriptRecord } from './records.ts';
@@ -16,6 +17,15 @@ const UNZSTD = { [constants.ZSTD_d_windowLogMax]: 31 };
 /** Where a blob is filed: two levels keep a directory short. */
 export function blobPath(dir: string, sha: string, ext: string): string {
   return join(dir, sha.slice(0, 2), `${sha}.${ext}`);
+}
+
+/**
+ * Resolves once the disk has a file, waited for off this thread. Called after a rename, it keeps the new name, and a
+ * folder just made for it, without a sync of that folder: checked on ext4 and btrfs.
+ */
+export async function syncFile(path: string): Promise<void> {
+  const file = await open(path, 'r+');
+  try { await file.sync(); } finally { await file.close(); }
 }
 
 /** A file as a stream, through zstd when its name says so. A read error ends the stream it feeds. */

@@ -5,9 +5,10 @@
  * megabytes; it knows paths only, never the core.
  *
  * The archive is written beside its final name, read back whole and compared
- * by hash before it takes that name: a caller removes the provider's file only
- * after this resolves. Binary payloads go to the blob store once by the
- * SHA-256 of their bytes; a PNG or JPEG is stored as WebP when that is smaller.
+ * by hash before it takes that name, then waited for until the disk has it: a
+ * caller removes the provider's file only after this resolves. Binary payloads
+ * go to the blob store once by the SHA-256 of their bytes; a PNG or JPEG is
+ * stored as WebP when that is smaller.
  */
 
 import { createWriteStream } from 'node:fs';
@@ -15,7 +16,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { basename, dirname } from 'node:path';
 import { constants, createZstdCompress } from 'node:zlib';
-import { blobPath, lines, opened, type TranscriptSource } from './archive.ts';
+import { blobPath, lines, opened, syncFile, type TranscriptSource } from './archive.ts';
 import { ClaudeNormalizer } from './claude.ts';
 import { CodexNormalizer } from './codex.ts';
 import { capOutput, excerpt, object, sha256, type Json, type Sink, type TranscriptRecord } from './records.ts';
@@ -249,6 +250,7 @@ export class ArchiveWriter {
       await mkdir(dirname(target), { recursive: true });
       await writeFile(`${target}.partial`, shrunk.data);
       await rename(`${target}.partial`, target);
+      await syncFile(target);
     }
   }
 
@@ -262,6 +264,7 @@ export class ArchiveWriter {
       if (check.sha256 !== digest || check.lines !== this.#records) throw new Error(`${this.#temp} reads back as ${check.lines} records (${check.sha256}), ${this.#records} were written (${digest})`);
       this.#bytes = (await stat(this.#temp)).size;
       await rename(this.#temp, this.out);
+      await syncFile(this.out);
     }
     return {
       bytes: this.#bytes, recordBytes: this.#recordBytes, records: this.#records, sha256: digest, firstAt: this.#firstAt, lastAt: this.#lastAt,
