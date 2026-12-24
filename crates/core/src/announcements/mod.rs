@@ -21,7 +21,7 @@ use api::{
     announcements::{Announcement, Blocked, Channel, List, Listed, MarkRead, MarkReadParams, State, Translate},
     policy::Rule,
 };
-use hyper::{Request, StatusCode};
+use hyper::StatusCode;
 use note::Note;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -163,8 +163,7 @@ fn look(tx: &mut Tx, kept: Kept) -> Result<()> {
 }
 
 async fn fetch(source: &str) -> anyhow::Result<String> {
-    let request = Request::get(source).header("accept", "application/json").body(vec![])?;
-    let answer = web::whole(web::open(request), LIMIT, check::LARGEST).await?;
+    let answer = web::whole(web::follow(source, LIMIT), LIMIT, check::LARGEST).await?;
     ensure!(answer.status() == StatusCode::OK, "HTTP {}", answer.status().as_u16());
     Ok(String::from_utf8(answer.into_body().into())?)
 }

@@ -173,7 +173,7 @@ impl Away {
         let last = state.last_turn.as_ref();
         let (result_ref, settlement) = (super::result_ref(&thread, last), super::settlement(&thread, last));
         Ok(Child {
-            thread: Json::new(&thread),
+            thread: conversations::updated(&serde_json::to_string(&thread)?, None).0,
             profile_id: self.profile.clone(),
             task: self.task.clone(),
             result: state.result.filter(|_| last.is_some_and(|turn| turn.finished_at.is_some())),

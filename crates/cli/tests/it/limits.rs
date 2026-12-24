@@ -181,7 +181,7 @@ async fn anthropic_is_told_which_claude_code_is_here() {
     };
     let core = machine.core().await;
     look(&core).await;
-    assert_eq!(named(), "", "nobody asked the program yet");
+    assert_eq!(named(), "Boite", "nobody asked the program yet");
     core.call::<installs::Updates>(api::Refresh { refresh: true }).await;
     core.stop().await;
 

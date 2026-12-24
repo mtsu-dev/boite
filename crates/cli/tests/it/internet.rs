@@ -102,6 +102,11 @@ impl Internet {
         let from = after("range:")
             .map_or(0, |range| range.trim_start_matches("bytes=").trim_end_matches('-').parse::<usize>().unwrap());
         self.asked.lock().unwrap().push((address.clone(), from as u64));
+        // As GitHub, Meta and many firewalls do.
+        if after("user-agent:").is_none() {
+            stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await.ok()?;
+            return None;
+        }
         let is = |such: fn(&Page) -> bool| self.pages.lock().unwrap().get(&address).is_some_and(such);
         while is(|page| matches!(page, Page::Held)) {
             sleep(Duration::from_millis(20)).await;

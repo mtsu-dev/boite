@@ -121,7 +121,8 @@ Windows asks nobody to stop when there is none.
 
 `web.rs` alone opens a connection to somewhere else. The tests stand in for all
 of the internet there (`BOITE_WEB`). What is sent, and how a person turns it off,
-is in [network flows](network.md).
+is in [network flows](network.md). A request that has no other name to give says
+`User-Agent: Boite`: GitHub, Meta and many firewalls answer nobody who says none.
 
 A machine that has `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` goes by that proxy,
 but for what `NO_PROXY` names and for itself (`web/proxy.rs`). An address that
