@@ -173,6 +173,21 @@ fn a_conversation_goes_back_to_one_of_its_turns() {
 }
 
 #[test]
+fn a_person_is_asked_and_no_agent_in_their_place() {
+    let opened = |resume: Option<&str>, resume_at: Option<&str>| {
+        let (resume, resume_at) = (resume.map(String::from), resume_at.map(String::from));
+        let session = Session { resume, resume_at, ..Session::default() };
+        let mut talk = Talk(Codex::open(&session, &mut Out::default()));
+        talk.hear([answer(1, json!({}))]);
+        let (_, asked) = talk.hear([answer(2, Value::Null)]);
+        json!([asked[0]["method"], asked[0]["params"]["approvalPolicy"], asked[0]["params"]["approvalsReviewer"]])
+    };
+    assert_eq!(opened(None, None), json!(["thread/start", "on-request", "user"]));
+    assert_eq!(opened(Some("t"), None), json!(["thread/resume", "on-request", "user"]));
+    assert_eq!(opened(Some("t"), Some("u")), json!(["thread/fork", "on-request", "user"]));
+}
+
+#[test]
 fn a_conversation_opens_with_the_settings_its_codex_takes() {
     let (plain, bare) = (Session::default(), Session { bare: true, ..Session::default() });
     for (agent, has_key) in [

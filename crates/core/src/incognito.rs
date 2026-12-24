@@ -110,11 +110,15 @@ pub fn erase(app: &'static App, folder: String) {
     });
 }
 
-/// A core starts or ends: none is left. Their folders go behind the start, which waits for no agent to leave.
-pub fn sweep(app: &'static App) -> JoinHandle<()> {
+/// A core starts or ends: none is left.
+pub fn forget_all(app: &'static App) {
     if let Err(error) = app.write(threads::erase_incognito) {
         log!("incognito conversations: {error:?}");
     }
+}
+
+/// Erases their folders, behind the start, which waits for no agent to leave.
+pub fn erase_all(app: &App) -> JoinHandle<()> {
     let root = root(app);
     spawn_blocking(move || {
         if let Err(error) = host::remove_folder(&root) {

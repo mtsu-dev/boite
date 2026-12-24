@@ -132,7 +132,7 @@ impl Way {
                 let options = Options::default().with_limits(LARGEST, LARGEST);
                 // A picture is as small as it gets. Words are not, and the machine may be behind a slow line.
                 let options = match self.path == RPC {
-                    true => options.with_low_latency_compression(),
+                    true => options.with_balanced_compression(),
                     false => options.without_compression(),
                 };
                 let request = Request::builder().header(LINK, link);

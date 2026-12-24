@@ -218,3 +218,32 @@ pub fn take_over(tx: &mut Tx, Former { access, key, seq }: Former, goes_on: bool
     Talk::after(seq).put(tx, access.id)?;
     tx.put(&access)
 }
+
+/// One that answered in the Boite before this one while it was here too: whoever reads there goes on from the last cursor
+/// of there.
+pub fn again(tx: &mut Tx, Former { access, seq, .. }: &Former) -> Result<()> {
+    if tx.find::<Access>(access.id)?.is_none() {
+        return Ok(());
+    }
+    let mut talk = Talk::of(tx, access.id)?;
+    if talk.seq >= *seq {
+        return Ok(());
+    }
+    talk.seq = *seq;
+    talk.put(tx, access.id)
+}
+
+/// One that its person changed there, or whose key they did: `opens` says so.
+pub fn changed(tx: &mut Tx, former: Former, is_other: bool, opens: bool) -> Result<()> {
+    let Some(here) = tx.find::<Access>(former.access.id)? else {
+        return if is_other { take_over(tx, former, true) } else { Ok(()) };
+    };
+    let (id, talk, there) = (here.id, Talk::of(tx, here.id)?, former.access);
+    let key = if opens || !here.has_token { former.key } else { Some(tx.app.mcp.safe.remote(id)) };
+    let revision = here.revision.max(there.revision) + 1;
+    let own = if is_other { there } else { here };
+    let access = Access { revision, config_revision: Some(revision), updated_at: tx.now, ..own };
+    take_over(tx, Former { access, key, seq: 0 }, true)?;
+    // What was said over it here is still there to be read.
+    talk.put(tx, id)
+}

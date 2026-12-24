@@ -351,12 +351,13 @@ pub fn disconnect(tx: &mut Tx, asked: DisconnectParams) -> Result<Disconnected> 
 
 /// A mochi leaves this machine: its mailboxes go, and the server stays.
 pub fn forget_all(tx: &mut Tx, mochi: api::MochiId) -> Result<()> {
-    for mailbox in of(tx, mochi)? {
-        tx.app.mail.awaited.lock().remove(&mailbox.id);
-        reading::forget(tx, &mailbox)?;
-        reading::erase(tx, mailbox.id)?;
-        cards::forget(tx, mailbox.id)?;
-        tx.remove::<Mailbox>(mailbox.id)?;
-    }
-    Ok(())
+    of(tx, mochi)?.iter().try_for_each(|mailbox| forget(tx, mailbox))
+}
+
+pub fn forget(tx: &mut Tx, mailbox: &Mailbox) -> Result<()> {
+    tx.app.mail.awaited.lock().remove(&mailbox.id);
+    reading::forget(tx, mailbox)?;
+    reading::erase(tx, mailbox.id)?;
+    cards::forget(tx, mailbox.id)?;
+    tx.remove::<Mailbox>(mailbox.id).map(drop)
 }

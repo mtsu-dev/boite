@@ -87,7 +87,7 @@ impl Chrome {
         self.take(made.target_id).await
     }
 
-    /// A view of its own for a recording, apart from every tab.
+    /// A view of its own for a room, apart from every tab.
     pub(crate) async fn room_view(&self, context: &str) -> Result<Session> {
         let asked = json!({ "url": NOWHERE, "browserContextId": context });
         let made: Named = self.root.ask("Target.createTarget", asked).await?;

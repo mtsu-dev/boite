@@ -3,21 +3,28 @@
 use crate::{
     claude,
     codex::Set,
-    core::{Core, Folder, soon},
+    core::{Core, Folder, git, repository, slow_checkout, soon},
     stage::Say,
+    turns::pipes,
+    workspace::{add_project, converse},
 };
 use api::{
     ThreadId,
     devices::{Focus, FocusParams},
     threads::Archive,
+    turns::{self, TurnStatus},
 };
 use serde_json::{Value, json};
+use std::path::Path;
+
+fn shown(thread_id: Option<ThreadId>, is_writing: bool) -> FocusParams {
+    let protected_thread_ids = thread_id.filter(|_| is_writing).iter().map(ToString::to_string).collect();
+    FocusParams { thread_id, attentive: true, protected_thread_ids, ..FocusParams::default() }
+}
 
 /// Shows a conversation, or none.
 async fn look(core: &Core, thread_id: Option<ThreadId>, is_writing: bool) {
-    let protected_thread_ids = thread_id.filter(|_| is_writing).iter().map(ToString::to_string).collect();
-    let shown = FocusParams { thread_id, attentive: true, protected_thread_ids, ..FocusParams::default() };
-    core.call::<Focus>(shown).await;
+    core.call::<Focus>(shown(thread_id, is_writing)).await;
 }
 
 /// The process of the agent this conversation has at work, if it has one.
@@ -104,5 +111,40 @@ async fn an_agent_that_only_repeats_is_not_made_ready() {
     assert_eq!(at_work(&folder, thread), None);
     core.turn(thread, "hello").await;
     look(&core, None, false).await;
+    core.stop().await;
+}
+
+/// It would sit in there like a git that puts the rest of the files, which a prompt waits for.
+#[tokio::test]
+async fn an_agent_is_not_made_ready_in_half_a_worktree() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    pipes::install(&folder, "acp");
+    let core = Core::start(&folder).await;
+    core.keep_agents().await;
+    let project = add_project(&core, &path).await;
+    let piper = json!({ "providerId": "piper", "accountId": core.account("piper").await.unwrap().id });
+    let whole = converse(&core, &project, piper.clone()).await.unwrap().id;
+    let mut own = piper;
+    own["worktree"] = json!({ "branch": "mine" });
+    let half = converse(&core, &project, own).await.unwrap();
+    git(&path, &["worktree", "remove", &half.cwd]);
+    let begun = slow_checkout(&path, 20);
+    let client = core.client.clone();
+    let asked = serde_json::from_value(json!({ "threadId": half.id, "prompt": "hello" })).unwrap();
+    let asking = tokio::spawn(async move { client.call::<turns::Start>(&asked).await.map(drop) });
+    soon("its folder comes back", async || begun.exists()).await;
+    core.hand_over().await;
+    assert!(asking.await.unwrap().is_err());
+
+    let mut core = Core::start(&folder).await;
+    look(&core, Some(half.id), true).await;
+    let (other, _events) = core.another().await;
+    other.call::<Focus>(&shown(Some(whole), true)).await.unwrap();
+    ready(&folder, whole).await;
+    assert_eq!(at_work(&folder, half.id), None);
+    core.subscribe(half.id).await;
+    assert_eq!(core.turn(half.id, "hello again").await.status, TurnStatus::Done);
+    assert_eq!(git(Path::new(&half.cwd), &["status", "--porcelain"]), "", "all its files are there");
     core.stop().await;
 }

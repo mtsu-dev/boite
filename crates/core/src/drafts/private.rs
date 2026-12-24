@@ -165,6 +165,10 @@ pub fn holder(tx: &Tx, id: &str) -> Result<Option<Record>> {
 
 /// A client left, and all this with it.
 pub fn forget(app: &'static App, client: ClientId) {
+    // With this core its memory ends too, and all this with it.
+    if app.ending.borrow().is_some() {
+        return;
+    }
     let client = client as i64;
     let forgotten = app.write(|tx| {
         let any = "SELECT 1 FROM private WHERE client = ?1 UNION ALL SELECT 1 FROM private_files WHERE client = ?1";

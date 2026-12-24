@@ -34,14 +34,14 @@ impl Before {
     }
 
     /// Changes one field of a record of a mochi, whose versions count on.
-    fn edit(&self, id: &str, field: &str, value: Value) {
+    pub(super) fn edit(&self, id: &str, field: &str, value: Value) {
         let sql = "UPDATE agent_entities SET data = json_set(data, '$.' || ?2, json(?3), '$.revision', revision + 1),
             revision = revision + 1 WHERE id = ?1";
         assert_eq!(self.db.execute(sql, [id, field, &value.to_string()]).unwrap(), 1, "{id}");
     }
 }
 
-fn hourly(mochi: &str, next_at: i64) -> Value {
+pub(super) fn hourly(mochi: &str, next_at: i64) -> Value {
     json!({ "agentId": mochi, "name": "Ink", "prompt": "Look at the ink.", "enabled": true, "nextAt": next_at,
         "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null, "lastScheduledAt": null,
         "check": null })

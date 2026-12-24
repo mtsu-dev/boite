@@ -297,7 +297,9 @@ async fn a_list_is_read_again_behind_the_answer_once_something_of_it_changed() {
     program(&format!("echo more >> '{}'", config.display()), "");
     let problem = core.refused::<providers::Probe>(asked(true)).await;
     let why = "the agent or its model configuration changed twice during discovery; refresh models";
-    assert_eq!((&*problem.message, look(&core).await, count()), (why, 4, 7));
+    assert_eq!((&*problem.message, look(&core).await), (why, 4));
+    core.refused::<providers::Probe>(asked(true)).await;
+    assert_eq!(count(), 9, "a look alone starts it no more");
     core.stop().await;
 }
 

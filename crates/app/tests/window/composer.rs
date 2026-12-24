@@ -1,9 +1,10 @@
 //! What a person does with the box they write in.
 
-use super::Core;
+use super::{Core, Window};
 use egui::{DroppedFile, Event, ImeEvent, Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{self, Queryable};
 use std::{
+    cell::Cell,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -73,9 +74,7 @@ fn a_person_sends_files_and_a_command() {
     window.click("With files");
     window.see("Ready");
     for name in ["notes.md", "large.bin"] {
-        window.harness.input_mut().dropped_files.push(Arc::new(Dropped(core.folder.join("site").join(name))));
-        window.harness.step();
-        window.see(&format!("Remove {name}"));
+        give(&mut window, &core, name);
     }
     window.click("Remove notes.md");
     window.gone("Remove notes.md");
@@ -87,12 +86,54 @@ fn a_person_sends_files_and_a_command() {
     window.harness.step();
     let written = window.harness.get_by_role(Role::MultilineTextInput).value();
     assert_eq!(written.as_deref(), Some("/shout "));
-    window.until("the file with the core", |window| {
-        // Its place is that of "Stop" as soon as one click was enough.
-        window.query_all_by_role_and_label(Role::Button, "Send").for_each(|send| send.click());
-        window.query_by_label("Remove large.bin").is_none()
-    });
+    send_with(&mut window, "large.bin");
     window.see("large.bin");
+}
+
+/// Drops a file of the project on the window.
+fn give(window: &mut Window, core: &Core, name: &str) {
+    window.harness.input_mut().dropped_files.push(Arc::new(Dropped(core.folder.join("site").join(name))));
+    window.harness.step();
+    window.see(&format!("Remove {name}"));
+}
+
+/// Sends what is written with this file, once the core has it.
+fn send_with(window: &mut Window, name: &str) {
+    let clicked = Cell::new(false);
+    window.until("the file with the core", |window| {
+        let held = window.query_by_label(&format!("Remove {name}")).is_some();
+        // The frame that takes a click still shows the file. One more click could fall on "Stop", at the same place.
+        clicked.set(held && !clicked.get());
+        if clicked.get() {
+            window.get_by_role_and_label(Role::Button, "Send").click();
+        }
+        !held
+    });
+}
+
+#[test]
+fn a_message_that_cannot_be_sent_again_comes_back_with_its_file() {
+    let Some(core) = Core::start("resent") else { return };
+    let thread = core.conversation("With a file", "Ready");
+    fs::write(core.folder.join("site/notes.md"), "# Notes").unwrap();
+    let mut window = core.window();
+    window.click("With a file");
+    window.see("Ready");
+    window.gone("Stop");
+    give(&mut window, &core, "notes.md");
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("Read them");
+    window.harness.step();
+    send_with(&mut window, "notes.md");
+    let said = || kittest::By::new().role(Role::Label).label_contains("Read them");
+    window.until("the question and its answer", |window| window.query_all(said()).count() == 2);
+    window.gone("Stop");
+    // Its agent has no account any more, so the core takes the message back and sends nothing.
+    core.forget_account(thread);
+    window.click("Retry this answer");
+    window.until("the words in the box", |window| {
+        window.get_by_role(Role::MultilineTextInput).value().as_deref() == Some("Read them")
+    });
+    window.see("Remove notes.md");
 }
 
 /// A file as the system of a person gives it.

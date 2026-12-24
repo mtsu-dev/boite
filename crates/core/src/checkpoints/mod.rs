@@ -30,6 +30,8 @@ use tokio::{fs, task::spawn_blocking, time::timeout};
 
 /// How many turns of a conversation keep theirs.
 const KEPT: usize = 50;
+/// How often the end of a turn is looked at while git moves.
+const LOOKS: usize = 3;
 /// Whose changes are they, when two agents work at once?
 const SHARED: &str = "Two turns ran concurrently in this folder.";
 /// A copy that takes longer than this and comes to nothing is not tried again before every prompt.
@@ -188,18 +190,29 @@ pub fn reopen(tx: &mut Tx, turn: TurnId) -> Result<()> {
 async fn end_of(app: &App, open: &Checkpoint) -> Result<(Snapshot, Brought)> {
     let repository = open.repository(app).await?;
     let _alone = app.repositories.lock(repository.store.clone()).await;
-    end_in(&repository, open).await
+    end_in(&repository, Head::read(&open.root).await, open).await
 }
 
-async fn end_in(repository: &Repository, open: &Checkpoint) -> Result<(Snapshot, Brought)> {
-    let head = Head::read(&open.root).await;
-    let after = repository.snapshot().await?;
-    // Something that was left to run may pull at this very moment.
-    if let Ok(head) = &head
-        && Head::read(&open.root).await? != *head
-    {
-        refuse!("Git moved while the files of the turn were read.");
-    }
+async fn end_in(
+    repository: &Repository,
+    mut head: Result<Option<Head>>,
+    open: &Checkpoint,
+) -> Result<(Snapshot, Brought)> {
+    let mut looks = 0;
+    let after = loop {
+        let after = repository.snapshot().await?;
+        let Ok(known) = &head else { break after };
+        let now = Head::read(&open.root).await?;
+        if now == *known {
+            break after;
+        }
+        // The branch gets its name from the first message at any moment, and something that was left to run may pull.
+        looks += 1;
+        if looks == LOOKS {
+            refuse!("Git moved while the files of the turn were read.");
+        }
+        head = Ok(now);
+    };
     let (before, head) = match (&open.head, head) {
         (None, Ok(None)) => return Ok((after, Brought::default())),
         (None, Err(_)) if open.is_blind => return Ok((after, Brought::default())),

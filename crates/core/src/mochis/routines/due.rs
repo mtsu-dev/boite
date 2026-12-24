@@ -2,6 +2,7 @@
 
 use super::{arm, forget, has_full_access, is_spent, key, of};
 use crate::{
+    App,
     error::{Error, Result, refuse},
     mochis::{
         Mochi, apart, checks,
@@ -9,7 +10,7 @@ use crate::{
         pass, schedule, wakes,
     },
     moves,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     team, threads,
     timers::{self, Timer},
     turns,
@@ -21,8 +22,18 @@ use api::{
     threads::Thread,
     turns::{Turn, TurnStatus},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
+
+/// The check of a routine runs. A core that ends first leaves it to the next one.
+#[derive(Default, Serialize, Deserialize)]
+struct Looks(bool);
+
+impl Document for Looks {
+    const NAME: &'static str = "routine-looks";
+    type Id = RoutineId;
+}
 
 /// How long the routines of a mochi that is on its way to another machine wait.
 const LEAVING: Duration = Duration::from_secs(60);
@@ -88,6 +99,7 @@ pub fn due(tx: &mut Tx, id: RoutineId) -> Result<()> {
         return came_to(tx, id, Outcome::Skipped);
     }
     if routine.check.is_some() {
+        Looks(true).put(tx, id)?;
         tx.then(move |app| drop(tokio::spawn(checks::look(app, id))));
         return Ok(());
     }
@@ -127,9 +139,17 @@ pub fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
     tx.edit(id, |routine: &mut Routine| routine.last_outcome = Some(outcome)).map(drop)
 }
 
-/// The check of a routine is over: it printed nothing new, or something to wake for.
-pub fn looked(tx: &mut Tx, id: RoutineId, found: &checks::Found) -> Result<()> {
-    let Some(routine) = tx.find::<Routine>(id)? else { return Ok(()) };
+/// The core starts: the checks that the last one did not see the end of run again.
+pub fn start(app: &'static App) -> Result<()> {
+    let cut = app.read(|view| Looks::ids(view))?;
+    cut.into_iter().for_each(|id| drop(tokio::spawn(checks::look(app, id))));
+    Ok(())
+}
+
+/// The check of a routine is over: it printed nothing new, or something to wake for. `None` if it has none any more.
+pub fn looked(tx: &mut Tx, id: RoutineId, found: Option<&checks::Found>) -> Result<()> {
+    Looks::forget(tx, id)?;
+    let (Some(routine), Some(found)) = (tx.find::<Routine>(id)?, found) else { return Ok(()) };
     let Some(command) = &routine.check else { return Ok(()) };
     // What stopped printing is news again the day it prints the same.
     tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;

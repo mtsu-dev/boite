@@ -86,7 +86,8 @@ fn question(tx: &mut Tx, AskAsideParams { thread_id, question, request_id }: Ask
     if tx.app.asides.lock().get(&thread_id).is_some_and(|aside| aside.said.is_none()) {
         refuse!({ "threadId": thread_id }, "A side question is already being answered in this conversation.");
     }
-    let last = "SELECT seq, id, (SELECT count(*) FROM parts WHERE message = seq) FROM messages WHERE thread = ?1
+    let last = "SELECT seq, id, (SELECT count(*) FROM parts WHERE message = messages.seq) FROM messages
+                WHERE thread = ?1
                 ORDER BY seq DESC LIMIT 1";
     let last = tx.all(last, [thread_id], |row| Ok((row.get::<_, i64>(0)?, row.get(1)?, row.get(2)?)))?.pop();
     let Some((seq, last, parts)) = last else { refuse!("Nothing was said here yet.") };

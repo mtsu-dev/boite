@@ -1,7 +1,7 @@
 //! What a mochi asks to change of itself, what it does in the projects, and what its person gives it.
 
 use crate::{
-    core::{Core, Folder, commands, sh, words},
+    core::{Core, Folder, commands, sh, soon, words},
     devices::Phone,
     mochis::{born, count, missed, routine, snapshot, until},
     pulls::{GitHub, link, pull},
@@ -217,7 +217,8 @@ async fn it_hears_of_a_turn_that_says_nothing_and_not_of_everything() {
     let shown = until(&mut core, |shown| shown.watches.iter().any(|watch| watch.stalled_since.is_some())).await;
     assert_eq!(shown.watches[0].stalled_since, Some(Time(long_ago)));
     let told = "SELECT count(*) FROM facts WHERE key LIKE 'stall:%' AND text LIKE '%produced nothing for 21 minutes%'";
-    assert_eq!(count(&folder, told), 1);
+    // The page says it as soon as it is so, and its mochi hears of it when the core looks.
+    soon("its mochi hears of it", async || count(&folder, told) == 1).await;
     fs::write(folder.path().join("go"), "").unwrap();
     core.finished(turn.id).await;
     assert!(snapshot(&core).await.watches[0].stalled_since.is_none());

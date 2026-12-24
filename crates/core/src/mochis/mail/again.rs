@@ -1,12 +1,20 @@
 //! A mailbox that the Boite before this one read while it was here too.
 
-use super::{Former, Reading, Seen, reading::Queued};
+use super::{
+    Former, Reading, Seen,
+    reading::{self, Queued},
+    take_over,
+};
 use crate::{
     error::Result,
     mochis::triggers,
     store::{Document, Tx},
 };
-use api::{TriggerId, mails::Mailbox, triggers::Trigger};
+use api::{
+    MailboxId, TriggerId,
+    mails::{Access, Mailbox},
+    triggers::Trigger,
+};
 
 /// What was taken in there is taken in here too, and its `readers` need not hear again of what left their queues there.
 pub fn again(tx: &mut Tx, former: Former, readers: &[TriggerId]) -> Result<()> {
@@ -32,6 +40,23 @@ pub fn again(tx: &mut Tx, former: Former, readers: &[TriggerId]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// One that its person changed there. How far it was read there is known here by now.
+pub fn changed(tx: &mut Tx, former: Former) -> Result<()> {
+    let there = &former.mailbox;
+    let Some(here) = tx.find::<Mailbox>(there.id)? else { return take_over(tx, former, true) };
+    if here.status == Access::Connected && there.status == Access::Waiting {
+        reading::forget(tx, &here)?;
+    }
+    let revision = here.revision.max(there.revision) + 1;
+    tx.put(&Mailbox { revision, updated_at: tx.now, ..there.clone() })
+}
+
+/// A trigger that reads it read it there until now, whatever this core thought: none of its mails is skipped.
+pub fn was_read(tx: &mut Tx, id: MailboxId) -> Result<()> {
+    let reading = Reading::of(tx, id)?;
+    if reading.idle_since.is_none() { Ok(()) } else { Reading { idle_since: None, ..reading }.put(tx, id) }
 }
 
 /// What still waits there joins what waits here, unless this core took it in before. Says who waited here for a mail

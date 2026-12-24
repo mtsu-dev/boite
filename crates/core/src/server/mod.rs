@@ -24,7 +24,7 @@ use crate::{
     disk::write_private,
     drafts,
     error::{Error, log},
-    gateway,
+    gateway, git,
     group::{
         self,
         ask::{PEER, named},
@@ -228,14 +228,19 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     drafts::ready::close(app).await;
     app.hub.lock().close();
     app.secrets.wipe();
+    if ending == Ending::All {
+        turns::abandon(app);
+        incognito::forget_all(app);
+        // Before anything ends: whoever waits for an agent or a command takes its end for a failure of that one.
+        app.store.close();
+    }
     browser::stop(app).await;
     desktop::pointer::close(app).await;
     desktop::computer::close(app).await;
     turns::close_copies(app);
     if ending == Ending::All {
-        turns::abandon(app);
         app.host.stop().await;
-        let _ = incognito::sweep(app).await;
+        let _ = incognito::erase_all(app).await;
     }
     // Every connection holds on to this until it said goodbye.
     let _ = tokio::join!(timeout(Duration::from_secs(1), app.ending.closed()), app.telemetry.close());
@@ -247,6 +252,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     app.store.close();
     log!(Info, "ended: {ending:?}");
     logs::close().await;
+    git::close().await;
 }
 
 impl Server {

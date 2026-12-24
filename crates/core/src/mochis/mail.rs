@@ -15,10 +15,10 @@ mod gmail;
 mod reading;
 mod sort;
 
-pub use again::again;
+pub use again::{again, changed, was_read};
 pub use cards::{accessed, may_save, said_go};
 pub use check::due;
-pub use connector::{follow, forget_all};
+pub use connector::{follow, forget, forget_all};
 pub use reading::{Queued, Reading, Seen, Sort, delivered, soon, trigger_changed, trigger_gone};
 pub use sort::sorted;
 

@@ -16,6 +16,7 @@ mod apart;
 pub mod away;
 mod builtin;
 mod cards;
+mod changed;
 mod checks;
 mod copies;
 mod decisions;
@@ -64,6 +65,7 @@ pub use allowed::{check as check_route, check_pick, may_run, may_run_afar};
 pub use alone::said_go;
 pub use builtin::{ensure, operator};
 pub use cards::declined;
+pub use changed::changed as changed_there;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use facts::{Fact, hears, taken_up, tell, untell, untold};
@@ -289,6 +291,7 @@ pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
 /// The core starts, and no conversation goes on yet.
 pub fn start(app: &'static App) -> Result<()> {
     merge::start(app)?;
+    routines::start(app)?;
     builtin::start(app)
 }
 

@@ -82,7 +82,10 @@ fn a_person_reads_what_another_conversation_asks_while_the_window_is_open() {
     window.see("Hello");
     core.conversation("Paint the shed", "/ask Which colour?");
     window.key(Modifiers::COMMAND, Key::K);
-    window.see("Answer: Which colour?");
+    window.until("what it asks", |window| {
+        let mut rows = window.query_all_by_role_and_label(Role::Button, "Paint the shed");
+        rows.any(|row| row.accesskit_node().description().is_some_and(|said| said == "Answer: Which colour?"))
+    });
 }
 
 #[test]
@@ -132,10 +135,10 @@ fn a_person_finds_a_conversation_by_what_was_said() {
     window.harness.step();
     window.harness.step();
     window.harness.get_by_role(Role::TextInput).type_text("pamplemousse");
-    // The search is as long as the list before it finds something, then has a line for the prompt and one for the answer.
+    // Both were in the list before. The title of the open conversation is a button too.
     window.until("only that conversation", |window| {
         let shown = |name| window.query_all_by_role_and_label(Role::Button, name).count();
-        (shown("Rewrite the parser"), shown("Another one")) == (3, 2)
+        (shown("Rewrite the parser"), shown("Another one")) == (2, 2)
     });
     window.harness.key_press(Key::Enter);
     window.harness.step();
@@ -147,7 +150,7 @@ fn a_person_finds_a_conversation_by_what_was_said() {
     window.harness.get_by_role(Role::TextInput).type_text("site another");
     window.until("the other one alone", |window| {
         let shown = |name| window.query_all_by_role_and_label(Role::Button, name).count();
-        // The title of the open conversation is a button too.
+        // It is the open one now, and the search has no line for it.
         (shown("Rewrite the parser"), shown("Another one")) == (2, 2)
     });
 }

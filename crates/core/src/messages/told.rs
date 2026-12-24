@@ -39,9 +39,11 @@ pub fn prompt(tx: &Tx, turn: TurnId, received: Option<TurnId>) -> Result<(String
     let its = turns::session_of(tx, &tx.get(row.thread_id)?, Some(&row))?;
     let is_new = its.session.is_none();
     let (mut text, mut attachments) = asks(tx, message, turn, is_new)?;
-    // Nothing goes before a command, or it would be none.
+    // Nothing goes before a command, or it would be none. A session that takes the place of another one still hears what
+    // was said with whatever comes first: nobody tells it later.
     let is_command = is_command(&text);
-    if is_new || its.missed.is_some() && !is_command {
+    let is_told = if is_command { is_new && its.generation > 0 } else { is_new || its.missed.is_some() };
+    if is_told {
         let (since, sees) = ((its.missed, its.is_summed), turns::sees(tx, &row)?);
         (text, attachments) = history::tell(tx, row.thread_id, since, message, (text, attachments), sees)?;
     } else if !is_command {

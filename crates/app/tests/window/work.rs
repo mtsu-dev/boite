@@ -3,7 +3,10 @@
 use super::Core;
 use app::App;
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 
 #[test]
 fn a_person_opens_what_an_agent_did() {
@@ -31,7 +34,7 @@ fn a_person_opens_what_an_agent_did() {
 
 #[test]
 fn a_person_looks_into_the_wave_of_a_turn() {
-    let Some(core) = Core::start("wave") else { return };
+    let Some(core) = Core::paced("wave", 1) else { return };
     core.conversation("Two commands", "/tool one\n/tool two\nBoth are done");
     let mut window = core.window();
     window.click("Two commands");
@@ -54,10 +57,16 @@ fn a_person_looks_into_the_wave_of_a_turn() {
     window.see("$ echo two");
     window.press("Fold");
     window.until("the end of the steps", |window| window.query_by_label_contains("$ echo two").is_none());
-    // Once something else was asked it is a sign, that opens as its wave and then as its steps.
+    // Once something else was asked it is a sign, that opens as its wave and then as its steps. A thought that
+    // lasts gives the second turn a sign too: this one is known by what it did.
     window.ask("What else?");
-    window.press("Show the wave of this turn");
-    window.press("Show the steps");
+    for opens in ["Show the wave of this turn", "Show the steps"] {
+        window.until(opens, |window| {
+            let mut signs = window.query_all_by_label_contains("Ran 2 commands");
+            signs.any(|sign| sign.accesskit_node().label().is_some_and(|label| label.ends_with(opens)))
+        });
+        window.press("Ran 2 commands");
+    }
     window.see("echo one");
 }
 
@@ -70,9 +79,8 @@ fn a_person_takes_a_prompt_back_and_forks() {
     window.gone("Stop");
     window.click("Fork from here");
     window.click("Fork into a new conversation");
-    // The copy opens by itself, and has the same button: that of the first conversation goes before.
-    window.gone("Edit and send again from here");
-    window.see("Take it back (fork)");
+    // The copy opens by itself, and has the same buttons: its name is then over it too.
+    window.until("the copy", |window| window.query_all_by_label("Take it back (fork)").count() == 2);
     window.click("Edit and send again from here");
     window.until("the prompt in the field", |window| {
         window.get_by_role(Role::MultilineTextInput).value().is_some_and(|text| text.contains("The first words"))
@@ -81,7 +89,7 @@ fn a_person_takes_a_prompt_back_and_forks() {
 
 #[test]
 fn a_person_reads_what_a_turn_took_and_goes_back_to_a_prompt() {
-    let Some(core) = Core::start("rail") else { return };
+    let Some(core) = Core::paced("rail", 1) else { return };
     let long: String = (1..=80).map(|line| format!("Line {line} of the first prompt\n")).collect();
     core.conversation("Go back up", &long);
     let mut window = core.window();

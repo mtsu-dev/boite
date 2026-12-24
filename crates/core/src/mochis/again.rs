@@ -4,7 +4,7 @@
 use super::{
     Former, Mochi,
     facts::{self, tell},
-    mail, routines, triggers,
+    mail, remote, routines, triggers,
 };
 use crate::{
     error::Result,
@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 /// Whether its conversation comes `is_whole` from there: nothing was said in it here since.
 pub fn again(tx: &mut Tx, former: Former, since: &Since, is_whole: bool) -> Result<()> {
-    let Former { profile, routines, triggers, mailboxes, facts, mut habits, .. } = former;
+    let Former { profile, routines, remotes, triggers, mailboxes, facts, mut habits, .. } = former;
     let Some(mochi) = tx.find::<Mochi>(profile.id)? else { return Ok(()) };
     let id = profile.id;
     let mut past = habits.past.drain(..).collect::<HashMap<_, _>>();
@@ -29,6 +29,7 @@ pub fn again(tx: &mut Tx, former: Former, since: &Since, is_whole: bool) -> Resu
     let readers: Vec<_> = triggers.iter().filter(|one| one.trigger.own.enabled).map(|one| one.trigger.id).collect();
     mailboxes.into_iter().try_for_each(|former| mail::again(tx, former, &readers))?;
     triggers.iter().try_for_each(|former| triggers::again(tx, former))?;
+    remotes.iter().try_for_each(|former| remote::again(tx, former))?;
     for fact in facts {
         if since.has(Kind::Fact, format!("{id}/{}", fact.key)) {
             tell(tx, id, fact)?;

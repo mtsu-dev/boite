@@ -3,8 +3,8 @@
 mod again;
 mod due;
 
-pub use again::again;
-pub use due::{came_to, due, ended, looked, run};
+pub use again::{again, changed};
+pub use due::{came_to, due, ended, looked, run, start};
 
 use super::{Mochi, apart, called, schedule, settings, words::text};
 use crate::{

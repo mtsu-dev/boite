@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     accounts, code,
-    mochis::{Configure, Ensure, GetBrain, NewSession, PassStatus, Profile, Save, SetLimits, Snapshot, Tell},
+    mochis::{Configure, Ensure, GetBrain, NewSession, PassStatus, Profile, Save, SetLimits, SetRoot, Snapshot, Tell},
     notebooks::{Read, Write},
     projects,
     residents::Act,
@@ -79,6 +79,29 @@ async fn a_link_leads_nowhere_out_of_the_folder_of_a_mochi() {
     assert!(std::process::Command::new("mkfifo").arg(&memory).status().unwrap().success());
     let pipe = core.refused::<GetBrain>(json!({ "agentId": id })).await;
     assert!(pipe.message.contains("it is not a regular file"), "nobody waits for it: {}", pipe.message);
+    core.stop().await;
+}
+
+/// A person may move what holds that folder to another disk, and leave a link in its place.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_above_the_folder_of_all_mochis_is_the_affair_of_its_person() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let [notes, disk] = ["notes", "disk"].map(|name| folder.path().join(name));
+    core.ask::<SetRoot>(json!({ "path": notes.join("mochis") })).await;
+    fs::rename(&notes, &disk).unwrap();
+    std::os::unix::fs::symlink(&disk, &notes).unwrap();
+    let write = json!({ "threadId": thread, "name": "printer", "text": "It is blue." });
+    core.ask::<Write>(write.clone()).await;
+    core.ask::<GetBrain>(json!({ "agentId": id })).await;
+
+    // In the place of that folder itself it may lead to the files of others.
+    fs::rename(disk.join("mochis"), disk.join("others")).unwrap();
+    std::os::unix::fs::symlink(disk.join("others"), disk.join("mochis")).unwrap();
+    let why = core.refused::<GetBrain>(json!({ "agentId": id })).await.message;
+    assert!(why.contains("mochis is a symbolic link"), "{why}");
     core.stop().await;
 }
 

@@ -75,7 +75,7 @@ pub fn upgrade(
     }
     let options = Options::default().with_limits(LARGEST, LARGEST);
     // Compressing costs more than sending when the other side is on this machine.
-    let options = if near { options.without_compression() } else { options.with_low_latency_compression() };
+    let options = if near { options.without_compression() } else { options.with_balanced_compression() };
     let page = server.page(request.headers());
     match WebSocket::upgrade_with_options(&mut request, options) {
         Ok((response, socket)) => {

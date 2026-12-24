@@ -12,6 +12,7 @@ use std::{
     io,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     ptr::{from_mut, from_ref, null, null_mut},
+    sync::{PoisonError, RwLock},
     time::Duration,
 };
 use tokio::process::{Child, Command};
@@ -35,6 +36,10 @@ use windows_sys::Win32::System::{
 /// The processes one group is measured by, at most.
 const MOST: usize = 1024;
 
+/// Held while there is a handle that one child is to inherit: any other that starts then has it too, for as long as it
+/// runs.
+pub(super) static HANDED: RwLock<()> = RwLock::new(());
+
 /// A child and everything it started, as one thing.
 pub struct Group {
     job: OwnedHandle,
@@ -44,6 +49,12 @@ pub struct Group {
 impl Group {
     /// Starts it, as an agent that somebody keeps or as anything else.
     pub fn spawn(command: &mut Command, agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
+        let _nothing_to_inherit = HANDED.read().unwrap_or_else(PoisonError::into_inner);
+        Self::start(command, agent)
+    }
+
+    /// The same, for who holds [`HANDED`].
+    pub(super) fn start(command: &mut Command, agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
         let group = Self::new()?;
         // It runs nothing before it is in its job, or what it starts first would be out of it. A core that ends in
         // between leaves it so for good.

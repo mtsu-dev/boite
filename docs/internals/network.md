@@ -10,6 +10,10 @@ the agents with `providers.allow` or `providers.deny`), build and CI scripts,
 the Android apps, and loopback-only traffic (local gateways, the speech server,
 the OpenCode server, protected bridges, health checks).
 
+A machine that reaches the internet only by a proxy names it in `HTTPS_PROXY`,
+`HTTP_PROXY` or `ALL_PROXY`, with what needs none in `NO_PROXY`. See
+[what goes out](rust.md#what-goes-out).
+
 | # | Flow | Destination | When | Data sent | Default | User switch | Policy key |
 |---|---|---|---|---|---|---|---|
 | 1 | Usage analytics | The analytics relay (`DEFAULT_TELEMETRY_URL` in `packages/core/src/telemetry.ts`, `RELAY` in `crates/core/src/telemetry/mod.rs`), which forwards to the analytics store | Queue flushed every 5 min, a daily ping, product events | Install UUID (hashed by the relay in basic mode), event, time, app and OS version, arch, provider, outcome, durations; enhanced adds model, effort, permission mode, rounded token counts. The relay sees the IP | Nothing until the owner picks; then the pick, in published builds only | Settings > General > Privacy and analytics: Off; `BOITE_TELEMETRY_URL=""` | `analytics` |

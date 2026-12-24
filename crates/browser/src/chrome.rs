@@ -2,6 +2,7 @@
 
 use crate::{
     program::{self, IDENTITY, Identity, LastWords, address, flags},
+    room::Room,
     tab::Tab,
     wire::{Event, Session, Wire},
 };
@@ -209,7 +210,7 @@ impl Chrome {
     }
 
     /// A page of our own that is no tab, in what shares no cookie with any other and goes with it.
-    pub(crate) async fn room(&self) -> Result<(String, Session)> {
+    pub async fn room(&self) -> Result<Room> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Made {
@@ -219,12 +220,13 @@ impl Chrome {
         let Made { browser_context_id: context } = self.root.ask("Target.createBrowserContext", apart).await?;
         if self.is_hosted() {
             let session = self.room_view(&context).await?;
-            return Ok((context, session));
+            return Ok(Room { session, root: self.root.clone(), context });
         }
         let (made, session) = oneshot::channel();
         self.rooms.lock().insert(context.clone(), made);
         self.root.order("Target.createTarget", json!({ "url": NOWHERE, "browserContextId": context })).await?;
-        Ok((context, timeout(STARTS_WITHIN, session).await.context("the browser opened no page")??))
+        let session = timeout(STARTS_WITHIN, session).await.context("the browser opened no page")??;
+        Ok(Room { session, root: self.root.clone(), context })
     }
 
     pub fn cancel(&self, guid: &str) {

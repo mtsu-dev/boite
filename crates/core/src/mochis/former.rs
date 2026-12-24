@@ -4,7 +4,7 @@
 pub use super::{
     apart::Past,
     decisions::Answers,
-    desk::{Follow, take_over as follow, told as told_of},
+    desk::{Follow, leave, take_over as follow, told as told_of},
     merge::Kept as Merged,
     quiet::Spotted,
     session::Last,
