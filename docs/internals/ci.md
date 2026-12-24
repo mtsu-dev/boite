@@ -779,7 +779,7 @@ and 260 in pull request run 39165484727 to 1, 33 and 1 in run 39251281108 once
 neither was set. The desktop Rust caches moved
 to `-v2` keys at the same time: rust-cache never rewrites a key it restored in
 full, and the v1 caches of macOS x64 and Linux arm64 held only those crates.
-Both desktop jobs get 60 minutes instead of 35 when publishing. Those flags
+Every desktop job gets 110 minutes instead of 50 when publishing. Those flags
 change every crate's fingerprint, so a publishing build has a Rust cache of
 its own: the same keys with `-ship` added (`desktop-release-v2-ship`,
 `desktop-portable-<runner>-v2-ship`). The nightly saves it from `main`; a
@@ -805,6 +805,38 @@ one more minute but grow the macOS shell by 77 % and the Linux one by 43 %,
 which every user downloads. On Windows `stage:core` no longer compiles `dist/boite-core.exe`:
 2026-10-17, four alternating local runs of the old and new command, median
 5.4 s against 3.4 s, and a 105 MB write less.
+
+### The Rust core
+
+A core that is published has thin LTO over one codegen unit, which compiles it
+for 20 minutes on a runner of 4 processors. Nobody runs the core of a package
+that the merge queue tries, so `BOITE_CORE_PROFILE=quick` has
+`apps/shell/scripts/build-core.ts` and the Dockerfile build it with the `quick`
+profile of the root `Cargo.toml`: 16 units, no LTO, and only what it depends on
+is optimised, a little. `desktop.yml` asks for it unless `sign-updates` is on,
+and `server-verify.yml` always. Cold builds of `boite-cli` on `ubuntu-24.04` on
+2026-12-23, then five alternating pairs of each program with `bench/cores.ts`:
+
+| how | build | program, compressed | memory at rest / at most | processor time |
+| --- | ---: | ---: | ---: | ---: |
+| thin LTO, 1 unit (`release`) | 1192 s | 29.2 MB | 47.0 / 69.0 MB | reference |
+| fat LTO, 1 unit | 1601 s | 26.4 MB | 40.3 / 66.1 MB | the same |
+| thin LTO, 4 units | 687 s | 26.1 MB | 53.5 / 78.9 MB | the same |
+| thin LTO, 16 units | 585 s | 30.9 MB | +22 % / +16 % | +10 % |
+| no LTO, 16 units | 547 s | not measured | not measured | +10 to +18 % |
+| no LTO, 16 units, `opt-level` 1 | 262 s | 26.2 MB | not measured | not measured |
+| the same, `opt-level` 0 for our own code (`quick`) | 208 s, 253 s | not measured | not measured | not measured |
+
+The `quick` one of Linux is 160 MB, and 38 MB in the cache of Actions. On Windows
+it takes 400 s.
+
+A change that leaves the core as it was compiles none. The composite action
+`.github/actions/kept-core` names a core by the hash of all that is compiled in
+it, and the runs of `main` save what they built under that name: `Build core` the
+debug program of Windows, the desktop jobs the `quick` one of each platform,
+`bundle-size.yml` the published one of Linux. `build-core.ts` takes the program
+that lies in `BOITE_CORE_KEPT` instead of calling Cargo. A published package, or
+one with a version of its own, never does.
 
 ### Bundle growth
 
