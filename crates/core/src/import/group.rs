@@ -18,12 +18,12 @@ use std::collections::BTreeMap;
 /// The stops of subagents that a machine has yet to hear of.
 const STOPS: &str = "
     SELECT json_array(substr(settings.key, 25), json(one.value)) FROM settings, json_each(settings.value) AS one
-    WHERE settings.key LIKE 'remote-delegation-stops:%' AND one.type = 'object' ORDER BY settings.key, one.key";
+    WHERE settings.key GLOB 'remote-delegation-stops:*' AND one.type = 'object' ORDER BY settings.key, one.key";
 
 /// The mochis that were sent to a machine which never said what became of them, and that do not wait to be sent again.
 const SENT: &str = "
     SELECT json_array(value ->> 'agentId', value ->> 'machine') FROM settings AS sent
-    WHERE key LIKE 'agents:moving-out:%' AND NOT EXISTS (SELECT 1 FROM settings
+    WHERE key GLOB 'agents:moving-out:*' AND NOT EXISTS (SELECT 1 FROM settings
       WHERE key = 'agents:move-queued:' || (sent.value ->> 'agentId') AND value ->> 'requestId' = substr(sent.key, 19))";
 
 impl Old {
@@ -35,8 +35,8 @@ impl Old {
         let Some(roster) = self.setting::<Option<group::Roster>>("group")? else { return Ok(()) };
         let seen = self.setting("group:member-last-seen")?;
         let readers = self.setting::<BTreeMap<String, Granted>>("coordination:group-reads")?;
-        let answers = "SELECT json_array(key, json(value)) FROM settings
-            WHERE key LIKE 'thread-machine-receipt:%' OR key LIKE 'agents:moved-in:%'";
+        let answers = "SELECT json_array(key, json(value)) FROM settings WHERE key GLOB 'thread-machine-receipt:*'
+            UNION ALL SELECT json_array(key, json(value)) FROM settings WHERE key GLOB 'agents:moved-in:*'";
         let answers = self.beside::<(String, Value)>("an answer to a machine", answers, [])?;
         let stops = self.beside::<(String, Stop)>("the stop of a subagent on another machine", STOPS, [])?;
         let sent = self.beside::<(MochiId, String)>("a mochi that was sent", SENT, [])?;

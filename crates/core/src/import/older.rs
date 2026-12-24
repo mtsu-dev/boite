@@ -101,7 +101,7 @@ const LATER: [(&str, &[(&str, &str)]); 40] = [
     ("shared_review_config", &[("association_id", "NULL"), ("data", "NULL")]),
     ("shared_review_work", &[("event_id", "NULL"), ("authority", "NULL"), ("state", "NULL"), ("verdict_id", "NULL")]),
     ("shared_review_verdicts", &[("data", "NULL")]),
-    ("workflow_runs", &[("root_id", "NULL"), ("data", "NULL")]),
+    ("workflow_runs", &[("root_id", "NULL"), ("status", "NULL"), ("data", "NULL")]),
     ("workflow_steps", &[("thread_id", "NULL"), ("run_id", "NULL"), ("step_key", "NULL")]),
     ("workflow_templates", &[("project_id", "NULL"), ("data", "NULL")]),
     ("debates", &[("id", "NULL"), ("parent_thread_id", "NULL"), ("data", "NULL"), ("created_at", "NULL")]),

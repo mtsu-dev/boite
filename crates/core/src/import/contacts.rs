@@ -21,7 +21,7 @@ const ANSWERS: &str = "
 /// The projects that the reviewer closed to a contact, each a list of the two, whatever another machine of the group still
 /// says of them.
 const BARRED: &str = "
-    SELECT substr(key, 24) FROM settings WHERE key LIKE 'contact-policy-revoked:%' AND value = 'true'";
+    SELECT substr(key, 24) FROM settings WHERE key GLOB 'contact-policy-revoked:*' AND value = 'true'";
 
 /// The cards that wait for the owner, by the name of their question.
 const CARDS: &str = "SELECT json_array(one.key, json(one.value)) FROM settings, json_each(settings.value) AS one

@@ -178,7 +178,10 @@ pub(super) fn started_a_run(before: &Before, parent: ThreadId, child: ThreadId) 
         "updatedAt": 1, "finishedAt": null });
     before
         .db
-        .execute("INSERT INTO workflow_runs VALUES (?1, ?2, ?3)", params![run, parent.to_string(), whole.to_string()])
+        .execute(
+            "INSERT INTO workflow_runs VALUES (?1, ?2, 'running', ?3)",
+            params![run, parent.to_string(), whole.to_string()],
+        )
         .unwrap();
     before.db.execute("INSERT INTO workflow_steps VALUES (?1, ?2, 'build')", params![child.to_string(), run]).unwrap();
 }

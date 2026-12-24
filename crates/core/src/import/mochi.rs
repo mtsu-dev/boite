@@ -19,7 +19,7 @@ const ROUTINES: &str =
 /// What the pass of a routine had taken from what waits, and never told.
 const TAKEN: &str = "
     SELECT one.value FROM settings, json_each(settings.value -> 'facts') AS one
-    WHERE settings.key LIKE 'agents:apart-run:%' AND settings.value ->> 'agentId' = ?1";
+    WHERE settings.key GLOB 'agents:apart-run:*' AND settings.value ->> 'agentId' = ?1";
 
 /// What waits for a mochi there: what happened, and the turns that something else asked for.
 #[derive(Default, Deserialize)]

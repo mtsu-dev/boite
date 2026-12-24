@@ -14,6 +14,7 @@ use api::{
     notebooks::{ListTidies, UndoTidy},
     questions::Ask,
 };
+use rusqlite::params;
 use serde_json::json;
 
 #[tokio::test]
@@ -50,6 +51,19 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
     before.keep(&format!("agents:tidy:{id}"), &json!({ "end": 9, "tried": 9, "notes": [night] }));
     let handoff = json!({ "by": "user", "note": "Look at the ink first", "turnId": null });
     before.keep(&format!("agents:handoff:{own}"), &handoff);
+    // The conversation began anew at the second of these, and was made shorter three times since.
+    let sql = "CREATE TABLE message_compactions (message_id TEXT PRIMARY KEY, thread_id, count)";
+    before.db.execute(sql, []).unwrap();
+    for (number, count) in [(11, 4), (12, 0), (13, 2), (14, 1)] {
+        let row = params![format!("msg_{number:020}"), own.to_string(), format!("trn_{:020}", 1), number];
+        let sql = "INSERT INTO messages VALUES (?1, ?2, ?3, 'system', '[]', 'complete', ?4)";
+        before.db.execute(sql, row).unwrap();
+        let sql = "INSERT INTO message_compactions VALUES (?1, ?2, ?3)";
+        before.db.execute(sql, params![format!("msg_{number:020}"), own.to_string(), count]).unwrap();
+    }
+    let began =
+        json!({ "messageId": format!("msg_{:020}", 12), "turnId": format!("trn_{:020}", 1), "at": 12, "by": "user" });
+    before.keep(&format!("history-start:{own}"), &began);
     before.left();
 
     let mut core = Core::start(&folder).await;
@@ -78,6 +92,7 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
     core.turn(own, "and now").await;
     let told = core.last_words(own).await;
     assert!(told.contains("Look at the ink first"), "its new session is told what it was to be told: {told}");
+    assert!(told.contains("compacted 3 times since your last new conversation (1970-01-01)"), "{told}");
     core.stop().await;
     assert!(logged(&folder).contains("1 conversations left the desks of the mochis"));
 }

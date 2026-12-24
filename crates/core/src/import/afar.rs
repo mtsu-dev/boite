@@ -5,12 +5,12 @@ use crate::{error::Result, mochis::afar::former::Former};
 use api::Time;
 
 const LEASES: &str = "SELECT json_array(substr(settings.key, 18), json(one.value))
-    FROM settings, json_each(settings.value) AS one WHERE settings.key LIKE 'group-bots:lease:%'";
+    FROM settings, json_each(settings.value) AS one WHERE settings.key GLOB 'group-bots:lease:*'";
 
 /// How a conversation stands is said to every machine once this core starts.
 const NEWS: &str = "SELECT json_array(substr(settings.key, 19), json(one.value))
     FROM settings, json_each(settings.value) AS one
-    WHERE settings.key LIKE 'group-bots:outbox:%' AND one.value ->> 'kind' <> 'row'";
+    WHERE settings.key GLOB 'group-bots:outbox:*' AND one.value ->> 'kind' <> 'row'";
 
 const FOLLOWS: &str = "
     SELECT json_array(substr(settings.key, 19), substr(one.key, 1, instr(one.key, '/') - 1),
@@ -18,20 +18,20 @@ const FOLLOWS: &str = "
         SELECT step.value ->> 'step' FROM settings AS paces, json_each(paces.value, '$.steps') AS step
         WHERE paces.key = 'agents:pace:' || substr(settings.key, 19) AND step.key = one.key
           AND step.value ->> 'at' > ?1), 0)))
-    FROM settings, json_each(settings.value) AS one WHERE settings.key LIKE 'group-bots:follow:%'";
+    FROM settings, json_each(settings.value) AS one WHERE settings.key GLOB 'group-bots:follow:*'";
 
 const DROPPED: &str = "
     SELECT json_array(substr(settings.key, 20), substr(one.value, 1, instr(one.value, '/') - 1),
       substr(one.value, instr(one.value, '/') + 1),
       (SELECT version.value FROM settings AS versions, json_each(versions.value) AS version
         WHERE versions.key = 'group-bots:dropped-at:' || substr(settings.key, 20) AND version.key = one.value))
-    FROM settings, json_each(settings.value) AS one WHERE settings.key LIKE 'group-bots:dropped:%'";
+    FROM settings, json_each(settings.value) AS one WHERE settings.key GLOB 'group-bots:dropped:*'";
 
 const PROJECTS: &str = "SELECT json_array(substr(key, 18), json(coalesce(value -> 'projects', '[]')))
-    FROM settings WHERE key LIKE 'group-bots:names:%'";
+    FROM settings WHERE key GLOB 'group-bots:names:*'";
 
 const MOCHIS: &str = "SELECT json_array(substr(settings.key, 19), json(one.value))
-    FROM settings, json_each(settings.value, '$.mochis') AS one WHERE settings.key LIKE 'group-bots:mochis:%'";
+    FROM settings, json_each(settings.value, '$.mochis') AS one WHERE settings.key GLOB 'group-bots:mochis:*'";
 
 impl Old {
     /// Once all the conversations are on the list: one that is not would be gone for the mochi that follows it.

@@ -51,7 +51,7 @@ pub fn threads(mode: Mode) -> String {
     let stays = if mode == Mode::Next { "0" } else { is_away };
     format!(
         "SELECT threads.id AS id, CASE
-           WHEN coalesce(incognito, 0) OR parent_thread_id IN (SELECT id FROM threads WHERE incognito)
+           WHEN coalesce(incognito, 0) OR parent_thread_id IN (SELECT id FROM threads WHERE incognito = 1)
              THEN '{PRIVATE}'
            WHEN team_id IS NOT NULL THEN 'the teams of mochis ended long ago, and no Boite shows what they said since'
            WHEN project_id IS NOT NULL AND projects.id IS NULL THEN 'that journal does not say what their project was'
@@ -102,13 +102,13 @@ pub const UNDER_WAY: &str = "
       WHERE settings.key = 'delegation-restart-cut'
     UNION SELECT json_quote(id) FROM threads WHERE agent_session_id IS NOT NULL
     UNION SELECT json_quote(substr(key, 10)) FROM settings
-      WHERE key LIKE 'activity:thr%' AND value LIKE '%\"active\"%'
+      WHERE key GLOB 'activity:thr*' AND value LIKE '%\"active\"%'
     UNION SELECT json_quote(one.key) FROM settings, json_each(settings.value) AS one
       WHERE settings.key IN ('resumes', 'scheduled-wakes', 'thread-snoozes')
-    UNION SELECT json_quote(substr(key, 12)) FROM settings WHERE key LIKE 'pr-watches:%'
+    UNION SELECT json_quote(substr(key, 12)) FROM settings WHERE key GLOB 'pr-watches:*'
     UNION SELECT json_quote(id) FROM composer_records
       WHERE section = 'inputs' AND json_array_length(value, '$.input.queued') > 0
-    UNION SELECT json_quote(root_id) FROM workflow_runs WHERE data ->> 'status' = 'running'
+    UNION SELECT json_quote(root_id) FROM workflow_runs WHERE status = 'running'
     UNION SELECT json_quote(parent_thread_id) FROM debates WHERE data ->> 'status' = 'running'
     UNION SELECT json_quote(recipient_id) FROM delegation_messages WHERE status IN ('queued', 'received')
     UNION SELECT json_quote(thread_id) FROM coordination_letters WHERE direction = 'in' AND status = 'received'";
@@ -116,18 +116,18 @@ pub const UNDER_WAY: &str = "
 /// Who works for a conversation whose workflow or council is under way: it looks at them when it goes on.
 pub const HELPERS: &str = "
     SELECT json_quote(id) FROM threads WHERE parent_thread_id = ?1 AND EXISTS (
-      SELECT 1 FROM workflow_runs WHERE root_id = ?1 AND data ->> 'status' = 'running'
+      SELECT 1 FROM workflow_runs WHERE root_id = ?1 AND status = 'running'
       UNION ALL SELECT 1 FROM debates WHERE parent_thread_id = ?1 AND data ->> 'status' = 'running')";
 
 /// Who ever worked for a conversation.
 pub const CHILDREN: &str = "SELECT json_quote(id) FROM threads WHERE parent_thread_id = ?1";
 
-/// Whether a conversation is a pass that a mochi had going: over its notes, for a routine or to sort a mail. Its core
-/// waited for the answer, which nobody else can read.
-pub const PASS: &str = "
-    SELECT 'true' FROM threads WHERE id = ?1 AND NOT archived AND (EXISTS (SELECT 1 FROM settings
-        WHERE key IN ('agents:apart-run:' || ?1, 'agents:tidy-run:' || ?1, 'agents:keeper:' || ?1))
-      OR EXISTS (SELECT 1 FROM delegated_agents WHERE thread_id = ?1 AND profile_id = 'mail-sort'))";
+/// The conversations that are a pass of a mochi: over its notes, for a routine or to sort a mail.
+pub const PASSES: &str = "
+    SELECT json_quote(substr(key, 18)) FROM settings WHERE key GLOB 'agents:apart-run:*'
+    UNION SELECT json_quote(substr(key, 17)) FROM settings WHERE key GLOB 'agents:tidy-run:*'
+    UNION SELECT json_quote(substr(key, 15)) FROM settings WHERE key GLOB 'agents:keeper:*'
+    UNION SELECT json_quote(thread_id) FROM delegated_agents WHERE profile_id = 'mail-sort'";
 
 /// The salon of a council is a child here, of the conversation that started it. A model of Claude once had the name of
 /// its provider in front, which nobody lists any more.

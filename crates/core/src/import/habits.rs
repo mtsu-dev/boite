@@ -64,17 +64,21 @@ const ANSWERS: &str = "
       'refused', json(coalesce(value -> 'refusedAlone', '[]')))
     FROM settings WHERE key = 'agents:decisions:' || ?1";
 
-/// Its session: who wanted the last one, how often that was compacted, and what is asked for the next.
+/// Its session: who wanted the last one, how often that was compacted, and what is asked for the next. All that is said
+/// in it stands behind the message that it began with.
 const SESSION: &str = "
-    WITH began (at, by) AS (SELECT max(value ->> 'at'), value ->> 'by' FROM settings WHERE key = 'history-start:' || ?1),
-      compacted (count, at) AS (SELECT coalesce(sum(count), 0), max(created_at)
+    WITH began (at, by, place) AS (SELECT max(value ->> 'at'), value ->> 'by',
+          (SELECT rowid FROM messages WHERE id = value ->> 'messageId')
+        FROM settings WHERE key = 'history-start:' || ?1),
+      compacted (count, last) AS (SELECT coalesce(sum(count), 0), max(messages.rowid)
         FROM message_compactions JOIN messages ON messages.id = message_id, began
-        WHERE message_compactions.thread_id = ?1 AND count > 0 AND created_at >= coalesce(began.at, 0))
+        WHERE message_compactions.thread_id = ?1 AND count > 0 AND messages.rowid > coalesce(place, 0))
     SELECT json_object(
       'handoff', json((SELECT value FROM settings WHERE key = 'agents:handoff:' || ?1)),
       'sessions', json_object('asked', json((SELECT value FROM settings WHERE key = 'agents:new-session:' || ?1)),
         'began', json(iif(by IN ('mochi', 'user'), json_array(by, began.at), 'null')),
-        'compactions', compacted.count, 'compacted', compacted.at))
+        'compactions', compacted.count,
+        'compacted', (SELECT created_at FROM messages WHERE rowid = compacted.last)))
     FROM began, compacted";
 
 const SPOTTED: &str = "SELECT json(value -> 'at') FROM settings WHERE key = 'agents:spotted:' || ?1";
@@ -95,7 +99,7 @@ const DESKS: &str = "
       'pulls', json((SELECT json_group_array(json(pull)) FROM (
         SELECT value AS pull FROM json_each(one.value, '$.below')
         UNION ALL SELECT one.value -> 'pr' WHERE one.value ->> 'pr' IS NOT NULL)))))
-    FROM settings AS desks, json_each(desks.value) AS one WHERE desks.key LIKE 'resident-follow:%'";
+    FROM settings AS desks, json_each(desks.value) AS one WHERE desks.key GLOB 'resident-follow:*'";
 
 /// How long the same card is held back.
 const HOLD: Duration = Duration::from_secs(24 * 60 * 60);

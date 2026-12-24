@@ -74,10 +74,10 @@ impl Old {
         self.afar()?;
         // It erases these when it ends, unless it had no time to.
         let private = "SELECT json_array(account_id, session_id) FROM threads
-            WHERE coalesce(incognito, 0) AND session_id IS NOT NULL
+            WHERE incognito = 1 AND session_id IS NOT NULL
             UNION SELECT json_array(saved.key, saved.value ->> 'sessionId') FROM threads
               JOIN settings ON settings.key = 'account-sessions:' || threads.id,
-              json_each(settings.value, '$.saved') AS saved WHERE coalesce(incognito, 0)";
+              json_each(settings.value, '$.saved') AS saved WHERE incognito = 1";
         let private = self.beside("what an incognito conversation left", private, [])?;
         transcripts::leave(self.app, private.into_iter().collect());
         let queued = "SELECT json_quote(id) FROM composer_records WHERE section = 'inputs' AND value IS NOT NULL";
@@ -98,7 +98,7 @@ impl Old {
             return Ok(None);
         }
         let mut turns = if is_under_way && trash.is_none() { self.turns_left(&thread)? } else { vec![] };
-        if self.is_pass(id)? {
+        if self.is_pass(&thread) {
             log!("import: {id}, a pass of a mochi, was under way: it is over, and the next one looks again");
             (thread.archived, thread.archived_at) = (true, Some(Time::now()));
         }
@@ -121,15 +121,16 @@ impl Old {
         Ok(Some(Outline { thread, turns, mochi, trash: trash.map(|(_, root, at, _)| (*root, *at)) }))
     }
 
-    fn is_pass(&self, id: ThreadId) -> Result<bool> {
-        Ok(!self.rows::<bool>(rows::PASS, [id])?.is_empty())
+    /// Whether it is a pass that a mochi had going: its core waited for the answer, which nobody else can read.
+    fn is_pass(&self, thread: &Thread) -> bool {
+        !thread.archived && self.passes.contains(&thread.id)
     }
 
     /// The turns of a conversation. Those that were cut when that Boite ended are under way again, but for those of a
     /// pass.
     fn turns_left(&self, thread: &Thread) -> Result<Vec<Turn>> {
         let mut turns = self.turns(thread)?;
-        if self.is_pass(thread.id)? {
+        if self.is_pass(thread) {
             return Ok(turns);
         }
         for turn in &mut turns {
