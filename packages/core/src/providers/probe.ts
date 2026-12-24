@@ -113,7 +113,7 @@ async function probeProvider(
 /** Why an agent that runs behind a subscription proxy alone lists nothing: which gateway it needs. */
 function gatewayOnly(providerId: ProviderId, name: string): string {
   const kinds = Object.entries(SUBSCRIPTION_PROXY_KIND_PROVIDERS).filter(([, ids]) => ids.includes(providerId)).map(([kind]) => subscriptionProxyName(kind as keyof typeof SUBSCRIPTION_PROXY_KIND_PROVIDERS));
-  return `${name} runs only through ${kinds.join(' or ') || 'a subscription proxy'}; turn it on in Settings to list its model`;
+  return `${name} runs only through ${kinds.join(' or ') || 'a subscription proxy'}; turn it on in Settings to list its models`;
 }
 
 /**

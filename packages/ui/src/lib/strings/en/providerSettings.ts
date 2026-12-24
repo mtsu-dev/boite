@@ -21,7 +21,7 @@ export const strings = {
     externalHint: '{provider} signs in from its own app. Sign in there, then check again.',
     /** A provider that runs only behind a gateway, with none turned on: the button leads to the gateway's card on this page. */
     gatewayAction: 'Set up Douane',
-    gatewayHint: '{provider} has no sign-in of its own: every request goes through Douane, which serves its one model from the OpenCode Go subscription.',
+    gatewayHint: '{provider} has no sign-in of its own: every request goes through Douane, which serves it the DeepSeek models of your subscriptions.',
     /** One line under a provider still to set up: what it asks of you before it answers. */
     needs: {
       claude: 'Needs a Claude plan or an Anthropic API key.',
@@ -34,7 +34,7 @@ export const strings = {
       hermes: 'Needs a model and its key, entered in Boite.',
       vibe: 'Needs a Mistral sign-in in a browser, or a Vibe key.',
       pi: 'Needs a sign-in or a key, chosen with /login in Boite\'s terminal.',
-      dsh: 'Needs an OpenCode Go plan in Douane.',
+      dsh: 'Needs a subscription with DeepSeek in Douane.',
       echo: 'Needs nothing: it repeats your message, to try Boite.'
     } as Record<string, string>,
     setup: 'Install guide',

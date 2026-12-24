@@ -197,18 +197,31 @@ it needs Landlock and a recent `setpriv` with Landlock support. On a Mac it
 needs the system sandbox. Keep projects outside Boite's data directory.
 
 In Settings, Providers, choose **Set up Douane** beside DeepSeek Harness.
-Connect a Douane gateway with an OpenCode Go subscription and enable it.
-The agent uses that subscription for DeepSeek V4.1 Flash 1214. There is no
-separate DeepSeek sign-in. Turning off Douane makes this agent unavailable.
+Connect a Douane gateway with at least one subscription that serves DeepSeek,
+such as OpenCode Go, and enable it. There is no separate DeepSeek sign-in.
+Turning off Douane makes this agent unavailable.
 
 ![Set up Douane beside DeepSeek Harness on a phone](images/dsh-account.png)
 
 Pick DeepSeek Harness in the composer. Effort starts at Max. You can attach
 images or ask the agent to read an image file in the project. If you need
 the agent to inspect an earlier image again, attach it again or give its
-path. Go accepts images in the current request only.
+path. Only the images of the current request are sent.
 
-![The DeepSeek Harness tab with its single Go model](images/dsh-picker.png)
+The picker lists every DeepSeek model Douane serves, under the name of the
+subscription or service behind it:
+
+- **Auto** uses a subscription that still has quota: OpenDesign, then
+  Fireworks Nexus, OpenCode Go and Mistral. When one is out of quota or down,
+  the same request goes to the next. Auto never uses a service you pay per
+  token, such as OpenRouter. For Mistral, it uses the budget of the key you
+  gave Douane.
+- Any other row stays on its own source, and stops when that source has no
+  quota left.
+
+You can change source in the middle of a conversation.
+
+![The DeepSeek Harness tab with Auto and its sources](images/dsh-picker.png)
 
 ## Going further
 

@@ -109,8 +109,8 @@ test.skipIf(!bin || !processPlatform.isolateAgent)('dsh summarizes concurrently 
     await client.call('threads.update', { threadId: fork.id, effort: 'off' });
     const next = await startTurn(client, fork.id, 'continue', 30000);
     expect((await next.finished).error).toBeNull();
-    expect(thinking).toEqual({ type: 'disabled' });
-    expect(efforts.at(-1)).toBeUndefined();
+    expect(thinking).toBeUndefined();
+    expect(efforts.at(-1)).toBe('none');
     const manual = client.next('turn.finished', t => t.threadId === fork.id, 30000);
     await client.call('threads.compact', { threadId: fork.id });
     expect((await manual).error).toBeNull();
