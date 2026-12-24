@@ -931,10 +931,13 @@ schedules, installs a fleet or looks at what passes.
   machine with a fleet (its link socket, or the program on `PATH`) says
   `features.fleet`, and only then do the settings show it. The others hear of it
   as `setting.changed` (`key`, `value`, `able`), carried by visits, so a machine
-  that was off hears it when it is back.
-- **The list**: a core with a fleet writes `$XDG_CONFIG_HOME/fleet.d/boite.json`
-  (`~/.config` without it), mode 0600, one box for each member that lends itself.
-  It takes away only a file it wrote, and touches no other.
+  that was off hears it when it is back. It is told again to one that starts, as
+  the Boite it had before may have been too old to keep it.
+- **The list**: a core writes `$XDG_CONFIG_HOME/fleet.d/boite-<id>.json`
+  (`~/.config` without it; the first 8 characters of its id), mode 0600, one box
+  for each member that lends itself, whether a fleet is here yet or not. A name
+  that this machine or another box has gets a number (`Studio 2`). It takes away
+  only a file it wrote, and touches no other.
 - **Opening**: `boite builds link <machine>` upgrades `GET /builds/link/<machine>`
   on its own core with the owner's token. That core asks `builds.open` with 32
   fresh bytes and gets a ticket, good once and for 5 s, then upgrades
@@ -947,12 +950,15 @@ schedules, installs a fleet or looks at what passes.
   and a sentence). The first frame is a ping, before which the far core joins
   nothing. Each hop holds one frame, so a slow reader makes the sender wait.
 - **Its end**: a side is silent for at most 20 s and taken for lost after 70 s.
-  A frame that cannot be opened, a cut, a member removed or the switch turned off
-  ends the stream with a fault. The command exits with 255 and the reason, or 127
-  when that machine has no fleet.
+  A frame that cannot be opened, a cut, a member removed, the switch turned off or
+  a policy that closes the groups on either machine ends the stream with a fault.
+  The command exits with 255 and the reason, or 127 when that machine has no
+  fleet.
 - **What runs** (`builds.runs`, `builds.ran`): `fleet watch` is read only while a
-  person has a conversation open and its Processes panel asked. A run belongs to
-  the conversations whose folder is in its `path`.
+  person has a conversation open and its Processes panel asked. When it ends, the
+  runs shown go, and it starts again after 2 s, then every 30 s while it fails. A
+  run belongs to the conversations whose nearest folder with a `.git` is its
+  `path`; without one, to those whose folder is in it.
 
 `BOITE_FLEET_LINK` names the only socket to use; empty, the machine has no fleet.
 Tests set it, so that they never reach the fleet of a developer.
