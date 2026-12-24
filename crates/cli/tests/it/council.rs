@@ -184,6 +184,10 @@ async fn an_answer_too_long_for_the_letter_is_read_whole_with_the_command_it_nam
     assert_eq!(council.status, Status::Done);
     let whole = letter.lines().find_map(|line| line.strip_prefix("Whole answer: boite delegate result ")).unwrap();
     core.rests(id).await;
+    let wrong = ["abc", "-5"].map(|offset| format!("/run boite delegate result {whole} {offset}"));
+    core.turn(id, &wrong.join("\n")).await;
+    let told = core.last_words(id).await;
+    assert_eq!(told.matches("error: offset: expected a nonnegative integer\n").count(), 2, "{told}");
     core.turn(id, &format!("/run boite delegate result {whole} 12000")).await;
     holds(&core.last_words(id).await, &["End your answer with one line of its own", "\nnext offset: complete\n"]);
     core.stop().await;
@@ -372,6 +376,10 @@ async fn a_council_is_what_was_asked_for_or_there_is_none() {
             &["lister/small", "lister/huge"],
             "models[1]: lister does not offer lister/huge; it has lister/default, lister/small, lister/large. A council \
              member is never replaced.",
+        ),
+        (
+            &["lister/small", "nope/nope"],
+            "models[1]: nope/nope: nope is not installed; run boite delegate models. A council member is never replaced.",
         ),
         (
             &["lister/small", "Lister/SMALL"],

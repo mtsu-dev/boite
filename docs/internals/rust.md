@@ -968,12 +968,18 @@ merges.
   pi comes back with its number, and a run is over at `agent_settled`, never
   before. An extension can take a prompt for itself, and then there is no run.
   A level that pi chose by itself is not told of as a choice of the person.
-- DeepSeek Harness has one model, which the core asks in its place
-  (`gateway/dsh.rs`): the agent holds no key, and an answer that the plan did not
-  pay for ends its process. It starts only behind a fence of the system
+- DeepSeek Harness always asks for one model, and the core asks it in its place
+  (`gateway/dsh.rs`): the agent holds no key, and never knows who serves it, so a
+  conversation goes on when that changes. The gateway's list says who can
+  (`gateway/dsh/sources.rs`). `auto/deepseek-flash` is no route: a request goes to
+  the first plan that takes it, never to a source paid by the token. Who refused is
+  asked last for a while, in every conversation, and that is lost with the core
+  (`gateway/dsh/known.rs`). An answer of OpenCode Go that its plan did not pay for
+  ends the process. It starts only behind a fence of the system
   (`core/src/providers/dsh.rs`, `host/src/os/*/fence.rs`): Landlock and a filter of
   system calls on Linux, `sandbox-exec` on macOS. Where there is none, it does not
-  start.
+  start. Its shell loses every variable that is named like a key, so `boite` has its
+  token there as `BOITE_AGENT_PASS`.
 - What an agent has to answer before its first turn has a time to do so
   (`Codec::unanswered`), after which it goes on without it (`Codec::late`) or is
   ended.

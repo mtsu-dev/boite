@@ -354,6 +354,11 @@ pub fn is_done(db: &Db, step: &StepOf) -> Result<bool> {
     Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.status == RunStatus::Done))
 }
 
+/// Whether somebody ended the run of a step, and with it what that was to do.
+pub fn is_stopped(db: &Db, step: &StepOf) -> Result<bool> {
+    Ok(db.find::<Run>(step.run)?.is_none_or(|run| run.status == RunStatus::Stopped))
+}
+
 /// What a step had left running ended without waking it: that is all it will say. Says whether it is one at work.
 pub fn lost(tx: &mut Tx, step: &StepOf, child: ThreadId, why: Option<String>) -> Result<bool> {
     let Some(mut run) = tx.find::<Run>(step.run)? else { return Ok(false) };

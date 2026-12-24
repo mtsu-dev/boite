@@ -195,7 +195,7 @@ impl Guard {
             if !parts.iter().any(|(_, part)| part.child == excess.child) {
                 continue;
             }
-            let Some((child, process)) = victim(&parts, excess) else {
+            let Some((child, process)) = victim(&parts, run.spoke, excess) else {
                 // It can start something at any moment, so it is looked at again soon, and spoken of once.
                 self.left_alone.insert(excess.child, now + REST);
                 if self.spared.insert(excess.child) {

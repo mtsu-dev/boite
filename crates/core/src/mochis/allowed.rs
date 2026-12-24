@@ -85,9 +85,11 @@ pub fn may_go_on(db: &Db, thread: &Thread) -> Result<bool> {
     if (is_its_own || pass::runs(db, thread.id)?) && allows(db, &mochi, &config, &to)? {
         return Ok(true);
     }
-    if is_its_own {
-        return Ok(false);
-    }
+    Ok(!is_its_own && allows_beside(db, &mochi, &config, &to)?)
+}
+
+/// Whether a subagent of one may run on a model: on those that its person lists, else on any unless they said no.
+pub fn allows_beside(db: &Db, mochi: &Mochi, config: &Config, to: &Selection) -> Result<bool> {
     let model = to.model.as_deref().or(config.default_route.model.as_deref()).unwrap_or_default();
     let same = |profile: &api::team::Profile| {
         profile.provider_id == to.provider_id && profile.account_id == to.account_id && profile.model == model

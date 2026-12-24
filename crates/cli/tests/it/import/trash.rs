@@ -1,13 +1,14 @@
 //! What is in the trash of the Boite before this one stays in its journal until somebody asks for it.
 
-use super::{Before, next::all_here};
+use super::{Before, next::all_here, work::started_a_run};
 use crate::core::{Core, Folder, soon};
 use api::{
     Empty, ThreadId, Time, projects,
     pulls::{Linked, LookParams},
     settings, talk,
-    threads::AboutParams,
+    threads::{AboutParams, ThreadParams},
     transcripts, trash, usage,
+    workflows::{self, RunStatus},
 };
 use rusqlite::params;
 use serde_json::json;
@@ -259,16 +260,21 @@ async fn a_conversation_leaves_the_trash_with_what_was_kept_beside_it() {
     core.stop().await;
 }
 
-/// A person may take a project off the list while what was said in it is still to come.
+/// A person may take a project off the list while what was said in it is still to come. What was under way there ends.
 #[tokio::test]
 async fn a_project_off_the_list_loses_nothing_of_what_was_to_come() {
     let folder = Folder::new();
     let path = folder.path().join("project");
     fs::create_dir_all(&path).unwrap();
     let before = Before::in_place(&folder);
-    let thread = before.thread(1, 900);
+    let [thread, step] = [1, 2].map(|number| before.thread(number, 900 - number));
     before.turn(thread, 1, "done", "words of 1");
     beside(&before, thread);
+    before.set(step, &format!("parent_thread_id = '{thread}'"));
+    started_a_run(&before, thread, step);
+    let watch = json!([{ "url": "https://github.com/o/r/pull/8", "repository": "o/r", "number": 8, "since": 5,
+        "seen": null, "memory": {} }]);
+    before.keep(&format!("pr-watches:{thread}"), &watch);
     before.left();
     let core = Core::start(&folder).await;
     all_here(&folder).await;
@@ -276,7 +282,8 @@ async fn a_project_off_the_list_loses_nothing_of_what_was_to_come() {
     core.stop().await;
     // As a core leaves it that had only the row by then.
     let cut = format!(
-        "DELETE FROM messages; DELETE FROM turns; DELETE FROM documents WHERE id LIKE '%/{thread}' OR id = 'imported';
+        "DELETE FROM messages; DELETE FROM turns; DELETE FROM workflows;
+         DELETE FROM documents WHERE id LIKE '%/{thread}' OR id = 'imported';
          UPDATE documents SET data = '0' WHERE id = 'imported:{thread}'"
     );
     folder.journal().execute_batch(&cut).unwrap();
@@ -286,6 +293,9 @@ async fn a_project_off_the_list_loses_nothing_of_what_was_to_come() {
     core.ask::<projects::Add>(json!({ "path": path })).await;
     assert_eq!(core.last_words(thread).await, "words of 1");
     assert_beside(&core, thread).await;
+    let runs = core.call::<workflows::List>(ThreadParams { thread_id: thread }).await;
+    assert_eq!(runs.iter().map(|run| run.status).collect::<Vec<_>>(), [RunStatus::Stopped]);
+    assert_eq!(core.row(thread).await.pull_request_watches, []);
     core.stop().await;
 }
 

@@ -190,7 +190,8 @@ async fn a_page_at_rest_is_shown_at_each_size_it_is_given() {
     panel.until(|page| (page.width, page.sizing) == (500, browser::Sizing::Fit)).await;
     for _ in 0..4 {
         // The agent sees it as a telephone does, then gives it back to the panel.
-        act(&core, thread, json!({ "kind": "preset", "preset": "iphone-15-pro" })).await.unwrap();
+        let told = act(&core, thread, json!({ "kind": "preset", "preset": "iphone-15-pro" })).await.unwrap().value;
+        assert_eq!(told, Some(json!({ "ok": true, "width": 393, "height": 852 })));
         panel.until(|page| (page.width, page.sizing) == (393, browser::Sizing::Pinned)).await;
         act(&core, thread, json!({ "kind": "reset-viewport" })).await.unwrap();
         panel.until(|page| (page.width, page.sizing) == (500, browser::Sizing::Free)).await;

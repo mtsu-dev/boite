@@ -12,6 +12,7 @@ use crate::{
     error::{Error, Result, refuse},
     store::{Db, Row, Tx},
     timers::{self, Timer},
+    typed,
 };
 use api::{
     MochiId, Removed, RoutineId, Time,
@@ -127,8 +128,7 @@ fn write(
     }
     fields["agentId"] = json!(mochi.profile.id);
     fields["updatedAt"] = json!(tx.now);
-    let wrong = |error| Error::Invalid(format!("routine: {error}"));
-    let mut routine = serde_json::from_value::<Routine>(fields).map_err(wrong)?;
+    let mut routine = typed::read::<Routine>(&fields).map_err(Error::Invalid)?;
     routine.name = text("name", &routine.name, 80, true)?;
     routine.prompt = text("prompt", &routine.prompt, 4_000, true)?;
     let check = text("check", routine.check.as_deref().unwrap_or_default(), 2_000, false)?;

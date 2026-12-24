@@ -71,6 +71,14 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
     for (words, told) in [
         (&["where", "--no-such"][..], "unknown flag --no-such\nusage: boite where\n"),
         (&["delegate", "result", "--limit", "20000"], "needs an integer from 1 to 16000\nusage: boite delegate result"),
+        // The second round of a council has the members of the first, and what is said of others would be lost.
+        (
+            &["delegate", "council", "again", "c", "x", "--models", "a,b"],
+            "delegate council: unknown flag --models; boite",
+        ),
+        (&["delegate", "council", "x", "--worktree"], "[--role <member>=<text>]... [--timeout <minutes per round>]; "),
+        (&["delegate", "council", "x", "--loud"], "delegate council: unknown flag --loud; boite delegate council"),
+        (&["delegate", "council", "table", "c", "--wait"], "delegate council: unknown flag --wait; boite"),
         (&["council", "x"], "unknown command council: it is boite delegate council <request>\n"),
         (&["No_plugin", "x"], "must be lowercase words joined by hyphens\nusage: boite <command> [args] [--json]\n"),
         (&["thread", "show", "x", "--full"], "boite threads read <thread>"),
@@ -168,6 +176,24 @@ async fn a_request_that_is_sent_again_is_done_once() {
     assert_eq!(agent.json(&["where"])["threadId"], json!(thread));
     core.ask::<Archive>(json!({ "threadId": thread, "archived": true, "stopRunning": true })).await;
     assert_eq!(agent.run(&["where"]).code, Some(1));
+    core.stop().await;
+}
+
+/// Each says what is wrong with it, then how it is written: a script tells that from a failure by its code.
+#[tokio::test]
+async fn a_call_with_a_wrong_option_is_a_usage_error() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let agent = Agent::of(&mut core, &folder, thread).await;
+    for (typed, told) in [("delegate council x --timeout abc", "--timeout needs a whole number from 1 to 120, got abc")]
+    {
+        let ran = agent.run(&typed.split(' ').collect::<Vec<_>>());
+        assert_eq!((ran.code, &*ran.output), (Some(2), ""), "{typed}: {}", ran.errors);
+        assert!(ran.errors.starts_with(&format!("{told}\nusage: boite ")), "{typed}: {}", ran.errors);
+    }
+    let doctor = agent.run(&["doctor"]);
+    assert_eq!((doctor.code, &*doctor.errors), (Some(1), "error: boite doctor is the owner's; ask the user\n"));
     core.stop().await;
 }
 

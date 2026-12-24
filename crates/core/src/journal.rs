@@ -4,6 +4,7 @@ use crate::{
     error::{Error, Result},
     router::Routes,
     store::{Db, View},
+    usage,
 };
 use api::{
     TurnId,
@@ -89,16 +90,26 @@ impl Page<'_> {
     }
 
     fn thread(&mut self, db: &Db, id: impl Display) -> Result<()> {
-        if db.one::<bool>("SELECT 1 FROM threads WHERE id = ?1", [id.to_string()])?.is_none() {
+        if home(db, id)?.is_none() {
             self.add(Fault::MissingThread, "thread_id", "an existing owning thread");
         }
         Ok(())
     }
 }
 
+/// The conversation that has what stands under this name: one that is on the list, in the trash or in a project that was
+/// removed. What a rewind took out has a name of its own for as long as it can be put back.
+fn home(db: &Db, name: impl Display) -> Result<Option<String>> {
+    let sql = "SELECT id FROM threads WHERE id = ?1 UNION ALL SELECT id FROM trash WHERE id = ?1
+               UNION ALL SELECT id FROM shelved WHERE id = ?1
+               UNION ALL SELECT substr(id, 9) FROM documents WHERE id GLOB 'rewound/*' AND data ->> 'under' = ?1";
+    db.one(sql, [name.to_string()])
+}
+
 fn check(db: &Db, page: &mut Page, data: String) -> Result<()> {
     match page.table {
         Table::Threads => page.read::<Thread>(&data).map_or(Ok(()), |thread| check_thread(db, page, &thread)),
+        Table::Turns if usage::is_sum(&data) => Ok(()),
         Table::Turns => page.read::<Turn>(&data).map_or(Ok(()), |turn| check_turn(db, page, &turn)),
         Table::Messages => page.read::<Head>(&data).map_or(Ok(()), |head| check_message(db, page, &head)),
         Table::CoordinationLetters => page.read::<Letter>(&data).map_or(Ok(()), |it| check_letter(db, page, &it)),
@@ -118,7 +129,8 @@ fn check_thread(db: &Db, page: &mut Page, thread: &Thread) -> Result<()> {
         ("turnId", "turns", origin.turn_id.map(|id| id.to_string())),
     ];
     for (field, table, id) in points.into_iter().filter_map(|(field, table, id)| Some((field, table, id?))) {
-        let owner = db.one::<String>(&format!("SELECT thread FROM {table} WHERE id = ?1"), [id])?;
+        let owner = db.one::<Option<String>>(&format!("SELECT thread FROM {table} WHERE id = ?1"), [id])?.flatten();
+        let owner = owner.map(|name| home(db, name)).transpose()?.flatten();
         if owner.is_some_and(|owner| owner != origin.thread_id.to_string()) {
             let field = format!("fork_origin.{field}");
             page.add(Fault::ForkOriginOwnerMismatch, &field, "a point owned by the recorded source");
@@ -142,7 +154,7 @@ fn check_message(db: &Db, page: &mut Page, head: &Head) -> Result<()> {
         page.add(Fault::MissingTurn, "turn_id", "an existing turn");
         return Ok(());
     };
-    if turn.thread_id != head.thread_id {
+    if turn.thread_id != head.thread_id && home(db, turn.thread_id)? != home(db, head.thread_id)? {
         page.add(Fault::TurnThreadMismatch, "turn_id", "a turn of the owning thread");
     }
     if head.state == MessageState::Streaming && !matches!(turn.status, TurnStatus::Queued | TurnStatus::Running) {

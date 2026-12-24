@@ -161,7 +161,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
 fn begins_again(tx: &mut Tx, run: &Run) -> Result<bool> {
     let begins = run.turn.map_or(Ok(false), |turn| resume::start_again(tx, turn))?;
     if begins {
-        dsh::clear(run);
+        dsh::clear(tx.app, run);
         Run::forget(tx, run.thread)?;
     }
     Ok(begins)

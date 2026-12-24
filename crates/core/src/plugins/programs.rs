@@ -142,11 +142,24 @@ pub fn start(app: &'static App, id: &str, part: Part) {
 
 /// Stops one and waits until it is gone. Says whether it ran.
 pub async fn stop(app: &'static App, id: &str, part: Part) -> bool {
-    let stop = app.plugins.lock().programs.get_mut(&(id.into(), part)).and_then(|one| one.stop.take());
-    let Some(stop) = stop.filter(|stop| !stop.is_closed()) else { return false };
-    let _ = stop.send(true);
-    stop.closed().await;
-    true
+    let of = (id.into(), part);
+    let stop = app.plugins.lock().programs.get_mut(&of).and_then(|one| one.stop.take());
+    let running = stop.filter(|stop| !stop.is_closed());
+    let ran = running.is_some();
+    if let Some(stop) = running {
+        let _ = stop.send(true);
+        stop.closed().await;
+    }
+    // One that had given up is down as its owner wants it, and has nothing to tell them any more.
+    let has_crashed = app.plugins.lock().programs.get(&of).is_some_and(|one| one.status == Status::Crashed);
+    if has_crashed {
+        change(app, id, part, gone);
+    }
+    ran
+}
+
+fn gone(one: &mut Program) {
+    *one = Program { exit_code: one.exit_code, stop: one.stop.take(), ..Program::default() };
 }
 
 /// Stops all of it, before its files go.
@@ -215,8 +228,6 @@ async fn keep(app: &'static App, id: &str, part: Part, mut stopped: watch::Recei
             break;
         }
     }
-    let gone =
-        |one: &mut Program| *one = Program { exit_code: one.exit_code, stop: one.stop.take(), ..Program::default() };
     change(app, id, part, gone);
 }
 

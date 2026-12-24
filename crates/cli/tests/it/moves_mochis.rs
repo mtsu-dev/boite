@@ -266,6 +266,22 @@ async fn a_mochi_that_took_long_on_its_way_still_arrives() {
     assert!(has(&far, id).await);
 }
 
+/// Its files were asked for once more after it came, by a machine that then said nothing: it lives here all the same.
+#[tokio::test]
+async fn a_mochi_that_arrived_is_not_forgotten() {
+    let (mut near, mut far, id, thread) = pair(false, false).await.unwrap();
+    go(&mut near, &mut far, id, thread).await;
+    let journal = far.folder.journal();
+    let late = r#"INSERT INTO arrivals (id, data) VALUES
+            ('core/bot/mov_late', '{"id":"core/bot/mov_late","stage":{"is":"receiving"}}');
+        INSERT INTO timers (what, at) SELECT json_object('Arrival', id), id = 'core/bot/mov_late' FROM arrivals"#;
+    far = far.crash_while(|| journal.execute_batch(late).unwrap()).await;
+    let left = "SELECT count(*) FROM arrivals WHERE id = 'core/bot/mov_late'";
+    soon("the one that never came is forgotten", async || count(&far.folder, left) == 0).await;
+    let lives = "SELECT count(*) FROM arrivals WHERE data ->> '$.stage.is' = 'lives'";
+    assert_eq!((count(&far.folder, lives), has(&far, id).await), (1, true));
+}
+
 /// What was being asked when a core ended can be asked of it again, and the interface knows that by a word.
 #[tokio::test]
 async fn a_mochi_on_its_way_goes_nowhere_else_meanwhile() {

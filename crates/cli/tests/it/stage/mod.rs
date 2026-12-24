@@ -13,7 +13,7 @@ use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
     body::{Frame, Incoming},
-    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue},
+    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER},
     server::conn::http1,
     service::service_fn,
 };
@@ -75,6 +75,8 @@ struct Play {
     aside: Option<&'static str>,
     asked: Vec<Value>,
     given: HashMap<&'static str, (u16, Value)>,
+    /// The models that it refuses, and when it says to come back.
+    refused: HashMap<&'static str, (u16, Option<&'static str>)>,
     calls: Vec<Call>,
     /// Of how many requests the answers are held no more.
     open: watch::Sender<usize>,
@@ -189,6 +191,16 @@ impl Stage {
         self.play.lock().unwrap().given.insert(path, (status, answer));
     }
 
+    /// Refuses a model from now on, whoever asks, and may say after how many seconds to come back.
+    pub fn refuses(&self, model: &'static str, status: u16, later: Option<&'static str>) {
+        self.play.lock().unwrap().refused.insert(model, (status, later));
+    }
+
+    /// Serves a model again.
+    pub fn serves(&self, model: &str) {
+        self.play.lock().unwrap().refused.remove(model);
+    }
+
     /// Every request since the last time this was asked.
     pub fn calls(&self) -> Vec<Call> {
         take(&mut self.play.lock().unwrap().calls)
@@ -230,6 +242,13 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     }
     let known = dialect(path).filter(|_| head.method == Method::POST);
     let Some(Dialect { answer, refusal, limit, aside }) = known else { return Ok(whole(404, "{}".into())) };
+    let model = request["model"].as_str().unwrap_or_default();
+    let refused = play.lock().unwrap().refused.get(model).copied();
+    if let Some((status, later)) = refused {
+        let mut response = whole(status, refusal(status, "not now").to_string());
+        response.headers_mut().extend(later.map(|later| (RETRY_AFTER, HeaderValue::from_static(later))));
+        return Ok(response);
+    }
     if let Some(aside) = aside.filter(|_| request["stream"] != true) {
         return Ok(whole(200, aside(&request).to_string()));
     }

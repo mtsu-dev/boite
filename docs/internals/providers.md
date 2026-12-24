@@ -14,7 +14,7 @@ have no Boite-managed MCP transport.
 
 Settings, Providers offers an optional subscription proxy for Claude, Codex and
 both OpenCode versions, and for Grok and Antigravity when the gateway is Douane.
-DeepSeek Harness requires [Douane and OpenCode Go](#deepseek-harness).
+DeepSeek Harness requires [Douane and a DeepSeek source](#deepseek-harness).
 Choose Douane or CLIProxyAPI, enter the gateway's API URL and its limits dashboard
 URL, enable the switch and save. The API URL accepts an origin or a path ending
 in `/v1`. Model discovery runs on the machine hosting the core. The agent's own
@@ -1810,6 +1810,12 @@ live inference. The exact release and gate are described under [Muse Code](#muse
   No call changes that pair on a running turn, so the mode is part of the session
   key: changing it interrupts and resumes the active turn with the new pair,
   keeping the same Boite turn and conversation.
+  Every `thread/start`, `thread/resume` and `thread/fork` also names `user` as
+  the `approvalsReviewer`. Left out, codex 0.180 has a model answer the requests
+  on OpenAI's own provider, and a resumed or forked thread keeps the reviewer it
+  last ran with. It wins over `approvals_reviewer` in `config.toml`; a managed
+  `requirements.toml` that imposes a reviewer wins over it, and the thread still
+  opens. A codex too old for the field ignores it.
   Under on-request, a command, a file change, a wider sandbox
   (`item/permissions/requestApproval`, granted for the turn) and an MCP tool
   call each draw a permission card. Codex asks for the MCP tool call through
@@ -2354,18 +2360,39 @@ the current agent and a deadline closes an unresponsive process. A change of
 permission or account starts a new process. [Context](context.md) covers
 checkpoints and the compaction engine.
 
-Only Douane with `opencode_go/deepseek-v4.1-flash` in `GET /v1/models` can
-supply this agent. Its fixed row offers off, low, high and max (default).
-The quota row belongs to `opencode_go`. The built-in DeepSeek adapters,
-DeepSeek session logging and telemetry are disabled. The core runs a private
-loopback relay per process. It accepts POST to one random chat completions
-path, validates the model, builds its own authorization and
-`x-opencode-session` headers, and refuses redirects. The real key stays
-in the core. Titles and side questions use the same route. The relay checks
-`usage.opencode.billing_source` on streamed and JSON responses. Missing or
-non-Go billing at completion stops the session and blocks retries on that
-relay. Go reports billing at the end of a request, so the fixed route is
-the check before sending. The relay removes historical image blocks.
+Only Douane can supply this agent. `subscription-proxy/dsh-sources.ts` builds
+its list from `GET /v1/models`: the DeepSeek models from V4 on, the newest
+checkpoint of each line per route, `:tee` twins and `-latest` aliases left
+out. A row's name ends with who serves it (`dshSourceName`). Its levels are the
+row's own among off, low, high and max, or all four when the row lists none;
+the highest is the default. The quota rows are those of the route's pool
+(`dshPools`); for Auto, room in any of its pools counts as room.
+
+`auto/deepseek-flash` is not a route. The relay tries one Flash model of each
+pool in `DSH_AUTO_POOLS`, subscriptions only. A 401, 402, 403, 404, 429 or 5xx
+moves the same request to the next pool before anything reaches the agent, and
+the refused one is tried last until its `retry-after`, 5 minutes at most. That
+memory is shared by every conversation of the core. A relay stays on the pool
+that last answered, whose prompt cache holds the conversation. Each move is
+logged as `dsh: source=<route>`. The row is always the default: when none of
+these pools serves a Flash model the relay refuses and says so, so a source
+billed per token is never picked for the user.
+
+The built-in DeepSeek adapters, DeepSeek session logging and telemetry are
+disabled. The core runs a private loopback relay per process. It accepts POST
+to one random chat completions path, builds its own authorization and
+`x-opencode-session` headers, and refuses redirects. The real key stays in the
+core. The agent always sees the same model id, and the relay replaces it with
+the thread's route, so a session resumes and forks across a change of source.
+Titles use Auto and side questions the thread's model. The relay drops
+`thinking` and `store`, which Mistral and Fireworks refuse, and sends
+`reasoning_effort` alone (`none` for off). Mistral also refuses earlier
+`reasoning_content`, which the relay removes for it.
+
+On an OpenCode Go route the relay checks `usage.opencode.billing_source` on
+streamed and JSON responses. Missing or non-Go billing at completion stops the
+session, blocks retries on that relay and makes Auto try Go last for 5
+minutes. The relay removes historical image blocks.
 It keeps the SDK's paths to normalized copies for later `read_image` calls.
 Images after the last assistant message keep their order.
 
@@ -2390,8 +2417,8 @@ an OS boundary. Windows clients can use an eligible remote machine.
 Protected execution for contacts is unavailable.
 
 Boite passes the thread's MCP registration through `mcp-manager`. Native
-subagent tools are disabled. Use `boite delegate` or a workflow with model
-`dsh/opencode_go/deepseek-v4.1-flash` so Boite owns the child. In a light
+subagent tools are disabled. Use `boite delegate` or a workflow with a model
+such as `dsh/auto/deepseek-flash` so Boite owns the child. In a light
 context the native tool registry enforces the requested allowlist.
 
 For the SDK test, install the CLI and both hook packages at the same

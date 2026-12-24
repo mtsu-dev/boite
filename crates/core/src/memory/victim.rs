@@ -1,22 +1,26 @@
 //! Which process of a conversation is ended.
 
 use super::{Excess, floor};
-use api::trace::Limit;
+use api::{Time, trace::Limit};
 use host::{ChildId, Measure, Process};
 
-/// How long, in milliseconds, an agent takes to be all there.
+/// How long, in milliseconds, an agent takes at most to be all there.
 const BIRTH: u64 = 3000;
 
-/// Whether a process is the agent, or what a launcher of it started at once: its real program, and its own helpers.
-fn is_agent(agent: &Measure, process: &Process) -> bool {
-    process.pid == agent.pid || process.since < agent.since + BIRTH
+/// Whether a process is the agent, or what a launcher of it started before it said its first word: its real program, and
+/// its own helpers.
+fn is_agent(agent: &Measure, spoke: Option<Time>, process: &Process) -> bool {
+    // The clock of the system may not be that of the host.
+    let since = agent.inside.iter().find(|it| it.pid == agent.pid).map_or(agent.since, |first| first.since);
+    let birth = spoke.map_or(BIRTH, |at| at.0.cast_unsigned().saturating_sub(agent.since).min(BIRTH));
+    process.pid == agent.pid || process.since < since + birth
 }
 
-/// The heaviest process that an agent or one of its servers started, or such a server, unless all of them together are
-/// not what fills the machine. It comes with the child it is in.
-pub fn victim(parts: &[(ChildId, Measure)], excess: Excess) -> Option<(ChildId, &Process)> {
+/// The heaviest process that an agent, which `spoke` first then, or one of its servers started, or such a server, unless
+/// all of them together are not what fills the machine. It comes with the child it is in.
+pub fn victim(parts: &[(ChildId, Measure)], spoke: Option<Time>, excess: Excess) -> Option<(ChildId, &Process)> {
     let started = parts.iter().filter(|(agent, _)| *agent == excess.child).flat_map(|(agent, part)| {
-        let may_end = move |it: &&Process| it.ended.is_none() && (part.child != *agent || !is_agent(part, it));
+        let may_end = move |it: &&Process| it.ended.is_none() && (part.child != *agent || !is_agent(part, spoke, it));
         part.inside.iter().filter(may_end).map(move |process| (part.child, process))
     });
     let worth = excess.limit != Limit::Machine
@@ -36,7 +40,8 @@ mod tests {
         let part = |child, pid, inside| Measure { child, pid, since: 50_000, inside, ..Measure::default() };
         let agent = |inside| [(1, part(1, 10, inside))];
         let over = |limit| Excess { child: 1, limit, bytes: 800 * MB };
-        let ended = |parts: &[_], limit| victim(parts, over(limit)).map(|(child, it)| (child, it.pid));
+        let spoke = Some(Time(51_000));
+        let ended = |parts: &[_], limit| victim(parts, spoke, over(limit)).map(|(child, it)| (child, it.pid));
         // Its launcher, then the real one, then a build and what that started.
         let busy = agent(vec![
             process(10, 50_000, 900),
@@ -55,5 +60,11 @@ mod tests {
         let served =
             [idle, (1, part(2, 20, vec![process(20, 50_100, 500)])), (3, part(4, 30, vec![process(30, 0, 999)]))];
         assert_eq!(ended(&served, Limit::ThreadQuota), Some((2, 20)));
+        // Once it speaks, what it starts is its work. One that is slow to, or that spoke to a core before, is all there
+        // after a while. The clock of the system is late here.
+        let early = agent(vec![process(10, 49_500, 900), process(11, 49_900, 800), process(12, 50_600, 300)]);
+        let ended =
+            |spoke: Option<i64>| victim(&early, spoke.map(Time), over(Limit::ThreadQuota)).map(|(_, it)| it.pid);
+        assert_eq!([Some(51_000), Some(52_000), Some(90_000), None].map(ended), [Some(12), None, None, None]);
     }
 }

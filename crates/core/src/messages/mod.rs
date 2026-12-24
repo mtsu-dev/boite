@@ -181,11 +181,17 @@ pub fn ends_on_a_compaction(db: &Db, turn: &Turn) -> Result<bool> {
 
 /// What an agent answered in a turn: the last message that says something.
 pub fn answer(db: &Db, turn: TurnId) -> Result<Option<String>> {
-    let sql = "SELECT group_concat(head ->> 'text', char(10) ORDER BY idx) AS said
+    Ok(answering(db, turn)?.map(|(_, _, said)| said))
+}
+
+/// The same, after the place and the id of that message.
+pub fn answering(db: &Db, turn: TurnId) -> Result<Option<(i64, MessageId, String)>> {
+    let sql = "SELECT message, messages.id, group_concat(head ->> 'text', char(10) ORDER BY idx) AS said
         FROM messages JOIN parts ON message = messages.seq
         WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text'
         GROUP BY message HAVING trim(said, char(9, 10, 13, 32)) <> '' ORDER BY message DESC LIMIT 1";
-    Ok(db.one::<String>(sql, [turn])?.map(|said| said.trim().into()))
+    let found = db.all(sql, [turn], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?)))?.pop();
+    Ok(found.map(|(message, id, said)| (message, id, said.trim().into())))
 }
 
 /// All of its messages in a turn.

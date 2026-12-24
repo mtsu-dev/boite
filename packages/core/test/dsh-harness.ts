@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DSH_GATEWAY_ROUTE, type ContextRequest } from '@boite/contracts';
+import { DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE, type ContextRequest } from '@boite/contracts';
 import { processPlatform } from '../src/platform/index.ts';
 import { profileFor } from '../src/providers/resolve.ts';
 import { removeDir, startTestCore, type TestCore } from './harness.ts';
@@ -41,7 +41,7 @@ export async function dshHarness(baseUrl: string, bin?: string, context?: Contex
     const account = await client.call('accounts.add', { providerId: 'dsh', label: 'Go' });
     expect(account.status).toBe('ok');
     const probe = await client.call('providers.probe', { providerId: 'dsh', accountId: account.id });
-    expect(probe.models.map(m => m.id).filter(id => id !== 'default')).toEqual([DSH_GATEWAY_ROUTE]);
+    expect(probe.models.map(m => m.id).filter(id => id !== 'default')).toEqual([DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE]);
     expect(probe.models.find(m => m.id === DSH_GATEWAY_ROUTE)?.effort?.default).toBe('max');
     const thread = await client.call('threads.create', { projectId: project.id, accountId: account.id, providerId: 'dsh',
       title: 'DeepSeek test', model: DSH_GATEWAY_ROUTE, effort: 'max', permissionMode: 'default', ...(context ? { context } : {}) });

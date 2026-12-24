@@ -30,7 +30,7 @@ use crate::{
     words,
 };
 use agents::{Codec, Command, Out, TOKEN};
-use api::{ThreadId, threads::Thread};
+use api::{ThreadId, Time, threads::Thread};
 use bytes::BytesMut;
 use host::{Child, Exit, Output, Status};
 use std::{
@@ -115,6 +115,7 @@ impl Agent {
             let (protocol, session, env) = wanted;
             let mut run = Run::new(&about, its.generation, begun.id, (protocol, session, &env), begun.codec.save());
             (run.written, run.unsure, run.read) = (begun.told.len() as u64, begun.told.clone(), begun.read);
+            run.spoke = begun.spoke;
             // It will not say again what it said before it had a conversation.
             take(&mut begun.out.events).into_iter().try_for_each(|event| run.apply(tx, event))?;
             // The journal knows the process before there is one, so no core can lose sight of it.
@@ -335,6 +336,7 @@ impl Agent {
                 }
             }
             Output::Wrote { bytes, received, .. } => {
+                self.run.spoke.get_or_insert_with(Time::now);
                 self.line.extend_from_slice(&bytes);
                 let sure = self.run.unsure.len().saturating_sub(self.run.written.saturating_sub(received) as usize);
                 self.run.unsure.drain(..sure);

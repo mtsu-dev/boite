@@ -132,13 +132,28 @@ fn vibe_thinks_under_another_name() {
 #[test]
 fn opencode_2_calls_a_tool_by_its_name_and_gives_its_output_as_text() {
     let info = json!({ "name": "OpenCode", "version": "2.6.6" });
-    let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
+    let bridge = session("", &["opencode", "-", "/windows.json", "opencode2"]);
+    let (mut talk, _) = Talk::answering(&bridge, info, json!({ "sessionId": "s" }));
     talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": "bash", "rawInput": {} }));
     let ended = talk.says(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c", "title": "Lists the files",
         "status": "completed", "rawOutput": { "exit": 0 }, "content": [{ "type": "content", "content": { "type": "text", "text": "notes.md" } }] }));
     let tool = card(&ended);
     assert_eq!((tool.name.as_str(), tool.output.as_deref(), tool.documents.len()), ("bash", Some("notes.md"), 0));
     assert_eq!(only(&talk.command(steer("in French")).1).0, "_session/steering");
+}
+
+/// In a sandbox that the bridge cannot reach into, it speaks for itself.
+#[test]
+fn opencode_2_without_its_bridge_makes_way_for_what_it_is_told() {
+    let info = json!({ "name": "OpenCode", "version": "2.6.6" });
+    let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
+    assert!(!talk.codec.steers());
+    assert_eq!(talk.command(steer("in French")), (vec![], vec![]));
+    let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": "bash", "status": "completed" });
+    talk.says(call);
+    let mut out = Out::default();
+    talk.codec.yields(&mut out);
+    assert_eq!(only(&talk.turn(out).1).0, "session/cancel");
 }
 
 /// Recorded from OpenCode 2.6.6, with its ids cut.

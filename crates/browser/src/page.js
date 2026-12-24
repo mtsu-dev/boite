@@ -315,7 +315,7 @@
     // Once an element shows, or a text: looked at again at each frame of a page that changes.
     until: ({ selector, text }, most) => new Promise((done, fail) => {
       const met = () => {
-        if (text !== undefined) return (document.body?.innerText ?? '').includes(text);
+        if (text) return (document.body?.innerText ?? '').includes(text);
         try { return visible(find(selector)); } catch (error) { if (/ref @|invalid selector/.test(error.message)) throw error; return false; }
       };
       const end = performance.now() + most;

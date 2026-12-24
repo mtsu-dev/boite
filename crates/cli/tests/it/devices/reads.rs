@@ -3,8 +3,8 @@
 use super::Phone;
 use crate::core::{Core, Folder, git, write};
 use api::{
-    Method, Problem, code,
-    devices::{Pair, PairParams},
+    Method, Problem, browser, code,
+    devices::{Pair, PairParams, Role},
     files, git as repository,
     projects::{self, Added},
     settings,
@@ -14,7 +14,11 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 pub async fn let_in(core: &Core) -> Client {
-    let link = core.call::<Pair>(PairParams::default()).await;
+    let_in_as(core, Role::Device).await
+}
+
+async fn let_in_as(core: &Core, role: Role) -> Client {
+    let link = core.call::<Pair>(PairParams { role }).await;
     Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap().0
 }
 
@@ -133,5 +137,18 @@ async fn a_device_adds_a_folder_of_work_and_none_that_holds_a_login() {
     }
     let refused = ask::<settings::Set>(&phone, json!({ "listenOnLan": true })).await.unwrap_err();
     assert_eq!(refused.message, "settings.set is for the owner only");
+    core.stop().await;
+}
+
+/// No tab is open, which is all that keeps either of them from it.
+#[tokio::test]
+async fn another_computer_of_the_owner_changes_who_a_tab_is_as_this_one_does() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let laptop = let_in_as(&core, Role::Owner).await;
+    let thread = core.thread(&folder).await.id;
+    let switch = json!({ "threadId": thread, "action": { "kind": "profile-switch", "profile": "default" } });
+    let here = kept::<browser::Command>(&core.client, switch.clone()).await;
+    assert_eq!(kept::<browser::Command>(&laptop, switch).await, here);
     core.stop().await;
 }

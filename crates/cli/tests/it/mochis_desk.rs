@@ -1,24 +1,25 @@
 //! What a mochi hears of the conversations on its desk, and what it and its routines run on.
 
 use crate::{
-    core::Folder,
+    core::{Core, Folder, script as script_at},
     mochis::{born, born_beside, count, snapshot, until},
     mochis_cards::raised,
     mochis_passes::{apart, go, run, script},
-    providers::describe,
+    providers::{self, describe},
     pulls::{GitHub, failed, link, pull, url},
     team::alone,
 };
 use api::{
     Time, incidents,
     mochi_settings::{Apply, Key, Read},
-    mochis::{Ensure, PutOnDesk, Save, SetLimits},
+    mochis::{Configure, Ensure, PutOnDesk, Save, SetLimits},
+    notebooks::Tidy,
     permissions::{Answer, Requested},
     projects,
     providers::SetEnabled,
     pulls::{Linked, Watch},
     routines::{Outcome, Run},
-    threads::Archive,
+    threads::{Archive, Thread},
 };
 use serde_json::json;
 
@@ -120,6 +121,52 @@ async fn a_routine_apart_runs_on_what_its_conversation_does() {
     assert_eq!(json!(core.row(pass).await.permission_mode), "plan");
     go(&folder);
     core.stop().await;
+}
+
+/// Its memory is work for a small model: its person lists what it runs on itself, and that says nothing of its passes.
+#[tokio::test]
+async fn its_memory_is_put_in_order_by_a_small_model() {
+    let folder = Folder::new();
+    let boite = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    let models =
+        json!([{ "id": "big", "name": "Big", "default": true }, { "id": "claude-haiku-5-5", "name": "Haiku" }]);
+    describe(&folder, "reader", boite, json!({ "protocol": "claude-sdk", "models": models }));
+    let core = alone(&folder).await;
+    core.ask::<SetEnabled>(json!({ "providerId": "reader", "enabled": true })).await;
+    let other = core.thread_with(&folder, "reader").await;
+    for (any, model) in [(true, "claude-haiku-5-5"), (false, "big")] {
+        assert_eq!(tidied_on(&core, &other, "big", any).await.as_deref(), Some(model), "any model: {any}");
+    }
+    core.stop().await;
+}
+
+/// OpenCode has the models of whatever its person signed in to: the small one is not always there.
+#[tokio::test]
+async fn opencode_puts_its_memory_in_order_on_a_small_model_it_has() {
+    let folder = Folder::new();
+    script_at(&folder.path().join("bin/opencode"), "echo 1.2.3");
+    let core = providers::alone(&folder).await;
+    let other = core.thread_with(&folder, "opencode").await;
+    for (small, model) in [("openai/gpt-6-luna", "openai/gpt-6-luna"), ("opencode/kimi-k3", "opencode/big")] {
+        let models = ["opencode/big", small].map(|id| json!({ "id": id, "name": id }));
+        let kept = json!({ "catalog": { "models": models, "probedAt": Time::now() } });
+        let list = "INSERT OR REPLACE INTO documents (id, data) VALUES ('models/' || ?1, ?2)";
+        folder.journal().execute(list, [other.account_id.to_string(), kept.to_string()]).unwrap();
+        assert_eq!(tidied_on(&core, &other, "opencode/big", true).await.as_deref(), Some(model));
+    }
+    core.stop().await;
+}
+
+/// The model on which the memory of a new mochi is put in order. It is paused, and says nothing before.
+async fn tidied_on(core: &Core, other: &Thread, model: &str, any: bool) -> Option<String> {
+    let selection = json!({ "providerId": other.provider_id, "accountId": other.account_id, "model": model,
+        "permissionMode": "default" });
+    let value = json!({ "name": format!("Ink {any}"), "status": "paused", "selection": selection });
+    let id = core.ask::<Save>(json!({ "value": value })).await.id;
+    let asked = core.settings(id, |config| config["subagents"]["anyModel"] = json!(any)).await;
+    core.ask::<Configure>(asked).await;
+    let pass = core.ask::<Tidy>(json!({ "agentId": id })).await.thread_id;
+    core.row(pass).await.model
 }
 
 /// The hour of a mochi is full: what only it can act on is not lost with the report that it does not hear.

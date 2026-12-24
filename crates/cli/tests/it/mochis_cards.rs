@@ -55,9 +55,9 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let about = |key: &str, value: Value| json!({ "threadId": thread, "key": key, "value": value, "reason": "Why." });
     for (key, value, why) in [
-        ("watch", json!(2), "5 to 1440"),
+        ("watch", json!(2), "watch: expected minutes from 5 to 1440"),
         ("notify", json!("when-needed"), "already"),
-        ("dailyBudget", json!(0), "dailyBudgetUsd"),
+        ("dailyBudget", json!(0), "dailyBudget: expected dollars a day"),
         ("morningBrief", json!("soon"), "HH:mm"),
         ("projects", json!(["project"]), "reaches every active project"),
         ("eventWakes", json!(true), "no longer a mochi setting"),
@@ -96,6 +96,10 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
     choose(&core, thread, card.question_id, "refuse").await;
     let told = next(&mut core, thread).await;
     assert!(told.contains("refused: Pixel's dailyBudget stays null"), "{told}");
+    let card = core.ask::<Request>(about("dailyBudget", json!(2))).await;
+    core.ask::<Apply>(json!({ "threadId": thread, "questionId": card.question_id })).await;
+    let told = next(&mut core, thread).await;
+    assert!(told.contains("applied: Pixel's dailyBudget is now 2") && !told.contains("2.0"), "{told}");
     let read = core.ask::<Read>(json!({ "threadId": thread, "agent": "pixel" })).await;
     let of = |key: Key| read.settings.iter().find(|one| one.key == key).unwrap().value.clone();
     assert_eq!((of(Key::Notify), of(Key::MorningBrief)), (json!("morning-only"), json!("08:00")));

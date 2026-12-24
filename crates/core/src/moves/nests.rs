@@ -137,7 +137,7 @@ async fn answer(app: &'static App, from: Member, mut parcel: Parcel) -> Result<A
 fn listed(folder: &Path, parcel: &Parcel, known: &Manifest) -> Result<Result<Manifest, Vec<String>>> {
     let Some(tree) = &parcel.tree else { refuse!("bot.move.tree: expected the list of its files") };
     let Ok(list) = fs::read(folder.join(&tree.manifest)) else { return Ok(Err(vec![tree.manifest.clone()])) };
-    let list = Manifest::read(&list, std::env::consts::OS)?;
+    let list = Manifest::read(&list, host::OS)?;
     if (list.files.len(), list.bytes()) != (tree.files, tree.bytes) {
         refuse!("bot.move.brain: its list does not name the files the move counts; move the mochi again");
     }

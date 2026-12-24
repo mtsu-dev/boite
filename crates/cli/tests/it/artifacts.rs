@@ -427,16 +427,24 @@ async fn a_check_waits_for_what_its_script_waits_for() {
         return 'played';";
     fs::write(project.join("plays.js"), plays).unwrap();
     fs::write(project.join("throws.js"), "throw Error('nothing plays')").unwrap();
+    fs::write(project.join("narrow.js"), "if (innerWidth < 400) throw Error('only narrow')").unwrap();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    let lines = ["view check clip.html --script plays.js", "view check clip.html --script throws.js"];
+    let lines = ["plays", "throws", "narrow"].map(|script| format!("view check clip.html --script {script}.js"));
     core.turn(thread, &commands(lines)).await;
     let said: String = core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect();
     core.stop().await;
     if said.contains("no available browser") {
         return eprintln!("skipped: no browser on this machine");
     }
-    for expected in [r#"result: 816px "played""#, r#"result: 330px "played""#, "check script: Error: nothing plays"] {
+    for expected in [
+        r#"result: 816px "played""#,
+        r#"result: 330px "played""#,
+        "error: check script at 816px: Error: nothing plays\n",
+        "error: check script at 330px: Error: nothing plays\n",
+        "error: check script at 330px: Error: only narrow\n",
+    ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
+    assert!(!said.contains("816px: Error: only narrow"), "{said}");
 }

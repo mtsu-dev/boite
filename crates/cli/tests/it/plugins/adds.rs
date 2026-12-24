@@ -121,9 +121,11 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     let first = run().await.unwrap();
     let (plugin, _events) = as_plugin(&core, &first).await.unwrap();
     plugin.call::<threads::List>(&threads::ListParams::default()).await.unwrap();
-    let closed = plugin.call::<List>(&Empty {}).await.unwrap_err().message;
+    let closed = plugin.call::<List>(&Empty {}).await.unwrap_err();
     let whose = "installing, removing, granting, turning off and setting up plugins is the owner's";
-    assert_eq!(closed, format!("plugins.list is never open to plugins: {whose}"));
+    // Its token is as good as before.
+    let refusal = (code::REFUSED, format!("plugins.list is never open to plugins: {whose}"));
+    assert_eq!((closed.code, closed.message), refusal);
 
     // Less is granted: the program that already talks is cut off, and so is its key.
     core.ask::<SetGrants>(json!({ "id": "hello", "grants": ["threads.read"] })).await;
@@ -241,7 +243,7 @@ async fn a_plugin_reads_the_settings_it_declares() {
     assert!(told.contains("\"times\":3"), "{told}");
     let get = |id: &str| serde_json::from_value(json!({ "id": id })).unwrap();
     assert_eq!(json!(plugin.call::<GetSettings>(&get("hello")).await.unwrap())["times"], 3);
-    plugin.call::<GetSettings>(&get("other")).await.unwrap_err();
+    assert_eq!(plugin.call::<GetSettings>(&get("other")).await.unwrap_err().code, code::REFUSED);
     core.stop().await;
 }
 

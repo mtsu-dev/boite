@@ -7,12 +7,14 @@ use crate::{
 };
 use api::{
     Time,
+    branches::{Fork, ForkParams, PointParams},
     logs::{
         Export, ExportFile, ExportParams, Exported, IssueParams, Level, Line, Login, LogsParams, NoChoice, Origin,
         Query, Read as ReadLog, Report, SummaryParams,
     },
-    settings,
-    threads::{Subscribe, Thread, Update},
+    messages::Role,
+    projects, settings,
+    threads::{Remove, Subscribe, Thread, ThreadParams, Update},
     trace::{Get, GetParams},
 };
 use serde_json::{Value, json};
@@ -348,5 +350,46 @@ async fn the_journal_is_looked_through_a_page_at_a_time() {
     assert!(told.contains("terminal-streaming-message (state: ") && !told.contains(&id), "{told}");
     let wrong = core.refused::<api::journal::Inspect>(json!({ "limit": 501 })).await;
     assert_eq!(wrong.message, "limit: expected an integer from 1 to 500");
+    core.stop().await;
+}
+
+/// What a rewind took out, what is in the trash or in a project that was removed, and the sums of what is gone for good.
+#[tokio::test]
+async fn what_was_put_away_is_no_fault_of_the_journal() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.turn(id, "one").await;
+    let turn = core.prompt(id, "/slow 60000\nfar away").await;
+    core.writes().await;
+    core.steer(&turn, "and more").await;
+    core.stop_turn(&turn).await;
+    let is_whole = |when: &str| {
+        let told = boite(&folder, &["journal-check"]);
+        assert!(told.starts_with("checked: ") && told.contains("; issues: 0; more: no"), "{when}: {told}");
+    };
+    let answer = core.said_by(Role::Assistant, id).await[1];
+    let point = PointParams { thread_id: id, message_id: answer };
+    let fork = core.call::<Fork>(ForkParams { point, worktree: false }).await.read().unwrap();
+    is_whole("a fork");
+
+    let prompts = core.said_by(Role::User, id).await;
+    let last = core.messages(id).await.into_iter().find(|said| said.head.id == prompts[2]).unwrap();
+    assert_eq!(last.head.turn_id, turn.id, "it goes without its turn");
+    core.rewind(id, prompts[2]).await;
+    is_whole("a rewind to the middle of a turn");
+    core.rewind(id, prompts[0]).await;
+    is_whole("a rewind of all of it");
+    core.turn(id, "again").await;
+    is_whole("a rewind that stays");
+    core.call::<Remove>(ThreadParams { thread_id: id }).await;
+    is_whole("in the trash");
+
+    core.stop().await;
+    folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
+    let core = Core::start(&folder).await;
+    is_whole("gone for good");
+    core.ask::<projects::Remove>(json!({ "projectId": fork.project_id })).await;
+    is_whole("without its project");
     core.stop().await;
 }

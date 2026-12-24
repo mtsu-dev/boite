@@ -1,7 +1,7 @@
 //! What a mochi goes on knowing, and what of it lasts, when something around it is not as it was.
 
 use crate::{
-    core::{Folder, soon},
+    core::{Core, Folder, soon},
     mochis::{born, born_beside, count, missed, routine, snapshot, until},
     mochis_passes::{apart, go, pass, run, script},
     team::alone,
@@ -10,7 +10,7 @@ use api::{
     Empty, ThreadId, Time,
     messages::{Part, PartChanged},
     mochi_settings::{Apply, Request},
-    mochis::{GetBrain, NewSession, PassStatus, PutOnDesk, SetLimits, SetRoot, Snapshot},
+    mochis::{self, Configure, GetBrain, NewSession, PassStatus, PutOnDesk, SetLimits, SetRoot, Snapshot},
     notebooks::{List, ListItems, Recall, Write},
     projects,
     questions::Asked,
@@ -188,7 +188,7 @@ async fn a_routine_that_waits_goes_with_what_lets_it_run() {
     core.ask::<SetLimits>(json!({ "paused": false })).await;
     prints("low ink");
     is_due().await;
-    let is_over = async || waiting() == 1 || now().await.last_outcome != Some(Outcome::Skipped);
+    let is_over = async || waiting() == 1 || now().await.last_outcome == Some(Outcome::Nothing);
     soon("its check is over", is_over).await;
     assert_eq!((waiting(), now().await.last_outcome), (0, Some(Outcome::Nothing)), "it read that before");
 
@@ -206,7 +206,7 @@ async fn its_last_words_are_of_a_turn_that_is_over() {
     let mut core = alone(&folder).await;
     let (_, thread) = born(&mut core, &folder, "Pixel").await;
     core.turn(thread, "/say All is well.").await;
-    let last = async |core: &crate::core::Core| snapshot(core).await.status.remove(0).last.unwrap().text;
+    let last = async |core: &Core| snapshot(core).await.status.remove(0).last.unwrap().text;
     assert_eq!(last(&core).await, "All is well.");
     let half = core.prompt(thread, "Half of it.\n/ask Ready?").await;
     core.hear::<Asked>(|asked| asked.0.thread_id == thread).await;
@@ -258,5 +258,37 @@ async fn a_conversation_that_comes_back_is_on_its_desk_again() {
     core.ask::<projects::Add>(json!({ "path": path })).await;
     assert_eq!(watched().await, before);
     assert_eq!(count(&folder, "SELECT count(*) FROM documents WHERE id LIKE 'desk/%'"), 0);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn it_thinks_less_hard_on_a_model_that_its_agent_lists_no_more() {
+    let folder = Folder::new();
+    folder.offers("pair", &["former", "latter"]);
+    let mut core = Core::start(&folder).await;
+    let other = core.thread_with(&folder, "pair").await.id;
+    core.change(other, json!({ "model": "former" })).await;
+    let other = core.row(other).await;
+    let (id, _) = born_beside(&mut core, &other, "Pixel").await;
+    let hard = |config: &mut Value| {
+        (config["defaultRoute"]["effort"], config["allowedRoutes"][0]["effort"]) = (json!("high"), json!("high"));
+    };
+    let asked = core.settings(id, hard).await;
+    core.ask::<Configure>(asked).await;
+    core.stop().await;
+    folder.offers("pair", &["latter"]);
+    let core = Core::start(&folder).await;
+
+    let own = snapshot(&core).await.profiles.remove(0);
+    let mut selection = json!(own.own.selection);
+    selection["effort"] = Value::Null;
+    let less = json!({ "id": id, "expectedRevision": own.revision, "value": { "selection": selection } });
+    let own = core.ask::<mochis::Save>(less).await.own.selection;
+    assert_eq!((own.model.as_deref(), own.effort), (Some("former"), None));
+    let asked = core.settings(id, |config| config["allowedRoutes"][0]["effort"] = Value::Null).await;
+    core.ask::<Configure>(asked).await;
+    let asked = core.settings(id, |config| config["allowedRoutes"][0]["effort"] = json!("low")).await;
+    let why = core.refused::<Configure>(asked).await.message;
+    assert!(why.contains("offers latter"), "to think harder is a choice of today: {why}");
     core.stop().await;
 }

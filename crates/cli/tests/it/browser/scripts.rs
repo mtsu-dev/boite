@@ -2,6 +2,7 @@
 
 use super::{Typed, pages::serve, start};
 use crate::core::Folder;
+use serde_json::{Value, json};
 
 /// Each ends only once the other has done its part.
 #[tokio::test]
@@ -40,5 +41,63 @@ async fn a_script_that_wants_a_program_learns_where_to_find_one() {
     let alone = format!("return (await fetch('{}/second')).status", serve());
     let failed = typed.run(&["run", "-"], &alone).await.unwrap_err();
     assert!(failed.contains("page.fetch(url) sends it from the open page"), "{failed}");
+    core.stop().await;
+}
+
+/// One that forgot an `await` learns so, as each of its steps counts.
+#[tokio::test]
+async fn a_script_stops_at_a_failure_that_nobody_awaits() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    typed.say(&["open", "-q", &format!("{}/form", serve())]).await;
+    let late = "the script had ended before this: await each step";
+    for (script, said) in [
+        ("page.click('#none')", "✗ step 1, click #none: "),
+        ("[1, 2].forEach(async n => { await page.click('#none' + n) })", "✗ step 1, click #none1: "),
+        ("page.click('#none'); await page.get('title'); await page.click('text=Save')", "✗ step 1, click #none: "),
+        ("Promise.reject(new Error('lost')); return 'fine'", "✗ stdin.js line 1: lost"),
+        ("setTimeout(() => { throw new Error('lost') })\nreturn 'fine'", "✗ stdin.js line 1: lost"),
+        ("[1].forEach(async () => { await page.get('title'); await page.click('text=Save') })", late),
+        ("[1].forEach(async () => { await page.get('title'); await sleep(9); console.log('on') })", late),
+    ] {
+        let failed = typed.run(&["run", "-"], script).await.unwrap_err();
+        assert!(failed.contains(said), "{script}: {failed}");
+    }
+    assert_eq!(typed.say(&["get", "text", "#said"]).await, "", "a step after the failure was taken");
+    let save = ["recipe", "save", "lost", "-", "--about", "Whether it is kept"];
+    let refused = typed.run(&save, "page.click('#none')").await.unwrap_err();
+    assert!(refused.contains("recipe lost not saved: its run stopped at step 1, click #none"), "{refused}");
+
+    // It is no failure where the script looks at it, or where a step went well.
+    for script in [
+        "page.click('#none').catch(() => {}); return 'fine'",
+        "return await Promise.race([page.get('title').then(() => 'fine'), sleep(60_000)])",
+        "page.click('#news'); return 'fine'",
+    ] {
+        assert_eq!(typed.run(&["run", "-"], script).await.as_deref(), Ok("fine"), "{script}");
+    }
+    assert_eq!(typed.say(&["is", "checked", "#news"]).await, "true");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_script_that_returns_null_says_so() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    typed.say(&["open", "-q", &format!("{}/form", serve())]).await;
+    for (script, steps, result) in [
+        ("return page.get('attr', 'h1', 'lang')", 1, json!(null)),
+        ("return 0 / 0", 0, json!(null)),
+        ("return crypto.randomUUID().length", 0, json!(36)),
+        ("return { at: new Date(0) }", 0, json!({ "at": "1970-01-01T00:00:00.000Z" })),
+    ] {
+        let said: Value = serde_json::from_str(&typed.run(&["run", "--json", "-"], script).await.unwrap()).unwrap();
+        assert_eq!(said, json!({ "steps": steps, "result": result }), "{script}");
+    }
+    assert_eq!(typed.run(&["run", "-"], "return null").await.as_deref(), Ok("null"));
+    let nothing = typed.run(&["run", "-"], "await page.get('title')").await.unwrap();
+    assert!(nothing.starts_with("✓ 1 step; the page is Form"), "{nothing}");
     core.stop().await;
 }

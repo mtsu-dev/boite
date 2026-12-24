@@ -27,7 +27,7 @@ pub use ends::{ended, not_woken, recover, settle, unfollowed, wakes_by, work_end
 pub use guide::{guide, is_wanted, reminder};
 pub use models::{known, known_deep, levels};
 pub use over::{back, keep, look, sweep};
-pub use pause::{cut, go_on, is_let_be, left, let_read, stopped, take_up, unpause, unread, wrote_since};
+pub use pause::{cut, go_on, is_let_be, left, let_read, resume_steps, stopped, take_up, unread, wrote_since};
 pub use spawn::{For, Ready, Wanted, born, prepare, ready};
 pub use view::{Used, answer, folder, result_ref, settlement, used};
 
@@ -329,8 +329,13 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
         if id == OWNER_DEFAULT {
             refuse!("profile.id: {OWNER_DEFAULT} is reserved for historical subagents; expected another id");
         }
-        // One that is there already stays, whatever became of its model.
-        if !before.profiles.contains(profile) {
+        // One that is there already stays, whatever became of its model, by another name or without a level too.
+        let is_kept = |kept: &Profile| {
+            let Profile { name, effort, .. } = profile.clone();
+            let effort = effort.and(kept.effort.clone());
+            *profile == Profile { name, effort, ..kept.clone() }
+        };
+        if !before.profiles.iter().any(is_kept) {
             check(tx, profile)?;
         }
     }

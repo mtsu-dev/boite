@@ -195,7 +195,8 @@ async fn where_somebody_is_signed_in_one_card_is_enough_once() {
     assert_eq!((mailbox.status, mailbox.agent_id), (Access::Connected, mochi));
     assert_eq!(snapshot(&core).await.profiles.len(), 2);
 
-    run(&mut core, thread, &format!("mail disconnect {id}")).await;
+    let said = run(&mut core, thread, &format!("mail disconnect {id}")).await;
+    holds(&said, &[r#"{"mailbox":{"#]);
     card(&mut core, thread, &format!("mail connect {id}")).await;
     let server = the(&snapshot(&core).await, id).server_id.unwrap();
     let state = core.call::<mcp::Standing>(ById { id: server.clone() }).await.state;

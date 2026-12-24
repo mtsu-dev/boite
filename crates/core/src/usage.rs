@@ -19,7 +19,7 @@ use api::{
     turns::Usage,
     usage::{Detail, Get, History, MOST_EDGES, MOST_TURNS, OfThread, Spender, Spent, ThreadParams, Totals},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use sums::{Models, Sorted, Sums, Total, add, over};
 use tokio::task::spawn_blocking;
@@ -64,6 +64,11 @@ pub fn keep(tx: &mut Tx, thread: ThreadId, counts_in: Option<ThreadId>) -> Resul
           WHERE {OF} AND finished IS NOT NULL"
     );
     tx.execute(&bare, (thread, counts_in)).map(drop)
+}
+
+/// Whether a row of the turns is one of those.
+pub fn is_sum(data: &str) -> bool {
+    serde_json::from_str::<Value>(data).is_ok_and(|turn| turn.get("id").is_none() && turn.get("usage").is_some())
 }
 
 /// Not even that is left of a private one.

@@ -187,6 +187,26 @@ async fn a_routine_missed_while_the_core_was_away_runs_once() {
 }
 
 #[tokio::test]
+async fn a_routine_that_its_person_runs_says_when_it_ran() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let to_come = Time(Time::now().0 + 86_400_000);
+    for (schedule, is_dated) in [
+        (json!({ "kind": "interval", "everyMinutes": 60 }), true),
+        // It would be over with its date.
+        (json!({ "kind": "once", "at": to_come }), false),
+    ] {
+        let look = routine(&core, id, schedule, "/say The paper is low.").await;
+        core.runs(&look).await;
+        let of = |shown: &Snapshot| shown.routines.iter().find(|one| one.id == look.id).cloned().unwrap();
+        let ran = until(&mut core, |shown| of(shown).last_outcome == Some(Outcome::Done)).await;
+        assert_eq!((of(&ran).last_scheduled_at.is_some(), of(&ran).next_at), (is_dated, look.next_at));
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_check_wakes_it_only_for_what_is_new() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;

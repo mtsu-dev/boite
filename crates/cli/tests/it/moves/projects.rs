@@ -1,6 +1,9 @@
 //! A conversation that goes on in another project of the same machine.
 
-use crate::core::{Core, Folder, git, holds, repository, soon};
+use crate::{
+    commands::boite,
+    core::{Core, Folder, git, holds, repository, soon},
+};
 use api::{
     ProjectId, accounts,
     branches::Memory,
@@ -60,6 +63,17 @@ async fn a_conversation_goes_on_in_another_project() {
     assert!(why.message.contains("already"), "{}", why.message);
 }
 
+/// A person names it in a terminal as in every other command.
+#[tokio::test]
+async fn a_command_moves_the_conversation_it_names() {
+    let (folder, core, thread, shop) = shop().await;
+    let id = thread.id.to_string();
+    let told = boite(&folder, &["thread", "move", "shop", "--thread", &id]).unwrap();
+    assert!(told.starts_with("Moved to shop ("), "{told}");
+    assert_eq!(core.row(thread.id).await.project_id, Some(shop.id));
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_person_says_whether_what_still_runs_ends_with_the_move() {
     let (_folder, mut core, thread, shop) = shop().await;
@@ -104,7 +118,12 @@ async fn an_agent_that_missed_the_move_is_told_of_it() {
     let (_folder, mut core, thread, shop) = shop().await;
     core.ask::<moves::Move>(json!({ "threadId": thread.id, "projectId": shop.id })).await;
     let turn = core.prompt(thread.id, "Which color?\n/pause 60000").await;
-    core.hear::<Delta>(|delta| delta.text.contains("Which")).await;
+    let mut said = String::new();
+    core.hear::<Delta>(|delta| {
+        said.push_str(&delta.text);
+        said.contains("Which")
+    })
+    .await;
     core.stop_turn(&turn).await;
     let moved = "This thread moved from project project";
     let again = format!("[Earlier interrupted user message]\n{moved}");

@@ -12,7 +12,7 @@ export const strings = {
       codex: 'Uses a ChatGPT plan',
       opencode: 'Free models, no account needed',
       'opencode-v2': 'Free models, no account needed',
-      dsh: 'Uses Douane\'s OpenCode Go subscription'
+      dsh: 'Uses the DeepSeek models of your Douane'
     },
     otherPlan: 'Uses your {provider} account',
     install: 'Install {provider}',

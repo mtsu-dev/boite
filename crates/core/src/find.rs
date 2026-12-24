@@ -151,7 +151,7 @@ pub fn locate(root: &Path, path: &str) -> Vec<String> {
         return vec![];
     }
     // Two names on Windows and macOS do not differ by their case alone.
-    let fold = |path: String| if cfg!(target_os = "linux") { path } else { path.to_lowercase() };
+    let fold = |path: String| if host::OS == "linux" { path } else { path.to_lowercase() };
     let ending = fold(format!("/{}", parts.join("/")));
     let (mut level, mut read) = (vec![String::new()], 0);
     while !level.is_empty() {

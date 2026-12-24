@@ -10,12 +10,11 @@ use api::{
     settings::Settings,
     threads::Thread,
 };
-use host::machine;
+use host::{OS, machine};
 use serde_json::Value;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
-    env::consts::OS,
     path::Path,
     process,
     sync::Arc,

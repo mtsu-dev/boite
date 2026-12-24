@@ -12,7 +12,7 @@ use api::{
     accounts::{self, Account},
     imports::Run,
     projects, settings, threads,
-    transcripts::{CompactUnlinked, Failures, List, Open, Preview, Progress},
+    transcripts::{CompactUnlinked, Failures, List, Open, Preview, Progress, Record},
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
@@ -329,6 +329,7 @@ async fn what_is_packed_is_read_line_by_line() {
     let page = read(json!({ "after": 3, "limit": 1 })).await;
     let mut shown = lines[3].clone();
     shown["message"]["content"][0]["content"][1]["source"]["data"] = json!("");
+    shown["t"] = json!(1_789_027_203_000_i64);
     assert_eq!((page.records[0].line, &page.records[0].record, page.next), (4, &shown, Some(4)));
     let page = read(json!({ "kinds": ["user"], "after": 4 })).await;
     assert_eq!((page.records.len(), page.next), (1, Some(7)), "a page is not too heavy");
@@ -339,6 +340,16 @@ async fn what_is_packed_is_read_line_by_line() {
     assert_eq!(read(json!({ "query": "many files" })).await.records[0].line, 5);
     let page = core.ask::<Open>(json!({ "conversation": id, "sessionId": "journal", "kinds": ["turn"] })).await;
     assert!(!page.records.is_empty() && page.records.iter().all(|line| line.record["k"] == "turn"));
+    for (kind, role) in [("user", "user"), ("assistant", "assistant"), ("call", "assistant"), ("result", "assistant")] {
+        let page = core.ask::<Open>(json!({ "conversation": id, "sessionId": "journal", "kinds": [kind] })).await;
+        let is_right = |line: &Record| line.record["message"]["role"] == role && line.record["t"].is_i64();
+        assert!(!page.records.is_empty() && page.records.iter().all(is_right), "{kind}: {page:?}");
+    }
+    let lines = async |kind: &str| {
+        let page = read(json!({ "kinds": [kind], "limit": 4 })).await;
+        page.records.iter().map(|record| record.line).collect::<Vec<_>>()
+    };
+    assert_eq!((lines("call").await, lines("result").await), (vec![3], vec![4]), "a result is no word of a person");
     let page = core.ask::<Open>(json!({ "conversation": "../accounts" })).await;
     assert_eq!((page.session_id, page.sessions.len(), page.next), (None, 0, None));
     for (asked, field) in [

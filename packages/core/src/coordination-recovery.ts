@@ -3,6 +3,14 @@ import type { Core } from './core.ts';
 import type { Journal } from './journal.ts';
 
 export type AutoPauseReason = 'stop' | 'restart' | 'failure';
+/** Settings key of the pause the core applied by itself, by thread; the owner's own pause has none. */
+export const AUTO_PAUSE_PREFIX = 'coordination-autopause:';
+
+/** Why a thread `heldByUser` may not write: `reason` is its automatic pause, none when the owner chose it. */
+export function pausedRefusal(reason: unknown): string {
+  return reason ? 'coordination paused: this conversation was stopped, and may write again once the user sends it a message'
+    : 'coordination paused by the owner in Linked conversations';
+}
 
 function isRestartPause(reason: unknown): boolean {
   return reason === 'restart' || reason === true;
@@ -28,9 +36,22 @@ export function wakesAfterRestart(core: Core, letter: AgentLetter, localCoreId: 
     && core.threads.spawns.answers(letter.from.threadId, letter.to, letter.id);
 }
 
-/** A restart keeps idle contacts reachable and holds interrupted work for a new wake. */
-export function pauseInterruptedCoordination(journal: Journal, pause: (threadId: string) => void): void {
+/**
+ * Cores up to 2.2.0-nightly.20261224.1 recorded a turn their own restart cut as a Stop, so its agent
+ * stayed silent until the user wrote. `since`: when that core's restart began at the earliest.
+ */
+function releaseRestartCuts(journal: Journal, since: number): void {
+  const cut = journal.db.query(`SELECT s.key FROM settings s JOIN turns t
+    ON t.rowid = (SELECT max(rowid) FROM turns WHERE thread_id = substr(s.key, length(?1) + 1))
+    WHERE s.key GLOB ?1 || '*' AND s.value = '"stop"' AND t.status = 'stopped' AND t.stop_requested = 0 AND t.finished_at >= ?2`)
+    .all(AUTO_PAUSE_PREFIX, since) as { key: string }[];
+  for (const { key } of cut) journal.setSetting(key, 'restart' satisfies AutoPauseReason);
+}
+
+/** A restart keeps idle contacts reachable and holds interrupted work for a new wake. `olderCutsSince`: see `RestartHandoff`. */
+export function pauseInterruptedCoordination(journal: Journal, pause: (threadId: string) => void, olderCutsSince?: number): void {
   const db = journal.db;
+  if (olderCutsSince !== undefined) releaseRestartCuts(journal, olderCutsSince);
   const candidates = db.query(`SELECT settings.key, settings.value, threads.rowid FROM settings JOIN threads ON settings.key = 'coordination:' || threads.id
     WHERE threads.id NOT IN (SELECT thread_id FROM thread_deletions) AND (typeof(settings.value) <> 'text' OR NOT json_valid(settings.value))
     ORDER BY threads.rowid`).all() as { key: string; value: string; rowid: number }[];

@@ -280,12 +280,12 @@ impl Old {
     fn bring_all(self) {
         let started = Instant::now();
         match if self.goes_on() { self.follow() } else { self.conversations() } {
-            Ok(brought) => log!(
-                "import: {brought} conversations with {} messages in {:.0?}, {} things could not be read",
-                self.said.get(),
-                started.elapsed(),
-                self.unread.get()
-            ),
+            Ok(brought) => {
+                let (said, unread, took) = (self.said.get(), self.unread.get(), started.elapsed());
+                let told = format!("{brought} conversations with {said} messages in {took:.0?}");
+                let told = format!("import: {told}, {unread} things could not be read");
+                if unread == 0 { log!(Info, "{told}") } else { log!("{told}") }
+            }
             Err(error) => log!("import: it stopped, and goes on the next time: {error:?}"),
         }
     }
@@ -294,7 +294,7 @@ impl Old {
     fn conversations(&self) -> Result<usize> {
         self.spent()?;
         let ids = self.ids()?;
-        log!("import: {} conversations to look at", ids.len());
+        log!(Info, "import: {} conversations to look at", ids.len());
         let mut brought = 0;
         for id in ids {
             match self.conversation(id) {

@@ -18,7 +18,7 @@ use crate::{
 use api::{
     MochiId, RoutineId, TurnId,
     mochis::{Began, Standing},
-    routines::{Outcome, Routine, RunParams},
+    routines::{Outcome, Routine, RunParams, Schedule},
     threads::Thread,
     turns::{Turn, TurnStatus},
 };
@@ -81,6 +81,14 @@ pub fn run(tx: &mut Tx, asked: RunParams) -> Result<Began> {
         }
         wakes::begin(tx, &mochi, Some(&routine))?
     };
+    let now = tx.now;
+    tx.edit(routine.id, |routine: &mut Routine| {
+        routine.last_outcome = None;
+        // The only date of one is still to come: with this one it would be over.
+        if !matches!(routine.schedule, Schedule::Once { .. }) || is_spent(routine) {
+            routine.last_scheduled_at = Some(now);
+        }
+    })?;
     turns::remember(tx, Some(&asked.request_id), turn_id)?;
     Ok(Began { turn_id })
 }
@@ -101,8 +109,11 @@ pub fn due(tx: &mut Tx, id: RoutineId) -> Result<()> {
     }
     let now = tx.now;
     let routine = tx.edit(id, |routine: &mut Routine| {
-        routine.last_scheduled_at = routine.next_at;
+        // Its card says when it ran, which is later than planned where the machine was asleep.
+        routine.last_scheduled_at = Some(now);
         routine.next_at = schedule::next(&routine.schedule, now);
+        // How the last one went says nothing of this one, which may have to wait.
+        routine.last_outcome = None;
     })?;
     arm(tx, &routine)?;
     if still_runs(tx, &routine)? {

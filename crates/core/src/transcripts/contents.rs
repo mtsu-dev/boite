@@ -98,7 +98,7 @@ pub fn records(pack: &Path) -> Result<impl Iterator<Item = (u64, Option<Value>)>
 }
 
 /// When a record was written.
-fn written(record: &Value) -> Option<Time> {
+pub fn written(record: &Value) -> Option<Time> {
     let ours = [&record["t"], &record["turn"]["queuedAt"], &record["message"]["createdAt"]];
     let there = || record["timestamp"].as_str().map(moment).filter(|at| *at != Time::default());
     ours.into_iter().find_map(Value::as_i64).map(Time).or_else(there)

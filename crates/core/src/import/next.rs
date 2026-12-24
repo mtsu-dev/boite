@@ -15,11 +15,11 @@ use super::{
     trash::{in_trash, is_deleted, is_known},
 };
 use crate::{
-    background,
+    background, council,
     error::{Result, log},
-    goals, messages, mochis,
+    goals, messages, mochis, pulls,
     store::{Db, Tx},
-    team, threads, titles, transcripts, turns,
+    team, threads, titles, transcripts, turns, workflows,
 };
 use api::{
     ThreadId, Time,
@@ -35,6 +35,8 @@ use std::{
 const OUTLINES: usize = 200;
 /// How long it rests when it cannot go on by itself.
 const PAUSE: Duration = Duration::from_secs(60);
+/// What is said of work that was yet to come when its conversation left the list.
+const PUT_AWAY: &str = "Stopped when the thread was deleted or its project removed.";
 
 /// A conversation without its words.
 struct Outline {
@@ -295,7 +297,11 @@ impl Old {
         let (here, was_away) = (tx.find::<Thread>(id)?, matches!(came(tx, id)?, Some(ASLEEP | WORDS)));
         let is_away = here.is_none() && is_known(tx, id)?;
         if here.is_some() && was_away {
+            // What ends as one leaves the list was yet to come when this one did.
             goals::pause(tx, id)?;
+            workflows::stop(tx, id, PUT_AWAY)?;
+            council::stop_round(tx, id, PUT_AWAY)?;
+            pulls::stop(tx, id)?;
         }
         let thread = here.filter(|_| !was_away);
         let up_to = thread.as_ref().map_or(tx.now, |thread| thread.updated_at);

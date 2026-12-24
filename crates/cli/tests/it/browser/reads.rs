@@ -69,6 +69,22 @@ async fn a_page_that_listens_to_its_server_is_idle() {
 }
 
 #[tokio::test]
+async fn a_wait_is_over_once_what_it_names_shows() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = blank(&folder, &core).await;
+    for wait in [&["wait", "#late"][..], &["wait", "text=Here it is"], &["wait", "--text", "Here it is"]] {
+        let made = "document.body.innerHTML = ''; setTimeout(() => document.body.innerHTML = '<p id=late>Here it is</p>', 300); 1";
+        typed.say(&["eval", made]).await;
+        typed.say(wait).await;
+        assert_eq!(typed.say(&["get", "text", "#late"]).await, "Here it is", "{wait:?}");
+    }
+    let never = typed.run(&["wait", "#never", "--timeout", "200"], "").await.unwrap_err();
+    assert!(never.contains("wait timed out after 200 ms"), "{never}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_long_answer_and_many_complaints_are_kept() {
     let folder = Folder::new();
     let Some(core) = start(&folder).await else { return };

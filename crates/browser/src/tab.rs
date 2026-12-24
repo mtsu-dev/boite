@@ -5,7 +5,7 @@ use crate::{
     console::{Shows, holds_documents},
     dialogs::Answers,
     hears::{prepare, say},
-    kit::{Evaluated, Frame},
+    kit::{Frame, given},
     masks::is_address,
     net::Calls,
     passkeys::{Asks, hold},
@@ -258,7 +258,7 @@ impl Tab {
         let asked = json!({
             "expression": expression, "awaitPromise": true, "returnByValue": true, "userGesture": true,
         });
-        let answer: Evaluated = self.session.ask("Runtime.evaluate", asked).await?;
+        let answer = given(&self.session, asked).await?;
         serde_json::from_value(answer.read()?.value()).context("the script gave something else")
     }
 

@@ -1,16 +1,13 @@
 //! The models of a gateway: what it lists, which of them an agent is offered, and how they join those the agent has.
 
-use super::{Gateway, Way, offer::Offer};
+use super::{Address, Gateway, Way, dsh::sources, offer::Offer};
 use crate::{
     App,
     error::{Error, Result, refuse},
     providers::Provider,
     store::Db,
 };
-use agents::{
-    claude::{canonical, start},
-    dsh::ROUTE,
-};
+use agents::claude::{canonical, start};
 use api::{providers::Model, settings::ProxyKind};
 use http_body_util::LengthLimitError;
 use hyper::{Method, StatusCode, header::CONTENT_TYPE};
@@ -69,33 +66,24 @@ fn away(why: &str) -> Error {
     Error::Unavailable(why.into())
 }
 
-/// Refuses an agent that runs through a gateway alone where none serves it, or without the one model it has.
-pub async fn check(app: &'static App, provider: &Provider, refresh: bool) -> Result<()> {
-    let name = &provider.name;
-    let Some(gateway) = app.read(|view| super::of(view, provider))? else {
+/// Refuses an agent that runs through a gateway alone where none serves it.
+pub fn check(db: &Db, provider: &Provider) -> Result<()> {
+    if super::is_needed(provider) && super::of(db, provider)?.is_none() {
         refuse!(
             { "providerId": provider.id },
-            "{name} runs only through Douane; turn it on in Settings to list its model"
+            "{} runs only through Douane; turn it on in Settings to list its models",
+            provider.name
         );
-    };
-    let known = |db: &Db| gateway.offers(db);
-    let mut offers = app.read(|view| known(view))?;
-    if refresh || offers.is_none() {
-        gateway.list(app, provider).await?;
-        offers = app.read(|view| known(view))?;
-    }
-    if offers.is_none_or(|offers| offers.is_empty()) {
-        return Err(away(&format!("{} does not serve {ROUTE}, the only model {name} runs on", gateway.name())));
     }
     Ok(())
 }
 
 impl Gateway {
-    /// Whether Boite reads its list. The others have it from the gateway themselves, or have one model alone.
+    /// Whether Boite reads its list. The others have it from the gateway themselves.
     pub fn lists(&self) -> bool {
         match self.way {
-            Way::Claude | Way::Codex | Way::OpenCode | Way::OpenCode2 => true,
-            Way::Grok | Way::Antigravity | Way::Muse | Way::Dsh => false,
+            Way::Claude | Way::Codex | Way::OpenCode | Way::OpenCode2 | Way::Dsh => true,
+            Way::Grok | Way::Antigravity | Way::Muse => false,
         }
     }
 
@@ -114,15 +102,22 @@ impl Gateway {
             tx.put_document(DOCUMENT, &Listed { route: self.route(), offers, has_catalog })?;
             self.offers(tx)
         })?;
+        let (name, is_empty) = (&provider.name, offers.is_none_or(|offers| offers.is_empty()));
         match self.way {
-            Way::Claude | Way::Codex if offers.as_ref().is_none_or(Vec::is_empty) => {
-                Err(away(&format!("Subscription proxy listed no compatible models for {}", provider.name)))
+            Way::Claude | Way::Codex if is_empty => {
+                Err(away(&format!("Subscription proxy listed no compatible models for {name}")))
+            }
+            Way::Dsh if is_empty => {
+                Err(away(&format!("{} serves no DeepSeek V4 model or newer, which {name} runs on", self.name())))
             }
             _ => Ok(()),
         }
     }
+}
 
-    async fn rows(&self) -> Result<Vec<Value>> {
+impl Address {
+    /// All that it lists, as it says it.
+    pub(super) async fn rows(&self) -> Result<Vec<Value>> {
         let failed = |why: &str| away(&format!("Subscription proxy model discovery {why}"));
         let page = format!("{}/models", self.api);
         let answer = self.ask(Method::GET, page, PATIENCE, LARGEST).await.map_err(|error| {
@@ -141,7 +136,9 @@ impl Gateway {
         let rows = said["data"].as_array().filter(|rows| rows.len() <= MOST);
         rows.cloned().ok_or_else(|| failed("expected a bounded data array"))
     }
+}
 
+impl Gateway {
     /// Codex takes such a list instead of its own, and does not start with an address that has none.
     async fn finds_catalog(&self) -> bool {
         let page = format!("{}/codex/models", self.api);
@@ -187,7 +184,7 @@ impl Gateway {
                         && vendor.is_none_or(|vendor| vendor == Vendor::Meta)
                         && has("openai").unwrap_or(true)
                 }
-                Way::Dsh => id == ROUTE,
+                Way::Dsh => sources::is_one(offer),
                 Way::Grok | Way::Antigravity | Way::Muse => false,
             }
     }
@@ -199,6 +196,10 @@ impl Gateway {
     }
 
     fn joined(&self, mut own: Vec<Model>, offers: Vec<Offer>) -> Vec<Model> {
+        // It has no model of its own.
+        if self.way == Way::Dsh {
+            return sources::catalog(&offers);
+        }
         let alone = own.is_empty();
         if matches!(self.way, Way::OpenCode | Way::OpenCode2) {
             let twins: Vec<_> = offers.iter().flat_map(|offer| self.twins(offer)).collect();

@@ -9,8 +9,9 @@ use crate::{
     turns::turns,
 };
 use api::{
-    Refresh, ThreadId, Time,
+    Empty, Refresh, ThreadId, Time,
     installs::{Skip, SkipParams, Update, UpdateState, Updates},
+    providers::Reload,
     threads::{BackgroundChanged, Snooze, Updated},
 };
 use serde_json::json;
@@ -88,6 +89,24 @@ async fn an_update_by_itself_waits_for_what_agents_left_running() {
     // The new program is given what the old one left, without anybody asking.
     let review = format!("{said}\n\nReview the unfinished background work");
     soon("it looks at what is left", async || core.last_words(thread).await.starts_with(&review)).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_update_by_itself_is_dropped_once_its_agent_is_another_program() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    left(&mut core, &folder).await;
+    core.call::<Updates>(Refresh { refresh: true }).await;
+    is_time(&core, &folder).await;
+    seen(&mut core, "solo", |row| row.waiting_for == Some(1)).await;
+
+    script(&folder.path().join("bin/other"), "echo 'solo v1.1.0'");
+    let profile = json!({ "executable": [{ "kind": "path", "value": "other" }], "update": { "args": ["update"] } });
+    describe(&folder, "solo", json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
+    core.call::<Reload>(Empty {}).await;
+    seen(&mut core, "solo", |row| row.state == UpdateState::Idle && row.latest.is_none()).await;
+    assert!(!folder.path().join("began").exists());
     core.stop().await;
 }
 

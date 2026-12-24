@@ -146,6 +146,12 @@ async fn what_a_server_asks_reaches_its_agent() {
     assert_eq!((&said["id"], &said["result"]["content"][0]["text"]), (&json!(1), &json!("It said blue.")));
     assert_eq!(answer.next().await, None);
 
+    // It asks for the tools again, and gives nothing with that: a server may drop a request with a null there.
+    let again = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" });
+    let said = Stream::open(&agent, "asker", "POST", &again).await.next().await.unwrap();
+    assert_eq!(said["result"]["tools"], json!([]));
+    assert!(heard().contains(r#""method":"tools/list"}"#), "{}", heard());
+
     // One that listens is asked where it does.
     let mut listens = Stream::open(&agent, "asker", "GET", &Value::Null).await;
     let mut answer = Stream::open(&agent, "asker", "POST", &call(2, "ask")).await;

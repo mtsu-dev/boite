@@ -1,8 +1,8 @@
 //! DeepSeek Harness, `dsh`, through the server of its own SDK, and with a module of Boite in it.
 //!
-//! A prompt is taken, and then waited for: the answer to that says where the conversation can go on from. Its one
-//! model is behind the core, which holds the key, so nothing here signs in to anything. A request that fails leaves a
-//! process nobody can count on: the next prompt has another one.
+//! A prompt is taken, and then waited for: the answer to that says where the conversation can go on from. Its model is
+//! behind the core, which holds the key and knows who serves it, so nothing here signs in to anything. A request that
+//! fails leaves a process nobody can count on: the next prompt has another one.
 
 mod asks;
 mod events;
@@ -24,7 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, mem::take, time::Duration};
 
-/// Its one model, as the gateway names it.
+/// The one name it has for its model, whichever its conversation is on: it finds what was said before under that name,
+/// also once another source serves it. This was the first of them, and older conversations have it.
 pub const ROUTE: &str = "opencode_go/deepseek-v4.1-flash";
 /// How hard that thinks, from the least on, and what it does when nobody says.
 pub const EFFORTS: [&str; 4] = ["off", "low", "high", "max"];

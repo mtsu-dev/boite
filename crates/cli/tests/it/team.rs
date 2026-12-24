@@ -137,6 +137,13 @@ async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
     let core = Core::start(&folder).await;
     let parent = core.thread_with(&folder, "pair").await;
     core.change(parent.id, json!({ "model": "former", "effort": "high", "speed": "fast" })).await;
+    let listed = |name: &str, effort: Option<&str>| {
+        let profile = json!({ "id": "own", "name": name, "providerId": "pair", "accountId": parent.account_id,
+            "model": "former", "effort": effort });
+        let config = json!({ "enabled": true, "paused": false, "profiles": [profile], "anyModel": true });
+        json!({ "threadId": parent.id, "config": config })
+    };
+    core.ask::<team::Configure>(listed("Own", Some("high"))).await;
     core.stop().await;
     folder.offers("pair", &["latter"]);
     let core = Core::start(&folder).await;
@@ -160,6 +167,10 @@ async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
     for why in refusals {
         assert!(why.starts_with("model: no installed model matches \"pair/former\""), "{why}");
     }
+    core.ask::<team::Configure>(listed("Another name", Some("high"))).await;
+    core.ask::<team::Configure>(listed("Another name", None)).await;
+    let why = core.refused::<team::Configure>(listed("Another name", Some("high"))).await.message;
+    assert_eq!(why, "pair has no model former.");
 }
 
 #[tokio::test]

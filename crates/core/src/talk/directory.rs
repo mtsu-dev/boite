@@ -1,7 +1,7 @@
 //! The conversations an agent finds: those it may write to, those put away that it may bring back, and those where
 //! something was said.
 
-use super::{OUT_OF_REACH, letter::agent, may_reach, reach, refusal};
+use super::{OUT_OF_REACH, are_near, hidden, letter::agent, reach, too_far};
 use crate::{
     error::{Result, refuse},
     messages, projects, search,
@@ -39,11 +39,11 @@ pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
     let (mut near, mut others, mut seen) = (vec![], vec![], 0);
     for other in db.rows::<Thread>(&format!("WHERE {LIVING} AND id <> ?1 ORDER BY updated DESC"), [id])? {
         let theirs = super::config(db, other.id)?;
-        if theirs.mode == Mode::Off || may_reach(&own, &config, &other, &theirs, reach).is_some() {
+        let is_near = are_near(&own, &other);
+        if theirs.mode == Mode::Off || (!is_near && too_far(&config, &theirs, reach).is_some()) {
             continue;
         }
         seen += usize::from(theirs.remote);
-        let is_near = other.project_id == own.project_id;
         if is_near && near.len() < LISTED {
             near.push(contact(db, &other, theirs)?);
         } else if !is_near && seen <= LISTED {
@@ -92,7 +92,7 @@ fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
     let (config, theirs) = (super::config(db, own.id)?, super::config(db, target.id)?);
     let kept = target.archived && !target.incognito && own.id != target.id;
     let open = !own.archived && config.mode != Mode::Off && theirs.mode != Mode::Off;
-    Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db, own.id)?).is_none())
+    Ok(kept && open && (are_near(own, target) || too_far(&config, &theirs, reach(db, own.id)?).is_none()))
 }
 
 pub fn archived(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Archived>> {
@@ -242,18 +242,19 @@ fn around(text: &str, word: &str) -> String {
     format!("{before}{}{after}", shown.trim())
 }
 
-/// A conversation that an agent may read: any that it may write to, done or not.
+/// A conversation that an agent may read: any that it finds, done or not.
 pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
     let Some(thread) = db.find::<Thread>(target)? else { refuse!("target: no reachable thread has this address") };
     if own != target {
         let away = Thread { archived: false, ..thread.clone() };
-        if db.get::<Thread>(own)?.archived {
+        let reader = db.get::<Thread>(own)?;
+        if reader.archived {
             refuse!("an archived thread reads no other");
         }
-        match refusal(db, own, &away)? {
+        match hidden(db, own, &away)? {
             None => {}
             // What a setting closes, its owner opens.
-            Some(why) if why == OUT_OF_REACH => refuse!("target: {why}"),
+            Some(why) if why == OUT_OF_REACH && reader.project_id != thread.project_id => refuse!("target: {why}"),
             Some(_) => refuse!("target: {target} is not a contact this thread may reach; see boite threads"),
         }
     }

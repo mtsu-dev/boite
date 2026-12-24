@@ -177,17 +177,42 @@ pub fn resumed(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     keep(tx, thread, &Kept { config: Config { paused: false, ..config }, stopped: false })
 }
 
-/// Why nothing goes from the agent of one conversation to that of another, when that is so.
+/// Why nothing goes from the agent of one conversation to that of another, when that is so. It passes between two that
+/// have no project, as mochis have none, though neither [finds](directory::reachable) the other.
 pub fn refusal(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
+    closed(db, from, to, |from, to| from.project_id == to.project_id)
+}
+
+/// Why the agent of one conversation neither finds nor reads another, when that is so.
+pub fn hidden(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
+    closed(db, from, to, are_near)
+}
+
+/// Whether an agent finds a conversation by itself, not because its mochi looks after the project of that one.
+pub fn is_found(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
+    Ok(apart(db, from, to, are_near)?.is_none())
+}
+
+/// Why two conversations are closed to each other, unless they are `near`.
+fn closed(db: &Db, from: ThreadId, to: &Thread, near: fn(&Thread, &Thread) -> bool) -> Result<Option<String>> {
+    let is_led = writer(db, from, to)?.is_some() && mochis::leads(db, from, to)?;
+    if is_led { Ok(None) } else { apart(db, from, to, near) }
+}
+
+/// The conversation that writes to another one, while both can.
+fn writer(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<Thread>> {
     // The salon of a council runs no agent, so nobody there would read it.
     let is_there = !to.archived && to.council_id.is_none();
-    let sender = db.find::<Thread>(from)?.filter(|sender| !sender.archived && is_there);
-    if sender.is_some() && mochis::leads(db, from, to)? {
-        return Ok(None);
-    }
+    Ok(db.find::<Thread>(from)?.filter(|sender| !sender.archived && is_there))
+}
+
+/// The same as [`closed`], whoever looks after them.
+fn apart(db: &Db, from: ThreadId, to: &Thread, near: fn(&Thread, &Thread) -> bool) -> Result<Option<String>> {
+    let sender = writer(db, from, to)?;
     let (own, theirs) = (config(db, from)?, config(db, to.id)?);
     match sender.filter(|_| own.mode != Mode::Off && theirs.mode != Mode::Off) {
-        Some(sender) => Ok(may_reach(&sender, &own, to, &theirs, reach(db, from)?).map(Into::into)),
+        Some(sender) if near(&sender, to) => Ok(None),
+        Some(_) => Ok(too_far(&own, &theirs, reach(db, from)?).map(Into::into)),
         None => Ok(Some(NOWHERE.into())),
     }
 }
@@ -215,11 +240,14 @@ fn kept_out(db: &Db, letter: &Letter, to: &Thread) -> Result<Option<String>> {
     Ok(abroad::refusal(db, to, &from.core_id)?.map(Into::into))
 }
 
-/// Why a conversation does not reach another, of two that speak at all.
-fn may_reach(from: &Thread, own: &Config, to: &Thread, theirs: &Config, reach: Reach) -> Option<&'static str> {
-    if from.project_id == to.project_id {
-        None
-    } else if !own.remote || !theirs.remote {
+/// Whether two conversations are of one project. Two that have none are strangers.
+fn are_near(one: &Thread, other: &Thread) -> bool {
+    one.project_id.is_some() && one.project_id == other.project_id
+}
+
+/// Why a conversation does not reach one that is not near, of two that speak at all.
+fn too_far(own: &Config, theirs: &Config, reach: Reach) -> Option<&'static str> {
+    if !own.remote || !theirs.remote {
         Some("both threads must enable coordination across projects")
     } else if reach == Reach::Project {
         Some(OUT_OF_REACH)
@@ -300,13 +328,15 @@ fn seen(db: &Db, own: &Thread, letter: Letter) -> Result<Seen> {
     let (from, to) = (&letter.from, &letter.to);
     let (core, other) =
         if from.thread_id == own.id { (&to.core_id, &to.thread_id) } else { (&from.core_id, &from.thread_id) };
-    Ok(Seen { relation: Some(relation(db, own, core, other.thread())?), letter })
+    Ok(Seen { relation: Some(relation(db, own, core, other.thread())?), letter: letters::dated(letter) })
 }
 
 fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
     let (thread, Kept { config, stopped }) = (db.get::<Thread>(id)?, Kept::of(db, id)?);
-    let shown = "WHERE (sender = ?1 OR reader = ?1) AND data ->> 'expiresAt' < ?2 ORDER BY seq DESC LIMIT ?3";
-    let mut letters = letters::all(db, shown, (id, api::letters::NEVER, SHOWN))?;
+    // What the core writes to a parent, of a turn or a question of its child, is no word of either.
+    const SAID: &str = "coalesce(data ->> 'origin', '') NOT IN ('result', 'question')";
+    let shown = format!("WHERE (sender = ?1 OR reader = ?1) AND {SAID} ORDER BY seq DESC LIMIT ?2");
+    let mut letters = letters::all(db, &shown, (id, SHOWN))?;
     letters.reverse();
     let hour = Time::now() - HOUR;
     let count = |sql: &str| db.one::<u32>(sql, (id, hour)).map(Option::unwrap_or_default);
@@ -315,11 +345,9 @@ fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
         auto_paused: config.paused && stopped,
         config,
         messages: letters.into_iter().map(|letter| seen(db, &thread, letter)).collect::<Result<_>>()?,
-        sent: count(
-            // What the core wrote of its own has no end.
-            "SELECT count(*) FROM letters WHERE sender = ?1 AND data ->> 'createdAt' > ?2
-                AND data ->> 'expiresAt' < 9007199254740991",
-        )?,
+        sent: count(&format!(
+            "SELECT count(*) FROM letters WHERE sender = ?1 AND data ->> 'createdAt' > ?2 AND {SAID}"
+        ))?,
         send_limit: None,
         wakes: count(
             "SELECT count(*) FROM turns WHERE thread = ?1 AND data ->> 'queuedAt' > ?2

@@ -225,7 +225,7 @@ test('a proxied provider shows one gateway account over its local ones, which co
   expect(store.accountsOf('opencode')[0]!.label).toBe('Default');
 });
 
-test('DeepSeek Harness signs in and out with Douane alone, and lists its one model only through it', async () => {
+test('DeepSeek Harness signs in and out with Douane alone, and lists its sources only through it', async () => {
   const { store, client } = await ready();
   const douane = { enabled: true, kind: 'douane' as const, baseUrl: 'http://gateway.test:8787/v1', dashboardUrl: 'http://gateway.test:8787/admin/#quotas' };
   const dsh = async () => (await client.call('accounts.list', {})).find(account => account.providerId === 'dsh')!;
@@ -238,8 +238,9 @@ test('DeepSeek Harness signs in and out with Douane alone, and lists its one mod
   expect(await dsh()).toMatchObject({ status: 'ok', identity: null });
   expect(store.accountsOf('dsh')[0]).toMatchObject({ label: 'Douane', status: 'ok' });
   const { models } = await client.call('providers.probe', { providerId: 'dsh', accountId: 'a-dsh' });
-  // The route alone, no demo model the other probed agents add.
-  expect(models.map(model => [model.id, model.name, model.effort?.default])).toEqual([['opencode_go/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214', 'max']]);
+  // Auto then the gateway's DeepSeek sources, no demo model the other probed agents add.
+  expect(models[0]).toMatchObject({ id: 'auto/deepseek-flash', name: 'DeepSeek Flash · Auto', default: true });
+  expect(models.every(model => model.id.includes('/deepseek-'))).toBe(true);
 
   // CLIProxyAPI does not serve it, and turning Douane off signs it out again.
   store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: { ...douane, kind: 'cliproxyapi' } });

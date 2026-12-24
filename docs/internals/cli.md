@@ -1480,11 +1480,13 @@ owns the record format, rotation, anonymization and query bounds.
 `boite journal-check` reads the journal for broken rows without changing
 anything (`journal.inspect`): a message or a turn whose thread is gone, a turn
 filed under another thread, a message still streaming after its turn ended,
-JSON that does not parse or is too large, and similar. It prints how many rows
-it checked and one line per issue, at most 100 rows a page (`--limit`, up to
-200). When rows remain it prints the command for the next page, `boite
-journal-check <table> <rowid>`. It is owner only: from the owner's terminal
-it needs no thread, and inside a thread's agent environment it is refused.
+JSON that does not parse or is too large, and similar. A thread in the trash or
+of a removed project is not gone, nor is what a rewind can still put back. It
+prints how many rows it checked and one line per issue, at most 100 rows a page
+(`--limit`, up to 200). When rows remain it prints the command for the next
+page, `boite journal-check <table> <rowid>`. It is owner only: from the owner's
+terminal it needs no thread, and inside a thread's agent environment it is
+refused.
 `--json` keeps the result.
 
 ## Transcripts

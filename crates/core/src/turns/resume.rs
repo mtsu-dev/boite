@@ -269,9 +269,18 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     take_up(tx, &thread, &turn, &lead, label).map(drop)
 }
 
+/// The name under which the turn is kept that takes up the work of another.
+fn next_of(cut: TurnId) -> String {
+    format!("resume/{cut}")
+}
+
+pub fn is_taken_up(db: &Db, cut: TurnId) -> Result<bool> {
+    Ok(made::<TurnId>(db, Some(&next_of(cut)))?.is_some())
+}
+
 /// Another turn takes up the work of one that was cut.
 pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str) -> Result<Turn> {
-    let key = format!("resume/{}", cut.id);
+    let key = next_of(cut.id);
     if let Some(turn) = made::<TurnId>(tx, Some(&key))? {
         return tx.get(turn);
     }
@@ -305,10 +314,11 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     queue(tx, &turn)?;
     remember(tx, Some(&key), turn.id)?;
     mochis::taken_up(tx, cut.id, turn.id)?;
+    let now = tx.now;
     tx.edit(thread.id, |thread: &mut Thread| {
         (thread.retry, thread.recovery) = (None, None);
         if matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error) {
-            thread.status = ThreadStatus::Queued;
+            (thread.status, thread.updated_at) = (ThreadStatus::Queued, now);
         }
     })?;
     pump(tx, thread.id)?;
@@ -324,7 +334,7 @@ pub fn stated(db: &Db, resumed: &Turn) -> Result<TurnId> {
 
 /// A person goes on with the last turn, whatever was planned for it.
 pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
-    if let Some(turn) = made::<TurnId>(tx, Some(&format!("resume/{}", asked.turn_id)))? {
+    if let Some(turn) = made::<TurnId>(tx, Some(&next_of(asked.turn_id)))? {
         let turn = tx.get::<Turn>(turn)?;
         choice::check_again(tx, &tx.get(turn.thread_id)?, &turn, &asked)?;
         return Ok(turn);

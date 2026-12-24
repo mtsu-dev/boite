@@ -1,7 +1,11 @@
 //! What an agent does with its own conversation, and what those of ordinary conversations say to each other.
 
+mod again;
 mod done;
+mod family;
 mod models;
+mod shown;
+mod strangers;
 
 use crate::{
     core::{Core, Folder, commands, holds, soon, words},

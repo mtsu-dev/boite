@@ -1,6 +1,7 @@
 //! Workflows: plans whose steps are subagents, and what happens to a run on its way.
 
 mod items;
+mod pauses;
 mod states;
 mod terminal;
 

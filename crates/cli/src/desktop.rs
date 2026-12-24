@@ -8,6 +8,7 @@ mod shared;
 use crate::{
     boite::{Boite, Said},
     reach::Reach,
+    usage,
 };
 use anyhow::{Context, Result, bail};
 use api::{
@@ -30,6 +31,7 @@ use std::{
 use tokio::process::Command;
 
 pub const HELP: &str = include_str!("desktop/help.txt");
+const SIZE: &str = "desktop start --size takes WIDTHxHEIGHT, such as 1280x800";
 /// Those of Boite. Every other one is a command of `agent-desktop`.
 const OURS: [&str; 7] = ["help", "status", "start", "run", "env", "stop", "point"];
 /// What `agent-desktop` says of itself, which takes no desktop.
@@ -57,7 +59,7 @@ pub async fn desktop(boite: Boite) -> Result<Said> {
             let answer = boite.call::<Stop>(ThreadParams { thread_id: boite.thread()? }).await?;
             Said::new([if answer.stopped { "desktop stopped" } else { "no desktop was running" }.into()], &answer)
         }
-        ("status" | "env" | "stop", [more, ..]) => bail!("desktop {command} does not take {more}"),
+        ("status" | "env" | "stop", [more, ..]) => usage!("desktop {command} does not take {more}"),
         _ => drive(&boite, &typed).await,
     }
 }
@@ -128,15 +130,19 @@ fn told(session: &Session) -> Vec<String> {
 }
 
 async fn start(boite: &Boite, rest: &[String]) -> Result<Said> {
+    let sides = |size: &String| {
+        let (width, height) = size.split_once('x')?;
+        Some((width.parse().ok()?, height.parse().ok()?))
+    };
     let (width, height) = match rest {
         [] => (None, None),
-        [option, size] if option == "--size" => {
-            let sides =
-                size.split_once('x').and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)));
-            let (width, height) = sides.context("--size takes WIDTHxHEIGHT, such as 1280x800")?;
-            (Some(width), Some(height))
-        }
-        _ => bail!("desktop start takes --size WIDTHxHEIGHT and nothing more"),
+        [option] if option == "--size" => usage!("{SIZE}"),
+        [option, size] if option == "--size" => match sides(size) {
+            Some((width, height)) => (Some(width), Some(height)),
+            None => usage!("{SIZE}"),
+        },
+        [option, _, more, ..] if option == "--size" => usage!("desktop start does not take {more}"),
+        [more, ..] => usage!("desktop start does not take {more}"),
     };
     let answer = boite.call::<Start>(StartParams { thread_id: boite.thread()?, width, height }).await?;
     Said::new(told(&answer.session), &answer)
@@ -145,7 +151,7 @@ async fn start(boite: &Boite, rest: &[String]) -> Result<Said> {
 async fn run(boite: &Boite, rest: &[String]) -> Result<Said> {
     let command = rest.strip_prefix(&["--".to_string()]).unwrap_or(rest).to_vec();
     if command.is_empty() {
-        bail!("desktop run needs a program, such as: boite desktop run gnome-calculator");
+        usage!("desktop run needs a program, such as: boite desktop run gnome-calculator");
     }
     let answer = boite.call::<Run>(RunParams { thread_id: boite.thread()?, command, cwd: env::current_dir()? }).await?;
     let Ran { app: Running { pid, command, exit_code, log, .. }, session } = &answer;

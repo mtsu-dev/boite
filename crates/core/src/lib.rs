@@ -105,6 +105,7 @@ mod todos;
 mod token;
 mod transcripts;
 mod turns;
+pub mod typed;
 pub mod update;
 mod usage;
 mod veil;
@@ -193,6 +194,8 @@ pub struct App {
     /// Accounts, and gateways, that are being asked what is left of their plans.
     limits: limits::Asking,
     pools: gateway::quotas::Asking,
+    /// The sources of DeepSeek behind a gateway.
+    sources: gateway::dsh::Known,
     desktop: Mutex<Desktop>,
     apps: Mutex<Apps>,
     sessions: Mutex<Sessions>,
@@ -320,6 +323,7 @@ impl App {
             hooks: hooks::Ledger::default(),
             limits: limits::Asking::default(),
             pools: gateway::quotas::Asking::default(),
+            sources: gateway::dsh::Known::default(),
             designs: Mutex::default(),
             panel_apps: panel_apps::Live::default(),
             blocks: Mutex::default(),

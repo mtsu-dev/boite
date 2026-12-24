@@ -164,6 +164,10 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     if let Some(council) = council {
         return council::ended(tx, council, turn, child);
     }
+    // Its parent had it go on before this was looked at: what it says then is the end.
+    if turns::is_taken_up(tx, turn.id)? {
+        return Ok(());
+    }
     if let Some(step) = step
         && workflows::ended(tx, &step, turn, child, folder.clone())?
     {

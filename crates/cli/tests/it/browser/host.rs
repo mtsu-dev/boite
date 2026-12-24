@@ -2,7 +2,7 @@
 //! test carries the orders of the core to it, and what it says back.
 
 use super::{Typed, pages::serve, start, target};
-use crate::core::{Core, Folder, PATIENCE};
+use crate::core::{Core, Folder, PATIENCE, soon};
 use api::{
     Empty,
     browser::{self, Changed, FrameAnswer, HostAttach, HostMessage, HostReply, HostReplyParams, Status, StreamPath},
@@ -131,4 +131,25 @@ async fn a_view_of_the_app_sleeps_once_nobody_uses_it() {
     assert_eq!(typed.say(&["eval", "document.title"]).await, "Awake");
     app.chrome.child.kill().await.unwrap();
     core.stop().await;
+}
+
+/// Chrome names it by its whole address, as it does the page that says that a server is down.
+#[tokio::test]
+async fn a_page_without_a_title_has_none() {
+    for is_hosted in [false, true] {
+        let folder = Folder::new();
+        let Some(core) = start(&folder).await else { return };
+        let thread_id = core.thread(&folder).await.id;
+        let app = if is_hosted { Some(App::attach(&core, &folder).await) } else { None };
+        let open = json!({ "kind": "open", "url": format!("{}/bare", serve()), "manual": true });
+        core.ask::<browser::Command>(json!({ "threadId": thread_id, "action": open })).await;
+        Typed { folder: &folder, thread: thread_id }.say(&["wait", "h1"]).await;
+        let tab = async || core.call::<Status>(ThreadParams { thread_id }).await.tabs.remove(0);
+        soon("it is named by nothing", async || tab().await.title.is_empty()).await;
+        assert_eq!(tab().await.view.is_some(), is_hosted);
+        if let Some(mut app) = app {
+            app.chrome.child.kill().await.unwrap();
+        }
+        core.stop().await;
+    }
 }

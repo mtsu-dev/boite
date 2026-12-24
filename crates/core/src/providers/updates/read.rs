@@ -135,6 +135,7 @@ pub async fn latest(app: &'static App, provider: &Provider, since: Instant) -> R
     let shown = unwrapped(program.shown());
     // Its own releases can be a few days behind those of the publisher.
     if let Some(package) = spawn_blocking(move || apt::Package::of(&shown)).await? {
+        let _alone = package.alone(app).await;
         return package.latest(app, &provider.name, since).await.map(Some);
     }
     if let Some(package) = &update.latest_npm {

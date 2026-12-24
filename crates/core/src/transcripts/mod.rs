@@ -10,6 +10,7 @@
 
 mod contents;
 mod gone;
+mod kinds;
 mod pack;
 mod read;
 mod work;

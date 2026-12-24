@@ -63,10 +63,12 @@ const AWAY: &str = "
     SELECT each.value FROM settings, json_each(settings.value) AS each WHERE settings.key = 'remote-delegates:' || ?1";
 
 /// The last turn of a conversation, when that Boite cut it itself as it left for the next one and paused its letters as
-/// a stop does. One that says whose the stops are no longer does that.
+/// a stop does. One that says whose the stops are no longer does that. One so old that it forgot the stops of a person
+/// once they were done says nothing.
 const CUT_ONLY: &str = "
     SELECT 'true' FROM settings JOIN turns ON turns.rowid = (SELECT max(rowid) FROM turns WHERE thread_id = ?1)
     WHERE key = 'restart-handoff' AND value ->> 'stopsAreUsers' IS NULL AND status = 'stopped' AND NOT stop_requested
+      AND EXISTS (SELECT 1 FROM pragma_table_info('turns', 'main') WHERE name = 'stop_requested')
       AND finished_at >= value ->> 'at' - 42000";
 
 /// The jobs that ended and that an agent had yet to hear of.

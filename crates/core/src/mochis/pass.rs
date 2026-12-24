@@ -6,7 +6,7 @@
 //! [put back](put_back): only the core writes there for it.
 
 use super::{
-    Mochi, apart,
+    Mochi, allowed, apart,
     copies::{self, Files},
     mail, memory,
     quotes::Said,
@@ -118,18 +118,15 @@ pub fn ready(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
 
 /// What one runs on that has no tool, or why it cannot.
 pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
-    let parent = tx.get::<Thread>(mochi.thread())?;
-    let provider = tx.app.providers.get(&parent.provider_id)?;
+    let Thread { provider_id, account_id, model, effort, .. } = tx.get::<Thread>(mochi.thread())?;
+    let provider = tx.app.providers.get(&provider_id)?;
     let (protocol, _) = provider.runnable()?;
-    // A small model is enough, if its person lets it use one.
-    let small = small::model(tx, &provider, protocol, parent.account_id)?;
-    let to = Selection { model: small.clone(), ..mochi.profile.own.selection.clone() };
-    let runs_on = match small {
-        Some(_) if super::allowed::allows(tx, mochi, &mochi.config(), &to)? => (small, None),
-        _ => (parent.model, parent.effort),
-    };
-    let (provider_id, account_id) = (parent.provider_id, parent.account_id);
-    bare_on(tx, Selection { provider_id, account_id, model: runs_on.0, effort: runs_on.1, ..to })
+    let own = Selection { provider_id, account_id, model, effort, ..mochi.profile.own.selection.clone() };
+    // A small model is enough, if its person lets it or its subagents use one.
+    let Some(small) = small::model(tx, &provider, protocol, account_id)? else { return bare_on(tx, own) };
+    let (to, config) = (Selection { model: Some(small), effort: None, ..own.clone() }, mochi.config());
+    let may = allowed::allows(tx, mochi, &config, &to)? || allowed::allows_beside(tx, mochi, &config, &to)?;
+    bare_on(tx, if may { to } else { own })
 }
 
 /// The same, on what somebody chose.

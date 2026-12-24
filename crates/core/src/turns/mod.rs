@@ -54,7 +54,7 @@ pub use requests::{
     REPEATED, content, forget_requests, made, made_saying, remember, remember_in, remember_saying, request_in, reused,
 };
 pub use restart::{ABSENCE, Arrival, UPDATED, came_in, leave, recover};
-pub use resume::{due, forget_session, give_up, lose_session, resume as resume_failed, stated, take_up};
+pub use resume::{due, forget_session, give_up, is_taken_up, lose_session, resume as resume_failed, stated, take_up};
 pub use run::Run;
 pub use session::prepared::{self, Prepared};
 pub use session::{Sessions, cut, expel, lost, review};

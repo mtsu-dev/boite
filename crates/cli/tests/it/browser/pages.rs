@@ -113,6 +113,7 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         "/form" => ("200 OK", "text/html", FORM.into()),
         "/live" => ("200 OK", "text/html", LIVE.into()),
         "/second" => ("200 OK", "text/html", b"<title>Second</title><h1>Second</h1>".to_vec()),
+        "/bare" => ("200 OK", "text/html", b"<h1>Bare</h1>".to_vec()),
         "/slow" => {
             std::thread::sleep(Duration::from_millis(500));
             ("200 OK", "text/html", b"<title>Slow</title>".to_vec())

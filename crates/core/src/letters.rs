@@ -51,6 +51,13 @@ pub fn is_family(letter: &Letter) -> bool {
     letter.expires_at == NEVER
 }
 
+/// A letter as a client reads it: what a parent and its child wrote themselves names a time like any other letter,
+/// though it waits for longer.
+pub fn dated(letter: Letter) -> Letter {
+    let is_theirs = is_family(&letter) && matches!(letter.origin, Origin::Agent | Origin::User);
+    if is_theirs { Letter { expires_at: letter.created_at + talk::FRESH, ..letter } } else { letter }
+}
+
 /// What a turn does that opens on these: it works with its parent and its children, or hears from others.
 pub fn operation(letters: &[Letter]) -> Operation {
     if letters.iter().any(is_family) { Operation::Delegation } else { Operation::Coordination }
@@ -301,12 +308,14 @@ pub fn back(tx: &mut Tx, message: i64) -> Result<Operation> {
     Ok(operation)
 }
 
-/// A letter as whoever sent it hears of it. It arrived, also where a turn begins with it at once: one that reads
-/// "uncertain" sends it again.
+/// A letter as whoever sent it hears of it, also when it asks once more. It arrived, also where a turn has begun with
+/// it: one that reads "uncertain" sends it again.
 pub fn sent(db: &Db, letter: Letter) -> Result<Letter> {
     let now = find(db, &letter.id)?.unwrap_or(letter);
-    let is_begun = now.status == LetterStatus::Uncertain;
-    Ok(if is_begun { Letter { status: LetterStatus::Received, error: None, ..now } } else { now })
+    let reading = "SELECT 1 FROM letters JOIN messages ON messages.seq = message JOIN turns ON turns.id = messages.turn
+                    WHERE letters.id = ?1 AND letters.status = 'uncertain' AND turns.status IN ('queued', 'running')";
+    let is_begun = db.one::<i64>(reading, [&now.id])?.is_some();
+    Ok(dated(if is_begun { Letter { status: LetterStatus::Received, error: None, ..now } } else { now }))
 }
 
 /// These letters wait for their reader no more.

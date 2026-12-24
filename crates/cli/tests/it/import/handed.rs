@@ -366,3 +366,30 @@ async fn only_what_a_person_held_back_stays_so() {
         core.stop().await;
     }
 }
+
+/// The Boites of before schema 55 kept a stop that a person pressed apart, and only until its turn was over.
+#[tokio::test]
+async fn a_person_s_stop_counts_wherever_it_was_kept() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [stopping, stopped] = [1, 2].map(|number| before.thread(number, 900 - number));
+    let turn = before.turn(stopping, 1, "running", "never mind");
+    before.keep(&format!("turn-user-stop:{turn}"), &json!(true));
+    before.turn(stopped, 2, "stopped", "never mind");
+    let now = Time::now();
+    before.db.execute("UPDATE turns SET finished_at = ?1 WHERE status = 'stopped'", [now]).unwrap();
+    before.keep(
+        &format!("coordination:{stopped}"),
+        &json!({ "mode": "brief", "resources": "", "remote": false, "paused": true }),
+    );
+    before.keep(&format!("coordination-autopause:{stopped}"), &json!("stop"));
+    before.keep("restart-handoff", &json!({ "at": now, "turns": [] }));
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let left = turns(&core, stopping).await;
+    assert_eq!(left.iter().map(|turn| turn.status).collect::<Vec<_>>(), [TurnStatus::Stopped]);
+    let seen = core.ask::<talk::Get>(json!({ "threadId": stopped })).await;
+    assert_eq!((seen.config.paused, seen.auto_paused), (true, true));
+    core.stop().await;
+}

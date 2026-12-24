@@ -146,7 +146,7 @@ pub fn made(db: &Db, key: &str, text: &str, to: ThreadId) -> Result<Option<Lette
     words::text("text", text, LONGEST, true)?;
     let Some(made) = turns::made::<String>(db, Some(key))? else { return Ok(None) };
     match letters::find(db, &made)? {
-        Some(letter) if letter.text == text && letter.to.thread_id == to => Ok(Some(letter)),
+        Some(letter) if letter.text == text && letter.to.thread_id == to => letters::sent(db, letter).map(Some),
         _ => refuse!("requestId already used for different content"),
     }
 }

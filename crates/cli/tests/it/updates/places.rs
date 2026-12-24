@@ -7,7 +7,7 @@ use crate::{
     internet::Internet,
     providers::describe,
 };
-use api::installs::{AgentUpdate, Route, Skip, SkipParams, Update, UpdateState};
+use api::installs::{AgentUpdate, Route, Skip, SkipParams, Update, UpdateState, UpdatesChanged};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use ring::digest::{SHA512, digest};
 use serde_json::{Value, json};
@@ -171,7 +171,7 @@ async fn agents_of_a_phone_are_updated_by_its_package_manager() {
     let home = host::real(folder.path().join("home")).unwrap_or_else(|_| folder.path().join("home"));
     let log = || fs::read_to_string(home.join("log")).unwrap_or_default();
     let at = home.display();
-    for id in ["one", "two"] {
+    for id in ["one", "two", "three"] {
         script(&home.join("bin").join(id), &format!("read version < '{at}/{id}'; echo \"$version\""));
         fs::write(home.join(id), "1.0.0").unwrap();
         let info = home.join("var/lib/dpkg/info");
@@ -183,8 +183,10 @@ async fn agents_of_a_phone_are_updated_by_its_package_manager() {
         with(&folder, id, place, json!({ "args": ["update"], "latestNpm": "nobody-has-it" }));
     }
     let apt = "echo \"$@\" >> '{at}/log'\n\
+               /bin/mkdir '{at}/lock' || { echo 'E: Could not get lock'; exit 100; }\n\
                case \"$1\" in update) [ -e '{at}/no' ] && echo 'E: Failed to fetch it';; \
-               install) for last; do :; done; echo 1.2.0 > \"{at}/${last#agent-}\";; esac; exit 0";
+               install) for last; do :; done; /bin/sleep 0.5; echo 1.2.0 > \"{at}/${last#agent-}\";; esac\n\
+               /bin/rmdir '{at}/lock'";
     script(&home.join("bin/apt-get"), &apt.replace("{at}", &at.to_string()));
     script(&home.join("bin/apt-cache"), "echo \"$2:\"; echo '  Installed: 1.0.0'; echo '  Candidate: 1:1.2.0-2'");
 
@@ -200,6 +202,14 @@ async fn agents_of_a_phone_are_updated_by_its_package_manager() {
     let upgrade =
         "install --only-upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold agent-two";
     assert_eq!(log(), format!("update\nupdate\n{upgrade}\n"));
+    // It works on one at a time.
+    for id in ["one", "three"] {
+        core.call::<Update>(named(id)).await;
+    }
+    let both = |rows: &[AgentUpdate]| ["one", "three"].map(|id| row(rows, id));
+    let is_over = |row: &AgentUpdate| row.state == UpdateState::Failed || row.current.as_deref() == Some("1.2.0");
+    let rows = core.hear::<UpdatesChanged>(|event| both(&event.0).iter().all(is_over)).await.0;
+    assert_eq!(both(&rows).map(|row| row.message), [None, None]);
     // A list that did not come is no news.
     fs::write(home.join("no"), "").unwrap();
     let blind = row(&refresh(&core).await, "one");

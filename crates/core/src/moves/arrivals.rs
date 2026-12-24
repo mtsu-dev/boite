@@ -177,8 +177,13 @@ pub async fn give_up(app: &'static App, id: &str, reason: &str) -> Result<()> {
 async fn forget(app: &'static App, id: String) -> Result<()> {
     let undone = undo(app, &id).await;
     let _ = fs::remove_dir_all(scratch(app, &id));
-    // What stays here is taken back later.
-    app.write(|tx| if undone.is_ok() { tx.remove::<Arrival>(id).map(drop) } else { hold(tx, &id).map(drop) })?;
+    app.write(|tx| match stage(tx, &id)? {
+        // It came meanwhile, and its machine may ask for it once more.
+        Some(known) if is_over(&known) => Ok(()),
+        // What stays here is taken back later.
+        _ if undone.is_err() => hold(tx, &id).map(drop),
+        _ => tx.remove::<Arrival>(id).map(drop),
+    })?;
     undone
 }
 

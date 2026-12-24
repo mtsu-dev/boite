@@ -3,7 +3,7 @@
 use super::{abroad, changed, check_free, config, directory, mail, refusal};
 use crate::{
     contacts,
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     group, letters, mochis, projects,
     store::{Db, Tx},
     team,
@@ -42,7 +42,8 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
     let SendParams { thread_id, to, text, reply_to, request_id } = asked;
     let text = words::text("text", &text, LONGEST, true)?;
     words::text("requestId", &request_id, 128, true)?;
-    let (key, to) = (format!("{thread_id}:{request_id}"), abroad::address(tx.app, to));
+    // Not the name that the letters of a [team](team::send) have, which would take a repeated one for its own.
+    let (key, to) = (format!("letter:{thread_id}:{request_id}"), abroad::address(tx.app, to));
     if let Some(made) = turns::made::<String>(tx, Some(&key))? {
         // That of a mochi has an origin of its own, which who sends it does not say.
         let is_by_owner = |origin: Origin| origin == Origin::ContactHuman;
@@ -51,12 +52,16 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
                 && is_by_owner(letter.origin) == is_by_owner(origin)
         };
         return match letters::find(tx, &made)? {
-            Some(letter) if is_same(&letter) => Ok(letter),
+            Some(letter) if is_same(&letter) => letters::sent(tx, letter),
             _ => refuse!("requestId already used for different content"),
         };
     }
     let from = tx.get::<Thread>(thread_id)?;
-    let peer = to.thread_id.thread().filter(|_| to.core_id == HERE).map(|id| tx.get::<Thread>(id)).transpose()?;
+    let peer = match to.thread_id.thread() {
+        Some(id) if to.core_id == HERE => Some(tx.get::<Thread>(id)?),
+        None if to.core_id == HERE => return Err(Error::missing("thread", &to.thread_id)),
+        _ => None,
+    };
     if to.thread_id == from.id {
         refuse!("an agent cannot message itself");
     }

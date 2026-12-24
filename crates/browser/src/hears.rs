@@ -54,18 +54,17 @@ impl Tab {
                 Ok(page) if page.lost.is_none() => page.document,
                 _ => return,
             };
-            let (main, mut known) = (self.main(), String::new());
+            // The first one is none that is known: a page without a title says so, and is not named by its address.
+            let (main, mut asked) = (self.main(), [Value::Null]);
             loop {
-                let asked = [known.into()];
-                tokio::select! {
-                    title = main.once::<String>("titled", &asked) => match title {
-                        Ok(title) => known = title,
-                        // It has no script, as a file has none, or it is gone.
-                        Err(_) => break,
-                    },
+                let title = tokio::select! {
+                    title = main.once::<String>("titled", &asked) => title,
                     _ = page.wait_for(|page| page.lost.is_some() || page.document != document) => break,
-                }
-                self.is_titled(document, &known);
+                };
+                // It has no script, as a file has none, or it is gone.
+                let Ok(title) = title else { break };
+                self.is_titled(document, &title);
+                asked = [title.into()];
             }
         }
     }
@@ -84,9 +83,14 @@ impl Tab {
     pub(crate) fn read_title(self: &Arc<Self>) {
         let tab = self.clone();
         tokio::spawn(async move {
-            let document = tab.page().document;
+            let (document, is_ready) = {
+                let page = tab.page();
+                (page.document, page.ready)
+            };
             let title: Result<String> = tab.main().call("get", &[json!("title")]).await;
-            title.into_iter().filter(|title| !title.is_empty()).for_each(|title| tab.is_titled(document, &title));
+            // One that is still read may have a title further down.
+            let title = title.into_iter().filter(|title| is_ready || !title.is_empty());
+            title.for_each(|title| tab.is_titled(document, &title));
         });
     }
 

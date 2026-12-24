@@ -69,6 +69,9 @@ pub struct Run {
     /// How much was ever written to it, and the end of that, which the host may not have.
     pub written: u64,
     pub unsure: String,
+    /// When it first said something.
+    #[serde(default)]
+    pub spoke: Option<Time>,
     /// When it last did something.
     pub seen: Time,
     /// The turn it works on.
@@ -181,6 +184,7 @@ impl Run {
             skips: false,
             written: 0,
             unsure: String::new(),
+            spoke: None,
             seen: Time::now(),
             turn: None,
             ended: vec![],

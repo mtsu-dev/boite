@@ -94,7 +94,13 @@ pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
             if matches!(action, Action::History { .. }) && !loading {
                 done.note = tab.checked().await;
             }
-            read(json!(tab.after(&before, done, loading).await))
+            let mut told = json!(tab.after(&before, done, loading).await);
+            // It was asked for by its name.
+            if let Action::Preset { preset, orientation } = action {
+                let (width, height) = preset.size(*orientation);
+                (told["width"], told["height"]) = (width.into(), height.into());
+            }
+            read(told)
         }
     }
 }

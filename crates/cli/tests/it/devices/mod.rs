@@ -15,7 +15,7 @@ use crate::{
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
     agent::Where,
-    code,
+    browser, code,
     core::{DeviceHello, Hello, Named, Principal},
     devices::{
         EnableParams, FirewallState, FirewallStatus, List, NetworkChanged, Pair, PairParams, Revoke, RevokeParams,
@@ -60,6 +60,9 @@ async fn an_agent_speaks_for_its_conversation_until_that_is_put_away() {
     assert_eq!(other.unwrap_err().code, code::REFUSED);
     let whole = serde_json::from_value(serde_json::json!({ "threadId": thread_id })).unwrap();
     assert_eq!(agent.call::<threads::Get>(&whole).await.unwrap_err().code, code::REFUSED);
+    let switch = json!({ "threadId": thread_id, "action": { "kind": "profile-switch", "profile": "default" } });
+    let switch = serde_json::from_value(switch).unwrap();
+    assert_eq!(agent.call::<browser::Command>(&switch).await.unwrap_err().code, code::REFUSED);
 
     core.crash().await;
     let mut core = Core::start(&folder).await;

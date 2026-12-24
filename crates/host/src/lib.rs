@@ -49,3 +49,6 @@ pub use os::{
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;
+
+/// This system by the name that the file of an agent, a client and another machine know. A phone is a small Linux.
+pub const OS: &str = if cfg!(target_os = "android") { "linux" } else { std::env::consts::OS };

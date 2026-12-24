@@ -1,10 +1,10 @@
 /** The provider list, its reload and dry run, and the model catalog a probe reads. */
-import { RpcErrorCode, checkLocalAcpCommand, dshModels, providerEnabled, subscriptionProxyOf, subscriptionProxyOnly, resolveModelSelection, threadActive, tierOf, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
+import { RpcErrorCode, checkLocalAcpCommand, providerEnabled, subscriptionProxyOf, subscriptionProxyOnly, resolveModelSelection, threadActive, tierOf, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
 import { agentListsModels } from '../agent-listed';
 import { claudeModelName } from '../model-label';
 import { RpcFailure } from '../client';
 import { CLAUDE_MODELS } from './accounts-seed';
-import { MUSE_EFFORT, PI_EFFORT, PROBE_MS, PROBED_MODELS, UPDATABLE_ID } from './providers';
+import { DSH_GATEWAY_MODELS, MUSE_EFFORT, PI_EFFORT, PROBE_MS, PROBED_MODELS, UPDATABLE_ID } from './providers';
 import { checkCliGateway, turnedOff } from './checks';
 import { DATA_DIR } from './shared';
 import type { FakeContext, FakeMethods } from './context';
@@ -120,15 +120,15 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
     throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `${provider.name} is not available on this machine` });
   }
   // As the core: an agent that runs behind the gateway alone lists nothing
-  // without it, and with it lists only the gateway's one route.
+  // without it, and with it lists only the gateway's DeepSeek models.
   const gatewayOnly = subscriptionProxyOnly(provider);
   if (gatewayOnly && !subscriptionProxyOf(ctx.settings, provider)) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${provider.name} runs only through Douane; turn it on in Settings to list its model`, data: { providerId } });
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${provider.name} runs only through Douane; turn it on in Settings to list its models`, data: { providerId } });
   }
   let models = structuredClone(provider.models);
   const dropsAt = dropsOf(ctx).get(providerId) ?? 0;
   if (gatewayOnly) {
-    models = dshModels();
+    models = DSH_GATEWAY_MODELS.map(model => structuredClone(model));
     await new Promise((resolve) => setTimeout(resolve, PROBE_MS));
   } else if (dynamic) {
     models = provider.protocol === 'claude-sdk' ? withFormer(structuredClone(CLAUDE_MODELS), ctx.modelCatalogs.get(providerId + '::' + accountId) ?? [], model) : provider.id === UPDATABLE_ID ? structuredClone(PROBED_MODELS) : [

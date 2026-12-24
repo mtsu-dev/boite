@@ -1,6 +1,6 @@
 //! How a mochi is, for the line a person reads of it.
 
-use super::{Mochi, words::line};
+use super::{Mochi, allowed, words::line};
 use crate::{
     asks,
     error::Result,
@@ -95,6 +95,11 @@ pub fn problem(view: &View, mochi: &Mochi, thread: Option<&Thread>) -> Result<Op
     }
     if view.find::<Account>(own.account_id)?.is_none_or(|account| account.provider_id != own.provider_id) {
         return Ok(Some(format!("Its account is gone; choose another account for {name}.")));
+    }
+    if !allowed::may_go_on(view, thread)? {
+        return Ok(Some(format!(
+            "{name} may no longer use its account or its model; give it access again in Engine settings, or choose another model for {name} in its settings."
+        )));
     }
     let provider = view.app.providers.get(&own.provider_id)?;
     if let Some(model) = &own.model

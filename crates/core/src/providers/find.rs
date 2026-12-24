@@ -84,7 +84,7 @@ fn packed(launcher: &Path) -> Option<PathBuf> {
     if launcher.file_name()? != "codex" || !script.ends_with("@openai/codex/bin/codex.js") {
         return None;
     }
-    let (system, target) = match env::consts::OS {
+    let (system, target) = match host::OS {
         "linux" => ("linux", "unknown-linux-musl"),
         "macos" => ("darwin", "apple-darwin"),
         _ => return None,

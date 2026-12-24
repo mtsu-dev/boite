@@ -156,7 +156,11 @@ impl Link {
     /// Asks it something. It is told when nobody waits for the answer any more.
     pub async fn ask(&self, method: &str, params: Value) -> Answer {
         let number = self.asked.fetch_add(1, Relaxed) + 1;
-        let message = json!({ "jsonrpc": "2.0", "id": number, "method": method, "params": params });
+        let mut message = json!({ "jsonrpc": "2.0", "id": number, "method": method });
+        // An agent that has none to give leaves them out, and many a server drops a request with a null there.
+        if !params.is_null() {
+            message["params"] = params;
+        }
         match &self.way {
             Line::Program(program) => program.ask(number, message).await,
             // On the heap: a call holds on to all of this at each step on its way there.

@@ -20,8 +20,6 @@ pub enum Error {
     Unknown(String),
     /// Whoever asks did not show who they are.
     Unauthorized(String),
-    /// The same, for a caller that acts on it.
-    Closed(String, Value),
     /// A device that was let in once and is not any more, with our signature for it to believe that.
     Removed(Value),
     /// This core is in no group, so it knows no device: said to one that has a key, with our signature.
@@ -100,7 +98,7 @@ impl Error {
                 let message = format!("unknown method {method}");
                 return Problem { code: code::UNKNOWN_METHOD, message, data: Some(json!({ "method": method })) };
             }
-            Self::Unauthorized(message) | Self::Closed(message, _) => (code::UNAUTHORIZED, message.as_str()),
+            Self::Unauthorized(message) => (code::UNAUTHORIZED, message.as_str()),
             Self::Removed(proof) => {
                 let message = "This device was removed. Pair it again.".into();
                 return Problem { code: code::UNAUTHORIZED, message, data: Some(proof.clone()) };
@@ -114,11 +112,9 @@ impl Error {
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
         let data = match self {
-            Self::Because(_, data)
-            | Self::Gone(_, data)
-            | Self::Closed(_, data)
-            | Self::Wrong(_, data)
-            | Self::Away(_, data) => Some(data.clone()),
+            Self::Because(_, data) | Self::Gone(_, data) | Self::Wrong(_, data) | Self::Away(_, data) => {
+                Some(data.clone())
+            }
             Self::Refused(message) | Self::Invalid(message) => named(message),
             _ => None,
         };
@@ -170,7 +166,7 @@ fn kind(what: &str) -> String {
         "f32" | "f64" => "a number".into(),
         "a sequence" => "an array".into(),
         "a map" => "an object".into(),
-        what if what.starts_with("struct ") => "an object".into(),
+        what if what.starts_with("struct ") || what.starts_with("internally tagged enum ") => "an object".into(),
         what => what.replace('`', ""),
     }
 }

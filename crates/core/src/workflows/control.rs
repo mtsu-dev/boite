@@ -98,10 +98,14 @@ pub fn control(tx: &mut Tx, asked: &ControlParams) -> Result<()> {
 }
 
 /// Has a run go on, and with it the team its steps are of.
-pub fn resume(tx: &mut Tx, mut run: Run) -> Result<()> {
+pub fn resume(tx: &mut Tx, run: Run) -> Result<()> {
     refuse_held(tx, &run)?;
-    let root = run.root_thread_id;
-    team::unpause(tx, root)?;
+    let (id, root) = (run.id, run.root_thread_id);
+    let steps = advance::executions(&run).filter_map(|one| one.thread_id).collect::<Vec<_>>();
+    // Each of them that goes on says so to its run.
+    tx.put(&run)?;
+    team::resume_steps(tx, root, &steps)?;
+    let mut run = tx.get::<Run>(id)?;
     advance::go_on(&mut run);
     change(tx, run)?;
     team::let_read(tx, root)

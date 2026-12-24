@@ -122,8 +122,11 @@ async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<R
     if !tab_id.as_deref().is_none_or(limits::is_tab) {
         refuse!("browser tabId must come from browser status or open");
     }
-    if matches!(action, Action::ProfileSwitch { .. }) && caller != Caller::Owner {
-        return Err(Error::Unauthorized("changing an open browser tab\u{2019}s profile is for the owner only".into()));
+    if matches!(action, Action::ProfileSwitch { .. }) && !caller.may(api::OWNER) {
+        refuse!(
+            { "method": "browser.command", "principal": caller.principal() },
+            "changing an open browser tab\u{2019}s profile is for the owner only"
+        );
     }
     // Only a person has the word of a person.
     if let (Action::Close { manual } | Action::Open { manual, .. }, Caller::Agent(_)) = (&mut action, caller) {

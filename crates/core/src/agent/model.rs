@@ -3,7 +3,7 @@
 //!
 //! A model of another agent runs on another account, so in a new session that is told the conversation.
 
-use super::change::change;
+use super::change::{BEYOND, change, is_beyond};
 use crate::{
     error::{Result, refuse},
     mochis,
@@ -24,7 +24,10 @@ const UNLISTED: &str = "model: name an exact provider/model listed for a connect
 pub async fn set(ctx: Ctx, asked: SetModelParams) -> Result<ModelSet> {
     let SetModelParams { thread_id: source, target, model, account, effort, now } = asked;
     let (app, target, now) = (ctx.app, target.unwrap_or(source), now == Some(true));
-    let thread = app.read(|view| view.get::<Thread>(target))?;
+    let thread = app.read(|view| {
+        let thread = view.get::<Thread>(target)?;
+        if is_beyond(view, source, &thread)? { refuse!("{BEYOND}") } else { Ok(thread) }
+    })?;
     if model.is_none() && account.is_some() {
         refuse!("account: name the provider/model to run on that account");
     }

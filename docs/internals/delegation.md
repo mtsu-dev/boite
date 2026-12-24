@@ -334,7 +334,8 @@ child whose last turn stopped, failed or was interrupted a message to continue
 from where it stopped, and resumes the team's
 [workflow](workflows.md) runs that a pause held, under the same rules. A child that
 somebody stopped by its name before the pause is left as it is: resume it by its
-name. A child
+name. A step of a run goes on only where the pause stopped it: one that failed
+waits for its run to retry it. A child
 is continued once per stopped turn: a second resume sends nothing, whoever
 asks, unless a Stop rejected that continuation before it reached the child.
 

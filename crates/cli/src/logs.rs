@@ -2,8 +2,11 @@
 //! for an agent, and how the computer stands.
 //! The oldest line first, which is how a story reads.
 
-use crate::boite::{Boite, Said};
-use anyhow::{Context, Result, bail};
+use crate::{
+    boite::{Boite, Said},
+    usage,
+};
+use anyhow::{Context, Result};
 use api::{
     Empty, Time,
     logs::{
@@ -17,19 +20,20 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::fs;
 
+const LEVELS: &str = "debug, info, warn or error";
+const ORIGINS: &str = "core, shell or ui";
+
 pub async fn list(boite: Boite) -> Result<Said> {
-    if let Some(action) = boite.args.words.first().filter(|word| *word != "list") {
-        bail!("unknown action {action}: logs takes list, problems or export");
-    }
-    boite.no_more_than(1)?;
+    boite.no_more_than(0)?;
     let args = &boite.args;
     let (limit, search) = (args.value("--limit")?, args.text("--search").map(Into::into));
-    let (since, origin, level) = (since(&boite)?, named(&boite, "--origin")?, named(&boite, "--level")?);
-    let min_level = named(&boite, "--min-level")?.or(Some(Level::Info));
+    let (since, origin, level) =
+        (since(&boite)?, named(&boite, "--origin", ORIGINS)?, named(&boite, "--level", LEVELS)?);
+    let min_level = named(&boite, "--min-level", LEVELS)?.or(Some(Level::Info));
     let records = if boite.agent.is_some() {
         if ["--level", "--turn", "--anonymize"].iter().any(|option| args.has(option)) {
-            bail!(
-                "--level, --turn and --anonymize are the owner's: an agent has --min-level, --since, --search and --mine"
+            usage!(
+                "--level, --turn and --anonymize are the owner's; an agent uses --min-level, --since, --search and --mine"
             );
         }
         let scope = if args.has("--mine") { Scope::Thread } else { Scope::App };
@@ -37,10 +41,10 @@ pub async fn list(boite: Boite) -> Result<Said> {
         boite.call::<Logs>(LogsParams { thread_id, scope, limit, min_level, origin, since, search }).await?
     } else {
         if args.has("--mine") {
-            bail!("--mine is for an agent: the owner has --thread <id>");
+            usage!("--mine is for an agent: the owner has --thread <id>");
         }
         if level.is_some() && args.has("--min-level") {
-            bail!("--level is that level alone, --min-level that one and those above: give one of them");
+            usage!("--level is that level alone, --min-level that one and those above: give one of them");
         }
         let (thread_id, turn_id) = (args.value("--thread")?, args.value("--turn")?);
         let (min_level, anonymize) = (min_level.filter(|_| level.is_none()), Some(args.has("--anonymize")));
@@ -81,6 +85,7 @@ pub async fn problems(boite: Boite) -> Result<Said> {
 
 /// How this computer stands, whatever went wrong.
 pub async fn doctor(boite: Boite) -> Result<Said> {
+    boite.owner_only("boite doctor")?;
     boite.no_more_than(0)?;
     let environment = boite.call::<Summarize>(SummaryParams::default()).await?.environment;
     let vigil = boite.call::<KeepAwake>(Empty {}).await?;
@@ -121,14 +126,19 @@ pub async fn submit(boite: Boite) -> Result<Said> {
 async fn issue(boite: Boite, submit: bool) -> Result<Said> {
     boite.no_more_than(0)?;
     let args = &boite.args;
+    let Some(title) = args.own("--title") else { usage!("issue needs --title") };
     let description = match (args.text("--description"), args.text("--description-file")) {
         (Some(text), None) => text.into(),
-        (None, Some(file)) => fs::read_to_string(file).with_context(|| format!("{file} cannot be read"))?,
-        _ => bail!("an issue needs --description <text> or --description-file <file>"),
+        (None, Some(file)) => match fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(error) => usage!("--description-file {file} cannot be read: {error}"),
+        },
+        (Some(_), Some(_)) => usage!("issue takes --description or --description-file, not both"),
+        (None, None) => usage!("issue needs --description or --description-file"),
     };
     let asked = IssueParams {
         thread_id: about(&boite)?,
-        title: args.text("--title").context("an issue needs --title <title>")?.into(),
+        title,
         description,
         include_logs: Some(!args.has("--no-logs")),
         submit: Some(submit),
@@ -157,18 +167,14 @@ fn told(errors: usize, warnings: usize) -> String {
 }
 
 /// One of the names a type has on the wire.
-fn named<T: DeserializeOwned>(boite: &Boite, option: &str) -> Result<Option<T>> {
-    let read =
-        |text: &str| serde_json::from_value(Value::String(text.into())).with_context(|| format!("{option} {text}"));
-    boite.args.text(option).map(read).transpose()
+fn named<T: DeserializeOwned>(boite: &Boite, option: &str, names: &str) -> Result<Option<T>> {
+    let read = |text: &str| serde_json::from_value(Value::String(text.into())).ok();
+    boite.args.read_as(option, read, |_| format!("{option} expects {names}"))
 }
 
 fn since(boite: &Boite) -> Result<Option<Time>> {
-    let read = |text| {
-        let at = moment(text, Time::now()).or_else(|| date(text));
-        at.with_context(|| format!("--since takes 30m, 2h, 1d or a date, not {text}"))
-    };
-    boite.args.text("--since").map(read).transpose()
+    let read = |text: &str| moment(text, Time::now()).or_else(|| date(text));
+    boite.args.read_as("--since", read, |text| format!("--since expects 30m, 2h, 1d or a date, got {text}"))
 }
 
 /// `30m`, `2h` or `1.5d` ago.

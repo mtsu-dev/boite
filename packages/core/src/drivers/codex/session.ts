@@ -13,7 +13,7 @@ import { afterProcessExit, afterReport, type ExitReport, exitSentence, exitWithi
 import { answerTextOf, imageInputsOf, mediaInputsOf, modelOf, optionsOf, planTasksOf, questionTextOf, servedOf, textOf, toolViewOf } from './mapping.ts';
 import type { CodexHookRun, CodexHooksListed, CodexInitialized, CodexItem, CodexQuestion, CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
 import {
-  CLIENT_NAME, codexMinor,
+  approvalsOf, CLIENT_NAME, codexMinor,
   COMMAND_TOOL_NAME,
   EXIT_GRACE_MS,
   FILE_CHANGE_TOOL_NAME,
@@ -386,7 +386,7 @@ export class CodexSession {
       const resumed = await resumeThread(rpc, ctx, {
         threadId: ctx.sessionId,
         cwd: ctx.thread.cwd,
-        approvalPolicy: policy.approvalPolicy,
+        ...approvalsOf(policy),
         ...sandbox,
         ...(model === null ? {} : { model }),
         config,
@@ -402,7 +402,7 @@ export class CodexSession {
     const created = await rpc.request<CodexThreadOpened>('thread/start', {
       config,
       cwd: ctx.thread.cwd,
-      approvalPolicy: policy.approvalPolicy,
+      ...approvalsOf(policy),
       ...sandbox,
       ...(model === null ? {} : { model }),
     });

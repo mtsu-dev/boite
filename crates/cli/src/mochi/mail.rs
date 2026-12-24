@@ -2,7 +2,7 @@
 
 use super::{own, whole};
 use crate::boite::{Boite, Said};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use api::{
     MailboxId,
     mails::{
@@ -10,7 +10,9 @@ use api::{
         PlanParams, ProposePlan, Sorter,
     },
 };
+use boite_core::typed;
 use serde::Deserialize;
+use serde_json::Value;
 
 const PLAN: &str = "mochi mail plan needs a JSON object: name, prompt, filter (all or no-bulk), optional \
     cooldownSeconds and triage (one of boite mochi mail models)";
@@ -40,8 +42,13 @@ pub async fn models(boite: Boite) -> Result<Said> {
 }
 
 pub async fn plan(boite: Boite) -> Result<Said> {
+    own(&boite).await?;
+    let typed = serde_json::from_str::<Value>(&boite.args.words.join(" ")).ok().filter(Value::is_object);
     let Typed { name, prompt, filter, cooldown_seconds, triage } =
-        serde_json::from_str(&boite.args.words.join(" ")).ok().context(PLAN)?;
+        typed::read(&typed.context(PLAN)?).map_err(|why| match why.starts_with("triage") {
+            true => anyhow!("{why}; boite mochi mail models lists them"),
+            false => anyhow!(why),
+        })?;
     let thread_id = boite.thread()?;
     let asked = PlanParams { thread_id, name, prompt, filter, cooldown_seconds, triage };
     whole(&boite.call::<ProposePlan>(asked).await?)
@@ -68,5 +75,5 @@ pub async fn connect(boite: Boite) -> Result<Said> {
 pub async fn disconnect(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
     let asked = DisconnectParams { mailbox_id: mailbox(&boite)?, thread_id: Some(boite.thread()?) };
-    whole(&boite.call::<Disconnect>(asked).await?.mailbox)
+    whole(&boite.call::<Disconnect>(asked).await?)
 }

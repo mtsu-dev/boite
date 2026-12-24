@@ -100,6 +100,37 @@ async fn what_changed_before_a_turn_and_is_told_during_it_begins_the_next() {
     core.stop().await;
 }
 
+/// Its files are as old as they were: only the folder says that it came.
+#[tokio::test]
+async fn a_folder_that_a_turn_moves_wakes_nobody() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (mochi, thread) = born(&mut core, &folder, "Pixel").await;
+    let (at, project) = (folder.path().join("project"), project(&core, &folder).await);
+    let source = json!({ "kind": "file", "projectId": project, "patterns": ["**/*.md"], "debounceMs": 50 });
+    let trigger = made(&core, mochi, source, json!({})).await.trigger;
+    soon("it listens", async || {
+        write(&at, "on.md", "x");
+        the(&snapshot(&core).await, &trigger).last_outcome == Some(Outcome::Fired)
+    })
+    .await;
+    told(&mut core, thread).await;
+    let (from, to) = (at.join("inbox"), at.join("done"));
+    // The turn goes on while the system tells of it.
+    let prompt = format!("Look at this.\n/run mv {} {}\n/pause 500", from.display(), to.display());
+    let trigger = the(&snapshot(&core).await, &trigger);
+    core.ask::<Save>(changed(&trigger, trigger.revision, json!({ "prompt": prompt }))).await;
+    // Its cooldown is over, so that the next change begins a turn at once.
+    sleep(Duration::from_secs(1)).await;
+
+    write(&at, "inbox/deep/a.md", "x");
+    assert_eq!(told(&mut core, thread).await.1["paths"], json!(["inbox/deep/a.md"]));
+    assert!(to.join("deep/a.md").exists() && !from.exists());
+    write(&at, "next.md", "x");
+    assert_eq!(told(&mut core, thread).await.1["paths"], json!(["next.md"]));
+    core.stop().await;
+}
+
 /// Windows gives a folder no other name while a program is in it, and Git looks at a project now and then.
 async fn moved(from: &Path, to: &Path) {
     soon("the folder has another name", async || fs::rename(from, to).is_ok()).await;

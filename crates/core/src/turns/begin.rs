@@ -167,7 +167,7 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         turn.switched = switched;
     })?;
     let thread = tx.edit(turn.thread_id, |thread: &mut Thread| {
-        thread.status = ThreadStatus::Running;
+        (thread.status, thread.updated_at) = (ThreadStatus::Running, now);
         (thread.running_since, thread.request_since) = (Some(now), Some(asked_at));
         (thread.waited, thread.waiting_since) = (Some(0), None);
         thread.agent_done_at = None;

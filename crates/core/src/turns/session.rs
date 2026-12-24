@@ -178,7 +178,7 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
             }
             tx.then(move |app| {
                 app.host.discard(run.child);
-                dsh::clear(&run);
+                dsh::clear(app, &run);
             });
         }
         Ok(None) => {}

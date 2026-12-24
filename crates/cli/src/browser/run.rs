@@ -8,7 +8,10 @@ use super::{
     words::Words,
 };
 use anyhow::{Context, Result, bail};
-use api::browser::{Action, Look, Script, Shown};
+use api::{
+    browser::{Action, Look, Script, Shown},
+    rules::here,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt, fs, io, path::Path};
@@ -56,6 +59,8 @@ enum Ask {
 #[derive(Deserialize)]
 struct Over {
     steps: u32,
+    /// None when it returned nothing, which `null` is not.
+    #[serde(default, deserialize_with = "here")]
     result: Option<Value>,
     #[serde(rename = "where")]
     place: Option<String>,

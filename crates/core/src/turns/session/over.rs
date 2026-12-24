@@ -135,7 +135,7 @@ impl Agent {
             if is_idle && !self.closed { review_loss(tx, self.run.thread) } else { Ok(()) }
         })?;
         self.child.forget();
-        dsh::clear(&self.run);
+        dsh::clear(self.app, &self.run);
         Ok(())
     }
 }

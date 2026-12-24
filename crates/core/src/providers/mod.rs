@@ -216,6 +216,8 @@ fn read_again(app: &'static App) -> Result<Vec<Unsure>> {
         for provider in now.all.iter().filter(|provider| provider.is_on().is_err()) {
             turns::let_go(tx, "providerId", &provider.id)?;
         }
+        // An update that waits may be for a program that is another one now.
+        tx.then(|app| app.providers.ended.notify_waiters());
         Ok(())
     })?;
     Ok(app.providers.unsure())

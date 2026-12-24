@@ -7,9 +7,11 @@ use crate::{
     team::{alone, spawn},
 };
 use api::{
-    MochiId, ThreadId, TurnId,
+    MochiId, ThreadId, Time, TurnId,
     messages::Role,
-    mochis::{Configure, Get, GetConfig, MochiParams, Open, PutOnDesk, Save, SetGrants, SetLimits, State, Tell},
+    mochis::{
+        Configure, Get, GetConfig, MochiParams, Open, PutOnDesk, Save, SetGrants, SetLimits, Snapshot, State, Tell,
+    },
     notebooks::AddItem,
     providers::SetEnabled,
     routines::{self, Outcome, Routine},
@@ -198,6 +200,41 @@ async fn what_its_person_takes_back_stops_at_once() {
     assert_eq!((read.profiles.len(), read.account_grants.len()), (1, 0));
     let other = core.thread(&folder).await.id;
     assert!(core.refused::<Get>(json!({ "threadId": other })).await.message.contains("is no mochi's thread"));
+    core.subscribe(other).await;
+    let said = core.answer(other, &commands(["mochi notice x", "mochi unschedule x", "mochi mail plan {}"])).await;
+    assert_eq!(said.matches("is no mochi's thread").count(), 3, "{said}");
+    core.stop().await;
+}
+
+/// Its person may not think of its routines while they give an account to others.
+#[tokio::test]
+async fn a_routine_that_waits_for_access_is_not_silent() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, own) = born(&mut core, &folder, "Pixel").await;
+    let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
+    let look = routine(&core, id, hourly, "/say The paper is low.").await;
+    core.runs(&look).await;
+    core.told_of(&look, own).await;
+    let account = core.row(own).await.account_id;
+    let grants = async |core: &Core, to: Value| {
+        core.ask::<SetGrants>(json!({ "grants": [{ "accountId": account, "agentIds": to }] })).await;
+    };
+    grants(&core, json!([])).await;
+    let status = snapshot(&core).await.status.remove(0);
+    assert_eq!(status.state, State::Error);
+    assert!(status.problem.is_some_and(|why| why.starts_with("Pixel may no longer use its account")));
+
+    let before = snapshot(&core).await;
+    let mut core = back_later(core, &folder, &missed(&look)).await;
+    let of = |shown: &Snapshot| shown.routines.iter().find(|one| one.id == look.id).cloned().unwrap();
+    let due = until(&mut core, |shown| of(shown).next_at != Some(Time(1))).await;
+    assert_eq!((of(&due).last_outcome, due.status[0].state), (None, State::Error), "it did not run");
+    assert!(of(&due).last_scheduled_at > of(&before).last_scheduled_at, "its moment is now, not the one it missed");
+    grants(&core, json!([id])).await;
+    core.told_of(&look, own).await;
+    let status = snapshot(&core).await.status.remove(0);
+    assert_eq!((status.state, status.problem), (State::Idle, None));
     core.stop().await;
 }
 

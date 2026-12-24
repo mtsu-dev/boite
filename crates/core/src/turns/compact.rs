@@ -92,7 +92,8 @@ fn open(tx: &mut Tx, thread: ThreadId, label: &str, automatic: Option<bool>) -> 
     let turn = alone::add(tx, thread, Operation::Compact, "/compact".into(), label)?;
     tx.edit(turn.id, |turn: &mut Turn| turn.execution.automatic = automatic)?;
     if active(tx, thread)?.len() == 1 {
-        tx.edit(thread, |thread: &mut Thread| thread.status = ThreadStatus::Queued)?;
+        let now = tx.now;
+        tx.edit(thread, |thread: &mut Thread| (thread.status, thread.updated_at) = (ThreadStatus::Queued, now))?;
     }
     pump(tx, thread)?;
     tx.get(turn.id)
