@@ -381,9 +381,11 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
 
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": ["project"] });
     assert!(core.refused::<Create>(params).await.message.contains("no longer entrusted projects"));
-    let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": [] });
+    let params =
+        json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": [], "model": "echo" });
     let CreateAnswer::Asked(card) = core.ask::<Create>(params.clone()).await else { panic!("nobody was asked") };
-    assert!(matches!(&card.setting, SettingAsk::Bot { projects, .. } if projects.is_empty()));
+    let SettingAsk::Bot { projects, model, .. } = &card.setting else { panic!("{:?}", card.setting) };
+    assert!(projects.is_empty() && model == "Echo", "{model}");
     let again = core.refused::<Create>(json!({ "threadId": thread, "name": "ink" })).await;
     assert!(again.message.contains("already open") && again.data.unwrap()["field"] == "name", "{}", again.message);
     let decline = json!({ "threadId": thread, "questionId": card.question_id, "optionIds": ["refuse"], "text": null });

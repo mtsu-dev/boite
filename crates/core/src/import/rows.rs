@@ -188,8 +188,10 @@ pub fn used(provider: &str) -> String {
     )
 }
 
-/// Where the messages of a conversation are. Each is read by itself: one that is damaged takes no other with it.
-pub const PLACES: &str = "SELECT rowid FROM messages WHERE thread_id = ?1 ORDER BY rowid";
+/// Where the messages of a conversation are, or those since `?2`. Each is read by itself: one that is damaged takes no
+/// other with it.
+pub const PLACES: &str =
+    "SELECT rowid FROM messages WHERE thread_id = ?1 AND (?2 IS NULL OR created_at > ?2) ORDER BY rowid";
 
 pub const MESSAGE: &str = "
     SELECT rowid, parts, json_object('id', id, 'threadId', thread_id, 'turnId', turn_id, 'role', role,

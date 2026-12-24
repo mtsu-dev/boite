@@ -53,6 +53,8 @@ pub fn start(app: &'static App) {
             rung.as_mut().enable();
             if let Err(error) = look(app, &mut due) {
                 log!("the panel apps: {}", error.problem().message);
+                // What was due still is, and would be looked at again at once.
+                due.values_mut().for_each(|next| *next = Instant::now() + OTHER);
             }
             match due.values().min().copied() {
                 Some(next) => tokio::select! {

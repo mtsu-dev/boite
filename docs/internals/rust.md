@@ -431,9 +431,10 @@ without words, `1` one in the trash whose turns are here, and a later time is al
 of it. So a core that is cut anywhere goes on at the next start, and one that has
 it all (`imported`) opens the old journal only to see that nothing was added.
 `it/import/cut.rs` kills one at ten moments of its first start.
-When it was, because a person had gone back, what went on only there comes, what
-was deleted, restored or packed there is so here, and what went on in both stays
-as it is here.
+When it was, because a person had gone back, what went on only there comes, and
+what was deleted, restored or packed there is so here. A conversation that went
+on in both keeps what was said here, and what was said there since comes behind
+it (`both.rs`): the two never run at once, so that is the order it was said in.
 
 Little else there says when it changed, so `imported:seen` keeps a digest of
 every setting, account, project, card, incident, device, mochi, MCP server,

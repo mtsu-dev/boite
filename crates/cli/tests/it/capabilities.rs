@@ -5,6 +5,7 @@ use crate::{
     devices::paired,
 };
 use api::{
+    accounts,
     capabilities::{Capabilities, Capability, Get, Reason},
     providers::SetEnabled,
     questions,
@@ -56,5 +57,12 @@ async fn what_can_be_done_follows_the_conversation() {
     let off = look(&core).await;
     assert_eq!([off.btw, off.compaction, off.fork.seeded].map(why), [Some(Reason::ProviderDisabled); 3]);
     assert!(off.btw.supported && off.compaction.supported, "what it can do does not depend on the switch");
+
+    core.ask::<SetEnabled>(json!({ "providerId": "echo", "enabled": true })).await;
+    let account = core.row(id).await.account_id;
+    core.ask::<accounts::Remove>(json!({ "accountId": account })).await;
+    let gone = look(&core).await;
+    assert_eq!([gone.btw, gone.compaction, gone.fork.seeded].map(why), [Some(Reason::AccountUnavailable); 3]);
+    assert_eq!(gone.images.supported, off.images.supported, "nor on the account");
     core.stop().await;
 }

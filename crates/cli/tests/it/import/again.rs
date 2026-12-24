@@ -112,6 +112,33 @@ async fn what_is_said_there_after_words_were_taken_back_comes_in_whole() {
     core.stop().await;
 }
 
+/// The two never run at once, so what is said in one comes after all that was said in the other before.
+#[tokio::test]
+async fn what_went_on_in_both_is_told_in_its_order() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 10);
+    before.turn(thread, 1, "done", "first");
+    before.left();
+    let said = async |core: &Core| core.messages(thread).await.iter().map(|one| words(&one.parts)).collect::<Vec<_>>();
+    let mut core = Core::start(&folder).await;
+    all_here(&folder).await;
+    for (number, there) in [(2000, "said there"), (3000, "and there again")] {
+        core.turn(thread, "said here").await;
+        let mut all = said(&core).await;
+        core.stop().await;
+        let before = Before::again(&folder);
+        before.turn(thread, number, "done", there);
+        before.set(thread, &format!("updated_at = {number}"));
+        before.left();
+        core = Core::start(&folder).await;
+        all_here(&folder).await;
+        all.push(there.into());
+        assert_eq!(said(&core).await, all);
+    }
+    core.stop().await;
+}
+
 /// What the old Boite packed is read here too, and what this one erases of it stays there.
 #[tokio::test]
 async fn what_was_packed_is_not_copied_and_not_lost() {
@@ -240,6 +267,7 @@ async fn a_person_can_go_back() {
     core.turn(thread, "said there again").await;
     core.stop().await;
     let core = Core::start(&folder).await;
-    assert_eq!(last(&core).await, here, "it went on in both: each keeps its own");
+    assert!(last(&core).await.contains("said there again"), "it went on in both");
+    assert!(whole(&core).await["messages"].to_string().contains("said here"), "and nothing is lost");
     core.stop().await;
 }

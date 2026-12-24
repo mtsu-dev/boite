@@ -17,7 +17,8 @@ struct Screen(Vec<Child>, String);
 impl Screen {
     fn open() -> Option<Self> {
         let mut server = Command::new("Xvfb");
-        server.args(["-displayfd", "1", "-screen", "0", "800x600x24", "-nolisten", "tcp"]);
+        // It would begin anew when a core that looked at it leaves, and end the program that is about to come.
+        server.args(["-displayfd", "1", "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]);
         let Ok(mut server) = server.stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
             eprintln!("skipped: Xvfb is not installed here");
             return None;

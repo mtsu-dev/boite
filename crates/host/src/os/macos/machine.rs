@@ -10,6 +10,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::PathBuf,
     ptr::{from_mut, null_mut},
+    sync::OnceLock,
 };
 
 pub fn label() -> Option<String> {
@@ -82,11 +83,12 @@ pub fn disks() -> Vec<Disk> {
 }
 
 fn host() -> host_t {
+    static HOST: OnceLock<host_t> = OnceLock::new();
     unsafe extern "C" {
         fn mach_host_self() -> host_t;
     }
-    // SAFETY: it takes nothing, and gives this process its name for the machine.
-    unsafe { mach_host_self() }
+    // SAFETY: it takes nothing, and gives this process its name for the machine. Each call would hold that once more.
+    *HOST.get_or_init(|| unsafe { mach_host_self() })
 }
 
 fn said(name: &CStr) -> Option<String> {

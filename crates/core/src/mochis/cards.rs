@@ -8,9 +8,10 @@ use super::{
 use crate::{
     asks::{self, Draw},
     error::{Error, Result, refuse},
+    providers::models,
     router::Ctx,
     settings::settings,
-    store::Tx,
+    store::{Tx, View},
     team, turns,
 };
 use api::{
@@ -48,7 +49,7 @@ pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<CreateAnswer> {
         instructions: text("instructions", &asked.instructions.unwrap_or_default(), 32_000, false)?,
         selection,
     };
-    let model = bot.selection.model.clone().unwrap_or_else(|| bot.selection.provider_id.clone());
+    let model = ctx.app.read(|view| called(view, &bot.selection))?;
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         refuse_taken(tx, &bot.name)?;
         Ok(match settings(tx)?.agent_bot_creation {
@@ -56,6 +57,14 @@ pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<CreateAnswer> {
             BotCreation::Ask => CreateAnswer::Asked(Box::new(propose(tx, asked.thread_id, bot, model)?)),
         })
     })
+}
+
+/// The name of its model, as far as its agent has listed one.
+fn called(view: &View, Selection { provider_id, account_id, model, .. }: &Selection) -> Result<String> {
+    let Some(id) = model else { return Ok(provider_id.clone()) };
+    let Ok(provider) = view.app.providers.get(provider_id) else { return Ok(id.clone()) };
+    let known = models::known(view, &provider, *account_id)?;
+    Ok(known.into_iter().find(|one| one.id == *id).map_or_else(|| id.clone(), |one| one.name))
 }
 
 fn refuse_taken(tx: &Tx, name: &str) -> Result<()> {

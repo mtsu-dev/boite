@@ -34,14 +34,14 @@ pub use git::git;
 pub use group::{Group, METERS, Orphans, Table, traffic};
 pub use keeper::Keeper;
 pub use look::{look, look_at, make_file, open_itself};
-pub use machine::room;
+pub use machine::{hostname, room};
 pub use processes::{FOLLOWS, end_process, programs};
 pub use sandbox::{Walls, place};
 pub use screen::{Screen, conpty, open};
 pub use shell::{sandbox_path, shell};
 pub use tree::Tree;
 
-use super::short_name;
+use super::{Wish, short_name};
 use crate::frame::Exit;
 use anyhow::{Context, Result};
 use std::{
@@ -156,17 +156,17 @@ pub fn compared(path: &str) -> String {
     path.to_lowercase()
 }
 
-/// Waits until this process is asked to end. Whether that is the wish of a person, at its console or by closing it, and
-/// not of the machine, which goes off.
-pub async fn told_to_end() -> bool {
+/// Waits until this process is asked to end: by a person at its console, who may close that, or by a machine that goes
+/// off.
+pub async fn told_to_end() -> Wish {
     let heard = "a console can be heard";
     let (mut machine, mut console) = (ctrl_shutdown().expect(heard), ctrl_close().expect(heard));
     let (mut key, mut other) = (ctrl_c().expect(heard), ctrl_break().expect(heard));
     tokio::select! {
-        _ = machine.recv() => false,
-        _ = console.recv() => true,
-        _ = key.recv() => true,
-        _ = other.recv() => true,
+        _ = machine.recv() => Wish::Restart,
+        _ = console.recv() => Wish::Close,
+        _ = key.recv() => Wish::Close,
+        _ = other.recv() => Wish::Close,
     }
 }
 
@@ -337,14 +337,14 @@ pub fn own_output() {
 }
 
 /// Starts the host so that nothing ends it with the core: no console, no pipe back, and out of the job the core may be
-/// in, where that job allows it.
-pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+/// in, where that job allows it. Gives its process.
+pub fn detached(program: &Path, dir: &Path) -> io::Result<Option<std::process::Child>> {
     let own = copy(program, &dir.join("host"));
     let start = |flags| {
         let log = fs::File::create(dir.join("host.log"))?;
         let mut command = std::process::Command::new(own.as_deref().unwrap_or(program));
         command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
-        command.creation_flags(flags).spawn().map(drop)
+        command.creation_flags(flags).spawn().map(Some)
     };
     let alone = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
     start(alone | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(alone))

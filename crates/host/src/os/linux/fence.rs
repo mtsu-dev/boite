@@ -58,7 +58,7 @@ mod filter {
     /// Of a new process: each of the namespaces it could have for itself.
     const NAMESPACES: u32 = 0x7e02_0000;
     /// The same on every processor.
-    const DENIED: [u32; 10] = [425, 426, 427, 428, 429, 430, 431, 432, 433, 442];
+    const DENIED: [u32; 11] = [425, 426, 427, 428, 429, 430, 431, 432, 433, 438, 442];
 
     struct Calls {
         processor: u32,

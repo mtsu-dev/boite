@@ -17,6 +17,7 @@ use crate::{
     goals, import, moves,
     providers::dsh,
     pulls,
+    server::Ending,
     store::Tx,
     team,
     timers::{self, Timer},
@@ -33,7 +34,7 @@ use std::{collections::HashMap, time::Duration};
 
 /// A turn waits for a person after an absence this long: what it was about may be long settled.
 pub const ABSENCE: Duration = Duration::from_secs(60 * 60);
-/// The document a core leaves when somebody closed it.
+/// The document a core leaves when it was told to end: whether somebody closed it, or the next one goes on.
 const CLOSED: &str = "closed";
 /// Why the turns end that the core before this one had under way: no agent outlives it.
 pub const UPDATED: &str = "Boite was updated, and the agent did not survive it.";
@@ -54,24 +55,27 @@ pub struct Arrival {
     pub work: Vec<BackgroundRecord>,
 }
 
-/// The core ends and its agents with it. The next one finds each conversation as it is now.
-pub fn abandon(app: &'static App) {
-    app.sessions.lock().drain().for_each(|(_, followed)| followed.leave());
-    if let Err(error) = app.write(|tx| tx.put_document(CLOSED, &true)) {
+/// The core ends as it was told. If its agents end with it, the next one finds each conversation as it is now.
+pub fn leave(app: &'static App, ending: Ending) {
+    if ending.is_whole() {
+        app.sessions.lock().drain().for_each(|(_, followed)| followed.leave());
+    }
+    if let Err(error) = app.write(|tx| tx.put_document(CLOSED, &(ending == Ending::All))) {
         log!("the next start will take this for an accident: {error:?}");
     }
 }
 
 /// Goes on with every agent the last core left, and with everything it had to tell them.
 pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
-    let closed = app.write(|tx| {
+    let told = app.write(|tx| {
         hold_old_prompts(tx, None)?;
-        let closed = tx.document::<bool>(CLOSED)?;
+        let told = tx.document::<Option<bool>>(CLOSED)?;
+        let closed = told == Some(true);
         let old = tx.now - ABSENCE;
         goals::recover(tx, closed, old)?;
         workflows::recover(tx, closed, old)?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [CLOSED])?;
-        Ok(closed)
+        Ok(told)
     })?;
     let mut survivors: HashMap<_, _> = survivors.into_iter().map(|status| (status.child, status)).collect();
     let rows = app.read(|view| {
@@ -81,7 +85,12 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let run = serde_json::from_str::<Run>(&data).ok();
         let idle = run.as_ref().is_some_and(|run| run.turn.is_none() && run.background.is_empty());
         let recent = run.as_ref().is_some_and(|run| run.seen + ABSENCE > Time::now());
-        let again = if recent && !closed { Again::AfterCrash } else { Again::IfAsked };
+        // Its service or its container can end the agents as well, however it was told to end.
+        let again = match told {
+            Some(false) if recent => Again::HandedOver,
+            None if recent => Again::AfterCrash,
+            _ => Again::IfAsked,
+        };
         if again == Again::IfAsked {
             app.write(|tx| team::cut(tx, thread))?;
         }
@@ -97,7 +106,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
             _ if idle => app.write(|tx| Run::forget(tx, thread))?,
             (_, run) => {
                 let why = "Boite was restarted, and the agent did not survive it.";
-                let unheard = run.filter(|run| again == Again::AfterCrash && run.read == 0 && !run.interrupted);
+                let unheard = run.filter(|run| again != Again::IfAsked && run.read == 0 && !run.interrupted);
                 if let Err(error) = app.write(|tx| match unheard {
                     Some(run) if begins_again(tx, &run)? => Ok(()),
                     _ => lost(tx, thread, why, again),

@@ -159,6 +159,10 @@ pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
     let is_open = |letter: &Letter| {
         matches!(letter.status, LetterStatus::Queued | LetterStatus::Received | LetterStatus::Uncertain)
     };
+    // What is said of another letter says nothing of this one, which is asked about again.
+    if receipt.id != id {
+        return Ok(());
+    }
     let Some(before) = letters::find(tx, id)?.filter(is_open) else { return Ok(()) };
     let after = stood(&before, receipt);
     if after != before {

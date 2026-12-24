@@ -16,6 +16,7 @@ mod again;
 mod agents;
 mod archive;
 mod beside;
+mod both;
 mod coming;
 mod contacts;
 mod disk;
@@ -332,7 +333,7 @@ impl Old {
         let beside = self.what_is_beside(&thread)?;
         // What an import that was cut left, or what came in before.
         self.app.write(|tx| remove_all(tx, id))?;
-        thread.last_user_message_at = self.all_said(id)?;
+        thread.last_user_message_at = self.all_said(id, None)?;
         let turns = self.turns(&thread)?;
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;

@@ -68,7 +68,7 @@ pub fn run(typed: &[&str]) -> Result<()> {
     let work = server::run(&folder, &program, start);
     let ended = until_done(Builder::new_multi_thread().worker_threads(threads), work)?;
     match ended.map_err(|error| update::give_up(&folder, typed, error))? {
-        Ending::All | Ending::Core => Ok(()),
+        Ending::All | Ending::Stop | Ending::Core => Ok(()),
         Ending::Update => Err(host::turn_into(Command::new(program).arg("change").args(typed)).into()),
     }
 }

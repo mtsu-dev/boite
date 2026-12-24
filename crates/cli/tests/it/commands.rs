@@ -24,6 +24,17 @@ pub fn boite(folder: &Folder, words: &[&str]) -> Result<String, String> {
     if ran.status.success() { Ok(text(ran.stdout)) } else { Err(text(ran.stderr)) }
 }
 
+/// An agent may work on Boite itself, and what it starts would open the folder of its owner.
+#[tokio::test]
+async fn an_agent_is_not_told_the_folder_of_its_core() {
+    let folder = Folder::new();
+    let mut core = Core::start_with(&folder, [("BOITE_DATA_DIR", folder.data().to_string_lossy().into())]).await;
+    let thread = core.thread(&folder).await;
+    let around = core.answer(thread.id, if cfg!(windows) { "/shell set BOITE" } else { "/shell printenv" }).await;
+    assert!(around.contains("BOITE_THREAD_ID") && !around.contains("BOITE_DATA_DIR"), "{around}");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn an_agent_finds_the_command_of_its_own_core() {
     let folder = Folder::new();

@@ -361,6 +361,11 @@ async fn what_was_made_for_somebody_else_is_a_commit() {
     let agent = Agent::of(loan.ada.core(), said.split_whitespace().find(is_token).unwrap());
 
     loan.ada.runs(&agent, "echo blue > door.txt").await.unwrap();
+    // A commit that fails leaves nothing in the way of the next one.
+    git(&project, &["config", "user.name", ""]);
+    let failed = loan.ada.uses(&agent, "boite_commit", json!({ "message": "Paint the door" })).await.unwrap_err();
+    assert!(failed.contains("git commit failed"), "{failed}");
+    git(&project, &["config", "user.name", "Ada"]);
     let commit = loan.ada.uses(&agent, "boite_commit", json!({ "message": "Paint the door" })).await.unwrap();
     loan.ada.core().reply(&asked, "yes").await;
     let done = loan.became(&job, "done").await;
