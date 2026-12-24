@@ -492,6 +492,34 @@ describe('terminals', () => {
     expect(reads).toEqual([]);
   }, 40_000);
 
+  // Windows only: elsewhere the shell starts on the command, and nothing is typed.
+  test.skipIf(process.platform !== 'win32').each(['prints after its exit', 'is being closed'] as const)('a login shell that %s gets no command typed', async (when) => {
+    const id = 'login:late-output';
+    const exit = Promise.withResolvers<number | null>();
+    const typed: string[] = [];
+    let print = (_text: string): void => undefined;
+    const spawn = spyOn(harness.core.procs, 'spawnTerminal').mockImplementation((_id, _cmd, _args, options) => {
+      print = (text) => options.onData(new TextEncoder().encode(text));
+      return { terminal: { write: (data: string) => { typed.push(data); }, resize: () => undefined }, exited: exit.promise } as unknown as ReturnType<typeof harness.core.procs.spawnTerminal>;
+    });
+    try {
+      harness.core.terminals.open(id, { cwd: harness.dataDir, env: { ...process.env }, cols: 80, rows: 24, type: ['agent', 'login'] });
+      print('prompt> ');
+      if (when === 'is being closed') void harness.core.terminals.close(id);
+      else {
+        exit.resolve(0);
+        await waitFor(() => !harness.core.terminals.has(id));
+        print('last frame');
+      }
+      // Longer than the quiet time after which a login command is typed.
+      await Bun.sleep(500);
+      expect(typed).toEqual([]);
+    } finally {
+      exit.resolve(0);
+      spawn.mockRestore();
+    }
+  });
+
   test('a login that is not a terminal one refuses a terminal, and the shipped menu logins are', async () => {
     const client = await harness.connect();
     const accounts = await client.call('accounts.list', {});
