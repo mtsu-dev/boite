@@ -24,7 +24,7 @@ const EVERY: Duration = Duration::from_secs(300);
 const BACK: f64 = 10.0;
 
 type Alerts = BTreeMap<String, Alert>;
-type Shares = BTreeMap<Period, Vec<u8>>;
+pub type Shares = BTreeMap<Period, Vec<u8>>;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -145,9 +145,15 @@ pub struct Told {
 }
 
 /// The shares that a person set there, and those that they heard of, each by its account, its window and the share, on a
-/// line each.
-pub fn take_over(tx: &mut Tx, set: BTreeMap<String, Shares>, told: BTreeMap<String, Told>) -> Result<()> {
+/// line each. They come under what was set here, but for the accounts that `moved` there.
+pub fn take_over(
+    tx: &mut Tx,
+    set: BTreeMap<String, Shares>,
+    told: BTreeMap<String, Told>,
+    moved: &[&str],
+) -> Result<()> {
     let mut alerts: Alerts = tx.document(DOCUMENT)?;
+    alerts.retain(|account, _| !moved.contains(&&**account));
     for (account, mut set) in set {
         set.values_mut().for_each(|shares| shares.sort_unstable_by(|one, other| other.cmp(one)));
         alerts.entry(account).or_insert(Alert { set, ..Alert::default() });

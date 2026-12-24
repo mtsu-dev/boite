@@ -429,6 +429,23 @@ When it was, because a person had gone back, what went on only there comes, what
 was deleted, restored or packed there is so here, and what went on in both stays
 as it is here.
 
+Little else there says when it changed, so `imported:seen` keeps a digest of
+every setting, account, project, card, incident, device and the like, as they
+were at the last look (`since.rs`). What a person changed, added or removed there
+since is so here too, whatever became of it here: it is the last thing they did.
+What they left alone there stays as it is here. A device that was removed there
+is let in nowhere.
+
+The same goes for other persons and other machines. A contact or a link that was
+removed there ends here as if it was removed here, and one that changed there is
+replaced, its keys included. What was written with a contact there comes after
+what is here (`contacts/since.rs`), and a message that both know was read once it
+was on either side. The lists of one group are merged; a group that was left
+there is left here. An association with a contact is replaced alone, and counts
+on from the last change that the other side heard of, for it takes no other one
+by the same number. All of that happens before the core serves, so no contact is
+called until it does (`is_up`).
+
 - A journal older than version 27 is refused, with what to do. What later
   versions added has a stand-in (`older.rs`), and one that is newer than any
   known is read as far as it is known.
@@ -507,7 +524,8 @@ start that finds it.
 The old Boite is never written to: its journal is the same to the byte. To go
 back, stop this core and start the old version in the same folder. What is lost
 then is what happened here: conversations, answers and settings since the
-change, which stay in `boite.db` and are there again after the next change.
+change, which stay in `boite.db` and are there again after the next change,
+under what was done there meanwhile.
 Devices that were let in here have to be let in again there, and one that was
 removed here is still let in there. For 30 days nothing is packed by itself, so
 the old Boite finds the files that its agents left. What a person has packed or

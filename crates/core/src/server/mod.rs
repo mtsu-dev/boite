@@ -244,6 +244,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
         // The host goes on with the agents. A voice model is of no use to anybody, and holds gigabytes and our file.
         speech::close(app).await;
     }
+    app.store.close();
     log!(Info, "ended: {ending:?}");
     logs::close().await;
 }

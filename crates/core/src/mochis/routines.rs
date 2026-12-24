@@ -1,7 +1,9 @@
 //! What a mochi does regularly. A routine that is due is a [fact](super::wakes) like another, whose text is its prompt.
 
+mod again;
 mod due;
 
+pub use again::again;
 pub use due::{came_to, due, ended, looked, run};
 
 use super::{Mochi, apart, called, schedule, settings, words::text};

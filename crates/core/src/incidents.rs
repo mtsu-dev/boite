@@ -31,6 +31,7 @@ use api::{
 use change::Change;
 use std::{
     cmp::Reverse,
+    collections::BTreeSet,
     fmt::{self, Display, Formatter},
     mem::replace,
 };
@@ -67,9 +68,21 @@ impl Row for Incident {
     }
 }
 
-/// Takes over the incidents that a project had elsewhere.
+/// Takes over the incidents that a project had elsewhere. One that is here already is known by when it was reported, for
+/// another may have its number since.
 pub fn take_over(tx: &mut Tx, project_id: ProjectId, incidents: Vec<Incident>) -> Result<()> {
-    incidents.into_iter().try_for_each(|incident| tx.put(&Incident { project_id, ..incident }))
+    let here = tx.rows::<Incident>("WHERE project = ?1", [project_id])?;
+    let mut here: Vec<_> = here.iter().map(|one| (one.id, one.created_at)).collect();
+    let mut taken: BTreeSet<_> = here.iter().map(|(id, _)| *id).collect();
+    for incident in incidents {
+        let (known, at) = ((incident.id, incident.created_at), incident.created_at);
+        let same = here.iter().position(|one| *one == known).or_else(|| here.iter().position(|one| one.1 == at));
+        let next = taken.last().filter(|_| taken.contains(&incident.id)).map(|last| last + 1);
+        let id = same.map(|same| here.remove(same).0).or(next).unwrap_or(incident.id);
+        taken.insert(id);
+        tx.put(&Incident { project_id, id, ..incident })?;
+    }
+    Ok(())
 }
 
 /// The project a call is about. An agent reaches that of its conversation, whatever it names.

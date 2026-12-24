@@ -12,6 +12,7 @@
 //! What cannot be read is told, and stays there.
 
 mod afar;
+mod again;
 mod agents;
 mod archive;
 mod beside;
@@ -34,12 +35,14 @@ mod plugins;
 mod rows;
 mod servers;
 mod shared;
+mod since;
 mod starting;
 mod stays;
 mod trash;
 
 pub use coming::{Coming, holds, is_coming};
 pub use machine::keys;
+pub use since::{Kind, Since};
 pub use trash::{complete, wake};
 
 use crate::{
@@ -49,9 +52,10 @@ use crate::{
     projects, speech, turns,
 };
 use api::{AccountId, ProjectId, ThreadId, Time, threads::Thread, turns::Turn};
-use marks::{DONE, is_due, is_here, mark, moved, without_words};
+use marks::{DONE, READS, is_due, is_here, mark, moved, without_words};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use starting::Starting;
 use std::{
     cell::Cell,
@@ -105,6 +109,7 @@ pub struct Old {
     db: Connection,
     accounts: HashMap<AccountId, AccountId>,
     projects: HashMap<ProjectId, ProjectId>,
+    since: Since,
     /// What it was up to when it ended.
     left: left::Left,
     /// How much was written since the log was last emptied.
@@ -140,14 +145,16 @@ impl Old {
             Err(error) => return Err(error),
         };
         let mut old = Self::of(app, folder, mode, db);
-        if goes_on && app.read(|view| view.document::<Option<Whole>>(DONE))? == Some(old.whole()?) {
+        if goes_on && app.read(|view| view.document::<Value>(DONE))? == old.whole()? {
             return Ok(None);
         }
         if goes_on {
             old.starting = Some(Starting::say(&old.folder, fs::metadata(&path)?.len())?);
+            old.since = old.look()?;
         }
         (old.accounts, old.projects) = (old.accounts()?, old.projects()?);
         if goes_on {
+            old.rename();
             old.left = old.was_left()?;
             old.gone()?;
             old.passes = old.beside("a pass of a mochi", rows::PASSES, [])?.into_iter().collect();
@@ -164,15 +171,33 @@ impl Old {
         app.write(|tx| announcements::take_over(tx, &old.folder))?;
         if goes_on {
             old.outlines()?;
+            old.mochis()?;
+            old.looked()?;
         }
         Ok(Some(old))
     }
 
     fn of(app: &'static App, folder: &Path, mode: Mode, db: Connection) -> Self {
-        let (accounts, projects, left, gone, passes) = Default::default();
+        let (accounts, projects, since, left, gone, passes) = Default::default();
         let (logged, said, moved, unread, starting) = Default::default();
         let folder = folder.into();
-        Self { app, folder, mode, db, accounts, projects, left, logged, said, moved, unread, gone, passes, starting }
+        Self {
+            app,
+            folder,
+            mode,
+            db,
+            accounts,
+            projects,
+            since,
+            left,
+            logged,
+            said,
+            moved,
+            unread,
+            gone,
+            passes,
+            starting,
+        }
     }
 
     fn goes_on(&self) -> bool {
@@ -184,10 +209,9 @@ impl Old {
         self.mode == Mode::Trial
     }
 
-    /// What stands in [`DONE`] once all of this journal is here.
-    fn whole(&self) -> Result<Whole> {
-        let last = self.db.query_row("SELECT coalesce(max(id), 0) FROM events", [], |row| row.get(0))?;
-        Ok((last, env!("CARGO_PKG_VERSION").into()))
+    /// What stands in [`DONE`] once all of this journal is here: up to when, and how much of it this core can read.
+    fn whole(&self) -> Result<Value> {
+        Ok(json!([self.at()?, READS]))
     }
 
     /// Every row a statement gives.
@@ -369,9 +393,6 @@ pub fn start(app: &'static App, mut old: Option<Old>) -> Result<()> {
     Builder::new().name("import".into()).spawn(bring)?;
     Ok(())
 }
-
-/// The last thing that happened in an old journal, and the build that brought it in.
-type Whole = (i64, String);
 
 /// None for one that nothing was ever written in.
 fn journal(path: &Path) -> Result<Option<Connection>> {

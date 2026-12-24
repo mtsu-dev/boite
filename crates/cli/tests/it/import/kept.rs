@@ -150,15 +150,8 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
     core.stop().await;
 }
 
-/// A mail that was told there is not told again, and one that waited there is.
-#[tokio::test]
-async fn a_mailbox_is_read_on_from_where_it_was() {
-    let (google, folder) = (Google::open().await, Folder::new());
-    google.comes("Told there", json!({ "id": "told" }));
-    google.comes("It waited there", json!({ "id": "waited" }));
-    let before = Before::in_place(&folder);
-    let own = before.thread(1, 900);
-    let id = a_mochi(&before, own);
+/// The mail of a mochi, and the trigger that reads it.
+pub(super) fn a_mailbox(before: &Before, id: &str) -> [String; 2] {
     let [mailbox, trigger] = ["mailbox", "trigger"].map(|kind| format!("agt_{kind}_{:020}", 1));
     let (now, address) = (Time::now().0, "https://gmailmcp.googleapis.com/mcp/v1");
     let server = json!({ "id": "gmail", "name": "Gmail", "enabled": false, "scope": "global", "projectIds": [],
@@ -169,7 +162,7 @@ async fn a_mailbox_is_read_on_from_where_it_was() {
         "tokenEndpoint": "https://oauth2.googleapis.com/token",
         "clients": { "https://accounts.google.com": { "clientId": "boite", "authMethod": "none", "source": "user" } },
         "tokens": { "accessToken": "access-of-0", "refreshToken": "renew-of-0", "expiresAt": now + 60 * MINUTE } });
-    fs::write(folder.data().join("mcp-oauth.json"), json!({ "gmail": grant }).to_string()).unwrap();
+    fs::write(before.folder.join("mcp-oauth.json"), json!({ "gmail": grant }).to_string()).unwrap();
     let row = json!({ "agentId": id, "provider": "google", "serverId": "gmail", "connector": "Gmail",
         "hasClient": true, "status": "connected", "connectedAt": 1 });
     before.entity("mailbox", &mailbox, row);
@@ -177,6 +170,19 @@ async fn a_mailbox_is_read_on_from_where_it_was() {
     let reads = json!({ "agentId": id, "name": "Inbox", "prompt": "Read the mail.", "enabled": true,
         "cooldownSeconds": 1, "source": source, "hasSecret": false });
     before.entity("trigger", &trigger, reads);
+    [mailbox, trigger]
+}
+
+/// A mail that was told there is not told again, and one that waited there is.
+#[tokio::test]
+async fn a_mailbox_is_read_on_from_where_it_was() {
+    let (google, folder) = (Google::open().await, Folder::new());
+    google.comes("Told there", json!({ "id": "told" }));
+    google.comes("It waited there", json!({ "id": "waited" }));
+    let before = Before::in_place(&folder);
+    let own = before.thread(1, 900);
+    let id = a_mochi(&before, own);
+    let ([mailbox, trigger], now) = (a_mailbox(&before, &id), Time::now().0);
     let read = json!({ "since": now - 60 * MINUTE, "checkedAt": now - MINUTE, "fullAt": now - MINUTE, "idleSince": null,
         "seen": { "told": now - MINUTE, "waited": now - MINUTE }, "queues": { trigger.as_str(): ["waited"] },
         "sorted": {} });

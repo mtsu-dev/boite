@@ -11,7 +11,7 @@ mod waiting;
 pub mod webhook;
 
 pub use news::{of_incident, of_pull};
-pub use waiting::{began, ended, is_one, is_test, label, let_go, mail_waits};
+pub use waiting::{again, began, ended, is_one, is_test, label, let_go, mail_waits};
 
 use super::{Mochi, mail, of_thread, words::text};
 use crate::{

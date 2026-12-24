@@ -2,7 +2,7 @@
 
 use super::{
     LONGEST_NAME, edit,
-    folders::{drafts_folder, folder, look},
+    folders::{drafts_folder, folder, kind, look},
     icon, not_drafts, shown,
 };
 use crate::{
@@ -143,6 +143,34 @@ pub fn take_over(tx: &mut Tx, project: Project, open: Vec<ThreadId>) -> Result<(
     Gone(Some(Away { project, open })).put(tx, path)
 }
 
+/// What became of a project in the Boite before this one, and the name it has here. One that is off the list here is on
+/// it again, with the conversations it had.
+pub fn follow(tx: &mut Tx, there: Project) -> Result<ProjectId> {
+    let known = at(tx, &there.path)?;
+    let away = if known.is_none() { gone(tx, &there.path)? } else { None };
+    let (known, open) = match (known, away) {
+        (Some(known), _) => (known, None),
+        (None, Some(Away { project, open })) => (project, Some(open)),
+        (None, None) => (Project { kind: kind(&there.path), ..there.clone() }, None),
+    };
+    let (id, path) = (known.id, known.path.clone());
+    let Project { name, archived, worktree_default, category, .. } = there;
+    let (auto_remove_worktrees, auto_archive_merged_pr) = (there.auto_remove_worktrees, there.auto_archive_merged_pr);
+    tx.put(&Project {
+        name,
+        archived,
+        worktree_default,
+        auto_remove_worktrees,
+        auto_archive_merged_pr,
+        category,
+        ..known
+    })?;
+    let Some(open) = open else { return Ok(id) };
+    Gone::forget(tx, path)?;
+    threads::unshelve(tx, id, &open)?;
+    Ok(id)
+}
+
 /// A project as it begins, before anybody chose more than where it is and its name.
 fn blank(now: Time, name: String, path: String) -> Project {
     Project {
@@ -176,7 +204,7 @@ pub fn drafts(ctx: Ctx) -> Result<Project> {
 
 /// Takes a project off the list, its conversations put away. Its folder is not touched, and adding it again brings
 /// all of it back.
-pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -> Result<Done> {
+pub fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -> Result<Done> {
     let project =
         not_drafts(tx, project_id, "the drafts project cannot be removed: a thread with no folder lands in it")?;
     let open = threads::shelve(tx, project_id)?;

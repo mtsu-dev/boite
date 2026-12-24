@@ -72,8 +72,21 @@ pub fn known(db: &Db, thread: ThreadId) -> Result<String> {
 
 /// The same of those that a mochi was told of elsewhere.
 pub fn told_of(pulls: &[WatchedPull]) -> Result<String> {
-    let known = pulls.iter().map(|pull| (pull.url.clone(), word(pull).to_string())).collect::<Known>();
-    Ok(serde_json::to_string(&known)?)
+    Ok(serde_json::to_string(&words(pulls))?)
+}
+
+fn words(pulls: &[WatchedPull]) -> Known {
+    pulls.iter().map(|pull| (pull.url.clone(), word(pull).to_string())).collect()
+}
+
+/// It was told of these elsewhere since.
+pub fn told_too(tx: &mut Tx, mochi: MochiId, place: ThreadId, pulls: &[WatchedPull]) -> Result<()> {
+    let sql = "SELECT pull FROM desk WHERE mochi = ?1 AND thread = ?2";
+    let Some(before) = tx.one::<Option<String>>(sql, (mochi, place))? else { return Ok(()) };
+    let mut known = before.and_then(|before| serde_json::from_str::<Known>(&before).ok()).unwrap_or_default();
+    known.extend(words(pulls));
+    let known = serde_json::to_string(&known)?;
+    tx.execute("UPDATE desk SET pull = ?3 WHERE mochi = ?1 AND thread = ?2", (mochi, place, known)).map(drop)
 }
 
 /// A pull request of a conversation is no longer what it was. Each mochi hears of it from the nearest one of its desk

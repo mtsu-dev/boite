@@ -168,11 +168,15 @@ async fn a_goal_waits_for_the_person_who_stopped_it() {
     core.sets(id, json!({ "loop": { "prompt": "/fail no", "intervalMs": 0, "maxIterations": 5 } })).await;
     let failed = core.paused("loop").await;
     assert_eq!((&failed["error"], &failed["history"][0]["status"]), (&json!("no"), &json!("error")));
+    core.control(id, "loop", "resume").await;
+    let again = core.paused("loop").await;
+    let turns = core.open(id).await["turns"].as_array().unwrap().len();
+    assert_eq!((&again["iterations"], turns), (&json!(2), 4), "what failed is not tried again before the loop");
 
     core.sets(id, json!({ "loop": null, "goal": { "objective": GOAL } })).await;
     core.hear::<questions::Asked>(|_| true).await;
     let turns = core.open(id).await["turns"].as_array().unwrap().len();
-    assert_eq!(turns, 4, "what failed is not tried again before the goal");
+    assert_eq!(turns, 5, "what failed is not tried again before the goal");
     core.ask::<Archive>(json!({ "threadId": id })).await;
     let archived = core.open(id).await;
     assert_eq!(

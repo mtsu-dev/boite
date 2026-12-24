@@ -3,7 +3,7 @@
 //! It is one [fact](crate::mochis::facts) for a trigger, whose text is the whole prompt and is written again when more
 //! joins it, and one more for a test. A mochi that is put away, or that spent its budget, lets it go.
 
-use super::{files, may_wake};
+use super::{Former, files, may_wake};
 use crate::{
     error::Result,
     mochis::{
@@ -93,6 +93,23 @@ impl Held {
     pub fn knows(&self, request: &str) -> bool {
         self.requests.iter().any(|known| known == request)
     }
+}
+
+/// One that woke its mochi in the Boite before this one while it was here too rests from then on.
+pub fn again(tx: &mut Tx, Former { trigger: there, fired_at, tried_at, .. }: &Former) -> Result<()> {
+    let Some(here) = tx.find::<Trigger>(there.id)? else { return Ok(()) };
+    let held = Held::of(tx, here.id)?;
+    Held { fired_at: held.fired_at.max(*fired_at), tried_at: held.tried_at.max(*tried_at), ..held }.put(tx, here.id)?;
+    if there.last_outcome_at <= here.last_outcome_at {
+        return Ok(());
+    }
+    note(tx, here.id, |trigger| {
+        // What waited there went with that Boite.
+        trigger.last_outcome =
+            there.last_outcome.map(|last| if last == Outcome::Queued { Outcome::Skipped } else { last });
+        trigger.last_outcome_at = there.last_outcome_at;
+        trigger.last_fired_at = trigger.last_fired_at.max(there.last_fired_at);
+    })
 }
 
 pub fn is_one(key: &str) -> bool {

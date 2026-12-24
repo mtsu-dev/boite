@@ -9,6 +9,7 @@
 //! another. Where a turn of its own is over, [`ended`](wakes::ended) says what comes of it.
 
 pub mod afar;
+mod again;
 mod allowed;
 mod alone;
 mod apart;
@@ -58,6 +59,7 @@ pub mod triggers;
 mod view;
 mod wakes;
 
+pub use again::again;
 pub use allowed::{check as check_route, check_pick, may_run, may_run_afar};
 pub use alone::said_go;
 pub use builtin::{ensure, operator};

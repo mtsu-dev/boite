@@ -1075,7 +1075,10 @@ about 30 encodes a second. Chrome skips the paints it makes while held back,
 so when no picture follows within 150 ms the screencast restarts, which sends
 the page as it is. The helper decodes each frame with
 `Uint8Array.fromBase64`. A still page sends no frame, so the last one is drawn again each second and the video keeps
-its length. H.264 is the default. Chrome 153 on Linux encodes H.264 and AV1 into MP4, not
+its length. An encoder stopped before its first picture loses everything it
+was given, so a take asked to stop earlier than that ends with that picture,
+after 10 s at most; the desktop app's recorder does the same
+(`packages/ui/src/lib/browser-recording.ts`). H.264 is the default. Chrome 153 on Linux encodes H.264 and AV1 into MP4, not
 HEVC; a codec the browser cannot encode is refused with the ones it can. The same 100 MB limit and turn rule
 as before apply: a recording still running when the agent's turn ends is
 stopped and thrown away.

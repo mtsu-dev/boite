@@ -81,7 +81,9 @@ impl Old {
         let private = self.beside("what an incognito conversation left", private, [])?;
         transcripts::leave(self.app, private.into_iter().collect());
         let queued = "SELECT json_quote(id) FROM composer_records WHERE section = 'inputs' AND value IS NOT NULL";
-        self.rows::<String>(queued, [])?.iter().try_for_each(|id| self.draft("inputs", id))?;
+        self.beside::<String>("what waits to be sent", queued, [])?
+            .iter()
+            .try_for_each(|id| self.draft("inputs", id))?;
 
         let (left, asleep) = self.app.read(|view| without_words(view))?;
         let mut order = ids.into_iter().filter(|id| left.contains(id)).collect::<Vec<_>>();

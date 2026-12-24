@@ -1,6 +1,6 @@
 //! What a mochi had beside its profile, and what was on its desk.
 
-use super::{Old, marks::is_new};
+use super::{Old, marks::is_new, since::Kind};
 use crate::{
     accounts::share::usual,
     brain::INSTRUCTIONS,
@@ -179,7 +179,11 @@ impl Old {
                     Some(is_due) => *is_due,
                     None => *desks.entry(mochi).or_insert(is_new(tx, format!("desk:{mochi}"))?),
                 };
-                gone += usize::from(is_due && !former::follow(tx, mochi, follow)?);
+                if is_due {
+                    gone += usize::from(!former::follow(tx, mochi, follow)?);
+                } else if self.since.has(Kind::Pull, format!("{mochi}/{}", follow.thread)) {
+                    former::told_of(tx, mochi, &follow)?;
+                }
             }
             Ok(gone)
         })?;

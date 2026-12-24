@@ -8,10 +8,10 @@ mod relay;
 
 pub use super::offer::Answer;
 pub use away::{Live, put_away};
-pub use home::{elsewhere, lets_go, look, rested, settle, take_over};
+pub use home::{AWAY, COMING, elsewhere, lets_go, look, rested, settle, take_over};
 pub use relay::{
-    Relay, Withdrawn, adopt, alias, as_ours, by_holder, cancel, home as through, late, leave, limit, part, tell_asker,
-    tell_forward, wanted,
+    Relay, WITHDRAWN, Withdrawn, adopt, alias, as_ours, by_holder, cancel, home as through, late, leave, limit, part,
+    tell_asker, tell_forward, wanted,
 };
 
 use super::{

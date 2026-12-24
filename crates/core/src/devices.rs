@@ -158,11 +158,16 @@ pub fn list(view: &View) -> Result<Vec<Session>> {
 }
 
 fn revoke(tx: &mut Tx, RevokeParams { session_id }: RevokeParams) -> Result<Done> {
-    let paired = tx.get::<Paired>(session_id)?;
+    end(tx, tx.get(session_id)?)?;
+    Ok(DONE)
+}
+
+/// Takes a device off the list, and what it could open with it.
+fn end(tx: &mut Tx, paired: Paired) -> Result<()> {
     send_away(tx, &paired, if paired.has_key() { close::DEVICE_REVOKED } else { close::UNAUTHORIZED })?;
     group::end(tx, &paired)?;
     tickets::forget_all(tx);
-    Ok(DONE)
+    Ok(())
 }
 
 /// Nothing it has opens anything here any more.
@@ -212,6 +217,16 @@ fn focus(
 /// Lets in a device that the core before this one knew, by the same token.
 pub fn take_over(tx: &mut Tx, device: &Paired) -> Result<()> {
     if known(tx, &device.key)?.is_some() { Ok(()) } else { tx.put(device) }
+}
+
+/// What became of one that came in from the Boite before this one: where it wants its notifications now, or nothing when
+/// it was removed there.
+pub fn follow(tx: &mut Tx, id: SessionId, there: Option<Paired>) -> Result<()> {
+    match (tx.find::<Paired>(id)?, there) {
+        (Some(here), Some(there)) => tx.put(&Paired { push: there.push, ..here }),
+        (Some(here), None) => end(tx, here),
+        (None, _) => Ok(()),
+    }
 }
 
 /// The device a request comes from.

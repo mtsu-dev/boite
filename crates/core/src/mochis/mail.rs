@@ -6,6 +6,7 @@
 //! mailbox then [follows](connector) the server, and a [check] every few seconds takes in what came and hands
 //! it to the [triggers](super::triggers) that read it, after a model [sorted](sort) it if its person wants that.
 
+mod again;
 mod cards;
 mod check;
 mod client;
@@ -14,6 +15,7 @@ mod gmail;
 mod reading;
 mod sort;
 
+pub use again::again;
 pub use cards::{accessed, may_save, said_go};
 pub use check::due;
 pub use connector::{follow, forget_all};

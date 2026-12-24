@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 
-const CARDS: &str = "contacts:cards";
+pub const CARDS: &str = "contacts:cards";
 /// How the options of a card are called, whatever they say.
 pub const ACCEPT: &str = "accept";
 pub const REFUSE: &str = "refuse";
@@ -288,6 +288,10 @@ async fn begin(app: &'static App, id: &str, work: NewWork) -> Result<Request> {
         Ok(started) => return Ok(started.request),
         Err(error) => error,
     };
+    // It ended with this core, which is no failure of the plan: the next one [starts it](resume).
+    if app.ending.borrow().is_some() {
+        return Err(error);
+    }
     if app.read(|view| check(view)).is_err() {
         app.write(|tx| hand_back(tx, id))?;
         return Err(error);

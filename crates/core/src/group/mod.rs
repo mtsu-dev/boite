@@ -14,6 +14,7 @@ pub mod ask;
 mod begin;
 mod bridge;
 mod clients;
+mod former;
 mod join;
 pub mod links;
 mod merge;
@@ -30,6 +31,7 @@ mod visits;
 pub use ask::{ROUTE as ASK, first, hear};
 pub use begin::is_entering;
 pub use clients::{admit, end, refuse_removed, sign_in};
+pub use former::{follow, take_over};
 pub use join::{ROUTE as JOIN, unknown, welcome};
 pub use notify::{away, forward, notified_by, subscribed};
 pub use roster::{Member, Roster};
@@ -312,18 +314,6 @@ pub fn changes(app: &App) -> watch::Receiver<()> {
 /// Somebody was sent away.
 pub fn stir(app: &App) {
     app.group.changed.send_replace(());
-}
-
-/// Goes on in the group of the Boite that this core takes the place of.
-pub fn take_over(tx: &mut Tx, list: &Roster, seen: &BTreeMap<String, Time>) -> Result<()> {
-    list.check()?;
-    match list.member(&tx.app.keys.id) {
-        Some(_) if roster(tx)?.is_none() => {
-            keep(tx, Some(list))?;
-            tx.put_document(SEEN, seen)
-        }
-        _ => Ok(()),
-    }
 }
 
 /// The core starts: the others may have changed something, or not have heard all of it.

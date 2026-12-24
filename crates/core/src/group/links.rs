@@ -13,12 +13,14 @@ use super::{
     ask::Operation,
     bridge, card, member, others, own_name,
     readers::{self, allow},
+    roster,
     roster::Roster,
     visits,
 };
 use crate::{
     App, contacts,
     error::{Error, Result, log, refuse},
+    import::{Kind, Since},
     keys,
     router::Routes,
     settings::settings,
@@ -194,6 +196,38 @@ pub fn take_over(tx: &mut Tx, links: Vec<Peer>) -> Result<()> {
         }
     }
     tx.put_document(DOCUMENT, &all)
+}
+
+/// Somebody linked others there since the last look, or let go of some. [`settled`] follows, once the group is as it was
+/// there: a machine that came into it needs no link.
+pub fn follow(tx: &mut Tx, there: Vec<Peer>, since: &Since) -> Result<()> {
+    let mut all = list(tx)?;
+    for id in since.gone(Kind::Link) {
+        allow(tx, id, Some(false))?;
+        all.retain(|known| known.core_id != id);
+    }
+    for link in there.into_iter().filter(|link| since.has(Kind::Link, &link.core_id)) {
+        if keys::name_of(&link.public_key).as_ref() != Some(&link.core_id) || link.core_id == tx.app.keys.id {
+            continue;
+        }
+        visits::call(tx, &link.core_id)?;
+        match all.iter().position(|known| known.core_id == link.core_id) {
+            Some(at) => all[at] = link,
+            None if all.len() < MOST => all.push(link),
+            None => log!("import: the link to a machine stays there: this one has {MOST}"),
+        }
+    }
+    tx.put_document(DOCUMENT, &all)
+}
+
+/// What waits for a machine that is linked no longer goes back.
+pub fn settled(tx: &mut Tx) -> Result<()> {
+    if let Some(roster) = roster(tx)? {
+        end_with(tx, &roster)?;
+    }
+    mail::settle(tx)?;
+    tx.then(bridge::settle);
+    Ok(())
 }
 
 async fn check(app: &'static App, id: String) -> Result<Done> {

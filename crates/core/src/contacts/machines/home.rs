@@ -22,7 +22,7 @@ use api::{
 use futures_util::future::join_all;
 
 /// The machine whose Operator is on its way here.
-const COMING: &str = "contacts:bot-coming";
+pub const COMING: &str = "contacts:bot-coming";
 /// The home that said it has its own, as `<machine>:<how often the role changed>`.
 const SPARE: &str = "contacts:spare";
 /// The one here was put away for that of another machine, as `<group> <machine>`.
@@ -119,7 +119,11 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
         if has_one {
             tx.put_document(COMING, &None::<String>)?;
         } else if is_home && is_on(tx) && !others(tx, tx.app)?.contains(&coming) {
-            tx.then(|app| drop(tokio::spawn(begin(app))));
+            tx.then(|app| {
+                if app.contacts.is_up.get().is_some() {
+                    drop(tokio::spawn(begin(app)))
+                }
+            });
         }
     }
     relay::settle(tx)

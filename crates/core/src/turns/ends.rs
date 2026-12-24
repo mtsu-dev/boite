@@ -122,6 +122,8 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 let provider = tx.app.providers.get(&turn.execution.provider_id)?;
                 let what = if let Some(gateway) = gateway::of(tx, &provider)? {
                     gateway.refused()
+                } else if provider.has_many_logins() {
+                    message
                 } else {
                     signed_out(tx, account)?;
                     format!("{} is signed out. Sign in again, then resume this conversation.", provider.name)

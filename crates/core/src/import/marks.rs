@@ -8,8 +8,11 @@ use crate::{
 use api::{ThreadId, Time, threads::Thread};
 use std::{collections::HashSet, fmt::Display};
 
-/// The document that says which old journal is here whole, and which build brought it in: a later one may read more.
+/// The document that says which old journal is here whole, and [how much](READS) of it the core could read.
 pub const DONE: &str = "imported";
+/// One more, whenever this core can read what it had to leave there before: it then looks at that journal again, for
+/// what never came in. What is here whole needs a rule of its own to be read anew.
+pub const READS: i64 = 1;
 /// The mark of a conversation that is on the list, or in the trash, without what was said in it.
 pub const OUTLINE: Time = Time(0);
 /// The same of one from the trash whose turns are here: the rest comes [when somebody asks](super::trash).

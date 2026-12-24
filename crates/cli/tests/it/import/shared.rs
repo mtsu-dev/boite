@@ -15,7 +15,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::fs;
 
-const PROJECT: &str = "prj_00000000000000000001";
+pub(super) const PROJECT: &str = "prj_00000000000000000001";
 const TABLES: &str = "
     CREATE TABLE shared_projects (id TEXT PRIMARY KEY, contact_id, project_id, data);
     CREATE TABLE shared_project_outbox (id INTEGER PRIMARY KEY, contact_id, association_id, data);
@@ -28,18 +28,18 @@ const TABLES: &str = "
     CREATE TABLE shared_review_verdicts (id TEXT PRIMARY KEY, association_id, data);";
 
 /// The Boite before this one, and Bob, whose projects belong together with the one here.
-struct Friends {
-    before: Before,
-    me: String,
-    bob: String,
+pub(super) struct Friends {
+    pub(super) before: Before,
+    pub(super) me: String,
+    pub(super) bob: String,
 }
 
-fn with(mut one: Value, more: Value) -> Value {
+pub(super) fn with(mut one: Value, more: Value) -> Value {
     one.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     one
 }
 
-fn place(owner: &str, core: &str, project: &str) -> Value {
+pub(super) fn place(owner: &str, core: &str, project: &str) -> Value {
     json!({ "ownerCoreId": owner, "coreId": core, "projectId": project })
 }
 
@@ -49,14 +49,14 @@ fn end(place: &Value, thread: impl ToString) -> Value {
     json!({ "project": place, "threadId": thread, "address": { "coreId": place["ownerCoreId"], "threadId": thread } })
 }
 
-fn access(place: &Value, revision: u64) -> Value {
+pub(super) fn access(place: &Value, revision: u64) -> Value {
     let compute = json!({ "enabled": true, "profiles": ["conversation"], "permissionMode": "default",
         "maxConcurrent": 1 });
     json!({ "project": place, "revision": revision, "board": false, "compute": compute, "revokedAt": null })
 }
 
 impl Friends {
-    async fn new(folder: &Folder) -> Self {
+    pub(super) async fn new(folder: &Folder) -> Self {
         // It has its name from a key, which stays when its Boite changes.
         let core = Core::start(folder).await;
         let state = core.call::<AsItIs<contacts::Get>>(Empty {}).await;
@@ -75,15 +75,15 @@ impl Friends {
         Self { before, me, bob }
     }
 
-    fn here(&self) -> Value {
+    pub(super) fn here(&self) -> Value {
         place(&self.me, &self.me, PROJECT)
     }
 
-    fn there(&self) -> Value {
+    pub(super) fn there(&self) -> Value {
         place(&self.bob, &self.bob, "prj_00000000000000000077")
     }
 
-    fn associates(&self, id: &str, projects: [Value; 2], state: &str) {
+    pub(super) fn associates(&self, id: &str, projects: [Value; 2], state: &str) {
         let data = json!({ "id": id, "projects": projects, "authority": projects[0], "state": state,
             "access": [access(&projects[0], 3), access(&projects[1], 2)], "createdAt": 5, "updatedAt": 6 });
         let sql = "INSERT INTO shared_projects VALUES (?1, ?2, ?3, ?4)";
@@ -91,7 +91,7 @@ impl Friends {
     }
 
     /// A job as both sides have it, which `more` says the rest of. The one that has it done is `role`.
-    fn job(&self, id: &str, role: &str, status: &str, more: Value) -> Value {
+    pub(super) fn job(&self, id: &str, role: &str, status: &str, more: Value) -> Value {
         let (here, there, is_here) = (self.here(), self.there(), role == "host");
         let (source, host) = if is_here { (&there, &here) } else { (&here, &there) };
         let from = if is_here { 77 } else { 1 };
@@ -103,7 +103,7 @@ impl Friends {
         with(job, more)
     }
 
-    fn has_job(&self, role: &str, job: &Value, more: Value) {
+    pub(super) fn has_job(&self, role: &str, job: &Value, more: Value) {
         let input = json!({ "requestId": job["requestId"], "host": job["host"], "profileId": "conversation",
             "task": "Paint the door", "baseCommit": "a".repeat(40) });
         let record = json!({ "role": role, "job": job, "input": input, "repository": "example.com/ada/shed",
@@ -129,17 +129,17 @@ fn hash(job: &Value) -> String {
     digest(&SHA256, job.to_string().as_bytes()).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-async fn jobs(core: &Core, thread: ThreadId) -> Value {
+pub(super) async fn jobs(core: &Core, thread: ThreadId) -> Value {
     core.ask::<AsItIs<Jobs>>(json!({ "threadId": thread, "sharedProjectId": "shp_own" })).await
 }
 
 /// What became of each job, by its name.
-fn status<'a>(jobs: &'a Value, id: &str) -> (&'a str, Option<&'a str>) {
+pub(super) fn status<'a>(jobs: &'a Value, id: &str) -> (&'a str, Option<&'a str>) {
     let job = jobs.as_array().unwrap().iter().find(|job| job["id"] == id).unwrap_or_else(|| panic!("{id}: {jobs}"));
     (job["status"].as_str().unwrap(), job["error"].as_str())
 }
 
-fn count(folder: &Folder, sql: &str) -> i64 {
+pub(super) fn count(folder: &Folder, sql: &str) -> i64 {
     folder.journal().query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
