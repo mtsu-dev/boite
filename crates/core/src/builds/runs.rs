@@ -15,11 +15,17 @@ use api::{
 };
 use host::Spec;
 use serde::Deserialize;
-use std::{collections::HashMap, env, path::Path, time::Duration};
-use tokio::{sync::watch, time::timeout};
+use std::{collections::HashMap, env, mem, path::Path, time::Duration};
+use tokio::{
+    sync::watch,
+    time::{sleep, timeout},
+};
 
 /// How long whoever looks waits for the first line.
 const FIRST: Duration = Duration::from_secs(3);
+/// How long until it is looked at again after it ended, as it does when it is updated, and while it goes on failing.
+const SOON: Duration = Duration::from_secs(2);
+const LATER: Duration = Duration::from_secs(30);
 /// How many runs of a conversation are shown.
 const MOST: usize = 50;
 
@@ -55,7 +61,7 @@ pub async fn of(Ctx { app, .. }: Ctx, RunsParams { thread_id }: RunsParams) -> R
     let is_first = {
         let mut watch = app.builds.watch.lock();
         watch.looked.entry(thread_id).or_default();
-        let is_first = !std::mem::replace(&mut watch.is_on, true);
+        let is_first = !mem::replace(&mut watch.is_on, true);
         is_first.then(|| watch.news.subscribe())
     };
     if let Some(mut news) = is_first {
@@ -76,52 +82,75 @@ pub async fn of(Ctx { app, .. }: Ctx, RunsParams { thread_id }: RunsParams) -> R
     Ok(runs)
 }
 
-/// Those asked from the checkout that holds a folder, the last asked first.
+/// Those asked from the checkout that holds a folder, the last asked first. A worktree may lie in the checkout it is of,
+/// so the nearest one counts. Where Git knows none, each folder above does.
 fn from(runs: &[Seen], cwd: &str) -> Vec<Run> {
     let real = host::real(Path::new(cwd)).unwrap_or_else(|_| cwd.into());
-    let is_its = |seen: &&Seen| Path::new(cwd).starts_with(&seen.path) || real.starts_with(&seen.path);
+    let folders = [Path::new(cwd), &real];
+    let checkouts = folders.map(|folder| folder.ancestors().find(|folder| folder.join(".git").exists()));
+    let is_its = |seen: &&Seen| {
+        folders.iter().zip(checkouts).any(|(folder, checkout)| match checkout {
+            Some(checkout) => checkout == Path::new(&seen.path),
+            None => folder.starts_with(&seen.path),
+        })
+    };
     let mut own: Vec<_> = runs.iter().filter(is_its).map(|seen| seen.run.clone()).collect();
     own.sort_by_key(|run| std::cmp::Reverse(run.asked));
     own.truncate(MOST);
     own
 }
 
+/// As long as somebody looks. A fleet that ends meanwhile runs nothing, and is asked again.
 async fn follow(app: &'static App, spec: Spec) {
-    if let Err(error) = listen(app, spec).await {
-        log!("builds: fleet watch: {error:?}");
-    }
-    let mut watch = app.builds.watch.lock();
-    (watch.is_on, watch.runs) = (false, vec![]);
-    watch.looked.clear();
-    watch.news.send_replace(());
-}
-
-/// Until nobody looks any more, or the fleet ends.
-async fn listen(app: &'static App, spec: Spec) -> Result<()> {
     let mut left = app.hub.lock().closed.subscribe();
-    let mut errand = Errand::start(app, spec)?;
-    loop {
-        {
-            let hub = app.hub.lock();
-            let mut watch = app.builds.watch.lock();
-            watch.looked.retain(|thread, _| hub.is_watched(Audience::Watchers(*thread)));
-            if watch.looked.is_empty() {
-                return Ok(());
+    let (mut errand, mut wait) = (Errand::start(app, spec.clone()), SOON);
+    while is_looked_at(app) {
+        let next = async {
+            match &mut errand {
+                Ok(errand) => errand.next().await,
+                Err(error) => {
+                    log!("builds: fleet watch: {error:?}");
+                    Said::Ended { code: None }
+                }
+            }
+        };
+        let said = tokio::select! {
+            said = next => said,
+            _ = left.changed() => continue,
+        };
+        match said {
+            Said::Line(line) => match serde_json::from_str(&line) {
+                Ok(Line { runs }) => {
+                    heard(app, runs);
+                    wait = SOON;
+                }
+                Err(error) => log!("builds: a line of fleet watch: {error}"),
+            },
+            Said::Complaint(_) => {}
+            Said::Ended { .. } => {
+                heard(app, vec![]);
+                sleep(mem::replace(&mut wait, LATER)).await;
+                errand = Errand::start(app, spec.clone());
             }
         }
-        tokio::select! {
-            said = errand.next() => match said {
-                Said::Line(line) => heard(app, &line)?,
-                Said::Complaint(_) => {}
-                Said::Ended { .. } => return Ok(()),
-            },
-            _ = left.changed() => {}
-        }
     }
 }
 
-fn heard(app: &'static App, line: &str) -> Result<()> {
-    let Line { runs } = serde_json::from_str(line)?;
+/// Whether somebody still does. Whoever begins to right after this says no has the fleet asked anew.
+fn is_looked_at(app: &App) -> bool {
+    let hub = app.hub.lock();
+    let mut watch = app.builds.watch.lock();
+    watch.looked.retain(|thread, _| hub.is_watched(Audience::Watchers(*thread)));
+    watch.is_on = !watch.looked.is_empty();
+    if !watch.is_on {
+        watch.runs.clear();
+        watch.news.send_replace(());
+    }
+    watch.is_on
+}
+
+/// The fleet says what it runs, all of it each time.
+fn heard(app: &'static App, runs: Vec<Seen>) {
     let looked: Vec<_> = {
         let mut watch = app.builds.watch.lock();
         watch.runs.clone_from(&runs);
@@ -137,12 +166,13 @@ fn heard(app: &'static App, line: &str) -> Result<()> {
             app.hub.lock().emit(&Ran { thread_id, runs: now });
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::fs;
 
     #[test]
     fn a_run_belongs_to_the_conversation_that_works_in_its_checkout() {
@@ -159,5 +189,23 @@ mod tests {
         assert!(of("/work").is_empty());
         let ended = &from(&runs, "/work/boite")[0];
         assert_eq!((ended.machine.as_deref(), ended.cpu, ended.secs), (Some("m3"), Some(12.5), Some(4.0)));
+    }
+
+    #[test]
+    fn a_worktree_and_the_project_it_lies_in_have_runs_of_their_own() {
+        let root = env::temp_dir().join(format!("boite-runs-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let root = host::real(&root).unwrap();
+        let (project, worktree) = (root.join("project"), root.join("project/.boite/worktrees/one"));
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(worktree.join("src")).unwrap();
+        fs::write(worktree.join(".git"), "gitdir: elsewhere").unwrap();
+        let run = |name: &str, path: &Path| json!({ "run": name, "path": path, "state": "ok", "asked": 1, "cmd": "x" });
+        let line = json!({ "runs": [run("project-1", &project), run("project-2", &worktree)] }).to_string();
+        let Line { runs } = serde_json::from_str(&line).unwrap();
+        let of = |cwd: &Path| from(&runs, &cwd.to_string_lossy()).into_iter().map(|run| run.run).collect::<Vec<_>>();
+        assert_eq!(of(&worktree.join("src")), ["project-2"]);
+        assert_eq!((of(&worktree), of(&project)), (vec!["project-2".into()], vec!["project-1".into()]));
+        fs::remove_dir_all(&root).unwrap();
     }
 }
