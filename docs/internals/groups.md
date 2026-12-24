@@ -925,7 +925,9 @@ on one machine and shows every machine refusing it.
 
 `crates/core/src/builds/`. The program `fleet` of each machine decides which box
 runs a command; Boite only carries its link between two members. Boite never
-schedules, installs a fleet or looks at what passes.
+schedules, installs a fleet or looks at what passes. Only the Rust core does so:
+the TypeScript core answers as a machine without a fleet, so the settings show
+no switch and the others neither list nor reach it.
 
 - **The switch** is `groupBuilds`, each machine's own, off by default. A Linux
   machine with a fleet (its link socket, or the program on `PATH`) says

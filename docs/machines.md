@@ -155,7 +155,6 @@ the machine refusing this device, erases these copies.
 | Settings | Group card | Every other machine follows this one's settings. A setting changed on a follower stays there with a star; click the star to follow again. |
 | Mochis | Group card | Hosts new mochis and the Contacts mochi. |
 | Conversations from other machines | A machine's row | Accept moved conversations. Agents on other machines may start conversations in this machine's projects and add its folders. Off by default. |
-| Builds from other machines | A machine's row, when it runs Linux and has a fleet | Agents on other machines may run commands here, such as builds and tests, each in a folder of its own. Turning it off ends what they run. Off by default. |
 | Mochis from other machines | A machine's row | A personal mochi on another machine in your group may use all active projects here except drafts. Off by default. |
 
 The settings copy runs from a window connected to both machines, while it is
