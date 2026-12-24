@@ -4,13 +4,11 @@
   import { bytes, millis } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import { secondClock } from '../lib/clock.svelte';
-  import { processRuns } from '../lib/trace-runs';
+  import { buildEnded, processRuns } from '../lib/trace-runs';
   let { records, builds = [], capability }: { records: ProcessRecord[]; builds?: FleetRun[]; capability: TraceCapability | null } = $props();
   /** Running first, then the newest; the same command ended the same way folds into one row (lib/trace-runs.ts). */
   let runs = $derived(processRuns(records));
   function name(exe: string) { return exe.split(/[\\/]/).pop() ?? exe; }
-  /** `waits` and `runs` are the two that go on; `ok`, `exit <n>` and `error` ended. */
-  const ended = (run: FleetRun) => run.state !== 'waits' && run.state !== 'runs';
   const buildState = (run: FleetRun) => run.state === 'waits' ? strings.trace.build.waits : run.state === 'runs' ? strings.trace.live : run.state === 'ok' ? strings.trace.finished
     : run.state.startsWith('exit ') ? `${strings.trace.exit} ${run.state.slice(5)}` : strings.trace.build.failed;
   const buildTime = (run: FleetRun) => run.secs !== null ? run.secs * 1000 : secondClock.now - (run.began ?? run.asked) * 1000;
@@ -30,12 +28,12 @@
   {:else}
     <div class="processes" data-testid="trace-table">
       {#each builds as run (run.run)}
-        <details class="process" class:live={!ended(run)} data-testid="trace-build" data-run={run.run} data-state={run.state}>
+        <details class="process" class:live={!buildEnded(run)} data-testid="trace-build" data-run={run.run} data-state={run.state}>
           <summary>
             <div class="headline">
               <ChevronRight size={14} class="fold-caret" />
               <span class="exe ui-label" title={run.cmd}>{run.cmd}</span>
-              <span class="status ui-label" class:failed={ended(run) && run.state !== 'ok'}>{buildState(run)}</span>
+              <span class="status ui-label" class:failed={buildEnded(run) && run.state !== 'ok'}>{buildState(run)}</span>
             </div>
             <div class="metrics">
               {#if run.box}<span>{strings.trace.build.machine} <b>{run.box}</b></span>{/if}

@@ -58,6 +58,8 @@ test('what the fleet runs is a row of its own, and the processes stay when it ca
   await waitFor(() => store.openThread?.id === 't-trace');
   store.panel.open('trace');
   await waitFor(() => document.querySelectorAll('[data-testid=trace-build]').length === 3);
+  // Three processes that ended, and three builds: one waits, one runs, one ended.
+  expect(query('[data-testid=trace-totals]').textContent).toBe('6 recorded · 2 active');
   const client = store.client!;
   const call = client.call.bind(client);
   const requests = vi.spyOn(client, 'call').mockImplementation((method, params) =>
