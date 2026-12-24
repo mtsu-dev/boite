@@ -89,7 +89,7 @@ pub fn moved(tx: &mut Tx) -> Result<()> {
     for other in group::others(tx, tx.app)? {
         group::call(tx, &other.card.core_id)?;
     }
-    tx.then(|app| drop(app.builds.changed.send_replace(())));
+    tx.then(|app| app.builds.changed.send_replace(()));
     Ok(())
 }
 

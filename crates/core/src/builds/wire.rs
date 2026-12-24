@@ -69,9 +69,9 @@ struct Lock {
 }
 
 impl Lock {
-    fn new(key: &[u8; 32]) -> Self {
+    fn new(key: &[u8; 32]) -> Box<Self> {
         let key = UnboundKey::new(&AES_256_GCM, key).expect("a key has 32 bytes");
-        Self { key: LessSafeKey::new(key), count: 0 }
+        Box::new(Self { key: LessSafeKey::new(key), count: 0 })
     }
 
     fn next(&mut self) -> Nonce {
@@ -90,7 +90,7 @@ pub fn keys(fresh: &[u8; 32], from: &str, to: &str, ticket: &str) -> anyhow::Res
 
 pub struct Writer<W> {
     to: W,
-    lock: Option<Lock>,
+    lock: Option<Box<Lock>>,
     /// The frame on its way, and how much of it is gone: whoever waited for the rest may have stopped.
     frame: Vec<u8>,
     gone: usize,
@@ -159,7 +159,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
 
 pub struct Reader<R> {
     from: R,
-    lock: Option<Lock>,
+    lock: Option<Box<Lock>>,
 }
 
 impl<R: AsyncRead + Unpin> Reader<R> {
@@ -309,13 +309,12 @@ mod tests {
     async fn a_frame_out_of_its_turn_ends_the_stream() {
         let (own, other) = keys(&[7; 32], "a", "b", "ticket").unwrap();
         assert_ne!(own, other);
-        let mut frames = vec![];
+        let mut frames: Vec<Vec<u8>> = vec![];
         for body in ["one", "two"] {
-            let start = frames.concat().len();
             let mut to = Writer::new(vec![], Some(&own));
             to.lock.as_mut().unwrap().count = frames.len() as u64;
             to.data(body.as_bytes()).await.unwrap();
-            assert_eq!(start + to.to.len(), start + 4 + 1 + 3 + TAG);
+            assert_eq!(to.to.len(), 4 + 1 + 3 + TAG);
             frames.push(to.to);
         }
         let mut last = Writer::new(vec![], Some(&own));

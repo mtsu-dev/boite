@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 /// The settings an agent may read and ask about: the page and the card of each, and whether a person changes it only
 /// there, beside what it says of itself. No credential, no account and no browser profile: those are no agent's to read.
-const ASKABLE: [(&str, &str, &str, bool); 42] = [
+const ASKABLE: [(&str, &str, &str, bool); 43] = [
     ("asyncQuestions", "general", "conversations", false),
     ("shortAnswers", "general", "conversations", false),
     ("toolSummaries", "general", "conversations", false),
