@@ -771,6 +771,29 @@ which every user downloads. On Windows `stage:core` no longer compiles `dist/boi
 2026-10-17, four alternating local runs of the old and new command, median
 5.4 s against 3.4 s, and a 105 MB write less.
 
+### The Storage Service of Windows runners
+
+Starting 11 to 12 minutes after a hosted Windows runner boots, its Storage
+Service (`StorSvc`) reads the whole file table of C: (`$Mft`, 1.45 GB). That
+takes about 40 s on an idle runner (run 51633727371), and C: stayed busy for 43
+to 113 s under the suite (run 51629452302). PowerShell, gcc, Git and Chrome are
+all on C:, and one that starts during that read without being in memory waits
+for it. In 20 of the 87 Windows core shards read from 2026-12-23 and 24, a test
+was held at that point, 7 to 11 minutes into the job and not always the same
+one, and some passed their time limit: `terminals.run > Stop ends the command`
+took 30.3 s instead of 0.3 s (run 51621426855, attempt 2). The Windows core
+shards therefore stop the service in their first step.
+
+Six fresh runners kept starting pwsh, gcc and Chrome, each emptied from memory
+first (run 51635983095, 2026-12-24). With the service left alone, the slowest
+start during the read took 18.8, 27.3 and 44.7 s, one per runner. With it
+stopped the read did not happen, and none of 900 starts passed 12.5 s, against 7
+of 948, five of them during the read. The suite then ran 12 times with the
+service stopped and 4 times without (run 51637680605), all green: no test was
+held at that point with it stopped, one for 4.9 s without. A test can still be
+held for some seconds in the first minute of the suite, while the first files
+load their programs from C:, and that is not this service.
+
 ### Bundle growth
 
 `bundle-size.yml` builds the UI and the core on Linux for every push to main,
