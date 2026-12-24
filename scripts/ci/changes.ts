@@ -20,6 +20,8 @@ export const INSTALLER_SCRIPTS = ['installer-hooks.test.ts', 'installer-shortcut
 export function affectedChecks(files: string[], rust = RUST_CORE) {
   const checks = { core: false, web: false, desktop: false, shellRust: false, server: false, androidServer: false, telemetry: false, e2eTypes: false, stress: false, browser: false };
   for (const file of files) {
+    // The UI shows the same words, whichever core builds pack (instruction-blocks.test.ts).
+    if (file === 'crates/core/src/guide/blocks.txt') checks.web = true;
     if (
       /^(docs\/.*\.md|README\.md|AGENTS\.md|CONTRIBUTING\.md|SECURITY\.md|CODE_OF_CONDUCT\.md|LICENSE)$/.test(file) ||
       /^\.github\/(ISSUE_TEMPLATE\/|pull_request_template\.md$|topics\.json$|CODEOWNERS$|labeler\.yml$)/.test(file) ||
