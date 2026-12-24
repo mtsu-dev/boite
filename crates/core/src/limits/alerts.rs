@@ -183,7 +183,7 @@ pub fn review(tx: &mut Tx, rows: &[Quota]) -> Result<()> {
     let before: Alerts = tx.document(DOCUMENT)?;
     let mut alerts = before.clone();
     let mut news = vec![];
-    for row in rows.iter().filter(|row| row.status == QuotaStatus::Ready && row.error.is_none()) {
+    for row in rows.iter().filter(|row| row.status == QuotaStatus::Ready) {
         let Some(alert) = alerts.get_mut(&row.account_id) else { continue };
         news.extend(alert.fallen(&row.limits.windows, tx.now).into_iter().map(|(period, threshold, window)| {
             QuotaAlert {

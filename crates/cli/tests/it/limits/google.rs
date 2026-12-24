@@ -2,7 +2,12 @@
 
 use super::{Machine, look, of, used, write};
 use crate::core::{Core, install, script};
-use api::{Time, accounts::QuotaStatus, threads::Updated, turns::TurnStatus};
+use api::{
+    Time,
+    accounts::{Period, QuotaAlert, QuotaStatus, SetAlert, SetAlertParams},
+    threads::Updated,
+    turns::TurnStatus,
+};
 use serde_json::json;
 use std::{env::consts::EXE_SUFFIX, path::Path};
 
@@ -71,6 +76,8 @@ async fn a_failure_leaves_the_limits_that_it_hides() {
         (of(&quotas, "antigravity").status, used(of(&quotas, "antigravity"))),
         (QuotaStatus::Ready, shown.into())
     );
+    let account_id = of(&quotas, "antigravity").account_id.clone();
+    core.call::<SetAlert>(SetAlertParams { account_id, period: Period::FiveHour, thresholds: vec![60] }).await;
     core.stop().await;
 
     machine.age();
@@ -80,12 +87,14 @@ async fn a_failure_leaves_the_limits_that_it_hides() {
         200,
         json!({ "buckets": [{ "bucketId": "3p-5h", "window": "5h", "remainingFraction": 0.5 }] }),
     );
-    let core = machine.core().await;
+    let mut core = machine.core().await;
     let quotas = look(&core).await;
     let row = of(&quotas, "antigravity");
     let shown = [("Claude and GPT · 5 hours", 50.0), ("Gemini · Quota", 75.0)];
     assert_eq!((row.status, used(row)), (QuotaStatus::Ready, shown.into()));
     assert_eq!(row.error.as_deref(), Some("Antigravity usage returned HTTP 429. Retry in five minutes."));
+    let told = core.hear::<QuotaAlert>(|_| true).await;
+    assert_eq!((&*told.window.id, told.threshold), ("3p-5h", 60));
     core.stop().await;
 }
 

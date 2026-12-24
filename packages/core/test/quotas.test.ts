@@ -365,9 +365,13 @@ test('a partial reading counts for what it read, keeps the last value of the res
     status: 'ready', error: 'HTTP 429', windows: [row('gemini-5h', 30), row('3p-5h', 20), row('3p-weekly', 5)],
   });
   // A look waits for the backoff; a limit just hit asks again at once.
+  store.alert(account.id, 'fiveHour', [10]);
+  const alerted: unknown[] = [];
+  harness.core.bus.onAny((name, payload) => { if (name === 'quotas.alerted') alerted.push(payload); });
   read = async () => { throw new PartialQuota('HTTP 429', [row('3p-5h', 100)]); };
   expect((await store.readAccount(account.id, true))?.windows).toContainEqual(row('3p-5h', 20));
   expect((await store.readAccount(account.id, true, true))?.windows).toContainEqual(row('3p-5h', 100));
+  expect(alerted).toMatchObject([{ accountId: account.id, window: { id: '3p-5h' } }]);
   read = async () => { throw new PartialQuota('HTTP 429', []); };
-  expect(await store.readAccount(account.id, true, true)).toMatchObject({ status: 'unavailable', windows: [row('gemini-5h', 30), row('3p-5h', 10)] });
+  expect(await store.readAccount(account.id, true, true)).toMatchObject({ status: 'unavailable', windows: [row('gemini-5h', 30), row('3p-5h', 100), row('3p-weekly', 5)] });
 });

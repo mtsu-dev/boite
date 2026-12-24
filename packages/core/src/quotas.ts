@@ -409,24 +409,30 @@ export class QuotaStore {
     const running = (async () => {
       let value: AccountQuota;
       const startedAt = Date.now();
+      const known = () => epoch === (this.#epochs.get(account.id) ?? 0) ? this.#kept(account) : undefined;
       try {
-        const raw = await this.#read(account);
+        let failure = null as string | null;
+        const raw = await this.#read(account).catch((error: unknown) => {
+          if (!(error instanceof PartialQuota) || error.windows.length === 0) throw error;
+          failure = error.message;
+          return error.windows;
+        });
         const reading = Array.isArray(raw) ? { windows: raw } : raw;
         if (!hasQuota(reading)) throw new Error('No subscription usage limits were returned. Retrying in five minutes.');
-        value = { ...base, ...reading, status: 'ready', checkedAt: Date.now(), error: null };
+        const fresh: AccountQuota = { ...base, ...reading, status: 'ready', checkedAt: Date.now(), error: null };
+        // What a partial reading has counts for the models it limits, with the error beside it.
+        value = failure === null ? fresh : { ...fresh, windows: mergeWindows(known()?.windows ?? [], fresh.windows), error: failure };
         // A read that an account update overtook is not the fallback: a later read may already hold the new credentials'.
         if (epoch === (this.#epochs.get(account.id) ?? 0) && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0)) {
           this.#lastGood.set(account.id, { value, identity: account.identity });
           // Still switched on and still this login: the reading is the account's, taken when the read began.
           if (generation === this.#generation && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0) && this.#base(account).status === 'unavailable') {
-            this.alerts.check([value], Date.now(), startedAt);
+            this.alerts.check([fresh], Date.now(), startedAt);
           }
         }
       } catch (error) {
-        const kept = epoch === (this.#epochs.get(account.id) ?? 0) ? this.#kept(account) : undefined;
-        // What was read counts for the models it limits, with the error beside it.
-        const read = error instanceof PartialQuota ? error.windows : [];
-        value = { ...(kept ?? base), label: base.label, providerName: base.providerName, windows: mergeWindows(kept?.windows ?? [], read), status: read.length > 0 ? 'ready' : 'unavailable', checkedAt: read.length > 0 ? Date.now() : kept?.checkedAt ?? null,
+        const kept = known();
+        value = { ...(kept ?? base), label: base.label, providerName: base.providerName, status: 'unavailable', checkedAt: kept?.checkedAt ?? null,
           error: error instanceof Error ? error.message : 'Quota request failed.' };
       }
       if (generation === this.#generation && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0) && epoch === (this.#epochs.get(account.id) ?? 0)) this.#cache.set(account.id, value.error === null ? { value, retryAt: Date.now() + 10_000, readAt: value.checkedAt! } : { value, retryAt: Date.now() + RETRY_MS });
