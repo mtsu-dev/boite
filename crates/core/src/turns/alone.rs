@@ -23,11 +23,11 @@ use api::{
     activity::ActivityTurn,
     composer::Choice,
     letters::{Letter, Origin},
-    messages::{Attachment, Head, MessageState, Part, Role, Text},
+    messages::{Attachment, Head, MessageState, Part, Role, Text, Tool},
     threads::{Thread, Wake},
     turns::{Operation, Turn, TurnStatus},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 
 /// The call an agent makes to be woken.
@@ -215,35 +215,61 @@ pub fn labelled(text: String, label: &str) -> Text {
     Text { text, more, ..Text::default() }
 }
 
-/// The agent has started a turn by itself. One that it was about to be given waits behind it.
-pub fn begun(tx: &mut Tx, thread: ThreadId, text: String, label: Option<String>) -> Result<TurnId> {
+/// The agent has started a turn by itself, which may be what it had asked to be woken for. One that it was about to be
+/// given waits behind it.
+pub fn begun(tx: &mut Tx, thread: ThreadId, text: String, label: Option<String>, is_wake: bool) -> Result<TurnId> {
     if let Some(turn) = running(tx, thread)? {
         tx.edit(turn.id, |turn: &mut Turn| (turn.status, turn.started_at) = (TurnStatus::Queued, None))?;
         tx.execute("DELETE FROM commands WHERE thread = ?1 AND data NOT LIKE '{\"Steer\"%'", [thread])?;
     }
     let turn = add(tx, thread, Operation::Background, text, label.as_deref().unwrap_or("Background work finished"))?;
-    tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
+    if is_wake {
+        woke(tx, thread)?;
+    }
     Ok(started(tx, turn.id)?.id)
 }
 
+/// The agent woke by itself, in a turn of its own or in the one that runs.
+pub fn woke(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.edit(thread, |thread: &mut Thread| thread.wake = None).map(drop)
+}
+
+/// A turn is over. A wake that came due during it is for the agent itself to take up now, for a moment.
+pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let is_due = tx.get::<Thread>(thread)?.wake.is_some_and(|wake| wake.at <= tx.now);
+    if is_due { timers::set(tx, &Timer::Wake(thread), tx.now + GRACE) } else { Ok(()) }
+}
+
 /// The agent asks to be woken, or no longer wants to be.
-pub fn ask(tx: &mut Tx, thread: ThreadId, turn_id: TurnId, input: &Value) -> Result<()> {
-    let text = |name: &str| input[name].as_str().map(str::to_string);
-    let wake = if input["stop"] == true {
+pub fn ask(tx: &mut Tx, thread: ThreadId, turn_id: TurnId, call: &Tool) -> Result<()> {
+    let text = |name: &str| call.input[name].as_str().map(str::to_string);
+    // Nothing wakes a conversation that somebody paused.
+    let wake = if call.input["stop"] == true || talk::is_held(tx, thread)? {
         None
     } else {
-        let delay = Duration::from_secs(input["delaySeconds"].as_f64().unwrap_or(0.0).clamp(60.0, 3600.0) as u64);
-        let at = tx.now + delay;
+        let at = tx.now + delay(call);
         timers::set(tx, &Timer::Wake(thread), at)?;
         Some(Wake { at, prompt: text("prompt").unwrap_or_default(), reason: text("reason"), turn_id })
     };
     tx.edit(thread, |thread: &mut Thread| thread.wake = wake).map(drop)
 }
 
+/// How long an agent wants to sleep. What its program says that it made of that comes first, as in "(in 95s)": it wakes
+/// at a whole minute, and a turn that we began before would do the same work as the one it begins then.
+fn delay(Tool { input, output, .. }: &Tool) -> Duration {
+    let said = output.as_deref().and_then(|said| said.split_once("(in ")?.1.split_once("s)")?.0.parse::<u32>().ok());
+    let asked = || input["delaySeconds"].as_f64().unwrap_or(0.0).clamp(60.0, 3600.0) as u32;
+    Duration::from_secs(said.unwrap_or_else(asked).into())
+}
+
 pub fn wake(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(Wake { at, prompt, .. }) = tx.find::<Thread>(thread)?.and_then(|thread| thread.wake) else {
         return Ok(());
     };
+    // The end of what runs [looks again](rested): its agent may wake by itself in there.
+    if has_running(tx, thread)? {
+        return Ok(());
+    }
     let grace: Time = at + GRACE;
     if tx.find::<Run>(thread)?.is_some() && tx.now < grace {
         return timers::set(tx, &Timer::Wake(thread), grace);
@@ -261,4 +287,20 @@ pub fn wake(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     };
     tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
     go_on(tx, thread, Operation::Background, text, "Scheduled wake")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_sleeps_as_long_as_its_program_says() {
+        let call = |seconds: f64, output: Option<&str>| {
+            let input = json!({ "delaySeconds": seconds, "prompt": "go on" });
+            delay(&Tool { input, output: output.map(str::to_string), ..Tool::default() }).as_secs()
+        };
+        assert_eq!(call(90.0, Some("Next wakeup scheduled for 13:55:00 (in 95s). Nothing more to do.")), 95);
+        assert_eq!([None, Some("Scheduled."), Some("(in a while)")].map(|said| call(90.0, said)), [90; 3]);
+        assert_eq!([1.0, 7200.0].map(|seconds| call(seconds, None)), [60, 3600]);
+    }
 }

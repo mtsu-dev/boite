@@ -123,7 +123,16 @@ fn its_own_timer_begins_a_turn_that_can_be_dropped() {
         "wakeup_source": "loop_wakeup", "scheduled_for": 1 });
     let why = || "Scheduled wake".to_string();
     let begin = Event::Begin { text: why(), label: Some(why()), is_wake: true };
-    assert_eq!(talk.reads([wakes, init()]), [begin]);
+    assert_eq!(talk.reads([wakes, init()]), std::slice::from_ref(&begin));
+    // One that comes in the middle of a turn is told as well, and leaves that open.
+    let mut busy = Talk::new(&Session::default());
+    let prompt = busy.prompt("one");
+    let wakes = json!({ "type": "command_lifecycle", "command_uuid": "u9", "state": "started",
+        "wakeup_source": "loop_wakeup", "scheduled_for": 1 });
+    let told = busy.reads([wakes, init(), result(json!({}))]);
+    assert!(told.contains(&begin) && !told.iter().any(|event| matches!(event, Event::Done(_))), "{told:?}");
+    let told = busy.reads([state(&prompt, "started"), init(), result(json!({}))]);
+    assert_eq!(told.last(), Some(&Event::Done(Outcome::Done)));
     // A prompt that came as it was dropped is answered as any other.
     talk.does(|codec, out| codec.command(Command::Interrupt, out));
     let prompt = talk.prompt("one");

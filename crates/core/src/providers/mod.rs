@@ -35,7 +35,9 @@ use api::{
     AccountId, Json, ThreadId,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
     logs::Level,
-    merge, providers,
+    merge,
+    policy::Fault,
+    providers,
     threads::Thread,
 };
 pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
@@ -55,7 +57,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    runtime::Handle,
     sync::{Notify, watch},
     task::{JoinSet, spawn_blocking},
     time::timeout,
@@ -101,7 +102,7 @@ pub fn routes(routes: &mut Routes) {
         settle(ctx.app).await;
         Ok(listing(ctx.app))
     });
-    routes.call::<providers::Reload, _>(|ctx, _| reloaded(ctx, |_| Ok(())));
+    routes.call::<providers::Reload, _>(|ctx, _| reloaded(ctx, ask_again));
     routes.call::<providers::SetEnabled, _>(|ctx, asked| {
         reloaded(ctx, move |tx| {
             let provider = tx.app.providers.get(&asked.provider_id)?;
@@ -133,12 +134,28 @@ async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 
     })
     .await??;
     settle(app).await;
-    // Those that run on one that is back go on.
-    app.write(|tx| {
-        tx.mochis_changed();
-        mochis::consider_all(tx)
-    })?;
+    app.write(go_on)?;
     Ok(listing(app))
+}
+
+/// The mochis whose agent is back go on.
+fn go_on(tx: &mut Tx) -> Result<()> {
+    tx.mochis_changed();
+    mochis::consider_all(tx)
+}
+
+/// The same for a core that starts, once it knows the versions that it has to ask for.
+pub fn once_known(app: &'static App) {
+    let mut learning = app.providers.learning.subscribe();
+    if *learning.borrow() == 0 {
+        return;
+    }
+    tokio::spawn(async move {
+        let _ = learning.wait_for(|under_way| *under_way == 0).await;
+        if let Err(error) = app.write(go_on) {
+            log!("the mochis of the agents that are known now: {error:?}");
+        }
+    });
 }
 
 /// Waits until every program that was asked for its version has answered: an agent may be there or not by what one
@@ -150,13 +167,29 @@ async fn settle(app: &App) {
 
 /// Waits for the version of a program when it decides whether the agent of a conversation is there: a core that has just
 /// started does not know it yet, and would say that it is not installed.
-pub fn known(app: &'static App, id: ThreadId) -> Result<()> {
-    let thread = app.read(|view| view.find::<Thread>(id))?;
-    let provider = thread.and_then(|thread| app.providers.get(&thread.provider_id).ok());
+pub async fn known(app: &'static App, id: ThreadId) -> Result<()> {
+    let provider = app.read(|view| match turns::running(view, id)? {
+        Some(turn) => Ok(Some(turn.execution.provider_id)),
+        None => Ok(view.find::<Thread>(id)?.map(|thread| thread.provider_id)),
+    })?;
+    let provider = provider.and_then(|id| app.providers.get(&id).ok());
     if provider.is_some_and(|provider| provider.found.unsure.is_some()) {
-        Handle::current().block_on(settle(app));
+        settle(app).await;
     }
     Ok(())
+}
+
+pub fn start(app: &'static App) -> Result<()> {
+    app.write(ask_again)?;
+    reload(app)
+}
+
+/// Has the programs that would not say their version asked once more. What was missing then, such as the Node of a
+/// script, may be here now, and their files are the same.
+fn ask_again(tx: &mut Tx) -> Result<()> {
+    let mut versions: Versions = tx.document(VERSIONS)?;
+    let silent = versions.extract_if(.., |_, version| version.text.is_none()).count();
+    if silent == 0 { Ok(()) } else { tx.put_document(VERSIONS, &versions) }
 }
 
 /// Reads every file and looks for every agent, and gives a login to those that have none yet.
@@ -201,6 +234,8 @@ fn read_again(app: &'static App) -> Result<Vec<Unsure>> {
         for provider in now.all.iter().filter(|provider| provider.is_on().is_err()) {
             turns::let_go(tx, "providerId", &provider.id)?;
         }
+        // An update that waits may be for a program that is another one now.
+        tx.then(|app| app.providers.ended.notify_waiters());
         Ok(())
     })?;
     Ok(app.providers.unsure())
@@ -254,6 +289,11 @@ impl Providers {
 
     pub fn all(&self) -> Vec<Arc<Provider>> {
         self.now.lock().all.clone()
+    }
+
+    /// What is wrong with each file that describes none.
+    pub fn rejected(&self) -> Vec<Fault> {
+        self.now.lock().rejected.clone()
     }
 
     /// The programs that are the right ones only in a certain version, which nobody knows yet. Nothing of an agent that

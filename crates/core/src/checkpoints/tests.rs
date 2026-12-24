@@ -248,6 +248,23 @@ async fn a_project_inside_a_repository_has_its_own_files_only() {
 }
 
 #[tokio::test]
+async fn a_folder_in_no_repository_has_the_files_of_those_in_it() {
+    let place = Place::new("around");
+    place.run(
+        "mkdir node_modules front; printf one | tee .env node_modules/a front/a front/a.log front/own > app.ts
+        cd front; git init -q . ; git init -q lib; printf one > lib/a; printf '*.log' > .gitignore; echo own > .git/info/exclude",
+    );
+    let edits = "printf two | tee .env node_modules/a front/a front/lib/a front/new > app.ts";
+    let (repository, noted) = place.turn(edits).await;
+    let taken = taken_back(&repository, &[noted]).await.unwrap();
+    assert_eq!(told(&taken), (4, 0, vec![]));
+    let read = |names: &[&str]| names.iter().map(|name| place.read(name).unwrap_or("-".into())).collect::<Vec<_>>();
+    assert_eq!(read(&["app.ts", "front/a", "front/lib/a", "front/new"]), ["one", "one", "one", "-"]);
+    // What nobody works on, or git does not know of, is as the turn left it.
+    assert_eq!(read(&[".env", "node_modules/a", "front/a.log", "front/own"]), ["two", "two", "one", "one"]);
+}
+
+#[tokio::test]
 async fn nothing_goes_back_where_git_cannot_say_what_it_did() {
     let many = "B=$(git rev-parse HEAD); PULL; git reset -q --mixed $B; for i in $(seq 63); do git commit -q --allow-empty -m $i; done";
     let broken = "rm -rf .git; printf 'gitdir: /nowhere' > .git; printf a > app.ts";

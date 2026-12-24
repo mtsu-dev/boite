@@ -14,6 +14,10 @@
 # trace that cannot be written never stops the script.
 if ($env:BOITE_HOOKS_TRACE) { Add-Content -LiteralPath $env:BOITE_HOOKS_TRACE -ErrorAction SilentlyContinue -Value 'stop-core' }
 
+# A request draws a progress bar that nobody sees here. Beside 12 busy processes
+# one took 100 seconds with it, and 5 without.
+$ProgressPreference = 'SilentlyContinue'
+
 $exe = [IO.Path]::GetFullPath($env:BOITE_STOP_EXE)
 $entry = Join-Path ([IO.Path]::GetDirectoryName($exe)) 'core\main.js'
 

@@ -63,7 +63,7 @@ pub fn framed(head: &str, body: &str) -> String {
 }
 
 fn is_board(page: &str, tag: &Tag) -> bool {
-    let classes = tag.value(page, "class").unwrap_or_default();
+    let classes = tag.value(page, "class").unwrap_or_default().to_lowercase();
     matches!(tag.name.as_str(), "section" | "article" | "div")
         && (["data-artboard", "data-frame"].iter().any(|name| tag.value(page, name).is_some())
             || classes.split_whitespace().any(|class| matches!(class, "artboard" | "slide" | "design-frame")))
@@ -175,4 +175,19 @@ pub fn lay(boards: &[Board]) -> Vec<Frame> {
         frame
     };
     boards.iter().enumerate().map(place).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_says_that_it_is_one_with_a_name_or_without() {
+        let page = "<section data-artboard>a</section><div class=\"wide Artboard\">b</div>\
+                    <article data-frame='Home'>c</article><div data-width=9>d</div>";
+        let boards = of(page, "Plan");
+        let titles: Vec<_> = boards.iter().map(|board| &*board.title).collect();
+        assert_eq!(titles, ["Plan 1", "Plan 2", "Plan 3"]);
+        assert!(boards[0].page.contains("<body>a</body>"));
+    }
 }

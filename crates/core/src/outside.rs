@@ -76,7 +76,8 @@ pub struct Kept {
 }
 
 /// Those of an agent whose login folder is `home`, and which it had in one of `folders`, the first of them first, or
-/// anywhere. Codex keeps all of its in one place, whatever their folder.
+/// anywhere. Codex keeps all of its in one place, whatever their folder. Those it put away or packed itself are only
+/// among all there are.
 pub fn kept(protocol: Protocol, home: &Path, folders: Option<[&Path; 2]>) -> Vec<Kept> {
     let projects = home.join("projects");
     let files = match (protocol, folders) {
@@ -86,12 +87,19 @@ pub fn kept(protocol: Protocol, home: &Path, folders: Option<[&Path; 2]>) -> Vec
             iter::once(asked).chain(other).flat_map(|name| inside(&projects.join(name))).collect()
         }
         (Protocol::Claude, None) => inside(&projects).iter().flat_map(|folder| inside(folder)).collect(),
-        (Protocol::Codex, _) => (0..3)
-            .fold(inside(&home.join("sessions")), |level, _| level.iter().flat_map(|folder| inside(folder)).collect()),
+        (Protocol::Codex, _) => {
+            let days = (0..3).fold(inside(&home.join("sessions")), |level, _| {
+                level.iter().flat_map(|folder| inside(folder)).collect()
+            });
+            let away = if folders.is_none() { inside(&home.join("archived_sessions")) } else { vec![] };
+            days.into_iter().chain(away).collect()
+        }
         _ => vec![],
     };
     let kept = files.into_iter().filter_map(|file| {
-        let name = file.file_name()?.to_str()?.strip_suffix(".jsonl")?;
+        let name = file.file_name()?.to_str()?;
+        let name = if folders.is_none() { name.strip_suffix(".zst").unwrap_or(name) } else { name };
+        let name = name.strip_suffix(".jsonl")?;
         // Codex writes when it began before its name.
         let dated = "rollout-2026-01-01T00-00-00-".len();
         let session = if protocol == Protocol::Codex { name.get(dated..)? } else { name };
@@ -114,7 +122,8 @@ fn codex_titles(home: &Path) -> HashMap<String, String> {
     let index = fs::read_to_string(home.join("session_index.jsonl")).unwrap_or_default();
     let titles = index.lines().filter_map(|line| {
         let line = serde_json::from_str::<Value>(line).ok()?;
-        Some((line["id"].as_str()?.into(), line["thread_name"].as_str()?.into()))
+        let (id, title) = (line["id"].as_str()?, line["thread_name"].as_str()?.trim());
+        (!title.is_empty()).then(|| (id.into(), title.into()))
     });
     titles.collect()
 }

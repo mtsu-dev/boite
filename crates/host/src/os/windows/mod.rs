@@ -100,6 +100,9 @@ impl Report {
 /// Quoted for Python, which is what reads it: a link holds `&`, and `cmd` would take what follows for a command.
 pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"'"#;
 
+/// Only Linux is told that a file is not read again.
+pub fn read_once(_: &fs::File) {}
+
 /// The system does that well by itself.
 pub fn share_memory() {}
 

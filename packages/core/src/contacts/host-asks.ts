@@ -102,7 +102,7 @@ export class ContactHostAsks {
     const from = this.#core.coordination.describe(params.threadId);
     const config = this.#core.coordination.config(params.threadId);
     if (!config.remote) throw refused('threadId: cross-machine coordination is disabled for this thread', { field: 'threadId' });
-    if (config.paused) throw refused('coordination paused by the owner');
+    this.#core.coordination.checkUnheld(params.threadId);
     this.#store.checkSendTier(params.threadId);
     const body = text(params.text, 'text', 4000).trim();
     const named: HostAsk = {};

@@ -38,7 +38,8 @@ async fn live(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
     write((&mut far, &ends[1]), (&mut near, &ends[0]), "It is green.").await;
     near.call::<Check>(MachineParams { core_id: far_id.clone() }).await;
     assert_eq!(near.call::<Peers>(Empty {}).await.len(), 1);
-    // A window here opens what is there.
+    // A window here opens what is there, and a program of the owner that draws none is not one.
+    let _plugin = Client::connect(&near.url, &near.token, "plugin").await.unwrap();
     let target = json!({ "kind": "thread", "threadId": ends[1].thread, "coreId": far_id });
     assert_eq!(near.ask::<Reveal>(json!({ "target": target })).await.delivered, 1);
 

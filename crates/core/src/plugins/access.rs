@@ -87,7 +87,7 @@ pub fn check(plugin: Plugin, method: &str, params: Option<&RawValue>) -> Result<
     let granted: Vec<_> = plugin.granted.iter().map(|one| one.name()).collect();
     let refused = |why: String| {
         let data = json!({ "method": method, "principal": "plugin", "permissions": granted });
-        Err(Error::Closed(format!("{method}{why}"), data))
+        Err(Error::Because(format!("{method}{why}"), data))
     };
     let opening = opening(method);
     if !opening.is_some_and(|one| plugin.granted.has(one)) {

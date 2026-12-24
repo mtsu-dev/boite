@@ -84,13 +84,18 @@ pub async fn cancel(app: &'static App, account: AccountId) -> Result<Done> {
     terminals::cancel(app, TerminalId::SignIn(account)).await
 }
 
-/// What a sign-in runs, with the agent's own program where it names that.
-fn command(provider: &Provider, login: &providers::Login) -> Result<Vec<String>> {
-    let fill = |text: &String| provider.places.fill(text).unwrap_or_else(|| text.clone());
+/// What a sign-in runs, with the agent's own program where it names that, for an account whose credentials live in
+/// `folder`.
+fn command(provider: &Provider, login: &providers::Login, folder: Option<&str>) -> Result<Vec<String>> {
+    let fill = |text: &String| {
+        let text = folder.map_or_else(|| text.clone(), |folder| text.replace("{isolationDir}", folder));
+        provider.places.fill(&text).unwrap_or(text)
+    };
     match login.command.split_first() {
         Some((name, args)) if provider.is_named(name) => {
             let program = provider.installed()?;
-            Ok(iter::once(behind(&program.path)).chain(program.script.iter().chain(args).cloned()).collect())
+            let own = iter::once(behind(&program.path)).chain(program.script.clone());
+            Ok(own.chain(args.iter().map(fill)).collect())
         }
         Some(_) => Ok(login.command.iter().map(fill).collect()),
         None => refuse!({ "field": "login.command" }, "the login command is empty"),
@@ -129,7 +134,7 @@ pub fn in_terminal(app: &'static App, id: AccountId) -> Result<(Vec<String>, Env
     }
     prepare(app, &provider, &account);
     let folder = account.isolation_dir.as_deref();
-    Ok((command(&provider, login)?, env(&provider, login, folder), folder.map_or_else(person, String::from)))
+    Ok((command(&provider, login, folder)?, env(&provider, login, folder), folder.map_or_else(person, String::from)))
 }
 
 /// The shell an account signed in from has ended. If it can work now, it may be as someone else, unless the sign-in was
@@ -198,7 +203,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
         // The agent itself is asked.
         Some(_) => (provider.installed()?.path.clone(), provider.args.clone()),
         None => {
-            let mut words = command(&provider, login)?;
+            let mut words = command(&provider, login, Some(&folder))?;
             (words.remove(0), words)
         }
     };

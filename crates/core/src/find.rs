@@ -50,17 +50,47 @@ pub async fn files(app: &'static App, root: PathBuf, query: String, limit: usize
 }
 
 async fn names(root: PathBuf) -> Result<Names> {
-    let listed = Git::at(&root).finish(["ls-files", "--cached", "--others", "--exclude-standard", "-z"], &[]).await?;
-    if !listed.status.success() {
+    let listed = Git::at(&root).finish(["ls-files", "--cached", "--others", "--exclude-standard", "-z"], &[]).await;
+    let listed = match listed {
+        Ok(listed) if listed.status.success() => listed.stdout,
+        Err(error) if !root.is_dir() => return Err(error),
+        // Without git, or with one that takes too long, the folder is still there to be read.
+        _ => vec![],
+    };
+    if listed.is_empty() {
+        // Also a folder that a repository around it ignores whole, as one of a home folder does.
         return Ok(spawn_blocking(move || walk(&root)).await?);
     }
-    let skipped = |path: &str| path.ends_with('/') || path.split('/').any(|part| SKIPPED.contains(&part));
-    let mut files =
-        records(&listed.stdout).map(|path| String::from_utf8_lossy(path).into_owned()).filter(|path| !skipped(path));
+    let modules = tokio::fs::read_to_string(root.join(".gitmodules")).await.unwrap_or_default();
+    let modules: Vec<_> = modules.lines().filter_map(module).collect();
+    let is_skipped = |path: &str| path.split('/').any(|part| SKIPPED.contains(&part));
+    let mut files: Vec<_> = records(&listed)
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .filter(|path| !is_skipped(path))
+        .collect();
     // A file in conflict is there once for each side, one after the other.
-    let mut names: Vec<_> = files.by_ref().take(LISTED).collect();
-    names.dedup();
-    Ok(Names { files: names, capped: files.next().is_some() })
+    files.dedup();
+    // Of another repository in there git names the folder only.
+    let inner: Vec<_> = files.extract_if(.., |path| path.ends_with('/') || modules.contains(&path.as_str())).collect();
+    let mut names = Names { capped: files.len() > LISTED, files };
+    for path in inner {
+        let folder = root.join(&path);
+        // A worktree has a file there as a module does, and the same files as this one.
+        let is_other = folder.join(".git").is_dir() || !path.ends_with('/') && folder.join(".git").is_file();
+        if is_other && !folder.is_symlink() && names.files.len() < LISTED {
+            let more = Box::pin(self::names(folder)).await?;
+            let path = path.trim_end_matches('/');
+            names.files.extend(more.files.iter().map(|file| format!("{path}/{file}")));
+            names.capped |= more.capped;
+        }
+    }
+    names.files.truncate(LISTED);
+    Ok(names)
+}
+
+/// The folder a line of `.gitmodules` names.
+fn module(line: &str) -> Option<&str> {
+    Some(line.trim().strip_prefix("path")?.trim_start().strip_prefix('=')?.trim().trim_matches('"'))
 }
 
 /// Every file below a folder that is in no repository. Of a `.gitignore` it has at its root, the plain names count.
@@ -116,11 +146,13 @@ pub fn locate(root: &Path, path: &str) -> Vec<String> {
         return vec![path.into()];
     }
     let tail = path.replace('\\', "/");
-    let tail = tail.trim_start_matches("./");
-    if tail.is_empty() || Path::new(path).is_absolute() || tail.split('/').any(|part| part == "..") {
+    let parts: Vec<_> = tail.split('/').filter(|part| !["", "."].contains(part)).collect();
+    if parts.is_empty() || Path::new(path).is_absolute() || parts.contains(&"..") {
         return vec![];
     }
-    let ending = format!("/{tail}");
+    // Two names on Windows and macOS do not differ by their case alone.
+    let fold = |path: String| if host::OS == "linux" { path } else { path.to_lowercase() };
+    let ending = fold(format!("/{}", parts.join("/")));
     let (mut level, mut read) = (vec![String::new()], 0);
     while !level.is_empty() {
         let (mut found, mut next) = (vec![], vec![]);
@@ -129,13 +161,14 @@ pub fn locate(root: &Path, path: &str) -> Vec<String> {
                 read += 1;
                 if read > WALKED {
                     // The only one so far may have a twin further on.
+                    found.sort();
                     return if found.len() > 1 { found } else { vec![] };
                 }
                 let name = entry.file_name().to_string_lossy().into_owned();
                 let path = format!("{folder}{name}");
                 match entry.file_type() {
                     Ok(kind) if kind.is_dir() && !SKIPPED.contains(&&*name) => next.push(path + "/"),
-                    Ok(kind) if kind.is_file() && format!("/{path}").ends_with(&ending) => found.push(path),
+                    Ok(kind) if kind.is_file() && fold(format!("/{path}")).ends_with(&ending) => found.push(path),
                     _ => {}
                 }
             }

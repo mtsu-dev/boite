@@ -501,6 +501,7 @@ name = "boite-agents"
 version = "3.0.0-dev"
 dependencies = [
  "boite-api",
+ "percent-encoding",
  "serde",
  "serde_json",
 ]

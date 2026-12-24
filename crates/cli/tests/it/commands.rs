@@ -114,6 +114,7 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
 
     let raw: Value = serde_json::from_str(&boite(&["settings", "--json"]).unwrap()).unwrap();
     assert_eq!(boite(&["settings", "listenOnLan"]).unwrap(), format!("listenOnLan {}", raw["listenOnLan"]));
+    assert!(boite(&["contacts"]).unwrap().starts_with("Contacts mochi (only its own thread):"));
     assert!(boite(&["ask", "Which?"]).unwrap_err().contains("--thread"));
     assert!(boite(&["ask", "Which?", "--loud"]).unwrap_err().contains("unknown flag --loud"));
 }

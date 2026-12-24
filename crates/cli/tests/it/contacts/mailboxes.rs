@@ -9,7 +9,7 @@ use super::{
 };
 use crate::group::{AsItIs, join};
 use api::{
-    contacts::{Remove, Update},
+    contacts::{Remove, Update, Updated},
     talk::{self, People, Read, Search},
 };
 use serde_json::{Value, json};
@@ -40,6 +40,10 @@ async fn three(host: Person, mut barn: Person, mut guest: Person) -> [Desk; 3] {
     bob.open(&ada, true).await;
     ada.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
     hears_of(&mut barn, &bob).await;
+    // It may hear of him before it hears what he opens.
+    while barn.core().call::<AsItIs<People>>(barn.at()).await[0]["projects"] != json!(["project"]) {
+        barn.person.core.hear::<Updated>(|_| true).await;
+    }
     [ada, barn, bob]
 }
 
@@ -84,7 +88,7 @@ async fn write_from_the_barn(host: Person, barn: Person, guest: Person) {
     // Once Ada has no such contact any more, the barn has none either.
     ada.core().ask::<AsItIs<Remove>>(json!({ "coreId": bob.id })).await;
     while barn.core().call::<AsItIs<People>>(barn.at()).await != json!([]) {
-        barn.person.core.hear::<api::contacts::Updated>(|_| true).await;
+        barn.person.core.hear::<Updated>(|_| true).await;
     }
     let left = list(&barn).await;
     assert!(left["agents"].as_array().unwrap().iter().all(|one| one["coreId"] != json!(bob.id)), "{left}");

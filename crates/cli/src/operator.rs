@@ -4,19 +4,31 @@
 use crate::{
     args::Args,
     boite::{Boite, Said, word},
+    help,
 };
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use api::contacts::{
     AskOwner, AskOwnerParams, Connect, ConnectParams, CutOffAccess, CutOffParams, Direction, Flag, Forward,
     ForwardParams, Judge, JudgeParams, Neighbour, NewWork, OfferProject, Outcome, ReadChat, ReadChatParams, Relation,
     Reply, ReplyParams, Request, See, ShareParams, Stage, StartWork, StartWorkParams, Switchboard, TurnDown,
     TurnDownParams, Verdict, Want, Work, WorkParams, Worked,
 };
-use api::threads::ThreadParams;
+use api::{Problem, threads::ThreadParams};
+use serde_json::Value;
 
+/// What waits for it. The word alone tells everybody else what the family is.
 pub async fn see(boite: Boite) -> Result<Said> {
-    let view = boite.call::<See>(ThreadParams { thread_id: boite.thread()? }).await?;
-    Said::new(lines(&view), &view)
+    let is_bare = boite.called == "contacts";
+    let help = || Said::new([help::about(&["contacts".into()])?], &Value::Null);
+    let thread_id = match boite.thread {
+        None if is_bare => return help(),
+        _ => boite.thread()?,
+    };
+    match boite.ask::<See>(&ThreadParams { thread_id }).await {
+        Ok(view) => Said::new(lines(&view), &view),
+        Err(Problem { data: Some(data), .. }) if is_bare && data["field"] == "threadId" => help(),
+        Err(problem) => Err(anyhow!(problem.message)),
+    }
 }
 
 fn lines(Switchboard { requests, relations, flags, contacts, projects }: &Switchboard) -> Vec<String> {
@@ -92,7 +104,7 @@ fn contact(one: &Neighbour) -> String {
 
 pub async fn chat(boite: Boite) -> Result<Said> {
     let core_id = boite.word(0, "a contact core id")?.to_string();
-    let before = boite.args.words.get(1).map(|before| before.parse()).transpose()?;
+    let before = boite.args.words.get(1).map(|word| number(word));
     let page =
         boite.call::<ReadChat>(ReadChatParams { thread_id: boite.thread()?, core_id: core_id.clone(), before }).await?;
     let said = page.messages.iter().map(|one| {
@@ -112,7 +124,12 @@ pub async fn chat(boite: Boite) -> Result<Said> {
 
 /// The message that asked for it, by its number.
 fn mention(boite: &Boite) -> Result<i64> {
-    Ok(boite.word(1, "an incoming mention number")?.parse()?)
+    boite.word(1, "an incoming mention number").map(number)
+}
+
+/// What is no number goes as one that no message has: the core says who may ask first, then of what.
+fn number(word: &str) -> i64 {
+    word.parse().unwrap_or(0)
 }
 
 pub async fn reply(boite: Boite) -> Result<Said> {
@@ -166,8 +183,8 @@ pub async fn forward(boite: Boite) -> Result<Said> {
 }
 
 pub async fn connect(boite: Boite) -> Result<Said> {
-    let target = boite.word(1, "a thread id here")?.parse().map_err(anyhow::Error::msg)?;
-    let made = boite.call::<Connect>(ConnectParams { thread_id: boite.thread()?, id: id(&boite)?, target }).await?;
+    let (id, target) = (id(&boite)?, boite.word(1, "a thread id here")?.parse().map_err(anyhow::Error::msg)?);
+    let made = boite.call::<Connect>(ConnectParams { thread_id: boite.thread()?, id, target }).await?;
     let relation = made.relation.as_ref().map_or("", |relation| &relation.id);
     let line = format!("{}: relation {relation} made; both threads were told how to write to each other", made.id);
     Said::new([line], &made)

@@ -41,6 +41,19 @@ fn grok_has_its_mode_on_its_command_line_and_its_effort_with_its_model() {
 }
 
 #[test]
+fn a_command_of_grok_shows_what_it_printed() {
+    let (mut talk, _) = Talk::answering(&session("grok", &["agent", "stdio"]), json!({}), json!({ "sessionId": "s" }));
+    let mut ends = |id: &str, given: Value| {
+        let told = json!({ "sessionUpdate": "tool_call", "toolCallId": id, "status": "completed", "rawOutput": given });
+        card(&talk.says(told)).output.clone().unwrap()
+    };
+    let ran = json!({ "type": "Bash", "output": b"no\n", "output_for_prompt": "exit: 1\nno\n", "exit_code": 1 });
+    assert_eq!(ends("a", ran), "no\n");
+    assert_eq!(ends("b", json!({ "output": [], "output_for_prompt": "exit: 0\n" })), "", "it printed nothing");
+    assert_eq!(ends("c", json!({ "output_for_prompt": "for the model" })), "for the model");
+}
+
+#[test]
 fn hermes_answers_nothing_for_a_conversation_it_lost() {
     let hermes = Session { resume: Some("old".into()), ..session("hermes", &["acp"]) };
     let (mut talk, _) = Talk::open(&hermes);
@@ -132,13 +145,28 @@ fn vibe_thinks_under_another_name() {
 #[test]
 fn opencode_2_calls_a_tool_by_its_name_and_gives_its_output_as_text() {
     let info = json!({ "name": "OpenCode", "version": "2.6.6" });
-    let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
+    let bridge = session("", &["opencode", "-", "/windows.json", "opencode2"]);
+    let (mut talk, _) = Talk::answering(&bridge, info, json!({ "sessionId": "s" }));
     talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": "bash", "rawInput": {} }));
     let ended = talk.says(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c", "title": "Lists the files",
         "status": "completed", "rawOutput": { "exit": 0 }, "content": [{ "type": "content", "content": { "type": "text", "text": "notes.md" } }] }));
     let tool = card(&ended);
     assert_eq!((tool.name.as_str(), tool.output.as_deref(), tool.documents.len()), ("bash", Some("notes.md"), 0));
     assert_eq!(only(&talk.command(steer("in French")).1).0, "_session/steering");
+}
+
+/// In a sandbox that the bridge cannot reach into, it speaks for itself.
+#[test]
+fn opencode_2_without_its_bridge_makes_way_for_what_it_is_told() {
+    let info = json!({ "name": "OpenCode", "version": "2.6.6" });
+    let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
+    assert!(!talk.codec.steers());
+    assert_eq!(talk.command(steer("in French")), (vec![], vec![]));
+    let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": "bash", "status": "completed" });
+    talk.says(call);
+    let mut out = Out::default();
+    talk.codec.yields(&mut out);
+    assert_eq!(only(&talk.turn(out).1).0, "session/cancel");
 }
 
 /// Recorded from OpenCode 2.6.6, with its ids cut.

@@ -20,6 +20,10 @@ pub const CONTROL: u32 = 2;
 pub const META: u32 = 4;
 pub const SHIFT: u32 = 8;
 
+/// The keys that are held for another, some of which a page listens for.
+const HOLDS: [(u32, &str, u32); 4] =
+    [(CONTROL, "Control", 17), (ALT, "Alt", 18), (SHIFT, "Shift", 16), (META, "Meta", 91)];
+
 pub fn bits(modifiers: &[Modifier]) -> u32 {
     let bit = |held: &Modifier| match held {
         Modifier::Alt => ALT,
@@ -96,7 +100,8 @@ fn key(said: &str) -> Result<(u32, Key)> {
             _ => letter(rest)?,
         },
     };
-    Ok((held, key))
+    let text = key.text.map(|text| if held & SHIFT != 0 { text.to_uppercase() } else { text });
+    Ok((held, Key { text, ..key }))
 }
 
 fn letter(said: &str) -> Result<Key> {
@@ -118,7 +123,23 @@ fn letter(said: &str) -> Result<Key> {
 impl Tab {
     pub(crate) async fn press(&self, said: &str) -> Result<()> {
         let (held, key) = key(said)?;
-        self.strike(held, key).await
+        let mut holds = HOLDS.to_vec();
+        holds.retain(|(bit, ..)| held & bit != 0);
+        let turn = async |kind: &str, (_, name, number): (u32, &str, u32), modifiers: u32| {
+            let code = format!("{name}Left");
+            let event = json!({
+                "type": kind, "modifiers": modifiers, "key": name, "code": code, "windowsVirtualKeyCode": number,
+            });
+            self.session.order("Input.dispatchKeyEvent", event).await
+        };
+        for hold in &holds {
+            turn("rawKeyDown", *hold, held).await?;
+        }
+        self.strike(held, key).await?;
+        for hold in holds.iter().rev() {
+            turn("keyUp", *hold, 0).await?;
+        }
+        Ok(())
     }
 
     async fn strike(&self, held: u32, key: Key) -> Result<()> {
@@ -211,7 +232,7 @@ mod tests {
         };
         for (said, held, key) in [
             ("Enter", 0, of("Enter", "Enter", 13, Some("\r"))),
-            ("Control+Shift+a", CONTROL | SHIFT, of("a", "KeyA", 65, Some("a"))),
+            ("Control+Shift+a", CONTROL | SHIFT, of("a", "KeyA", 65, Some("A"))),
             ("+", 0, of("+", "", 0, Some("+"))),
             ("Control++", CONTROL, of("+", "", 0, Some("+"))),
             ("F12", 0, of("F12", "F12", 123, None)),

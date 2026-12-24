@@ -17,7 +17,7 @@ export const BUILT_IN_MODELS: Readonly<Record<string, ModelInfo>> = {
     { ...level('ultrathink', 'Ultrathink'), description: 'Extended thinking, asked for in the prompt' }] } },
   codex: { id: 'gpt-6.3-astra', name: 'GPT 6.3 Astra', effort: { default: 'medium', levels: [...LOW_TO_XHIGH, level('max', 'Max'), level('ultra', 'Ultra'), level('persistent', 'Persistent')] } },
   grok: { id: 'grok-4.7', name: 'Grok 4.7', effort: { default: 'high', levels: LOW_TO_XHIGH } },
-  // Its one model, the same before and after a probe: DeepSeek through Douane's OpenCode Go route.
+  // Auto: whichever of Douane's DeepSeek subscriptions still has quota.
   [DSH_PROVIDER_ID]: dshModels()[0]!
 };
 /**

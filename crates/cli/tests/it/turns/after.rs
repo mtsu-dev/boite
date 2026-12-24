@@ -8,9 +8,10 @@ use crate::{
 };
 use api::{
     ThreadId,
+    activity::TasksSet,
     branches::{PointParams, Rewind, RewindParams},
     messages::{PartChanged, Role},
-    team,
+    talk, team,
     threads::ThreadParams,
     turns::{CancelRetry, Finished, Operation, Retry, RetryKind, Started, Turn, TurnStatus},
 };
@@ -76,6 +77,23 @@ async fn an_error_is_gone_on_after_twice_in_a_row() {
     core.turn(thread, "never mind").await;
     let row = core.row(thread).await;
     assert!(row.retry.is_none() && row.recovery.is_none());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn whoever_goes_on_is_told_the_list_of_tasks() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let task = |id: &str, text: &str, status: &str| json!({ "id": id, "text": text, "status": status });
+    let tasks = [task("1", "Build it", "completed"), task("2", "Test it", "in_progress")];
+    core.ask::<TasksSet>(json!({ "threadId": thread, "tasks": tasks })).await;
+    core.turn(thread, "one\n/fail Out of luck").await;
+    plan(&core, thread).await;
+    let core = later(core, &folder, thread).await;
+    let (_, told, _) = nth(&core, thread, 2).await;
+    let list = "\n\nThe thread's task list at resume:\n- [completed] Build it\n- [in_progress] Test it";
+    assert!(told.ends_with(list), "{told}");
     core.stop().await;
 }
 
@@ -148,6 +166,23 @@ async fn work_that_ended_with_its_agent_is_looked_at_once() {
     let lost = "[Boite: Background work did not finish before the agent process exited: \"the build\". Check the work \
                 before rerunning it.]\n\nReview";
     assert!(answer.starts_with(lost), "{answer}");
+    core.stop().await;
+}
+
+/// It hears of what was lost with the next prompt.
+#[tokio::test]
+async fn lost_work_does_not_wake_a_conversation_that_is_paused() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let config = json!({ "mode": "brief", "resources": "", "remote": false, "paused": true });
+    core.ask::<talk::Configure>(json!({ "threadId": thread, "config": config })).await;
+    core.turn(thread, "/leave 60000 the build\n/quit\nstarted").await;
+    soon("its agent is gone", async || core.row(thread).await.background_work.is_none()).await;
+    assert_eq!(super::turns(&core, thread).await.len(), 1);
+    core.turn(thread, "go on").await;
+    let told = core.last_words(thread).await;
+    assert!(told.starts_with("[Boite: Background work did not finish"), "{told}");
     core.stop().await;
 }
 

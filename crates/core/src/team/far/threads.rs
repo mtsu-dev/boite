@@ -159,7 +159,7 @@ pub async fn open(
     new: New,
     allowed: impl FnOnce(&mut Tx, ThreadId) -> Result<()>,
 ) -> Result<Spawned> {
-    let New { what, by, is_mochi, project, prompt, title, worktree, context, request_id, agent: runs } = new;
+    let New { what, by, is_mochi, project, prompt, title, worktree, context, request_id, agent: mut runs } = new;
     // Not its title over there, which may have changed since.
     let route = runs.route.strict.then_some(&runs.route);
     let print = there::short(&(project.id, &prompt, &title, worktree, &context, route))?;
@@ -190,6 +190,10 @@ pub async fn open(
     })?;
     if let Some(id) = known {
         return answer(id);
+    }
+    // Unlike a child, it works on what its account starts on where the model of its starter is not.
+    if !runs.route.strict && !here::has(app, &stand_in, &runs.route).await? {
+        (runs.route.model, runs.route.effort) = (None, None);
     }
     let chosen = here::route(app, &stand_in, &runs.route, &group::own_name()).await?;
     app.providers.get(&chosen.provider_id)?.runnable()?;

@@ -196,3 +196,16 @@ pub fn slow_checkout(project: &Path, seconds: u32) -> PathBuf {
     git(project, &["config", "filter.slow.smudge", &does]);
     begun
 }
+
+/// Has whoever looks at what changed in a worktree wait there until the file it gives is there.
+pub fn slow_look(project: &Path, worktree: &Path) -> PathBuf {
+    let seen = project.with_file_name("it may be seen");
+    let at = seen.to_string_lossy().replace('\\', "/");
+    write(project, ".git/info/attributes", "main.rs filter=slow\n");
+    // The folder of the repository itself has no such file.
+    let does = format!("test -f .git && until test -e '{at}'; do sleep 0.1; done; cat");
+    git(project, &["config", "filter.slow.clean", &does]);
+    // Its time is another one, so Git reads it again.
+    write(worktree, "src/main.rs", fs::read(worktree.join("src/main.rs")).unwrap());
+    seen
+}

@@ -19,6 +19,6 @@ pub async fn told_to_end() -> Wish {
         }
         _ = stop.recv() => Wish::Stop,
         _ = key.recv() => Wish::Close,
-        _ = terminal.recv() => Wish::Close,
+        _ = terminal.recv() => Wish::Gone,
     }
 }

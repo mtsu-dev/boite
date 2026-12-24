@@ -86,3 +86,25 @@ async fn a_service_runs_as_long_as_its_plugin_does() {
     gone(sixth).await;
     core.stop().await;
 }
+
+#[tokio::test]
+async fn a_service_that_gave_up_can_be_stopped() {
+    let folder = Folder::new();
+    let core = start(&folder).await;
+    let service = json!({ "runtime": "bun", "executable": "clock", "permissions": [], "provides": { "service": {} } });
+    let place = written(&folder, "clock", service);
+    write(&place, "clock.js", SERVICE);
+    core.ask::<Dev>(json!({ "path": place })).await;
+    started(&core, &folder, 1).await;
+    let control = |action: &str| json!({ "id": "clock", "action": action });
+    core.ask::<App>(control("stop")).await;
+    // Nothing can start it any more.
+    fs::remove_file(bun(&folder).1).unwrap();
+    core.ask::<App>(control("start")).await;
+    soon("it gives up", async || state(&core).await["status"] == "crashed").await;
+    let why = state(&core).await["error"].to_string();
+    assert!(why.contains("clock could not start: "), "{why}");
+    let stopped = json!(core.ask::<App>(control("stop")).await)["app"].clone();
+    assert_eq!((&stopped["status"], &stopped["error"]), (&json!("stopped"), &Value::Null), "{stopped}");
+    core.stop().await;
+}

@@ -151,9 +151,34 @@ async fn a_folder_outside_git_goes_back_too() {
 }
 
 #[tokio::test]
-async fn a_folder_around_the_core_has_no_copy() {
+async fn an_incognito_folder_goes_back_and_leaves_nothing() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
+    let thread = core.incognito("echo").await;
+    let path = Path::new(&thread.cwd);
+    work(&mut core, thread.id, || write(path, "letter.txt", "by the agent")).await;
+    let prompt = core.said_by(Role::User, thread.id).await[0];
+    let back = core.rewind(thread.id, prompt).await.files.unwrap();
+    assert_eq!((back.status, back.count), (FilesStatus::Restored, 1), "{:?}", back.reason);
+    assert!(!path.join("letter.txt").exists());
+    core.ask::<threads::Remove>(json!({ "threadId": thread.id })).await;
+    emptied(&folder.data().join("incognito/copies")).await;
+    assert!(!folder.data().join("copies").exists());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_folder_around_the_core_has_no_copy() {
+    let folder = Folder::new();
+    // Whether it is in a repository or in none.
+    around(&folder).await;
+    let folder = Folder::new();
+    git(folder.path(), &["init", "--quiet"]);
+    around(&folder).await;
+}
+
+async fn around(folder: &Folder) {
+    let mut core = Core::start(folder).await;
     let project = add_project(&core, folder.path()).await;
     let id = converse(&core, &project, json!({})).await.unwrap().id;
     work(&mut core, id, || write(folder.path(), "letter.txt", "by the agent")).await;
@@ -162,6 +187,33 @@ async fn a_folder_around_the_core_has_no_copy() {
     assert_eq!(back.status, FilesStatus::Unavailable, "the journal would go back too");
     assert!(back.reason.unwrap().contains("holds too much"));
     assert!(!folder.data().join("copies").exists());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_folder_around_a_repository_shares_its_files() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let around = path.parent().unwrap().join("around");
+    fs::create_dir(&around).unwrap();
+    fs::rename(&path, around.join("project")).unwrap();
+    let mut core = Core::start(&folder).await;
+    let mut ids = vec![];
+    for path in [&around, &around.join("project")] {
+        let project = add_project(&core, path).await;
+        ids.push(converse(&core, &project, json!({})).await.unwrap().id);
+    }
+    let turn = core.prompt(ids[0], "/ask go on?").await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    core.turn(ids[1], "hello").await;
+    let answer = json!({ "threadId": ids[0], "questionId": asked.id, "optionIds": [], "text": "yes" });
+    core.ask::<questions::Answer>(answer).await;
+    core.finished(turn.id).await;
+    for id in ids {
+        let prompt = core.said_by(Role::User, id).await[0];
+        let back = core.rewind(id, prompt).await.files.unwrap();
+        assert_eq!(back.reason.as_deref(), Some("Two turns ran concurrently in this folder."));
+    }
     core.stop().await;
 }
 

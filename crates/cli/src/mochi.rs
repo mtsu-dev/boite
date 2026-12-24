@@ -9,7 +9,7 @@ use crate::{
     boite::{Boite, Said},
     thread, usage,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Error, Result, bail};
 use api::{
     MochiId,
     mochis::{
@@ -22,6 +22,7 @@ use api::{
     remote::{Leave, LeaveParams},
     routines::{self, Checkpoints, CheckpointsParams, Remove, RoutineParams, Schedule},
 };
+use boite_core::typed;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -35,7 +36,8 @@ fn who(boite: &Boite) -> Result<Who> {
     Ok(Who { thread_id: Some(boite.thread()?), agent_id: None })
 }
 
-/// The mochi that asks, and what is known of it alone.
+/// The mochi that asks, and what is known of it alone. A command that could refuse its words asks for this first: an
+/// agent that is no mochi has nothing to put right in them.
 async fn own(boite: &Boite) -> Result<(MochiId, Snapshot)> {
     let asked = GetParams { thread_id: Some(boite.thread()?), ..GetParams::default() };
     let snapshot = boite.call::<mochis::Get>(asked).await?;
@@ -252,8 +254,8 @@ pub async fn schedule(boite: Boite) -> Result<Said> {
     let of = |field: fn(&routines::Routine) -> &String| known.as_ref().map(|known| field(known).clone());
     let value = json!({
         "agentId": agent_id,
-        "name": typed.name.or_else(|| of(|known| &known.name)),
-        "prompt": typed.prompt.or_else(|| of(|known| &known.prompt)),
+        "name": typed.name.or_else(|| of(|known| &known.name)).unwrap_or_default(),
+        "prompt": typed.prompt.or_else(|| of(|known| &known.prompt)).unwrap_or_default(),
         "schedule": typed.schedule.or(known_schedule),
         "enabled": typed.enabled.unwrap_or(is_rearmed || known.as_ref().is_none_or(|known| known.enabled)),
         "nextAt": null, "lastTurnId": null, "lastScheduledAt": null,
@@ -271,15 +273,14 @@ pub async fn schedule(boite: Boite) -> Result<Said> {
 
 /// The object that was typed after a command, with or without quotes around it.
 fn json_of<T: for<'de> Deserialize<'de>>(boite: &Boite) -> Result<T> {
-    let called = &boite.called;
-    let typed: Value = serde_json::from_str(&boite.args.words.join(" "))
-        .ok()
-        .with_context(|| format!("{called} needs a JSON object"))?;
-    serde_json::from_value(typed).with_context(|| called.clone())
+    let typed = serde_json::from_str::<Value>(&boite.args.words.join(" ")).ok().filter(Value::is_object);
+    let typed = typed.with_context(|| format!("{} needs a JSON object", boite.called))?;
+    typed::read(&typed).map_err(Error::msg)
 }
 
 pub async fn unschedule(boite: Boite) -> Result<Said> {
     let id = boite.word(0, ROUTINE)?;
+    own(&boite).await?;
     let routine_id = id.parse().ok().with_context(|| format!("no routine {id}; boite mochi routines lists yours"))?;
     whole(&boite.call::<Remove>(RoutineParams { routine_id, thread_id: Some(boite.thread()?) }).await?)
 }
@@ -307,6 +308,7 @@ pub async fn notice(boite: Boite) -> Result<Said> {
     if text.trim().is_empty() {
         bail!("mochi notice needs the text to send");
     }
+    own(&boite).await?;
     whole(&boite.call::<Leave>(LeaveParams { thread_id: boite.thread()?, text: text.trim().into(), access }).await?)
 }
 

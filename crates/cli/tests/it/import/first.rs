@@ -8,21 +8,46 @@ use super::{
 use crate::{
     core::{Core, Folder, PATIENCE, soon, words},
     devices::Phone,
+    providers::describe,
 };
 use api::{
-    Time,
+    Empty, Time,
     announcements::{self, State},
-    group, team,
+    group,
+    providers::{self, Probed},
+    settings, team,
     turns::TurnStatus,
 };
 use rusqlite::params;
 use serde_json::json;
 use std::fs;
-use tokio::time::timeout;
+use tokio::{join, time::timeout};
 
 /// A disk that has no room for what nobody waits for.
 fn nearly_full() -> [(&'static str, String); 1] {
     [("BOITE_SPARE_DISK", u64::MAX.to_string())]
+}
+
+/// One can take minutes to come. Whoever opened it goes on with everything else in the same window.
+#[tokio::test]
+async fn one_that_is_to_come_holds_up_nothing_else() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let threads = long(&before, 2, 3);
+    before.left();
+    let core = Core::start_with(&folder, nearly_full()).await;
+    // Nothing comes in while another program holds the journal.
+    let other = folder.journal();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let goes_on = async {
+        core.call::<settings::Get>(Empty {}).await;
+        assert_eq!((core.threads().await.len(), to_come(&folder)), (2, 2));
+        other.execute_batch("ROLLBACK").unwrap();
+    };
+    let both = async { join!(is_whole(&core, threads[1], 1, 3), goes_on) };
+    timeout(PATIENCE, both).await.expect("what else its client asked for was answered first");
+    assert_eq!(to_come(&folder), 1);
+    core.stop().await;
 }
 
 /// Where Boite updates itself it has half a minute, however much was ever said.
@@ -210,5 +235,36 @@ async fn a_key_that_cannot_be_read_is_not_replaced() {
     let core = Core::start(&folder).await;
     let home = group::NameParams { name: "Home".into() };
     assert_eq!(core.call::<group::Create>(home).await.own, own.core_id());
+    core.stop().await;
+}
+
+/// An agent takes seconds to list its models, and one that unpacks itself first a minute.
+#[tokio::test]
+async fn the_models_that_were_listed_there_are_there_at_once() {
+    let folder = Folder::new();
+    let boite = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    let profile = json!({ "executable": boite, "env": { "BOITE_ECHO_MODELS": "large" } });
+    describe(&folder, "lister", json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
+    let before = Before::in_place(&folder);
+    let account = "acc_00000000000000000002";
+    let sql = "INSERT INTO accounts VALUES (?1, 'lister', 'Default', NULL, 'ok', NULL, 1)";
+    before.db.execute(sql, [account]).unwrap();
+    let list = |id: &str| json!({ "context": "x", "models": [{ "id": id, "name": id }], "probedAt": Time::now() });
+    let whose = json!(["lister", account]);
+    before.keep(&format!("model-catalog:{whose}"), &list("small"));
+    before.keep(&format!("model-catalog:native:{whose}"), &list("smaller"));
+    before.keep(r#"model-catalog:["lister","acc_00000000000000000003"]"#, &list("of nobody"));
+    before.keep(r#"model-catalog:["echo","acc_00000000000000000001"]"#, &json!({ "models": "damaged" }));
+    before.left();
+
+    let mut core = Core::start(&folder).await;
+    let asked = json!({ "providerId": "lister", "accountId": account });
+    let names = |models: &api::Json<Vec<providers::Model>>| {
+        models.read().unwrap().into_iter().map(|model| model.id).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&core.ask::<providers::Probe>(asked).await.models), ["small"]);
+    // Behind it the agent says what it has today.
+    let has_it = |event: &Probed| names(&event.models).contains(&"large".into());
+    core.hear::<Probed>(has_it).await;
     core.stop().await;
 }

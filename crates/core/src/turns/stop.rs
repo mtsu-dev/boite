@@ -3,7 +3,7 @@
 use super::{
     LEAVE, active,
     alone::read_letters,
-    ends::{End, end},
+    ends::{Again, End, end},
     has_running, pause, pump, put, resume, tell, warm,
 };
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     store::{Db, Document, Tx},
     talk, team, wakes,
 };
-use agents::{Command, Failure, Outcome};
+use agents::{Command, Outcome};
 use api::{
     Cancelled, Stopped, ThreadId, TurnId,
     threads::{Thread, ThreadParams, ThreadStatus},
@@ -21,9 +21,14 @@ use api::{
 };
 
 pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
-    mochis::stopped(tx, thread_id)?;
     let turns = active(tx, thread_id)?;
-    if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
+    let turn = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id));
+    if turn.is_none() && expected_turn_id.is_some() {
+        // It is over, and nobody asked to stop what came after it.
+        return Ok(Stopped { stopped: false, pending: None });
+    }
+    mochis::stopped(tx, thread_id)?;
+    if let Some(turn) = turn {
         wakes::forget(tx, thread_id)?;
         agent::stays(tx, thread_id)?;
         team::stopped(tx, thread_id)?;
@@ -32,13 +37,10 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
         stop(tx, turn)?;
         return Ok(Stopped { stopped: true, pending: team::far::unheard(tx, thread_id, None)? });
     }
-    let team = turns.is_empty() && team::stopped(tx, thread_id)?;
-    let is_all = turns.is_empty() && expected_turn_id.is_none();
-    if is_all {
-        agent::stays(tx, thread_id)?;
-        talk::stopped(tx, thread_id)?;
-    }
-    let rest = is_all && stop_rest(tx, thread_id)?;
+    let team = team::stopped(tx, thread_id)?;
+    agent::stays(tx, thread_id)?;
+    talk::stopped(tx, thread_id)?;
+    let rest = stop_rest(tx, thread_id)?;
     Ok(Stopped { stopped: team || rest, pending: team::far::unheard(tx, thread_id, None)? })
 }
 
@@ -134,8 +136,8 @@ pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<C
         stay(tx, retry.turn_id)?;
     } else {
         resume::give_up(tx, thread_id)?;
-        let message = resume::Trouble::of(tx, thread_id)?.refusal;
-        end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
+        let why = resume::Trouble::of(tx, thread_id)?.refusal;
+        end(tx, retry.turn_id, End::Cut { why, again: Again::IfAsked }, None)?;
         goals::stopped(tx, thread_id)?;
     }
     Ok(Cancelled { cancelled: true })

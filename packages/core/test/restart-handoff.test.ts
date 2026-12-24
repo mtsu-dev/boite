@@ -588,6 +588,50 @@ test('a restart resumes a turn whoever opened it, without passing their words of
   } finally { restore(); await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 
+test.each(['this core', 'an older core'])('a compaction cut by a restart of %s leaves its agent able to write once a routine wakes it, and a Stop still holds', async restarted => {
+  const older = restarted === 'an older core';
+  let stops = 0;
+  const h = await startTestCore({ onShutdown: () => { stops += 1; } });
+  const restore = setDriver('echo', { protocol: 'echo', startTurn() {
+    const { promise, resolve } = Promise.withResolvers<TurnResult>();
+    return { done: promise, stop: () => resolve({ status: 'stopped', sessionId: 'native', usage: null }) };
+  } });
+  let next: Next | undefined;
+  try {
+    const client = await h.connect();
+    const thread = async () => (await echoThread(h, client)).threadId;
+    const [compacting, resting, stopped, other] = [await thread(), await thread(), await thread(), await thread()] as const;
+    const turns = [compacting, resting, stopped].map(threadId => h.core.threads.startTurn(threadId, '[compact]', { kind: 'compact', automatic: true }));
+    await waitFor(() => turns.every(turn => h.core.journal.getTurn(turn.id)?.status === 'running'));
+    h.core.threads.stopTurn(stopped);
+    await waitFor(() => h.core.journal.getTurn(turns[2]!.id)?.status === 'stopped');
+    expect((await ask(h)).status).toBe(202);
+    await waitFor(() => stops === 1);
+    expect(h.core.journal.getTurn(turns[0]!.id)?.status).toBe('stopped');
+    expect(h.core.coordination.get(compacting).config.paused).toBe(false);
+    // From this core, a Stop pressed on the conversation once the restart had cut it. An older core wrote the same for its own cut.
+    h.core.coordination.pause(resting);
+    const { stopsAreUsers, ...unmarked } = h.core.journal.getSetting('restart-handoff') as { at: number; stopsAreUsers?: true };
+    expect(stopsAreUsers).toBe(true);
+    // Hours can pass before the next core starts.
+    if (older) h.core.journal.setSetting('restart-handoff', { ...unmarked, at: unmarked.at - 2 * HANDOFF.maxAgeMs });
+    if (older) h.core.journal.db.query('UPDATE turns SET finished_at = finished_at - ?').run(2 * HANDOFF.maxAgeMs);
+    client.close();
+    await exit(h);
+    restore();
+
+    next = startNext(h);
+    const { core } = next;
+    const send = (threadId: string) => core.coordination.send({ threadId, to: core.coordination.get(other).self, text: 'Is a replay running?', requestId: crypto.randomUUID() });
+    for (const threadId of [compacting, resting, stopped]) {
+      const routine = core.threads.startTurn(threadId, 'Check the replay', { kind: 'routine' });
+      await waitFor(() => core.journal.getTurn(routine.id)?.status === 'done');
+    }
+    for (const threadId of older ? [compacting, resting] : [compacting]) expect((await send(threadId)).error).toBeNull();
+    for (const threadId of older ? [stopped] : [stopped, resting]) expect(await thrown(send(threadId))).toThrow('coordination paused: this conversation was stopped');
+  } finally { restore(); await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
+});
+
 test('cut again, a resume quotes a wake its agent scheduled, and never a note of Boite\'s', async () => {
   const h = await startTestCore();
   try {

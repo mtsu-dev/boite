@@ -95,6 +95,7 @@ impl Followed {
 /// Starts a program on a desktop, and gives what follows it unless it has ended already.
 pub async fn start(
     app: &'static App,
+    thread: ThreadId,
     desktop: &Desktop,
     words: Vec<String>,
     cwd: &Path,
@@ -121,8 +122,10 @@ pub async fn start(
     } else {
         (its, args)
     };
-    let spec =
-        Spec { program, args, env: env(&desktop.env), cwd: cwd.to_string_lossy().into_owned(), ..Spec::default() };
+    // On that of the person it is there to be seen.
+    let agent = (desktop.kind != Kind::Session).then(|| thread.to_string());
+    let (env, cwd) = (env(&desktop.env), cwd.to_string_lossy().into_owned());
+    let spec = Spec { program, args, env, cwd, agent, ..Spec::default() };
     let mut followed = Followed { child: app.host.spawn(child, spec), log: Some(file), left: KEPT };
     // Whether it could be started is the first thing it says.
     let mut pid = match followed.child.next().await {

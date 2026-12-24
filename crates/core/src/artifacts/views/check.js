@@ -36,7 +36,7 @@
     parent.postMessage({ boiteCheck: 1, loaded: true }, "*");
     setTimeout(async function () {
       var value;
-      try { if (window.boiteCheck) value = await window.boiteCheck(); } catch (error) { note("check script: " + text(error)); }
+      try { if (window.boiteCheck) value = await window.boiteCheck(); } catch (error) { note("check script at " + (innerWidth - 2 * BLEED) + "px: " + (error instanceof Error ? error : text(error))); }
       var root = document.documentElement;
       parent.postMessage({ boiteCheck: 1, height: Math.ceil(Math.max(root.scrollHeight > root.clientHeight ? root.scrollHeight : 0, root.getBoundingClientRect().height)), wide: wide(), value: value }, "*");
     }, 400);

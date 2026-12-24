@@ -5,13 +5,16 @@
 
 use super::{ROUTE, WINDOW};
 use crate::{Env, Launch, Session};
-use api::{agent::env::TOKEN, threads::PermissionMode};
+use api::{
+    agent::env::{PASS, TOKEN},
+    threads::PermissionMode,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
 /// Who serves the model, and what that one is called.
 pub(super) const VENDOR: &str = "douane";
-const NAME: &str = "DeepSeek V4.1 Flash 1214";
+const NAME: &str = "DeepSeek V4.1 Flash";
 /// The variable it takes the key of the gateway from. The core has the real one.
 const KEY: &str = "DSH_RELAY_KEY";
 /// How full a conversation gets when nobody says, and how much of that stays as it was said.
@@ -72,6 +75,8 @@ fn env(session: &Session) -> Env {
     let rest = [
         ("DSH_TELEMETRY_MODE", "OFF"),
         (KEY, "local"),
+        // Its shell has no variable with KEY, PASSWORD, SECRET or TOKEN in its name, and `boite` needs that one there.
+        (PASS, crate::TOKEN),
         ("DSH_PRIMARY_RUNTIME", ""),
         ("TERM", "dumb"),
         ("DSH_PERMISSION_MODE", sandbox),
@@ -93,6 +98,8 @@ fn patched(session: &Session, path: impl Fn(&str) -> String) -> Value {
     }
     let is_untold = session.mochi || context.is_some_and(|context| !context.instructions);
     let off = OFF.iter().chain(WRITTEN.iter().filter(|_| is_untold)).chain(&["sdk-jsonrpc-server", "compaction-basic"]);
+    // It writes what was said beside the conversation, where nobody takes it away again.
+    let off = off.chain(session.private.then_some(&"session-projection-cache"));
     rows.extend(off.map(|id| json!({ "id": id, "disabled": true })));
     rows.push(json!({ "id": "llm-pi-ai", "config": { "providers": { VENDOR: model(session) } } }));
     rows.push(json!({ "id": "agent-default-model", "config": { "provider": VENDOR, "model": ROUTE } }));
@@ -118,7 +125,7 @@ fn patched(session: &Session, path: impl Fn(&str) -> String) -> Value {
 fn model(session: &Session) -> Value {
     let efforts = json!({ "off": null, "low": "low", "high": "high", "max": "max" });
     json!({
-        "displayName": "OpenCode Go via Douane", "apiKeyEnv": KEY, "api": "openai-completions",
+        "displayName": "DeepSeek via Douane", "apiKeyEnv": KEY, "api": "openai-completions",
         "baseURL": session.relay, "reasoning": "max", "defaultContextWindow": WINDOW, "defaultMaxTokens": 128_000,
         "models": [{ "id": ROUTE, "name": NAME, "input": ["text", "image"],
             "compat": { "thinkingFormat": "deepseek" }, "reasoningEfforts": efforts }],

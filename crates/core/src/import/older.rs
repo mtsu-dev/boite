@@ -37,8 +37,12 @@ const LATER: [(&str, &[(&str, &str)]); 41] = [
             ("queue_hold", "NULL"),
             ("switched", "NULL"),
             ("quiet", "0"),
-            ("stop_requested", "0"),
+            (
+                "stop_requested",
+                "EXISTS (SELECT 1 FROM settings WHERE key = 'turn-user-stop:' || id AND value = 'true')",
+            ),
             ("waited", "NULL"),
+            ("waiting_since", "NULL"),
         ],
     ),
     ("turn_requests", &[("thread_id", "NULL"), ("request_id", "NULL"), ("turn_id", "NULL")]),

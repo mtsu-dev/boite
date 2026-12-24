@@ -18,7 +18,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
 /// More pairs of lines than this are not compared.
-const PAIRS: usize = 1 << 20;
+const PAIRS: usize = 4_000_000;
 
 /// What a call did to a file.
 #[derive(Clone, Debug, PartialEq)]
@@ -328,7 +328,8 @@ mod tests {
         assert_eq!(counted("", "one\ntwo\n"), Some((2, 0)));
         assert_eq!(counted("a\nb\nc\nd\n", "a\nB\nc\nD\ne\n"), Some((3, 2)));
         assert_eq!(counted("same\n", "same\n"), Some((0, 0)));
-        let far = |word: &str| (0..1100).map(|at| format!("{word} {at}\n")).collect::<String>();
-        assert_eq!(counted(&far("old"), &far("new")), None);
+        let far = |word: &str, lines| (0..lines).map(|at| format!("{word} {at}\n")).collect::<String>();
+        assert_eq!(counted(&far("old", 2000), &far("new", 2000)), Some((2000, 2000)));
+        assert_eq!(counted(&far("old", 2001), &far("new", 2001)), None);
     }
 }

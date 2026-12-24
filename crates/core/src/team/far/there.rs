@@ -20,9 +20,9 @@ use crate::{
     router::Ctx,
     store::{Db, Document, Row, Tx, View},
     team::{
-        asking::{is_open, made},
+        asking::made,
         chosen::{self, Chosen},
-        spawn::{Wanted, may_spawn},
+        spawn::{Wanted, is_open, may_spawn},
     },
     titles, token, turns, words,
     workflows::StepOf,
@@ -287,7 +287,7 @@ pub async fn say(ctx: Ctx, away: Away, asked: SendParams) -> Result<Letter> {
         if from.archived {
             refuse!("delegation messages require unarchived threads");
         }
-        is_open(tx, root)?;
+        is_open(tx, tx.caller, root)?;
         let to = away.member(tx)?;
         let now = tx.now;
         let away = tx.edit(away.id(), |away: &mut Away| away.seq = next(now, away.seq))?;

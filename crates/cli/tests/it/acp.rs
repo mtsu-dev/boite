@@ -3,7 +3,9 @@
 #[cfg(unix)]
 mod antigravity;
 #[cfg(unix)]
-mod fakes;
+pub mod fakes;
+#[cfg(unix)]
+mod known;
 #[cfg(unix)]
 mod levels;
 #[cfg(unix)]

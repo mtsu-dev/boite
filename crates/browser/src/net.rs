@@ -59,12 +59,15 @@ struct Call {
 
 pub type Headers = BTreeMap<String, String>;
 
+// The desktop app passes on only what is used of each request, so most of these can be missing.
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Asked {
     request_id: String,
-    r#type: Option<String>,
-    #[serde(rename = "documentURL")]
+    #[serde(default)]
+    r#type: String,
+    #[serde(rename = "documentURL", default)]
     page: String,
     request: Request,
     redirect_response: Option<Response>,
@@ -74,7 +77,9 @@ struct Asked {
 #[serde(rename_all = "camelCase")]
 struct Request {
     url: String,
+    #[serde(default)]
     method: String,
+    #[serde(default)]
     headers: Headers,
     post_data: Option<String>,
     #[serde(default)]
@@ -87,6 +92,7 @@ struct Request {
 #[serde(rename_all = "camelCase")]
 struct Answered {
     request_id: String,
+    #[serde(default)]
     r#type: String,
     response: Response,
 }
@@ -94,11 +100,14 @@ struct Answered {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Response {
+    #[serde(default)]
     url: String,
     status: u16,
     #[serde(default)]
     status_text: String,
+    #[serde(default)]
     mime_type: String,
+    #[serde(default)]
     headers: Headers,
 }
 
@@ -157,7 +166,7 @@ impl Calls {
     }
 
     fn asked(&mut self, asked: Asked) {
-        let Asked { request_id, r#type: Some(kind), page, request, redirect_response } = asked else { return };
+        let Asked { request_id, r#type: kind, page, request, redirect_response } = asked;
         // The address of a file that is written in the page can weigh megabytes, and names no server.
         if !request.url.starts_with("data:") && !request.url.starts_with("blob:") {
             // One that is sent on keeps its number: its new address decides.
@@ -251,5 +260,53 @@ impl Calls {
 
     pub(crate) fn forget(&mut self) {
         self.list.retain(|call| !call.ended);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::Wire;
+    use serde_json::{Value, json};
+    use tokio::sync::mpsc::unbounded_channel;
+
+    /// What `compactPageEvent` of the desktop app passes on.
+    #[test]
+    fn a_page_of_the_desktop_app_says_what_failed() {
+        let (root, mut events) = Wire::new(unbounded_channel().0).session("");
+        let mut page = Page::default();
+        let mut hear = |name: &str, params: Value| {
+            root.hear(&json!({ "method": format!("Network.{name}"), "params": params }).to_string());
+            page.hear_call(&events.try_recv().unwrap()).unwrap();
+        };
+        let script = |request| json!({ "url": request, "isSameSite": true });
+        hear("requestWillBeSent", json!({ "requestId": "1", "request": { "url": "https://a.dev/photo.png" } }));
+        hear(
+            "responseReceived",
+            json!({ "requestId": "1", "response": { "status": 404, "url": "https://a.dev/photo.png" } }),
+        );
+        hear(
+            "requestWillBeSent",
+            json!({ "requestId": "2", "type": "Script", "request": script("https://a.dev/app.js") }),
+        );
+        hear(
+            "responseReceived",
+            json!({ "requestId": "2", "type": "Script", "response": { "status": 500, "url": "https://a.dev/app.js" } }),
+        );
+        let asked = |url: &str| {
+            json!({
+                "requestId": "3", "type": "Fetch", "documentURL": "https://a.dev/",
+                "request": { "url": url, "method": "GET", "headers": {}, "hasPostData": false },
+            })
+        };
+        hear("requestWillBeSent", asked("https://a.dev/old"));
+        let mut sent_on = asked("https://a.dev/new");
+        sent_on["redirectResponse"] = json!({ "status": 302, "headers": {}, "mimeType": "" });
+        hear("requestWillBeSent", sent_on);
+        assert_eq!(page.failed_scripts, 1);
+        let failed: Vec<_> = page.complaints.iter().filter_map(|complaint| complaint.url.as_deref()).collect();
+        assert_eq!(failed, ["https://a.dev/photo.png", "https://a.dev/app.js"]);
+        let calls: Vec<_> = page.calls.told(None).into_iter().map(|call| (call.url, call.status)).collect();
+        assert_eq!(calls, [("https://a.dev/old".into(), Some(302)), ("https://a.dev/new".into(), None)]);
     }
 }

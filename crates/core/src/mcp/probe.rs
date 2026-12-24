@@ -87,7 +87,14 @@ async fn attempt(
         }
     };
     let ear: Ear = Arc::new(|message| super::session::deaf(&message));
-    let to = Target { server, own: app.mcp.safe.of(&server.id), folder: &folder, grace: Duration::ZERO, env: None };
+    let to = Target {
+        server,
+        own: app.mcp.safe.of(&server.id),
+        folder: &folder,
+        grace: Duration::ZERO,
+        env: None,
+        agent: None,
+    };
     let link = Link::open(app, to, greeting(VERSIONS[0]), ear).await?;
     let tools = link.all("tools/list", "tools").await?;
     Ok((link.about.clone(), tools))

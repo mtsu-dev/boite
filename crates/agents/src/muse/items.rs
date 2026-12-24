@@ -6,6 +6,7 @@ use crate::{
     read::{list, string, text},
 };
 use api::{
+    logs::Level,
     messages::{Part, Tool, ToolStatus, Trigger},
     threads::Phase,
 };
@@ -120,6 +121,9 @@ impl Muse {
         if self.state == State::Compacting {
             self.compacted(outcome, shown, out);
         } else {
+            if let Outcome::Failed { message, .. } = outcome {
+                out.event(Event::Log(Level::Warn, format!("muse: the automatic compaction failed: {message}")));
+            }
             out.events.extend(shown.map(Event::part));
         }
     }

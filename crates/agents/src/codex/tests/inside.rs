@@ -77,6 +77,7 @@ fn an_agent_is_kept_while_it_works() {
         keep(&mut working, &started);
         assert_eq!(working["a"], "/x");
     }
-    let codex = Codex { agents: working, ..Codex::default() };
-    assert_eq!(codex.lost(), ["subagent: /x"]);
+    let commands = BTreeMap::from([("c".into(), "npm run dev".into())]);
+    let codex = Codex { agents: working, turn: Turn { commands, ..Turn::default() }, ..Codex::default() };
+    assert_eq!(codex.lost(), ["npm run dev", "subagent: /x"]);
 }

@@ -68,6 +68,20 @@ async fn a_fork_from_a_side_question_has_all_that_was_said_before_it() {
     core.stop().await;
 }
 
+/// Its agent has no tools, so nothing long is left for it to look up.
+#[tokio::test]
+async fn a_side_question_goes_with_the_whole_of_a_long_output() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let output = "long-".repeat(4_000);
+    core.turn(id, &format!("/tool /aside {output}end")).await;
+    core.call::<AskAside>(aside(id, "one", "Which?")).await;
+    let answer = core.hear::<AsideAnswered>(|_| true).await.answer.unwrap();
+    assert!(answer.starts_with(&output) && answer.ends_with("end"), "{} bytes", answer.len());
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_side_question_can_fail_or_be_cancelled() {
     let folder = Folder::new();

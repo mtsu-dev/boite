@@ -190,11 +190,36 @@ async fn a_page_at_rest_is_shown_at_each_size_it_is_given() {
     panel.until(|page| (page.width, page.sizing) == (500, browser::Sizing::Fit)).await;
     for _ in 0..4 {
         // The agent sees it as a telephone does, then gives it back to the panel.
-        act(&core, thread, json!({ "kind": "preset", "preset": "iphone-15-pro" })).await.unwrap();
+        let told = act(&core, thread, json!({ "kind": "preset", "preset": "iphone-15-pro" })).await.unwrap().value;
+        assert_eq!(told, Some(json!({ "ok": true, "width": 393, "height": 852 })));
         panel.until(|page| (page.width, page.sizing) == (393, browser::Sizing::Pinned)).await;
         act(&core, thread, json!({ "kind": "reset-viewport" })).await.unwrap();
         panel.until(|page| (page.width, page.sizing) == (500, browser::Sizing::Free)).await;
     }
+    core.stop().await;
+}
+
+/// Or it would show the last picture of the page for ever.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_panel_comes_again_to_a_page_whose_process_was_killed() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/second", serve()) })).await.unwrap();
+    let mut panel = Panel::open(&core, thread, 640).await;
+    let pages = format!("type=renderer.*user-data-dir={}/", folder.data().display());
+    assert!(std::process::Command::new("pkill").args(["-9", "-f", &pages]).status().unwrap().success());
+    let ends = async {
+        loop {
+            let frame = panel.socket.next().await.expect("it says why it ends");
+            if frame.opcode() == OpCode::Close {
+                break frame.close_code().map(u16::from);
+            }
+        }
+    };
+    assert_eq!(timeout(PATIENCE, ends).await.expect("the pictures end"), Some(1012));
+    assert_eq!(Panel::open(&core, thread, 640).await.page.title, "Second");
     core.stop().await;
 }
 

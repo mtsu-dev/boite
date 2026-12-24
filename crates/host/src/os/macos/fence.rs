@@ -2,7 +2,7 @@
 
 use super::super::{
     Fence, Fenced,
-    grants::{Grants, told},
+    grants::{Grants, openssl, told},
 };
 use serde_json::json;
 use std::path::Path;
@@ -31,7 +31,5 @@ pub fn fence(fence: &Fence) -> Result<Fenced, String> {
     ];
     let mut args = vec!["-p".into(), rules.join("\n"), fence.program.clone()];
     args.extend(fence.args.iter().cloned());
-    // Node reads the settings of OpenSSL before it runs anything, and stops when it may not.
-    let env = vec![("OPENSSL_CONF".into(), Some("/dev/null".into()))];
-    Ok(Fenced { program: "/usr/bin/sandbox-exec".into(), args, env })
+    Ok(Fenced { program: "/usr/bin/sandbox-exec".into(), args, env: openssl() })
 }

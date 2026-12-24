@@ -37,7 +37,7 @@ use crate::{
     router::Routes,
     settings, speech,
     store::Tx,
-    tickets, token, turns, update,
+    terminals, tickets, token, transcripts, turns, update,
 };
 use answers::too_old;
 use anyhow::{Context, Result};
@@ -50,7 +50,7 @@ use host::Wish;
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CONTENT_TYPE, HeaderValue, ORIGIN, VARY},
+    header::{ALLOW, HeaderValue},
     server::conn::http1,
     service::service_fn,
 };
@@ -108,6 +108,9 @@ impl Ending {
         matches!(self, Self::All | Self::Stop)
     }
 }
+
+/// How long the host may take to end with all that it runs. It gives every child two seconds.
+const HOST_ENDS_WITHIN: Duration = Duration::from_secs(10);
 
 /// Ends the core only if no agent works.
 const IF_IDLE: &str = "/shutdown-if-idle";
@@ -177,7 +180,8 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let last = fs::read(&record).ok().and_then(|text| serde_json::from_slice::<Record>(&text).ok());
     // Until this ends.
     let _lock = Lock::take(dir, last.as_ref().map(|last| last.pid)).await?;
-    let listener = reach::listen(&start, last.as_ref().map(|last| last.port)).await?;
+    let before = last.as_ref().map(|last| last.port);
+    let listener = reach::listen(&start, before).await?;
     let address = listener.local_addr()?;
     let mut written = Record {
         host: address.ip().to_string(),
@@ -210,18 +214,24 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     written.write(&record)?;
     // Whatever fails before this, a new core gives the place back.
     update::settle(app).map_err(Error::into_anyhow)?;
+    // The host says nothing before this.
+    terminals::are_back(app).await;
     let chosen = env::var_os("BOITE_UI_DIR").filter(|ui| !ui.is_empty());
     let ui = chosen.map_or_else(|| program.with_file_name("ui"), PathBuf::from);
     let server: &'static Server = Box::leak(Box::new(Server { app, token, info, ui, strangers: Strangers::new() }));
     log!(Info, "Boite {} started on {address}, process {}", server.info.version, server.info.pid);
+    // The phones look for it where it was.
+    if let Some(before) = before.filter(|before| start.port.is_none() && *before != written.port) {
+        log!("port {before} of the previous run is taken, listening on {}", written.port);
+    }
     // Whoever started it may have stopped listening.
     let _ = writeln!(io::stdout(), "boite-core ready {}", app.url);
     let here = Listening::open(server, listener, Door::Everybody);
     tokio::spawn(reach::follow(server, host.is_some()));
     let ending = server.ended().await;
-    // Whoever asks twice does not want to wait.
+    // Whoever asks twice does not want to wait. A terminal that closes asks for nothing.
     tokio::spawn(async {
-        host::told_to_end().await;
+        while host::told_to_end().await == Wish::Gone {}
         process::exit(1);
     });
     close(app, ending, here).await;
@@ -238,7 +248,7 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     drafts::ready::close(app).await;
     app.hub.lock().close();
     app.secrets.wipe();
-    turns::leave(app, ending);
+    turns::leave(app, ending).await;
     if ending.is_whole() {
         incognito::forget_all(app);
         // Before anything ends: whoever waits for an agent or a command takes its end for a failure of that one.
@@ -249,9 +259,14 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     desktop::computer::close(app).await;
     turns::close_copies(app);
     if ending.is_whole() {
-        app.host.stop().await;
+        // A child that not even a kill ends, on a folder that no longer answers, would keep this one and its lock.
+        if timeout(HOST_ENDS_WITHIN, app.host.stop()).await.is_err() {
+            log!(Warn, "the host did not end in time");
+        }
         let _ = incognito::erase_all(app).await;
     }
+    // The agents that had it are gone by now.
+    transcripts::erase(app).await;
     // Every connection holds on to this until it said goodbye.
     let _ = tokio::join!(timeout(Duration::from_secs(1), app.ending.closed()), app.telemetry.close());
     drop(here);
@@ -271,7 +286,7 @@ impl Server {
         tokio::select! {
             Ok(ending) = ending.wait_for(Option::is_some) => ending.unwrap_or(Ending::All),
             wish = host::told_to_end() => match wish {
-                Wish::Close => Ending::All,
+                Wish::Close | Wish::Gone => Ending::All,
                 Wish::Stop => Ending::Stop,
                 Wish::Restart => Ending::Core,
             },
@@ -338,19 +353,10 @@ impl Server {
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
             (&Method::POST, path) if path.starts_with(gateway::dsh::DOOR) => self.dsh(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
-                let headers = request.headers();
-                let Some(mut answer) = tickets::answer(self.app, &path[tickets::ROUTE.len()..], headers).await else {
-                    return too_old();
-                };
-                let is_picture = |kind: &HeaderValue| kind.as_bytes().starts_with(b"image/");
-                if answer.status().is_success() && answer.headers().get(CONTENT_TYPE).is_some_and(is_picture) {
-                    // A page of the owner on another address copies its pixels. Without one, the answer is another.
-                    answer.headers_mut().append(VARY, HeaderValue::from_static("Origin"));
-                    if let Some(page) = headers.get(ORIGIN).filter(|_| self.trusts(headers)) {
-                        answer.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, page.clone());
-                    }
+                match tickets::answer(self.app, &path[tickets::ROUTE.len()..], request.headers()).await {
+                    Some(answer) => self.readable(request.headers(), answer),
+                    None => too_old(),
                 }
-                answer
             }
             (&Method::GET, path) if path.starts_with(views::ROUTE) => {
                 let is_packed = assets::reads(request.headers(), "gzip");

@@ -78,7 +78,7 @@ pub(super) async fn remove(app: &'static App, it: &Settled<'_>, late: impl Fn() 
     }
     // Before anybody is asked: a turn that begins from here on waits, and one that began is seen.
     let _leaving = Leaving::new(app, &one.key);
-    vacant(app, project, one, it.giving)?;
+    vacant(app, project, one, it.giving).await?;
     late()?;
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
     let (own, aside) = aside(&one.path)?;
@@ -96,7 +96,7 @@ pub(super) async fn remove(app: &'static App, it: &Settled<'_>, late: impl Fn() 
     }
     let cleared = async {
         // Whoever began in it a moment ago is known by now, and its folder comes back.
-        vacant(app, project, one, it.giving)?;
+        vacant(app, project, one, it.giving).await?;
         let at = Git::at(&aside);
         let is_on =
             at.ask(["symbolic-ref", "--quiet", "HEAD"]).await?.is_some_and(|on| on == format!("refs/heads/{branch}"));

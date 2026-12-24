@@ -29,14 +29,17 @@ mod stop;
 mod switched;
 mod warm;
 
-pub use after::{is_after_error, not_woken, was_accident};
+pub use after::{Cause, TRIES, is_after_error, not_woken, was_accident};
 use after::{review_loss, work_lost, work_replaced};
 pub use ahead::{Ahead, changed, show};
-pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
+pub use alone::{
+    add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake, woke,
+};
 pub use begin::{begin_waiting, let_go, pump, says_loss};
+use check::refuse_second;
 pub use check::{check, check_images, refusal, sees};
 pub use clock::{rest, stand};
-pub use compact::{MARGIN, due as compact_if_full, in_words};
+pub use compact::{MARGIN, due as compact_if_full, in_words, needs_list};
 pub use copies::{Copies, close as close_copies};
 pub use ends::{Again, End};
 pub use left::{Saved, Until, begin_anew, can_come_back, moves, session as session_of, take_over as sessions_left};
@@ -51,7 +54,7 @@ pub use requests::{
     REPEATED, content, forget_requests, made, made_saying, remember, remember_in, remember_saying, request_in, reused,
 };
 pub use restart::{ABSENCE, Arrival, UPDATED, came_in, leave, recover};
-pub use resume::{due, forget_session, give_up, lose_session, resume as resume_failed, stated, take_up};
+pub use resume::{due, forget_session, give_up, is_taken_up, lose_session, resume as resume_failed, stated, take_up};
 pub use run::Run;
 pub use session::prepared::{self, Prepared};
 pub use session::{Sessions, cut, expel, lost, review};
@@ -62,7 +65,7 @@ use crate::{
     App, Caller, accounts, agent,
     attachments::{for_agent, refuse_named, settle},
     contacts,
-    error::{Error, Result, refuse},
+    error::{Result, refuse},
     goals, messages, moves, origin, providers, references,
     router::Routes,
     secrets::pastes,
@@ -85,7 +88,8 @@ use api::{
     },
 };
 use begin::{opening, prepare, queue, started};
-use serde_json::{Value, json};
+use serde_json::Value;
+use tokio::runtime::Handle;
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -105,7 +109,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     let ready = |app: &'static App, asked: &mut StartParams| {
         refuse_named(app, asked.thread_id, &asked.attachments)?;
-        providers::known(app, asked.thread_id)?;
+        Handle::current().block_on(providers::known(app, asked.thread_id))?;
         worktrees::present(app, asked.thread_id)?;
         settle(app, &mut asked.attachments, &asked.attachment_ids)?;
         contacts::check_files(app, asked.thread_id, &asked.attachments)
@@ -140,11 +144,7 @@ fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     team::back(tx, thread_id)?;
     let thread = tx.get::<Thread>(thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
-    if !is_free(tx, thread_id)? {
-        let row = threads::row(tx, &thread)?;
-        let data = json!({ "threadId": thread_id, "reason": "turn-in-flight", "thread": row });
-        return Err(Error::Because("this thread already has an in-flight turn".into(), data));
-    }
+    refuse_second(tx, &thread)?;
     accounts::check_login(tx, thread.account_id)?;
     start(tx, asked)
 }

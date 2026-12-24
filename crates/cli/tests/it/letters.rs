@@ -1,16 +1,17 @@
 //! What the agent of a conversation is told by others: every letter once, whatever it does and whatever the core does.
 
 use crate::{
-    core::{Core, Folder, git, repository, words},
+    core::{Core, Folder, commands, git, repository, soon, words},
     mochis::born_beside,
     team::{alone, spawn, spawn_with},
 };
 use api::{
-    ThreadId, letters,
+    ThreadId,
+    letters::{self, LetterStatus},
     messages::{Role, Started},
     permissions, talk, team,
     threads::{Phase, ProgressChanged},
-    turns::{Finished, Operation, TurnStatus},
+    turns::{Finished, Operation, Stop, TurnStatus},
 };
 use serde_json::{Value, json};
 
@@ -132,6 +133,48 @@ async fn a_letter_of_a_mochi_that_is_sent_again_is_the_same_one() {
     assert_ne!(core.ask::<talk::Send>(asked("another one", "Is it dry?")).await.id, first.id);
     let why = core.refused::<talk::Send>(asked("the same one", "Is it wet?")).await.message;
     assert!(why.contains("already used for different content"), "{why}");
+}
+
+/// One that reads "uncertain" sends its letter again.
+#[tokio::test]
+async fn a_letter_that_a_free_agent_begins_with_at_once_arrived() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [writer, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    let child = spawn(&core, writer, "it is here").await;
+    core.hear::<Finished>(|event| event.0.thread_id == writer).await;
+    let mut stands = vec![];
+    for reader in [other, child] {
+        let told = crate::talk::said(&mut core, writer, &commands([format!("send {reader} Is it dry?")])).await;
+        let said = told.lines().filter(|line| line.starts_with("status: ") || line.starts_with("error: "));
+        stands.extend(said.map(String::from));
+    }
+    assert_eq!(stands, ["status: received"; 2]);
+    core.stop().await;
+}
+
+/// Whoever did not get the answer asks once more. Only of a turn that was cut can nobody say whether it read them.
+#[tokio::test]
+async fn a_letter_that_is_sent_again_while_it_is_read_arrived() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [writer, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    let child = spawn(&core, writer, "it is here").await;
+    core.hear::<Finished>(|event| event.0.thread_id == writer).await;
+    let text = "Is it dry? [sleep:60000]";
+    let to = json!({ "coreId": letters::HERE, "threadId": other });
+    let to_other = json!({ "threadId": writer, "to": to, "text": text, "requestId": "other" });
+    let to_child = json!({ "threadId": writer, "toThreadId": child, "text": text, "requestId": "child" });
+    let sent = async || {
+        let other = core.ask::<talk::Send>(to_other.clone()).await.status;
+        [other, core.ask::<team::Send>(to_child.clone()).await.status]
+    };
+    assert_eq!([sent().await, sent().await], [[LetterStatus::Received; 2]; 2]);
+    for reader in [other, child] {
+        assert!(core.ask::<Stop>(json!({ "threadId": reader })).await.stopped);
+    }
+    soon("nobody can say whether they were read", async || sent().await == [LetterStatus::Uncertain; 2]).await;
+    core.stop().await;
 }
 
 /// How the messages of a conversation follow each other: who wrote each, and what.

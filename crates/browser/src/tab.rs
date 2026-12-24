@@ -5,7 +5,7 @@ use crate::{
     console::{Shows, holds_documents},
     dialogs::Answers,
     hears::{prepare, say},
-    kit::{Evaluated, Frame},
+    kit::{Frame, given},
     masks::is_address,
     net::Calls,
     passkeys::{Asks, hold},
@@ -38,7 +38,7 @@ use tokio::{
 };
 
 /// What a page complained of last, for whoever asks.
-const COMPLAINTS: usize = 100;
+const COMPLAINTS: usize = 200;
 const PAST: usize = 100;
 
 pub struct Tab {
@@ -210,7 +210,7 @@ impl Tab {
             // The app says each title of its views.
             tokio::spawn(tab.clone().titles());
         }
-        prepare(&tab.session);
+        prepare(&tab.session, false);
         tokio::spawn(tab.clone().follow(events));
         tokio::spawn(tab.clone().follow_console(shown));
         tab
@@ -255,11 +255,16 @@ impl Tab {
 
     /// Runs a script as one of the page's own.
     pub async fn evaluate<T: DeserializeOwned>(&self, expression: &str) -> Result<T> {
+        let answer = self.given(expression).await?.unwrap_or_default();
+        serde_json::from_value(answer).context("the script gave something else")
+    }
+
+    /// What a script gives, none for `undefined`.
+    pub async fn given(&self, expression: &str) -> Result<Option<Value>> {
         let asked = json!({
             "expression": expression, "awaitPromise": true, "returnByValue": true, "userGesture": true,
         });
-        let answer: Evaluated = self.session.ask("Runtime.evaluate", asked).await?;
-        serde_json::from_value(answer.read()?.value()).context("the script gave something else")
+        Ok(given(&self.session, asked).await?.read()?.given())
     }
 
     /// Has the page measure as much as this, or as its window, by the will of somebody.

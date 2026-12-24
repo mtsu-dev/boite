@@ -13,6 +13,8 @@ use std::collections::HashSet;
 
 /// Between two frames on the canvas.
 pub const GAP: f64 = 64.0;
+/// How long the title of a design may be.
+pub const NAME: usize = 160;
 /// How long the title of a frame may be.
 pub const TITLE: usize = 120;
 const SIDES: (f64, f64) = (120.0, 8000.0);
@@ -23,7 +25,7 @@ pub fn new(title: String, kind: Origin, origin: Option<String>) -> Document {
     Document {
         version: 1,
         slug: String::new(),
-        title: words::start(&title, 160),
+        title: words::start(&title, NAME),
         description: None,
         tokens_file: "tokens.css".into(),
         frames: vec![],
@@ -91,7 +93,7 @@ fn is_value(value: &str) -> bool {
     value.chars().count() <= 200 && !value.contains([';', '{', '}']) && !value.to_ascii_lowercase().contains("</style")
 }
 
-fn is_text(text: &str, most: usize) -> bool {
+pub fn is_text(text: &str, most: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= most
 }
 
@@ -106,7 +108,7 @@ pub fn check(design: &Document) -> Result<()> {
     if !is_slug(&design.slug) {
         refuse!("design.slug: expected small letters, digits, - and _");
     }
-    if !is_text(&design.title, 160) || !at_most(design.description.as_ref(), 2000) {
+    if !is_text(&design.title, NAME) || !at_most(design.description.as_ref(), 2000) {
         refuse!("design.title: expected 1 to 160 characters, and 2000 at most for design.description");
     }
     if !is_path(&design.tokens_file) {

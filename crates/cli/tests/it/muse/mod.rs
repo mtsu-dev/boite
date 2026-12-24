@@ -7,7 +7,7 @@ use api::{
     AccountId, Empty,
     accounts::{self, AccountStatus, Login, LoginState},
     composer::Prepare,
-    messages::Part,
+    messages::{Decision, Part},
     permissions,
     projects::Drafts,
     providers::{Probe, ProbeParams},
@@ -31,7 +31,8 @@ fn install(folder: &Folder, release: &str, text: &str) {
     fs::write(bin.join(".muse-version"), format!("{release}\n")).unwrap();
 }
 
-/// `muse serve`, for one conversation. A prompt that ends in `write` asks first, one in `wait` waits to be stopped.
+/// `muse serve`, for one conversation. A prompt that ends in `write` asks first, one in `rule` asks for what
+/// a rule then allows, one in `wait` waits to be stopped.
 const HOST: &str = r#"
 if [ "$1" = login ]; then
     echo "Open https://muse.example/device?code=AB-12"
@@ -66,6 +67,12 @@ while read -r line; do
                         "availableChoices":[{"choiceId":"yes","decision":"approved","scope":"once"}],
                         "subject":{"kind":"fileAccess","path":"a.txt","access":"write"}' | tr -d '\n'
                     echo ;;
+                *'rule"'*)
+                    note approval/requested '"approvalId":"r","currentRequirementId":{"sourceIndex":0},"availableChoices":[],
+                        "subject":{"kind":"shell","command":"ls"}' | tr -d '\n'
+                    echo
+                    note approval/resolved '"approvalId":"r","decision":"approvedForSession"'
+                    speak 1 "Allowed."; finish completed ;;
                 *'wait"'*) speak 1 "I wait." ;;
                 *) speak 1 "Fine."; finish completed ;;
             esac ;;
@@ -147,6 +154,15 @@ async fn the_whole_way_with_a_muse_of_this_test() {
         panic!("{shown:?}")
     };
     assert_eq!((&*first.text, &*call.name, &*last.text), ("I ask.", "write_file", "Written."));
+
+    let turn = core.prompt(thread.id, "rule").await;
+    core.done(turn.id).await;
+    let shown = core.parts(thread.id).await;
+    let by_rule = shown.iter().rev().find_map(|part| match part {
+        Part::Permission { decision, unanswered, .. } => Some((*decision, *unanswered)),
+        _ => None,
+    });
+    assert_eq!(by_rule, Some((Some(Decision::Allow), None)), "{shown:?}");
 
     let turn = core.prompt(thread.id, "wait").await;
     core.writes().await;

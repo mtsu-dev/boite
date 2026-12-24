@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
+    io::{self, ErrorKind},
     path::PathBuf,
     process::Output,
     time::{Duration, Instant},
@@ -190,7 +191,10 @@ impl Git {
             Err(_) if took >= self.limit => {
                 refuse!("git {} did not answer within {} s", subcommand(&args), self.limit.as_secs())
             }
-            Err(error) if self.cwd.is_dir() => Err(error.into()),
+            Err(error) if self.cwd.is_dir() => match error.downcast_ref::<io::Error>().map(io::Error::kind) {
+                Some(ErrorKind::NotFound) => refuse!("git did not start ({error:#}): install it, or put it on PATH"),
+                _ => Err(error.into()),
+            },
             // A program that starts in a folder that is gone fails as one that is not installed.
             Err(_) => {
                 let folder = self.cwd.display();
@@ -259,9 +263,9 @@ impl Git {
         Ok(output.status.success().then(|| line(&output.stdout)))
     }
 
-    /// Whether something in it is committed nowhere.
+    /// Whether something in it is committed nowhere. A person may have told git to say nothing of new files.
     pub async fn is_dirty(&self) -> Result<bool> {
-        Ok(!self.run(["status", "--porcelain", "-z"]).await?.is_empty())
+        Ok(!self.run(["status", "--porcelain", "-z", "--untracked-files=normal"]).await?.is_empty())
     }
 
     /// The same, or something that git was told to leave out of what it says: it removes that without a word.

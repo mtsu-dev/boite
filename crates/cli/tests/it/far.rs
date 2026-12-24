@@ -6,15 +6,15 @@ mod projects;
 mod steps;
 
 use crate::{
-    core::{Core, Folder, PIXEL, words},
+    core::{Core, Folder, PIXEL, holds, repository, slow_look, words},
     group::{AsItIs, join},
-    team::{alone, only_echo},
+    team::{alone, only_echo, spawn},
 };
 use api::{
     ThreadId,
     agent::{self, SpawnThread},
     messages::{Message, Role},
-    providers, questions,
+    moves, providers, questions,
     settings::{self, SettingAsk},
     talk,
     team::{self, Child, Need},
@@ -24,7 +24,7 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64};
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 /// A conversation of one machine, and the other machine of its group, which lets this one have work done there.
 pub struct Far {
@@ -187,11 +187,66 @@ async fn a_machine_that_did_not_change_yet_has_a_child_here() {
     live(far(shipped, alone(&folders[1]).await, &folders).await).await;
 }
 
+/// Its machine says that its turn is over before it knows what became of the worktree.
+#[tokio::test]
+async fn a_result_waits_for_a_worktree_on_another_machine() {
+    let folders = [Folder::new(), Folder::new()];
+    let project = repository(&folders[1]);
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let mut task = it.task("/allow rest\n/say the one apart");
+    task["worktree"] = json!(true);
+    let apart = id(&it.near.ask::<team::Spawn>(task).await);
+    let parent = it.parent;
+    let asks = it.child(apart, |child| !child.needs_input.is_empty()).await;
+    let Need::Permission { id: asked, .. } = &asks.needs_input[0] else { panic!("{:?}", asks.needs_input) };
+    let seen = slow_look(&project, Path::new(&it.far.row(apart).await.cwd));
+    it.far.allow(asked.parse().unwrap()).await;
+    it.child(apart, is_over).await;
+    let quick = spawn(&it.near, parent, "the quick one").await;
+    it.near.hear::<Finished>(|event| event.0.thread_id == quick).await;
+    assert_eq!(it.told("the quick one").await, 1);
+    assert!(it.near.messages(parent).await.is_empty(), "it waits for the other one");
+
+    fs::write(seen, "").unwrap();
+    it.near.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    holds(&it.near.last_words(parent).await, &["the quick one", "the one apart"]);
+}
+
+/// The branch it names is in no repository here.
+#[tokio::test]
+async fn a_parent_reads_on_which_machine_the_work_is() {
+    let folders = [Folder::new(), Folder::new()];
+    folders.iter().for_each(|folder| drop(repository(folder)));
+    let names = ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"];
+    let there = Core::start_with(&folders[1], names.map(|name| (name, "ada@example.com".to_string()))).await;
+    only_echo(&there).await;
+    let mut it = far(alone(&folders[0]).await, there, &folders).await;
+    it.let_in().await;
+    let mut task = it.task("/told the gate\n/run git commit --allow-empty -q -m kept");
+    task["worktree"] = json!(true);
+    let child = id(&it.near.ask::<team::Spawn>(task).await);
+    while it.told(", where the branch stays.").await != 1 {
+        let parent = it.parent;
+        it.near.hear::<team::Changed>(|event| event.thread_id == parent).await;
+    }
+    // It is told what it is with its task, and by its instructions.
+    let mut answers = it.far.messages(child).await.into_iter().filter(|message| message.head.role == Role::Assistant);
+    let told = words(&answers.next().unwrap().parts);
+    let role = format!("You are a Boite subagent for parent agent {} on ", it.parent);
+    assert_eq!(
+        (told.matches(&role).count(), told.matches("the branch stays on this machine").count()),
+        (2, 2),
+        "{told}"
+    );
+}
+
 /// An agent starts a conversation there that is no child, and hears its first answer.
 #[tokio::test]
 async fn a_conversation_is_started_on_another_machine() {
     let folders = [Folder::new(), Folder::new()];
-    folders.iter().for_each(|folder| folder.offers("swift", &["one"]));
+    folders[0].offers("swift", &["one", "other"]);
+    folders[1].offers("swift", &["one"]);
     let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
     for core in [&it.near, &it.far] {
         core.ask::<settings::Set>(json!({ "coordinationReach": "group" })).await;
@@ -219,6 +274,13 @@ async fn a_conversation_is_started_on_another_machine() {
     assert_eq!(notes, 1);
     let brief = it.far.open(id).await.to_string();
     assert!(brief.contains("another machine of the user's"), "{brief}");
+
+    // The other machine does not have what this one works on now.
+    it.near.change(it.parent, json!({ "model": "other" })).await;
+    let new = json!({ "threadId": it.parent, "project": "project", "prompt": "The shed is red", "requestId": "2",
+                      "machine": it.machine });
+    let started = it.near.ask::<SpawnThread>(new).await.thread.read().unwrap();
+    assert_eq!((started.provider_id.as_str(), started.model.as_deref()), ("swift", Some("one")));
 }
 
 /// Whatever is off at whatever moment, there is one child for one request, and its parent hears each thing once.
@@ -301,6 +363,27 @@ async fn a_child_from_another_machine_is_a_child_here() {
     assert_eq!(folders[0].journal().execute(many, []).unwrap(), 100);
     it.near = Core::start(&folders[0]).await;
     it.near.ask::<team::Send>(words("last")).await;
+}
+
+/// What a child finds comes back to where its parent was, so neither of them goes to another machine meanwhile.
+#[tokio::test]
+async fn nobody_moves_a_child_or_what_waits_for_one() {
+    let folders = [Folder::new(), Folder::new()];
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let child = it.spawn("/allow rest").await;
+    it.child(child, |child| !child.needs_input.is_empty()).await;
+    let why = it.far.refused::<moves::Machines>(json!({ "threadId": child })).await.message;
+    assert!(why.contains("Only an active project conversation"), "{why}");
+
+    let to = json!({ "threadId": it.parent, "coreId": it.machine, "projectId": "any" });
+    let asked = it.near.ask::<moves::ToMachine>(to).await;
+    let mut moved = json!(asked.read().unwrap().machine_move);
+    while moved["status"] == "waiting" {
+        it.near.hear::<threads::Updated>(|event| event.0.read().unwrap().id == it.parent).await;
+        moved = it.near.open(it.parent).await["machineMove"].take();
+    }
+    assert!(moved["reason"].as_str().unwrap().contains("Stop the background work, subagents"), "{moved}");
 }
 
 /// Nobody hears of what a private conversation has done, wherever it has it done. What it had done stays when it leaves.

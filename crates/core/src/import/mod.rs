@@ -16,6 +16,7 @@ mod again;
 mod agents;
 mod archive;
 mod beside;
+mod both;
 mod coming;
 mod contacts;
 mod disk;
@@ -42,6 +43,7 @@ mod trash;
 
 pub use coming::{Coming, holds, is_coming};
 pub use machine::keys;
+pub use marks::is_beside;
 pub use since::{Kind, Since};
 pub use trash::{complete, wake};
 
@@ -52,7 +54,7 @@ use crate::{
     projects, speech, turns,
 };
 use api::{AccountId, ProjectId, ThreadId, Time, threads::Thread, turns::Turn};
-use marks::{DONE, READS, is_due, is_here, mark, moved, without_words};
+use marks::{DONE, READS, in_parts, is_due, is_here, mark, moved};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -67,6 +69,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::runtime::Handle;
+use trash::project_of;
 
 /// The first version of the old journal whose rows still mean what they do today. What later ones added has a
 /// [stand-in](older).
@@ -107,6 +110,9 @@ pub struct Old {
     folder: PathBuf,
     mode: Mode,
     db: Connection,
+    /// The file of that journal, unless that Boite still uses it. It is closed after `db`: a program that closes a file
+    /// loses all the locks it has on it.
+    file: Option<fs::File>,
     accounts: HashMap<AccountId, AccountId>,
     projects: HashMap<ProjectId, ProjectId>,
     since: Since,
@@ -180,12 +186,14 @@ impl Old {
     fn of(app: &'static App, folder: &Path, mode: Mode, db: Connection) -> Self {
         let (accounts, projects, since, left, gone, passes) = Default::default();
         let (logged, said, moved, unread, starting) = Default::default();
+        let file = if mode == Mode::Next { fs::File::open(folder.join(JOURNAL)).ok() } else { None };
         let folder = folder.into();
         Self {
             app,
             folder,
             mode,
             db,
+            file,
             accounts,
             projects,
             since,
@@ -272,12 +280,12 @@ impl Old {
     fn bring_all(self) {
         let started = Instant::now();
         match if self.goes_on() { self.follow() } else { self.conversations() } {
-            Ok(brought) => log!(
-                "import: {brought} conversations with {} messages in {:.0?}, {} things could not be read",
-                self.said.get(),
-                started.elapsed(),
-                self.unread.get()
-            ),
+            Ok(brought) => {
+                let (said, unread, took) = (self.said.get(), self.unread.get(), started.elapsed());
+                let told = format!("{brought} conversations with {said} messages in {took:.0?}");
+                let told = format!("import: {told}, {unread} things could not be read");
+                if unread == 0 { log!(Info, "{told}") } else { log!("{told}") }
+            }
             Err(error) => log!("import: it stopped, and goes on the next time: {error:?}"),
         }
     }
@@ -286,7 +294,7 @@ impl Old {
     fn conversations(&self) -> Result<usize> {
         self.spent()?;
         let ids = self.ids()?;
-        log!("import: {} conversations to look at", ids.len());
+        log!(Info, "import: {} conversations to look at", ids.len());
         let mut brought = 0;
         for id in ids {
             match self.conversation(id) {
@@ -310,8 +318,11 @@ impl Old {
         let Some(mut thread) = self.rows::<Thread>(rows::THREAD, [id])?.pop() else { return Ok(None) };
         thread.account_id = self.accounts.get(&thread.account_id).copied().unwrap_or(thread.account_id);
         if let Some(project) = &mut thread.project_id {
-            let Some(known) = self.projects.get(project) else { refuse!("its project could not be read") };
-            *project = *known;
+            let known = self.projects.get(project).copied();
+            // One that was taken off the list here is still what the row of the conversation here names.
+            let known = known.map_or_else(|| self.app.read(|view| project_of(view, id)), |known| Ok(Some(known)))?;
+            let Some(known) = known else { refuse!("its project could not be read") };
+            *project = known;
         }
         Ok(Some(thread))
     }
@@ -332,7 +343,7 @@ impl Old {
         let beside = self.what_is_beside(&thread)?;
         // What an import that was cut left, or what came in before.
         self.app.write(|tx| remove_all(tx, id))?;
-        thread.last_user_message_at = self.all_said(id)?;
+        thread.last_user_message_at = self.all_said(id, None)?;
         let turns = self.turns(&thread)?;
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;
@@ -349,7 +360,7 @@ impl Old {
 pub fn open(app: &'static App, import: Option<Import>) -> Result<Option<Old>> {
     let old = import.map(|import| Old::open(app, import)).transpose()?.flatten();
     if old.is_none() {
-        let (mut left, asleep) = app.read(|view| without_words(view))?;
+        let [mut left, asleep, apart] = app.read(|view| in_parts(view))?;
         // One that lives goes on without its words when nobody has them any more.
         if !left.is_empty()
             && let Err(error) = Old::again(app)
@@ -357,14 +368,14 @@ pub fn open(app: &'static App, import: Option<Import>) -> Result<Option<Old>> {
             log!("import: {} conversations go on without what was said before: {error:?}", left.len());
             left.clear();
         }
-        app.coming.expect(left.into_iter().collect(), HashSet::new(), asleep);
+        app.coming.expect(left.into_iter().collect(), HashSet::new(), [asleep, apart]);
     }
     Ok(old)
 }
 
 /// Brings in the conversations, on a thread of its own.
 pub fn start(app: &'static App, mut old: Option<Old>) -> Result<()> {
-    if old.is_none() && app.coming.is_empty() && app.coming.asleep() == 0 {
+    if old.is_none() && app.coming.is_done() {
         return Ok(());
     }
     // What goes on once it is here is work for the threads of the core.

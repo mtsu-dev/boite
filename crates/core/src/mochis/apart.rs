@@ -80,7 +80,7 @@ pub fn due(tx: &mut Tx, mochi: &Mochi, routine: &Routine, found: Option<&checks:
         Ok(ready) => begin(tx, mochi, routine, found, ready).map(drop),
         Err(error) => {
             failed(tx, mochi, routine, &format!("The pass could not start: {}", error.problem().message))?;
-            routines::came_to(tx, routine.id, Outcome::Error)
+            routines::missed(tx, routine.id, Outcome::Error)
         }
     }
 }
@@ -214,6 +214,7 @@ fn answered(tx: &mut Tx, mochi: &Mochi, routine: &Routine, pass: &Pass, answer: 
     let finding = finding.map(|finding| format!("{}:{}", answer.priority, line(&finding.to_lowercase())));
     let is_new = finding.as_ref().is_some_and(|finding| *finding != before.finding);
     let needs = passed_on(tx, pass.turn)?;
+    let mut is_told = true;
     let path = runs::write(tx, mochi, routine.id, &answer.kept(tx.now, &routine.name, is_new, &needs))?;
     let is_brief = routine.builtin == Some(Builtin::Morning);
     if is_new || !needs.is_empty() {
@@ -242,26 +243,31 @@ fn answered(tx: &mut Tx, mochi: &Mochi, routine: &Routine, pass: &Pass, answer: 
             text += &told(&needs);
         }
         let key = format!("apart:{}:{}", routine.id, pass.turn);
-        let needs = is_brief || !needs.is_empty();
-        facts::tell(tx, mochi.profile.id, Fact { key, text, needs, ..Fact::default() })?;
+        let fact = Fact { key, text, needs: is_brief || !needs.is_empty(), ..Fact::default() };
+        is_told = facts::is_told(tx, mochi.profile.id, fact)?;
     }
+    // What a full hour kept from its mochi waits for the next run.
+    spend(tx, pass.turn, if is_told { &needs } else { &[] })?;
     // A run that found nothing forgets the last finding: the same news counts again after it.
     let until = if is_new { pass.at } else { before.until };
     Past { finding: finding.unwrap_or_default(), until, ..Past::default() }.put(tx, routine.id)?;
     Ok(if answer.finding.is_some() { Outcome::Done } else { Outcome::Quiet })
 }
 
-/// Of the events a run read, those that need its mochi go to it, as many as a report holds. The others are spent, and
-/// what is left waits for the next run.
-fn passed_on(tx: &mut Tx, turn: TurnId) -> Result<Vec<Waiting>> {
+/// Of the events a run read, those that need its mochi go to it, as many as a report holds.
+fn passed_on(tx: &Tx, turn: TurnId) -> Result<Vec<Waiting>> {
     let mut needs = facts::of(tx, "turn = ?1 AND needs", turn)?;
     needs.truncate(fitting(&needs.iter().map(Waiting::line).collect::<Vec<_>>(), NEEDS));
+    Ok(needs)
+}
+
+/// Those that its mochi was told of are spent, and those that nobody has to act on. What is left waits for the next run.
+fn spend(tx: &mut Tx, turn: TurnId, told: &[Waiting]) -> Result<()> {
     tx.execute("DELETE FROM facts WHERE turn = ?1 AND NOT needs", [turn])?;
-    for event in &needs {
+    for event in told {
         tx.execute("DELETE FROM facts WHERE turn = ?1 AND key = ?2", (turn, &event.key))?;
     }
-    facts::give_back(tx, turn)?;
-    Ok(needs)
+    facts::give_back(tx, turn)
 }
 
 fn told(events: &[Waiting]) -> String {

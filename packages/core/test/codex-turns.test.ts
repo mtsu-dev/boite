@@ -410,6 +410,22 @@ describe('codex driver', () => {
     expect(denied.tool).toMatchObject({ name: 'Bash', status: 'denied' });
   });
 
+  test.each(['default', 'acceptEdits'] as const)('in %s, every approval request reaches the user, on a new Codex thread and a resumed one', async mode => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 }, mode);
+    const cards: string[] = [];
+    client.on('permission.requested', request => {
+      cards.push(request.id);
+      void client.call('permissions.answer', { requestId: request.id, decision: 'allow' });
+    });
+    for (const open of ['thread/start', 'thread/resume']) {
+      cards.length = 0;
+      await runTurn(client, threadId, '[approve] [permissions] [elicit]');
+      expect(fakeLog()).toContain(`${open} `);
+      expect(cards).toHaveLength(3);
+    }
+    expect(fakeLog()).not.toContain('auto_review');
+  });
+
   async function answerApproval(
     client: CoreClient,
     threadId: string,
@@ -1483,7 +1499,7 @@ describe('native Codex fork', () => {
     const wire = fakeLog().split('\n').find(line => line.startsWith('thread/fork '));
     expect(wire).toContain(`threadId=${before.sessionId} lastTurnId=codex-fake-turn-1`);
     expect(wire).toContain(`cwd=${fork.cwd} model=fake-codex`);
-    expect(wire).toContain('approvalPolicy=on-request sandbox=workspace-write');
+    expect(wire).toContain('approvalPolicy=on-request sandbox=workspace-write approvalsReviewer=user');
     expect(wire).toContain(`accountHome=${isolated.isolationDir}`);
     expect(wire).toContain('excludeTurns=true planEnabled=true');
     // The setup process skips the MCP servers; the fork's own session later keeps them.

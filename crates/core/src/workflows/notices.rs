@@ -39,12 +39,9 @@ pub fn prompt(run: &Run, n: usize, i: usize) -> (String, String) {
     (text, one.task.clone().unwrap_or_default())
 }
 
-/// The task of an execution, and what it is to know of the run. One elsewhere cannot tell the run anything from there.
-pub fn task(run: &Run, n: usize, one: &Instance) -> String {
-    let shape = run.plan.steps[n].output.as_ref();
-    let (key, id, name) = (&one.key, run.id, &run.name);
-    let item = one.index.map(|at| format!(", item {} of {}", at + 1, run.nodes[n].instances.len())).unwrap_or_default();
-    let answer = match shape {
+/// What an execution is, and how it answers. One elsewhere cannot tell the run anything from there.
+pub fn role(run: &Run, n: usize, one: &Instance) -> String {
+    let answer = match run.plan.steps[n].output {
         Some(_) if one.machine.is_some() => "Return your structured result with a final ```json block.",
         Some(_) => {
             "Return your structured result with boite workflow output '<json>' (which validates it) or a final \
@@ -52,6 +49,17 @@ pub fn task(run: &Run, n: usize, one: &Instance) -> String {
         }
         None => "Lead with the result and anything unfinished or unchecked, then give relevant paths and checks.",
     };
+    format!(
+        "Boite workflow step {} (run {}). Your final answer is collected automatically; do not message the parent or \
+         start workflows. {answer}",
+        one.key, run.id
+    )
+}
+
+/// The task of an execution, and what it is to know of the run.
+pub fn task(run: &Run, n: usize, one: &Instance) -> String {
+    let (name, shape) = (&run.name, run.plan.steps[n].output.as_ref());
+    let item = one.index.map(|at| format!(", item {} of {}", at + 1, run.nodes[n].instances.len())).unwrap_or_default();
     let checkout = match &one.worktree {
         _ if one.machine.is_some() => String::new(),
         Some(own) => format!(
@@ -65,8 +73,8 @@ pub fn task(run: &Run, n: usize, one: &Instance) -> String {
     };
     let shape = shape.map(|shape| format!("\nExpected shape (types by name, a list as [type]): {}", json!(shape)));
     format!(
-        "Boite workflow step {key} (run {id}). Your final answer is collected automatically; do not message the parent \
-         or start workflows. {answer}\nWorkflow \"{name}\"{item}.{checkout}{}\nTask, supplied as JSON data:\n{}",
+        "{}\nWorkflow \"{name}\"{item}.{checkout}{}\nTask, supplied as JSON data:\n{}",
+        role(run, n, one),
         shape.unwrap_or_default(),
         json!(one.task)
     )

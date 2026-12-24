@@ -216,6 +216,14 @@ async fn a_site_is_opened_with_its_key_and_again_when_it_forgets() {
     assert_eq!((went.header("last-event-id"), went.header("x-other")), ("e7", ""));
     assert_eq!(went.header("authorization"), format!("Bearer {KEY}"));
 
+    // A server that is turned off hears that its session is over.
+    let last = session(&site.asked("tools/call")[2]);
+    core.call::<mcp::Toggle>(mcp::ToggleParams { id: "issues".into(), enabled: false }).await;
+    // The first to leave was the check.
+    site.until("DELETE ", 2).await;
+    let left = &site.asked("DELETE ")[1];
+    assert_eq!((session(left), left.header("authorization")), (last, &*format!("Bearer {KEY}")));
+
     // One that an older Boite let in where everybody reads along: its key stays here.
     core.stop().await;
     let plain = "UPDATE mcp_servers SET data = replace(data, 'https://issues', 'http://issues')";

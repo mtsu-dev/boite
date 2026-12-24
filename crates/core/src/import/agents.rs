@@ -2,7 +2,7 @@
 //! told, the work they left running, and what was ended for its memory.
 
 use super::Old;
-use crate::{background, error::Result, memory, store::Tx, turns};
+use crate::{background, error::Result, guide, memory, store::Tx, turns};
 use api::{AccountId, MessageId, ThreadId, threads::BackgroundRecord, trace::MemoryEvent};
 
 /// The sessions that it left with its other accounts. One that knows a part of a turn is told all of that again.
@@ -57,6 +57,21 @@ const UNTOLD: &str = "
     SELECT json_quote(one.value ->> 'text') FROM settings, json_each(settings.value) AS one
     WHERE settings.key = 'memory-notices:' || ?1";
 
+/// What its session has of all that Boite says, by the names that our [guide] gives them. That Boite wrote the first ones
+/// down once their turn was done, and the brain of the person as it told it.
+const GUIDE: &str = "
+    SELECT json_object('generation', session_generation, 'parts', json(parts), 'brain', brain) FROM (
+      SELECT session_generation, (
+          SELECT json_group_array(CASE one.key WHEN 'coordination' THEN 'Talk' WHEN 'delegation' THEN 'Team'
+            WHEN 'panelApps' THEN 'Apps' END)
+          FROM settings, json_each(settings.value) AS one WHERE settings.key = 'coordination-sent:' || threads.id
+            AND settings.value ->> (one.fullkey || '.sessionGeneration') = session_generation) AS parts, (
+          SELECT value ->> 'hash' FROM settings JOIN turns ON turns.id = value ->> 'turnId'
+          WHERE key = 'brain-sent:' || threads.id AND value ->> 'sessionGeneration' = session_generation
+            AND turns.status = 'done') AS brain
+      FROM threads WHERE id = ?1 AND session_id IS NOT NULL)
+    WHERE parts <> '[]' OR brain IS NOT NULL";
+
 pub struct Agents {
     sessions: Vec<(AccountId, turns::Saved)>,
     told: Vec<turns::Until>,
@@ -64,6 +79,7 @@ pub struct Agents {
     losses: Vec<(MessageId, String)>,
     ended: Vec<MemoryEvent>,
     untold: Vec<String>,
+    guide: Option<guide::Former>,
 }
 
 impl Old {
@@ -75,6 +91,7 @@ impl Old {
             losses: self.beside(format!("the lost background work of {id}"), LOSSES, [id])?,
             ended: self.beside(format!("a program of {id} that was ended"), ENDED, [id])?,
             untold: self.beside(format!("a program of {id} that was ended"), UNTOLD, [id])?,
+            guide: self.beside(format!("what the agent of {id} was told of Boite"), GUIDE, [id])?.pop(),
         })
     }
 
@@ -88,6 +105,7 @@ impl Agents {
     pub fn take_over(self, tx: &mut Tx, id: ThreadId) -> Result<()> {
         turns::sessions_left(tx, id, self.sessions, self.told)?;
         memory::take_over(tx, id, self.ended, self.untold)?;
+        guide::take_over(tx, id, self.guide)?;
         background::take_over(tx, id, self.work, self.losses)
     }
 }

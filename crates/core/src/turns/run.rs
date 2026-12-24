@@ -42,7 +42,7 @@ use requests::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{mem::replace, path::Path};
-use writing::Writing;
+use writing::{Ahead, Writing};
 
 #[derive(Serialize, Deserialize)]
 pub struct Run {
@@ -69,6 +69,9 @@ pub struct Run {
     /// How much was ever written to it, and the end of that, which the host may not have.
     pub written: u64,
     pub unsure: String,
+    /// When it first said something.
+    #[serde(default)]
+    pub spoke: Option<Time>,
     /// When it last did something.
     pub seen: Time,
     /// The turn it works on.
@@ -99,6 +102,9 @@ pub struct Run {
     #[serde(default)]
     pub jobs: Vec<String>,
     writing: Option<Writing>,
+    /// What the clients had seen of that and the journal did not have, as the last core [left](Self::leave).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ahead: Vec<Ahead>,
     /// What it asked its model last, the oldest first.
     #[serde(default)]
     requests: Vec<Request>,
@@ -178,6 +184,7 @@ impl Run {
             skips: false,
             written: 0,
             unsure: String::new(),
+            spoke: None,
             seen: Time::now(),
             turn: None,
             ended: vec![],
@@ -196,6 +203,7 @@ impl Run {
             unwanted: false,
             complaint: String::new(),
             writing: None,
+            ahead: vec![],
             requests: vec![],
             usage: None,
             last: None,
@@ -257,10 +265,11 @@ impl Run {
                 self.unwanted = true;
                 Ok(())
             }
-            (Event::Begin { text, label, .. }, None) => {
-                self.turn = Some(alone::begun(tx, thread_id, text, label)?);
+            (Event::Begin { text, label, is_wake }, None) => {
+                self.turn = Some(alone::begun(tx, thread_id, text, label, is_wake)?);
                 Ok(())
             }
+            (Event::Begin { is_wake: true, .. }, Some(_)) => alone::woke(tx, thread_id),
             (Event::Begin { .. }, Some(_)) => Ok(()),
             (Event::Tasks(tasks), _) => tasks::set(tx, thread_id, tasks).map(drop),
             (Event::Untold(message), _) => self.untold(tx, message),
@@ -339,6 +348,10 @@ impl Run {
             (Event::Edit { ask, path }, Some(turn)) => self.edit(tx, turn, *ask, &path),
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
+                threads::count_asks(tx, thread_id)
+            }
+            (Event::Granted(ask), _) => {
+                asks::granted(tx, thread_id, &ask)?;
                 threads::count_asks(tx, thread_id)
             }
             (Event::StartsOver, _) => {

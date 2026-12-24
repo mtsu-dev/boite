@@ -12,6 +12,8 @@ use serde_json::json;
 /// What is typed into either: nothing of what it prints is in it, for a terminal shows both.
 struct Typed {
     keep: &'static str,
+    /// Prints more than comes in one piece.
+    long: &'static str,
     kept: &'static str,
     /// Prints the number of a process that hears of no polite end.
     deaf: &'static str,
@@ -25,6 +27,7 @@ struct Typed {
 #[cfg(unix)]
 const TYPED: Typed = Typed {
     keep: "kept=still; echo be''fore; stty size\r",
+    long: "i=0; while [ $i -lt 400 ]; do echo line $i; i=$((i+1)); done; echo la''st\r",
     kept: "echo $kept there; stty size\r",
     // In the background, so that the wait is for its end and not for its output. The old bash of macOS takes a `!` with
     // no space after it for a line of its history.
@@ -36,6 +39,7 @@ const TYPED: Typed = Typed {
 #[cfg(windows)]
 const TYPED: Typed = Typed {
     keep: "$kept = 'still'; \"be$('')fore\"; $s = $Host.UI.RawUI.WindowSize; \"$($s.Height) $($s.Width)\"\r",
+    long: "1..400 | % { \"line $_\" }; \"la$('')st\"\r",
     kept: "\"$kept there\"; $s = $Host.UI.RawUI.WindowSize; \"$($s.Height) $($s.Width)\"\r",
     deaf: "\"pid=$((Start-Process -PassThru -NoNewWindow ping '-n 1000 127.0.0.1').Id).\"\r",
     print_and_fail: "echo one; [Console]::Error.WriteLine('two'); exit 4",
@@ -82,13 +86,13 @@ async fn a_shell_outlives_its_core_with_its_screen() {
     let shell = open(&core, thread, 80).await;
     write(&core, shell.id, TYPED.keep).await;
     until(&mut core, "24 80\r\n").await;
+    write(&core, shell.id, TYPED.long).await;
+    until(&mut core, "last").await;
     core.crash().await;
 
     let mut core = start(&folder).await;
     let shell = open(&core, thread, 100).await;
-    if !shell.output.contains("24 80\r\n") {
-        until(&mut core, "24 80\r\n").await;
-    }
+    assert!(shell.output.contains("last"), "whoever comes first sees all of it: {:?}", shell.output);
     write(&core, shell.id, TYPED.kept).await;
     let after = until(&mut core, "24 100\r\n").await;
     assert!(after.contains("still there\r\n"), "the same shell, which kept what it knew: {after:?}");

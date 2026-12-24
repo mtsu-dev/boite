@@ -54,14 +54,21 @@ pub fn weight<'a>(files: impl IntoIterator<Item = &'a Seen>) -> u64 {
     files.into_iter().map(|file| file.bytes).sum()
 }
 
+/// What is said in a file. Codex packs the old ones itself.
+pub fn open(path: &Path) -> io::Result<Box<dyn Read>> {
+    let file = File::open(path)?;
+    let is_packed = path.extension().is_some_and(|kind| kind == "zst");
+    Ok(if is_packed { Box::new(zstd::Decoder::new(file)?) } else { Box::new(file) })
+}
+
 /// Packs a file. This fails unless the pack gives back every byte of it, and nobody wrote to it meanwhile. Gives the
 /// weight of the pack.
 pub fn pack(file: &Seen, to: &Path) -> Result<u64> {
     let bytes = write(
         to,
-        |pack| Ok(io::copy(&mut File::open(&file.path)?, pack).map(drop)?),
+        |pack| Ok(io::copy(&mut open(&file.path)?, pack).map(drop)?),
         |part| {
-            let whole = hash(File::open(&file.path)?)?;
+            let whole = hash(open(&file.path)?)?;
             ensure!(
                 hash(zstd::Decoder::new(File::open(part)?)?)? == whole,
                 "{} was not packed whole",
@@ -82,15 +89,22 @@ pub fn write(
 ) -> Result<u64> {
     fs::create_dir_all(to.parent().unwrap_or(to))?;
     let part = to.with_extension("part");
-    let mut pack = zstd::Encoder::new(File::create(&part)?, LEVEL)?;
-    pack.long_distance_matching(true)?;
-    pack.window_log(WINDOW)?;
-    fill(&mut pack)?;
-    let file = pack.finish()?;
-    file.sync_all()?;
-    right(&part)?;
-    fs::rename(&part, to)?;
-    Ok(file.metadata()?.len())
+    let written: Result<u64> = (|| {
+        let mut pack = zstd::Encoder::new(File::create(&part)?, LEVEL)?;
+        pack.long_distance_matching(true)?;
+        pack.window_log(WINDOW)?;
+        fill(&mut pack)?;
+        let file = pack.finish()?;
+        file.sync_all()?;
+        right(&part)?;
+        fs::rename(&part, to)?;
+        Ok(file.metadata()?.len())
+    })();
+    if written.is_err() {
+        // It would count as one of the packs.
+        drop(fs::remove_file(&part));
+    }
+    written
 }
 
 fn hash(mut from: impl Read) -> io::Result<Vec<u8>> {
@@ -131,5 +145,20 @@ pub fn blank(value: &mut Value) {
             fields.values_mut().for_each(blank);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pack_that_fails_leaves_nothing() {
+        let folder = std::env::temp_dir().join(format!("boite-pack-{}", std::process::id()));
+        let to = folder.join("said.jsonl.zst");
+        let refuses = |_: &Path| anyhow::bail!("it was written to");
+        assert!(write(&to, |pack| Ok(writeln!(pack, "a line")?), refuses).is_err());
+        assert!(folder.is_dir() && all(&folder).is_empty());
+        fs::remove_dir_all(folder).unwrap();
     }
 }

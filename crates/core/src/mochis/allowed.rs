@@ -11,6 +11,7 @@ use api::{
     accounts::Account,
     mochis::{Config, Selection},
     threads::{Thread, UpdateParams},
+    turns::Turn,
 };
 
 /// Whether one may run on a model: its account is granted, and its settings list it.
@@ -69,34 +70,36 @@ pub fn may_run(db: &Db, thread: ThreadId, account: &Account, model: Option<Strin
     allows(db, &mochi, &mochi.config(), &to)
 }
 
-/// Whether a conversation may still run on what it is set to: that of a mochi, or of one of its subagents. A pass
-/// beside it looks for itself what it runs on.
+/// Whether a conversation may still run on what it is set to: that of a mochi, or of one of its subagents. A pass runs on
+/// what either may.
 pub fn may_go_on(db: &Db, thread: &Thread) -> Result<bool> {
     let Some(mochi) = of_thread(db, thread.parent_thread_id.unwrap_or(thread.id))? else { return Ok(true) };
     let config = mochi.config();
-    if thread.parent_thread_id.is_some() {
-        if pass::runs(db, thread.id)? {
-            return Ok(true);
-        }
-        let team = &config.subagents;
-        let same = |profile: &api::team::Profile| {
-            profile.provider_id == thread.provider_id
-                && profile.account_id == thread.account_id
-                && thread.model.as_ref().is_none_or(|model| *model == profile.model)
-        };
-        let is_listed = match &team.profiles[..] {
-            [] => team.any_model != Some(false),
-            listed => listed.iter().any(same),
-        };
-        return Ok(is_listed && is_granted(db, mochi.profile.id, thread.account_id)?);
-    }
     let to = Selection {
         provider_id: thread.provider_id.clone(),
         account_id: thread.account_id,
         model: thread.model.clone(),
         ..mochi.profile.own.selection.clone()
     };
-    allows(db, &mochi, &config, &to)
+    let is_its_own = thread.parent_thread_id.is_none();
+    if (is_its_own || pass::runs(db, thread.id)?) && allows(db, &mochi, &config, &to)? {
+        return Ok(true);
+    }
+    Ok(!is_its_own && allows_beside(db, &mochi, &config, &to)?)
+}
+
+/// Whether a subagent of one may run on a model: on those that its person lists, else on any unless they said no.
+pub fn allows_beside(db: &Db, mochi: &Mochi, config: &Config, to: &Selection) -> Result<bool> {
+    let model = to.model.as_deref().or(config.default_route.model.as_deref()).unwrap_or_default();
+    let same = |profile: &api::team::Profile| {
+        profile.provider_id == to.provider_id && profile.account_id == to.account_id && profile.model == model
+    };
+    let team = &config.subagents;
+    let is_listed = match &team.profiles[..] {
+        [] => team.any_model != Some(false),
+        listed => listed.iter().any(same),
+    };
+    Ok(is_listed && is_granted(db, mochi.profile.id, to.account_id)?)
 }
 
 /// Refuses the child of a mochi on another machine a model that its person does not list. The accounts are up to the
@@ -123,6 +126,22 @@ pub fn check(db: &Db, thread: &Thread) -> Result<()> {
     Ok(())
 }
 
+/// The same for one that nobody checked as it was asked for: that of a subagent, or over a letter.
+pub fn check_turn(db: &Db, turn: &Turn) -> Result<()> {
+    check(db, &on(db, turn)?)
+}
+
+/// The conversation of a turn, on what that one runs on.
+fn on(db: &Db, turn: &Turn) -> Result<Thread> {
+    let on = &turn.execution;
+    Ok(Thread {
+        provider_id: on.provider_id.clone(),
+        account_id: on.account_id,
+        model: on.model.clone(),
+        ..db.get(turn.thread_id)?
+    })
+}
+
 /// Stops what a mochi and its subagents have at work on what the person took back.
 pub fn enforce(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     if tx.find::<Thread>(mochi.thread())?.is_none() {
@@ -130,14 +149,7 @@ pub fn enforce(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     }
     for id in threads::family(tx, mochi.thread())? {
         for turn in turns::active(tx, id)? {
-            let on = &turn.execution;
-            let thread = Thread {
-                provider_id: on.provider_id.clone(),
-                account_id: on.account_id,
-                model: on.model.clone(),
-                ..tx.get(id)?
-            };
-            if !may_go_on(tx, &thread)? {
+            if !may_go_on(tx, &on(tx, &turn)?)? {
                 turns::stop(tx, &turn)?;
             }
         }

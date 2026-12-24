@@ -81,9 +81,10 @@ fn withheld() -> Result<Reply> {
     )
 }
 
-/// Throws away what an agent left running when its turn ended.
+/// Throws away what an agent left running when its turn ended, and lets its tabs sleep soon.
 pub fn turn_ends(app: &'static App, thread: ThreadId) {
     for held in app.browsers.all_of(thread) {
+        held.tab.is_left();
         if held.take.is_some_and(|take| take.is_running()) {
             app.browsers.edit(thread, &held.name, |held| (held.take, held.discarded) = (None, true));
         }

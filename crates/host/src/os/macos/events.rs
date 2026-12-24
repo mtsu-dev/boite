@@ -115,6 +115,10 @@ impl Stream {
             let stream = FSEventStreamCreate(null(), told, &raw const context, paths, FROM_NOW, TOGETHER, HOW);
             CFRelease(paths);
             CFRelease(text);
+            if stream.is_null() {
+                drop(Box::from_raw(listener));
+                return Err(io::Error::other("the system takes no more folders to tell of"));
+            }
             let this = Self { stream, queue: dispatch_queue_create(c"boite.files".as_ptr(), null()), listener };
             FSEventStreamSetDispatchQueue(stream, this.queue);
             if FSEventStreamStart(stream) == 0 {

@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     App, Caller,
-    error::{Error, Result, refuse},
+    error::{Result, refuse},
     router::Ctx,
     store::{Document, View},
 };
@@ -124,10 +124,12 @@ pub fn settings(view: &View, ById { id }: ById) -> Result<Values> {
     if let Caller::Plugin(own) = view.caller
         && own.id != id
     {
-        let whose = format!("id must be {}, not {id}", own.id);
-        return Err(Error::Unauthorized(format!(
-            "plugins.settings.get reads only the calling plugin's own settings: {whose}"
-        )));
+        let granted: Vec<_> = own.granted.iter().map(|one| one.name()).collect();
+        refuse!(
+            { "method": "plugins.settings.get", "principal": "plugin", "permissions": granted },
+            "plugins.settings.get reads only the calling plugin's own settings: id must be {}, not {id}",
+            own.id
+        );
     }
     Ok(Choices::of(view, id.clone())?.values(&declared(view.app, &id)?))
 }

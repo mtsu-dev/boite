@@ -299,8 +299,9 @@ A phone or a browser starts with the switches of the desktop app on its primary
 machine, and changes when that app does. The core answers each app's report
 (`client.preferences`) with the desktop app's experiments and announces their
 changes (`client.desktopExperiments`); a desktop app on the machine's loopback
-outranks one reached from elsewhere. Only an app on the owner's own token
-counts: a paired device that calls itself a desktop app is not followed. Both
+outranks one reached from elsewhere. Only an app of the owner counts, on their
+own token or on a computer paired as theirs: a guest device that calls itself a
+desktop app is not followed. Both
 carry the list twice. The historic field (`desktop` in the answer,
 `experiments` in the event) is what is in force in the core's build
 (`ClientPreferencesBook.desktopExperiments`). An app from before the stages

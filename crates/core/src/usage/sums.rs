@@ -94,7 +94,7 @@ pub(super) fn add(sums: &mut Sorted, model: usize, used: Option<Usage>) {
 /// A turn that is over, as the index has it.
 pub(super) struct Over<'a> {
     pub(super) at: Time,
-    /// Empty once its conversation is gone.
+    /// The one it counts in, also after a rewind took it out. Empty once that is gone.
     pub(super) thread: &'a str,
     pub(super) provider: &'a str,
     pub(super) model: Option<&'a str>,
@@ -122,7 +122,7 @@ pub(super) fn over(db: &Db, which: &str, params: impl Params, mut tell: impl FnM
         });
         tell(&Over {
             at: row.get(0)?,
-            thread: row.get_ref(1)?.as_str_or_null()?.unwrap_or_default(),
+            thread: row.get_ref(1)?.as_str_or_null()?.unwrap_or_default().trim_start_matches("out:"),
             provider: row.get_ref(2)?.as_str()?,
             model: row.get_ref(3)?.as_str_or_null()?,
             used: used.transpose()?,

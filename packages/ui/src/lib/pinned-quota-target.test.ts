@@ -130,12 +130,14 @@ test('Grok uses Douane, while a gateway kind that cannot serve it keeps its loca
   expect(pinnedQuotaRows(all, choice, provider, settings)).toEqual([local]);
 });
 
-test('DeepSeek Harness reads only Douane\'s OpenCode Go pool, and nothing without Douane', () => {
+test('DeepSeek Harness reads the pool of its source, every subscription for Auto, and nothing without Douane', () => {
   const dsh: Pick<ProviderSummary, 'id' | 'protocol'> = { id: 'dsh', protocol: 'dsh' };
   const pool = row('opencode_go', 'gateway-go', 'douane');
-  const all = [...rows, row('dsh', 'local-dsh'), pool];
-  for (const model of ['opencode_go/deepseek-v4.1-flash', null]) {
-    expect(pinnedQuotaRows(all, { providerId: 'dsh', model }, dsh, proxy)).toEqual([pool]);
+  const mistral = row('mistral', 'gateway-mistral', 'douane');
+  const all = [...rows, row('dsh', 'local-dsh'), mistral, row('openrouter', 'gateway-router', 'douane'), pool];
+  for (const [model, expected] of [['opencode_go/deepseek-v4.1-flash', [pool]], ['mistral/deepseek-v4-1-flash-1017', [mistral]],
+    ['opendesign/deepseek-v4.1-flash-1214', []], ['auto/deepseek-flash', [pool, mistral]], [null, [pool, mistral]]] as const) {
+    expect(pinnedQuotaRows(all, { providerId: 'dsh', model }, dsh, proxy)).toEqual([...expected]);
     expect(pinnedQuotaRows(all, { providerId: 'dsh', model }, dsh, null)).toEqual([]);
   }
   const cliproxy: Pick<Settings, 'subscriptionProxy'> = { subscriptionProxy: { ...proxy.subscriptionProxy!, kind: 'cliproxyapi' } };

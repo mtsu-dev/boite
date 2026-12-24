@@ -61,13 +61,15 @@ mod view;
 mod wakes;
 
 pub use again::again;
-pub use allowed::{check as check_route, check_pick, may_run, may_run_afar};
+pub use allowed::{check as check_route, check_pick, check_turn, may_run, may_run_afar};
 pub use alone::said_go;
 pub use builtin::{ensure, operator};
-pub use cards::declined;
+pub use cards::{approved, declined};
 pub use changed::changed as changed_there;
 pub use decisions::{ask as decide, decided};
-pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
+pub use desk::{
+    answered, asked, began, bring_back as back_on_desks, pull_moved, put_away as leave_desks, silence, wants_permission,
+};
 pub use facts::{Fact, hears, taken_up, tell, untell, untold};
 pub use given::{End, over as goal_over, put_away};
 pub use guide::guide;
@@ -81,7 +83,7 @@ pub use resident::closed;
 pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
-pub use told::{before_prompt, compacted};
+pub use told::{before_prompt, compacted, forget};
 pub use wakes::{consider, consider_all, remark};
 
 use household::{Household, household, put_household, root};
@@ -89,6 +91,7 @@ use household::{Household, household, put_household, root};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
+    providers,
     router::Routes,
     store::{Db, Row, Tx},
     words,
@@ -292,7 +295,9 @@ pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
 pub fn start(app: &'static App) -> Result<()> {
     merge::start(app)?;
     routines::start(app)?;
-    builtin::start(app)
+    builtin::start(app)?;
+    providers::once_known(app);
+    Ok(())
 }
 
 /// The conversation of an archived mochi comes back with it.
@@ -321,8 +326,8 @@ pub fn all(db: &Db) -> Result<Vec<Mochi>> {
 
 /// How much the open list of a folder has.
 pub fn open_items(folder: &Path) -> Result<usize> {
-    match std::fs::read_to_string(folder.join(open::FILE)) {
-        Ok(list) => Ok(open::items(&list).len()),
+    match std::fs::read(folder.join(open::FILE)) {
+        Ok(list) => Ok(open::items(&String::from_utf8_lossy(&list)).len()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
         Err(error) => Err(error.into()),
     }

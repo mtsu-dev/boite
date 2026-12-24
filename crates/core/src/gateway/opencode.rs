@@ -4,27 +4,27 @@
 //! there, a twin that asks for the same one with a tier.
 
 use super::{Gateway, KEY_VARIABLE, Way, offer::Offer};
-use crate::{disk::write_whole, error::Result, opencode, token};
+use crate::{disk::write_whole, error::log, opencode, token};
 use agents::{Env, Session, opencode::config};
 use serde_json::{Map, Value, json};
-use std::{env, path::Path};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 const FILE: &str = "OPENCODE_CONFIG";
 /// Nobody reads this one. An agent whose variables are others starts again, and here it has new models.
 const MODELS: &str = "BOITE_SUBSCRIPTION_PROXY_MODELS";
+/// The longest models that a variable holds, in bytes. Windows has room for 32,767 characters in one and Linux for four
+/// times that, and more is added to it.
+const INLINE: usize = 24 << 10;
 
 /// The levels that the first version gives a model that thinks, whether it has them or not.
 const INVENTED: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 impl Gateway {
     /// Adds itself to the configuration that OpenCode starts with.
-    pub(super) fn configure(
-        &self,
-        folder: &Path,
-        offers: Option<Vec<Offer>>,
-        session: &mut Session,
-        env: &mut Env,
-    ) -> Result<()> {
+    pub(super) fn configure(&self, offers: Option<Vec<Offer>>, session: &mut Session, env: &mut Env) {
         let second = self.way == Way::OpenCode2;
         let (id, providers) = (self.id(), if second { "providers" } else { "provider" });
         let offers = offers.unwrap_or_else(|| self.guess(session));
@@ -46,17 +46,32 @@ impl Gateway {
         let is_set = |name| env.iter().rev().find(|(known, _)| known == name).is_some_and(|(_, value)| value.is_some());
         // A system starts no program with a variable as long as a few hundred models: they are in a file, which
         // OpenCode adds to the rest. A person can already have a file of their own there.
-        if is_set(FILE) || env::var_os(FILE).is_some() {
-            block["models"] = models[providers][id]["models"].clone();
-        } else {
-            let file = folder.join(if second { "opencode-v2.json" } else { "opencode.json" });
-            let text = models.to_string();
-            write_whole(&file, &text)?;
+        let text = models.to_string();
+        let is_taken = is_set(FILE) || env::var_os(FILE).is_some();
+        let file =
+            if text.len() > INLINE && !is_taken { self.spill(&text, Path::new(&session.cwd), env) } else { None };
+        if let Some(file) = file {
             env.push((MODELS.into(), Some(token::hash(text))));
             env.push((FILE.into(), Some(file.to_string_lossy().into_owned())));
+        } else {
+            block["models"] = models[providers][id]["models"].clone();
         }
         opencode::configure(env, |config| _ = config::section(config, providers).insert(id.into(), block));
-        Ok(())
+    }
+
+    /// Writes the models beside the account's own configuration, under a name that OpenCode does not look for. In its
+    /// sandbox on BoiteOS an agent sees that folder, and not the one of Boite.
+    fn spill(&self, text: &str, cwd: &Path, env: &Env) -> Option<PathBuf> {
+        let agent = if self.way == Way::OpenCode2 { "opencode-v2" } else { "opencode" };
+        let file = opencode::own_folder(env, cwd).join(format!("boite-gateway-{agent}-{}.json", self.id()));
+        let is_there = fs::read(&file).is_ok_and(|known| known == text.as_bytes());
+        match if is_there { Ok(()) } else { write_whole(&file, text) } {
+            Ok(()) => Some(file),
+            Err(error) => {
+                log!("gateway: {} cannot be written, and {agent} may not start without it: {error}", file.display());
+                None
+            }
+        }
     }
 
     /// The one that is asked for, when the gateway was not asked for its list yet.

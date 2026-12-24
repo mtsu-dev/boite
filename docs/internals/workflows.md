@@ -345,6 +345,10 @@ feeds the steps after it as if it had never stopped. A paused run takes such a
 turn too, since the turn runs either way; the pause still holds the steps after
 it until the run resumes.
 
+The pause of a team stops the steps at work, and whatever resumes the run then,
+be it `boite workflow resume` or the retry of another step, has them go on in
+their own conversations.
+
 A step that finished, or one of a run that is over, keeps its result when its
 parent sends it more work with `boite delegate send`: that turn answers the
 parent as a subagent's does, a result letter that wakes it. A restart handoff

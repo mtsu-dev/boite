@@ -22,6 +22,10 @@ mod since_mochis;
 mod since_people;
 mod since_profile;
 mod since_things;
+#[cfg(target_os = "linux")]
+mod sources;
+#[cfg(unix)]
+mod told;
 mod trash;
 mod work;
 

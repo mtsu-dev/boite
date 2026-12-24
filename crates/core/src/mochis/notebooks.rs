@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     error::{Result, refuse},
+    messages,
     search::{self, Term, Within},
     store::{Tx, View},
 };
@@ -36,7 +37,7 @@ pub fn list(view: &View, who: Who) -> Result<Shelf> {
     Ok(Shelf { folder: folder.to_string_lossy().into_owned(), notebooks: all(&mochi.brain)? })
 }
 
-/// Those of a mochi, by name. A file whose name no notebook could have is not one.
+/// Those of a mochi, by name. A file whose name no notebook could have is not one, and neither is a link.
 pub fn all(brain: &Path) -> Result<Vec<Notebook>> {
     let Ok(files) = fs::read_dir(brain.join(FOLDER)) else { return Ok(vec![]) };
     let mut found = vec![];
@@ -44,7 +45,7 @@ pub fn all(brain: &Path) -> Result<Vec<Notebook>> {
         let path = file?.path();
         let name = path.file_name().and_then(|file| file.to_str()).and_then(|file| file.strip_suffix(".md"));
         if let Some(name) = name
-            && path.is_file()
+            && fs::symlink_metadata(&path).is_ok_and(|file| file.is_file())
             && named(name).is_ok_and(|same| same == name)
         {
             found.push(about(&path, name, &folder::file(&path)?));
@@ -244,7 +245,9 @@ fn in_conversations(view: &View, mochi: &Mochi, terms: &[Term]) -> Result<Vec<Hi
         };
         let is_own = found.thread_id == own;
         // What this session knows needs no search, and a desk is known by what its conversations answered.
-        if is_own && since.is_none_or(|since| found.message_created_at >= since) || !is_own && role == Speaker::User {
+        if is_own && since.is_none_or(|since| found.message_created_at >= since)
+            || !is_own && (role == Speaker::User || !messages::is_last_word(view, found.message_id)?)
+        {
             continue;
         }
         let title = titles.iter().find(|(id, _)| *id == found.thread_id).map(|(_, title)| title.clone());

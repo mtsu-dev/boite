@@ -4,6 +4,9 @@ use crate::desktop::Way;
 use anyhow::{Result, bail};
 
 pub fn way() -> Result<Way, String> {
+    if cfg!(target_os = "android") {
+        return Err("Boite has no desktop for android".into());
+    }
     Ok(Way::Display)
 }
 

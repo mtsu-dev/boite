@@ -2,8 +2,9 @@
 
 use super::{
     Folder,
-    contents::{self, records},
+    contents::{self, records, written},
     folders,
+    kinds::kinds,
     pack::{blank, weight},
     packed,
 };
@@ -91,11 +92,9 @@ fn page(app: &App, asked: &OpenParams) -> Result<Page> {
     };
     let (Some(folder), Some(session)) = (&folder, known.get(place)) else { return Ok(Page::default()) };
     let mut page = Page { session_id: Some(session.id.clone()), sessions, ..Page::default() };
-    let (kinds, has) = (asked.kinds.as_deref().unwrap_or_default(), finds(asked.query.as_deref().unwrap_or_default()));
-    let is_kind = |record: &Value| {
-        let named = [&record["k"], &record["type"], &record["payload"]["type"]];
-        kinds.is_empty() || kinds.iter().any(|kind| named.contains(&&Value::from(kind.as_str())))
-    };
+    let (wanted, has) = (asked.kinds.as_deref().unwrap_or_default(), finds(asked.query.as_deref().unwrap_or_default()));
+    let is_kind =
+        |record: &Value| wanted.is_empty() || kinds(record).iter().any(|kind| wanted.iter().any(|want| want == kind));
     let (most, mut bytes) = (asked.limit.unwrap_or(100).clamp(1, MOST), 0);
     for (line, record) in records(&folder.path.join(&session.file))? {
         let Some(mut record) = record.filter(|record| line > asked.after.unwrap_or(0) && is_kind(record)) else {
@@ -111,6 +110,11 @@ fn page(app: &App, asked: &OpenParams) -> Result<Page> {
         if page.records.len() == most || (bytes > HEAVIEST && !page.records.is_empty()) {
             page.next = page.records.last().map(|record| record.line);
             break;
+        }
+        // Each writer has its own name for the time, and some have none.
+        let at = written(&record).filter(|_| record["t"].is_null());
+        if let (Some(at), Some(record)) = (at, record.as_object_mut()) {
+            record.insert("t".into(), at.0.into());
         }
         page.records.push(Record { line, record });
     }

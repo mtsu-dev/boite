@@ -5,6 +5,7 @@ mod waits;
 use super::*;
 use crate::{About, Attachment, Failure, Launch, Outcome, Reply};
 use api::{
+    logs::Level,
     messages::{Part, ToolStatus, Trigger},
     questions::QuestionAnswer,
     threads::Phase,
@@ -372,6 +373,37 @@ fn a_summary_says_how_much_is_left() {
     let answer = json!({ "role": "assistant", "usage": { "input": 80, "output": 5 }, "stopReason": "stop" });
     let (events, _) = talk.hear(json!({ "type": "message_end", "message": answer }));
     assert_eq!(events.last(), Some(&Event::Context { tokens: 85, window: Some(1000), breakdown: None }));
+}
+
+#[test]
+fn a_summary_of_the_last_process_is_measured_by_the_first_answer() {
+    for pending in [None, Some(true)] {
+        let measured = Some(threads::Context { pending, ..threads::Context::default() });
+        let mut talk = Talk::running(&Session { measured, ..session() });
+        let answer = json!({ "role": "assistant", "usage": { "input": 80, "output": 5 }, "stopReason": "toolUse" });
+        let (events, _) = talk.hear(json!({ "type": "message_end", "message": answer }));
+        let measures = events.contains(&Event::Context { tokens: 85, window: Some(1000), breakdown: None });
+        assert_eq!(measures, pending.is_some(), "{events:?}");
+    }
+}
+
+#[test]
+fn what_went_wrong_beside_the_answer_is_in_the_log() {
+    let mut talk = Talk::open(&session());
+    let error = json!({ "type": "extension_error", "extensionPath": "/x.ts", "error": "it broke" });
+    let warned = |text: &str| vec![Event::Log(Level::Warn, text.into())];
+    assert_eq!(talk.hear(error).0, warned("pi extension /x.ts: it broke"));
+    let notice = json!({ "type": "extension_ui_request", "id": "1", "method": "notify", "message": "loaded" });
+    assert_eq!(talk.hear(notice).0, [Event::Log(Level::Info, "pi extension: loaded".into())]);
+
+    let mut talk = Talk::running(&session());
+    let mut end =
+        json!({ "type": "compaction_end", "reason": "threshold", "aborted": false, "errorMessage": "no key" });
+    assert_eq!(talk.hear(end.clone()).0, warned("pi: the automatic compaction failed: no key"));
+    end["errorMessage"] = Value::Null;
+    assert_eq!(talk.hear(end.clone()).0, warned("pi: the automatic compaction failed: no reason given"));
+    end["aborted"] = json!(true);
+    assert_eq!(talk.hear(end).0, []);
 }
 
 #[test]

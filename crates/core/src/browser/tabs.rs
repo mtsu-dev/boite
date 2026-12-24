@@ -1,12 +1,12 @@
 //! The tabs of each conversation, by the names that clients call them.
 
-use super::{Browsers, profiles, queue::Running};
+use super::{Browsers, profiles, queue::Running, script::Script};
 use crate::{
     App,
     error::{Result, refuse},
     token,
 };
-use ::browser::{Room, Tab, Take};
+use ::browser::{Tab, Take};
 use api::{
     QuestionId, ThreadId,
     browser::{self, Changed, Stuck},
@@ -27,8 +27,8 @@ pub const HOLD: Duration = Duration::from_secs(15);
 pub struct Conversation {
     pub tabs: Vec<Held>,
     pub active: Option<String>,
-    /// The page a script of the agent runs in, which nobody sees.
-    pub script: Option<Arc<Room>>,
+    /// Those that run, by their id.
+    pub scripts: HashMap<String, Script>,
     /// One command after the other, as they came.
     pub turn: Arc<tokio::sync::Mutex<()>>,
     pub running: Option<Arc<Running>>,

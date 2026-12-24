@@ -52,7 +52,7 @@ pub async fn read(boite: Boite) -> Result<Said> {
         thread_id: boite.agent,
         conversation: conversation.clone(),
         session_id: args.text("--session").map(Into::into),
-        after: args.value("--after")?,
+        after: args.read_as("--after", |line| line.parse().ok(), |_| "--after needs a whole number".into())?,
         kinds: args.text("--kinds").map(|kinds| listed(kinds).map(Into::into).collect()),
         query: args.text("--query").map(Into::into),
         limit: args.value("--limit")?,

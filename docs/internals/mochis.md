@@ -380,7 +380,9 @@ after Stop. Its routines are the owner's schedule and still run at their time.
 While the provider its thread runs on is turned off (`WakeHeld` `off`), its
 event wakes and facts wait instead of being spent, and its status names the
 fix (`problem`); they start once the provider is back on or the mochi moves to
-another model. The facts that wait are bounded as always: 60 waking facts an
+another model. Without a grant for its account it waits the same way, and its
+due routines with it: each runs once when the mochi may use the account again.
+The facts that wait are bounded as always: 60 waking facts an
 hour and one wake's prompt of 16,000 characters, older ones dropped with a line.
 Past the budget, or when admission refuses a wake, its facts wait too
 ([events](#events)).
@@ -2152,7 +2154,7 @@ thread:
 - `problem`: why it cannot run, naming the fix: its provider is gone (a mochi
   on a removed provider loads with it) or turned off (by its switch or the
   admin policy; clients hear of it with `providers.updated`), its account is
-  gone or its model left the catalog;
+  gone or no longer granted to it, or its model left the catalog;
 - `nextWake`: the next enabled routine occurrence;
 - `unread`: answers the user has not read on its thread, counted since it was
   last read. Only an answer or a failure counts: a compaction (the hourly one

@@ -251,6 +251,59 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     core.stop().await;
 }
 
+/// What is new in it is counted from there.
+#[tokio::test]
+async fn a_branch_that_only_the_remote_has_starts_where_it_is_there() {
+    let folder = Folder::new();
+    let (path, remote) = (repository(&folder), folder.path().join("remote"));
+    git(folder.path(), &["clone", "-q", "--bare", &path.to_string_lossy(), "remote"]);
+    git(&path, &["remote", "add", "origin", &remote.to_string_lossy()]);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
+    git(Path::new(&thread.cwd), &["commit", "-q", "--allow-empty", "-m", "work"]);
+    let tip = git(Path::new(&thread.cwd), &["rev-parse", "HEAD"]);
+    git(&path, &["push", "-q", "origin", "mine"]);
+    git(&path, &["worktree", "remove", "--force", &thread.cwd]);
+    git(&path, &["branch", "-D", "mine"]);
+    // One that is far takes its time, and no other conversation waits for it.
+    let far = "touch .git/asked; sleep 4; until [ -e .git/told ]; do sleep 0.1; done; git-upload-pack";
+    git(&path, &["config", "remote.origin.uploadpack", far]);
+
+    let asked = json!({ "threadId": thread.id, "action": "worktree" });
+    let mut comes = Box::pin(core.ask::<worktrees::RecoverFolder>(asked));
+    let others = async {
+        soon("the remote is asked", async || path.join(".git/asked").exists()).await;
+        converse(&core, &project, json!({ "worktree": { "branch": "other" } })).await.unwrap();
+        write(&path, ".git/told", "");
+    };
+    tokio::select! {
+        _ = &mut comes => panic!("the others waited for the remote"),
+        () = others => {}
+    }
+    let row = comes.await.read().unwrap();
+    assert_eq!((row.cwd, row.worktree_start.unwrap().commit), (thread.cwd, tip));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn new_files_count_whatever_git_was_told_to_say_of_them() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    git(&path, &["config", "status.showUntrackedFiles", "no"]);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
+    write(Path::new(&thread.cwd), "work.txt", "nowhere else");
+    assert!(worktrees(&core, &project).await[0].dirty);
+    archive(&core, thread.id).await;
+    let removal = json!({ "projectId": project.id, "path": thread.cwd });
+    let refused = core.refused::<worktrees::Remove>(removal).await;
+    assert_eq!(refused.data.unwrap()["dirty"], true);
+    assert!(Path::new(&thread.cwd).join("work.txt").exists());
+    core.stop().await;
+}
+
 /// Windows lets nobody move a folder that an agent works in.
 #[cfg(unix)]
 #[tokio::test]
@@ -283,5 +336,56 @@ async fn a_turn_that_found_no_folder_goes_on_once_it_is_back() {
         }
         switch(&core, true).await;
     }
+    core.stop().await;
+}
+
+/// A folder on a machine that is away takes long to answer. Here links that lead a long way round to the next one stand
+/// for it, which only Linux is known to follow that far.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn others_are_answered_while_folders_are_slow_to_find() {
+    use api::{Empty, accounts};
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+
+    let folder = Folder::new();
+    let path = repository(&folder);
+    // On one processor it answers from one thread, so nobody else can step in.
+    let words = ["-c", "0", env!("CARGO_BIN_EXE_boite"), "core", "--port", "0"];
+    let core = Core::called(Path::new("taskset"), &folder, &words, []).await;
+    let project = add_project(&core, &path).await;
+    converse(&core, &project, json!({})).await.unwrap();
+    let slow = folder.path().join("slow");
+    fs::create_dir_all(slow.join("a")).unwrap();
+    for link in 0..30 {
+        let next = if link == 0 { "a".into() } else { (link - 1).to_string() };
+        std::os::unix::fs::symlink("a/../".repeat(700) + &next, slow.join(link.to_string())).unwrap();
+    }
+    let last = slow.join("29");
+    let many = "WITH RECURSIVE some(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM some WHERE n < 50)
+                INSERT INTO trash (id, data, root, at)
+                SELECT printf('thr_%020d', n), json_set(data, '$.cwd', ?1 || '/' || n), id, 1 FROM threads, some";
+    assert_eq!(folder.journal().execute(many, [last.to_str().unwrap()]).unwrap(), 50);
+
+    let (began, is_over) = (Instant::now(), Cell::new(false));
+    let look = async {
+        let seen = worktrees(&core, &project).await;
+        is_over.set(true);
+        (seen.len(), began.elapsed())
+    };
+    let others = async {
+        let mut longest = Duration::ZERO;
+        while !is_over.get() {
+            let asked = Instant::now();
+            core.call::<accounts::List>(Empty {}).await;
+            longest = longest.max(asked.elapsed());
+        }
+        longest
+    };
+    let ((seen, whole), longest) = tokio::join!(look, others);
+    assert_eq!(seen, 0);
+    assert!(longest < whole / 2, "one waited {longest:?} of the {whole:?} that the folders took");
     core.stop().await;
 }

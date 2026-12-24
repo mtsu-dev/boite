@@ -31,13 +31,11 @@ use crate::{
     projects,
     settings::settings,
     store::{Db, Row, Tx, View},
-    threads as conversations,
-    timers::{self, Timer},
-    workflows,
+    threads as conversations, workflows,
 };
 use api::{
     Json, ThreadId, Time, TurnId,
-    team::{Child, FolderState, Machine},
+    team::{Child, Machine},
     threads::{Thread, ThreadStatus},
     turns::TurnStatus,
 };
@@ -156,7 +154,15 @@ pub fn guest(db: &Db, child: ThreadId) -> Result<Option<Guest>> {
 
 impl Away {
     pub fn thread(&self) -> Option<Result<Thread>> {
-        self.state.as_ref().map(|state| Ok(state.thread.read()?))
+        let is_to_go = self.stop.is_some_and(|stop| stop.retire);
+        self.state.as_ref().map(|state| {
+            let mut thread = state.thread.read()?;
+            // An older Boite does not say when a watch ends, and one that has yet to put the child away will end them.
+            if is_to_go || !state.reports_watch_changes {
+                thread.pull_request_watches.clear();
+            }
+            Ok(thread)
+        })
     }
 
     /// What its parent sees of it, as of any other.
@@ -167,7 +173,7 @@ impl Away {
         let last = state.last_turn.as_ref();
         let (result_ref, settlement) = (super::result_ref(&thread, last), super::settlement(&thread, last));
         Ok(Child {
-            thread: state.thread,
+            thread: Json::new(&thread),
             profile_id: self.profile.clone(),
             task: self.task.clone(),
             result: state.result.filter(|_| last.is_some_and(|turn| turn.finished_at.is_some())),
@@ -319,15 +325,8 @@ fn admit_guest(db: &Db, from: &Member, guest: &Guest) -> Result<()> {
 /// How a child here stands, as its parent elsewhere is to see it.
 fn state(view: &View, guest: &Guest) -> Result<State> {
     let thread = view.get::<Thread>(guest.id)?;
-    let Child { thread: row, last_turn, result, needs_input, mut worktree, .. } = super::view::member(view, &thread)?;
+    let Child { thread: row, last_turn, result, needs_input, worktree, .. } = super::view::member(view, &thread)?;
     let project = projects::of(view, &thread)?.map(|project| project.name);
-    if let (Some(own), Some(turn)) = (&mut worktree, &last_turn)
-        && own.state == FolderState::Kept
-        && timers::is_set(view, &Timer::Result(turn.id))?
-    {
-        // Nobody looked yet at what the turn left there.
-        own.state = FolderState::Active;
-    }
     let restarting = thread.retry.is_some() && last_turn.as_ref().is_some_and(|turn| turn.finished_at.is_some());
     let workflow_stop = steps::ended(view, guest)?;
     let reports_watch_changes = true;

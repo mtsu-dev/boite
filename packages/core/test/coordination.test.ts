@@ -326,9 +326,9 @@ test('a technical pause allows a fresh send while Stop and an owner pause still 
     h.core.coordination.resumeForUser(a);
   }
   h.core.coordination.pause(a, 'stop');
-  expect(await thrown(send(h, a, dest(h, b)))).toThrow('paused');
+  expect(await thrown(send(h, a, dest(h, b)))).toThrow('coordination paused: this conversation was stopped');
   h.core.coordination.configure(a, { ...brief, paused: true });
-  expect(await thrown(send(h, a, dest(h, b)))).toThrow('paused');
+  expect(await thrown(send(h, a, dest(h, b)))).toThrow('coordination paused by the owner in Linked conversations');
 });
 
 test('a resume lifts the pause the core applied, but not one the owner set', async () => {

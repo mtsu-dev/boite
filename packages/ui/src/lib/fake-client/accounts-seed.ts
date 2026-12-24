@@ -247,7 +247,7 @@ export function seedAccounts() {
       }
     },
     {
-      // As the shipped descriptor: no sign-in of its own, Douane serves its one model.
+      // As the shipped descriptor: no sign-in of its own, Douane serves its models.
       id: DSH_PROVIDER_ID,
       name: 'DeepSeek Harness',
       shortName: 'dsh',

@@ -258,12 +258,18 @@ impl Own {
         if now - began > LATE {
             return true;
         }
+        let time = |nanoseconds: i128| Time((nanoseconds / 1_000_000) as i64);
         // Not when its bytes were written, which a copy or a move keeps. One that is gone says nothing.
         let is_late = host::look(&root.join(path)).is_ok_and(|found| {
-            let changed = Time((found.changed / 1_000_000) as i64);
+            let changed = time(found.changed);
             changed < began && self.after.is_none_or(|after| changed > after) && now - changed <= LATE
         });
-        !is_late
+        // A folder that it moved says so, and the files in it do not. One that got a file was written as well.
+        let is_moved = |folder: &Path| {
+            host::look(&root.join(folder)).is_ok_and(|it| time(it.changed) >= began && time(it.written) < began)
+        };
+        let mut folders = Path::new(path).ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty());
+        !is_late || folders.any(is_moved)
     }
 }
 

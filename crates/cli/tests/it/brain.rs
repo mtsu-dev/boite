@@ -183,6 +183,14 @@ async fn profiles_lead_to_the_folder_and_get_their_files_back() {
     assert_eq!(of(&status, "Claude Code").state, LinkState::Linked);
     assert!(of(&status, "Grok").error.unwrap().contains("changed outside Boite"));
 
+    // Rules of its person that an agent reads first came since.
+    let first = home.join(".pi/agent/AGENTS.override.md");
+    assert_eq!(of(&status, "pi").state, LinkState::Linked);
+    fs::write(&first, "First.\n").unwrap();
+    let pi = of(&core.call::<Get>(Empty {}).await, "pi");
+    assert!(pi.state == LinkState::Blocked && pi.error.unwrap().contains("AGENTS.override.md takes precedence"));
+    fs::remove_file(first).unwrap();
+
     // The skills are a click of their own, for the agents that are here.
     let claude =
         |status: &Status| status.skills.iter().flatten().find(|it| it.harness == Harness::Claude).cloned().unwrap();

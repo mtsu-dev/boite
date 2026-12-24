@@ -125,6 +125,8 @@ struct Turn {
 impl Pi {
     pub fn open(session: &Session, out: &mut Out) -> Self {
         let mut pi = Self { session: session.clone(), ..Self::default() };
+        // The last process made a summary that no request has shown the size of.
+        pi.turn.is_shorter = session.measured.as_ref().is_some_and(|context| context.pending == Some(true));
         if !session.bare {
             pi.order("get_commands", json!({}), Asked::Commands, out);
         }

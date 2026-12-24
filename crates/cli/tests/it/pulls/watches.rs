@@ -167,6 +167,34 @@ async fn a_repository_without_rules_requires_nothing() {
     core.stop().await;
 }
 
+/// How many letters to a conversation are there.
+fn letters(folder: &Folder, reader: ThreadId, status: &str) -> u32 {
+    let count = "SELECT count(*) FROM letters WHERE reader = ?1 AND status LIKE ?2";
+    folder.journal().query_row(count, (reader.to_string(), status), |row| row.get(0)).unwrap()
+}
+
+/// Whoever stops it knows, and its last answer about the pull request is no result.
+#[tokio::test]
+async fn a_subagent_that_is_stopped_while_it_watches_does_not_wake_its_parent() {
+    let folder = Folder::new();
+    let github = GitHub::new(&folder);
+    let mut core = github.core(&folder).await;
+    only_echo(&core).await;
+    let parent = core.thread(&folder).await.id;
+    github.show(&pull(1, json!({})));
+    let child = spawn(&core, parent, &commands([format!("pr link {}", url(1)), "pr watch".into()])).await;
+    core.hear::<Finished>(|told| told.0.thread_id == parent).await;
+    github.show(&pull(1, json!({ "commits": failed("test") })));
+    news(&core, &folder, child).await;
+    soon("its answer is there to read", async || letters(&folder, parent, "delivered") == 2).await;
+
+    core.ask::<turns::Stop>(json!({ "threadId": child })).await;
+    assert!(core.row(child).await.pull_request_watches.is_empty());
+    assert_eq!(letters(&folder, parent, "%"), 2);
+    assert_eq!(core.open(parent).await["turns"].as_array().unwrap().len(), 1);
+    core.stop().await;
+}
+
 /// What a subagent says of the news of its pull request wakes its parent only once it watches no more.
 #[tokio::test]
 async fn a_subagent_that_watches_does_not_wake_its_parent() {
@@ -179,10 +207,7 @@ async fn a_subagent_that_watches_does_not_wake_its_parent() {
     let child = spawn(&core, parent, &commands([format!("pr link {}", url(1)), "pr watch".into()])).await;
     core.hear::<Finished>(|told| told.0.thread_id == parent).await;
     let turns = async |core: &Core| core.open(parent).await["turns"].as_array().unwrap().len();
-    let letters = |status: &str| {
-        let count = "SELECT count(*) FROM letters WHERE reader = ?1 AND status = ?2";
-        folder.journal().query_row(count, (parent.to_string(), status), |row| row.get::<_, u32>(0)).unwrap()
-    };
+    let letters = |status: &str| letters(&folder, parent, status);
     assert_eq!((letters("delivered"), turns(&core).await), (1, 1), "it hears of the task that is done");
 
     github.show(&pull(1, json!({ "commits": failed("test") })));

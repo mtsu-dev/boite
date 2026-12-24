@@ -1,7 +1,7 @@
 //! The model that does small things for the core, and the newest of a family.
 
 use super::{Provider, models::kept};
-use crate::{error::Result, store::Db};
+use crate::{error::Result, gateway::dsh::sources::AUTO, store::Db};
 use agents::Protocol;
 use api::{AccountId, providers::Model};
 
@@ -11,10 +11,16 @@ pub fn model(db: &Db, provider: &Provider, protocol: Protocol, account: AccountI
     let (families, otherwise): (&[&str], _) = match protocol {
         Protocol::Claude => (&["haiku"], "haiku"),
         Protocol::Codex => (&["luna", "mini"], "gpt-6-luna"),
-        Protocol::Acp | Protocol::Dsh | Protocol::Echo | Protocol::Muse | Protocol::Pi => return Ok(None),
+        Protocol::Dsh => return Ok(Some(AUTO.into())),
+        Protocol::Acp if provider.id == "opencode" => (&[], "openai/gpt-6-luna"),
+        Protocol::Acp | Protocol::Echo | Protocol::Muse | Protocol::Pi => return Ok(None),
     };
     let listed = kept(db, account)?.map(|kept| kept.models.read()).transpose()?;
     let listed = listed.unwrap_or_else(|| provider.models.clone());
+    // It has the models of whatever its person signed in to.
+    if protocol == Protocol::Acp && listed.iter().all(|model| model.id != otherwise) {
+        return Ok(None);
+    }
     let of = |family: &&str| newest(&listed, |id| id.split('-').any(|word| word == *family));
     Ok(Some(families.iter().find_map(of).unwrap_or(otherwise).into()))
 }

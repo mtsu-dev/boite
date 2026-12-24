@@ -20,14 +20,14 @@ pub fn info(app: &App, dir: &Path, endpoint: Endpoint) -> CoreInfo {
         features: features(),
         core_id: app.keys.id.clone(),
         hostname: machine_name(),
-        os: env::consts::OS.into(),
+        os: host::OS.into(),
         channel: app.channel.clone(),
         pid: process::id(),
         started_at: now,
         now,
         endpoint,
         data_dir: dir.to_string_lossy().into(),
-        trace: json!({ "os": env::consts::OS, "mode": mode, "reason": reason, "note": note }),
+        trace: json!({ "os": host::OS, "mode": mode, "reason": reason, "note": note }),
     }
 }
 

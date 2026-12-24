@@ -18,7 +18,7 @@ use crate::{
     veil::{Veil, clean},
 };
 use api::{
-    ThreadId, Time,
+    Audience, ThreadId, Time,
     logs::{
         Environment, Export, ExportFile, ExportParams, Exported, ExportedFile, Issue, Level, Logs, LogsParams,
         NoChoice, Origin, Query, Read, Record, Report, ReportParams, Reported, Scope, Summarize, Summary,
@@ -257,10 +257,12 @@ async fn report(ctx: Ctx, asked: ReportParams) -> Result<Reported> {
     for mut line in asked.records.into_iter().take(accepted) {
         let is_near = line.at - now < logs::LATE && now - line.at < logs::LATE;
         line.at = if is_near { line.at } else { now };
-        // One this core does not know, or one a guest cannot see, says nothing.
-        line.thread_id = line
-            .thread_id
-            .filter(|thread| ctx.app.read(|view| view.find::<Thread>(*thread)).is_ok_and(|thread| thread.is_some()));
+        // One this core does not know, or one a guest did not open, says nothing.
+        line.thread_id = line.thread_id.filter(|thread| {
+            let is_open = || ctx.app.hub.lock().watches(ctx.client, Audience::Watchers(*thread));
+            let is_known = || ctx.app.read(|view| view.find::<Thread>(*thread)).is_ok_and(|thread| thread.is_some());
+            (!ctx.caller.is_guest() || is_open()) && is_known()
+        });
         line.turn_id = None;
         (line.source, line.event) = (clean(&line.source, 60), clean(&line.event, 100));
         line.data.get_or_insert_default().insert("guest".into(), ctx.caller.is_guest().into());

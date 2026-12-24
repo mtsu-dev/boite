@@ -69,7 +69,7 @@ pub fn run(_name: &str, app: &str, args: &[&str]) -> Result<i32> {
     // The host finds an app that has it, whoever its parent is.
     let mark = format!("{}={}", family::MARK, env::var(family::MARK).unwrap_or_else(|_| process::id().to_string()));
     let mut open = Command::new("/usr/bin/open");
-    open.args(["-n", "-g", "-W", "--env", &mark, "-a", folder]);
+    open.args(["-n", "-g", "-W", "--env", &mark, "-a", folder]).kill_on_drop(true);
     if !args.is_empty() {
         open.arg("--args").args(args);
     }

@@ -179,10 +179,7 @@ impl Shelf {
     pub fn part(&self, install: &Install) -> io::Result<PathBuf> {
         fs::create_dir_all(&self.downloads)?;
         let part = self.downloads.join(format!("{}{PART}", install.version));
-        let length = fs::metadata(&part).map_or(0, |part| part.len());
-        if length > install.archive_bytes || !known(&part).is_some_and(|known| known.is_of(install)) {
-            drop_part(&part)?;
-        }
+        came(&part, install)?;
         Ok(part)
     }
 
@@ -248,6 +245,17 @@ fn about(part: &Path) -> PathBuf {
 
 fn known(part: &Path) -> Option<Download> {
     serde_json::from_slice(&fs::read(about(part)).ok()?).ok()
+}
+
+/// How much of a file is in `part` already. What is there of another one goes.
+pub fn came(part: &Path, install: &Install) -> io::Result<u64> {
+    let length = fs::metadata(part).map_or(0, |part| part.len());
+    let is_its = || length <= install.archive_bytes && known(part).is_some_and(|known| known.is_of(install));
+    if length == 0 || is_its() {
+        return Ok(length);
+    }
+    drop_part(part)?;
+    Ok(0)
 }
 
 /// What the server calls the file that some of came to `part`.

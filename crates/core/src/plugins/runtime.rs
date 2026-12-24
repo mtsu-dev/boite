@@ -67,8 +67,11 @@ fn published(os: &str, arch: &str) -> Option<Published> {
 
 /// Where it is, once it is there. `heard` is told how much of it came, from 0 to 1.
 pub async fn bun(app: &'static App, heard: impl Fn(f64)) -> Result<PathBuf> {
-    if let Some(given) = env::var_os("BOITE_BUN").filter(|given| !given.is_empty()) {
-        return Ok(given.into());
+    let told = |name| env::var_os(name).filter(|told| !told.is_empty()).map(PathBuf::from);
+    // The Boite Server app of a phone runs with a Bun that is made for one.
+    let given = told("BOITE_BUN").or_else(|| Some(told("BOITE_ANDROID_SERVER_ROOT")?.join("bin/bun")));
+    if let Some(given) = given {
+        return Ok(given);
     }
     let Some((name, sha256, archive_bytes, bytes)) = published(OS, ARCH) else {
         refuse!("There is no {NAME} for {OS} on {ARCH}, which this plugin runs with.");

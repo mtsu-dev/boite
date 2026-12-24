@@ -555,7 +555,9 @@ it cannot be forged.
 A socket from this machine that also dialled a loopback name is never counted,
 so a flood cannot lock the owner's shell or agents out. Peers behind a tunnel or a
 proxy on this machine arrive from loopback with a public `Host`: they count under
-the last address of `X-Forwarded-For`, which that proxy wrote. An HTTP connection
+the last address of `X-Forwarded-For`, which that proxy wrote. Behind one that
+writes none they all have its address, so only the 32 of the machine bound them
+and nobody's mistakes shut the door on the others. An HTTP connection
 that asks nothing for 30 seconds is closed. An authenticated socket reads frames up to 16 MB, the
 limit the attachments of one turn are sized for. The UI page is served with
 `frame-ancestors 'self'`, so no other site can frame it.

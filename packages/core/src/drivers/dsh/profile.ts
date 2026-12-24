@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { AGENT_ENV, DSH_CONTEXT_WINDOW, DSH_DEFAULT_EFFORT, DSH_EFFORT_LEVELS, DSH_GATEWAY_ROUTE, DSH_MODEL, type PermissionMode } from '@boite/contracts';
+import { AGENT_ENV, DSH_AUTO_MODEL, DSH_CONTEXT_WINDOW, DSH_DEFAULT_EFFORT, DSH_EFFORT_LEVELS, DSH_GATEWAY_ROUTE, type PermissionMode } from '@boite/contracts';
 import { removeDir } from '../../fs-retry.ts';
 import type { ProbeContext, SessionContext } from '../types.ts';
 import { sessionMcp } from '../mcp.ts';
@@ -12,6 +12,10 @@ import { relay } from './relay.ts';
 import sdk from './sdk.plugin.js' with { type: 'text' };
 import compaction from './compaction.plugin.js' with { type: 'text' };
 
+/**
+ * The agent sees one model name whatever source the thread picked, so a session
+ * resumes and forks across a change of source: the relay alone knows the route.
+ */
 export const selection = (effort: string | null = null) => {
   const reasoningEffort = effort ?? DSH_DEFAULT_EFFORT;
   if (!DSH_EFFORT_LEVELS.some(level => level.id === reasoningEffort)) throw Error('Unsupported dsh effort');
@@ -76,9 +80,12 @@ export function profile(ctx: LaunchContext, executable: string, refuse: (message
     void removeDir(dir);
   };
   try {
-    server = relay(ctx.accountEnv, 'dsh-' + (session?.thread.id ?? crypto.randomUUID()), source => {
-      ctx.log('info', 'dsh: billing_source=' + source);
-      if (source !== 'go') refuse('dsh: Douane did not confirm OpenCode Go billing');
+    server = relay(ctx.accountEnv, 'dsh-' + (session?.thread.id ?? crypto.randomUUID()), session?.thread.model ?? DSH_AUTO_MODEL, {
+      billed: source => {
+        ctx.log('info', 'dsh: billing_source=' + source);
+        if (source !== 'go') refuse('dsh: Douane did not confirm OpenCode Go billing');
+      },
+      routed: route => ctx.log('info', 'dsh: source=' + route),
     });
     const env: Record<string, string> = cleanEnv(home);
     env.TMPDIR = env.TMP = env.TEMP = dir;
@@ -110,9 +117,9 @@ export function profile(ctx: LaunchContext, executable: string, refuse: (message
       ...(allow ? [{ id: 'tool-registry-native', config: { allow } }] : []),
       ...disabled.map(id => ({ id, disabled: true })),
       { id: 'llm-pi-ai', config: { providers: { douane: {
-        displayName: 'OpenCode Go via Douane', apiKeyEnv: 'DSH_RELAY_KEY', api: 'openai-completions',
+        displayName: 'DeepSeek via Douane', apiKeyEnv: 'DSH_RELAY_KEY', api: 'openai-completions',
         baseURL: server.baseURL, reasoning: 'max', defaultContextWindow: DSH_CONTEXT_WINDOW, defaultMaxTokens: 128000,
-        models: [{ id: DSH_GATEWAY_ROUTE, name: DSH_MODEL.name, input: ['text', 'image'],
+        models: [{ id: DSH_GATEWAY_ROUTE, name: 'DeepSeek V4.1 Flash', input: ['text', 'image'],
           compat: { thinkingFormat: 'deepseek' }, reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' } }],
       } } } },
       { id: 'agent-default-model', config: { provider: 'douane', model: DSH_GATEWAY_ROUTE } },

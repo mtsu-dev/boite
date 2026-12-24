@@ -34,7 +34,7 @@ use serde_json::json;
 use std::{collections::HashMap, path::Path, time::Duration};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 
 /// What is kept of what a shell printed, here and in the host, for whoever attaches next.
@@ -43,6 +43,9 @@ const KEPT: usize = 256 << 10;
 const PACE: Duration = Duration::from_millis(16);
 /// What may be the start of a key is kept back for as long as this.
 const LULL: Duration = Duration::from_millis(100);
+/// How long nobody is let in for the screens of the shells that the last core left.
+const BACK: Duration = Duration::from_secs(5);
+
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(list);
     routes.open::<Open>(open, |view, asked| state(view, named(&asked)?));
@@ -80,6 +83,8 @@ struct Running {
     /// The end of what it printed, and how much that was in all.
     screen: String,
     printed: u64,
+    /// How much it had printed when this core took it back.
+    before: u64,
     /// The journal knows where its history is.
     placed: bool,
     closing: bool,
@@ -250,12 +255,26 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<Vec<Status>>
             // What the host still has of it is its screen.
             Some(status) => {
                 let child = app.host.adopt(child, 0, status.received);
-                app.terminals.shells.lock().insert(id, follow(app, id, child));
+                let mut shells = app.terminals.shells.lock();
+                shells.insert(id, Running { before: status.wrote, ..follow(app, id, child) });
             }
             None => drop(app.write(|tx| tx.remove::<Saved>(id))?),
         }
     }
     Ok(rest)
+}
+
+/// Waits until the shells that were taken back have their screens again. What comes of one afterwards is news to a
+/// client, which answers the questions in it: the shell would get those answers a second time.
+pub async fn are_back(app: &App) {
+    let all = async {
+        while app.terminals.shells.lock().values().any(|shell| shell.printed < shell.before) {
+            sleep(Duration::from_millis(2)).await;
+        }
+    };
+    if timeout(BACK, all).await.is_err() {
+        crate::error::log!("a shell of the last core does not have its screen yet");
+    }
 }
 
 /// Starts the task of a shell. Whoever calls this holds the list, which the task needs to say anything.
@@ -277,7 +296,7 @@ fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
         // Whoever waits for it to close may open another now.
         drop(asked);
     });
-    Running { asks, screen: String::new(), printed: 0, placed: false, closing: false, cancelled: false }
+    Running { asks, screen: String::new(), printed: 0, before: 0, placed: false, closing: false, cancelled: false }
 }
 
 /// Passes on what a shell prints and what is typed, until it ends.

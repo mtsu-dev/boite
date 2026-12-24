@@ -327,7 +327,7 @@ after the 4 seconds those addresses take to give up. Its `hello` names, in
 `relay`, its credential for the relaying machine: a device's signature for that
 machine, or the key that machine issued, beside its credential for the member at
 the end. The relaying machine checks it (a device of its roster, a key it issued,
-or its owner's token; never an agent's), takes it out, opens
+or its owner's token; never an agent's or a plugin's), takes it out, opens
 a socket on the other member at one of its addresses and passes the rest of
 the hello on. A client that holds no key for the relaying machine any more
 sends nothing on that route: the hello would hand that machine its key for the
@@ -504,27 +504,24 @@ traffic and later steals that machine's key file reads what was sent to it.
 
 **Strangers.** A request on these two routes is refused when it does not
 prove who sent it, when its sender was removed or when that sender is over its
-allowance, and each refusal costs a key agreement or a signature check. An
-address has sixty places a minute: a request takes one as it arrives, gives it
-back when it is answered well and keeps it for the rest of the minute when it
-is refused. With no place left the address is answered nothing more, before
-its body is read, so sixty requests held open together gain nothing. A
-stranger on IPv6 is counted by its /64, which is all its to send from. The core
-remembers 1024 strangers at once, and the ones past that share one such
-allowance. An address a request was served to is a member's, and the request
-proved which: that exact address keeps an allowance of its own, apart from the
-strangers' table and from the rest of its /64, so neither a flood from many
-addresses nor a neighbour turns the member away. A member keeps four such
-addresses, and a new one takes the place of an older one of the same member,
-never of another's. A member the core never served yet can be turned away with
-the strangers while such a flood lasts. Requests from the machine itself are not
-counted, since a reverse proxy puts every remote peer behind that one address. A member's own
+allowance, and each refusal costs a key agreement or a signature check. So a
+request stands at the door until it has proved who sent it: 32 at once from
+everywhere, eight of them from one address, and whoever comes past that is
+turned away before its body is read. An address may be wrong twenty times a minute, each
+mistake adds 50 ms to the wait for the next answer, and past the twentieth it
+is answered nothing more until the minute is over. A request that is answered
+well costs nothing. An address of IPv6 is counted by its /64, which is all its
+to send from. The core keeps 1024 counts and never more: which addresses share
+one is chance, drawn again at each start, so nobody can choose whose door they
+close (`crates/core/src/server/strangers.rs`). Requests from the machine itself have
+no count of their own, since a reverse proxy puts every remote peer behind that
+one address. A member's own
 allowance, 600 requests a minute, is only spent by requests that are its own,
 fresh and not seen before, one turned away for that allowance included: by
 name up to three times the allowance a minute, and past that by date, nothing
 as old as what was turned away being taken again. A request is dated against
 the clock once its body is in. A contact, a machine linked by hand or a removed
-member keeps 120 (`REQUESTS_PER_MINUTE.other`). Past it the machine answers a
+member keeps 120 (`crates/core/src/group/quota.rs`). Past it the machine answers a
 signed "later" with the time left. That is the machine's word for all its
 addresses, so the asker tries no other one, nor the owner app's relay: each
 would only hear it again and be counted once more. Listing or searching every

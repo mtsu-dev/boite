@@ -8,7 +8,7 @@
 
 use super::{
     JOURNAL, Mode, Old, journal,
-    marks::{ASLEEP, came, mark},
+    marks::{ASLEEP, OUTLINE, WORDS, came, mark},
     notice,
 };
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
     store::{Db, Tx},
     threads,
 };
-use api::ThreadId;
+use api::{ProjectId, ThreadId};
 use std::time::Duration;
 
 /// How long it leaves a journal alone that cannot be read, unless somebody asks.
@@ -79,13 +79,18 @@ pub(super) fn serve(app: &'static App) {
     }
 }
 
-/// A conversation was taken out of the trash. If its words are still to come, they do now.
+/// A conversation is on the list again: it was in the trash, or its project was off the list. What is still to come of it
+/// does now.
 pub fn wake(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    if came(tx, id)?.is_some_and(|came| came <= ASLEEP) {
-        // That it was in the trash there is known by this mark.
-        tx.put_document(&mark(id), &ASLEEP)?;
-        tx.then(move |app| app.coming.wake(id));
+    match came(tx, id)? {
+        // That it was not there is known by this mark.
+        Some(OUTLINE) => tx.put_document(&mark(id), &ASLEEP)?,
+        Some(ASLEEP) => {}
+        // With its words here, it goes without the rest once that journal is gone.
+        Some(WORDS) if tx.app.dir.join(JOURNAL).exists() => {}
+        _ => return Ok(()),
     }
+    tx.then(move |app| app.coming.wake(id));
     Ok(())
 }
 
@@ -103,8 +108,16 @@ pub fn is_deleted(db: &Db, id: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>("SELECT 1 FROM trash WHERE id = ?1", [id])?.is_some())
 }
 
-/// Whether a conversation is here at all. One may be forgotten while its words come in.
+/// Where the row of a conversation may be: on the list, in the trash, or on the shelf of a project off the list.
+const HERE: &str =
+    "(SELECT id, data FROM threads UNION ALL SELECT id, data FROM trash UNION ALL SELECT id, data FROM shelved)";
+
+/// Whether a conversation is here at all, on the list or not. One may be forgotten while its words come in.
 pub fn is_known(db: &Db, id: ThreadId) -> Result<bool> {
-    let sql = "SELECT 1 FROM threads WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE id = ?1";
-    Ok(db.one::<i64>(sql, [id])?.is_some())
+    Ok(db.one::<i64>(&format!("SELECT 1 FROM {HERE} WHERE id = ?1"), [id])?.is_some())
+}
+
+/// The project that a conversation has here.
+pub fn project_of(db: &Db, id: ThreadId) -> Result<Option<ProjectId>> {
+    Ok(db.one::<Option<_>>(&format!("SELECT data ->> 'projectId' FROM {HERE} WHERE id = ?1"), [id])?.flatten())
 }

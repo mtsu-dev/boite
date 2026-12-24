@@ -100,11 +100,7 @@ impl SignIn {
 
     async fn ask(&self, key: &str, what: &str, read: fn(&Value) -> Vec<Window>) -> Result<(Vec<Window>, bool)> {
         let body = self.project.as_ref().map_or_else(|| json!({}), |project| json!({ "project": project }));
-        let agent = format!(
-            "antigravity/hub/1.0.0 (aidev_client; os_type={}; arch={}; cl=963137146)",
-            consts::OS,
-            consts::ARCH
-        );
+        let agent = client(consts::OS, consts::ARCH);
         let mut answers = Vec::new();
         for server in SERVERS {
             let request = Request::post(format!("{server}/v1internal:{what}"))
@@ -125,6 +121,21 @@ impl SignIn {
         }
         Ok((highest(found), refused))
     }
+}
+
+/// Who asks, in the words of Node for a system and a processor: Google has known no other from here.
+fn client(system: &str, processor: &str) -> String {
+    let system = match system {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    let processor = match processor {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!("antigravity/hub/1.0.0 (aidev_client; os_type={system}; arch={processor}; cl=963137146)")
 }
 
 pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
@@ -222,6 +233,16 @@ fn models(said: &Value) -> Vec<Window> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn google_hears_the_words_of_node() {
+        let said = |system: &str, processor: &str| {
+            format!("antigravity/hub/1.0.0 (aidev_client; os_type={system}; arch={processor}; cl=963137146)")
+        };
+        assert_eq!(client("macos", "aarch64"), said("darwin", "arm64"));
+        assert_eq!(client("windows", "x86_64"), said("win32", "x64"));
+        assert_eq!(client("linux", "x86_64"), said("linux", "x64"));
+    }
 
     #[test]
     fn a_plan_is_its_groups_or_else_its_models() {

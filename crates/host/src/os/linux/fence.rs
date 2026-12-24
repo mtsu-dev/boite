@@ -3,7 +3,7 @@
 
 use super::super::{
     Fence, Fenced,
-    grants::{Grants, told},
+    grants::{Grants, openssl, told},
 };
 use std::path::Path;
 
@@ -32,7 +32,7 @@ pub fn fence(fence: &Fence) -> Result<Fenced, String> {
     write.iter().for_each(|path| rule(if path.is_dir() { WRITE } else { WRITE_FILE }, path));
     args.extend(["--".into(), fence.program.clone()]);
     args.extend(fence.args.iter().cloned());
-    Ok(Fenced { program: SETPRIV.into(), args, env: vec![] })
+    Ok(Fenced { program: SETPRIV.into(), args, env: openssl() })
 }
 
 /// A program the kernel asks of each system call. It takes away the ways around the fence: another set of namespaces,

@@ -149,6 +149,10 @@ async fn push(
         if !app.hub.lock().watches(*client, Audience::Watchers(*thread)) {
             return REFUSED;
         }
+        // Its process ended. Whoever comes again has it load again.
+        if held.tab.page().crashed {
+            return AGAIN;
+        }
         let picture = if sent.is_none() { waiting.take() } else { None };
         // A page that is another waits for its picture. The same one with another title does not.
         let aim = match (&picture, &shown) {

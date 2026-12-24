@@ -7,12 +7,12 @@ use super::{
     Mochi,
     afar::{self, here::Visitor, wire},
     called, desk, of_thread, pass, wakes,
-    words::{cut, text},
+    words::text,
 };
 use crate::{
     asks, contacts,
     error::{Result, refuse},
-    group, messages, moves, pulls,
+    group, moves, pulls,
     router::Ctx,
     store::{Db, Tx, View},
     talk, threads, turns, worktrees,
@@ -248,15 +248,13 @@ pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Detail> {
 }
 
 pub fn detail(db: &Db, thread: &Thread) -> Result<Detail> {
-    const LONGEST: usize = 4_000;
     let last = "WHERE thread = ?1 AND data ->> 'finishedAt' IS NOT NULL ORDER BY queued DESC, rowid DESC LIMIT 1";
     let last = db.rows::<Turn>(last, [thread.id])?.pop();
-    let answer = last.map(|turn| messages::answer(db, turn.id)).transpose()?.flatten();
     Ok(Detail {
         thread: row(db, thread)?,
         questions: asks::questions(db, Some(thread.id))?,
         permissions: asks::permissions(db, Some(thread.id))?,
-        last_answer: answer.map(|answer| cut(&answer, LONGEST)),
+        last_answer: last.map(|turn| talk::read::answer(db, &turn)).transpose()?.flatten(),
         wake: thread.wake.clone(),
     })
 }

@@ -19,8 +19,11 @@ use agents::{Codec, Command, Event, Out, TOKEN};
 use api::{logs::Level, turns::ToolCompleted};
 use bytes::{Buf, Bytes};
 use serde_json::Value;
-use std::mem::take;
+use std::{mem::take, time::Duration};
 use tokio::time::Instant;
+
+/// How much of an answer may go with a machine that loses its power.
+const AT_STAKE: Duration = Duration::from_secs(2);
 
 impl Agent {
     /// Reads every whole line the agent wrote.
@@ -154,8 +157,10 @@ impl Agent {
             }
             run.written += stdin.len() as u64;
             run.unsure += &stdin;
-            // Text that only grows is not worth a write: the host still has it, and a core that restarts reads it again.
-            let far = run.read - acked > host::AHEAD as u64 / 4;
+            // Text that only grows is not worth a write each time: the host still has it, and a core that restarts reads
+            // it again.
+            let is_due = run.is_all_told() && run.seen + AT_STAKE < tx.now;
+            let far = is_due || run.read - acked > host::AHEAD as u64 / 4;
             let save = tx.wrote || far || !stdin.is_empty();
             if save {
                 run.codec = codec.save();

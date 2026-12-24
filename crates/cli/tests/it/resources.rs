@@ -227,6 +227,24 @@ async fn what_an_agent_started_unwatched_is_known_after_it() {
     core.stop().await;
 }
 
+/// It ends them all with one code, which says that nothing failed by itself.
+#[cfg(windows)]
+#[tokio::test]
+async fn what_ends_with_an_agent_is_known_as_stopped() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.open(thread.id).await;
+    let turn = core.prompt(thread.id, &runs(&folder, "work", "", "@ping -n 1003 127.0.0.1 >nul")).await;
+    let is_it = |it: &resources::ProcessRecord| it.command_line.as_ref().is_some_and(|line| line.contains("1003"));
+    let ping = core.hear::<trace::Started>(|it| is_it(&it.0)).await.0;
+    core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await;
+    core.finished(turn.id).await;
+    let ended = core.hear::<trace::Exited>(|it| it.0.pid == ping.pid).await.0;
+    assert_eq!(ended.exit_code, Some(9), "{ended:?}");
+    core.stop().await;
+}
+
 /// What is on the disks has its tests where the system is asked: here a folder may be in memory.
 #[cfg_attr(windows, ignore = "the system does not count them apart")]
 #[tokio::test]
@@ -265,8 +283,8 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let (_other, mut events) = core.another().await;
     let cap = serde_json::json!({ "threadMemoryCapMb": 100 });
     core.call::<api::settings::Set>(cap.as_object().unwrap().clone()).await;
-    // One line without an end, which `tail` has to keep whole. What an agent starts first counts as itself.
-    let hog = "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1";
+    // One line without an end, which `tail` has to keep whole.
+    let hog = "sleep 1; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1";
     let line = runs(&folder, "hog", hog, "");
     // It has said something by then, so that the note has a place in its answer.
     let turn = core.prompt(thread.id, &format!("/alone\n/tool Ready\n{line}")).await;
@@ -306,6 +324,47 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
         }
     };
     tokio::time::timeout(PATIENCE, calm).await.expect("it is over, and said to be");
+    core.stop().await;
+}
+
+/// What it starts before it says a word counts as the agent itself, which is never ended.
+#[cfg_attr(windows, ignore = "the system refuses it the memory first, see `bounds`")]
+#[tokio::test]
+async fn an_agent_that_had_nothing_to_give_back_is_soon_looked_at_again() {
+    let folder = Folder::new();
+    let helper = format!(
+        "[ -z \"$BOITE_THREAD_ID\" ] || {{
+            mkfifo '{0}'; {{ head -c 150000000 /dev/zero; read _ <'{0}'; }} | tail -n 1 >/dev/null & sleep 1
+        }}; exec '{1}' \"$@\"",
+        folder.path().join("never").display(),
+        boite().display()
+    );
+    folder.offers("heavy", &["one"]);
+    let file = folder.data().join("providers/heavy.json");
+    let mut heavy: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    heavy["profiles"][std::env::consts::OS]["executable"][0]["value"] =
+        serde_json::json!(core::script(&folder.path().join("heavy"), &helper));
+    std::fs::write(file, heavy.to_string()).unwrap();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread_with(&folder, "heavy").await;
+    let cap = serde_json::json!({ "threadMemoryCapMb": 100 });
+    core.call::<api::settings::Set>(cap.as_object().unwrap().clone()).await;
+    let turn = core.prompt(thread.id, "/ask And now?\n/run sleep 1001").await;
+    let asked = core.hear::<api::questions::Asked>(|_| true).await.0;
+    let spared = async |core: &Core| {
+        let lines = core.ask::<api::logs::Read>(serde_json::json!({ "threadId": thread.id })).await;
+        lines.iter().filter(|it| it.line.event == "memory.nothing-killable").count()
+    };
+    soon("nothing can be ended", async || spared(&core).await > 0).await;
+    // It is looked at once more by then, and what starts now is not the agent.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    core.reply(&asked, "work").await;
+    let ended = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure);
+    let ended = tokio::time::timeout(PATIENCE / 3, ended).await.expect("what it starts next is ended soon");
+    assert!(ended.exe.is_some(), "{ended:?}");
+    assert_eq!(spared(&core).await, 1, "it is said once");
+    core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await;
+    core.finished(turn.id).await;
     core.stop().await;
 }
 

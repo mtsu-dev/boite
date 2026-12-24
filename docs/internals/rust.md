@@ -296,7 +296,8 @@ moment one machine at most may run it, whatever is cut.
 - The destination has one course for all that arrives (`arrivals.rs`), and keeps
   what it answered for good, so the same question gets the same answer. What
   comes is checked before a byte is written, and what a move that ended there
-  left goes away by `Timer::Arrival`.
+  left goes away by `Timer::Arrival`. A mochi whose machine said nothing for
+  that long may still come under the same request.
 - `offer.rs`, `parcel.rs` and `brain.rs` say what crosses. The Boite before this
   one speaks the same, so none of it changes.
 - A conversation (`sent.rs`, then `guests.rs` over there) has its files in a
@@ -415,15 +416,19 @@ In the order in which it happens:
    the trash come [the turns alone](#what-is-in-the-trash-there). A request
    that names a conversation which is still to come has it brought in at once,
    and waits (`coming.rs`): nothing is ever shown, or begun, without what was
-   said before. Whatever ends that thread, whoever waits is told. Until all of
-   it is here, search and the sums of what was used know what came, and nothing
-   leaves the trash or is packed: which files of the agents are still needed is
-   known at the end.
+   said before. That request waits alone: whatever else its client asks for
+   meanwhile is answered. Whatever ends that thread, whoever waits is told.
+   On Linux, what was read of the old journal does not stay in the memory of the
+   system.
+   Until all of it is here, search and the sums of what was used know what came,
+   and nothing leaves the trash or is packed: which files of the agents are still
+   needed is known at the end.
 4. With the last of its words a conversation goes on (`turns::came_in`): a
-   prompt that waited is sent, a turn that was cut is taken up, a goal, a loop,
-   a workflow, a council, a watch or a planned wake goes on. If that Boite
-   ended more than an hour ago, or somebody had closed it, this is the same as
-   after [any long absence](#a-turn): what waited waits for a person.
+   prompt that waited is sent, a turn that was cut is taken up, now or when that
+   Boite had planned to, for the same reason and as often, a goal, a loop, a
+   workflow, a council, a watch or a planned wake goes on. If that Boite ended
+   more than an hour ago, or somebody had closed it, this is the same as after
+   [any long absence](#a-turn): what waited waits for a person.
    A request that a client repeats, since that Boite ended before it answered, is
    known here for a day.
 5. What was used in conversations that are gone, and those that were packed, come
@@ -432,13 +437,15 @@ In the order in which it happens:
    archive whole.
 
 The document `imported:<id>` says how far each is (`marks.rs`): `0` is a row
-without words, `1` one in the trash whose turns are here, and a later time is all
-of it. So a core that is cut anywhere goes on at the next start, and one that has
-it all (`imported`) opens the old journal only to see that nothing was added.
+without words, `1` one in the trash whose turns are here, `2` one that has its
+words and was not on the list when they came, and a later time is all of it. So a
+core that is cut anywhere goes on at the next start, and one that has it all
+(`imported`) opens the old journal only to see that nothing was added.
 `it/import/cut.rs` kills one at ten moments of its first start.
-When it was, because a person had gone back, what went on only there comes, what
-was deleted, restored or packed there is so here, and what went on in both stays
-as it is here.
+When it was, because a person had gone back, what went on only there comes, and
+what was deleted, restored or packed there is so here. A conversation that went
+on in both keeps what was said here, and what was said there since comes behind
+it (`both.rs`): the two never run at once, so that is the order it was said in.
 
 Little else there says when it changed, so `imported:seen` keeps a digest of
 every setting, account, project, card, incident, device, mochi, MCP server,
@@ -525,6 +532,12 @@ councils and files come
   conversation that lives needs what it said;
 - before it is packed, where the person chose to keep old conversations that way.
 
+What was kept beside a conversation, such as its goal, its pull requests, its
+letters and its panel apps, comes once its row is on the list again, and nothing
+of it starts by itself. The same goes for one whose project a person takes off
+the list while words are still coming in: its words come all the same, and the
+rest with the project.
+
 So the old journal is needed for as long as the trash has a conversation of that
 Boite: 30 days after it was deleted, or as many as the settings say, and for good
 where they say never. Nothing waits for them otherwise: the trash empties on its
@@ -550,9 +563,8 @@ the old Boite finds the files that its agents left. What a person has packed or
 erased here before that is gone for both.
 
 Terminals of the old core end, and so do its agents: their turns go on in new
-ones. A pull request that is watched tells a failed check once more. What does
-not come is the goal, workflows and councils of a deleted conversation, and
-incognito conversations, which never outlive their core. The rest is
+ones. A pull request that is watched tells a failed check once more. Incognito
+conversations do not come: they never outlive their core. The rest is
 [on its own page](taking-over.md).
 
 The old journal may be very large, and nothing removes it: it is the way back,
@@ -608,7 +620,12 @@ copy is made.
 The row in `runs` says how much of the agent's output the journal has and what
 the codec needs to go on. A core that starts again asks the host which agents
 still run and continues from that byte. Text that only grows is not worth a
-write: the host keeps it until the journal has it.
+write: the host keeps it until the journal has it. A core that is told to end
+notes in that row what the clients saw ahead of the journal (`Run::leave`): the
+next one takes it from there when the agents ended too, as with a machine that
+shuts down. It stops those that end with it and gives them two seconds to say
+what they used (`Agent::last_count`), which most say only as a turn ends. For what is killed together with its host, as when the power fails,
+the row is written every two seconds while an answer grows.
 
 - One turn works in a conversation at a time, the others wait their turn. There
   is no limit across conversations.
@@ -654,9 +671,9 @@ write: the host keeps it until the journal has it.
   goes on in that copy when it would have been summed up itself. Claude Code and Codex
   have one (`Protocol::compacts_a_copy`), until a Claude Code says that it sums up early
   by itself. A Codex does so with OpenAI's models once its window is known, and gets no
-  copy then (`codex::starts_at`): one behind a gateway or on another provider does. pi
-  makes its own (`providers/pi.rs`). A copy is known in memory only, so the next core
-  makes another.
+  copy then (`codex::starts_at`), and no turn for it below the limit: one behind a
+  gateway or on another provider does. pi makes its own (`providers/pi.rs`). A copy is
+  known in memory only, so the next core makes another.
 - What a person allows for good (`asks/always.rs`) is a call or a folder with its
   links followed, and counts in one mode of one conversation until Boite closes. The
   agents are never told of it: Boite answers in the person's place.
@@ -737,8 +754,10 @@ a process apart that has one thread and no journal.
 - Agents run below the priority of what a person does. On Windows the job
   object limits their processors and memory as well, their windows stay behind
   the one a person works in, and what they play is muted
-  (`host/src/os/windows/{group,keeper,sound}.rs`). `core/src/bounds.rs` hands
-  the settings to the host and writes down what came of it.
+  (`host/src/os/windows/{group,keeper,sound}.rs`). So is what Boite starts for
+  one: its MCP servers, the programs of its hidden desktop, an emulator.
+  `core/src/bounds.rs` hands the settings to the host and writes down what came
+  of it.
 - On every system the core looks at the memory (`core/src/memory.rs`) and ends
   what takes too much before the system does.
 - A command that somebody waits for goes through `host::capture`: at its limit
@@ -759,6 +778,8 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
 - `desk.rs` turns what happens in the conversations it follows into facts. Those
   are the only ones it hears of. It acts in all the others too, but for the
   drafts (`resident::leads`): a mochi is given no projects.
+  The places of a conversation that was deleted wait in a document
+  (`desk/away.rs`) for as long as it can come back.
 - Its memory, notebooks and open list are files in its folder (`folder.rs`). The
   disk is the truth: they are read when needed and never copied in the journal.
 - `told.rs` puts who it is in front of a prompt: whole in a new session and
@@ -947,12 +968,18 @@ merges.
   pi comes back with its number, and a run is over at `agent_settled`, never
   before. An extension can take a prompt for itself, and then there is no run.
   A level that pi chose by itself is not told of as a choice of the person.
-- DeepSeek Harness has one model, which the core asks in its place
-  (`gateway/dsh.rs`): the agent holds no key, and an answer that the plan did not
-  pay for ends its process. It starts only behind a fence of the system
+- DeepSeek Harness always asks for one model, and the core asks it in its place
+  (`gateway/dsh.rs`): the agent holds no key, and never knows who serves it, so a
+  conversation goes on when that changes. The gateway's list says who can
+  (`gateway/dsh/sources.rs`). `auto/deepseek-flash` is no route: a request goes to
+  the first plan that takes it, never to a source paid by the token. Who refused is
+  asked last for a while, in every conversation, and that is lost with the core
+  (`gateway/dsh/known.rs`). An answer of OpenCode Go that its plan did not pay for
+  ends the process. It starts only behind a fence of the system
   (`core/src/providers/dsh.rs`, `host/src/os/*/fence.rs`): Landlock and a filter of
   system calls on Linux, `sandbox-exec` on macOS. Where there is none, it does not
-  start.
+  start. Its shell loses every variable that is named like a key, so `boite` has its
+  token there as `BOITE_AGENT_PASS`.
 - What an agent has to answer before its first turn has a time to do so
   (`Codec::unanswered`), after which it goes on without it (`Codec::late`) or is
   ended.
@@ -1044,7 +1071,9 @@ signature of the archive makes any of it true (`sign.rs`).
   ([brain](brain.md)). Each prompt asks the disk for the date and the length of
   what was read, and reads it again when one differs, so an edit counts from the
   next one. An agent whose protocol has no place for instructions reads them
-  ahead of its first prompt, and again when they change (`guide.rs`).
+  ahead of its first prompt, and each part of them again when that one changes
+  (`guide/told.rs`). A session that the Boite before this one told its own words
+  is not told ours as well.
 - What Boite itself says to an agent is in `guide/blocks.txt`, in the blocks that a
   person can write again ([Boite instructions](boite-instructions.md)). The code says
   when each is told, and never has the words of one.
@@ -1060,12 +1089,18 @@ signature of the archive makes any of it true (`sign.rs`).
   Boite holds, and brings one in as if it had been had here. Each agent's crate
   half reads its own files (`agents/src/<agent>/past.rs`), a line at a time.
 - `transcripts/` packs the files of old conversations, then erases them, as the
-  person chose. It looks once a day (`Timer::Pack`) and touches only files that
-  an account of this core made for one conversation at rest. A file leaves once
-  its pack was read back and it did not change since. Whoever has not chosen has
-  no packs: these files go when a deleted conversation is forgotten (`gone.rs`).
-  Either way those of a session that another conversation names stay, with the
-  sessions that only its turns name.
+  person chose. It looks once a day (`Timer::Pack`) and touches only the files of
+  one conversation at rest. A file leaves once its pack was read back and it did
+  not change since. Whoever has not chosen has no packs: these files go when a
+  deleted conversation is forgotten (`gone.rs`). Either way those of a session
+  that another conversation names stay, with the sessions that only its turns
+  name.
+- The person may use the login that an agent has by itself (`~/.claude`,
+  `~/.codex`) in a terminal too. What is beside it goes only by that choice, and
+  only for sessions that a conversation here names: never with a conversation
+  that is forgotten, and never as a session that no conversation uses. A file of
+  an open conversation also stays until nobody wrote to it for as long. On a
+  trial beside another Boite nothing of it is touched.
 - A pack is a folder, `packed/<conversation>/`, with the lines as the agent wrote
   them. `about.json` says what it is about and which sessions it has,
   `failures.json` what went wrong in them, so there is no index to keep right.
@@ -1144,7 +1179,8 @@ How a plugin is written is in [plugins](plugins.md). What the core does for one 
   and 30 seconds, and the fourth time in five minutes it stays down. A gateway outlives the core as an agent does, and
   the next core adopts it.
 - A plugin written for Bun runs on the release of `packageManager` in `package.json`. `runtime.rs` holds its checksum
-  for each platform, downloads it once for whoever has such a plugin, and nobody else.
+  for each platform, downloads it once for whoever has such a plugin, and nobody else. On a phone it is the Bun of the
+  Boite Server app.
 - `pools.rs` gives an agent the login that a pool lends. A change waits until the agents that rest are gone, and
   holds the turns that would begin meanwhile (`is_held`).
 
@@ -1162,8 +1198,9 @@ What the tests of plugins put in place of the world: `BOITE_WEB`, `BOITE_BUN=<fi
 
 - What an agent used is in its turn, and nowhere else. `usage.rs` reads a year of
   turns from one index and sums them. A conversation that is removed leaves its
-  turns' numbers behind, without its name. A turn of an older Boite that does not say
-  how its agent counted is `estimated`.
+  turns' numbers behind, without its name. So do the turns that a rewind took out for
+  good, but those still count in their conversation. A turn of an older Boite that does
+  not say how its agent counted is `estimated`.
 - The prices are `prices.json`, then what `models.dev` says, once a day while
   somebody looks. `scripts/model-rates.ts` writes the first.
 - There is one log. `log!` writes a warning, `log!(Info, ..)` another level, and a
@@ -1186,6 +1223,8 @@ What the tests of plugins put in place of the world: `BOITE_WEB`, `BOITE_BUN=<fi
   (`processes.rs`). What it starts is followed only for whoever has the
   conversation open. On Windows the job of the agent tells each start and end. On
   Linux it is what each look finds. macOS tells nothing without a debugger.
+- The MCP servers of an agent are children of the host by themselves, and count
+  with it in all of this (`resources/whole.rs`).
 - `memory.rs` ends the heaviest process an agent started once a limit is passed,
   never the agent. Only Windows also holds a conversation to its limit.
 - `awake.rs` holds the machine back from its sleep while a turn works.
@@ -1193,7 +1232,9 @@ What the tests of plugins put in place of the world: `BOITE_WEB`, `BOITE_BUN=<fi
 ## The browser
 
 - One Chrome a profile, headless, started at the first need, on a pipe: it opens
-  no port. It ends with the core, or a minute after its last tab.
+  no port. It ends with the core, or a minute after its last tab. The private one
+  ends with its last tab, and its folder goes. A script that runs holds the one
+  whose page it runs in (`chromes.rs`, `follow`).
 - An action is data (`Action`), run by one function with one deadline
   (`browser/src/act.rs`). What it waits for is an event of the page or an answer
   of `page.js`, never a delay.

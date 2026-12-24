@@ -46,6 +46,10 @@ async fn an_agent_reports_takes_and_resolves_what_went_wrong() {
     assert!(changes.is_empty());
     assert!(said.contains("incidents are off: the owner turns them on"), "{said}");
     allow(&core).await;
+    for command in ["report It broke --project Tides", "incidents list --project Tides"] {
+        let (said, _) = run(&mut core, &thread, command).await;
+        assert!(said.contains("--project: expected an id such as prj_"), "{command}: {said}");
+    }
 
     let secret = "token=hunter2hunter2";
     let (said, changes) =

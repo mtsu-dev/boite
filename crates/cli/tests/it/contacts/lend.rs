@@ -147,11 +147,11 @@ async fn is_lent(mut loan: Loan) {
     assert_eq!((&result["commit"], &result["dirty"]), (&json!(loan.base), &json!(false)));
     assert!(result["branch"].as_str().unwrap().starts_with("boite/sub-"));
     assert_eq!(loan.here(&job).await["result"], *result);
-    // Nobody finds the one that did it among those who work there. One that did not change yet names it.
+    // The one that did it is found among those who work there.
     let found = loan.bob.core().ask::<AsItIs<Threads>>(loan.scope(json!({}))).await;
     let worker = &done["worker"]["threadId"];
     let is_found = found["threads"].as_array().unwrap().iter().any(|one| one["ref"]["threadId"] == *worker);
-    assert_eq!(is_found, loan.ada.person.is_shipped, "{found}");
+    assert!(is_found, "{found}");
 
     // One that is done takes more.
     let more = loan.scope(json!({ "jobId": job["id"], "text": "And the roof", "requestId": "roof" }));

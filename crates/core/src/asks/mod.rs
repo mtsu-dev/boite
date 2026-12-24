@@ -6,7 +6,7 @@ mod given;
 pub mod own;
 pub mod root;
 
-pub use cards::{Draw, agreed, answer_alone, asked, draw, take_back, take_over};
+pub use cards::{Draw, answer_alone, asked, draw, take_back, take_over};
 pub use own::allowed;
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
     mochis, push,
     router::Routes,
     settings::asked,
+    snooze,
     store::{Db, Row, Tx},
     team, threads, turns,
 };
@@ -206,6 +207,7 @@ fn request(tx: &mut Tx, held: Held<Permission>) -> Result<()> {
     push::permission(tx, asked)?;
     team::permission(tx, asked.thread_id, asked.id)?;
     mochis::wants_permission(tx, asked)?;
+    snooze::end(tx, asked.thread_id)?;
     tx.put(&held)
 }
 
@@ -219,6 +221,7 @@ fn raise(tx: &mut Tx, held: Held<Question>) -> Result<()> {
         team::asked(tx, asked)?;
     }
     mochis::asked(tx, asked)?;
+    snooze::end(tx, asked.thread_id)?;
     tx.put(&held)
 }
 
@@ -273,6 +276,16 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
     let waited = "WHERE thread = ?1 AND NOT coalesce(data ->> 'async', 0)";
     for held in tx.rows::<Held<Question>>(waited, [thread])?.iter().filter(|held| is_it(&held.ask)) {
         settle(tx, held, None)?;
+    }
+    Ok(())
+}
+
+/// The agent goes on with what it asked, by a rule of its own.
+pub fn granted(tx: &mut Tx, thread: ThreadId, ask: &str) -> Result<()> {
+    for held in tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])? {
+        if !held.is_root && held.ask == ask {
+            decide(tx, &held, Decision::Allow, false)?;
+        }
     }
     Ok(())
 }
@@ -371,9 +384,11 @@ fn words(options: &[QuestionOption], answer: QuestionAnswer) -> String {
     [chosen, answer.text.unwrap_or_default()].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-/// Nobody answers in a conversation that goes away.
+/// Nobody answers in a conversation that goes away, nor what an agent asked in a turn that was taken out.
 pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    tx.rows::<Held<Question>>("WHERE thread = ?1", [thread])?.iter().try_for_each(|held| settle(tx, held, None))
+    let open = tx.rows::<Held<Question>>("WHERE thread = ?1", [thread])?;
+    open.iter().try_for_each(|held| settle(tx, held, None))?;
+    if open.is_empty() { Ok(()) } else { threads::count_asks(tx, thread) }
 }
 
 fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> Result<()> {
@@ -382,6 +397,10 @@ fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> 
     team::closed(tx, thread_id, question_id)?;
     mochis::answered(tx, &question_id.to_string())?;
     contacts::card_closed(tx, question_id, given.as_ref())?;
+    // Or that change would wait for a card that is not there, and keep any other one out.
+    if held.asked.model_switch.is_some() && given.is_none() {
+        agent::answered(tx, &held.asked, None)?;
+    }
     let now = tx.now;
     messages::edit(tx, held.place, |part| {
         if let Part::Question { answer, started_at, finished_at, .. } = part {

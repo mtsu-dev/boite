@@ -2,7 +2,7 @@
 
 use super::{
     super::{Process as Shown, Usage},
-    system::{carries, heir, memory, of, prepare, processes, shown},
+    system::{carries, handed, heir, memory, of, prepare, processes, shown},
 };
 use rustix::process::{Pid, Signal, kill_process, setsid};
 use std::{
@@ -72,22 +72,20 @@ impl Family {
         // The number of a leader that is gone, and of its group, can be somebody else's by now.
         let reused = all.iter().any(|process| process.pid == self.leader && process.born != self.born);
         let mut rest = all.clone();
-        let mut fresh: Vec<_> = rest
+        let fresh: Vec<_> = rest
             .extract_if(.., |process| {
                 !reused && (process.pid == self.leader || process.group == leader)
                     || process.parent == heir && process.born >= self.born && carries(process.pid, leader, &self.mark)
             })
             .collect();
-        let mut found = vec![];
-        while !fresh.is_empty() {
-            let next = rest
-                .extract_if(.., |process| fresh.iter().any(|parent| parent.pid.as_raw_pid() == process.parent))
-                .collect();
-            found.append(&mut fresh);
-            fresh = next;
-        }
-        found.retain(|process| !process.dead);
-        found
+        grown(fresh, rest)
+    }
+
+    /// The same with an agent that the system runs apart for it. It counts, and nothing here can end it.
+    fn whole(&self, table: &Table) -> Vec<Process> {
+        let agent = handed(self.leader, self.born, &table.0);
+        let apart = agent.map(|agent| grown(vec![agent], table.0.clone()));
+        self.members(table).into_iter().chain(apart.into_iter().flatten()).collect()
     }
 
     /// Whether there was anybody to hear it.
@@ -106,19 +104,34 @@ impl Family {
     }
 
     pub fn usage(&self, table: &Table) -> Usage {
-        let members = self.members(table);
+        let members = self.whole(table);
         Usage {
             processes: members.len() as u32,
             busy: members.iter().map(|process| process.busy).sum(),
             memory: members.iter().filter_map(|process| memory(process.pid)).sum(),
+            resident: None,
         }
     }
 
     pub fn pids(&self, table: &Table) -> Vec<Pid> {
-        self.members(table).into_iter().map(|process| process.pid).collect()
+        self.whole(table).into_iter().map(|process| process.pid).collect()
     }
 
     pub fn inside(&self, table: &Table) -> Vec<Shown> {
         self.members(table).into_iter().filter_map(shown).collect()
     }
+}
+
+/// Those that run of these, and all that comes from them in the `rest`.
+fn grown(mut fresh: Vec<Process>, mut rest: Vec<Process>) -> Vec<Process> {
+    let mut found = vec![];
+    while !fresh.is_empty() {
+        let next = rest
+            .extract_if(.., |process| fresh.iter().any(|parent| parent.pid.as_raw_pid() == process.parent))
+            .collect();
+        found.append(&mut fresh);
+        fresh = next;
+    }
+    found.retain(|process| !process.dead);
+    found
 }

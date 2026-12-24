@@ -221,7 +221,7 @@ export class TurnRunner {
     // handoff or shutdown unless a durable Stop overrides it, else stopped
     // once as a queued turn. Its preparation's checkpoint closes either way.
     if (unlaunched) {
-      const carried = (state.stopReason === 'restart' || this.#core.stopping || this.#core.draining) && !this.#core.journal.stopRequested(turnId);
+      const carried = this.#cutByRestart(state);
       if (!this.#core.journal.isClosed()) {
         try { await this.#finishCheckpoint(state); }
         catch (error) { reportSettlementError(this.#core, threadId, turnId, 'checkpoint', error); }
@@ -349,8 +349,8 @@ export class TurnRunner {
     // A thread an agent started answers it before a failure pauses its coordination.
     await this.threads.spawns.sendResult(threadId);
     // A Stop pauses coordination until the user's next message. Failures and queued follow-ups leave it available.
-    // A keepalive was only waiting.
-    if (result.status === 'stopped' && !keepalive && !result.queuedInputCancelled && !queuedInputInterrupted) this.#core.coordination.pause(threadId);
+    // A keepalive was only waiting, and a restart or shutdown is no Stop of the user's.
+    if (result.status === 'stopped' && !keepalive && !this.#cutByRestart(state) && !result.queuedInputCancelled && !queuedInputInterrupted) this.#core.coordination.pause(threadId);
     // Any other stop before the answer resumes by itself, twice in a row at most (`threads/auto-continue.ts`).
     this.threads.autoContinue.turnFinished(next, finished, result);
     if (result.status === 'done' && sameSession && !queued.execution?.operation) this.threads.titles.autoRefine(threadId);
@@ -432,6 +432,11 @@ export class TurnRunner {
       },
     };
     return launch;
+  }
+
+  /** The core stopped this turn to restart or close, and no Stop of the user's came on top. */
+  #cutByRestart(state: TurnAttemptState): boolean {
+    return (state.stopReason === 'restart' || this.#core.stopping || this.#core.draining) && !this.#core.journal.stopRequested(state.turnId);
   }
 
   stopRunning(threadId: ThreadId, reason?: 'restart'): boolean {

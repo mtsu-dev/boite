@@ -45,6 +45,7 @@ pub fn complete(app: &App, db: &Db, thread: &Thread, account: &Account, session:
     session.additions = app.dir.join(ADDITIONS).to_string_lossy().into_owned();
     session.name = session.resume.is_none().then(|| agents::uuid('4'));
     session.compaction = background(compaction(&settings(db)?, thread));
+    session.measured = thread.context.clone();
     Ok(())
 }
 
@@ -131,7 +132,7 @@ pub fn branch(session: &Session) -> Result<Option<String>> {
     let Some(from) = kept.parent().and_then(|all| find(all, id)) else { return Ok(None) };
     let (new, now) = (agents::uuid('4'), Time::now().precise().replace(' ', "T"));
     // As pi writes it, which looks for a conversation by the folder too.
-    let cwd = host::real(&session.cwd).unwrap_or_else(|_| session.cwd.clone().into());
+    let cwd = as_pi_sees(&session.cwd);
     let about = json!({ "id": new, "timestamp": now, "cwd": cwd, "parentSession": from });
     let Some(copy) = file::copy(&fs::read_to_string(&from)?, id, entry, about) else { return Ok(None) };
     fs::create_dir_all(kept)?;
@@ -189,6 +190,52 @@ fn last_line(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder under another name.
+    fn link(to: &Path, from: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, from).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/d", "/c", "mklink", "/J"])
+                .args([from, to])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    #[test]
+    fn a_copy_is_of_the_folder_that_pi_looks_for() {
+        let folder = env::temp_dir().join(format!("boite-pi-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let kept = folder.join("kept");
+        fs::create_dir_all(&kept).unwrap();
+        fs::create_dir_all(folder.join("project")).unwrap();
+        let linked = folder.join("linked");
+        link(&folder.join("project"), &linked);
+        let first = json!({ "type": "session", "id": "one" });
+        let said = json!({ "type": "message", "id": "a", "parentId": null });
+        fs::write(kept.join(format!("x{}", file::ending("one"))), format!("{first}\n{said}\n")).unwrap();
+        let session = Session {
+            cwd: linked.to_string_lossy().into(),
+            resume: Some("one".into()),
+            resume_at: Some("a".into()),
+            kept: Some(kept.to_string_lossy().into()),
+            ..Session::default()
+        };
+        let copy = find(&folder, &branch(&session).unwrap().unwrap()).unwrap();
+        let text = fs::read_to_string(copy).unwrap();
+        let header: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        // On Windows a program starts in a folder under the name it was given.
+        let seen = if cfg!(windows) { linked.clone() } else { host::real(folder.join("project")).unwrap() };
+        assert_eq!(header["cwd"], json!(seen));
+        // Of a junction, only the name goes.
+        #[cfg(windows)]
+        fs::remove_dir(&linked).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_list_is_no_longer_that_of_a_file_that_changed() {
