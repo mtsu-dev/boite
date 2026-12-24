@@ -26,6 +26,9 @@ usage: boite <command> [args] [--json]
   projects recoveries            files kept on worktree removal, owner only
   projects cleanup [apply]       list, then remove, settled worktrees and old
                                  scratch folders; owner only
+  builds                         the machines of the group, and whether each
+                                 lends itself to the builds of this one
+                                 (fleet run -- <command> is what uses them)
   threads [list] [--project <p>] [--archived]
                                  owner: all local threads. Mochi: desk and active
                                  projects, including <machine>/<id> and unavailable
@@ -125,7 +128,7 @@ usage: boite <command> [args] [--json]
                                  the outcome arrives as a message (applied,
                                  changed or refused); --machine <name> asks
                                  about another machine of the group
-                                 (groupThreads, groupBots)
+                                 (groupThreads, groupBots, groupBuilds)
   settings open <page>[#<card>] --why <text>
                                  a card with a button to that Settings page,
                                  for what is not one value: a provider login,

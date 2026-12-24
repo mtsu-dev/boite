@@ -4,6 +4,7 @@ mod args;
 mod ask;
 mod boite;
 mod browser;
+mod builds;
 mod commands;
 mod core;
 mod council;

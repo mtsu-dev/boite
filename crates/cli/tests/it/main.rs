@@ -15,6 +15,8 @@ mod attachments;
 mod bounds;
 mod brain;
 mod browser;
+#[cfg(target_os = "linux")]
+mod builds;
 #[cfg(unix)]
 mod builtins;
 mod capabilities;
