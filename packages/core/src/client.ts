@@ -12,6 +12,12 @@ import type {
   ThreadId,
 } from '@boite/contracts';
 
+/**
+ * The most one pause of the event loop takes from a wait. Past it the machine slept or stood still:
+ * what is awaited had no chance to happen, and may be right behind the timer.
+ */
+export const LONGEST_PAUSE_MS = 1_000;
+
 export interface ConnectOptions {
   client?: { name: string; version: string; device?: string };
   timeoutMs?: number;
@@ -229,7 +235,15 @@ export async function connect(url: string, token: string, options: ConnectOption
           cancel(): void { clearTimeout(timer); off(); watchers.delete(watcher); },
           fail(error: Error): void { watcher.cancel(); reject(error); },
         };
-        const timer = setTimeout(() => watcher.fail(new Error(`timed out waiting for ${event}`)), waitMs);
+        let left = waitMs, seen = performance.now();
+        const look = (): void => {
+          const now = performance.now();
+          left -= Math.min(now - seen, LONGEST_PAUSE_MS);
+          seen = now;
+          if (left <= 0) watcher.fail(new Error(`timed out waiting for ${event}`));
+          else timer = setTimeout(look, Math.min(left, 250));
+        };
+        let timer = setTimeout(look, Math.min(left, 250));
         const off = on(event, (payload) => {
           const typed = payload as RpcEvents[E];
           if (predicate !== undefined && !predicate(typed)) return;

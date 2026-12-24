@@ -247,9 +247,16 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     assert_eq!(snapshot(&core).await.watches[0].origin, api::mochis::Origin::Entrusted);
     assert!(core.ask::<Entrust>(json!({ "threadId": other.id, "agentId": null })).await.is_none());
 
-    // Who may use an account is said for each of them.
+    // Who may use an account is said for each of them, and what it runs is proposed to no other.
+    let is_offered = async || {
+        let read = core.ask::<Read>(json!({ "threadId": thread })).await;
+        let choices = read.settings.into_iter().find(|one| one.key == Key::Model).unwrap().choices.unwrap();
+        choices.iter().any(|choice| choice.id == "echo/echo")
+    };
+    assert!(is_offered().await);
     let grants = json!({ "grants": [{ "accountId": other.account_id, "agentIds": [] }] });
     core.ask::<SetGrants>(grants).await;
+    assert!(!is_offered().await);
     let config = core.call::<GetConfig>(MochiParams { agent_id: id }).await;
     let revision = snapshot(&core).await.profiles[0].revision;
     let asked = json!({ "agentId": id, "expectedRevision": revision, "config": config });

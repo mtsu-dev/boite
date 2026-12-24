@@ -5,7 +5,9 @@ use crate::{
     App,
     error::{Error, Result, log},
     group::{
-        links, roster,
+        links,
+        quota::{self, Turn},
+        roster,
         roster::Member,
         seal::{self, Answer},
         visits,
@@ -24,9 +26,6 @@ use hyper::{
 use serde::Serialize;
 use tokio::time::timeout;
 
-/// How often a machine may ask in a minute, and what one that asks more is told.
-const MOST: u32 = 120;
-const TOO_MUCH: &str = "peer rate limit";
 const GONE: &str = "this machine was removed from the group";
 
 /// An answer as it goes back.
@@ -105,15 +104,14 @@ pub fn listen(app: &'static App, from: &str, signature: &str, body: &[u8]) -> Re
     if !heard.asked.is_fresh() {
         return Err(heard.say(app, StatusCode::CONFLICT, Reply::clock()));
     }
-    if !heard.asked.is_first(app) {
-        return Err(Said::refused("invalid signed message"));
-    }
-    let wait = app.group.peers.lock().entry(heard.from.card.core_id.clone()).or_default().asked.spend(MOST);
-    if let Some(wait) = wait {
-        visits::heard(app, &heard.from.card.core_id).unwrap_or_else(|error| log!("group: {error:?}"));
-        let retry_ms = Some(wait.as_millis() as u64);
-        let reply = Reply { error: Some(TOO_MUCH.into()), retry_ms, ..Reply::default() };
-        return Err(heard.say(app, StatusCode::TOO_MANY_REQUESTS, reply));
+    let is_member = !heard.from.is_linked() && !heard.from.removed;
+    match heard.asked.turn(app, if is_member { quota::MEMBER } else { quota::OTHER }) {
+        Turn::Now => {}
+        Turn::Again => return Err(Said::refused("invalid signed message")),
+        Turn::Later(wait) => {
+            visits::heard(app, &heard.from.card.core_id).unwrap_or_else(|error| log!("group: {error:?}"));
+            return Err(heard.say(app, StatusCode::TOO_MANY_REQUESTS, Reply::later(wait)));
+        }
     }
     if heard.from.removed {
         let reply = Reply { error: Some(GONE.into()), gone: true, ..Reply::default() };

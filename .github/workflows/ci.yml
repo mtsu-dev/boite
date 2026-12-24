@@ -330,12 +330,13 @@ jobs:
           echo "Core tests (macOS arm64) 1/2 and 2/2: $RESULTS"
           [ "$RESULTS" = 'success success' ]
 
+  # Intel runners differ twofold in speed: the same shard took 7 to 14 minutes (docs/internals/ci.md#run-modes-and-platforms).
   core-macos-x64-1:
     name: Core tests (macOS x64) 1/3
     needs: changes
     if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"')
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       BOITE_TEST_SHARD: 1/3
     steps: *core-steps
@@ -345,7 +346,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"')
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       BOITE_TEST_SHARD: 2/3
     steps: *core-steps
@@ -355,7 +356,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"')
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       BOITE_TEST_SHARD: 3/3
     steps: *core-steps

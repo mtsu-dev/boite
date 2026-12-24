@@ -394,7 +394,7 @@ test('a mochi starting in an entrusted remote project honors explicit model, eff
 
 test('a mochi starts no thread on a machine whose groupBots is off, nor in an archived or drafts project there', async () => {
   answering();
-  const { desk, pc, pcOwner, deskId, notes, accounts, cli, agent, machine } = await setup();
+  const { desk, pc, pcOwner, pcId, deskId, notes, accounts, cli, agent, machine } = await setup();
   const off = await cli(['thread', 'new', `${machine}/Notes`, 'Sort the letters', '--request-id', 'sort-1']);
   expect(off.code).not.toBe(0);
   expect(off.err).toContain('does not let the mochis of the other machines of its group look after its projects');
@@ -404,6 +404,8 @@ test('a mochi starts no thread on a machine whose groupBots is off, nor in an ar
   await pcOwner.call('settings.set', { groupBots: true });
   // An archived project there: the refusal names the open ones it may use.
   await pcOwner.call('projects.archive', { projectId: accounts.id, archived: true });
+  // Turning groupBots on has this machine read the open projects there: that list may be from before the archive.
+  await desk.core.workforce.group.sync(pcId);
   const outside = await cli(['thread', 'new', 'Accounts', 'Pay the bills', '--machine', machine]);
   expect(outside.code).not.toBe(0);
   expect(outside.err).toContain(`Accounts is not an open project of ${pc.core.info().hostname}; there it may start threads in`);

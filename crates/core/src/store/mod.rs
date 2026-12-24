@@ -199,8 +199,9 @@ impl Db {
     }
 
     /// Begins a change. While another program holds the journal, the other tasks of this thread go on, and what the core
-    /// does by itself, such as a turn that runs, waits for as long as that lasts: it has written nothing yet.
-    fn begin(&self, is_asked: bool) -> Result<()> {
+    /// does by itself, such as a turn that runs, waits for as long as that lasts: it has written nothing yet. Says whether
+    /// it had to wait.
+    fn begin(&self, is_asked: bool) -> Result<bool> {
         let begin = || match self.0.execute_batch("BEGIN IMMEDIATE") {
             Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => Ok(false),
             begun => begun.map(|()| true),
@@ -208,8 +209,11 @@ impl Db {
         self.0.busy_timeout(Duration::ZERO)?;
         let begun = begin();
         self.0.busy_timeout(PATIENCE)?;
-        if begun? || block_in_place(begin)? {
-            return Ok(());
+        if begun? {
+            return Ok(false);
+        }
+        if block_in_place(begin)? {
+            return Ok(true);
         }
         if is_asked {
             return Err(held());
@@ -217,7 +221,7 @@ impl Db {
         log!(Error, "journal: another program holds it, and what this core does waits for that to end");
         block_in_place(|| {
             while !begin()? {}
-            Ok(())
+            Ok(true)
         })
     }
 

@@ -68,7 +68,7 @@ pub use facts::{Fact, hears, taken_up, tell, untell, untold};
 pub use given::{End, over as goal_over, put_away};
 pub use guide::guide;
 pub use held::{Source, holds};
-pub use household::{revoke, uses};
+pub use household::{live_in, revoke, uses};
 pub use merge::absent;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;

@@ -1,7 +1,7 @@
 //! How a prompt goes to the agent, and how its turn ends.
 
 use super::{Acp, Agent, Asked, State, agent::blocks, antigravity, antigravity::output::Output, opening::is_gone};
-use crate::{Attachment, Event, Failure, Look, Out, Outcome, Seen, Step as LastStep, cache, rpc::Fault};
+use crate::{Attachment, Codec, Event, Failure, Look, Out, Outcome, Seen, Step as LastStep, cache, rpc::Fault};
 use api::threads::Phase;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -93,7 +93,7 @@ impl Acp {
         }
         let is_image = |attachment: &Attachment| matches!(attachment, Attachment::Image { .. });
         let has_images = self.waiting.iter().any(|prompt| prompt.attachments.iter().any(is_image));
-        if has_images && !self.can("/promptCapabilities/image") {
+        if has_images && !self.sees() {
             return self.fail(format!("{} takes no images", self.session.called), out);
         }
         let blocks: Vec<_> = take(&mut self.waiting).iter().flat_map(blocks).collect();

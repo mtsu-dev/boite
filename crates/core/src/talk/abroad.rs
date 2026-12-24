@@ -8,14 +8,15 @@ use crate::{
     group::{self, Member, ask, links},
     router::Ctx,
     store::{Db, View},
+    team::far,
     words::start,
 };
 use api::{
     Empty, ThreadId,
     letters::{Address, HERE, Mode},
     settings::Reach,
-    talk::{Contact, Directory, Match, Matches, ReadParams, SearchParams, Transcript},
-    threads::{Thread, ThreadParams},
+    talk::{Contact, Directory, DirectoryParams, Match, Matches, ReadParams, SearchParams, Transcript},
+    threads::Thread,
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -126,16 +127,45 @@ fn left<T>(found: Vec<(Member, T)>, still: &[Member]) -> impl Iterator<Item = (M
     found.into_iter().filter(|(from, _)| still.iter().any(|one| one.card.core_id == from.card.core_id))
 }
 
-pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Directory> {
+/// Those that the machine in an address may be, of the ones that the conversation reaches: none of them for this machine,
+/// and `None` for a name that no machine has.
+fn named(view: &View, thread: ThreadId, wanted: &str) -> Result<Option<Vec<Member>>> {
+    let mut found = reached(view, thread)?;
+    found.retain(|other| far::is_called(other, wanted));
+    let is_here = matches!(wanted, "" | "here") || far::goes_by((&group::own_name(), &view.app.keys.id), wanted);
+    Ok((is_here || !found.is_empty()).then_some(found))
+}
+
+/// A whole list costs a question to every machine, and one more to each contact behind them. For one address only the
+/// machine that it names is asked, and its word is the last unless it answers without the conversation: a contact may go
+/// by the same name.
+pub async fn directory(Ctx { app, .. }: Ctx, asked: DirectoryParams) -> Result<Directory> {
+    let DirectoryParams { thread_id, address } = asked;
+    if let Some(address) = address {
+        let (machine, id) = address.rsplit_once('/').unwrap_or(("", &address));
+        if let Some(machines) = app.read(|view| named(view, thread_id, machine))? {
+            let near = list(app, thread_id, Some(machines)).await?;
+            if !near.unavailable.is_empty() || near.agents.iter().any(|one| one.thread_id.to_string() == id) {
+                return Ok(near);
+            }
+        }
+    }
+    list(app, thread_id, None).await
+}
+
+/// The conversations that one reaches, here and at every machine, or at `only` some without the contacts behind them.
+async fn list(app: &'static App, thread_id: ThreadId, only: Option<Vec<Member>>) -> Result<Directory> {
+    let is_whole = only.is_none();
     let (machines, own) = app.read(|view| {
         let own = (view.get::<Thread>(thread_id)?.archived, config(view, thread_id)?);
-        Ok((reached(view, thread_id)?, own))
+        Ok((only.map_or_else(|| reached(view, thread_id), Ok)?, own))
     })?;
     if own.0 || own.1.mode == Mode::Off {
         return Ok(Directory { agents: vec![], unavailable: vec![] });
     }
     let asked = everywhere::<ask::Directory>(app, machines, Empty {});
-    let ((found, mut unavailable), others) = tokio::join!(asked, contacts::directory(app, thread_id));
+    let others = async { if is_whole { contacts::directory(app, thread_id).await } else { Ok(Default::default()) } };
+    let ((found, mut unavailable), others) = tokio::join!(asked, others);
     let others = others?;
     // The others took their time: those here are the ones of now.
     let ((still, may), mut agents) =

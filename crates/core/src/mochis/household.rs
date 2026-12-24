@@ -49,6 +49,12 @@ pub fn put_household(tx: &mut Tx, household: &Household) -> Result<()> {
     tx.put_document("mochis", household)
 }
 
+/// Those to come have their folder in the one that a person chose before, unless they chose another one here.
+pub fn live_in(tx: &mut Tx, root: PathBuf) -> Result<()> {
+    let household = household(tx)?;
+    put_household(tx, &Household { root: household.root.or(Some(root)), ..household })
+}
+
 pub fn root(db: &Db, app: &App) -> Result<Root> {
     let chosen = household(db)?.root;
     let custom = chosen.is_some();

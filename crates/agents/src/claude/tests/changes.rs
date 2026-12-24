@@ -120,3 +120,14 @@ fn a_prompt_waits_for_what_it_is_asked_between_two_turns() {
         assert_eq!((talk.0.is_fit(), talk.0.is_spent()), (Some(false), true));
     }
 }
+
+#[test]
+fn a_mode_that_it_went_to_by_itself_ends_with_the_turn() {
+    let mut talk = at_work(&Session::default());
+    talk.reads([json!({ "type": "system", "subtype": "status", "permissionMode": "plan" }), result(json!({}))]);
+    let next = |talk: &mut Talk| talk.command(Command::Prompt(Prompt::default()));
+    let (sent, ids) = asked(&next(&mut talk)[..1]);
+    assert_eq!(sent, [json!({ "subtype": "set_permission_mode", "mode": "default" })]);
+    talk.reads([takes(&ids[0]), init(), result(json!({}))]);
+    assert_eq!(next(&mut talk).len(), 1, "nothing but the prompt");
+}

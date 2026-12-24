@@ -1769,11 +1769,18 @@ the trigger's configuration has stayed the same since that revision.
   60 seconds) if a project tree exceeds that cap. Matching relative paths are
   grouped into a debounced batch of up to 50 paths plus an overflow count
   (`more`). Editing or disabling a trigger, removing its project grant, or
-  stopping the core closes the file watch and drops its pending batch. All
-  file changes in that project observed while that mochi's own file-trigger
-  turn on the same project is running are ignored immediately (before any
-  asynchronous lookup, debounce or root probe) so a mochi does not wake itself
-  in a loop while pre-turn edits remain intact. Boite checks the root's
+  stopping the core closes the file watch and drops its pending batch.
+  File changes in that project reported while that mochi's own file-trigger
+  turn on the same project is running are ignored, so a mochi does not wake
+  itself in a loop. The turn is read when the report arrives, before any
+  asynchronous lookup, debounce or root probe. One kind of report is kept for
+  the next wake: an edit made before the turn whose report came late, that is
+  a file whose change time (`ctime`) falls between the end of the previous
+  file-trigger turn and this one's `startedAt`, is at most `LATE_REPORT_MS`
+  (10 seconds) old, is not named by the running wake and is not in a folder
+  moved during the turn. A late report of a deletion is ignored, since nothing
+  dates it, and so is someone else's edit made during the turn, which cannot be
+  told from the mochi's own. Boite checks the root's
   resolved `realpath`, device and inode asynchronously (`lstat` + `realpath`),
   with one metadata read in flight per path. Saving a file trigger resolves the
   project's canonical path asynchronously (`resolveExpectedRealPath`, walking up

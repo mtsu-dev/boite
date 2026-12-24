@@ -7,7 +7,7 @@ use crate::{
     store::Tx,
     token,
 };
-use api::messages::Attachment;
+use api::{attachments::LARGEST, messages::Attachment};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::{
@@ -83,10 +83,13 @@ pub(super) fn keep(app: &'static App, draft: &Path, id: String, name: &str, mime
 }
 
 fn place(tx: &mut Tx, file: &Stored, draft: &Path) -> Result<()> {
-    if !file.is_whole(tx.app) {
-        let (path, folder) = (file.path(tx.app), folder(tx.app, &file.id));
-        let _ = fs::remove_dir_all(&folder);
+    let (path, folder) = (file.path(tx.app), folder(tx.app, &file.id));
+    if !file.is_whole(tx.app) || is_changed(file, &path, draft)? {
         fs::create_dir_all(&folder)?;
+        // What an agent made of it stays beside it.
+        if path.exists() {
+            fs::rename(&path, folder.join(format!("{}-{}", token::id::<16>("changed-"), file.name)))?;
+        }
         fs::rename(draft, &path)?;
         // An agent that changes it would change what was said.
         let mut access = fs::metadata(&path)?.permissions();
@@ -96,6 +99,11 @@ fn place(tx: &mut Tx, file: &Stored, draft: &Path) -> Result<()> {
     let sql = "INSERT INTO files (id, name, outline) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING";
     tx.execute(sql, (&file.id, &file.name, serde_json::to_string(&file.outline)?))?;
     await_prompt(tx, &file.id)
+}
+
+/// Whether a file is another one under the same length. One that comes in pieces has an id of its own each time.
+fn is_changed(file: &Stored, path: &Path, draft: &Path) -> Result<bool> {
+    Ok(file.bytes() <= LARGEST && fs::read(path)? != fs::read(draft)?)
 }
 
 /// Keeps the files of a prompt that were only in memory, in the change that says it: from here on, all of them are named.

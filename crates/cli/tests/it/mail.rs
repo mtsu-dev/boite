@@ -4,7 +4,7 @@ use crate::{
     core::{Core, Folder, commands, soon, words},
     internet::Internet,
     mochis::born,
-    pulls::{GitHub, pull, url},
+    pulls::{GitHub, news, pull, url},
     talk::stranger,
     team::{alone, only_echo, spawn, spawn_with},
     updates::{busy_with_an_update, start},
@@ -102,9 +102,9 @@ async fn what_a_child_says_of_its_pull_request_wakes_its_parent_once_nobody_watc
     core.stop().await;
 
     github.show(&pull(1, json!({ "mergeable": "CONFLICTING" })));
-    folder.journal().execute("UPDATE timers SET at = 0", []).unwrap();
     let mut core = github.core(&folder).await;
     core.subscribe(parent).await;
+    news(&core, &folder, child).await;
     soon("an answer about the pull request", async || letters(&core, parent).await.len() == 2).await;
     let about = letters(&core, parent).await.into_iter().find(|letter| letter.quiet == Some(true)).unwrap();
     assert_eq!(about.status, LetterStatus::Delivered);

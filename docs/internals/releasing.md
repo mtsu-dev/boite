@@ -173,6 +173,13 @@ without Bun on PATH, and verify an echo turn executing `boite where`.
 [Platform readiness](portability.md) separates that coverage from native webview,
 notification, provider-login and older-OS checks.
 
+`scripts/ci/desktop-upgrade.ts` takes two packages of one kind, the last release
+and a new one, on a machine of a workflow. It installs the first, has a life in it
+(conversations, a mochi, a paired device, a secret, a turn at work), updates it to
+the second as the shell's updater does, updates that one over itself and goes back.
+After each step everything is there and works, and no process of the old core is
+left. No workflow runs it yet, and the signature of the update is not checked by it.
+
 macOS requires 13.0 or newer. The bundle still has the JIT entitlements of the
 [compiled Bun runtime](https://bun.sh/docs/bundler/executables), for a build with
 the TypeScript core. CI starts an ad-hoc signed bundle when Developer ID/notarization credentials are absent.

@@ -24,7 +24,7 @@ fn rank(by: PauseOrigin) -> u8 {
     }
 }
 
-fn pause(tx: &mut Tx, root: ThreadId, by: PauseOrigin) -> Result<()> {
+pub(super) fn pause(tx: &mut Tx, root: ThreadId, by: PauseOrigin) -> Result<()> {
     let before = Config::of(tx, root)?;
     if before.paused && rank(before.paused_by.unwrap_or(PauseOrigin::Owner)) >= rank(by) {
         return Ok(());

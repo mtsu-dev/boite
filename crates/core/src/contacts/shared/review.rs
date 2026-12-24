@@ -17,7 +17,7 @@ use crate::{
 use agents::Prompt;
 use api::{
     AccountId, RequestId,
-    accounts::Account,
+    accounts::{Account, AccountStatus},
     contacts::Danger,
     shared::{Actor, Consequence, Deed, Finding, Kind, ReviewConfig, Reviewer, Ruling, Verdict},
 };
@@ -98,6 +98,16 @@ pub fn authority(db: &Db, kept: &Kept) -> Result<Option<String>> {
     Ok(Some(token::hash(serde_json::to_vec(&all)?)))
 }
 
+/// Whether the account that is asked still answers for its owner.
+fn can_look(app: &App, db: &Db, config: &ReviewConfig) -> Result<bool> {
+    let id = config.account_id.as_deref().and_then(|id| id.parse::<AccountId>().ok());
+    let account = id.map(|id| db.find::<Account>(id)).transpose()?.flatten();
+    Ok(account.is_some_and(|account| {
+        let is_there = app.providers.get(&account.provider_id).is_ok_and(|provider| provider.runnable().is_ok());
+        is_there && account.status != AccountStatus::Unauthenticated
+    }))
+}
+
 /// Something is to be looked at.
 pub fn look(tx: &mut Tx, kept: &Kept) {
     watch::changed(tx, kept, &[Kind::Access]);
@@ -138,10 +148,10 @@ impl Batch {
     }
 
     /// The association, while the owner still wants just this to be looked at.
-    fn kept(&self, db: &Db) -> Result<Option<Kept>> {
+    fn kept(&self, app: &App, db: &Db) -> Result<Option<Kept>> {
         let kept = get(db, &self.shared)?;
         let is_same = authority(db, &kept)?.as_ref() == Some(&self.waits);
-        Ok(is_same.then_some(kept))
+        Ok((is_same && can_look(app, db, &kept.review)?).then_some(kept))
     }
 
     /// What the owner here refused for a reason that is sure.
@@ -196,7 +206,7 @@ impl Said {
 /// Looks at all that waits, one association after the other.
 async fn go_through(app: &'static App) -> Result<()> {
     while let Some(batch) = app.read(|view| Batch::next(view))? {
-        let Some(kept) = app.read(|view| batch.kept(view))? else {
+        let Some(kept) = app.read(|view| batch.kept(app, view))? else {
             app.write(|tx| batch.end(tx, Said::unknown(CHANGED_BEFORE), Consequence::None))?;
             continue;
         };
@@ -213,7 +223,7 @@ async fn go_through(app: &'static App) -> Result<()> {
 async fn lost(app: &'static App, batch: &Batch) {
     loop {
         let changed = app.contacts.shared.review.changed.notified();
-        if !app.read(|view| batch.kept(view)).is_ok_and(|kept| kept.is_some()) {
+        if !app.read(|view| batch.kept(app, view)).is_ok_and(|kept| kept.is_some()) {
             return;
         }
         changed.await;
@@ -240,7 +250,7 @@ fn question(deeds: &[Deed]) -> Result<String> {
 
 /// What follows from an answer.
 fn settle(tx: &mut Tx, batch: &Batch, mut said: Said) -> Result<()> {
-    let Some(kept) = batch.kept(tx)? else {
+    let Some(kept) = batch.kept(tx.app, tx)? else {
         return batch.end(tx, Said::unknown(CHANGED_SINCE), Consequence::None);
     };
     if said.verdict == Finding::Violation && !batch.is_confirmed() {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { ThreadSummary } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
+import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { WAKE_TIMING } from '../src/threads/scheduled-wakes.ts';
 import { scriptedClaude, waitFor } from './harness.ts';
@@ -31,6 +32,11 @@ async function row(threadId: string): Promise<ThreadSummary> {
   client.close();
   if (!found) throw new Error(`no thread ${threadId}`);
   return found;
+}
+
+/** The time of the wake the next turn plans, as announced: read from the thread later, it is gone once the core opened it. */
+async function plannedAt(client: CoreClient, threadId: string): Promise<number> {
+  return (await client.next('thread.updated', thread => thread.id === threadId && thread.wake != null, 10_000)).wake!.at;
 }
 
 /** What a warm CLI writes when its own ScheduleWakeup timer fires (CLI 2.1.318), with the run's words. */
@@ -176,8 +182,9 @@ describe('ScheduleWakeup in a Boite thread', () => {
     const threadId = await claudeThread(client);
     const sessionId = 'sess-wake-race';
     schedules(sessionId, 1, false);
+    const planned = plannedAt(client, threadId);
     expect(await runTurn(client, threadId, 'pace yourself on the CI')).toBe('done');
-    const at = (await row(threadId)).wake!.at;
+    const at = await planned;
     // The core's timer went first: its resume turn is on the warm CLI.
     await waitFor(() => calls[0]!.prompts.length === 2, 5_000);
     const resumed = client.next('turn.finished', (turn) => turn.threadId === threadId, 10_000);
@@ -200,8 +207,9 @@ describe('ScheduleWakeup in a Boite thread', () => {
     const threadId = await claudeThread(client);
     const sessionId = 'sess-wake-folded';
     schedules(sessionId, 1, false);
+    const planned = plannedAt(client, threadId);
     expect(await runTurn(client, threadId, 'pace yourself on the CI')).toBe('done');
-    const at = (await row(threadId)).wake!.at;
+    const at = await planned;
     await waitFor(() => calls[0]!.prompts.length === 2, 5_000);
     const resumed = client.next('turn.finished', (turn) => turn.threadId === threadId, 10_000);
     // The CLI folds the core's resume prompt into its own wake run: one

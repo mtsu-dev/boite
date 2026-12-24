@@ -2,10 +2,17 @@
 //! answered yet is not lost.
 
 use super::fakes::Scene;
-use crate::{core::soon, team::spawn};
+use crate::{
+    core::{PIXEL, soon},
+    drafts::{keep, key, waiting},
+    team::spawn,
+};
 use api::{
+    ThreadId,
     activity::{CourseStatus, SetActivity},
+    composer::{self, Section},
     team,
+    threads::ThreadStatus,
     turns::TurnStatus,
 };
 use serde_json::json;
@@ -107,4 +114,61 @@ async fn a_queue_paused_while_a_prompt_gives_way_keeps_both_requests() {
         assert!(last.contains("now"), "{last}");
         scene.core.stop().await;
     }
+}
+
+/// It says so before it takes the place of what runs, which goes on.
+#[tokio::test]
+async fn a_picture_for_an_agent_that_takes_none_stops_nothing() {
+    let mut scene = Scene::open().await;
+    let slow = scene.core.prompt(scene.thread, "slow step").await;
+    scene.core.writes().await;
+    let picture = json!({ "kind": "image", "mimeType": "image/png", "data": PIXEL, "name": "door.png" });
+    let picture = keep(&scene.core, serde_json::from_value(picture).unwrap()).await;
+    scene.waits(scene.thread, json!([{ "id": "next", "text": "Look", "attachments": [picture] }]), false).await;
+    scene.step().await;
+    let input = key(Section::Inputs, scene.thread);
+    soon("it says why it stays", async || {
+        let record = scene.core.call::<composer::Get>(input.clone()).await;
+        waiting(&record).1.is_some_and(|why| why.ends_with("takes no images"))
+    })
+    .await;
+    assert_eq!(scene.count("session/cancel"), 0, "the turn goes on");
+    assert_eq!(scene.core.row(scene.thread).await.status, ThreadStatus::Running);
+    scene.core.stop_turn(&slow).await;
+    scene.core.stop().await;
+}
+
+/// A subagent that gives way to its person has no result yet. Its parent hears what comes of their message, or how it
+/// ended once that message is gone.
+#[tokio::test]
+async fn a_parent_hears_what_comes_of_the_message_its_child_gave_way_to() {
+    for is_paused in [false, true] {
+        let mut scene = Scene::open().await;
+        let parent = scene.thread;
+        scene.thread = spawn(&scene.core, parent, "Look around").await;
+        soon("its first result", async || results(&scene, parent).await.len() == 1).await;
+        let slow = scene.core.prompt(scene.thread, "it holds a slow step").await;
+        scene.queue(false).await;
+        scene.step().await;
+        soon("the agent is asked to give way", async || scene.count("session/cancel") == 1).await;
+        if is_paused {
+            scene.queue(true).await;
+        }
+        scene.step().await;
+        assert_eq!(scene.core.finished(slow.id).await.status, TurnStatus::Stopped);
+        if is_paused {
+            assert_eq!(results(&scene, parent).await.len(), 1, "it may still go on");
+            scene.waits(scene.thread, json!([]), true).await;
+        }
+        soon("its second result", async || results(&scene, parent).await.len() > 1).await;
+        let [_, told] = &results(&scene, parent).await[..] else { panic!("one result for each") };
+        assert_eq!(told.contains(": stopped"), is_paused, "{told}");
+        scene.core.stop().await;
+    }
+}
+
+async fn results(scene: &Scene, parent: ThreadId) -> Vec<String> {
+    let team = scene.core.ask::<team::Get>(json!({ "threadId": parent })).await;
+    let results = team.messages.into_iter().filter(|letter| letter.id.starts_with("result:"));
+    results.map(|letter| letter.text).collect()
 }

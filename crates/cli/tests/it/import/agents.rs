@@ -1,11 +1,17 @@
 //! What the agents of the Boite before this one had going when it ended, and what they knew.
 
 use super::{
-    Before, logged,
+    ACCOUNT, Before,
+    kept::a_mochi,
+    logged,
     next::{all_here, turns, until},
 };
-use crate::core::{Core, Folder, holds};
-use api::{Empty, Time, accounts, turns::TurnStatus};
+use crate::{
+    core::{Core, Folder, holds},
+    providers::describe,
+    team::spawn_with,
+};
+use api::{Empty, Time, accounts, mochis::Configure, turns::TurnStatus};
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::fs;
@@ -139,4 +145,69 @@ async fn what_was_ended_for_its_memory_stays_known() {
     assert_eq!(core.answer(thread, "once more").await, "once more");
     core.stop().await;
     assert!(logged(&folder).contains(&format!("a program of {thread} that was ended stays there: ")));
+}
+
+/// A model may have another name today than when it was chosen.
+#[tokio::test]
+async fn an_older_name_of_a_model_still_means_it() {
+    let folder = Folder::new();
+    let levels = json!({ "levels": [{ "id": "low", "label": "Low" }, { "id": "high", "label": "High" }],
+        "default": "low" });
+    let models = json!([
+        { "id": "tiny", "name": "Tiny", "default": true },
+        { "id": "broad", "name": "Broad", "effort": levels, "aliases": [{ "id": "painter/broad" }] },
+    ]);
+    let boite = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    describe(&folder, "painter", boite, json!({ "models": models }));
+    let before = Before::in_place(&folder);
+    let account = "acc_00000000000000000002";
+    let sql = "INSERT INTO accounts VALUES (?1, 'painter', 'Default', NULL, 'ok', NULL, 2)";
+    before.db.execute(sql, [account]).unwrap();
+    let [asks, own] = [1, 2].map(|number| before.thread(number, 900 - number));
+    let mochi = a_mochi(&before, own);
+    for (table, column) in [("agent_entities", "data"), ("settings", "value")] {
+        let sql = format!(
+            "UPDATE {table} SET {column} = replace(replace(replace({column}, '\"echo\"', '\"painter\"'),
+             '\"model\":\"default\"', '\"model\":\"painter/broad\"'), '{ACCOUNT}', '{account}')"
+        );
+        before.db.execute(&sql, []).unwrap();
+    }
+    for thread in [asks, own] {
+        before.set(thread, &format!("provider_id = 'painter', account_id = '{account}', model = 'tiny'"));
+    }
+    before.turn(asks, 1, "done", "first");
+    let route = json!({ "providerId": "painter", "accountId": account, "model": "painter/broad", "effort": "high" });
+    let with = |more: Value| {
+        let mut route = route.clone();
+        route.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        route
+    };
+    let later = json!({ "id": "later", "text": "after that", "attachments": [],
+        "choice": with(json!({ "permissionMode": "default" })) });
+    let input = json!({ "input": { "text": "", "attachments": [], "queued": [later], "paused": false } });
+    before.write("inputs", asks, 5, &input);
+    let profile = with(json!({ "id": "own", "name": "Own" }));
+    let config = json!({ "enabled": true, "paused": false, "anyModel": false, "profiles": [profile] });
+    before.keep(&format!("delegation:{asks}"), &config);
+    before.left();
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let is_over = |turns: &[api::turns::Turn]| turns.len() == 2 && turns[1].finished_at.is_some();
+    let sent = until(&core, asks, "what waited is sent", is_over).await.remove(1);
+    assert_eq!((sent.status, sent.execution.effort.as_deref()), (TurnStatus::Done, Some("high")), "{:?}", sent.error);
+    let named = json!({ "model": "painter/broad", "effort": "high" });
+    for (task, named) in [("one", json!({ "profileId": "own" })), ("two", named)] {
+        let child = spawn_with(&core, asks, task, named).await;
+        let row = core.row(child).await;
+        assert_eq!((row.provider_id.as_str(), row.effort.as_deref()), ("painter", Some("high")), "{task}");
+    }
+    let harder = |config: &mut Value| {
+        config["defaultRoute"]["effort"] = json!("high");
+        config["allowedRoutes"][0]["effort"] = json!("high");
+    };
+    let asked = core.settings(mochi.parse().unwrap(), harder).await;
+    let selection = core.ask::<Configure>(asked).await.own.selection;
+    assert_eq!((selection.model.as_deref(), selection.effort.as_deref()), (Some("broad"), Some("high")));
+    core.stop().await;
 }

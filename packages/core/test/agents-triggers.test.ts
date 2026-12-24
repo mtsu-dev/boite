@@ -125,6 +125,12 @@ function post(trigger: AgentTrigger, headers: Record<string, string> = {}, body:
   return fetch(new URL(trigger.webhookPath!, h.url.replace(/^ws/, 'http')), { method: 'POST', headers, body });
 }
 const read = (trigger: AgentTrigger) => h.core.workforce.records.get('trigger', trigger.id);
+const queuedPaths = (trigger: AgentTrigger) => {
+  const event = h.core.workforce.triggers.queued(trigger.id);
+  return event?.kind === 'file' ? event.paths : [];
+};
+/** Files are dated by the last clock tick, up to 16 ms ago on Windows: past it, a file written now is dated after the turn that runs. */
+const nextClockTick = () => Bun.sleep(20);
 const oldEnough = (trigger: AgentTrigger) => {
   const current = read(trigger);
   h.core.workforce.records.update('trigger', current.id, current.revision, { ...current, lastFiredAt: Date.now() - 61_000 });
@@ -343,7 +349,6 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   await waitFor(() => driver.prompts.get(threadId)?.length === 2 && settled(h, threadId));
   expect(driver.prompts.get(threadId)!.at(-1)).toContain('package.json');
 
-  oldEnough(trigger);
   edit('src/code.ts');
   edit('src/other.ts');
   edit('src/other.js');
@@ -351,9 +356,14 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   edit('src/node_modules/nested/also-skip.ts');
   mkdirSync(join(folder, 'src/new/tree'), { recursive: true });
   edit('src/new/tree/new-view.tsx');
+  // A Mac can report the file of a new folder later than the debounce lasts: they meet in the event the cooldown holds.
+  const wanted = ['src/code.ts', 'src/other.ts', 'src/new/tree/new-view.tsx'];
+  await waitFor(() => wanted.every(path => queuedPaths(trigger).includes(path)));
+  oldEnough(trigger);
+  h.core.workforce.triggers.tick();
   await waitFor(() => driver.prompts.get(threadId)?.length === 3 && settled(h, threadId));
   const prompt = driver.prompts.get(threadId)!.at(-1)!;
-  for (const path of ['src/code.ts', 'src/other.ts', 'src/new/tree/new-view.tsx']) expect(prompt).toContain(path);
+  for (const path of wanted) expect(prompt).toContain(path);
   expect(prompt).not.toContain('other.js');
   expect(prompt).not.toContain('skip.ts');
 
@@ -965,10 +975,6 @@ test('file events arriving during cooldown coalesce and dispatch once cooldown e
   const project = await owner.call('projects.add', { path: folder, name: 'Project' });
   const { agent, threadId } = await makeAgent(h, owner, { projectIds: [project.id] });
   const { trigger, seen } = await saveWatching(folder, agent.id, { kind: 'file', projectId: project.id, patterns: ['*.txt'], debounceMs: 50 });
-  const queuedPaths = () => {
-    const event = h.core.workforce.triggers.queued(trigger.id);
-    return event?.kind === 'file' ? event.paths : [];
-  };
 
   await writeUntilSeen(seen, 'first.txt', () => writeFileSync(join(folder, 'first.txt'), ''));
   await waitFor(() => driver.prompts.get(threadId)?.length === 2 && settled(h, threadId));
@@ -979,8 +985,8 @@ test('file events arriving during cooldown coalesce and dispatch once cooldown e
   expect(read(trigger).lastFiredAt).toBe(firstFiredAt);
   // The second event joins the queued one once its debounce and root check end, which a loaded runner takes its time over.
   await writeUntilSeen(seen, 'during-2.txt', () => writeFileSync(join(folder, 'during-2.txt'), ''));
-  await waitFor(() => queuedPaths().includes('during-2.txt'));
-  expect(queuedPaths()).toContain('during-1.txt');
+  await waitFor(() => queuedPaths(trigger).includes('during-2.txt'));
+  expect(queuedPaths(trigger)).toContain('during-1.txt');
   expect(turnsOf(h, threadId)).toHaveLength(2);
 
   oldEnough(trigger);
@@ -1009,6 +1015,7 @@ test('file events observed during a mochi\'s own file-trigger turn do not re-wak
     notify('change', 'first.txt');
     await waitFor(() => driver.held.length === 1);
     oldEnough(trigger);
+    await nextClockTick();
 
     // The watcher observes the edit while the turn is held, independent of OS delivery timing.
     writeFileSync(join(folder, 'self-edit.txt'), '');
@@ -1026,6 +1033,68 @@ test('file events observed during a mochi\'s own file-trigger turn do not re-wak
     expect(prompt).not.toContain('self-edit.txt');
     expect(read(trigger).lastOutcome).toBe('fired');
   } finally { restore(); }
+});
+
+test('an edit made before a mochi\'s file-trigger turn but reported during it waits for the next wake', async () => {
+  driver.restore();
+  driver = scripted(ctx => ({ text: '[quiet] tested', hold: ctx.prompt.includes('.txt') }));
+  const folder = join(h.dataDir, 'project');
+  const write = (...path: string[]) => {
+    mkdirSync(dirname(join(folder, ...path)), { recursive: true });
+    writeFileSync(join(folder, ...path), '');
+  };
+  mkdirSync(folder);
+  const project = await owner.call('projects.add', { path: folder, name: 'Project' });
+  const { agent, threadId } = await makeAgent(h, owner, { projectIds: [project.id] });
+  const { listeners, restore } = controlFileEvents(folder);
+  const realLstat = files.lstat;
+  let dates: ReturnType<typeof spyOn> | undefined;
+  try {
+    const { trigger } = await save(agent.id, { kind: 'file', projectId: project.id, patterns: ['**/*.txt'], debounceMs: 50 });
+    await waitFor(() => listeners.has(folder));
+    const notify = listeners.get(folder)!;
+
+    for (const name of ['old.txt', 'first.txt', 'late.txt', 'late-new.txt']) write(name);
+    write('late-folder', 'in.txt');
+    write('moved-from', 'in.txt');
+    notify('change', 'first.txt');
+    await waitFor(() => driver.held.length === 1);
+    await nextClockTick();
+
+    // Not news: what the turn writes or moves, what its wake named, and a file it only reads, which Windows reports too.
+    dates = spyOn(files, 'lstat').mockImplementation((async (path: fs.PathLike, options?: object) => {
+      const stats = await realLstat(path, options as never) as unknown as fs.BigIntStats;
+      return path === join(folder, 'old.txt') ? Object.assign(stats, { ctimeMs: stats.ctimeMs - 60_000n }) : stats;
+    }) as typeof files.lstat);
+    write('own.txt');
+    renameSync(join(folder, 'moved-from'), join(folder, 'moved-to'));
+    notify('rename', 'own.txt');
+    notify('rename', 'moved-to');
+    notify('change', 'first.txt');
+    notify('change', 'old.txt');
+    notify('change', 'late.txt');
+    notify('rename', 'late-new.txt');
+    notify('rename', 'late-folder');
+    await waitFor(() => queuedPaths(trigger).length >= 3);
+    expect(queuedPaths(trigger)).toEqual(['late-folder/in.txt', 'late-new.txt', 'late.txt']);
+
+    driver.release();
+    await waitFor(() => settled(h, threadId));
+    await nextClockTick();
+    write('later.txt');
+    oldEnough(trigger);
+    h.core.workforce.triggers.tick();
+    await waitFor(() => driver.held.length === 1);
+    expect(driver.prompts.get(threadId)!.at(-1)).toContain('late.txt');
+    // The first turn's own file, reported again during the second: still not news.
+    notify('change', 'own.txt');
+    notify('change', 'later.txt');
+    await waitFor(() => queuedPaths(trigger).length > 0);
+    expect(queuedPaths(trigger)).toEqual(['later.txt']);
+  } finally {
+    dates?.mockRestore();
+    restore();
+  }
 });
 
 test('file triggers anchor symlinked project roots, reject ancestor symlink escape, and ignore symlinked .gitignore', async () => {
@@ -1128,6 +1197,7 @@ test('a file rename observed during a file-trigger turn stays suppressed even wh
     listeners.get(folder)!('change', 'first.txt');
     await waitFor(() => driver.held.length === 1);
     oldEnough(trigger);
+    await nextClockTick();
 
     const selfPath = join(folder, 'self-created.txt');
     writeFileSync(selfPath, '');
@@ -1159,7 +1229,7 @@ test('busy-queued file and PR triggers coalesce without stalling on cooldown and
   mkdirSync(folder);
   const project = await owner.call('projects.add', { path: folder, name: 'Project' });
   const { agent, threadId } = await makeAgent(h, owner, { projectIds: [project.id] });
-  const { trigger: fileTrigger } = await saveWatching(folder, agent.id, {
+  const { trigger: fileTrigger, seen } = await saveWatching(folder, agent.id, {
     kind: 'file', projectId: project.id, patterns: ['*.txt'], debounceMs: 50,
   });
   const { trigger: prTrigger } = await save(agent.id, { kind: 'pr', projectId: project.id, events: ['ci_failed', 'merged'] }, 'Multi PR');
@@ -1173,8 +1243,9 @@ test('busy-queued file and PR triggers coalesce without stalling on cooldown and
   writeFileSync(join(folder, 'a.txt'), '');
   await waitFor(() => read(fileTrigger).lastOutcome === 'queued');
   expect(read(fileTrigger).lastFiredAt).toBeNull();
-  writeFileSync(join(folder, 'b.txt'), '');
-  await Bun.sleep(100);
+  // A loaded Mac can report the second edit only once the turn it waits for has begun.
+  await writeUntilSeen(seen, 'b.txt', () => writeFileSync(join(folder, 'b.txt'), ''));
+  await waitFor(() => queuedPaths(fileTrigger).includes('b.txt'));
 
   h.core.workforce.triggers.pullRequest(prThread.id, 'https://github.com/example/boite/pull/10', [{ kind: 'ci_failed', key: 'k10' }]);
   h.core.workforce.triggers.pullRequest(prThread.id, 'https://github.com/example/boite/pull/11', [{ kind: 'merged', key: 'k11' }]);

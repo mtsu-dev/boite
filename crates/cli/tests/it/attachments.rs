@@ -189,6 +189,25 @@ async fn an_image_is_kept_once_and_shown_before_it_is_there() {
 }
 
 #[tokio::test]
+async fn a_file_somebody_changed_comes_again_as_it_was() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    for changed in ["the PLAN", "another plan"] {
+        core.attach(thread, vec![text("plan.txt", "the plan")], vec![]).await;
+        let path = given(&core.last_words(thread).await);
+        // An editor writes another file, then gives it the name.
+        fs::rename(&path, folder.path().join(changed)).unwrap();
+        fs::write(&path, changed).unwrap();
+        core.attach(thread, vec![text("plan.txt", "the plan")], vec![]).await;
+        assert_eq!(fs::read_to_string(given(&core.last_words(thread).await)).unwrap(), "the plan");
+        let kept = inside(path.parent().unwrap());
+        assert!(kept.iter().any(|file| fs::read_to_string(file).unwrap() == changed), "{changed} is lost");
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_agent_that_was_not_there_sees_the_pictures_of_before() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;

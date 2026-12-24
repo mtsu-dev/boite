@@ -67,6 +67,9 @@ test('a delegated child waits for the quota reset and delivers one final result 
   const s = await setup();
   const { marginMs } = LIMIT_RESUME;
   LIMIT_RESUME.marginMs = 0;
+  // A slow machine can take longer to read the view than the quota takes to reset: the resume goes only once it was read.
+  let read = false;
+  const hold = spyOn(s.h.core.threads.cacheKeepalive, 'yieldTo').mockImplementation(() => !read);
   try {
     const agentId = s.child.thread.id;
     const params = { threadId: s.threadId, agentId, timeoutMs: 5000 };
@@ -90,6 +93,7 @@ test('a delegated child waits for the quota reset and delivers one final result 
     const view = await s.client.call('delegation.wait', { ...params, timeoutMs: 0 });
     expect(view).toMatchObject({ state: 'waiting_for_children', timedOut: true, agents: [{ result: null }] });
     expect(view.agents[0]?.thread.retry).toMatchObject({ kind: 'usage-limit', turnId: source.id, resetsAt });
+    read = true;
     const wait = s.client.call('delegation.wait', params);
     await waitFor(() => s.pending.get(agentId) !== first);
     const resumed = s.pending.get(agentId)!;
@@ -101,7 +105,7 @@ test('a delegated child waits for the quota reset and delivers one final result 
     const letters = s.h.core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result');
     expect(letters).toHaveLength(1);
     expect(letters[0]!.text).toContain('Result after reset');
-  } finally { LIMIT_RESUME.marginMs = marginMs; await s.stop(); }
+  } finally { hold.mockRestore(); LIMIT_RESUME.marginMs = marginMs; await s.stop(); }
 });
 
 test('a delegated child remains unsettled while the quota reset is being read', async () => {

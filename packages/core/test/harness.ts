@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OPEN_AGENT_DEFAULTS, testBuildVersion, type RpcEvents, type Settings, type Turn } from '@boite/contracts';
-import { connect } from '../src/client.ts';
+import { connect, LONGEST_PAUSE_MS } from '../src/client.ts';
 import type { CoreClient } from '../src/client.ts';
 import { Core, CORE_VERSION, type CoreOptions } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
@@ -260,9 +260,10 @@ export function rolledBackArchive(harness: TestCore, threadId: string): unknown 
  * running test on any late rejection, so a wait left behind by a failed test
  * (its predicate now reading a closed journal) would otherwise fail the next test,
  * whose own wait then fails the one after, down the whole file.
+ * One pause takes at most `LONGEST_PAUSE_MS` from the limit: CI runners stand still for seconds.
  */
 export function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
-  const started = Date.now();
+  let left = timeoutMs, seen = performance.now();
   const generation = stops;
   // Capture the waiting fixture, before the timer loses its caller's stack.
   const timeout = new Error('timed out waiting for a condition');
@@ -280,7 +281,10 @@ export function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<voi
         resolve();
         return;
       }
-      if (Date.now() - started > timeoutMs) {
+      const now = performance.now();
+      left -= Math.min(now - seen, LONGEST_PAUSE_MS);
+      seen = now;
+      if (left < 0) {
         reject(timeout);
         return;
       }
@@ -320,19 +324,19 @@ export async function quietAgent(client: { call: Awaited<ReturnType<TestCore['co
  * says SCAN <table>): one runs on the event loop and blocks the core for seconds on a large
  * journal. Returns the SQL seen so far; the wrapper is undone with the core.
  */
-export function fullScans(h: TestCore, table: 'messages' | 'turns'): () => string[] {
+export function fullScans(h: TestCore, table: 'messages' | 'turns' | 'threads' | 'settings'): () => string[] {
   return recordPlans(h, table, plan => plan.some(step => new RegExp(`^SCAN ${table}\\b`).test(step.detail)));
 }
 
 /** The same for a query that reads every row it matches to sort them, before it gives the first: a `LIMIT` saves nothing there. */
-export function wholeSorts(h: TestCore, table: 'messages' | 'turns'): () => string[] {
+export function wholeSorts(h: TestCore, table: 'messages' | 'turns' | 'threads' | 'settings'): () => string[] {
   const read = new RegExp(`^(?:SCAN|SEARCH) ${table}\\b`);
   return recordPlans(h, table, plan => plan.some(sort => sort.detail.startsWith('USE TEMP B-TREE FOR ORDER BY') && plan.some(step => step.parent === sort.parent && read.test(step.detail))));
 }
 
 interface PlanStep { parent: number; detail: string }
 
-function recordPlans(h: TestCore, table: 'messages' | 'turns', found: (plan: PlanStep[]) => boolean): () => string[] {
+function recordPlans(h: TestCore, table: 'messages' | 'turns' | 'threads' | 'settings', found: (plan: PlanStep[]) => boolean): () => string[] {
   const db = h.core.journal.db;
   const query = db.query.bind(db), prepare = db.prepare.bind(db);
   const seen = new Set<string>();

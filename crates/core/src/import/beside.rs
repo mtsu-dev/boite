@@ -55,7 +55,8 @@ const GIVEN: &str = "
         FROM shared_compute_jobs WHERE worker_id = ?1 AND role = 'host') AS asked
     UNION ALL SELECT json_object('task', '', 'profile_id', '', 'step', json_object('run', run_id, 'key', step_key))
     FROM workflow_steps WHERE thread_id = ?1 AND thread_id NOT IN (SELECT thread_id FROM delegated_agents)
-    UNION ALL SELECT json_object('task', data ->> 'request', 'profile_id', '', 'council', debate_id)
+    UNION ALL SELECT json_object('task', coalesce(data ->> 'request', data ->> 'topic'), 'profile_id', '',
+      'council', debate_id)
     FROM debate_children JOIN debates ON id = debate_id WHERE thread_id = ?1";
 
 const AWAY: &str = "
@@ -101,7 +102,14 @@ const MAILS: &str = letters!(
 
 const RUNS: &str = "SELECT data FROM workflow_runs WHERE root_id = ?1 ORDER BY rowid";
 
-const COUNCILS: &str = "SELECT data FROM debates WHERE parent_thread_id = ?1 ORDER BY created_at, rowid";
+/// Before there were councils, a debate had a topic, and participants who gave no score.
+const COUNCILS: &str = "
+    SELECT iif(data ->> 'topic' IS NULL, data, json_set(data, '$.legacy', json('true'), '$.request', data ->> 'topic',
+      '$.roundsDone', data ->> 'round',
+      '$.status', iif(data ->> 'status' IN ('done', 'stopped', 'failed'), data ->> 'status', 'running'),
+      '$.members', json((SELECT json_group_array(json_set(value, '$.pending', json('false'), '$.scores', json('[]')))
+        FROM json_each(data, '$.participants')))))
+    FROM debates WHERE parent_thread_id = ?1 ORDER BY created_at, rowid";
 
 /// What was said in their salons.
 const POSTS: &str = "
@@ -139,6 +147,7 @@ pub struct Beside {
     requests: Vec<(String, TurnId)>,
     activity: Option<Activity>,
     files: goals::Files,
+    choices: goals::Choices,
     config: Option<Config>,
     given: Option<team::Given>,
     /// Its children on other machines, and its parent if that is on one.
@@ -193,6 +202,7 @@ impl Old {
             requests: self.beside(format!("a request of {id}"), REQUESTS, (id, Time::now() - turns::REPEATED))?,
             activity: self.activity(id)?,
             files: self.activity_files(id)?,
+            choices: self.kept("activity-choice", id)?,
             config: self.kept("delegation", id)?,
             given: self.given(id)?,
             away: self.beside(format!("a subagent of {id} on another machine"), AWAY, [id])?,
@@ -297,7 +307,7 @@ impl Beside {
         self.started.map_or(Ok(()), |started| start::take_over(tx, id, started, why.is_none()))?;
         self.requests.iter().try_for_each(|(request, turn)| turns::remember_in(tx, id, request, *turn))?;
         self.talk.map_or(Ok(()), |(config, is_paused)| talk::take_over(tx, id, config, is_paused))?;
-        self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, &self.files, why))?;
+        self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, &self.files, &self.choices, why))?;
         team::take_over(tx, id, self.config, self.given)?;
         former::take_over(tx, id, self.away, self.parent, why)?;
         self.letters.iter().try_for_each(|letter| letters::take_over(tx, letter))?;

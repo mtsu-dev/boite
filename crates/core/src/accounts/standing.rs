@@ -51,6 +51,8 @@ pub fn status(provider: &Provider, folder: Option<&str>) -> AccountStatus {
         true => AccountStatus::Ok,
         // It works without, or it keeps the login somewhere else, or where nobody can read it now.
         false if auth.optional || own.is_some_and(Vec::is_empty) || !is_read => AccountStatus::Unknown,
+        // It has one in each folder it works in.
+        false if homes.iter().any(|home| home.is_relative()) => AccountStatus::Unknown,
         false => AccountStatus::Unauthenticated,
     }
 }

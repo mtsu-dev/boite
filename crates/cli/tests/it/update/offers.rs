@@ -9,7 +9,7 @@ use api::{
     Refresh,
     update::{Blocked, Channel, Everything, EverythingParams, Follow, FollowParams, Get, Mode, MoveInstall, Phase},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 
 const NIGHTLY: &str = "2.8.0-nightly.20261220.1";
@@ -83,4 +83,22 @@ async fn a_boite_that_somebody_else_put_there_asks_nothing() {
     let answer: Value = serde_json::to_value(&status).unwrap();
     assert!(answer["movedToRelease"].is_null() && answer["pendingMove"].is_null() && answer.get("blocked").is_none());
     core.stop().await;
+}
+
+/// Designs are still being tried: everybody has them in the Nightly alone.
+#[tokio::test]
+async fn a_release_has_no_designs() {
+    for (version, has_them) in [("3.0.0", false), ("3.0.0-nightly.20261220.1", true)] {
+        let place = Installed::called(version).await;
+        let core = place.start(&[], &[]).await;
+        let thread = core.thread(&place.folder).await.id;
+        let create = json!({ "threadId": thread, "title": "Shop" });
+        let shows = json!({ "threadId": thread, "surface": { "kind": "design", "slug": "shop" } });
+        let import = json!({ "threadId": thread, "source": { "kind": "html", "path": "none.html" } });
+        for (method, params) in [("design.create", create), ("panel.open", shows), ("design.import", import)] {
+            let refused = core.client.raw(method, &params).await.err().map(|refused| refused.data);
+            let is_closed = refused.flatten().is_some_and(|data| data["feature"] == "design");
+            assert_eq!(is_closed, !has_them, "{method} in {version}");
+        }
+    }
 }

@@ -25,7 +25,7 @@ pub async fn send(from: &Desk, to: &Value, text: &str) -> Value {
 }
 
 pub async fn list(of: &Desk) -> Value {
-    of.core().call::<AsItIs<ListContacts>>(of.at()).await
+    of.core().ask::<AsItIs<ListContacts>>(json!({ "threadId": of.thread })).await
 }
 
 /// What is known of the contacts of one that has none itself.

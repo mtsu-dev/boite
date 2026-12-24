@@ -12,9 +12,11 @@ use super::{
     work_lost,
 };
 use crate::{
-    App, background,
+    App, background, council,
     error::{Result, log},
-    goals, import, moves, pulls,
+    goals, import, moves,
+    providers::dsh,
+    pulls,
     store::Tx,
     team,
     timers::{self, Timer},
@@ -42,6 +44,8 @@ pub struct Arrival {
     pub is_recent: bool,
     /// Somebody closed it.
     pub is_closed: bool,
+    /// It stopped the turn that is under way itself, for this one to go on with.
+    pub is_handed: bool,
     /// What it had planned for the last turn.
     pub retry: Option<Retry>,
     /// What a person answered its agent, which never heard it.
@@ -81,18 +85,23 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         if again == Again::IfAsked {
             app.write(|tx| team::cut(tx, thread))?;
         }
-        match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
-            Some((status, run)) => {
+        let survivor = run.as_ref().and_then(|run| survivors.remove(&run.child));
+        match (survivor, run) {
+            (Some(status), Some(run)) => {
                 if let Err(error) = Agent::has_servers(app, &run) {
                     log!("{thread}: its MCP servers are not known: {error:?}");
                 }
                 app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
             }
             // It had nothing to do. What waits for it starts another.
-            None if idle => app.write(|tx| Run::forget(tx, thread))?,
-            None => {
+            _ if idle => app.write(|tx| Run::forget(tx, thread))?,
+            (_, run) => {
                 let why = "Boite was restarted, and the agent did not survive it.";
-                if let Err(error) = app.write(|tx| lost(tx, thread, why, again)) {
+                let unheard = run.filter(|run| again == Again::AfterCrash && run.read == 0 && !run.interrupted);
+                if let Err(error) = app.write(|tx| match unheard {
+                    Some(run) if begins_again(tx, &run)? => Ok(()),
+                    _ => lost(tx, thread, why, again),
+                }) {
                     log!("{thread}: could not be closed: {error:?}");
                 }
             }
@@ -110,20 +119,41 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     Ok(())
 }
 
+/// Starts another agent for a turn whose own may never have begun: the journal knows one before the host does, and
+/// nobody heard a word of it.
+fn begins_again(tx: &mut Tx, run: &Run) -> Result<bool> {
+    let begins = run.turn.map_or(Ok(false), |turn| resume::start_again(tx, turn))?;
+    if begins {
+        dsh::clear(run);
+        Run::forget(tx, run.thread)?;
+    }
+    Ok(begins)
+}
+
 /// A conversation of the Boite before this one goes on with all that was under way in it, as [after](recover) any other
 /// absence. It is called once the whole of it is here, in the change that says so.
 pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
-    let Arrival { is_recent, is_closed, retry, answers, mut work } = arrival;
-    if !is_recent || is_closed {
-        team::cut(tx, thread)?;
+    let Arrival { is_recent, is_closed, is_handed, retry, answers, mut work } = arrival;
+    let goes_on = is_recent && !is_closed;
+    if !goes_on {
+        // Its round is over with the council, and no pause that somebody has to lift is worth that.
+        if team::council(tx, thread)?.is_none() {
+            team::cut(tx, thread)?;
+        }
         hold_old_prompts(tx, Some(thread))?;
     }
     goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;
-    workflows::came_in(tx, thread, is_recent && !is_closed)?;
+    workflows::came_in(tx, thread, goes_on)?;
+    council::came_in(tx, thread, goes_on)?;
     let (left, was_at_rest) = (background::names(&work), !has_running(tx, thread)?);
     background::lose(tx, thread, &mut work, vec![], BackgroundEnd::CoreRestarted)?;
-    lost(tx, thread, UPDATED, if is_recent && !is_closed { Again::AfterCrash } else { Again::IfAsked })?;
-    if was_at_rest && is_recent && !is_closed && !left.is_empty() {
+    let again = match goes_on {
+        true if is_handed => Again::HandedOver,
+        true => Again::AfterCrash,
+        false => Again::IfAsked,
+    };
+    lost(tx, thread, UPDATED, again)?;
+    if was_at_rest && goes_on && !left.is_empty() {
         work_lost(tx, thread, left)?;
     }
     if let Some(retry) = retry.filter(|_| !is_closed)
@@ -138,7 +168,7 @@ pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
     pulls::back(tx, thread)?;
     read_letters(tx, thread)?;
     if !answers.is_empty() {
-        unheard(tx, thread, answers.join("\n\n"), is_recent && !is_closed)?;
+        unheard(tx, thread, answers.join("\n\n"), goes_on)?;
     }
     pump(tx, thread)
 }

@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn every_closed_method_is_one_of_ours() {
-        let routes = crate::routes();
+        let routes = crate::methods::routes();
         for (method, rule) in CLOSED {
             assert_eq!(routes.closed_by(method), Some(*rule), "{method}");
         }

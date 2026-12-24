@@ -18,7 +18,7 @@ pub fn random<const N: usize>(prefix: &str) -> [u8; N] {
 }
 
 macro_rules! ids {
-    ($($(#[$doc:meta])* $name:ident = $prefix:literal;)+) => {$(
+    ($($(#[$doc:meta])* $name:ident = $prefix:literal $(| $older:literal)?;)+) => {$(
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name([u8; $prefix.len() + LETTERS]);
@@ -39,7 +39,7 @@ macro_rules! ids {
 
             fn from_str(text: &str) -> Result<Self, String> {
                 match text.as_bytes().try_into() {
-                    Ok(id) if text.starts_with($prefix) && text.is_ascii() => Ok(Self(id)),
+                    Ok(id) if (text.starts_with($prefix) $(|| text.starts_with($older))?) && text.is_ascii() => Ok(Self(id)),
                     _ => Err(format!("expected an id such as {}..., got {text:?}", $prefix)),
                 }
             }
@@ -93,8 +93,8 @@ ids! {
     SessionId = "ses_";
     /// A workflow that was started.
     RunId = "wfr_";
-    /// Several models that answer one request.
-    CouncilId = "cnl_";
+    /// Several models that answer one request. They once held debates.
+    CouncilId = "cnl_" | "dbt_";
     /// A persistent agent.
     MochiId = "agt_profile_";
     /// What ties it to its conversation.

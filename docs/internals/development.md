@@ -1059,7 +1059,9 @@ Bun processes, four at once by default; `BOITE_TEST_WORKERS` accepts 1 to 8, and
 `bun run --cwd packages/core test:serial` uses one. The runner preserves full
 output and does not retry or skip failures. Its default case deadline is
 60 seconds; pass `--timeout` to override. Use `bun test <file> -t <name>` for
-a focused regression. UI Vitest allows 15 seconds per test; the app's `waitFor`
+a focused regression. In core tests, `waitFor` and `client.next` count at most
+one second of a pause of the event loop: a hosted Mac can stand still for
+several, longer than the wait lasts. UI Vitest allows 15 seconds per test; the app's `waitFor`
 uses eight seconds so failures include page text.
 
 Owner CLI fixtures remove `AGENT_ENV` from their child environment: an agent's

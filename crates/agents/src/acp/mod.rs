@@ -317,6 +317,10 @@ impl Codec for Acp {
         self.agent.steers() && !self.deaf
     }
 
+    fn sees(&self) -> bool {
+        self.can("/promptCapabilities/image")
+    }
+
     fn yields(&mut self, out: &mut Out) {
         let is_free = self.state == State::Answering
             && !self.steers()

@@ -105,9 +105,11 @@ async fn a_subagent_told_to_go_on_waits_for_no_end_of_a_turn() {
     holds(&said_in(&core, &turn).await, &[&format!("continued: {child}")]);
     assert_eq!(last(&folder, child).status, TurnStatus::Stopped, "it waits for the answer");
     decide(&core, &card, "once").await;
-    let turn = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
-    assert_eq!((turn.execution.model.as_deref(), turn.status), (Some("large"), TurnStatus::Done));
-    holds(&core.last_words(child).await, &["Continue your task from where your last turn stopped (it ended stopped)"]);
+    // It has its task again, which takes a minute.
+    let turn = core.hear::<Started>(|event| event.0.thread_id == child).await.0;
+    assert_eq!(turn.execution.model.as_deref(), Some("large"));
+    let told = core.messages(child).await.iter().map(|message| words(&message.parts)).collect::<String>();
+    holds(&told, &["Continue your task from where your last turn stopped (it ended stopped)"]);
     core.stop().await;
 }
 

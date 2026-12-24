@@ -115,9 +115,14 @@ impl Scene {
     }
 
     pub async fn queue_in(&self, thread: ThreadId, paused: bool) {
+        let queued = json!([{ "id": format!("next in {thread}"), "text": "now", "attachments": [] }]);
+        self.waits(thread, queued, paused).await;
+    }
+
+    /// The prompts that wait in a conversation are these.
+    pub async fn waits(&self, thread: ThreadId, queued: Value, paused: bool) {
         let key = json!({ "section": "inputs", "id": thread });
         let revision = self.core.ask::<composer::Get>(key).await.revision;
-        let queued = json!([{ "id": format!("next in {thread}"), "text": "now", "attachments": [] }]);
         let input = json!({ "text": "", "attachments": [], "queued": queued, "paused": paused });
         let put =
             json!({ "section": "inputs", "id": thread, "expectedRevision": revision, "value": { "input": input } });

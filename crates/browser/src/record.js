@@ -2,13 +2,24 @@
 // encodes. No machine needs an encoder of its own for it.
 window.film = (() => {
   const HEAVY = 8 << 20;
+  /// How long a first picture may take, in milliseconds.
+  const PATIENCE = 10_000;
   let canvas, context, recorder, track, page, next, drawing, timer, video;
   let pieces = [], size = 0, frames = 0, since = 0, last = 0, reason = 'stopped', error;
   let end;
   const over = new Promise(resolve => { end = resolve; });
 
   const runs = () => recorder?.state === 'recording';
-  const stop = why => { if (why) reason = why; if (runs()) recorder.stop(); return over; };
+  /// An encoder that ends before its first picture loses all it was given, and the video would be empty.
+  async function stop(why) {
+    if (why) reason = why;
+    for (const until = performance.now() + PATIENCE; !size && runs() && performance.now() < until;) {
+      recorder.requestData();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    if (runs()) recorder.stop();
+    return over;
+  }
 
   function paint() {
     const scale = Math.min(canvas.width / page.width, canvas.height / page.height);

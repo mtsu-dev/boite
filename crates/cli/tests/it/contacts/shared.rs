@@ -1,11 +1,12 @@
 //! Two projects of two people that belong together: their agents see each other's conversations, and nobody else's.
 
-use super::{Person, letters::Desk, meet};
+use super::{Person, letters::Desk, meet, relay::list};
 use crate::{core::words, group::AsItIs};
 use api::{
     contacts::Updated,
+    providers::SetEnabled,
     shared::{Changed, Configure, Decide, Get, List, Offer, Read, Revoke, Search, Subscribe, Threads},
-    talk::{self, ListContacts},
+    talk,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -52,9 +53,10 @@ impl Desk {
             match self.core().attempt::<AsItIs<Threads>>(scope.clone()).await {
                 Ok(found) if wanted(&found) => return found,
                 Ok(_) => drop(self.person.core.hear::<Changed>(|_| true).await),
-                // It asked under what it knew before it heard that the other side changed it.
+                // It asked under what it knew before it heard that the other side changed it, or heard it meanwhile.
                 Err(problem) => {
-                    assert!(problem.message.contains("grantRevision"), "{problem:?}");
+                    let is_late = ["grantRevision", "changed during request"].map(|it| problem.message.contains(it));
+                    assert!(is_late.contains(&true), "{problem:?}");
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             }
@@ -139,7 +141,7 @@ async fn belong_together(host: Person, mut guest: Person) {
     // The agents find each other as before, through the association now. It has a rule of its own: how far they reach
     // otherwise says nothing of it.
     ada.core().set(json!({ "coordinationReach": "project" })).await;
-    let found = ada.core().call::<AsItIs<ListContacts>>(ada.at()).await;
+    let found = list(&ada).await;
     let bobs = &found["agents"][0];
     assert_eq!((&bobs["threadId"], &bobs["sharedThread"]["project"]), (&json!(bob.thread), &bob.place()));
     let page = json!({ "threadId": ada.thread, "target": { "coreId": guest_id, "threadId": bob.thread } });
@@ -238,4 +240,24 @@ async fn what_ends_while_another_is_waited_for_is_not_shown() {
         bob.one("revoked").await;
         id = agree((ada.place(), &mut ada), (bob.place(), &mut bob), next).await;
     }
+}
+
+/// Nothing is found on an agent that its owner turned off since they said that it looks.
+#[tokio::test]
+async fn an_agent_that_is_off_looks_at_nothing() {
+    let mut guest = Person::new("Bob").await;
+    let (host, [host_id, guest_id]) = meet(Person::new("Ada").await, &mut guest).await;
+    let mut ada = Desk::new(host, &host_id, "I paint the shed").await;
+    let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    let id = associate(&mut ada, &mut bob).await;
+    let account = ada.core().account("echo").await.unwrap().id;
+    let reviewer = json!({ "enabled": true, "providerId": "echo", "accountId": account, "model": null, "effort": null,
+        "revokeOnViolation": true });
+    ada.core().ask::<AsItIs<Configure>>(json!({ "sharedProjectId": id, "reviewer": reviewer })).await;
+    ada.core().ask::<SetEnabled>(json!({ "providerId": "echo", "enabled": false })).await;
+    let scope = json!({ "threadId": bob.thread, "sharedProjectId": id });
+    bob.core().ask::<AsItIs<Threads>>(scope).await;
+    let verdict = &ada.reviews(&id).await["verdicts"][0];
+    assert_eq!((&verdict["verdict"], &verdict["action"]), (&json!("unavailable"), &json!("none")));
+    assert_eq!(verdict["reason"], "Review authority changed before examination.");
 }

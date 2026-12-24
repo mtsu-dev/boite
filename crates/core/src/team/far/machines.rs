@@ -23,9 +23,14 @@ fn folded(name: &str) -> String {
 
 /// Whether an agent means this machine: by its name, its core or the start of that.
 pub fn is_called(Member { card, .. }: &Member, wanted: &str) -> bool {
+    goes_by((&card.name, &card.core_id), wanted)
+}
+
+/// The same of the name and the core of any machine, this one included.
+pub fn goes_by((name, core): (&str, &str), wanted: &str) -> bool {
     let wanted = wanted.trim();
     let is_start = wanted.len() >= 6 && wanted.chars().all(|letter| matches!(letter, '0'..='9' | 'a'..='f'));
-    card.core_id == wanted || folded(&card.name) == folded(wanted) || is_start && card.core_id.starts_with(wanted)
+    core == wanted || folded(name) == folded(wanted) || is_start && core.starts_with(wanted)
 }
 
 /// Another machine of the group by its name, its core or the start of that. `what` is the method that asks.

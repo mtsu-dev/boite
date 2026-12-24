@@ -2,7 +2,10 @@
 //! is a script.
 
 use crate::core::{Core, Folder, install, script, soon, write};
-use api::accounts::{self, AccountStatus, Login, LoginState, Named};
+use api::{
+    accounts::{self, AccountStatus, Login, LoginState, Named},
+    providers::Probed,
+};
 use std::fs;
 
 /// Says where it unpacks and who it is spoken to by, and does so. A prompt has it leave a file there.
@@ -19,7 +22,7 @@ while read -r line; do
             [ -f "$GEMINI_HOME/broken" ] && { echo "no route to Google" >&2; exit 7; }
             echo '{"refresh_token":"r"}' > "$GEMINI_HOME/antigravity-acp/acp_token.json"
             say '{}' ;;
-        *'"session/new"'*) say '{"sessionId":"s"}' ;;
+        *'"session/new"'*) say '{"sessionId":"s","models":{"availableModels":[{"modelId":"gemini-of-the-test"}]}}' ;;
         *'"session/prompt"'*) say '{"stopReason":"end_turn"}' ;;
     esac
 done"#;
@@ -55,6 +58,10 @@ async fn the_server_of_antigravity_unpacks_in_a_folder_that_goes_with_it() {
     core.call::<accounts::SignIn>(of()).await;
     core.hear::<accounts::Updated>(|event| event.0.status == AccountStatus::Ok).await;
     core.hear::<Login>(|login| login.state == LoginState::Done).await;
+    let offered = core.hear::<Probed>(|told| told.sign_in == Some(true)).await.models.read().unwrap();
+    assert!(offered.iter().any(|model| model.id == "gemini-of-the-test"), "{offered:?}");
+    let starts = fs::read_to_string(home.join("starts")).unwrap();
+    assert_eq!(starts.lines().count(), 3, "the one that signed in says them, and no other has to unpack: {starts}");
 
     let thread = core.thread_with(&folder, "antigravity").await.id;
     core.turn(thread, "hello").await;

@@ -73,8 +73,12 @@ Under `<data dir>/transcripts/`:
   conversation's leaving the journal, and whose it was, under each id its
   files go by: a Codex subagent's rollout is found under its own id once its
   parent's is gone, and tool results left without their session's file are
-  archived or removed like the session they belonged to). It uses a rollback journal, and reads open it
+  archived or removed like the session they belonged to). While the core
+  writes to it, it has a WAL checkpointed from a Worker, as the journal does;
+  closed, it is one file with a rollback journal again. Reads open it
   read-only until something is archived: a preview leaves no file beside it.
+  One that its core did not close is opened to write at the first read, which
+  mends it.
 
 A record is `{ "k": <kind>, "t": <time when the source gives one>, ... }`.
 The kinds include `user`, `assistant`, `reasoning`, `call`, `result`, `usage`,
@@ -108,10 +112,16 @@ that is itself a link is not scanned), the sessions the journal names
 is within the hour.
 
 Each session is written by the reader worker (`artifact-retention-worker`,
-one request per worker), read back and compared by hash before any source
-file is removed, and a source file written to since the scan is left for the
-next pass. A turn in progress, an import under way and an incognito
-conversation are skipped.
+one request per worker), read back, compared by hash and put on the disk under
+its final name before any source file is removed, and a source file written to
+since the scan is left for the next pass. A turn in progress, an import under
+way and an incognito conversation are skipped.
+
+A commit of the index does not wait for the disk. The pass does, off the
+server's thread (`TranscriptStore.synced`), before it removes a source file and
+before a family leaves the journal, once the index says what the journal no
+longer will: whose the files are and what the turns used. So a power cut never
+finds a conversation gone from where it was and missing from the archive.
 
 Removal takes the files the scan read, one by one and each checked again
 (the same inode, size, write and change times), then the session's folders

@@ -19,10 +19,26 @@ export type SpawnBrowser = (path: string, args: string[], options: SpawnOptions)
 /** Reading what a browser says it is gives up after this long; the browser then starts as it is. */
 const IDENTITY_TIMEOUT_MS = 20_000;
 
+/** How much of what a browser writes while it starts is kept, and how much of it an error quotes. */
+const START_OUTPUT_CHARS = 4000, START_QUOTE_CHARS = 400;
+/** A browser that closed its connection is given this long to end on its own, before it is stopped. */
+const START_EXIT_MS = 500;
+
+/** Drains `stream`, keeping the end of its text until `forget`: nobody else reads what a browser writes. */
+function tailOf(stream: ReadableStream<Uint8Array>): { ended: Promise<void>; text(): string; forget(): void } {
+  const decoder = new TextDecoder();
+  let text = '', kept = true;
+  const ended = stream.pipeTo(new WritableStream({
+    write(part) { if (kept) text = (text + decoder.decode(part, { stream: true })).slice(-START_OUTPUT_CHARS); },
+  })).catch(() => {});
+  return { ended, text: () => text, forget: () => { kept = false; text = ''; } };
+}
+
 /**
  * Starts the browser at `path` on a profile folder and connects to it. A
  * browser that does not answer within `timeoutMs` is killed, and has ended,
  * before the error is thrown: only then may its folder go or another start.
+ * One that ended on its own is named with its exit and the last it wrote.
  */
 export async function startChromium(spawn: SpawnBrowser, path: string, dir: string, timeoutMs: number, userAgent?: string): Promise<Started> {
   mkdirSync(dir, { recursive: true });
@@ -30,9 +46,9 @@ export async function startChromium(spawn: SpawnBrowser, path: string, dir: stri
   const piped = pipesDevTools();
   if (!piped) clearActivePort(dir);
   const spawned = spawn(path, chromiumArgs(dir, process.platform, userAgent), { agentRoot: false, ...(piped ? { extraPipes: 2 } : {}) });
-  // Chromium writes to both pipes; nobody reads them, so they are drained.
+  // Chromium writes to both pipes, so they are drained. Its errors go to the second.
   void spawned.proc.stdout.pipeTo(new WritableStream()).catch(() => {});
-  void spawned.proc.stderr.pipeTo(new WritableStream()).catch(() => {});
+  const output = tailOf(spawned.proc.stderr);
   // A clean close comes first; this stops the browser and every helper it started, not the scope's other browsers.
   const kill = () => spawned.stop();
   try {
@@ -45,12 +61,19 @@ export async function startChromium(spawn: SpawnBrowser, path: string, dir: stri
     // The first answer says the browser is up; a browser that exits first never gives it.
     await Promise.race([
       cdp.send('Browser.getVersion', {}, undefined, timeoutMs),
-      spawned.exited.then(() => { throw new Error('the browser exited while starting; another process may hold its profile folder'); }),
+      spawned.exited.then(() => { throw new Error('the browser exited while starting'); }),
     ]);
+    output.forget();
     return { cdp, kill, exited: spawned.exited };
   } catch (error) {
+    // Its connection closes a moment before its exit is known: read before the stop, whose signal would pass for the reason.
+    const code = await Promise.race([spawned.exited, Bun.sleep(START_EXIT_MS).then(() => null)]);
     await kill();
-    throw error;
+    if (code === null) throw error;
+    // A helper it left can hold the pipe open: what it wrote is there by now.
+    await Promise.race([output.ended, Bun.sleep(200)]);
+    const last = output.text().replace(/\s+/g, ' ').trim().slice(-START_QUOTE_CHARS);
+    throw new Error(`the browser exited while starting (${spawned.proc.signalCode ?? `code ${code}`}); another process may hold its profile folder${last ? `. It last wrote: ${last}` : ''}`);
   }
 }
 

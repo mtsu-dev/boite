@@ -179,6 +179,9 @@ one takes over from, so its words and its signed texts change in neither.
   `group/ask.rs` signs and seals it and tries every address with the same nonce,
   so it is done once at most. An answer can get lost, so an operation has to bear
   being asked again.
+- What one may ask in a minute is counted in `group/quota.rs`, for a machine and
+  for a contact alike. Leaving the group or ending the link starts no new minute,
+  and what was turned away is not heard when it is said again.
 - What waits for a machine leaves by `Timer::Visit` (`group/visits.rs`), one row
   a machine, set by `group::call` in the change that makes something wait. A
   visit tells the list, then what waits (`tell`), and takes the row away when
@@ -604,7 +607,9 @@ write: the host keeps it until the journal has it.
   request of its own (`turns/clock.rs`).
 - A person who presses stop waits for it: an agent has four seconds to end its
   turn before its process is ended, and one that still starts is ended at once
-  (`Codec::hears`, `turns/session/due.rs`). The next prompt resumes its session.
+  (`Codec::hears`, `turns/session/due.rs`). Its process goes in any case, with what
+  it left running (`LEAVE`, `turns/stop.rs`), and the next prompt has another resume
+  its session. What only makes way for a message or for another model stays.
 - An agent has 90 seconds to begin a turn (`BEGINS`): one that never says a word is
   ended, and another begins it with all that was said. One that left work running, or
   jobs of its own that are due later (`Event::Jobs`), is kept for them. What it takes
@@ -635,6 +640,9 @@ write: the host keeps it until the journal has it.
   (`turns/switched.rs`), and no agent reads that.
 - A host that dies takes its agents with it: their turns end with the reason,
   and the next agent brings another host.
+- An agent that closes its output is ended a second later, if it goes on: what
+  waits for its word would wait for ever. A line of over 16 MB is left out, with
+  a word in the log, and the turn goes on.
 - A host whose core never comes back ends its agents an hour after their last
   word (`BOITE_HOST_ALONE`, in seconds). With `BOITE_KEEPER=0` they end as soon
   as the core leaves.
@@ -740,7 +748,9 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
 - What happens outside is a trigger (`triggers.rs`): a webhook, the files of a
   project, a pull request, an incident or a mail. Each is taken in once, under
   a name that `requests` keeps, and becomes a fact, or waits there
-  (`triggers/waiting.rs`) while a cooldown, a turn or a pause holds it.
+  (`triggers/waiting.rs`) while a cooldown, a turn or a pause holds it. What
+  changes in a project while a mochi has a turn about its files is that turn's own,
+  but for a file that says it changed before (`Own::has_made`, `triggers/files.rs`).
 - A mail is read through the Gmail server of MCP and no other way (`mail/`). A
   mailbox follows that server, and `Timer::Mail` checks it while a trigger that
   is on reads it, for Gmail tells nobody. A mail leaves its queue with the turn

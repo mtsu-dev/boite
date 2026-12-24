@@ -21,7 +21,7 @@ use api::{
         Builtin, Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights,
         SaveParams, Selection, Session, Standing,
     },
-    providers::Model,
+    providers::{Model, resolve},
     team::Profile as Route,
     threads::{ArchiveParams, PermissionMode, Thread, TitleSource, UpdateParams},
 };
@@ -167,22 +167,24 @@ fn runnable(tx: &Tx, wanted: Selection, before: Option<&Selection>) -> Result<Se
         refuse!("The account {} is not one of {}.", account.label, provider.name);
     }
     let Some(offered) = models::offered(tx, &provider, account.id)? else { return Ok(wanted) };
-    let model = match &wanted.model {
-        Some(id) => offered.iter().find(|model| model.id == *id),
-        None => offered.iter().find(|model| model.default).or(offered.first()),
+    let found = match &wanted.model {
+        Some(id) => resolve(&offered, id),
+        None => offered.iter().find(|model| model.default).or(offered.first()).map(|model| (model, None)),
     };
-    let Some(Model { id, effort, .. }) = model else {
+    let Some((Model { id, effort, .. }, alias)) = found else {
         let known = offered.iter().map(|model| model.id.as_str()).collect::<Vec<_>>().join(", ");
         refuse!("selection.model: {} offers {known}", provider.name);
     };
     let levels = effort.iter().flat_map(|known| &known.levels).map(|level| &*level.id).collect::<Vec<_>>();
-    if let Some(effort) = &wanted.effort
+    // Its other name may say how hard it thinks.
+    let level = wanted.effort.clone().or_else(|| alias?.effort.clone());
+    if let Some(effort) = &level
         && !levels.contains(&effort.as_str())
     {
         let why = format!("selection.effort: {id} does not offer this reasoning effort");
         return Err(Error::Because(why, json!({ "model": id, "effort": effort, "expected": levels })));
     }
-    Ok(Selection { model: Some(id.clone()), ..wanted })
+    Ok(Selection { model: Some(id.clone()), effort: level, ..wanted })
 }
 
 /// What a mochi runs on, of what the agents of this machine have.
@@ -349,7 +351,8 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
         }
         let is_kept = |kept: &Route| *kept == Route { name: kept.name.clone(), ..route.clone() };
         if !before.allowed_routes.iter().any(is_kept) {
-            runnable(tx, selection, None)?;
+            let Selection { model, effort, .. } = runnable(tx, selection, None)?;
+            (route.model, route.effort) = (model.unwrap_or_default(), effort);
         }
     }
     if !allows(tx, mochi, &config, &config.default_route)? {

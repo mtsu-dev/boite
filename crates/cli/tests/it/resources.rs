@@ -1,6 +1,6 @@
 //! What agents cost, and that nothing of them stays.
 
-use crate::core::{self, Core, Folder, PATIENCE};
+use crate::core::{self, Core, Folder, PATIENCE, soon};
 use api::{
     resources,
     threads::{LoadChanged, ThreadParams},
@@ -67,6 +67,18 @@ async fn what_left_the_group_of_an_agent_ends_with_it() {
     agent.kill(Duration::from_secs(5));
     printed(&mut agent, |_| false).await;
     assert!(!core::runs(pid), "it is gone when its agent is said to have ended");
+    host.stop().await;
+}
+
+/// Only how busy it is takes a moment to know.
+#[tokio::test]
+async fn an_agent_is_counted_as_soon_as_it_is_there() {
+    let folder = Folder::new();
+    let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
+    let mut agent = script(&host, &folder, "echo; exec sleep 1003");
+    printed(&mut agent, |text| text.ends_with('\n')).await;
+    let [measure] = &*host.measure(vec![]).await else { panic!("one agent") };
+    assert!(measure.load.processes >= 1 && measure.load.memory > 0, "{:?}", measure.load);
     host.stop().await;
 }
 
@@ -172,6 +184,28 @@ async fn whoever_watches_an_agent_sees_what_it_starts() {
     let told = std::iter::from_fn(|| unseen.try_next()).any(|it| it.name.starts_with("process."));
     assert!(!told, "one that watches nothing hears nothing of it");
     core.stop().await;
+}
+
+/// Windows gives a console to each program whose output is read, and tells of one before all is written of it.
+#[cfg(windows)]
+#[tokio::test]
+async fn each_program_that_runs_is_named_and_no_console_is_one() {
+    let folder = Folder::new();
+    let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
+    let starts =
+        "for i in 1 2 3 4 5 6 7 8 9; do cmd /c exit; ping -n 1 127.0.0.1 >/dev/null; done; echo; exec sleep 1001";
+    let mut agent = script(&host, &folder, starts);
+    printed(&mut agent, |text| text.ends_with('\n')).await;
+    let inside = host.measure(vec![agent.id]).await.remove(0).inside;
+    let all: Vec<_> = inside.iter().map(|it| (it.pid, &*it.program, it.line.as_deref(), it.ended)).collect();
+    let is_named = |name: &str| {
+        let name = name.to_lowercase();
+        name.ends_with(".exe") && !name.ends_with(r"\conhost.exe")
+    };
+    let is_told = all.iter().all(|(_, name, line, _)| is_named(name) && line.is_some_and(|line| !line.is_empty()));
+    assert!(is_told && all.len() > 18, "{all:#?}");
+    agent.kill(Duration::ZERO);
+    host.stop().await;
 }
 
 /// Its system tells of each, and forgets them with the agent.
@@ -289,20 +323,17 @@ async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
     let thread = core.thread(&folder).await;
     let waiting = core.prompt(thread.id, "/ask forever?").await;
     core.hear::<api::questions::Asked>(|_| true).await;
-    let lets_go = async || while vigil(&core).await.held {};
-    tokio::time::timeout(PATIENCE, lets_go()).await.expect("nobody answers: it may sleep");
+    soon("nobody answers: it may sleep", async || !vigil(&core).await.held).await;
     let other = core.thread(&folder).await;
     let working = core.prompt(other.id, "/slow 1000\nA long answer.").await;
-    let holds = async { while !vigil(&core).await.held {} };
-    tokio::time::timeout(PATIENCE, holds).await.expect("it is held while one works");
+    soon("it is held while one works", async || vigil(&core).await.held).await;
     for (thread, turn) in [(thread, waiting), (other, working)] {
         // A turn runs a moment before its agent does, and until then there is nothing to end.
         let kill = async || core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await.killed;
-        tokio::time::timeout(PATIENCE, async { while kill().await == 0 {} }).await.expect("its agent starts");
+        soon("its agent starts", async || kill().await > 0).await;
         core.finished(turn.id).await;
     }
-    let lets_go = async { while vigil(&core).await.held {} };
-    tokio::time::timeout(PATIENCE, lets_go).await.expect("it is given back once nothing works");
+    soon("it is given back once nothing works", async || !vigil(&core).await.held).await;
     core.stop().await;
 }
 
@@ -320,8 +351,7 @@ async fn a_machine_that_refused_to_stay_awake_is_asked_again() {
     let thread = core.thread(&folder).await;
     let turn = core.prompt(thread.id, "/run sleep 60").await;
     let refused = trace::Vigil { held: false, available: false };
-    let refuses = async { while core.call::<trace::KeepAwake>(api::Empty {}).await != refused {} };
-    tokio::time::timeout(PATIENCE, refuses).await.expect("the machine refused");
+    soon("the machine refused", async || core.call::<trace::KeepAwake>(api::Empty {}).await == refused).await;
     std::fs::write(allows, "").unwrap();
     let allowed = async {
         for keep_awake in [false, true].into_iter().cycle() {

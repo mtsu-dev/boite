@@ -43,7 +43,7 @@ pub use os::{
     Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, Kind, Look, METERS, SIMULATORS, Tree, android_sdk,
     browsers, can_write, certificates, chat_apps, compared, conpty, dial, documents, drive, fence, git, graphics, hold,
     identity, identity_of, is_at, is_only_name, is_private_file, is_script, keepers, launcher, link_file, link_folder,
-    look, look_at, make_file, make_program, name_locale, new_file, open_file, open_itself, path_of, place,
+    look, look_at, make_file, make_program, name_locale, new_file, open_file, open_itself, own_output, path_of, place,
     private_file, private_folder, real, room, sandbox_path, share_memory, shell, stamp, start_key, told_to_end, trade,
     turn_into,
 };

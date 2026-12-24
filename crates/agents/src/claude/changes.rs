@@ -65,6 +65,7 @@ impl Claude {
             out.event(Event::Warning(limit::WAITS.into()));
         }
         if let Some(model) = to.model.as_ref().filter(|_| moves) {
+            self.window = None;
             let asked = request(out, &json!({ "subtype": "set_model", "model": name(model) }));
             self.awaited.insert(asked, Awaited::Setting);
             if let Some(limit) = self.limit.as_mut().filter(|_| is_free) {

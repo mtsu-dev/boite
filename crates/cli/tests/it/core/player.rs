@@ -3,6 +3,8 @@
 
 use std::{
     env, fs,
+    io::{stderr, stdout},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
     process::{Command, exit},
 };
@@ -31,5 +33,13 @@ fn main() {
     command.env("PLAYED", script.join("\n")).env("PLAYED_WORDS", words.join(" "));
     // What it starts has the same words again.
     command.env("PATH", folders).env("MSYS_NO_PATHCONV", "1").env("MSYS2_ARG_CONV_EXCL", "*");
-    exit(command.status().unwrap().code().unwrap_or(1));
+    // The shell alone has its output, once: as it is given, a second one would come with it that no script can close.
+    let given = [stdout().as_raw_handle(), stderr().as_raw_handle()];
+    // SAFETY: nothing is said here any more.
+    let given = given.map(|handle| unsafe { OwnedHandle::from_raw_handle(handle) });
+    let [output, errors] = given.each_ref().map(|handle| handle.try_clone().unwrap());
+    drop(given);
+    let mut shell = command.stdout(output).stderr(errors).spawn().unwrap();
+    drop(command);
+    exit(shell.wait().unwrap().code().unwrap_or(1));
 }

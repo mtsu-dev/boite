@@ -16,6 +16,7 @@ use api::{
     },
 };
 use client::{Client, Events};
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -112,14 +113,14 @@ async fn a_link_is_the_key_of_another_machine_and_a_safe_address() {
 }
 
 /// An app that is connected to a machine, and says so of the one it reaches.
-async fn app(core: &Core, reaches: &str) -> (Arc<Client>, Events) {
+pub async fn app(core: &Core, reaches: &str) -> (Arc<Client>, Events) {
     let (client, events) = core.another().await;
     client.call::<Register>(&RegisterParams { core_id: reaches.into(), enabled: true }).await.unwrap();
     (Arc::new(client), events)
 }
 
 /// The next thing that a machine asks this app to carry.
-async fn asked(events: &mut Events) -> Option<Carry> {
+pub async fn asked(events: &mut Events) -> Option<Carry> {
     loop {
         let told = events.next().await?;
         if told.is::<Carry>() {
@@ -221,6 +222,58 @@ async fn an_app_answers_only_what_it_was_asked_and_cannot_forge() {
     assert_eq!((said.status, &*said.body, &*said.signature), (403, "invalid signed message", ""));
     let said = near.ask::<Forward>(json!({ "coreId": "nobody", "body": "{}", "signature": "" })).await;
     assert_eq!((said.status, &*said.body), (403, "unknown peer"));
+}
+
+/// A machine that was linked by hand asks for itself, and less often than one of the group.
+#[tokio::test]
+async fn a_linked_machine_waits_sooner_than_one_of_the_group() {
+    let folders = [Folder::new(), Folder::new()];
+    let (near, far) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let [_, far_id] = link(&near, &far, |card| card).await;
+    let mut asked = 0;
+    while near.attempt::<Check>(json!({ "coreId": far_id })).await.is_ok() {
+        asked += 1;
+        assert!(asked <= 120, "it is still answered");
+    }
+    assert!(asked > 80, "it may ask more than {asked} times in a minute");
+}
+
+/// What a machine said before it was sent away comes back after: as often as somebody else may ask, and each thing once.
+#[tokio::test]
+async fn a_machine_that_was_sent_away_waits_as_soon_as_a_stranger() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut host, mut guest) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (host_id, guest_id) = join(&mut host, &mut guest).await;
+    let (here, mut asks) = app(&guest, &host_id).await;
+    host.crash().await;
+    let mut carried = vec![];
+    let check = async {
+        // Several at once: Windows takes two seconds to say that nobody is there, and what is a minute old is not heard.
+        for _ in 0..5 {
+            join_all((0..26).map(|_| guest.refused::<Check>(json!({ "coreId": host_id })))).await;
+        }
+    };
+    let keep = async {
+        while let Some(Carry { request_id, body, signature, .. }) = asked(&mut asks).await {
+            let response = Carried { status: 503, body: String::new(), signature: String::new() };
+            here.call::<Reply>(&ReplyParams { request_id, response }).await.unwrap();
+            carried.push(ForwardParams { core_id: guest_id.clone(), body, signature });
+        }
+    };
+    tokio::select! {
+        () = check => {}
+        () = keep => panic!("the app is still there"),
+    }
+
+    let host = Core::start(&folders[0]).await;
+    host.call::<Remove>(MachineParams { core_id: guest_id.clone() }).await;
+    let mut said = vec![];
+    for question in &carried {
+        said.push(host.client.call::<Forward>(question).await.unwrap().status);
+        assert_eq!(host.client.call::<Forward>(question).await.unwrap().status, 403, "it was said before");
+    }
+    let heard = said.iter().take_while(|status| **status == 410).count();
+    assert!((80..=120).contains(&heard) && said[heard..].iter().all(|status| *status == 429), "{said:?}");
 }
 
 /// The app that is connected to both reaches a machine of the group where the other one cannot, and reads nothing of it.

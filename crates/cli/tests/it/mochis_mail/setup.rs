@@ -3,10 +3,10 @@
 use super::{
     Reader,
     google::{Google, SECRET, client},
-    the, until_is,
+    page, the, until_is,
 };
 use crate::{
-    browser::{Typed, download, serve, start_with},
+    browser::{Typed, serve, start_with},
     core::{Core, Folder, commands},
     mochis::{born, snapshot, woken},
     mochis_cards::{choose, next},
@@ -120,7 +120,7 @@ async fn a_mochi_reads_mail_once_its_person_agreed_twice() {
     let told = next(&mut core, thread).await;
     assert!(told.contains("Not now: the mailbox stays unconnected."), "{told}");
     card(&mut core, thread, &format!("mail connect {id}")).await;
-    let page = core.ask::<Connect>(json!({ "mailboxId": id })).await.url.unwrap();
+    let page = page(&core, id).await;
     google.signs_in(&page).await;
     let told = next(&mut core, thread).await;
     assert!(told.contains("Connected through Gmail. Boite reads the mailbox read-only"), "{told}");
@@ -145,7 +145,7 @@ async fn a_client_file_goes_to_boite_and_no_agent_reads_it() {
     let typed = Typed { folder: &folder, thread };
     typed.say(&["open", "-q", &format!("{}/around", serve())]).await;
     let client = async || {
-        let file = download(&typed.say(&["click", "-q", "text=Client"]).await);
+        let file = typed.downloads("Client").await;
         typed.say(&["download", "wait", &file]).await;
         file
     };
@@ -168,7 +168,7 @@ async fn a_client_file_goes_to_boite_and_no_agent_reads_it() {
     let file = client().await;
     let said = run(&mut core, thread, &format!("mail client {id} {file}")).await;
     assert!(said.contains("a mochi hands over a client file once"), "{said}");
-    let page = core.ask::<Connect>(json!({ "mailboxId": id })).await.url.unwrap();
+    let page = page(&core, id).await;
     assert!(page.contains("client_id=1234567890-abcdefgh12345678"), "{page}");
     core.stop().await;
 }

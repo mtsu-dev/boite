@@ -27,9 +27,7 @@ async fn a_workflow_goes_on_with_the_step_that_was_cut() {
     let (parent, child) = (before.thread(1, 900), before.thread(2, 800));
     before.set(child, &format!("parent_thread_id = '{parent}'"));
     super::work::started_a_run(&before, parent, child);
-    let cut = before.turn(child, 1, "stopped", "build it");
-    let cuts = json!([{ "turnId": cut, "threadId": child, "was": "running" }]);
-    before.keep("restart-handoff", &json!({ "at": Time::now(), "turns": cuts }));
+    before.turn(child, 1, "running", "build it");
     before.left();
 
     let core = Core::start(&folder).await;

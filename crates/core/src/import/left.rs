@@ -1,6 +1,6 @@
 //! How the Boite before this one ended, and what it would have gone on with by itself.
 
-use super::Old;
+use super::{Old, rows};
 use crate::{
     error::Result,
     turns::{self, Arrival},
@@ -12,7 +12,10 @@ use api::{
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, de::DeserializeOwned};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 /// What was under way is taken up without asking anybody if that Boite ended this recently.
 const RECENT: Duration = turns::ABSENCE;
@@ -25,6 +28,8 @@ pub struct Left {
     is_closed: bool,
     /// The turns it cut when it ended, to be taken up by the next one.
     pub cut: HashMap<TurnId, TurnStatus>,
+    /// The conversations of those that were at work, not of those that waited.
+    handed: HashSet<ThreadId>,
     snoozes: HashMap<ThreadId, Snooze>,
     wakes: HashMap<ThreadId, Woken>,
     resumes: HashMap<ThreadId, Resumed>,
@@ -55,21 +60,6 @@ struct Plan {
     resets_at: Option<Time>,
 }
 
-#[derive(Default, Deserialize)]
-struct Handoff {
-    at: Time,
-    turns: Vec<Cut>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Cut {
-    turn_id: TurnId,
-    was: TurnStatus,
-    /// The one that took it up already.
-    admitted_turn_id: Option<TurnId>,
-}
-
 /// What a person answered, which the agent had no moment to hear.
 #[derive(Default, Deserialize)]
 struct Unheard {
@@ -92,12 +82,13 @@ impl Old {
         let last = self.db.query_row(last, [], |row| row.get::<_, Time>(0)).optional()?;
         let old = Time::now() - RECENT;
         let is_recent = last.is_some_and(|last| last > old);
-        let handoff = self.setting::<Handoff>("restart-handoff")?;
-        let cut = handoff.turns.into_iter().filter(|cut| handoff.at > old && cut.admitted_turn_id.is_none());
+        let cut = self.beside::<(ThreadId, TurnId, TurnStatus)>("what it cut", rows::CUT, [old])?;
+        let at_work = cut.iter().filter(|(.., was)| *was == TurnStatus::Running);
         Ok(Left {
             is_recent,
             is_closed: self.setting::<Option<Time>>("auto-continue-stopped")?.is_some(),
-            cut: cut.map(|cut| (cut.turn_id, cut.was)).collect(),
+            handed: at_work.map(|(thread, ..)| *thread).collect(),
+            cut: cut.into_iter().map(|(_, turn, was)| (turn, was)).collect(),
             snoozes: self.by_thread("thread-snoozes")?,
             wakes: self.by_thread("scheduled-wakes")?,
             resumes: self.by_thread("resumes")?,
@@ -120,6 +111,7 @@ impl Old {
         });
         let Left { is_recent, is_closed, .. } = self.left;
         let answers = self.kept::<Unheard>("deferred-answers", id)?.held;
-        Ok(Arrival { is_recent, is_closed, retry, answers, work: self.running(id)? })
+        let is_handed = self.left.handed.contains(&id);
+        Ok(Arrival { is_recent, is_closed, is_handed, retry, answers, work: self.running(id)? })
     }
 }

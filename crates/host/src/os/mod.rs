@@ -32,17 +32,27 @@ use crate::{
     server::Counts,
 };
 use std::{
+    env,
     hash::{DefaultHasher, Hash, Hasher},
     io,
     path::{Path, PathBuf},
     pin::Pin,
-    process::Stdio,
+    process::{self, Stdio},
     time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, ChildStderr, Command},
 };
+
+/// The program that this is. A host outlives the package it came with, and then it is the one of the next at that place,
+/// or else its own, which Linux keeps for as long as it runs.
+pub fn program() -> io::Result<PathBuf> {
+    let own = env::current_exe()?;
+    let next = PathBuf::from(own.to_string_lossy().trim_end_matches(" (deleted)"));
+    let kept = PathBuf::from(format!("/proc/{}/exe", process::id()));
+    Ok([own, next].into_iter().find(|place| place.exists()).unwrap_or(kept))
+}
 
 /// Whether to look into a folder, by its path in the one that is watched.
 pub type Enters = Box<dyn Fn(&str) -> bool + Send + Sync>;

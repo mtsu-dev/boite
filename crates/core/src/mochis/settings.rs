@@ -70,13 +70,15 @@ pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
         Ok((state, thread))
     })?;
     let models = team::known(ctx.app, &thread, |known| !known.choices.is_empty()).await?;
-    let levels = ctx.app.read(|view| team::levels(view, &thread))?;
+    let (levels, is_granted) =
+        ctx.app.read(|view| Ok((team::levels(view, &thread)?, allowed::granted(view, state.mochi.profile.id)?)))?;
     let choice = |id: &str, label: &str| Choice { id: id.into(), label: label.into() };
     let choices = |key| match key {
         Key::Status => Some(["active", "paused", "archived"].map(|status| choice(status, status)).into()),
-        Key::Model => Some(
-            models.choices.iter().map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect(),
-        ),
+        Key::Model => {
+            let own = models.choices.iter().filter(|it| is_granted(it.account_id));
+            Some(own.map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect())
+        }
         Key::Effort => Some(levels.iter().map(|level| choice(&level.id, &level.label)).collect())
             .filter(|all: &Vec<_>| !all.is_empty()),
         _ => None,

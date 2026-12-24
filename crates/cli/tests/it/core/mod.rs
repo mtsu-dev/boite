@@ -2,6 +2,7 @@
 
 mod folder;
 mod script;
+mod story;
 mod talk;
 mod zip;
 
@@ -145,6 +146,8 @@ impl Core {
             .env("BOITE_BOITEOS_GUIDE", "")
             // And neither is a command that somebody else wants run as root.
             .env("BOITE_ROOT_REQUESTS", "0")
+            // What a test leaves as it fails is gone soon after, and not in an hour.
+            .env("BOITE_HOST_ALONE", "30")
             // How much of the disk is free here says nothing.
             .env("BOITE_SPARE_DISK", "0")
             .envs(env)
@@ -154,7 +157,7 @@ impl Core {
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
         let is_new = !folder.data().join("boite.db").exists();
         Self::alone(&mut command, folder, env);
-        let mut process = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut process = command.stdout(Stdio::piped()).stderr(folder.1.open()).spawn().unwrap();
         let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
         let ready = timeout(PATIENCE, lines.next_line()).await.expect("a core starts at once").unwrap();
         assert!(ready.expect("it says it is ready").starts_with("boite-core ready http://"));
@@ -174,7 +177,7 @@ impl Core {
     pub async fn cut(folder: &Folder, after: Duration) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
         Self::alone(command.args(["core", "--port", "0"]), folder, []);
-        let mut process = command.stdout(Stdio::null()).spawn().unwrap();
+        let mut process = command.stdout(Stdio::null()).stderr(folder.1.open()).spawn().unwrap();
         sleep(after).await;
         let of_it = format!("BOITE_DATA_DIR={}\0", folder.data().display());
         let is_of_it = |pid: &String| {
@@ -308,6 +311,13 @@ impl Core {
         self.ended().await;
     }
 
+    /// Ends the Boite before this one as an update does. It cuts what is under way, for the next one to go on with.
+    pub async fn hand_over(self) {
+        let path = format!("/shutdown-for-update?pid={}", self.pid());
+        assert!(order(&self.url, &self.token, &path), "it leaves for the next one");
+        self.ended().await;
+    }
+
     /// It was told to end, and does.
     pub async fn ended(mut self) {
         self.wait().await;
@@ -343,9 +353,14 @@ fn accepted<M: Method>(answer: Result<M::Answer, Problem>) -> M::Answer {
 }
 
 pub fn shut_down(url: &str, token: &str) -> bool {
+    order(url, token, "/shutdown")
+}
+
+/// Has a core do what is asked for at a path, and says whether it takes the order.
+fn order(url: &str, token: &str, path: &str) -> bool {
     let Ok(mut stream) = TcpStream::connect(url.trim_start_matches("http://")) else { return false };
     let request = format!(
-        "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
     );
     let mut answer = [0; 12];
     // One that is stuck as it closes takes the connection, and never answers.

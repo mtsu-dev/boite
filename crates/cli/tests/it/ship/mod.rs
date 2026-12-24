@@ -1,9 +1,10 @@
 //! The program as it is shipped: called `boite-core`, started with the words that services and the desktop app always
 //! had for it, with the command `boite` beside it.
 
-use crate::core::{Core, Folder, soon};
+use crate::core::{Core, Folder, PATIENCE, soon};
 use api::settings::Set;
 use client::Client;
+use host::{Host, Output as Said, Spec};
 use serde_json::{Value, json};
 use std::{
     env::consts::EXE_SUFFIX,
@@ -11,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+use tokio::time::timeout;
 
 /// The program under the name it has in a package, and the command of agents that is packed with it. It is on the disk
 /// of the program, where that is only another name of it: Linux starts no copy that some process still writes.
@@ -72,6 +74,25 @@ async fn its_name_is_enough_to_be_the_core() {
     core.stop().await;
 }
 
+/// The host outlives an update for its agents, and what it starts by itself, as for OpenCode 2, still has to start.
+#[tokio::test]
+async fn its_host_goes_on_once_another_package_took_its_place() {
+    let folder = Folder::new();
+    let package = Package::new(&folder);
+    let (host, _) = Host::connect(folder.path(), &package.program()).await.unwrap();
+    fs::remove_file(package.program()).unwrap();
+    fs::hard_link(env!("CARGO_BIN_EXE_boite"), package.program()).unwrap();
+    let mut own = host.spawn(Host::new_child().unwrap(), Spec { args: vec!["echo".into()], ..Spec::default() });
+    loop {
+        match timeout(PATIENCE, own.next()).await.expect("it says who it is") {
+            Said::Wrote { .. } => break,
+            Said::Exited(_) | Said::Lost(_) => panic!("it did not start"),
+            _ => {}
+        }
+    }
+    host.stop().await;
+}
+
 /// The window and the installer of Windows judge by these two files whether a core runs, and which.
 #[tokio::test]
 async fn what_it_leaves_says_whether_it_runs() {
@@ -118,6 +139,7 @@ async fn it_listens_at_the_address_it_was_told_and_nowhere_else() {
     let port = record(&folder)["port"].as_u64().unwrap() as u16;
     let answers = |host: &str| std::net::TcpStream::connect((host, port)).is_ok();
     soon("its own door is open", async || answers("127.0.0.2")).await;
-    assert!(!answers("127.0.0.1"));
+    // The core of another test may have that port there, and does not know this token.
+    assert!(Client::connect(&format!("http://127.0.0.1:{port}"), &core.token, "test").await.is_err());
     core.stop().await;
 }

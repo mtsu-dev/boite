@@ -85,7 +85,7 @@ pub async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End)
     let peer = Peer { read_threads: Some(true), ..peer };
     assert_eq!(far.call::<Trust>(TrustParams { peer }).await.read_threads, Some(true));
 
-    let found = near.call::<ListContacts>(api::threads::ThreadParams { thread_id: from.thread }).await;
+    let found = near.ask::<ListContacts>(json!({ "threadId": from.thread })).await;
     assert_eq!(found.unavailable, [""; 0]);
     let contact = found.agents.into_iter().find(|one| one.thread_id == to.thread).expect("it is in the list");
     assert_eq!((contact.core_id, contact.title.is_empty()), (to.core.clone(), false));

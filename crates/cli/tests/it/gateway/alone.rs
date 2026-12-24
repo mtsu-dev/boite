@@ -68,6 +68,23 @@ async fn a_gateway_lists_models_without_the_agent() {
     }
 }
 
+/// Two lists can be of the same moment, and a clock can go back.
+#[tokio::test]
+async fn a_list_is_read_again_whatever_the_clock_says() {
+    let (folder, gateway) = (Folder::new(), Stage::open([]).await);
+    gateway.give("/v1/models", 200, listed());
+    let core = start(&folder, &gateway).await;
+    lead(&core, &gateway, "cliproxyapi").await;
+    let codex = add(&core, "codex").await;
+    assert_eq!(models(&core, codex.id, "codex").await.len(), 1);
+    let sql = "UPDATE documents SET data = json_set(data, '$.catalog.probedAt', ?2) WHERE id = 'models/' || ?1";
+    let later = api::Time::now().0 + 3_600_000;
+    assert_eq!(folder.journal().execute(sql, (codex.id.to_string(), later)).unwrap(), 1);
+    gateway.give("/v1/models", 503, json!({}));
+    core.refused::<providers::Probe>(again(&codex)).await;
+    core.stop().await;
+}
+
 /// What an agent that only tells its variables was started with, once.
 #[cfg(target_os = "linux")]
 async fn told(core: &Core, account: &Account, said: &PathBuf) -> String {
