@@ -164,6 +164,8 @@ pub struct Told {
 
 async fn sync(app: &'static App, from: Member, theirs: Roster) -> Result<Told> {
     theirs.check()?;
+    // A machine that starts begins with this, and what was told to the Boite before may be lost on it.
+    app.group.peers.lock().entry(from.card.core_id.clone()).or_default().builds = None;
     let roster = app.write(|tx| visits::absorb(tx, &from.card.core_id, &theirs))?;
     Ok(Told { left: roster.is_none(), roster })
 }
