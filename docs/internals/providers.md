@@ -1810,6 +1810,12 @@ live inference. The exact release and gate are described under [Muse Code](#muse
   No call changes that pair on a running turn, so the mode is part of the session
   key: changing it interrupts and resumes the active turn with the new pair,
   keeping the same Boite turn and conversation.
+  Every `thread/start`, `thread/resume` and `thread/fork` also names `user` as
+  the `approvalsReviewer`. Left out, codex 0.180 has a model answer the requests
+  on OpenAI's own provider, and a resumed or forked thread keeps the reviewer it
+  last ran with. It wins over `approvals_reviewer` in `config.toml`; a managed
+  `requirements.toml` that imposes a reviewer wins over it, and the thread still
+  opens. A codex too old for the field ignores it.
   Under on-request, a command, a file change, a wider sandbox
   (`item/permissions/requestApproval`, granted for the turn) and an MCP tool
   call each draw a permission card. Codex asks for the MCP tool call through

@@ -329,6 +329,16 @@ export const MODE_POLICY: Record<PermissionMode, { approvalPolicy: AskForApprova
 };
 
 /**
+ * When Codex asks and who answers, on every `thread/start`, `thread/resume` and
+ * `thread/fork`: always the user, on a card. With no reviewer named, codex
+ * 0.180 has a model review the requests on OpenAI's own provider, and a resumed
+ * or forked thread keeps the reviewer it last ran with. A managed policy that
+ * imposes its reviewer still wins, without a refusal. A codex without the field
+ * (0.100) ignores it.
+ */
+export const approvalsOf = (policy: { approvalPolicy: AskForApproval }) => ({ approvalPolicy: policy.approvalPolicy, approvalsReviewer: 'user' as const });
+
+/**
  * The environment of a read-only session. Codex runs its commands in the first
  * `pwsh` on the PATH, and a PowerShell from the Microsoft Store cannot start
  * under the Windows sandbox's restricted token (`CreateProcessAsUserW failed: 5`,
