@@ -45,6 +45,7 @@ function release(dir: string, version: string, controller: string | Uint8Array =
   writeFileSync(join(dir, 'core', 'main.js'), `
     const at = (flag) => process.argv[process.argv.indexOf(flag) + 1];
     Bun.serve({ hostname: at('--host'), port: Number(at('--port')), fetch: () => Response.json({ ok: true, pid: process.pid, version: ${JSON.stringify(version)} }) });
+    for (const word of ['SIGTERM', 'SIGQUIT']) process.on(word, () => { require('node:fs').appendFileSync('heard', word + ' '); process.exit(0); });
   `);
 }
 
@@ -173,6 +174,17 @@ async function server(root: string) {
   cleanups.push(() => run('stop'));
   return { run, bundle, port };
 }
+
+test.skipIf(process.platform !== 'linux')('agents outlive a restart and an update, and end with a stop', async () => {
+  const root = temporary();
+  const { run, bundle } = await server(root);
+  await run('update', '--bundle', bundle('1.0.0'));
+  await run('start');
+  await run('restart');
+  await run('update', '--bundle', bundle('2.0.0'));
+  expect(await run('stop')).toMatchObject({ running: false });
+  expect(readFileSync(join(root, 'heard'), 'utf8')).toBe('SIGTERM SIGTERM SIGQUIT ');
+}, 60_000);
 
 test.skipIf(process.platform !== 'linux')('an update that fails after the core stopped starts the previous release again', async () => {
   const root = temporary();

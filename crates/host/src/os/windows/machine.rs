@@ -13,7 +13,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives},
     System::{
         Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
-        SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
+        SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW, GlobalMemoryStatusEx, MEMORYSTATUSEX},
         Threading::GetSystemTimes,
         WindowsProgramming::DRIVE_FIXED,
     },
@@ -25,6 +25,15 @@ pub fn label() -> Option<String> {
     // The registry has the old name for the new one, whose first build this is.
     let is_new = conpty().is_some_and(|build| build >= 22000);
     Some(if is_new { name.replace("Windows 10", "Windows 11") } else { name })
+}
+
+/// What the network calls this machine, in the letters its owner wrote: the environment has it in capitals, cut at 15.
+pub fn hostname() -> String {
+    let mut name = [0_u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: the system writes no more than the length it is given, and says how much it wrote.
+    let found = unsafe { GetComputerNameExW(ComputerNameDnsHostname, name.as_mut_ptr(), &raw mut length) };
+    if found == 0 { String::new() } else { String::from_utf16_lossy(&name[..length as usize]) }
 }
 
 /// What the registry says of this machine.

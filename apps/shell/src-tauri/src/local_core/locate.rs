@@ -90,7 +90,8 @@ fn repo_root() -> Option<PathBuf> {
 /// A `core/main.js` beside it means the sidecar is the Bun runtime under the
 /// core's name (the Windows installer, see `stage-sidecar.ts`) and the bundle is
 /// its script, with its Workers beside it; without one the sidecar is the core
-/// and takes nothing.
+/// and takes nothing. The Rust core has no script: one that is there stayed
+/// from the core before it, as an update deletes no file in use.
 fn sidecar() -> Result<Option<(PathBuf, Vec<String>)>, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let name = if cfg!(windows) {
@@ -101,15 +102,15 @@ fn sidecar() -> Result<Option<(PathBuf, Vec<String>)>, String> {
     let directory = exe.parent().ok_or("the shell executable has no parent directory")?;
     let path = directory.join(name);
     if !path.exists() { return Ok(None); }
-    let args = bundle_args(directory);
+    let args = bundle_args(directory, env!("BOITE_PACKED_CORE"));
     #[cfg(windows)]
     if !args.is_empty() { check_workers(directory)?; }
     Ok(Some((path, args)))
 }
 
-fn bundle_args(directory: &Path) -> Vec<String> {
+fn bundle_args(directory: &Path, packed: &str) -> Vec<String> {
     let bundle = directory.join("core").join("main.js");
-    if bundle.is_file() {
+    if packed != "rust" && bundle.is_file() {
         vec![bundle.display().to_string()]
     } else {
         Vec::new()
@@ -128,7 +129,8 @@ fn check_workers(directory: &Path) -> Result<(), String> {
 }
 
 /// In order: `BOITE_CORE_COMMAND`, the `boite-core` sidecar next to this
-/// executable, the core bundle a repository above it has built, its sources.
+/// executable, then what a repository above it has: the Rust core it built, or
+/// with `ts` in its `boite.core` the bundle of the TypeScript one, or its sources.
 /// Whatever the source, the channel and the data directory ride on the argv:
 /// the core writes its `core.json` in the directory this shell then reads.
 pub(super) fn core_command(channel: Channel, directory: &Path) -> Result<CoreCommand, String> {
@@ -164,6 +166,10 @@ fn core_program() -> Result<(String, Vec<String>, Option<PathBuf>), String> {
         "no boite-core sidecar next to the executable, and no package.json named \"boite\" above it"
             .to_string()
     })?;
+    if env!("BOITE_PACKED_CORE") == "rust" {
+        let program = built_core(&repo)?;
+        return Ok((program.display().to_string(), vec!["core".to_string()], Some(repo)));
+    }
     let core = repo.join("packages").join("core");
     let bundle = core.join("dist").join("main.js");
     let entry = if bundle.exists() {
@@ -176,6 +182,24 @@ fn core_program() -> Result<(String, Vec<String>, Option<PathBuf>), String> {
         vec!["run".to_string(), entry.display().to_string()],
         Some(repo),
     ))
+}
+
+/// The Rust core a repository has built: the debug build, or the release one when only that one is there.
+fn built_core(repo: &Path) -> Result<PathBuf, String> {
+    let name = if cfg!(windows) { "boite.exe" } else { "boite" };
+    let builds = ["debug", "release"].map(|profile| repo.join("target").join(profile).join(name));
+    let expected = builds[0].display().to_string();
+    builds.into_iter().find(|build| build.is_file()).ok_or_else(|| {
+        format!("no boite-core sidecar next to the executable, and no core at {expected}: run `cargo build -p boite-cli` in {}, or `bun run stage:core` for the one that ships", repo.display())
+    })
+}
+
+/// A core built in the repository has no UI beside it: it serves the one the repository built.
+pub(super) fn serve_repository_ui(command: &mut Command, repo: &Path) {
+    let ui = repo.join("packages").join("ui").join("dist");
+    if ui.join("index.html").is_file() && std::env::var_os("BOITE_UI_DIR").filter(|value| !value.is_empty()).is_none() {
+        command.env("BOITE_UI_DIR", ui);
+    }
 }
 
 /// Tauri keeps resources separate from executables on Linux and macOS.
@@ -217,10 +241,27 @@ mod tests {
     fn a_bundle_beside_the_sidecar_becomes_its_script() {
         let directory = std::env::temp_dir().join(format!("boite-bundle-{}", std::process::id()));
         std::fs::create_dir_all(directory.join("core")).unwrap();
-        assert!(super::bundle_args(&directory).is_empty());
+        assert!(super::bundle_args(&directory, "ts").is_empty());
         std::fs::write(directory.join("core").join("main.js"), "").unwrap();
-        assert_eq!(super::bundle_args(&directory), vec![directory.join("core").join("main.js").display().to_string()]);
+        assert_eq!(super::bundle_args(&directory, "ts"), vec![directory.join("core").join("main.js").display().to_string()]);
+        // With it, no core that runs would be this app's own: each start would end the one at work with its agents.
+        assert!(super::bundle_args(&directory, "rust").is_empty());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_repository_gives_the_core_it_built_or_says_what_to_build() {
+        let repo = std::env::temp_dir().join(format!("boite-built-{}", std::process::id()));
+        let name = if cfg!(windows) { "boite.exe" } else { "boite" };
+        let refusal = super::built_core(&repo).unwrap_err();
+        assert!(refusal.contains("cargo build -p boite-cli") && refusal.contains("bun run stage:core"), "{refusal}");
+        for profile in ["release", "debug"] {
+            let build = repo.join("target").join(profile).join(name);
+            std::fs::create_dir_all(build.parent().unwrap()).unwrap();
+            std::fs::write(&build, "").unwrap();
+            assert_eq!(super::built_core(&repo).unwrap(), build);
+        }
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]

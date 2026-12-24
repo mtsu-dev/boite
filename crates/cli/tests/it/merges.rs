@@ -224,6 +224,7 @@ async fn one_that_works_or_waits_for_its_person_is_not_merged() {
     for (ids, into, why) in [
         (vec![bob], bob, "expected two or more mochis"),
         (vec![bob, bob], bob, "expected two or more mochis"),
+        (vec![ada, bob, ada], bob, "each once"),
         (vec![bob, MochiId::new()], bob, "on this machine"),
         (vec![ada, bob], MochiId::new(), "into: expected one of agentIds"),
     ] {

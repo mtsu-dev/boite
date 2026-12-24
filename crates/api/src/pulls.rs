@@ -77,7 +77,8 @@ pub struct Seen {
     #[serde(default, skip_serializing_if = "none")]
     pub base_failure: Option<BaseFailure>,
     pub conflicting: bool,
-    /// Behind a base that only takes branches that are up to date.
+    /// Behind a base that only takes branches that are up to date. An older version did not look.
+    #[serde(default)]
     pub behind: bool,
     pub queue: Option<Queue>,
 }

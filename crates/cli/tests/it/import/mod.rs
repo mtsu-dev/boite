@@ -168,8 +168,8 @@ impl Core {
 
 /// What a core that stopped wrote in its log.
 fn logged(folder: &Folder) -> String {
-    let logs = std::fs::read_dir(folder.data().join("logs")).unwrap();
-    logs.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect()
+    let logs = std::fs::read_dir(folder.data().join("logs")).unwrap().map(|file| file.unwrap().path());
+    logs.filter(|file| file.is_file()).map(|file| std::fs::read_to_string(file).unwrap()).collect()
 }
 
 fn text(text: &str) -> Value {

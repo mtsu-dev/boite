@@ -766,18 +766,18 @@ async function supervise(): Promise<void> {
   let stopping = false;
   let child: ChildProcess | null = null;
   let wake: (() => void) | null = null;
-  const stop = () => {
+  const stop = (word: NodeJS.Signals) => {
     if (stopping) return;
     stopping = true;
     wake?.();
     const running = child;
     if (running && running.exitCode === null && running.signalCode === null) {
-      running.kill('SIGTERM');
+      running.kill(word);
       setTimeout(() => { if (running.exitCode === null && running.signalCode === null) running.kill('SIGKILL'); }, STOP_GRACE_MS).unref();
     }
   };
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
+  for (const word of ['SIGTERM', 'SIGQUIT'] as const) process.on(word, stop);
+  process.on('SIGINT', () => stop('SIGTERM'));
   process.on('SIGHUP', () => {});
   let quick = 0;
   while (!stopping) {
@@ -887,12 +887,12 @@ async function startServer(wait = true): Promise<void> {
   if (reason !== null) throw new Error(`the core did not answer within 90 s (${reason}); the end of ${PATHS.log}:\n${tail(PATHS.log, 15).join('\n')}`);
 }
 
-async function stopServer(): Promise<void> {
+async function stopServer(word: NodeJS.Signals = 'SIGTERM'): Promise<void> {
   const state = readState();
-  // The supervisor stops its core; a core whose supervisor was killed is stopped directly.
+  // The supervisor stops its core; a core whose supervisor was killed is stopped directly. Agents outlive SIGTERM alone.
   const first = alive(state.supervisor) ? state.supervisor : alive(state.core) ? state.core : null;
   if (first) {
-    signal(first.pid, 'SIGTERM');
+    signal(first.pid, word);
     const deadline = Date.now() + STOP_GRACE_MS + 15_000;
     while (Date.now() < deadline && (alive(state.supervisor) || alive(state.core))) await sleep(250);
     for (const left of [state.core, state.supervisor]) if (alive(left)) signal(left.pid, 'SIGKILL');
@@ -1112,7 +1112,7 @@ async function main(argv: string[]): Promise<void> {
       return answer({ ...state }, describe(state));
     }
     case 'stop':
-      await stopServer();
+      await stopServer('SIGQUIT');
       return answer({ ...await status(false) }, 'stopped');
     case 'restart': {
       await stopServer();
@@ -1175,7 +1175,7 @@ async function main(argv: string[]): Promise<void> {
       return answer({ ok: true, lines }, lines.join('\n'));
     }
     case 'uninstall':
-      await stopServer();
+      await stopServer('SIGQUIT');
       return answer(uninstall(args), args.flag('--purge') ? 'Boite server removed with its data' : `Boite server removed; the conversations stay in ${PATHS.data}`);
     case 'version':
       return answer({ ok: true, version: currentRelease()?.version ?? null }, currentRelease()?.version ?? 'not installed');

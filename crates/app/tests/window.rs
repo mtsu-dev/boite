@@ -111,6 +111,8 @@ impl Core {
             .env("USERPROFILE", &folder)
             .env("BOITE_DATA_DIR", folder.join("data"))
             .env("BOITE_ECHO", "1")
+            // The agents of this machine are real, and the core waits for the version of each before it names any.
+            .env("BOITE_HOST_AGENTS", "0")
             .env("BOITE_ECHO_PACE", pace.to_string())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -208,7 +210,8 @@ impl Drop for Core {
             eprintln!("the core did not take the order: {answer}");
         }
         self.child.wait().unwrap();
-        fs::remove_dir_all(&self.folder).unwrap();
+        // Windows keeps the folder of a program that ended a moment ago.
+        let _ = fs::remove_dir_all(&self.folder);
     }
 }
 

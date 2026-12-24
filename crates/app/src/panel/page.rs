@@ -17,7 +17,7 @@ use egui::{
     text::{LayoutJob, TextWrapping},
     vec2,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Where the words of a row begin, after its mark, and how far they stay from the right side.
 const INSET: f32 = 34.0;
@@ -39,6 +39,8 @@ pub struct Page {
 }
 
 struct Item {
+    /// What it is called, and which of those it is. By its place, a press as the rows change would go to another one.
+    name: (String, usize),
     tall: f32,
     row: Option<Row>,
     sheet: Option<Sheet>,
@@ -84,6 +86,8 @@ pub struct Rows<'a> {
     pub wide: f32,
     flipped: &'a HashSet<String>,
     items: Vec<Item>,
+    /// How many there are of each name.
+    names: HashMap<String, usize>,
 }
 
 impl Page {
@@ -111,7 +115,8 @@ impl Page {
         let wide = ui.available_width();
         let known = (revision, view.store.version, wide.to_bits(), ui.visuals().dark_mode);
         if self.known != Some(known) {
-            let mut rows = Rows { set: view.set, wide, flipped: &self.flipped, items: Vec::new() };
+            let (items, names) = (Vec::new(), HashMap::new());
+            let mut rows = Rows { set: view.set, wide, flipped: &self.flipped, items, names };
             lay(&mut rows);
             (self.rows, self.known) = (rows.items, Some(known));
         }
@@ -119,11 +124,11 @@ impl Page {
             ui.set_height(self.rows.iter().map(|item| item.tall).sum::<f32>() + 12.0);
             let from = ui.min_rect().min;
             let mut top = 0.0;
-            for (nth, item) in self.rows.iter_mut().enumerate() {
+            for item in &mut self.rows {
                 let place = Rect::from_min_size(from + vec2(0.0, top), vec2(wide, item.tall));
                 top += item.tall;
                 if place.bottom() - from.y >= seen.top() && place.top() - from.y <= seen.bottom() {
-                    item.draw(ui, view.set, nth, place, orders);
+                    item.draw(ui, view.set, place, orders);
                 }
             }
         });
@@ -131,8 +136,8 @@ impl Page {
 }
 
 impl Item {
-    fn draw(&mut self, ui: &Ui, set: &Setter, nth: usize, place: Rect, orders: &mut Vec<Order>) {
-        let id = ui.scope_id().with(nth);
+    fn draw(&mut self, ui: &Ui, set: &Setter, place: Rect, orders: &mut Vec<Order>) {
+        let id = ui.scope_id().with(&self.name);
         let row = self.row.as_ref();
         if let Some(row) = row {
             let read = ui.interact(place, id.with("tip"), Sense::hover());
@@ -174,7 +179,7 @@ impl Rows<'_> {
             sheet.mark(Align2::LEFT_CENTER, pos2(after, middle), meta(set, count.to_string(), theme.suggestion));
         }
         sheet.size.y = top + 32.0;
-        self.sheet(sheet);
+        self.add(name, sheet.size.y, None, Some(sheet));
         open
     }
 
@@ -184,12 +189,18 @@ impl Rows<'_> {
 
     pub fn row(&mut self, row: Row) {
         let tall = if row.under.is_empty() { LOW } else { TALL };
-        self.items.push(Item { tall, row: Some(row), sheet: None });
+        self.add(&row.title.clone(), tall, Some(row), None);
     }
 
     /// What only this surface has.
     pub fn sheet(&mut self, sheet: Sheet) {
-        self.items.push(Item { tall: sheet.size.y, row: None, sheet: Some(sheet) });
+        self.add("", sheet.size.y, None, Some(sheet));
+    }
+
+    fn add(&mut self, name: &str, tall: f32, row: Option<Row>, sheet: Option<Sheet>) {
+        let nth = self.names.entry(name.into()).or_default();
+        *nth += 1;
+        self.items.push(Item { name: (name.into(), *nth), tall, row, sheet });
     }
 
     /// Something in the place of the rows there are none of, or under one of them.
