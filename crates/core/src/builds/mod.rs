@@ -46,7 +46,7 @@ const DOCUMENT: &str = "builds.lenders";
 #[derive(Default)]
 pub struct Live {
     tickets: Mutex<link::Tickets>,
-    /// Rung when a machine left the group or a switch moved: each open stream looks whether it may go on.
+    /// Rung by [`look_again`].
     changed: watch::Sender<()>,
     pub watch: Mutex<Watch>,
 }
@@ -89,8 +89,13 @@ pub fn moved(tx: &mut Tx) -> Result<()> {
     for other in group::others(tx, tx.app)? {
         group::call(tx, &other.card.core_id)?;
     }
-    tx.then(|app| app.builds.changed.send_replace(()));
+    tx.then(look_again);
     Ok(())
+}
+
+/// Something moved that an open stream goes by: each looks whether it may go on.
+pub fn look_again(app: &App) {
+    app.builds.changed.send_replace(());
 }
 
 /// Another machine says how its own stands.
@@ -118,7 +123,7 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
         let mut peers = app.group.peers.lock();
         peers.iter_mut().filter(|(id, _)| !ids.contains(id)).for_each(|(_, peer)| peer.builds = None);
         drop(peers);
-        app.builds.changed.send_replace(());
+        look_again(app);
     });
     Ok(())
 }
@@ -137,7 +142,8 @@ pub async fn hand_over(app: &'static App, to: &Member) -> Result<()> {
     }
     match ask::ask::<SettingChanged>(app, to, &Stand::of_builds(value)).await {
         Ok(_) => {}
-        // One that is too old to know what this is has nothing to do with it either.
+        // One that is too old to know what this is has nothing to do with it either. A newer one in its place asks for
+        // it by the [list](ask::Sync) it begins with.
         Err(Error::Refused(why)) => log!("group: {} on builds: {why}", to.card.name),
         Err(error) => return Err(error),
     }

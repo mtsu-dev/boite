@@ -14,9 +14,11 @@ use crate::{
         ask::{self, LIMIT, OpenBuilds, PEER, named},
         seal,
     },
+    policy,
     server::{Body, bearer, reply},
     token, web,
 };
+use api::policy::Rule;
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use hyper::{
     Request, Response, StatusCode,
@@ -215,8 +217,8 @@ async fn end(done: Result<(), Fault>, to: &mut Sink<impl AsyncWrite + Unpin>) {
     }
 }
 
-/// Goes on with a stream as long as the two machines are in one group, and this one lends itself if it is the one that
-/// builds.
+/// Goes on with a stream as long as the two machines are in one group, the policy here leaves it open, and this one
+/// lends itself if it is the one that builds.
 async fn within(
     app: &'static App,
     with: &Member,
@@ -251,7 +253,7 @@ fn allowed(app: &'static App, with: &Member, is_lent: bool) -> Result<(), String
         (_, false) => {
             Err(format!("{} does not lend itself to the builds of other machines any more.", group::own_name()))
         }
-        _ => Ok(()),
+        _ => policy::check(Rule::NetworkGroups).map_err(|error| error.problem().message),
     }
 }
 

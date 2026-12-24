@@ -9,7 +9,7 @@ mod rules;
 mod says;
 
 use crate::{
-    App, announcements, contacts, desktop,
+    App, announcements, builds, contacts, desktop,
     error::{Result, log},
     mcp, mochis, providers,
     router::{Ctx, Routes},
@@ -106,6 +106,7 @@ fn look(app: &'static App) -> Result<Policy> {
             announcements::ruled(tx)?;
             contacts::catch_up(tx)?;
             tx.then(contacts::switched);
+            tx.then(builds::look_again);
             if now.forbids(Rule::AgentDesktop) {
                 tx.then(desktop::computer::end_all);
                 tx.then(desktop::pointer::stop_all);
