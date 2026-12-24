@@ -160,10 +160,12 @@ async fn a_machine_that_lends_itself_is_reached_and_no_other() {
 
 #[tokio::test]
 async fn a_stream_ends_with_what_it_goes_through() {
-    let Pair { mut near, far, id, folders } = Pair::lending().await;
+    let Pair { near, far, id, folders } = Pair::lending().await;
     let mut open = Link::to(&folders[0], &id);
     open.begin().await;
-    // The other machine goes down.
+    // The other machine goes down, and has its old address when it is back.
+    let port = far.url.rsplit(':').next().unwrap().to_string();
+    let port = ["--port", &*port];
     far.crash().await;
     let (code, why) = open.over().await;
     assert_eq!(code, Some(255));
@@ -173,12 +175,12 @@ async fn a_stream_ends_with_what_it_goes_through() {
     assert!(why.contains("does not answer"), "{why}");
 
     // It comes back without a fleet.
-    let far = Core::start(&folders[1]).await;
+    let far = Core::start_as(&folders[1], &port, []).await;
     let (code, why) = Link::to(&folders[0], &id).over().await;
     assert_eq!(code, Some(127), "{why}");
     assert!(why.ends_with(" has no fleet."), "{why}");
     far.stop().await;
-    let far = Core::start_with(&folders[1], [("BOITE_FLEET_LINK", echo(&folders[1]))]).await;
+    let far = Core::start_as(&folders[1], &port, [("BOITE_FLEET_LINK", echo(&folders[1]))]).await;
     let mut open = Link::to(&folders[0], &id);
     open.begin().await;
     near.call::<Remove>(MachineParams { core_id: id.clone() }).await;
