@@ -14,7 +14,7 @@ use crate::{
     store::{Db, Document, Tx},
 };
 use api::{
-    AccountId, ThreadId, TurnId,
+    AccountId, MessageId, ThreadId, TurnId,
     accounts::Account,
     threads::{Context, PromptCache, Thread},
     turns::{Operation, TurnStatus},
@@ -138,29 +138,42 @@ impl Left {
     }
 }
 
-/// The sessions of a conversation in the Boite before this one, and after which turn those with a number have not been
-/// told what was said, or whether a summary is all they know of what came before it. The last of them that has the number
-/// of the conversation's own counts.
-pub fn take_over(
-    tx: &mut Tx,
-    id: ThreadId,
-    saved: Vec<(AccountId, Saved)>,
-    missed: Vec<(u64, Option<TurnId>, bool)>,
-) -> Result<()> {
-    let missed = missed.into_iter().max_by_key(|(generation, ..)| *generation);
-    if saved.is_empty() && missed.is_none() {
+/// How far a session was told of its conversation, in the Boite before this one.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Until {
+    generation: u64,
+    turn_id: TurnId,
+    /// Of that turn, only what came before a part of a message.
+    after_part: Option<UntilPart>,
+    /// It knows all that as a summary.
+    is_summed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UntilPart {
+    message_id: MessageId,
+    part_index: usize,
+}
+
+/// The sessions of a conversation in the Boite before this one, and how far those with a number were told of it, once
+/// that is here. The last of them that has the number of the conversation's own counts.
+pub fn take_over(tx: &mut Tx, id: ThreadId, saved: Vec<(AccountId, Saved)>, told: Vec<Until>) -> Result<()> {
+    let last = told.into_iter().max_by_key(|until| until.generation);
+    if saved.is_empty() && last.is_none() {
         return Ok(());
     }
     let since = saved.iter().map(|(_, saved)| saved.generation + 1).max().unwrap_or_default();
-    if let Some((generation, None, _)) = missed
-        && tx.find::<Thread>(id)?.is_some_and(|thread| thread.session_generation == generation)
-    {
-        // It does not know the first turn whole: another one is told all of it.
-        super::lose_session(tx, id)?;
+    let mut missed = None;
+    if let Some(Until { generation, turn_id: after, after_part, is_summed }) = last {
+        let mut place = None;
+        if let Some(UntilPart { message_id, part_index: index }) = after_part {
+            let seq = "SELECT seq FROM messages WHERE id = ?1 AND thread = ?2";
+            place = tx.one::<i64>(seq, (message_id, id))?.map(|message| Place { message, index });
+        }
+        missed = Some(Missed { generation, after, place, is_summed, before: None });
     }
-    let missed = missed.and_then(|(generation, after, is_summed)| {
-        Some(Missed { generation, after: after?, place: None, is_summed, before: None })
-    });
     Left { since, saved: saved.into_iter().collect(), missed }.put(tx, id)
 }
 
@@ -177,11 +190,15 @@ pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&
         "SELECT id FROM turns WHERE thread = ?1 AND status = 'done' AND data ->> '$.execution.accountId' = ?2
                     AND data ->> '$.execution.sessionGeneration' >= ?3
                     AND ifnull(data ->> '$.execution.operation', '') NOT IN ('compact', 'keepalive')
+                    AND (?4 IS NULL OR (queued, rowid) < (SELECT queued, rowid FROM turns WHERE id = ?4))
                     ORDER BY queued DESC, rowid DESC LIMIT 1";
     let after = match left.missed(thread) {
         Some(Since { turn, place: None }) => Some(turn),
         // It knows a part of a turn, and is told all of that again.
-        _ => tx.one::<TurnId>(answered, (thread.id, thread.account_id, left.since as i64))?,
+        missed => {
+            let inside = missed.map(|since| since.turn);
+            tx.one::<TurnId>(answered, (thread.id, thread.account_id, left.since as i64, inside))?
+        }
     };
     // An agent keeps nothing of a private conversation once it left.
     let kept = |name: &Option<String>| name.clone().filter(|_| !thread.is_private());

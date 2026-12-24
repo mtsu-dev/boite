@@ -12,7 +12,7 @@ mod files;
 mod look;
 mod terminal;
 
-pub use family::Table;
+pub use family::{Table, own_output};
 pub use files::*;
 pub use look::{look, look_at, make_file, open_itself};
 pub use system::{SIMULATORS, Walls, computer, desktop, view};
@@ -71,9 +71,6 @@ pub fn name_locale() {
 pub type Stream = UnixStream;
 
 pub const NO_BROWSER: &str = "true";
-
-/// A program has only the outputs it is given here.
-pub fn own_output() {}
 
 /// A library, with those beside it that it needs: where it looks for them is written in it.
 ///

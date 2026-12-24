@@ -89,6 +89,8 @@ function chosen(): string[] {
   return [...longest, ...picked];
 }
 
+/** A text that begins with a byte order mark keeps it. */
+const words = new TextDecoder('utf-8', { ignoreBOM: true });
 const blobs = old.query<{ field: string; data: Uint8Array; codec: number }, [string, number]>(
   'SELECT field, data, codec FROM part_blobs WHERE message_id = ? AND part_index = ?',
 );
@@ -99,10 +101,29 @@ function partsOf(message: Fields): Fields[] {
     if (!part.$blob) return part;
     const { $blob, ...whole } = part;
     for (const { field, data, codec } of blobs.all(message.id, index)) {
-      if ($blob.includes(field)) whole[field] = new TextDecoder().decode(codec === 1 ? Bun.zstdDecompressSync(data) : data);
+      if (!$blob.includes(field)) continue;
+      const [name, place] = field.split('.');
+      const bytes = words.decode(codec === 1 ? Bun.zstdDecompressSync(data) : data);
+      // The picture that a tool showed is apart, by its place among the documents.
+      if (place) whole[name!][place].data = bytes;
+      else whole[field] = bytes;
     }
     return whole;
   });
+}
+
+/** A conversation with all that was said in it, page after page. */
+async function whole(threadId: string): Promise<Fields> {
+  const here = await call('threads.get', { threadId });
+  const turns = [here.turns];
+  for (let before = here.messagesBefore; before; ) {
+    const page = await call('messages.list', { threadId, before });
+    here.messages.unshift(...page.messages);
+    turns.unshift(page.turns);
+    before = page.before;
+  }
+  const once = new Map(turns.flat().map((turn: Fields) => [turn.id, turn]));
+  return { ...here, turns: [...once.values()] };
 }
 
 /** The bytes of a file as the core gives them, by their hash. */
@@ -163,7 +184,7 @@ const messageRows = old.query<Fields, [string]>(
 async function compare(id: string) {
   let here: Fields;
   try {
-    here = await call('threads.get', { threadId: id, limit: 1e6 });
+    here = await whole(id);
   } catch {
     return differs('conversation that is not here', id);
   }

@@ -169,10 +169,9 @@ impl Old {
 
     /// Whose own login a person took out, which ones were refused, and at which share of a plan they want to hear of it.
     fn logins(&self) -> Result<()> {
-        let is_said = "SELECT json_quote(substr(key, length(?1) + 1)) FROM settings
-            WHERE substr(key, 1, length(?1)) = ?1 AND value = 'true'";
-        let removed = self.beside("a login that was taken out", is_said, ["account-default-removed:"])?;
-        let refused = self.beside("a login that was refused", is_said, ["account-auth-rejected:"])?;
+        let is_said = "SELECT json_quote(substr(key, length(?1))) FROM settings WHERE key GLOB ?1 AND value = 'true'";
+        let removed = self.beside("a login that was taken out", is_said, ["account-default-removed:*"])?;
+        let refused = self.beside("a login that was refused", is_said, ["account-auth-rejected:*"])?;
         let (set, told) = (self.setting("quota-alerts")?, self.setting("quota-alerts.fired")?);
         self.app.write(|tx| {
             if !is_new(tx, "logins")? {

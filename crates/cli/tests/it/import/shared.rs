@@ -358,7 +358,7 @@ async fn steps_that_a_contact_does_go_on_there() {
         "plan": { "name": "Ship", "steps": named.map(step) }, "nodes": named.map(node),
         "limits": { "maxConcurrent": 4, "maxSteps": 40 }, "error": null, "launchedBy": "agent", "templateId": null,
         "delivered": false, "usage": nothing, "createdAt": 1, "updatedAt": 1, "finishedAt": null });
-    let sql = "INSERT INTO workflow_runs VALUES (?1, ?2, ?3)";
+    let sql = "INSERT INTO workflow_runs VALUES (?1, ?2, 'paused', ?3)";
     before.db.execute(sql, params![run, own.to_string(), whole.to_string()]).unwrap();
     friends.before.left();
 

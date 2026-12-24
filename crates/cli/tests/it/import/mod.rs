@@ -58,7 +58,7 @@ const TABLES: &str = "
     CREATE TABLE sessions (id TEXT PRIMARY KEY, token_hash, client_name, client_version, created_at, last_seen_at, role);
     CREATE TABLE delegated_agents (thread_id TEXT PRIMARY KEY, root_id, profile_id, task);
     CREATE TABLE delegation_messages (id TEXT PRIMARY KEY, root_id, status, created_at, data);
-    CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, root_id, data);
+    CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, root_id, status, data);
     CREATE TABLE workflow_steps (thread_id TEXT PRIMARY KEY, run_id, step_key);
     CREATE TABLE debates (id TEXT PRIMARY KEY, parent_thread_id, data, created_at);
     CREATE TABLE debate_posts (debate_id, seq, id TEXT UNIQUE, round, author, text, to_id, in_reply_to, created_at);
