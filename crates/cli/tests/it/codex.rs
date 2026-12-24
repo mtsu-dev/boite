@@ -209,12 +209,12 @@ async fn codex_can_be_stopped_and_steered() {
     let thread = free_thread(&core, &set.folder).await;
     let turn = core.prompt(thread.id, "count").await;
     core.writes().await;
+    let process = set.folder.agent();
     let params = turns::StopParams { thread_id: thread.id, expected_turn_id: Some(turn.id) };
     core.call::<turns::Stop>(params).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Stopped);
     let left = tools(core.parts(thread.id).await);
     assert_eq!(left[0].status, ToolStatus::Done, "a command left running is no failure");
-    let process = set.folder.agent();
 
     let turn = core.prompt(thread.id, "wait").await;
     core.hear::<messages::PartChanged>(|part| matches!(part.part.read(), Ok(Part::Tool(_)))).await;
@@ -222,7 +222,7 @@ async fn codex_can_be_stopped_and_steered() {
     fs::write(set.folder.path().join("project/go"), "").unwrap();
     core.done(turn.id).await;
     assert!(set.stage.heard().contains("hurry"), "{}", set.stage.heard());
-    assert_eq!(set.folder.agent(), process);
+    assert_ne!(set.folder.agent(), process, "the one that was stopped went with its command");
     core.stop().await;
 }
 

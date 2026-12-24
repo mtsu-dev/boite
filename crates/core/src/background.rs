@@ -214,6 +214,9 @@ pub fn names(records: &[BackgroundRecord]) -> String {
 
 /// Its agent is about to be closed, because a person stopped all of it.
 pub fn cancel(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) -> Result<()> {
+    if known.is_empty() {
+        return Ok(());
+    }
     finish(tx, thread, std::mem::take(known), BackgroundState::Cancelled, BackgroundEnd::SessionEnded, known)?;
     tell(tx, thread, known)
 }

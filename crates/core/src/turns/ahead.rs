@@ -57,6 +57,11 @@ impl Ahead {
     pub fn ask(&mut self, thread: ThreadId) {
         self.asked.insert(thread);
     }
+
+    /// Its agent goes, and is to be made ready once more as if it had never been.
+    pub fn forget(&mut self, thread: ThreadId) {
+        self.ready.remove(&thread);
+    }
 }
 
 /// A client shows a conversation, or none any more. One that a person writes in is not left to wait.

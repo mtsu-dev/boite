@@ -209,12 +209,12 @@ async fn stops(program: &str) {
     assert_eq!(core.turn(thread, "more").await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread).await, "again");
     let after = processes(&core).await;
-    assert!(before.iter().any(|process| after.contains(process)), "the same process answered");
+    assert!(!before.is_empty() && !before.iter().any(|process| after.contains(process)), "{before:?} answered again");
     core.stop().await;
 }
 
 #[tokio::test]
-async fn a_stopped_answer_leaves_the_agent_ready() {
+async fn a_stopped_agent_goes_and_another_answers() {
     stops("opencode").await;
 }
 

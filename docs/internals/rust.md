@@ -604,7 +604,9 @@ write: the host keeps it until the journal has it.
   request of its own (`turns/clock.rs`).
 - A person who presses stop waits for it: an agent has four seconds to end its
   turn before its process is ended, and one that still starts is ended at once
-  (`Codec::hears`, `turns/session/due.rs`). The next prompt resumes its session.
+  (`Codec::hears`, `turns/session/due.rs`). Its process goes in any case, with what
+  it left running (`LEAVE`, `turns/stop.rs`), and the next prompt has another resume
+  its session. What only makes way for a message or for another model stays.
 - An agent has 90 seconds to begin a turn (`BEGINS`): one that never says a word is
   ended, and another begins it with all that was said. One that left work running, or
   jobs of its own that are due later (`Event::Jobs`), is kept for them. What it takes

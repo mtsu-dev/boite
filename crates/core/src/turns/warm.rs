@@ -6,7 +6,7 @@
 //! brings nothing along, and that makes way for whatever comes. A [`Wait`] counts them, from the end of a turn to the
 //! first thing that speaks against another one, and [`next`] says what that can be.
 
-use super::{active, alone, begin::is_held, check, compact, is_stopping, last_begun, pump, stop};
+use super::{active, alone, begin::is_held, check, compact, interrupt, is_stopping, last_begun, pump};
 use crate::{
     error::Result,
     letters,
@@ -197,7 +197,7 @@ pub fn makes_way(tx: &mut Tx, id: ThreadId) -> Result<bool> {
         end(tx, id, &wait, "a result came in", Some(&ping))?;
     }
     if !is_stopping(tx, id)? {
-        stop(tx, &ping)?;
+        interrupt(tx, &ping)?;
     }
     Ok(true)
 }

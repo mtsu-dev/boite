@@ -3,7 +3,9 @@
 mod reading;
 
 use super::{
-    OPENING, beginning, is_waiting,
+    OPENING, beginning,
+    due::GOES,
+    is_waiting,
     prepared::{self, Begun},
     remind, retell, wanted,
 };
@@ -18,7 +20,7 @@ use crate::{
     secrets::mask::Mask,
     store::Tx,
     turns::{
-        active,
+        LEAVE, active,
         alone::slip_letters,
         copies::{self, Step},
         left, live,
@@ -31,7 +33,10 @@ use agents::{Codec, Command, Out, TOKEN};
 use api::{ThreadId, threads::Thread};
 use bytes::BytesMut;
 use host::{Child, Exit, Output, Status};
-use std::mem::{replace, take};
+use std::{
+    mem::{replace, take},
+    time::Duration,
+};
 use tokio::time::Instant;
 
 /// Lines read in one change, so that the others do not wait behind a long replay.
@@ -200,7 +205,7 @@ impl Agent {
     /// The same. A prompt goes to an agent that has not said yet whether it is [fit](Codec::is_fit) for it only when
     /// it says nothing more: its turn then ends as the agent does.
     pub(super) fn give(&mut self, is_last: bool) -> Result<()> {
-        let (app, mut full) = (self.app, self.closed);
+        let (app, mut full, mut goes) = (self.app, self.closed, None);
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
@@ -239,6 +244,16 @@ impl Agent {
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             for (seq, data) in waiting {
+                if data == LEAVE {
+                    if run.turn.is_none() {
+                        // One that only starts has nothing to save.
+                        (full, goes) = (true, Some(if codec.hears() { GOES } else { Duration::ZERO }));
+                        run.goes(tx)?;
+                        // Another one is ready once its person writes again.
+                        app.ahead.lock().forget(run.thread);
+                    }
+                    continue;
+                }
                 let mut command = serde_json::from_str(&data)?;
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
@@ -258,12 +273,9 @@ impl Agent {
                         }
                         run.takes_up(tx, turn.as_ref())?;
                     }
+                    // Its turn was over first.
                     Command::Interrupt if run.turn.is_none() => {
-                        // All it still has is what it left running, which goes with it.
-                        full = true;
                         tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
-                        background::cancel(tx, run.thread, &mut run.background)?;
-                        run.jobs.clear();
                         continue;
                     }
                     Command::Interrupt => {
@@ -299,6 +311,9 @@ impl Agent {
         })?;
         if full {
             self.close();
+        }
+        if let Some(limit) = goes {
+            self.kill_at = Some(Instant::now() + limit);
         }
         Ok(())
     }

@@ -8,11 +8,11 @@
 //! What can go on later is told to [`resume`].
 
 use super::{
-    active, add,
+    LEAVE, active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
     clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, queue,
-    resets, resume, warm,
+    resets, resume, session, warm,
 };
 use crate::{
     accounts::{set_status, signed_out},
@@ -182,8 +182,11 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         let state = if error.is_some() { MessageState::Error } else { MessageState::Complete };
         messages::close(tx, turn.id, state)?;
         carry_over(tx, thread, status)?;
-        // The rest of what it had yet to be told was about this turn.
-        tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
+        // The rest of what it had yet to be told was about this turn, unless it has to go now.
+        tx.execute("DELETE FROM commands WHERE thread = ?1 AND data <> ?2", (thread, LEAVE))?;
+        if tx.one::<i64>("SELECT 1 FROM commands WHERE thread = ?1", [thread])?.is_some() {
+            session::review(tx, thread);
+        }
         tx.live(move |live| live.clear(thread));
         let id = turn.id;
         // It is noted already when its agent said the end itself.

@@ -24,6 +24,8 @@ pub const PATIENCE: Duration = Duration::from_secs(5);
 const DIES: Duration = Duration::from_secs(2);
 /// How long it has to stop its turn. A person waits for it.
 const STOPS: Duration = Duration::from_secs(4);
+/// How long it has to go after that, with what it left running.
+pub const GOES: Duration = Duration::from_secs(2);
 /// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
 const ONLY_COPY: u32 = 60;
 /// How long it has to tell of what it left running, once that ended.

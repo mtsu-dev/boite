@@ -9,6 +9,7 @@ use crate::{
     processes,
     store::Tx,
     turns::{
+        LEAVE,
         ends::{End, end},
         resume::lose_session,
     },
@@ -97,9 +98,23 @@ impl Run {
         Ok(End::GaveWay { why })
     }
 
+    /// Whether the process was told to go, with what it left running and what it would have started. What a person stops
+    /// is no loss.
+    pub fn goes(&mut self, tx: &mut Tx) -> Result<bool> {
+        let is_told = tx.execute("DELETE FROM commands WHERE thread = ?1 AND data = ?2", (self.thread, LEAVE))? > 0;
+        if is_told {
+            background::cancel(tx, self.thread, &mut self.background)?;
+            self.jobs.clear();
+        }
+        Ok(is_told)
+    }
+
     /// The process is over, and with it what it left running, what [else](agents::Codec::lost) it had, and what it would
     /// have started.
     pub fn lose_work(&mut self, tx: &mut Tx, mut more: Vec<String>, why: BackgroundEnd) -> Result<()> {
+        if self.goes(tx)? {
+            return Ok(());
+        }
         more.extend(take(&mut self.jobs).iter().map(|job| format!("scheduled job: {job}")));
         background::lose(tx, self.thread, &mut self.background, more, why)
     }

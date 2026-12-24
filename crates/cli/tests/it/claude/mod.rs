@@ -233,30 +233,34 @@ async fn a_plan_is_accepted() {
 }
 
 #[tokio::test]
-async fn it_stops_and_goes_on_in_the_same_process() {
+async fn a_stopped_one_goes_and_another_goes_on() {
     let script = [
-        vec![bash("echo $PPID")],
         vec![Say::Text("I count: one, "), pause(), Say::Text("two, "), Say::Hold, Say::Text("three.")],
-        vec![bash("echo $PPID")],
         vec![Say::Text("Here again.")],
+        vec![bash("echo $PPID")],
+        vec![Say::Text("Still here.")],
     ];
     let Some(mut scene) = scene(script).await else { return };
     scene.core.keep_agents().await;
     scene.choose(json!({ "permissionMode": "bypassPermissions" })).await;
-    let turn = scene.core.prompt(scene.thread.id, "count").await;
+    let turn = scene.core.prompt(scene.thread.id, "count to three").await;
     scene.core.hear::<Delta>(|delta| delta.text.contains("two")).await;
+    let first = scene.folder.agent();
     scene.core.call::<turns::Stop>(turns::StopParams { thread_id: scene.thread.id, expected_turn_id: None }).await;
     let turn = scene.core.finished(turn.id).await;
     assert_eq!((turn.status, turn.error), (TurnStatus::Stopped, None));
-    let process = scene.calls().await[0].output.clone();
     assert_eq!(scene.core.last_words(scene.thread.id).await, "I count: one, two, ");
+    assert_eq!(scene.said("go on").await.status, TurnStatus::Done);
+    let process = scene.folder.agent();
+    assert_ne!(process, first);
+    assert!(told(&scene.stage.asked()[1]).contains("count to three"), "it has the same conversation");
 
-    // Nor do another model and another mode need another process.
+    // Another model and another mode need no other process.
     scene.choose(json!({ "model": "claude-opus-5-6", "effort": "low", "permissionMode": "default" })).await;
     let turn = scene.core.prompt(scene.thread.id, "go on").await;
     scene.decide(Decision::Allow, false).await;
     assert_eq!(scene.core.finished(turn.id).await.status, TurnStatus::Done);
-    assert_eq!(scene.calls().await[0].output, process);
+    assert_eq!(scene.folder.agent(), process);
     let asked = scene.stage.asked();
     assert_ne!(asked[1]["model"], asked[2]["model"]);
     assert_eq!((&asked[2]["model"], &asked[2]["output_config"]["effort"]), (&json!("claude-opus-5-6"), &json!("low")));

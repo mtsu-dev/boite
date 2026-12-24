@@ -314,7 +314,7 @@ fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
         Some(turn) => {
             change.stopped = Some(turn.id);
             Some(change).put(tx, target)?;
-            turns::stop(tx, &turn).map(|()| false)
+            turns::interrupt(tx, &turn).map(|()| false)
         }
         // It got long since its owner answered, who was not told what that costs.
         None if warm && !moves && !change.warned => drop_it(tx, &change, target),

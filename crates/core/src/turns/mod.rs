@@ -55,7 +55,7 @@ pub use resume::{due, forget_session, give_up, lose_session, resume as resume_fa
 pub use run::Run;
 pub use session::prepared::{self, Prepared};
 pub use session::{Sessions, cut, expel, lost, review};
-pub use stop::{drop_queued, is_stopping, make_way, stay, stop, stop_all, stop_background, stop_one};
+pub use stop::{drop_queued, interrupt, is_stopping, make_way, stay, stop, stop_all, stop_background, stop_one};
 pub use warm::{due as ping, is_ping};
 
 use crate::{
@@ -393,9 +393,17 @@ fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message), ..Prompt::default() }))
 }
 
+/// Among what an agent has yet to be told, the word that is for its process: once its turn is over, that goes with all
+/// it left running. What comes after it is for the next one.
+const LEAVE: &str = r#""Leave""#;
+
 /// Leaves something for the agent of a conversation. It is told as soon as this is true, however often the core stops.
 pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
-    tx.execute("INSERT INTO commands (thread, data) VALUES (?1, ?2)", (thread, serde_json::to_string(command)?))?;
+    put(tx, thread, &serde_json::to_string(command)?)
+}
+
+fn put(tx: &mut Tx, thread: ThreadId, told: &str) -> Result<()> {
+    tx.execute("INSERT INTO commands (thread, data) VALUES (?1, ?2)", (thread, told))?;
     tx.then(move |app| session::wake(app, thread));
     Ok(())
 }
