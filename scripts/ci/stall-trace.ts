@@ -63,8 +63,11 @@ async function read(command: string[], scratch: string, ms: number) {
   } catch { return { text, end: 'not started' }; }
 }
 
-/** Where a stalled Windows process waits, and what the disks do right after. Never a memory dump. */
-export async function stallTrace(pid: number, scratch: string) {
+/**
+ * Prints where a stalled Windows process waits, then what the disks do. Never a memory dump.
+ * Each part goes out as soon as it is read: the test's own time limit may cut the next one.
+ */
+export async function stallTrace(pid: number, scratch: string, print: (text: string) => void) {
   // First with local names only (-y, or cdb asks the symbol server by default): the
   // downloads can outlast STACK_MS.
   const script = join(scratch, 'stack.cdb');
@@ -72,9 +75,9 @@ export async function stallTrace(pid: number, scratch: string) {
     '.reload', '~*k 60', 'q', ''].join('\n'));
   // -pv holds the process still without debugging it, so the stack is the one of the stall.
   const stack = await read([CDB, '-pv', '-p', String(pid), '-y', scratch, '-cf', script], scratch, STACK_MS);
+  print([`stacks, without then with symbols (cdb ${stack.end})`, ...stackLines(stack.text)].join('\n'));
   // Then the disks: cdb's own downloads would count, and the process it holds would look idle.
   const disk = await read([TYPEPERF, '-sc', '2', '\\LogicalDisk(*)\\Disk Read Bytes/sec', '\\LogicalDisk(*)\\Disk Write Bytes/sec',
     '\\LogicalDisk(*)\\% Idle Time', '\\LogicalDisk(*)\\Current Disk Queue Length', '\\Process(*)\\IO Data Bytes/sec'], scratch, DISK_MS);
-  return [`stacks, without then with symbols (cdb ${stack.end})`, ...stackLines(stack.text),
-    `disks, after the stacks (typeperf ${disk.end})`, ...diskLines(disk.text)].join('\n');
+  print([`disks, after the stacks (typeperf ${disk.end})`, ...diskLines(disk.text)].join('\n'));
 }

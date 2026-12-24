@@ -193,7 +193,10 @@ describe.skipIf(!ready)('installer shortcuts', () => {
         elapsedMs: Date.now() - at, exit: child.exitCode, result: code ?? 'rejected',
         lastPhase: trace.trim().split(/\r?\n/).at(-1) ?? null, trace,
         stdout: stdout.snapshot(), stderr: stderr.snapshot() }));
-      if (code === 'stalled') console.error(`installer stall ${runId}\n${await stallTrace(child.pid, scratch).catch(() => 'no trace')}`);
+      if (code === 'stalled') {
+        const print = (text: string) => console.error(`installer stall ${runId}, ${text}`);
+        await stallTrace(child.pid, scratch, print).catch(() => print('trace failed'));
+      }
       throw error;
     } finally {
       if (code === 'stalled') {
