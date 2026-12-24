@@ -840,6 +840,8 @@ export class Store {
   refreshKeepAwake() { return this.#ctx.workbench.refreshKeepAwake(); }
   refreshMemory() { return this.#ctx.workbench.refreshMemory(); }
   set resources(value) { this.#ctx.workbench.resources = value; }
+  get builds() { return this.#ctx.workbench.builds; }
+  set builds(value) { this.#ctx.workbench.builds = value; }
   get trace() { return this.#ctx.workbench.trace; }
   set trace(value) { this.#ctx.workbench.trace = value; }
   get todos() { return this.#ctx.workbench.todos; }

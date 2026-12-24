@@ -26,6 +26,8 @@ export const strings = {
       children: 'On this system only the programs the conversation starts itself are listed, not the programs those start.',
     },
     /** One row for the same command that ended the same way several times. */
+    /** A command the machines of the group share out: where it stands, and on which machine. */
+    build: { waits: 'waiting', machine: 'Machine', failed: 'Failed' },
     runs: '{count} runs',
     runsTitle: 'The same command ended the same way {count} times; the last run is shown.',
   }

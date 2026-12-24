@@ -126,6 +126,7 @@ export function settingHelp(key: RequestableKey): string | null {
     cacheKeepalive: [effects.cacheKeepalive, s.cacheKeepaliveHint],
     groupThreads: [strings.machines.groupThreadsHint],
     groupBots: [strings.machines.groupBotsHint],
+    groupBuilds: [strings.machines.groupBuildsHint],
     discordPresence: [strings.presence.effect, strings.presence.hint],
     agentBotCreation: [`${alone.bots}: ${alone.botsEffect}`],
     coordinationReach: COORDINATION_REACH.map(step => `${alone.steps[step]}: ${alone.effects[step]}`),

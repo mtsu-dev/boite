@@ -117,6 +117,7 @@ export const strings = {
       cacheKeepalive: 'Keep the prompt cache warm',
       backgroundCompaction: 'Background compaction',
       groupThreads: 'Let the other machines start conversations and add projects here',
+      groupBuilds: 'Let the agents of the other machines run builds here',
       groupBots: 'Let the mochis of the other machines look after projects here',
     },
     /** What 0 means for the settings where it is not a number. */

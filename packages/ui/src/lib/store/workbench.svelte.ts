@@ -10,6 +10,7 @@ import type {
   GitDiff,
   GitOutsideRepository,
   GitStatus,
+  FleetRun,
   ProcessRecord,
   ProjectId,
   RpcMethodName,
@@ -116,6 +117,8 @@ export class Workbench {
   resources = $state<ThreadResources[]>([]);
   /** Replaced whole, never changed in place: no proxy over every record. */
   trace = $state.raw<ProcessRecord[]>([]);
+  /** What the fleet of this machine runs for the open thread. */
+  builds = $state.raw<FleetRun[]>([]);
   /**
    * The todo cards of each project, keyed by project id: the list is the
    * project's, so every thread of it shows the same one.
@@ -151,11 +154,24 @@ export class Workbench {
     const baseline = untrack(() => [...this.trace]);
     const current = () => read === this.traceRead && this.ctx.currentNavigation(client, navigation) && s.openThread?.id === open.id;
     try {
+      void this.#readBuilds(client, open.id, current);
       const snapshot = await client.call('trace.get', { threadId: open.id });
       if (!current()) return;
       const changed = this.trace.filter(record => baseline.find(previous => sameProcess(previous, record)) !== record);
       // Events that came during the read stay ahead of it, within the same bound.
       this.trace = [...changed, ...snapshot.filter(record => !changed.some(newer => sameProcess(newer, record)))].slice(0, TRACE_LIMIT);
+    } catch (error) {
+      if (current()) this.ctx.fail(error);
+    }
+  }
+
+  /** Apart from the processes: they stay in sight when this fails, and no later event is lost to a slower read. */
+  async #readBuilds(client: NonNullable<StoreContext['client']>, threadId: ThreadId, current: () => boolean): Promise<void> {
+    // An older core, or a machine without a fleet, has none.
+    if (!this.ctx.store.core?.features?.fleet) return;
+    try {
+      const runs = await client.call('builds.runs', { threadId });
+      if (current()) this.builds = runs;
     } catch (error) {
       if (current()) this.ctx.fail(error);
     }

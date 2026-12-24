@@ -45,7 +45,7 @@
     </div>
   {/if}
   <div class="scroll">
-    <TraceTable records={store.trace} capability={store.core?.trace ?? null} />
+    <TraceTable records={store.trace} builds={store.builds} capability={store.core?.trace ?? null} />
   </div>
 </div>
 

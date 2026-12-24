@@ -52,6 +52,23 @@ test('trace processes disclose the command, PID and measurements without narrow 
   expect(row.querySelector('.command')?.textContent).toContain('claude');
 });
 
+test('what the fleet runs is a row of its own, and the processes stay when it cannot be read', async ({ app: _app }) => {
+  await waitFor(() => document.querySelector('[data-thread-id="t-trace"]') !== null);
+  query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();
+  await waitFor(() => store.openThread?.id === 't-trace');
+  store.panel.open('trace');
+  await waitFor(() => document.querySelectorAll('[data-testid=trace-build]').length === 3);
+  const client = store.client!;
+  const call = client.call.bind(client);
+  const requests = vi.spyOn(client, 'call').mockImplementation((method, params) =>
+    method === 'builds.runs' ? Promise.reject(new Error('no fleet answers')) : call(method, params));
+  try {
+    store.trace = [];
+    await store.refreshTrace();
+    await waitFor(() => document.querySelectorAll('[data-testid=trace-row]').length === 3);
+  } finally { requests.mockRestore(); }
+});
+
 test('hiding the trace card takes it off the launcher and leaves an open trace tab alone', async ({ app: _app }) => {
   await waitFor(() => document.querySelector('[data-thread-id="t-trace"]') !== null);
   query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();
