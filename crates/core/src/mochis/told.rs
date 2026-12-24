@@ -11,6 +11,7 @@ use crate::{
     error::Result,
     store::{Db, Document, Tx},
     token::hash,
+    words::short,
 };
 use api::{
     ThreadId, TurnId,
@@ -111,11 +112,17 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     Told { session, turn: None, handoff, ..told }.put(tx, turn.thread_id)
 }
 
-/// The session of a conversation was made shorter, and may have lost who it is.
+/// The session of a conversation was made shorter.
 pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if super::of_thread(tx, thread)?.is_some() {
         session::compacted(tx, thread)?;
-    } else if given::of(tx, Some(thread))?.is_empty() {
+    }
+    forget(tx, thread)
+}
+
+/// The session of a conversation may have lost who it is.
+pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if super::of_thread(tx, thread)?.is_none() && given::of(tx, Some(thread))?.is_empty() {
         return Ok(());
     }
     let told = Told::of(tx, thread)?;
@@ -314,7 +321,8 @@ fn roster(db: &Db, mochi: &Mochi) -> Result<String> {
         let own = &other.profile.own;
         if own.status != Standing::Archived {
             let paused = paused || own.status == Standing::Paused;
-            lines.push(line(&own.name, &other.thread().to_string(), &own.domain, paused));
+            let (name, role) = (short(&own.name, 100), short(&own.domain, 200));
+            lines.push(line(&name, &other.thread().to_string(), &role, paused));
         }
     }
     let there = afar::others(db)?.into_iter();

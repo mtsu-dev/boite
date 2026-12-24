@@ -3,7 +3,7 @@
 use crate::{
     claude::{scene, start, told},
     commands::boite,
-    core::{Core, Folder, PIXEL, commands},
+    core::{Core, Folder, PIXEL, commands, soon},
     outside::{claude, codex, write},
     stage::Say,
 };
@@ -279,6 +279,46 @@ async fn the_database_of_an_agent_goes_with_an_incognito_conversation() {
     // A core does not end before its work on the disk is done.
     core.stop().await;
     assert_eq!(all.map(|thread| database(thread).exists()), [false, true], "the other may come back");
+}
+
+/// An agent at work in an incognito conversation, and the database that it writes to until it is ended.
+async fn at_its_database(core: &Core) -> (ThreadId, PathBuf) {
+    let account = core.ask::<accounts::Add>(json!({ "providerId": "opencode-v2", "label": "mine" })).await;
+    let home = Path::new(account.isolation_dir.as_ref().unwrap()).join("opencode");
+    fs::create_dir_all(&home).unwrap();
+    let thread = core.incognito("echo").await.id;
+    let database = home.join(format!("boite-{thread}.db"));
+    let at = database.display();
+    // Windows erases no file that a program holds. Elsewhere it is there again with the next word.
+    let writes = match cfg!(windows) {
+        true => format!(
+            "powershell -NoProfile -Command $held=[IO.File]::Open('{at}','Create','Write','Read');Start-Sleep 1000"
+        ),
+        false => format!("while :; do echo said > '{at}'; done"),
+    };
+    core.prompt(thread, &format!("/shell {writes}")).await;
+    soon("it writes", async || database.exists()).await;
+    (thread, database)
+}
+
+#[tokio::test]
+async fn the_database_that_an_agent_holds_goes_with_its_incognito_conversation() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (thread, database) = at_its_database(&core).await;
+    core.ask::<threads::Remove>(json!({ "threadId": thread })).await;
+    soon("it is gone", async || !database.exists()).await;
+    core.stop().await;
+    assert!(!database.exists());
+}
+
+#[tokio::test]
+async fn the_database_that_an_agent_holds_goes_with_its_core() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (_, database) = at_its_database(&core).await;
+    core.stop().await;
+    assert!(!database.exists());
 }
 
 /// By the owner and by an agent, and by both with a command.

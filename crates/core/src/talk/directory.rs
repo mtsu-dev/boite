@@ -15,6 +15,7 @@ use api::{
     talk::{Archived, Config, Contact, Match, Named, UnarchiveParams},
     threads::{ArchiveParams, Thread, ThreadParams},
 };
+use rusqlite::Params;
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -24,6 +25,8 @@ use std::{
 pub const LISTED: usize = 100;
 /// Those that other agents find: the sub-agents too, but no salon of a council, which runs no agent.
 pub const LIVING: &str = "NOT archived AND data ->> 'councilId' IS NULL";
+/// Those that are not [private](Thread::is_private).
+pub const PUBLIC: &str = "data ->> 'incognito' IS NOT 1 AND data ->> 'incognitoParent' IS NOT 1";
 const FOUND: usize = 20;
 const EXCERPTS: usize = 3;
 const EXCERPT: usize = 160;
@@ -36,25 +39,27 @@ pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
     if own.archived || config.mode == Mode::Off {
         return Ok(vec![]);
     }
-    let (mut near, mut others, mut seen) = (vec![], vec![], 0);
-    for other in db.rows::<Thread>(&format!("WHERE {LIVING} AND id <> ?1 ORDER BY updated DESC"), [id])? {
-        let theirs = super::config(db, other.id)?;
-        let is_near = are_near(&own, &other);
-        if theirs.mode == Mode::Off || (!is_near && too_far(&config, &theirs, reach).is_some()) {
-            continue;
-        }
-        seen += usize::from(theirs.remote);
-        if is_near && near.len() < LISTED {
-            near.push(contact(db, &other, theirs)?);
-        } else if !is_near && seen <= LISTED {
-            others.push(contact(db, &other, theirs)?);
-        }
-        if near.len() == LISTED && seen >= LISTED {
-            break;
-        }
-    }
-    near.append(&mut others);
-    Ok(near)
+    let near = match own.project_id {
+        Some(project) => last(db, false, "id <> ?1 AND project = ?2", (id, project))?,
+        None => vec![],
+    };
+    // The others are open to it, or not one of them is.
+    let is_wide = too_far(&config, &Config::default(), reach).is_none();
+    let others = if is_wide { last(db, true, "id <> ?1", [id])? } else { vec![] };
+    let others = others.into_iter().filter(|other| !are_near(&own, other));
+    near.into_iter().chain(others).map(|other| contact(db, &other, super::config(db, other.id)?)).collect()
+}
+
+/// The last to move of those that a condition selects and that agents may write to, from other projects too where
+/// `is_remote`. The journal chooses them: it may have thousands, and this opens those of the list alone.
+pub fn last(db: &Db, is_remote: bool, condition: &str, params: impl Params) -> Result<Vec<Thread>> {
+    let closed = if is_remote { "OR NOT data ->> '$.config.remote'" } else { "" };
+    let filter = format!(
+        "WHERE {condition} AND {LIVING} AND NOT EXISTS (SELECT 1 FROM documents
+           WHERE id = 'talk/' || threads.id AND (data ->> '$.config.mode' = 'off' {closed}))
+         ORDER BY updated DESC LIMIT {LISTED}"
+    );
+    db.rows(&filter, params)
 }
 
 pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
@@ -260,4 +265,83 @@ pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
     }
     let config = super::config(db, target)?;
     contact(db, &thread, config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{AccountId, CouncilId, ProjectId};
+    use serde_json::{Value, json};
+
+    fn put(db: &Db, table: &str, id: &str, row: &Value) {
+        db.all(&format!("INSERT INTO {table} (id, data) VALUES (?1, ?2)"), (id, row.to_string()), |_| Ok(())).unwrap();
+    }
+
+    fn thread(db: &Db, project: Option<ProjectId>, updated: i64, more: &Value) -> ThreadId {
+        let id = ThreadId::new();
+        let mut row = json!({ "id": id, "projectId": project, "title": "Words of a person", "titleSource": "prompt",
+            "providerId": "claude", "accountId": AccountId::new(), "model": null, "effort": null, "sessionId": null,
+            "permissionMode": "default", "cwd": "/home/somebody/projects/something", "branch": null, "status": "idle",
+            "unread": false, "archived": false, "pinned": false, "createdAt": 1, "updatedAt": updated });
+        row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        put(db, "threads", id.as_str(), &row);
+        id
+    }
+
+    fn allow(db: &Db, thread: ThreadId, mode: &str, remote: bool) {
+        let config = json!({ "config": { "mode": mode, "resources": "", "remote": remote, "paused": false } });
+        put(db, "documents", &format!("talk/{thread}"), &config);
+    }
+
+    fn ids(found: Vec<Contact>) -> Vec<ThreadId> {
+        found.into_iter().map(|contact| contact.thread_id.thread().unwrap()).collect()
+    }
+
+    /// A row that is no conversation stands behind the hundred of each list: whoever opens it fails.
+    #[test]
+    fn only_the_conversations_of_the_list_are_opened() {
+        let (db, here, there) = (Db::empty(), ProjectId::new(), ProjectId::new());
+        let own = thread(&db, Some(here), 9_000, &json!({}));
+        let more = [json!({ "archived": true }), json!({ "councilId": CouncilId::new() })];
+        for (at, more) in (8_000..).zip(&more) {
+            thread(&db, Some(here), at, more);
+            thread(&db, Some(there), at, more);
+        }
+        for project in [here, there] {
+            allow(&db, thread(&db, Some(project), 7_000, &json!({})), "off", true);
+        }
+        let (shut, far_shut) =
+            (thread(&db, Some(here), 6_001, &json!({})), thread(&db, Some(there), 6_000, &json!({})));
+        allow(&db, shut, "team", false);
+        allow(&db, far_shut, "team", false);
+        let secret = thread(&db, Some(there), 5_000, &json!({ "incognito": true }));
+        let under = thread(&db, Some(there), 4_999, &json!({ "incognitoParent": true }));
+        let mut all = vec![];
+        for at in (0..120).rev() {
+            let id = thread(&db, Some([here, there][at as usize % 2]), 1_000 + at, &json!({}));
+            allow(&db, id, "brief", true);
+            all.push(id);
+        }
+        for project in [here, there] {
+            for at in 0..60 {
+                thread(&db, Some(project), 500 + at, &json!({}));
+            }
+            put(&db, "threads", project.as_str(), &json!({ "projectId": project, "archived": false, "updatedAt": 1 }));
+        }
+
+        let near = ids(reachable(&db, own).unwrap());
+        assert_eq!((near.len(), near[0], near[1]), (LISTED, shut, all[1]), "the setting keeps it in its project");
+        put(&db, "documents", "settings", &json!({ "coordinationReach": "machine" }));
+        let wide = ids(reachable(&db, own).unwrap());
+        assert_eq!(wide[..LISTED], near);
+        // Fifty of the last hundred that are open to all are of its own project, and two of the others are private.
+        let far: Vec<_> = all[..98].iter().copied().step_by(2).collect();
+        assert_eq!(wide[LISTED..], [vec![secret, under], far].concat());
+
+        let public = last(&db, true, PUBLIC, []).unwrap();
+        assert_eq!(public.iter().map(|thread| thread.id).collect::<Vec<_>>()[..3], [own, all[0], all[1]]);
+        assert_eq!(public.len(), LISTED);
+        let shared = last(&db, true, &format!("project = ?1 AND {PUBLIC}"), [there]).unwrap();
+        assert_eq!((shared.len(), shared[0].id, shared[59].id), (LISTED, all[0], all[118]));
+    }
 }

@@ -233,17 +233,8 @@ pub async fn read(Ctx { app, .. }: Ctx, asked: ReadParams) -> Result<Transcript>
 
 /// The conversations here that the other machines reach.
 fn open(db: &Db) -> Result<Vec<Contact>> {
-    let mut found = vec![];
-    for thread in db.rows::<Thread>(&format!("WHERE {} ORDER BY updated DESC", directory::LIVING), [])? {
-        let config = config(db, thread.id)?;
-        if config.mode != Mode::Off && config.remote && !thread.is_private() {
-            found.push(directory::contact(db, &thread, config)?);
-            if found.len() == directory::LISTED {
-                break;
-            }
-        }
-    }
-    Ok(found)
+    let shown = directory::last(db, true, directory::PUBLIC, [])?;
+    shown.iter().map(|thread| directory::contact(db, thread, config(db, thread.id)?)).collect()
 }
 
 pub async fn listed(app: &'static App, _: Member, _: Empty) -> Result<Vec<Contact>> {

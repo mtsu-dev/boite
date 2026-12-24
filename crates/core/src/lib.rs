@@ -257,6 +257,8 @@ pub struct App {
     desktops: desktop::Desktops,
     /// What becomes of the [old conversations](transcripts).
     packing: Mutex<api::transcripts::Progress>,
+    /// What agents have of conversations that are gone for good.
+    gone: Mutex<Vec<transcripts::Gone>>,
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
@@ -366,6 +368,7 @@ impl App {
             plugins: plugins::Plugins::default(),
             incoming: Mutex::default(),
             packing: Mutex::default(),
+            gone: Mutex::default(),
         }));
         app.start(import, survivors).map_err(Error::into_anyhow)?;
         Ok(app)

@@ -7,7 +7,7 @@
 //! One that was stopped or that failed stays, to go on. One put away comes [back] when its parent or its owner writes to
 //! it. Nothing here waits: a transaction [looks](look) at the children it touched when it commits.
 
-use super::{Given, ends::say_aloud, is_at_work};
+use super::{Given, is_at_work};
 use crate::{
     App, council, drafts,
     error::Result,
@@ -25,7 +25,6 @@ use api::{
 pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let is_there = |child: &Thread| child.parent_thread_id.is_some() && !child.archived;
     let Some(child) = tx.find::<Thread>(id)?.filter(is_there) else { return Ok(()) };
-    say_aloud(tx, &child)?;
     if is_over(tx, &child)? { threads::finish(tx, &child) } else { Ok(()) }
 }
 

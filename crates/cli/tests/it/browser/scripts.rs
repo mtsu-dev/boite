@@ -89,6 +89,7 @@ async fn a_script_that_returns_null_says_so() {
     typed.say(&["open", "-q", &format!("{}/form", serve())]).await;
     for (script, steps, result) in [
         ("return page.get('attr', 'h1', 'lang')", 1, json!(null)),
+        ("return page.eval(() => null)", 1, json!(null)),
         ("return 0 / 0", 0, json!(null)),
         ("return crypto.randomUUID().length", 0, json!(36)),
         ("return { at: new Date(0) }", 0, json!({ "at": "1970-01-01T00:00:00.000Z" })),
@@ -97,7 +98,27 @@ async fn a_script_that_returns_null_says_so() {
         assert_eq!(said, json!({ "steps": steps, "result": result }), "{script}");
     }
     assert_eq!(typed.run(&["run", "-"], "return null").await.as_deref(), Ok("null"));
-    let nothing = typed.run(&["run", "-"], "await page.get('title')").await.unwrap();
-    assert!(nothing.starts_with("✓ 1 step; the page is Form"), "{nothing}");
+    for script in ["await page.get('title')", "return page.eval(() => {})"] {
+        let nothing = typed.run(&["run", "-"], script).await.unwrap();
+        assert!(nothing.starts_with("✓ 1 step; the page is Form"), "{script}: {nothing}");
+    }
+    core.stop().await;
+}
+
+/// Whoever forgot a word of a step, or wrote it wrong, reads which.
+#[tokio::test]
+async fn a_step_that_is_written_wrong_says_what_it_needs() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    for (script, said) in [
+        ("await page.click()", "selector: expected a value"),
+        ("await page.press()", "key: expected a value"),
+        ("await page.get('color')", "what must be one of text, html, value, attr, "),
+        ("await page.command('scroll', 'sideways')", "takes up, down, left or right, not sideways\n"),
+    ] {
+        let failed = typed.run(&["run", "-"], script).await.unwrap_err();
+        assert!(failed.contains(said), "{script}: {failed}");
+    }
     core.stop().await;
 }

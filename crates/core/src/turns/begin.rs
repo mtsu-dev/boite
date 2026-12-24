@@ -201,6 +201,9 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
 /// What the agent of a turn is told first.
 pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     if turn.execution.operation == Some(Operation::Compact) {
+        // Not every agent says that its session is shorter now.
+        mochis::forget(tx, turn.thread_id)?;
+        guide::compacted(tx, turn.thread_id)?;
         return Ok(Command::Compact);
     }
     if is_ping(turn) {

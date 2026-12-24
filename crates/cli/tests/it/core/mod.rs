@@ -6,7 +6,7 @@ mod story;
 mod talk;
 mod zip;
 
-pub use folder::{Folder, git, install, repository, slow_checkout, write};
+pub use folder::{Folder, git, install, repository, slow_checkout, slow_look, write};
 pub use script::{program, replace, script, sh};
 pub use talk::{PIXEL, commands, holds, shown, tools, words};
 pub use zip::zip;

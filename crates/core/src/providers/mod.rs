@@ -57,7 +57,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    runtime::Handle,
     sync::{Notify, watch},
     task::{JoinSet, spawn_blocking},
     time::timeout,
@@ -135,12 +134,28 @@ async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 
     })
     .await??;
     settle(app).await;
-    // Those that run on one that is back go on.
-    app.write(|tx| {
-        tx.mochis_changed();
-        mochis::consider_all(tx)
-    })?;
+    app.write(go_on)?;
     Ok(listing(app))
+}
+
+/// The mochis whose agent is back go on.
+fn go_on(tx: &mut Tx) -> Result<()> {
+    tx.mochis_changed();
+    mochis::consider_all(tx)
+}
+
+/// The same for a core that starts, once it knows the versions that it has to ask for.
+pub fn once_known(app: &'static App) {
+    let mut learning = app.providers.learning.subscribe();
+    if *learning.borrow() == 0 {
+        return;
+    }
+    tokio::spawn(async move {
+        let _ = learning.wait_for(|under_way| *under_way == 0).await;
+        if let Err(error) = app.write(go_on) {
+            log!("the mochis of the agents that are known now: {error:?}");
+        }
+    });
 }
 
 /// Waits until every program that was asked for its version has answered: an agent may be there or not by what one
@@ -152,11 +167,14 @@ async fn settle(app: &App) {
 
 /// Waits for the version of a program when it decides whether the agent of a conversation is there: a core that has just
 /// started does not know it yet, and would say that it is not installed.
-pub fn known(app: &'static App, id: ThreadId) -> Result<()> {
-    let thread = app.read(|view| view.find::<Thread>(id))?;
-    let provider = thread.and_then(|thread| app.providers.get(&thread.provider_id).ok());
+pub async fn known(app: &'static App, id: ThreadId) -> Result<()> {
+    let provider = app.read(|view| match turns::running(view, id)? {
+        Some(turn) => Ok(Some(turn.execution.provider_id)),
+        None => Ok(view.find::<Thread>(id)?.map(|thread| thread.provider_id)),
+    })?;
+    let provider = provider.and_then(|id| app.providers.get(&id).ok());
     if provider.is_some_and(|provider| provider.found.unsure.is_some()) {
-        Handle::current().block_on(settle(app));
+        settle(app).await;
     }
     Ok(())
 }

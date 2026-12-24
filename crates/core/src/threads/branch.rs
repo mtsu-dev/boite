@@ -13,6 +13,7 @@ use crate::{
     asks, attachments, background, checkpoints, contacts, drafts,
     error::{Error, Result, log, refuse},
     goals, messages, moves,
+    providers::models,
     router::Ctx,
     snapshot::Undo,
     store::{Db, Document, Tx},
@@ -83,7 +84,13 @@ pub async fn rewind(ctx: Ctx, asked: RewindParams) -> Result<Rewound> {
         pictures::check(ctx.app, &left, &turns).await?;
     }
     let (files, undo) = checkpoints::rewind(ctx.app, &thread, &turns, inside).await?;
-    let cut = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| cut(tx, asked, files, undo.as_ref()));
+    let cut = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        if asked.images {
+            // The files that came back can name another model.
+            models::refuse_pictures(tx.app, tx, &left)?;
+        }
+        cut(tx, asked, files, undo.as_ref())
+    });
     if let (Err(_), Some(undo)) = (&cut, &undo) {
         back(ctx, undo).await;
     }

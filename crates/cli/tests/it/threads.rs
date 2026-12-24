@@ -123,6 +123,19 @@ async fn card(core: &Core, thread: ThreadId) -> QuestionId {
 }
 
 #[tokio::test]
+async fn a_card_still_counts_after_the_turn_that_follows_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.say(id, "one").await;
+    card(&core, id).await;
+    core.say(id, "two").await;
+    assert_eq!(core.ask::<questions::List>(json!({})).await.len(), 1);
+    assert_eq!(core.row(id).await.open_questions, 1);
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn nobody_answers_a_card_of_a_conversation_put_away() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;

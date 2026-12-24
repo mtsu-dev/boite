@@ -41,6 +41,19 @@ fn grok_has_its_mode_on_its_command_line_and_its_effort_with_its_model() {
 }
 
 #[test]
+fn a_command_of_grok_shows_what_it_printed() {
+    let (mut talk, _) = Talk::answering(&session("grok", &["agent", "stdio"]), json!({}), json!({ "sessionId": "s" }));
+    let mut ends = |id: &str, given: Value| {
+        let told = json!({ "sessionUpdate": "tool_call", "toolCallId": id, "status": "completed", "rawOutput": given });
+        card(&talk.says(told)).output.clone().unwrap()
+    };
+    let ran = json!({ "type": "Bash", "output": b"no\n", "output_for_prompt": "exit: 1\nno\n", "exit_code": 1 });
+    assert_eq!(ends("a", ran), "no\n");
+    assert_eq!(ends("b", json!({ "output": [], "output_for_prompt": "exit: 0\n" })), "", "it printed nothing");
+    assert_eq!(ends("c", json!({ "output_for_prompt": "for the model" })), "for the model");
+}
+
+#[test]
 fn hermes_answers_nothing_for_a_conversation_it_lost() {
     let hermes = Session { resume: Some("old".into()), ..session("hermes", &["acp"]) };
     let (mut talk, _) = Talk::open(&hermes);

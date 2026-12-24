@@ -219,6 +219,8 @@ fn close_as(
         // It is noted already when its agent said the end itself.
         tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
     }
+    // One that nobody waited for is still to be answered.
+    let open = tx.one::<u32>("SELECT count(*) FROM questions WHERE thread = ?1", [thread])?.unwrap_or(0);
     let waited = match turn.started_at {
         Some(_) => tx.edit(thread, |thread: &mut Thread| clock::stand(thread, false, at))?.waited,
         None => None,
@@ -265,7 +267,7 @@ fn close_as(
         };
         (thread.running_since, thread.waited) = (None, None);
         clock::rest(thread);
-        thread.open_questions = 0;
+        thread.open_questions = open;
         if is_unseen && !thread.unread {
             (thread.unread, thread.first_unread_message_id) = (true, reply);
         }

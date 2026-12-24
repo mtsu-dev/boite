@@ -23,7 +23,7 @@ mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use chosen::{Chosen, choose_for, profile};
-pub use ends::{ended, not_woken, recover, settle, unfollowed, wakes_by, work_ended};
+pub use ends::{ended, not_woken, recover, settle, unfollowed, unwatched, wakes_by, work_ended};
 pub use guide::{guide, is_wanted, reminder};
 pub use models::{known, known_deep, levels};
 pub use over::{back, keep, look, sweep};
@@ -37,6 +37,8 @@ use crate::{
     letters,
     router::Routes,
     store::{Db, Document, Tx},
+    timers::{self, Timer},
+    turns,
     workflows::StepOf,
 };
 use api::{
@@ -44,10 +46,11 @@ use api::{
     accounts::Account,
     letters::{HERE, Letter},
     team::{
-        Changed, Config, Configure, Get, ListModels, OWNER_DEFAULT, PauseOrigin, Profile, ReadResult, ResumeTeam, Send,
-        Spawn, StopTeam, Wait,
+        Changed, Config, Configure, FolderState, Get, ListModels, OWNER_DEFAULT, PauseOrigin, Profile, ReadResult,
+        ResumeTeam, Send, Spawn, StopTeam, Wait,
     },
     threads::{BackgroundWait, Thread, ThreadStatus},
+    turns::TurnStatus,
 };
 use parent::Parent;
 use serde::{Deserialize, Serialize};
@@ -262,13 +265,28 @@ pub fn awaits_its_work(child: &Thread) -> bool {
 /// Whether children other than those that wrote these letters will write soon. One whose plan is used up will not.
 pub fn others_write(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> {
     let wrote: HashSet<_> = letters.iter().filter_map(|letter| letter.from.thread_id.thread()).collect();
-    for child in children(db, root)?.iter().filter(|child| is_running(child) && !wrote.contains(&child.id)) {
+    for child in children(db, root)?.iter().filter(|child| !wrote.contains(&child.id)) {
         // A step of a workflow tells its run.
-        if Given::of(db, child.id)?.is_member() {
+        if (is_running(child) || is_settling(db, root, child)?) && Given::of(db, child.id)?.is_member() {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Whether a child is done but for its worktree: its result comes once somebody looked at that.
+fn is_settling(db: &Db, root: ThreadId, child: &Thread) -> Result<bool> {
+    if is_at_work(child) {
+        return Ok(false);
+    }
+    if let Some(away) = far::of(db, root, child.id)? {
+        let own = away.state.and_then(|state| state.worktree);
+        return Ok(own.is_some_and(|own| own.state == FolderState::Active));
+    }
+    match turns::last_work(db, child.id)?.filter(|turn| turn.status == TurnStatus::Done) {
+        Some(turn) => timers::is_set(db, &Timer::Result(turn.id)),
+        None => Ok(false),
+    }
 }
 
 /// Whether children have something left to do.
@@ -303,9 +321,10 @@ fn post(tx: &mut Tx, letter: &Letter) -> Result<()> {
     match end.thread() {
         Some(reader) if letter.quiet == Some(true) => {
             changed(tx, reader);
-            Ok(())
+            // What the others said may have waited for this one.
+            if letters::waits(tx, reader)? { turns::read_letters(tx, reader) } else { Ok(()) }
         }
-        Some(reader) if is_here => crate::turns::read_letters(tx, reader),
+        Some(reader) if is_here => turns::read_letters(tx, reader),
         Some(writer) => far::stir(tx, writer),
         None => Ok(()),
     }

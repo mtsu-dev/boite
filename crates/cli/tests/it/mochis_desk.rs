@@ -10,13 +10,13 @@ use crate::{
     team::alone,
 };
 use api::{
-    Time, incidents,
+    Empty, Time, incidents,
     mochi_settings::{Apply, Key, Read},
     mochis::{Configure, Ensure, PutOnDesk, Save, SetLimits},
     notebooks::Tidy,
     permissions::{Answer, Requested},
     projects,
-    providers::SetEnabled,
+    providers::{List, SetEnabled},
     pulls::{Linked, Watch},
     routines::{Outcome, Run},
     threads::{Archive, Thread},
@@ -146,6 +146,8 @@ async fn opencode_puts_its_memory_in_order_on_a_small_model_it_has() {
     let folder = Folder::new();
     script_at(&folder.path().join("bin/opencode"), "echo 1.2.3");
     let core = providers::alone(&folder).await;
+    // Its version says that it is this agent, and the list waits for it.
+    core.call::<List>(Empty {}).await;
     let other = core.thread_with(&folder, "opencode").await;
     for (small, model) in [("openai/gpt-6-luna", "openai/gpt-6-luna"), ("opencode/kimi-k3", "opencode/big")] {
         let models = ["opencode/big", small].map(|id| json!({ "id": id, "name": id }));

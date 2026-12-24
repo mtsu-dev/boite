@@ -2,6 +2,7 @@
 
 use crate::wire::{PATIENCE, Session};
 use anyhow::{Context, Result, anyhow, bail};
+use api::rules::some;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -37,6 +38,8 @@ pub struct Evaluated {
 #[serde(rename_all = "camelCase", default)]
 pub struct Remote {
     pub object_id: Option<String>,
+    /// None for `undefined`, which `null` is not.
+    #[serde(deserialize_with = "some")]
     value: Option<Value>,
     description: Option<String>,
 }
@@ -59,8 +62,13 @@ impl Evaluated {
 
 impl Remote {
     pub fn value(self) -> Value {
+        self.given().unwrap_or_default()
+    }
+
+    /// The same, but none for `undefined`.
+    pub fn given(self) -> Option<Value> {
         // A number such as `NaN` has no value, only what it is written as.
-        self.value.or(self.description.map(Value::from)).unwrap_or_default()
+        self.value.or(self.description.map(Value::from))
     }
 }
 
@@ -133,7 +141,7 @@ pub async fn given(session: &Session, asked: Value) -> Result<Evaluated> {
 }
 
 pub async fn soon<T>(asked: impl Future<Output = Result<T>>) -> Result<T> {
-    timeout(ANSWERS_WITHIN, asked).await.with_context(|| {
+    timeout(ANSWERS_WITHIN, asked).await.ok().with_context(|| {
         let within = ANSWERS_WITHIN.as_secs();
         format!(
             "the page did not answer within {within} s; it may still be loading: wait --load domcontentloaded, then \

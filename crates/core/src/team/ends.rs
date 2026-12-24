@@ -228,9 +228,10 @@ fn is_quiet(turn: &Turn, child: &Thread) -> bool {
 }
 
 /// The last pull request a child took care of is out of its hands, and nothing will wake it: what it said last without
-/// waking its parent is its result, and is told as one.
-pub fn say_aloud(tx: &mut Tx, child: &Thread) -> Result<()> {
-    if child.status != ThreadStatus::Idle || !child.pull_request_watches.is_empty() {
+/// waking its parent is its result, and is told as one. Not where somebody stopped it or put it away.
+pub fn unwatched(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    let child = &tx.get::<Thread>(id)?;
+    if child.archived || child.status != ThreadStatus::Idle || !child.pull_request_watches.is_empty() {
         return Ok(());
     }
     let last = "WHERE sender = ?1 AND id LIKE 'result:%' ORDER BY seq DESC LIMIT 1";

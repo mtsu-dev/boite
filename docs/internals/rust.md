@@ -1179,7 +1179,8 @@ How a plugin is written is in [plugins](plugins.md). What the core does for one 
   and 30 seconds, and the fourth time in five minutes it stays down. A gateway outlives the core as an agent does, and
   the next core adopts it.
 - A plugin written for Bun runs on the release of `packageManager` in `package.json`. `runtime.rs` holds its checksum
-  for each platform, downloads it once for whoever has such a plugin, and nobody else.
+  for each platform, downloads it once for whoever has such a plugin, and nobody else. On a phone it is the Bun of the
+  Boite Server app.
 - `pools.rs` gives an agent the login that a pool lends. A change waits until the agents that rest are gone, and
   holds the turns that would begin meanwhile (`is_held`).
 

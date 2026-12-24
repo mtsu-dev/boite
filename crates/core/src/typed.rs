@@ -10,7 +10,7 @@ pub fn read<T: DeserializeOwned>(typed: &Value) -> Result<T, String> {
     tried(typed).map_err(|(place, reason)| {
         let place = if place == "." { "" } else { &place };
         match inside::<T>(typed, place, &reason) {
-            Some(name) => misread(&format!("{place}.{name}"), &reason),
+            Some(name) => misread(format!("{place}.{name}").trim_start_matches('.'), &reason),
             None => misread(place, &reason),
         }
     })
@@ -23,7 +23,7 @@ fn tried<T: DeserializeOwned>(typed: &Value) -> Result<T, (String, String)> {
 /// An object whose `kind` says what else it holds is read as a whole, so the error has only the place of the object.
 /// The wrong field is the first that fails for the same reason when it stands alone beside the kind.
 fn inside<'a, T: DeserializeOwned>(typed: &'a Value, place: &str, reason: &str) -> Option<&'a str> {
-    let at = format!("/{}", place.replace('.', "/"));
+    let at = if place.is_empty() { String::new() } else { format!("/{}", place.replace('.', "/")) };
     let object = typed.pointer(&at)?.as_object()?;
     let fails_alike = |is_kept: &dyn Fn(&str) -> bool| {
         let mut less = typed.clone();
@@ -44,7 +44,7 @@ fn inside<'a, T: DeserializeOwned>(typed: &'a Value, place: &str, reason: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::triggers::Draft;
+    use api::{browser::Action, triggers::Draft};
     use serde_json::json;
 
     #[test]
@@ -76,5 +76,7 @@ mod tests {
             let heard = read::<Draft>(&wrong).unwrap_err();
             assert!(heard.starts_with(said), "{wrong}: {heard}");
         }
+        let heard = read::<Action>(&json!({ "kind": "get", "what": "color" })).unwrap_err();
+        assert!(heard.starts_with("what must be one of text, html, "), "{heard}");
     }
 }

@@ -11,10 +11,12 @@ pub use push::{Browser, delivery, posted};
 use crate::{
     commands::at_the_server,
     core::{Core, Folder, record, script, shut_down, soon},
+    workspace::fetch,
 };
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
     agent::Where,
+    artifacts::{Block, BlockParams},
     browser, code,
     core::{DeviceHello, Hello, Named, Principal},
     devices::{
@@ -216,11 +218,14 @@ async fn a_phone_comes_in_with_a_link_and_leaves_when_the_owner_says() {
     assert_eq!(refusal(&core, &phone.proof(core_id, late)).await.code, code::REFUSED);
     assert_eq!(guest.call::<Pair>(&PairParams::default()).await.unwrap_err().code, code::REFUSED);
     assert!(guest.call::<List>(&Empty {}).await.unwrap()[0].current);
+    let drawn = guest.call::<Block>(&BlockParams { html: "<p>Drawn here</p>".into() }).await.unwrap();
+    assert_eq!(fetch(&core.url, &drawn.url, "").0, "200");
 
     core.call::<Revoke>(RevokeParams { session_id: session }).await;
     core.hear::<SessionsUpdated>(|event| event.state == SessionState::Revoked).await;
     while events.next().await.is_some() {}
     assert!(guest.call::<List>(&Empty {}).await.is_err());
+    assert_eq!(fetch(&core.url, &drawn.url, "").0, "404", "nor does an address it had open anything");
     // It throws its key away only if this very core says so.
     let hello = phone.proof(core_id, Time::now());
     let Some(DeviceHello::Proof { nonce, .. }) = &hello.device else { unreachable!() };
@@ -342,6 +347,8 @@ async fn whoever_tries_too_often_is_refused_and_nobody_else() {
         assert!(tries.join_all().await.into_iter().all(|code| code.unwrap() == 4001));
     }
     assert_eq!(from("203.0.113.7").await.unwrap(), 429);
+    let added = "10.9.9.8\r\nX-Forwarded-For: 203.0.113.7";
+    assert_eq!(from(added).await.unwrap(), 429, "a proxy may say it on a line of its own");
     assert_eq!(from("203.0.113.8").await.unwrap(), 4001);
     assert_eq!(knock(&address, &format!("Host: {address}")), 4001, "this machine never waits");
     // A proxy that does not say whom it brings brings everybody.

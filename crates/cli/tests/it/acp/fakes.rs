@@ -20,7 +20,7 @@ use tokio::task::spawn_blocking;
 /// Writes down each line it hears beside it. It has no command, and one that is `slow` only ends when it is told to: with
 /// a `step`, it first runs a tool until the test writes in its pipe. It `holds` its end until then as well. With `one
 /// step` it says that it is done after its tool, unless it was told to stop by the time that Boite answers it.
-const AGENT: &str = r#"
+pub(super) const AGENT: &str = r#"
 text() { rest=${line#*\"$1\":\"}; echo "${rest%%\"*}"; }
 say() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
 answer() { rest=${line#*\"id\":}; say "\"id\":${rest%%[,\}]*},\"result\":$1"; }
@@ -38,7 +38,8 @@ while read -r line; do
         session/new)
             modes='"currentModeId":"default","availableModes":[{"id":"default"},{"id":"plan"}]'
             answer "{\"sessionId\":\"s\",\"modes\":{$modes}}"
-            tell '"available_commands_update","availableCommands":[]' ;;
+            commands=; [ -f "$0.compacts" ] && commands='{"name":"compact","description":"Sums up"}'
+            tell "\"available_commands_update\",\"availableCommands\":[$commands]" ;;
         session/set_mode)
             rest=${line#*\"id\":}
             say "\"id\":${rest%%[,\}]*},\"error\":{\"code\":-32603,\"message\":\"not now\"}" ;;
@@ -168,19 +169,6 @@ async fn an_agent_without_the_guide_still_learns_to_ask() {
     let told: Vec<_> = heard.iter().filter(|line| line.contains("boite ask")).collect();
     assert_eq!(told.len(), 1, "its session keeps it");
     assert!(told[0].contains("One") && !told[0].contains("You run in Boite"), "{told:?}");
-}
-
-#[tokio::test]
-async fn an_agent_that_is_there_by_its_version_is_asked_before_the_first_prompt() {
-    let folder = Folder::new();
-    let version = "[ \"$1\" = --version ] && { sleep 0.5; echo 1.19.6; exit; }";
-    script(&folder.path().join("bin/old"), &format!("{version}\n{AGENT}"));
-    let place = json!([{ "kind": "path", "value": "old", "major": 1 }]);
-    describe(&folder, "old", place, json!({ "protocol": "acp" }));
-    let mut core = Core::start(&folder).await;
-    let thread = core.thread_with(&folder, "old").await.id;
-    let turn = core.prompt(thread, "hello").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
 }
 
 #[tokio::test]

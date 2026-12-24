@@ -16,7 +16,7 @@ mod read;
 mod work;
 
 pub use contents::{Session, take_over};
-pub use gone::{gone, leave};
+pub use gone::{Gone, erase, gone, leave};
 
 use crate::{
     App, accounts, attachments,

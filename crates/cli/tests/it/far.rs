@@ -6,9 +6,9 @@ mod projects;
 mod steps;
 
 use crate::{
-    core::{Core, Folder, PIXEL, repository, words},
+    core::{Core, Folder, PIXEL, holds, repository, slow_look, words},
     group::{AsItIs, join},
-    team::{alone, only_echo},
+    team::{alone, only_echo, spawn},
 };
 use api::{
     ThreadId,
@@ -24,7 +24,7 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64};
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 /// A conversation of one machine, and the other machine of its group, which lets this one have work done there.
 pub struct Far {
@@ -185,6 +185,32 @@ async fn a_machine_that_did_not_change_yet_has_a_child_here() {
     let folders = [Folder::new(), Folder::new()];
     let Some(shipped) = Core::shipped(&folders[0]).await else { return };
     live(far(shipped, alone(&folders[1]).await, &folders).await).await;
+}
+
+/// Its machine says that its turn is over before it knows what became of the worktree.
+#[tokio::test]
+async fn a_result_waits_for_a_worktree_on_another_machine() {
+    let folders = [Folder::new(), Folder::new()];
+    let project = repository(&folders[1]);
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let mut task = it.task("/allow rest\n/say the one apart");
+    task["worktree"] = json!(true);
+    let apart = id(&it.near.ask::<team::Spawn>(task).await);
+    let parent = it.parent;
+    let asks = it.child(apart, |child| !child.needs_input.is_empty()).await;
+    let Need::Permission { id: asked, .. } = &asks.needs_input[0] else { panic!("{:?}", asks.needs_input) };
+    let seen = slow_look(&project, Path::new(&it.far.row(apart).await.cwd));
+    it.far.allow(asked.parse().unwrap()).await;
+    it.child(apart, is_over).await;
+    let quick = spawn(&it.near, parent, "the quick one").await;
+    it.near.hear::<Finished>(|event| event.0.thread_id == quick).await;
+    assert_eq!(it.told("the quick one").await, 1);
+    assert!(it.near.messages(parent).await.is_empty(), "it waits for the other one");
+
+    fs::write(seen, "").unwrap();
+    it.near.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    holds(&it.near.last_words(parent).await, &["the quick one", "the one apart"]);
 }
 
 /// The branch it names is in no repository here.

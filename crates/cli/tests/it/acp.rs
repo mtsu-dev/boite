@@ -5,6 +5,8 @@ mod antigravity;
 #[cfg(unix)]
 pub mod fakes;
 #[cfg(unix)]
+mod known;
+#[cfg(unix)]
 mod levels;
 #[cfg(unix)]
 mod native;

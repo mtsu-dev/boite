@@ -19,8 +19,14 @@ pub fn behind(app: &'static App, headers: &HeaderMap, peer: IpAddr) -> Option<Ip
         Some(set) => named(set),
         None => app.read(|view| settings(view)).ok()?.trusted_proxies.0.into_iter().map(|one| one.0).collect(),
     };
-    let passed = headers.get("x-forwarded-for").and_then(|passed| passed.to_str().ok()).unwrap_or_default();
-    sender(&ours, peer, passed)
+    sender(&ours, peer, &passed(headers))
+}
+
+/// All that is said of whom a request comes from, the last word last. A proxy may add a line of its own to those that
+/// came with it. One that nobody can read stays a word that is no address.
+pub fn passed(headers: &HeaderMap) -> String {
+    let lines = headers.get_all("x-forwarded-for").iter();
+    lines.map(|line| line.to_str().unwrap_or("?")).collect::<Vec<_>>().join(",")
 }
 
 /// Nobody checked these, as a setting is: whoever wrote the name of a proxy is told, once, that it takes an address.
@@ -73,6 +79,7 @@ fn holds(range: &str, address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hyper::header::HeaderValue;
 
     #[test]
     fn a_sender_is_the_last_hop_that_no_proxy_of_the_owner_added() {
@@ -90,5 +97,20 @@ mod tests {
             assert_eq!(from(peer, passed), None, "{peer} {passed}");
         }
         assert!(holds("0.0.0.0/0", "192.0.2.4".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_proxy_may_add_a_line_of_its_own() {
+        let from = |lines: &[&[u8]]| {
+            let mut headers = HeaderMap::new();
+            for line in lines {
+                headers.append("x-forwarded-for", HeaderValue::from_bytes(line).unwrap());
+            }
+            sender(&["127.0.0.1".into()], "127.0.0.1".parse().unwrap(), &passed(&headers))
+        };
+        let real = "203.0.113.9".parse().ok();
+        assert_eq!(from(&[b"198.51.100.7", b"203.0.113.9"]), real);
+        assert_eq!(from(&[b"198.51.100.7", b"203.0.113.9, 127.0.0.1"]), real);
+        assert_eq!(from(&[b"198.51.100.7", b"\xff"]), None);
     }
 }

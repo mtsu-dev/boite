@@ -243,7 +243,9 @@ fn text(message: &Message) -> String {
 }
 
 pub async fn read(boite: Boite) -> Result<Said> {
-    if boite.agent.is_some() {
+    // A page of it is read as a conversation reads another one, so the owner names the one that does.
+    let is_page = ["--before", "--entry", "--offset", "--tool"].iter().any(|option| boite.args.has(option));
+    if boite.agent.is_some() || is_page {
         return talk::read(&boite).await;
     }
     boite.no_more_than(1)?;

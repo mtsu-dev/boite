@@ -100,7 +100,7 @@ impl Chrome {
         if self.tab(&target.target_id).is_some() {
             return;
         }
-        let chrome = self.clone();
+        let (chrome, joins) = (self.clone(), self.joins());
         tokio::spawn(async move {
             // One that closes itself at once is no tab.
             let Ok(tab) = chrome.take(target.target_id.clone()).await else { return };
@@ -118,7 +118,7 @@ impl Chrome {
                 true
             });
             tab.read_title();
-            chrome.told.send(Told::Opened { by, tab }).ok();
+            chrome.told.send(Told::Opened { by, tab, joins }).ok();
         });
     }
 }

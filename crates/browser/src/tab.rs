@@ -255,11 +255,16 @@ impl Tab {
 
     /// Runs a script as one of the page's own.
     pub async fn evaluate<T: DeserializeOwned>(&self, expression: &str) -> Result<T> {
+        let answer = self.given(expression).await?.unwrap_or_default();
+        serde_json::from_value(answer).context("the script gave something else")
+    }
+
+    /// What a script gives, none for `undefined`.
+    pub async fn given(&self, expression: &str) -> Result<Option<Value>> {
         let asked = json!({
             "expression": expression, "awaitPromise": true, "returnByValue": true, "userGesture": true,
         });
-        let answer = given(&self.session, asked).await?;
-        serde_json::from_value(answer.read()?.value()).context("the script gave something else")
+        Ok(given(&self.session, asked).await?.read()?.given())
     }
 
     /// Has the page measure as much as this, or as its window, by the will of somebody.

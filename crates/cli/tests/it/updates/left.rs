@@ -40,10 +40,10 @@ async fn start(folder: &Folder) -> Core {
     core
 }
 
-/// A conversation at rest, whose agent left something running.
+/// A conversation at rest, whose agent left something running for longer than a test waits.
 async fn left(core: &mut Core, folder: &Folder) -> ThreadId {
     let thread = core.thread_with(folder, "solo").await.id;
-    core.turn(thread, "/leave 60000 the build\nstarted").await;
+    core.turn(thread, "/leave 600000 the build\nstarted").await;
     thread
 }
 

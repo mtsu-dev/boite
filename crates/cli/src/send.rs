@@ -15,6 +15,7 @@ use crate::{
 use anyhow::{Context, Result, anyhow};
 use api::{
     Problem, ThreadId, code,
+    letters::{Letter, NEVER},
     residents::View,
     team::{Child, Get, Send, SendParams},
     threads::ThreadParams,
@@ -83,10 +84,10 @@ fn is_no_relative(problem: &Problem, target: ThreadId) -> bool {
 
 async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
     let thread_id = boite.thread()?;
-    // First, as those of its team are among the others too.
+    // Those of its team are among the others too: only what the team wrote has no end there.
     let mail = boite.call::<Get>(ThreadParams { thread_id }).await?.messages;
-    let Some(letter) = mail.iter().find(|letter| letter.id == id && letter.to.thread_id.thread() == Some(thread_id))
-    else {
+    let is_it = |letter: &&Letter| letter.id == id && letter.to.thread_id.thread() == Some(thread_id);
+    let Some(letter) = mail.iter().filter(is_it).find(|letter| letter.expires_at == NEVER) else {
         let talk = talk::own(boite).await?;
         if talk.messages.iter().any(|seen| seen.letter.id == id && seen.letter.to == talk.own) {
             return talk::answer(boite, id, text).await;

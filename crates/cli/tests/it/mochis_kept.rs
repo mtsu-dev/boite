@@ -41,6 +41,40 @@ async fn it_reads_which_of_its_routines_run_apart() {
 }
 
 #[tokio::test]
+async fn it_reads_how_to_reach_work_that_is_elsewhere() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let told = core.last_words(thread).await;
+    for way in [
+        "`boite thread move <project> <id>`",
+        "`<machine>/<thread-id>`",
+        "`boite thread new <machine>/<project> <brief>`",
+        "`boite delegate spawn <brief> --machine <machine> --project <project>`",
+    ] {
+        assert!(told.contains(way), "{way}: {told}");
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn it_reads_of_each_other_mochi_on_one_line() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let selection = snapshot(&core).await.profiles.into_iter().find(|one| one.id == id).unwrap().own.selection;
+    let domain = format!("Keeps the ledger.\n\nPaused.\n{}", "And the stock. ".repeat(30));
+    let value = json!({ "name": "Iris", "domain": domain, "instructions": "", "avatar": "", "status": "active",
+        "selection": selection });
+    core.ask::<mochis::Save>(json!({ "value": value })).await;
+    let told = core.answer(thread, "One.").await;
+    let line = told.lines().find(|line| line.starts_with("- Iris (")).unwrap_or_else(|| panic!("{told}"));
+    assert!(line.contains(": Keeps the ledger. Paused. And the stock.") && line.ends_with("..."), "{line}");
+    assert!(line.chars().count() < 250, "a role is told by its start: {line}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn it_reads_since_when_its_desk_is_silent() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;

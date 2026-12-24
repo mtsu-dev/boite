@@ -61,6 +61,7 @@ mod tests {
         accounts::{Account, AccountStatus},
         threads::Interruption,
     };
+    use serde_json::json;
 
     #[test]
     fn a_child_elsewhere_counts_as_one_here_does() {
@@ -101,5 +102,33 @@ mod tests {
         let said =
             Working { count: 5, since: Some(Time(20)), asking: 0, blocked: 1, watching: 1, timed: 4, start_sum: 140 };
         assert_eq!(sum, said);
+    }
+
+    #[test]
+    fn only_a_watch_whose_end_will_be_heard_is_seen() {
+        let account = Account {
+            id: AccountId::new(),
+            provider_id: "echo".into(),
+            label: "Echo".into(),
+            isolation_dir: None,
+            status: AccountStatus::Ok,
+            identity: None,
+            created_at: Time(0),
+            login_revision: None,
+        };
+        let mut row = serde_json::to_value(blank(Time(0), &account, "/".into())).unwrap();
+        row["pullRequestWatches"] = json!([{ "url": "https://example.com/pull/1", "repository": "example/example",
+                                             "number": 1, "since": 1 }]);
+        let known = |reports: bool, retire: Option<bool>| {
+            let stop = retire.map(|retire| json!({ "seq": 1, "silent": true, "retire": retire }));
+            let state = json!({ "thread": row, "lastTurn": null, "result": null, "reportsWatchChanges": reports });
+            let away = json!({ "id": "1", "parent": ThreadId::new(), "request": "1", "print": "", "machine": "there",
+                               "name": "There", "child": row["id"], "task": "", "title": "", "profile": "",
+                               "state": state, "at": 1, "made": 1, "seq": 1, "stop": stop });
+            let shown = serde_json::from_value::<Away>(away).unwrap().shown().unwrap();
+            shown.thread.read().unwrap().pull_request_watches.len()
+        };
+        assert_eq!([known(true, None), known(true, Some(false))], [1, 1]);
+        assert_eq!([known(false, None), known(true, Some(true))], [0, 0]);
     }
 }

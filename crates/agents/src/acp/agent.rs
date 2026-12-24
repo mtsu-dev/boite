@@ -123,13 +123,13 @@ impl Agent {
         if self == Self::Antigravity {
             return payload::output(given);
         }
-        let at = ["", "/output", "/output_for_prompt", "/combinedOutput", "/FileContent/content", "/Content/content"];
-        let text = at.iter().find_map(|at| given.pointer(at)?.as_str());
-        // Grok gives the bytes of a text.
+        let text = |at: &[&str]| at.iter().find_map(|at| Some(given.pointer(at)?.as_str()?.into()));
+        // Grok gives the bytes of a text, and beside them what its model reads, which begins with the exit code.
         let byte = |byte: &Value| u8::try_from(byte.as_u64()?).ok();
         let bytes = || given["output"].as_array()?.iter().map(byte).collect::<Option<Vec<u8>>>();
         let bytes = || bytes().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-        text.map(Into::into).or_else(bytes).unwrap_or_else(|| given.to_string())
+        let others = ["/output_for_prompt", "/combinedOutput", "/FileContent/content", "/Content/content"];
+        text(&["", "/output"]).or_else(bytes).or_else(|| text(&others)).unwrap_or_else(|| given.to_string())
     }
 }
 

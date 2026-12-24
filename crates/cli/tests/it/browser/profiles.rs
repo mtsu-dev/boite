@@ -98,6 +98,30 @@ async fn a_private_sign_in_ends_with_the_last_private_tab() {
     core.stop().await;
 }
 
+/// The next one would find its sign-ins.
+#[tokio::test]
+async fn a_private_tab_never_opens_on_what_another_left() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let left = folder.data().join("browser/private/left");
+    std::fs::create_dir_all(left.join("inside")).unwrap();
+    let open = ["open", "-q", &format!("{}/second", serve()), "--profile", "private"];
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::File::options().write(true).create_new(true).share_mode(0).open(left.join("held")).unwrap();
+        let refused = typed.run(&open, "").await.unwrap_err();
+        assert!(refused.contains("while what the last one left cannot be removed"), "{refused}");
+        drop(held);
+    }
+    #[cfg(unix)]
+    std::fs::set_permissions(&left, std::os::unix::fs::PermissionsExt::from_mode(0o0)).unwrap();
+    typed.say(&open).await;
+    assert!(!left.exists());
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_passkey_is_made_used_and_refused() {
     let folder = Folder::new();

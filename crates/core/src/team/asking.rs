@@ -35,8 +35,8 @@ fn letter_id(asked: impl std::fmt::Display) -> String {
 pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
     let Some((child, parent)) = pair(tx, question.thread_id)? else { return Ok(()) };
     let id = child.id;
-    // Who works for somebody else asks the person here, and costs no turn of theirs.
-    if Given::of(tx, id)?.job {
+    // Who works for somebody else asks the person here, and costs no turn of theirs. So does the step of a workflow.
+    if !Given::of(tx, id)?.is_member() {
         return parent.sees(tx, id);
     }
     let form = form(question);
@@ -72,7 +72,7 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
 pub fn permission_waits(tx: &mut Tx, id: RequestId) -> Result<()> {
     let Some(asked) = asks::permission(tx, id)? else { return Ok(()) };
     let Some((child, parent)) = pair(tx, asked.thread_id)? else { return Ok(()) };
-    if Given::of(tx, child.id)?.job {
+    if !Given::of(tx, child.id)?.is_member() {
         return Ok(());
     }
     let about = asked.description.map(|about| format!(": {}", start(&about, 1500))).unwrap_or_default();

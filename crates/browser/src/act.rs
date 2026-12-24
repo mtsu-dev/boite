@@ -35,10 +35,10 @@ pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
             read(frame.call("get", &[json!(what), json!(selector), json!(name)]).await?)
         }
         Action::Evaluate { expression } => {
-            let value = tab.evaluate(expression).await;
-            read(value.map_err(|error| {
+            let value = tab.given(expression).await.map_err(|error| {
                 if moved(&error) { anyhow!("the page moved before the script ended") } else { error }
-            })?)
+            })?;
+            Ok(Reply { value, ..Reply::default() })
         }
         Action::Screenshot => Ok(Reply { screenshot: Some(tab.picture().await?), ..Reply::default() }),
         Action::Diagnostics { clear } => {

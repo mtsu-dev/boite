@@ -100,7 +100,7 @@ struct Pass {
 async fn pass(app: &'static App, apply: bool, bounded: bool) -> Result<Vec<Item>> {
     let (projects, rules, heads) = app
         .read(|view| Ok((view.rows::<Project>("", [])?, settings(view)?.storage_cleanup, pulls::open_heads(view)?)))?;
-    let holders = listed::holders(app)?;
+    let holders = listed::holders(app).await?;
     let (began, items) = (Instant::now(), vec![]);
     let (removals, proofs) = if bounded { (REMOVALS, PROOFS) } else { (usize::MAX, usize::MAX) };
     let mut pass = Pass { app, apply, bounded, began, removals, proofs, rules, holders, heads, items };

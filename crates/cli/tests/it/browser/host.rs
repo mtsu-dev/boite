@@ -15,7 +15,11 @@ use std::{process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    sync::{
+        Mutex,
+        mpsc::{UnboundedReceiver, unbounded_channel},
+        watch,
+    },
     task::JoinSet,
     time::timeout,
 };
@@ -24,6 +28,8 @@ struct App {
     chrome: Driven,
     /// What the core orders of its views.
     orders: UnboundedReceiver<String>,
+    /// Whether it says where a window that a page opened is.
+    tells: watch::Sender<bool>,
     /// What it carries, for as long as it is there.
     _carries: JoinSet<()>,
 }
@@ -37,18 +43,31 @@ impl App {
         command.arg(format!("--user-data-dir={}", folder.path().join("app").display()));
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut chrome = drive(command).unwrap();
-        let (mut to, from) = chrome.pipe.take().unwrap();
+        let (to, from) = chrome.pipe.take().unwrap();
+        let to = Arc::new(Mutex::new(to));
         let (client, _, mut events) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
         client.call::<HostAttach>(&Empty {}).await.unwrap();
         let client = Arc::new(client);
         let (heard, orders) = unbounded_channel();
+        let (tells, may_tell) = watch::channel(true);
         let mut carries = JoinSet::new();
         carries.spawn(async move {
             while let Some(told) = events.next().await {
                 if told.is::<HostMessage>() {
                     let HostMessage { message, .. } = told.read().unwrap();
-                    to.write_all(format!("{message}\0").as_bytes()).await.unwrap();
-                    heard.send(message).ok();
+                    heard.send(message.clone()).ok();
+                    let (to, mut may_tell) = (to.clone(), may_tell.clone());
+                    let carry = async move |message: String| {
+                        to.lock().await.write_all(format!("{message}\0").as_bytes()).await.unwrap();
+                    };
+                    if message.contains("Target.getTargetInfo") {
+                        tokio::spawn(async move {
+                            may_tell.wait_for(|may| *may).await.unwrap();
+                            carry(message).await;
+                        });
+                    } else {
+                        carry(message).await;
+                    }
                 }
             }
         });
@@ -61,7 +80,7 @@ impl App {
                 client.call::<HostReply>(&reply).await.ok();
             }
         });
-        Self { chrome, orders, _carries: carries }
+        Self { chrome, orders, tells, _carries: carries }
     }
 
     /// Waits for an order that has this.
@@ -113,6 +132,28 @@ async fn the_desktop_app_shows_the_tabs_until_it_leaves() {
     let tabs = core.call::<Status>(ThreadParams { thread_id }).await.tabs;
     assert!(tabs.len() == 1 && tabs[0].view.is_none(), "{tabs:?}");
     assert_eq!(typed.say(&["eval", "document.cookie"]).await, "who=Ada");
+    core.stop().await;
+}
+
+/// Whoever has it opened reads that window next, not the page before it.
+#[tokio::test]
+async fn a_command_waits_for_the_window_that_a_page_opened() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let mut app = App::attach(&core, &folder).await;
+    typed.say(&["open", "-q", &format!("{}/around", serve())]).await;
+    app.tells.send_replace(false);
+    typed.say(&["click", "-q", "text=Open a window"]).await;
+    app.is_told("Target.getTargetInfo").await;
+    let asked = json!({ "threadId": typed.thread, "action": { "kind": "status" } });
+    let waits = async || core.ask::<browser::Command>(asked.clone()).await.value.unwrap()["blocking"].is_object();
+    let (title, ()) = tokio::join!(typed.say(&["get", "title"]), async {
+        soon("a command waits for the window", waits).await;
+        app.tells.send_replace(true);
+    });
+    assert_eq!(title, "Second");
+    app.chrome.child.kill().await.unwrap();
     core.stop().await;
 }
 

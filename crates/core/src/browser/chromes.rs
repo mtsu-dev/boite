@@ -178,7 +178,14 @@ impl App {
         let program = ::browser::find()
             .map_err(|reason| Error::Refused(format!("the agent browser cannot start on {machine}: {reason:#}")))?;
         if profile == profiles::PRIVATE {
-            let _ = fs::remove_dir_all(folder);
+            let left = folder.to_path_buf();
+            if let Err(error) = spawn_blocking(move || host::remove_folder(&left)).await? {
+                refuse!(
+                    "no private tab opens on {machine} while what the last one left cannot be removed ({error}); \
+                     close what still uses {} and try again",
+                    folder.display()
+                );
+            }
         }
         let agent = profiles::agent(self, profile)?;
         let started = Chrome::start(&program, folder, &self.downloads_folder()?, agent, told).await;
@@ -278,7 +285,7 @@ impl App {
     /// Takes in one thing that happened, and says whose tabs are others now.
     fn told(&'static self, profile: &str, chrome: &Arc<Chrome>, told: Told) -> Option<ThreadId> {
         match told {
-            Told::Opened { by, tab } => {
+            Told::Opened { by, tab, joins: _joins } => {
                 let thread = self.browsers.owner(&by);
                 let mut of = self.browsers.of.lock();
                 let is_full = of.values().map(|of| of.tabs.len()).sum::<usize>() >= ALL;

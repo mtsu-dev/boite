@@ -3,6 +3,7 @@
 use super::{
     Body, Server,
     about::hostname,
+    proxies::passed,
     relay,
     sealed::{Way, is_sealed},
 };
@@ -145,12 +146,11 @@ impl Server {
 /// from here as well, but asks for another host, or says from whom in the last word of a header.
 pub fn elsewhere(headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
     let host = text(headers, HOST).unwrap_or_default();
-    let passed = text(headers, HeaderName::from_static("x-forwarded-for"));
     let is_passed = PASSED.iter().any(|name| headers.contains_key(*name));
     match from.to_canonical() {
         from if !from.is_loopback() => Some(from),
         _ if LOOPBACK.contains(&name_of(host)) && !is_passed => None,
-        from => Some(passed.and_then(|passed| passed.rsplit(',').next()?.trim().parse().ok()).unwrap_or(from)),
+        from => Some(passed(headers).rsplit(',').next().and_then(|last| last.trim().parse().ok()).unwrap_or(from)),
     }
 }
 

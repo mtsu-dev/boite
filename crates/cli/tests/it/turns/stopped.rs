@@ -1,5 +1,6 @@
 //! What a person stops: what they said in it, and the agent that worked on it.
 
+use super::host_ends;
 use crate::{
     core::{Core, Folder, holds, soon},
     mochis::{born, snapshot, until},
@@ -12,9 +13,7 @@ use api::{
     trace,
     turns::{Stop, Turn, TurnStatus},
 };
-use host::Host;
 use serde_json::{Value, json};
-use std::path::Path;
 
 const TOLD: &str = "[Earlier interrupted user message]";
 
@@ -155,11 +154,6 @@ async fn written(core: &Core, turn: &Turn) -> String {
 }
 
 /// The host of a core that is gone ends, and its agents with it.
-async fn host_ends(folder: &Folder) {
-    let (host, _) = Host::connect(&folder.data(), Path::new(env!("CARGO_BIN_EXE_boite"))).await.unwrap();
-    host.stop().await;
-}
-
 /// What an agent writes, and what its call prints, is with the host alone until the next thing it does. The host ends
 /// too when a person closes Boite, or the machine shuts down.
 #[tokio::test]

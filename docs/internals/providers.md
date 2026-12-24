@@ -2407,6 +2407,8 @@ the same policy and access to its own `/proc/self/maps` only. Linux still
 allows directory listings outside the grants. The SDK opens each parent
 of `DSH_HOME` up to `/` to sync image attachments. Landlock would extend
 a directory grant on `/` to the whole tree. File contents stay restricted.
+On both systems `OPENSSL_CONF` is `/dev/null`: Node reads the machine's
+OpenSSL settings before it runs anything, and stops when it may not.
 On macOS the system sandbox allows outbound connections only to loopback
 IP addresses. It grants the SDK each parent directory by its exact path.
 The agent and shell inherit access to the checkout, its registered project's

@@ -37,7 +37,7 @@ use crate::{
     router::Routes,
     settings, speech,
     store::Tx,
-    tickets, token, turns, update,
+    terminals, tickets, token, transcripts, turns, update,
 };
 use answers::too_old;
 use anyhow::{Context, Result};
@@ -214,6 +214,8 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     written.write(&record)?;
     // Whatever fails before this, a new core gives the place back.
     update::settle(app).map_err(Error::into_anyhow)?;
+    // The host says nothing before this.
+    terminals::are_back(app).await;
     let chosen = env::var_os("BOITE_UI_DIR").filter(|ui| !ui.is_empty());
     let ui = chosen.map_or_else(|| program.with_file_name("ui"), PathBuf::from);
     let server: &'static Server = Box::leak(Box::new(Server { app, token, info, ui, strangers: Strangers::new() }));
@@ -263,6 +265,8 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
         }
         let _ = incognito::erase_all(app).await;
     }
+    // The agents that had it are gone by now.
+    transcripts::erase(app).await;
     // Every connection holds on to this until it said goodbye.
     let _ = tokio::join!(timeout(Duration::from_secs(1), app.ending.closed()), app.telemetry.close());
     drop(here);

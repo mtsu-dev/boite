@@ -129,9 +129,8 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     assert!(problems.contains(table), "{problems}");
     let exported = boite(&folder, &["logs", "export", "--out", "given.txt"]);
     assert!(exported.contains("\nwritten: given.txt") && folder.path().join("given.txt").exists(), "{exported}");
-    assert!(
-        boite(&folder, &["logs", "--since", "yesterday"]).starts_with("error: --since takes 30m, 2h, 1d or a date")
-    );
+    let refused = boite(&folder, &["logs", "--since", "yesterday"]);
+    assert!(refused.starts_with("--since expects 30m, 2h, 1d or a date, got yesterday\nusage: "), "{refused}");
     core.stop().await;
 }
 

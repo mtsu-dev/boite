@@ -76,7 +76,6 @@ mod outside;
 mod panel_apps;
 #[cfg(unix)]
 mod permissions;
-#[cfg(unix)]
 mod pi;
 mod plugins;
 mod pointer;

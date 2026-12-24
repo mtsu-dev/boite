@@ -203,6 +203,21 @@ async fn bun_comes_with_the_first_plugin_that_is_a_script() {
     core.stop().await;
 }
 
+/// The Boite Server app of a phone runs with a Bun of its own, and there is none for a phone to download here.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_runs_on_a_phone_with_the_bun_of_its_app() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    bun_at(&folder.path().join("bin/bun"));
+    let phone = ("BOITE_ANDROID_SERVER_ROOT", folder.path().to_str().unwrap().into());
+    let core = online(&folder, &internet, Some(phone)).await;
+    let tell = json!({ "runtime": "bun", "executable": "tell", "provides": { "commands": command("tell-tell") } });
+    let path = written(&folder, "tell", tell);
+    core.ask::<Dev>(json!({ "path": path })).await;
+    assert!(boite(&folder, &["tell-tell"]).unwrap().starts_with("args tell-tell\n"));
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_record_that_no_longer_holds_is_shown_and_can_go() {
     let folder = Folder::new();

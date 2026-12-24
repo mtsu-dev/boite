@@ -1,5 +1,6 @@
 //! A picture that an answer shows from outside the folder of its conversation, where Boite shows none.
 
+use percent_encoding::percent_decode_str;
 use std::path::{Component, Path};
 
 /// What the program is told once in a turn, when it is about to end such an answer.
@@ -22,13 +23,15 @@ pub(super) fn is_outside(answer: &str, cwd: &str) -> bool {
     let shown = shown.map(str::trim);
     shown.filter_map(picture).any(|path| match path.split_once("://") {
         Some((scheme, path)) => scheme.eq_ignore_ascii_case("file") && path.starts_with('/'),
-        // The share of another machine is left alone.
-        None if path.starts_with("//") => false,
         None => {
-            let named = Path::new(path);
+            // `my%20shots` is the folder `my shots`, as it is where the picture is shown. A stray `%` stays.
+            let path = percent_decode_str(path).decode_utf8().unwrap_or(path.into());
+            let named = Path::new(&*path);
             let climbs = named.components().any(|part| part == Component::ParentDir);
             // On Windows `/tmp/a.png` has a root and is still not absolute.
-            path.starts_with("~/") || climbs || (named.has_root() && !named.starts_with(cwd))
+            let is_away = path.starts_with("~/") || climbs || (named.has_root() && !named.starts_with(cwd));
+            // The share of another machine is left alone.
+            is_away && !path.starts_with("//")
         }
     })
 }
@@ -59,6 +62,17 @@ mod tests {
         for path in ["a.png", "/work/project/a.png", "https://example.org/a.png", "//server/share/a.png", "/tmp/a.txt"]
         {
             assert!(!is(&format!("![It]({path})")), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_picture_is_where_its_path_says_once_decoded() {
+        let is = |path: &str| is_outside(&format!("![It]({path})"), "/work/my project");
+        for path in ["/work/my%20project/a.png", "</work/my project/a.png>", "a%20b.png", "100%.png", "%ff.png"] {
+            assert!(!is(path), "{path}");
+        }
+        for path in ["%2e%2e/a.png", "/work/my%20project/%2E%2E/a.png", "/tmp/my%20shot.png", "/tmp/100%.png"] {
+            assert!(is(path), "{path}");
         }
     }
 }

@@ -89,6 +89,21 @@ async fn conversations(core: &Core, thread: ThreadId) -> usize {
     threads.iter().filter(|one| one.parent_thread_id == Some(thread)).count()
 }
 
+/// Its question is on the row of its parent, for a person.
+#[tokio::test]
+async fn a_step_that_asks_wakes_nobody() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let run = run(&core, thread, json!([{ "id": "paint", "task": "/ask Which?" }])).await;
+    let asked = asks(&mut core, "Which?").await;
+    assert_eq!(core.row(thread).await.subagent_questions[0].thread_id, asked.thread_id);
+    assert!(core.ask::<team::Get>(json!({ "threadId": thread })).await.messages.is_empty());
+    assert!(core.messages(thread).await.is_empty());
+    core.reply(&asked, "Blue").await;
+    when(&mut core, &run, |run| run.delivered).await;
+}
+
 #[tokio::test]
 async fn steps_run_as_soon_as_those_they_wait_for_end() {
     let folder = Folder::new();

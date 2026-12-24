@@ -7,11 +7,12 @@ use super::{
     told::{self, titled},
     words::Words,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Error, Result, bail};
 use api::{
     browser::{Action, Look, Script, Shown},
     rules::here,
 };
+use boite_core::typed;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt, fs, io, path::Path};
@@ -225,7 +226,7 @@ fn asked(words: &[String], action: Value, output: Option<String>, tab: Option<St
         let asked = parse::read(words)?;
         Asked { tab: asked.tab.or(tab), ..asked }
     } else {
-        Asked { action: serde_json::from_value(action)?, tab, output, quiet: false }
+        Asked { action: typed::read(&action).map_err(Error::msg)?, tab, output, quiet: false }
     };
     // A script reads whole pages, and leaves what the agent last saw as it is.
     if let Action::Snapshot(look) = &mut asked.action {

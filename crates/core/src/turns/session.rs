@@ -22,7 +22,7 @@ use crate::{
     App, accounts, attachments, background,
     error::{Error, Result, log},
     guide, mcp, messages, mochis, opencode, protected,
-    providers::{acp, claude, codex, dsh, pi},
+    providers::{self, acp, claude, codex, dsh, pi},
     server::Ending,
     store::{Db, Tx},
 };
@@ -323,7 +323,10 @@ fn remind(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
 async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<(Run, Status)>) -> Result<()> {
     let agent = match left {
         Some((run, status)) => Some(Agent::adopt(app, run, status)?),
-        None => Agent::start(app, thread)?,
+        None => {
+            providers::known(app, thread).await?;
+            Agent::start(app, thread)?
+        }
     };
     let Some(mut agent) = agent else { return Ok(()) };
     agent.hand_over()?;

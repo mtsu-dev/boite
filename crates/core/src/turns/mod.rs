@@ -89,6 +89,7 @@ use api::{
 };
 use begin::{opening, prepare, queue, started};
 use serde_json::Value;
+use tokio::runtime::Handle;
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -108,7 +109,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     let ready = |app: &'static App, asked: &mut StartParams| {
         refuse_named(app, asked.thread_id, &asked.attachments)?;
-        providers::known(app, asked.thread_id)?;
+        Handle::current().block_on(providers::known(app, asked.thread_id))?;
         worktrees::present(app, asked.thread_id)?;
         settle(app, &mut asked.attachments, &asked.attachment_ids)?;
         contacts::check_files(app, asked.thread_id, &asked.attachments)

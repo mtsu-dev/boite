@@ -30,7 +30,15 @@ use api::{
         RetryKind, Start, Started, Steer, SteerParams, Stop, StopParams, Turn, TurnStatus,
     },
 };
+use host::Host;
 use serde_json::json;
+use std::path::Path;
+
+/// Ends what outlived a core, with all its agents.
+pub async fn host_ends(folder: &Folder) {
+    let (host, _) = Host::connect(&folder.data(), Path::new(env!("CARGO_BIN_EXE_boite"))).await.unwrap();
+    host.stop().await;
+}
 
 /// Has every timer due at the next start.
 fn wind(folder: &Folder) {

@@ -23,8 +23,9 @@ use tokio::{
     time::sleep,
 };
 
-/// How long the processes of a conversation have to leave its folder. What they still hold goes at the next start.
-const LEAVE: Duration = Duration::from_millis(500);
+/// How long the processes of a conversation have to leave its files. What they still hold of its folder goes at the next
+/// start.
+pub const LEAVE: Duration = Duration::from_millis(500);
 
 /// Where their folders are, and all that goes with them when a core starts.
 pub fn root(app: &App) -> PathBuf {

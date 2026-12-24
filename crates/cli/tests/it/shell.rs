@@ -186,8 +186,34 @@ async fn a_call_with_a_wrong_option_is_a_usage_error() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let agent = Agent::of(&mut core, &folder, thread).await;
-    for (typed, told) in [("delegate council x --timeout abc", "--timeout needs a whole number from 1 to 120, got abc")]
-    {
+    for (typed, told) in [
+        ("delegate council x --timeout abc", "--timeout needs a whole number from 1 to 120, got abc"),
+        ("logs --min-level loud", "--min-level expects debug, info, warn or error"),
+        ("logs --origin moon", "--origin expects core, shell or ui"),
+        ("logs problems --since x", "--since expects 30m, 2h, 1d or a date, got x"),
+        (
+            "logs --turn t",
+            "--level, --turn and --anonymize are the owner's; an agent uses --min-level, --since, --search and --mine",
+        ),
+        ("transcripts read thr_x --after x", "--after needs a whole number"),
+        ("issue draft --description D", "issue needs --title"),
+        ("issue draft --title T", "issue needs --description or --description-file"),
+        ("secret write nothere", "boite secret write needs --env-file <path> and --key <VAR>"),
+        ("window list extra", "window list does not take \"extra\""),
+        ("window watch", "window needs exactly one of --id, --process or --title"),
+        ("window screenshot --title a --id b", "window needs exactly one of --id, --process or --title"),
+        ("window screenshot --title a --max abc", "window --max needs a whole number"),
+        (
+            "window screenshot --title a --crop 1,2",
+            "window --crop takes x,y,w,h in pixels, or in fractions from 0 to 1",
+        ),
+        ("window clip --title a", "window clip needs --seconds (at most 10)"),
+        ("window clip --title a --seconds x", "window --seconds needs a number"),
+        ("desktop start --size", "desktop start --size takes WIDTHxHEIGHT, such as 1280x800"),
+        ("desktop start --size big", "desktop start --size takes WIDTHxHEIGHT, such as 1280x800"),
+        ("desktop run", "desktop run needs a program, such as: boite desktop run gnome-calculator"),
+        ("desktop stop extra", "desktop stop does not take extra"),
+    ] {
         let ran = agent.run(&typed.split(' ').collect::<Vec<_>>());
         assert_eq!((ran.code, &*ran.output), (Some(2), ""), "{typed}: {}", ran.errors);
         assert!(ran.errors.starts_with(&format!("{told}\nusage: boite ")), "{typed}: {}", ran.errors);

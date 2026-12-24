@@ -10,7 +10,10 @@ use crate::core::{Core, Folder, git, script, write};
 use api::{Empty, plugins};
 use client::{Client, Events};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// A program that says who runs it and how, then what `$SAYS` holds.
 const TELLER: &str = "\
@@ -50,9 +53,13 @@ fn written(folder: &Folder, id: &str, more: Value) -> PathBuf {
 }
 
 /// A Bun whose scripts are those of a shell.
-fn bun(folder: &Folder) -> (&'static str, String) {
+fn bun_at(place: &Path) -> String {
     let skip = "while case \"$1\" in --preload) shift;; -*) ;; *) false;; esac; do shift; done\nexec sh \"$@\"\n";
-    ("BOITE_BUN", script(&folder.path().join("bun"), skip).to_str().unwrap().into())
+    script(place, skip).to_str().unwrap().into()
+}
+
+fn bun(folder: &Folder) -> (&'static str, String) {
+    ("BOITE_BUN", bun_at(&folder.path().join("bun")))
 }
 
 /// As one that an agent started, whose token is not for a plugin.

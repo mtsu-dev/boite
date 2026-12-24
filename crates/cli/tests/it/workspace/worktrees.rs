@@ -338,3 +338,54 @@ async fn a_turn_that_found_no_folder_goes_on_once_it_is_back() {
     }
     core.stop().await;
 }
+
+/// A folder on a machine that is away takes long to answer. Here links that lead a long way round to the next one stand
+/// for it, which only Linux is known to follow that far.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn others_are_answered_while_folders_are_slow_to_find() {
+    use api::{Empty, accounts};
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+
+    let folder = Folder::new();
+    let path = repository(&folder);
+    // On one processor it answers from one thread, so nobody else can step in.
+    let words = ["-c", "0", env!("CARGO_BIN_EXE_boite"), "core", "--port", "0"];
+    let core = Core::called(Path::new("taskset"), &folder, &words, []).await;
+    let project = add_project(&core, &path).await;
+    converse(&core, &project, json!({})).await.unwrap();
+    let slow = folder.path().join("slow");
+    fs::create_dir_all(slow.join("a")).unwrap();
+    for link in 0..30 {
+        let next = if link == 0 { "a".into() } else { (link - 1).to_string() };
+        std::os::unix::fs::symlink("a/../".repeat(700) + &next, slow.join(link.to_string())).unwrap();
+    }
+    let last = slow.join("29");
+    let many = "WITH RECURSIVE some(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM some WHERE n < 50)
+                INSERT INTO trash (id, data, root, at)
+                SELECT printf('thr_%020d', n), json_set(data, '$.cwd', ?1 || '/' || n), id, 1 FROM threads, some";
+    assert_eq!(folder.journal().execute(many, [last.to_str().unwrap()]).unwrap(), 50);
+
+    let (began, is_over) = (Instant::now(), Cell::new(false));
+    let look = async {
+        let seen = worktrees(&core, &project).await;
+        is_over.set(true);
+        (seen.len(), began.elapsed())
+    };
+    let others = async {
+        let mut longest = Duration::ZERO;
+        while !is_over.get() {
+            let asked = Instant::now();
+            core.call::<accounts::List>(Empty {}).await;
+            longest = longest.max(asked.elapsed());
+        }
+        longest
+    };
+    let ((seen, whole), longest) = tokio::join!(look, others);
+    assert_eq!(seen, 0);
+    assert!(longest < whole / 2, "one waited {longest:?} of the {whole:?} that the folders took");
+    core.stop().await;
+}

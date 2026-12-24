@@ -83,7 +83,7 @@ pub use resident::closed;
 pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
-pub use told::{before_prompt, compacted};
+pub use told::{before_prompt, compacted, forget};
 pub use wakes::{consider, consider_all, remark};
 
 use household::{Household, household, put_household, root};
@@ -91,6 +91,7 @@ use household::{Household, household, put_household, root};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
+    providers,
     router::Routes,
     store::{Db, Row, Tx},
     words,
@@ -294,7 +295,9 @@ pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
 pub fn start(app: &'static App) -> Result<()> {
     merge::start(app)?;
     routines::start(app)?;
-    builtin::start(app)
+    builtin::start(app)?;
+    providers::once_known(app);
+    Ok(())
 }
 
 /// The conversation of an archived mochi comes back with it.

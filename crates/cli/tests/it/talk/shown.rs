@@ -2,6 +2,7 @@
 
 use super::said;
 use crate::{
+    commands::boite,
     core::{Core, Folder, commands},
     mochis::born_beside,
     team::alone,
@@ -23,6 +24,8 @@ async fn a_long_answer_says_how_to_read_the_rest() {
     let long = format!("\u{1F58C} {}", (0..900).map(|word| format!("w{word}")).collect::<Vec<_>>().join(" "));
     core.turn(near.id, &format!("/say {long}")).await;
 
+    // It has no project, and reads a conversation by its id only among those it reaches.
+    core.set(json!({ "coordinationReach": "machine" })).await;
     let told = said(&mut core, mochi, &commands([format!("thread show {}", near.id)])).await;
     let (shown, rest) = told.split_once(" of this message. The rest: boite ").expect(&told);
     let (_, at) = shown.rsplit_once("\n[Cut at character ").unwrap();
@@ -36,6 +39,31 @@ async fn a_long_answer_says_how_to_read_the_rest() {
     let row = core.ask::<Read>(json!({ "threadId": mochi, "target": near.id })).await;
     let answer = row.last_answer.unwrap();
     assert!(answer.encode_utf16().count() <= 4_000 && answer.ends_with(&format!("{command}]")), "{answer}");
+    core.stop().await;
+}
+
+/// The owner has no conversation that reads another one, so names it. What is asked for is never left out in silence.
+#[tokio::test]
+async fn the_owner_pages_a_conversation_from_the_one_that_reads_it() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let id = core.thread(&folder).await.id.to_string();
+    core.turn(id.parse().unwrap(), "/say It is dry").await;
+    let nobody = "error: not inside a Boite thread (BOITE_THREAD_ID is not set); pass --thread <id>";
+    for page in ["--before 5", "--entry nope", "--entry nope --offset 1", "--entry nope --tool one"] {
+        let typed = format!("threads read {id} {page}");
+        assert_eq!(boite(&folder, &typed.split(' ').collect::<Vec<_>>()), Err(nobody.into()), "{page}");
+    }
+    let typed = |page: &str| {
+        let typed = format!("threads read {id} {page} --thread {id}");
+        boite(&folder, &typed.split(' ').collect::<Vec<_>>())
+    };
+    assert_eq!(typed("--entry nope"), Err("error: entry: nope is not an entry of this thread".into()));
+    let answer = "assistant:\n    It is dry";
+    let before = typed("--before 5").unwrap();
+    assert!(before.contains(&id) && !before.contains(answer), "{before}");
+    let all = typed("--before 9007199254740991").unwrap();
+    assert!(all.contains(answer), "{all}");
     core.stop().await;
 }
 

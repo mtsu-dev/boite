@@ -10,11 +10,12 @@ use api::{
     settings::Settings,
     threads::Thread,
 };
-use host::{OS, machine};
+use host::machine;
 use serde_json::Value;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
+    env::consts::OS,
     path::Path,
     process,
     sync::Arc,
@@ -156,7 +157,7 @@ fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
         pid: process::id(),
         started_at,
         uptime_ms: (Time::now() - started_at).as_millis() as u64,
-        trace: format!("{OS} {}", host::FOLLOWS.0),
+        trace: format!("{} {}", host::OS, host::FOLLOWS.0),
         providers: installed(app, veil),
         settings: chosen(&settings(view)?)?,
     })

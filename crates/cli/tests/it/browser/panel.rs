@@ -199,6 +199,30 @@ async fn a_page_at_rest_is_shown_at_each_size_it_is_given() {
     core.stop().await;
 }
 
+/// Or it would show the last picture of the page for ever.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_panel_comes_again_to_a_page_whose_process_was_killed() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/second", serve()) })).await.unwrap();
+    let mut panel = Panel::open(&core, thread, 640).await;
+    let pages = format!("type=renderer.*user-data-dir={}/", folder.data().display());
+    assert!(std::process::Command::new("pkill").args(["-9", "-f", &pages]).status().unwrap().success());
+    let ends = async {
+        loop {
+            let frame = panel.socket.next().await.expect("it says why it ends");
+            if frame.opcode() == OpCode::Close {
+                break frame.close_code().map(u16::from);
+            }
+        }
+    };
+    assert_eq!(timeout(PATIENCE, ends).await.expect("the pictures end"), Some(1012));
+    assert_eq!(Panel::open(&core, thread, 640).await.page.title, "Second");
+    core.stop().await;
+}
+
 /// What the head of a JPEG says of its width.
 fn width_of(jpeg: &[u8]) -> u16 {
     let mut at = 2;
