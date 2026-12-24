@@ -7,6 +7,10 @@ pub const ACCOUNTS: &str = "
       'status', status, 'identity', identity, 'createdAt', created_at)
     FROM accounts ORDER BY rowid";
 
+/// The groups that a person put their projects in, in their order.
+pub const CATEGORIES: &str = "SELECT one.value FROM settings, json_each(settings.value, '$.categories') AS one
+    WHERE settings.key = 'project-categories'";
+
 macro_rules! projects {
     ($start:literal, $end:literal) => {
         concat!(

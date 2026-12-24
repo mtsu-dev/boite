@@ -27,8 +27,18 @@ pub fn is_kept(db: &Db, id: &str) -> Result<bool> {
     Ok(db.one::<i64>(kept, [id])?.is_some())
 }
 
-/// Takes over the plans that were kept in the core before this one, whatever project each is of.
-pub fn take_over(tx: &mut Tx, templates: Vec<Template>) -> Result<()> {
+/// Takes over the plans that were kept in the core before this one, whatever project each is of, in the place of those
+/// that `moved` there.
+pub fn take_over<'a>(tx: &mut Tx, templates: Vec<Template>, moved: impl Iterator<Item = &'a str>) -> Result<()> {
+    for id in moved {
+        let kept = "SELECT documents.id FROM documents, json_each(documents.data) AS kept
+                    WHERE documents.id GLOB 'templates/*' AND kept.value ->> 'id' = ?1";
+        for name in tx.all(kept, [id], |row| row.get::<_, String>(0))? {
+            let mut all = tx.document::<Vec<Template>>(&name)?;
+            all.retain(|one| one.id != id);
+            tx.put_document(&name, &all)?;
+        }
+    }
     for template in templates {
         let name = document(template.project_id);
         let mut all = tx.document::<Vec<Template>>(&name)?;

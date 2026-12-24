@@ -27,9 +27,10 @@ pub fn routes(routes: &mut Routes) {
 /// When, and on what: the conversation, its name, its project, its provider and its model.
 pub type Crack = (Time, Option<ThreadId>, Option<String>, Option<ProjectId>, Option<String>, Option<String>);
 
-/// Takes over the tally of the core before this one.
+/// Takes over the tally of the core before this one, but for what came in already.
 pub fn take_over(tx: &mut Tx, cracks: &[Crack]) -> Result<()> {
-    let sql = "INSERT INTO whips (at, thread, title, project, provider, model) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+    let sql = "INSERT INTO whips (at, thread, title, project, provider, model) SELECT ?1, ?2, ?3, ?4, ?5, ?6
+        WHERE NOT EXISTS (SELECT 1 FROM whips WHERE at = ?1 AND thread IS ?2)";
     cracks.iter().try_for_each(|(at, thread, title, project, provider, model)| {
         tx.execute(sql, (at, thread, title, project, provider, model)).map(drop)
     })

@@ -70,6 +70,11 @@ fn removable(db: &Db, id: AccountId) -> Result<Account> {
     Ok(account)
 }
 
+/// One that a person removed in the Boite before this one, and its login with it. What needs it here keeps its name.
+pub fn gone(tx: &mut Tx, id: AccountId) -> Result<()> {
+    removable(tx, id).map_or(Ok(()), |account| forget(tx, &account))
+}
+
 /// Takes an account and all that is known of it out of the journal.
 pub fn forget(tx: &mut Tx, account: &Account) -> Result<()> {
     let account_id = account.id;
