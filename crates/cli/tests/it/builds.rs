@@ -2,7 +2,7 @@
 //! for the fleet.
 
 use crate::{
-    core::{Core, Folder, memory, script, soon},
+    core::{Core, Folder, memory, script, soon, words},
     group::join,
     mcp::Agent,
 };
@@ -239,6 +239,31 @@ async fn a_machine_hears_of_the_switch_when_it_is_back() {
     folders[0].journal().execute("DELETE FROM documents WHERE id = 'builds.lenders'", []).unwrap();
     let near = again(&folders[0], &port).await;
     hears(&near).await;
+}
+
+/// The first machine has no fleet, and the second one does.
+#[tokio::test]
+async fn an_agent_hears_of_the_switch_only_for_a_machine_with_a_fleet() {
+    let folders = [Folder::new(), Folder::new()];
+    let near = Core::start(&folders[0]).await;
+    let far = Core::start_with(&folders[1], around(&folders[1])).await;
+    let Pair { mut near, mut far, own, id, folders } = Pair::of(near, far, folders).await;
+    let none = "has no fleet, so it cannot run the builds of other machines";
+    let (listed, asked) = ("\ngroupBuilds false machines#machines\n", "\nchange: groupBuilds false -> true");
+    let sides = [(&mut near, &folders[0], id, false), (&mut far, &folders[1], own, true)];
+    for (core, folder, other, has_fleet) in sides {
+        let thread = core.thread(folder).await.id;
+        let ask = "/run boite settings request groupBuilds true --why builds";
+        let lines = ["/run boite settings machines", ask, &format!("{ask} --machine {other}")];
+        core.turn(thread, &lines.join("\n")).await;
+        let said: String = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect();
+        assert_eq!(said.contains(listed), has_fleet, "{said}");
+        assert_eq!(said.contains(&format!("error: this machine {none}")), !has_fleet, "{said}");
+        // The other one is what this one is not.
+        assert_eq!(said.contains(&format!("{asked} on ")), !has_fleet, "{said}");
+        assert_eq!(said.contains(&format!("{asked}\n")), has_fleet, "{said}");
+        assert_eq!(said.matches(none).count(), 1, "{said}");
+    }
 }
 
 /// The program of a fleet that does not run makes its socket, as the socket of the test here.

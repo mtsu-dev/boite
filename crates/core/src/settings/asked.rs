@@ -6,10 +6,11 @@
 
 use super::{
     apps, check, experiments, settings,
-    there::{self, Stand},
+    there::{self, BUILDS, Stand},
 };
 use crate::{
     asks::{self, Draw},
+    builds,
     error::{Error, Result, refuse},
     group::Member,
     mochis,
@@ -135,9 +136,10 @@ pub fn is_named(key: &str) -> bool {
     is_experiment || PAGES.contains(&key) || ASKABLE.iter().any(|(name, ..)| *name == key)
 }
 
-/// Those that this build has.
+/// Those that this build has and this machine can do.
 fn askable() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, bool)> {
-    ASKABLE.iter().filter(|(key, ..)| experiments::runs(key))
+    let has_fleet = builds::has_fleet();
+    ASKABLE.iter().filter(move |(key, ..)| experiments::runs(key) && (has_fleet || *key != BUILDS))
 }
 
 fn values(settings: &impl Serialize) -> Result<Map<String, Value>> {
@@ -228,6 +230,11 @@ fn change(
         (Some(&(key, page, section, sensitive)), _) => {
             if let Some(why) = experiments::lacks(key) {
                 return no(why, json!({ "field": "key", "key": key, "reason": "experiment-off" }));
+            }
+            // Another machine said so of itself.
+            if key == BUILDS && there.is_none() && !builds::has_fleet() {
+                let why = "this machine has no fleet, so it cannot run the builds of other machines";
+                return no(why.into(), json!({ "field": "key", "key": key }));
             }
             let read = check::read(&Map::from_iter([(key.into(), wanted)]));
             let wanted =
@@ -337,7 +344,9 @@ pub fn changed(tx: &mut Tx) -> Result<()> {
     close(tx, |setting| {
         let SettingAsk::Change { key, machine: None, .. } = setting else { return None };
         let name = named(key);
-        askable().any(|(key, ..)| *key == name).then(|| value(&values, &name))
+        // A card stays right when the fleet went since.
+        let is_one = ASKABLE.iter().any(|(key, ..)| *key == name) && experiments::runs(&name);
+        is_one.then(|| value(&values, &name))
     })
 }
 

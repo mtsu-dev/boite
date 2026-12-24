@@ -323,6 +323,34 @@ test('a card about another machine draws what that machine has, even when the ow
   expect(card?.setting).toMatchObject({ key: 'groupThreads', value: true, previous: false });
 });
 
+test('an agent hears of the builds of other machines only for a machine with a fleet', async () => {
+  answering();
+  const { desk, owner, threadId, machine, cli } = await setup();
+  await owner.call('turns.start', { threadId, prompt: 'Build it', clientRequestId: 'user-turn-1' });
+  await waitFor(() => desk.core.threads.require(threadId).status === 'idle');
+  const ask = (...there: string[]) => cli(['settings', 'request', 'groupBuilds', 'true', ...there, '--why', 'Build it']);
+
+  // This core has none, and its settings do not say the key at all.
+  const listed = await cli(['settings', 'machines']);
+  expect(listed.out).toContain('groupBots ');
+  expect(listed.out).not.toContain('groupBuilds');
+  expect((await ask()).err).toContain('this machine has no fleet');
+  expect((await cli(['settings', 'request', 'nothing', 'true', '--why', 'Build it'])).err).not.toContain('groupBuilds');
+  // Nor has the other, which says nothing of one.
+  expect((await ask('--machine', machine)).err).toContain('has no fleet');
+  expect(await owner.call('questions.list', { threadId })).toHaveLength(0);
+
+  // The Rust core of a machine with a fleet says that it can.
+  const read = desk.core.coordination.request.bind(desk.core.coordination);
+  desk.core.coordination.request = (async (peer, operation, payload) => {
+    const answer = await read(peer, operation, payload);
+    return operation === 'setting.read' ? { ...(answer as object), able: true } : answer;
+  }) as typeof desk.core.coordination.request;
+  expect((await ask('--machine', machine)).code).toBe(0);
+  const [card] = await owner.call('questions.list', { threadId });
+  expect(card?.setting).toMatchObject({ key: 'groupBuilds', value: true, previous: false });
+});
+
 /* `--model`, `--effort` and `--speed` on `thread new`, here and on another machine. */
 
 const TWIN_MODELS: ModelInfo[] = [

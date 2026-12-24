@@ -931,10 +931,12 @@ no switch and the others neither list nor reach it.
 
 - **The switch** is `groupBuilds`, each machine's own, off by default. A Linux
   machine with a fleet (its link socket, or the program on `PATH`) says
-  `features.fleet`, and only then do the settings show it. The others hear of it
-  as `setting.changed` (`key`, `value`, `able`), carried by visits, so a machine
-  that was off hears it when it is back. It is told again to one that starts, as
-  the Boite it had before may have been too old to keep it.
+  `features.fleet`, and only then do the settings show it and may an agent read
+  it or ask for it. An agent may ask for it on another machine, which says
+  whether it can (`able`; one that does not say cannot). The others hear of the
+  switch as `setting.changed` (`key`, `value`, `able`), carried by visits, so a
+  machine that was off hears it when it is back. It is told again to one that
+  starts, as the Boite it had before may have been too old to keep it.
 - **The list**: a core writes `$XDG_CONFIG_HOME/fleet.d/boite-<id>.json`
   (`~/.config` without it; the first 8 characters of its id), mode 0600, one box
   for each member that lends itself, whether a fleet is here yet or not. A name

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 /// What a machine lets the others of its group do on it.
 const SHARED: [&str; 3] = ["groupThreads", BOTS, BUILDS];
 const BOTS: &str = "groupBots";
-const BUILDS: &str = "groupBuilds";
+pub const BUILDS: &str = "groupBuilds";
 
 #[derive(Serialize, Deserialize)]
 pub struct Which {
