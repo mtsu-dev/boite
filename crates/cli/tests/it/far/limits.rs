@@ -37,9 +37,11 @@ async fn a_child_goes_on_after_its_limit_if_its_parent_wants_it() {
     soon("where that machine is now", is_known).await;
     let child = id(&it.near.ask::<team::Spawn>(task.clone()).await);
     it.child(child, held).await;
+    // Whoever holds a team also stops its children, and one that hears that first has nothing left to ask.
     let mut config = it.team().await["config"].take();
     config["paused"] = json!(true);
-    it.near.ask::<AsItIs<team::Configure>>(json!({ "threadId": it.parent, "config": config })).await;
+    let held = (format!("team/{}", it.parent), config.to_string());
+    folders[0].journal().execute("INSERT OR REPLACE INTO documents (id, data) VALUES (?1, ?2)", held).unwrap();
     it.far = back(it.far, &folders[1]).await;
     let rests = async || it.far.row(child).await.recovery.is_some_and(|recovery| recovery.detail.is_some());
     soon("it stays", rests).await;
