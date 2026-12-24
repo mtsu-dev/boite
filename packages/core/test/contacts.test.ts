@@ -245,6 +245,10 @@ test('contact request answers resume automatic pauses while preserving Stop and 
     const asked = await guestClient.call('collaboration.ask', { threadId: guestThread, contact: hostId, want: 'share', text: `A request before ${reason}` });
     if (reason === 'owner') guest.core.coordination.configure(guestThread, { mode: 'brief', remote: true, resources: '', paused: true });
     else guest.core.coordination.pause(guestThread, reason);
+    const again = guestClient.call('collaboration.ask', { threadId: guestThread, contact: hostId, want: 'share', text: `A request during ${reason}` });
+    if (reason === 'stop') expect(await thrown(again)).toThrow('this conversation was stopped');
+    else if (reason === 'owner') expect(await thrown(again)).toThrow('paused by the owner');
+    else expect(await again).toMatchObject({ direction: 'out' });
     await waitFor(() => requestsOf(host).some(request => request.remoteId === asked.id), 10000);
     const incoming = requestsOf(host).find(request => request.remoteId === asked.id)!;
     await hostClient.call('contacts.decide', { id: incoming.id, accept: false, reason: 'No matching project.' });

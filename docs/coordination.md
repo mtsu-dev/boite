@@ -84,7 +84,7 @@ Open the side panel's menu and choose Linked conversations.
   The Paused chip shows for that pause only once the conversation has
   exchanged messages with another one.
 - A pause Boite set by itself, after a restart or a failed turn, ends with
-  your next message.
+  your next message, or as soon as the agent writes to another conversation.
 - An archived conversation stays out of the open list and receives no message.
   An agent allowed to reach it can still read it.
 - Only the owner changes these settings. A paired device can look at them.

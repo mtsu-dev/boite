@@ -54,7 +54,12 @@ interface Entry {
   queuedInput?: QueuedInputOutcome;
 }
 interface LiveEntry extends Entry { composerOnly?: true }
-interface HandoffRecord { at: number; turns: Entry[] }
+interface HandoffRecord {
+  at: number;
+  turns: Entry[];
+  /** Missing from an older core, which recorded the turns its restart cut as the user's Stop (`releaseRestartCuts`). */
+  stopsAreUsers?: true;
+}
 
 function readUsage(value: unknown): Usage | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -133,6 +138,8 @@ export class RestartHandoff {
    * than dying: what delegation and workflows cut then resumes too.
    */
   readonly handedOver: boolean;
+  /** When the restart of an older core began, at the earliest, for the pauses it left to repair; its record is rewritten until the last turn ended. */
+  readonly olderCutsSince: number | undefined;
 
   readonly #core: Core;
   readonly #threads: ThreadStore;
@@ -141,6 +148,7 @@ export class RestartHandoff {
     this.#core = core; this.#threads = threads;
     this.admission = new HandoffAdmission(core, threads);
     const stored = core.journal.getSetting(KEY);
+    if (isRecord(stored) && !stored.stopsAreUsers) this.olderCutsSince = stored.at - HANDOFF.graceMs - STOP_DEADLINE.ms - STOP_DEADLINE.forceMs;
     if (stored !== undefined && stored !== null) {
       if (isRecord(stored) && Date.now() - stored.at <= HANDOFF.maxAgeMs) this.#inherited = stored;
       else {
@@ -659,6 +667,6 @@ export class RestartHandoff {
     if (this.#entries === null || this.#core.journal.isClosed()) return;
     const turns = [...this.#entries.values()].filter(entry => this.carries(entry.turnId)).map(({ composerOnly, ...entry }) => entry);
     const held = (this.#inherited?.turns ?? []).filter(entry => !this.carries(this.#admitted(entry) ?? entry.turnId));
-    this.#core.journal.setSetting(KEY, { at: Date.now(), turns: [...turns, ...held] } satisfies HandoffRecord);
+    this.#core.journal.setSetting(KEY, { at: Date.now(), turns: [...turns, ...held], stopsAreUsers: true } satisfies HandoffRecord);
   }
 }
