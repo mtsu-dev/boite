@@ -176,7 +176,8 @@ export class SpeechServer {
       try {
         const response = await fetch(`${running.base}/health`, { signal: AbortSignal.timeout(2000) });
         await response.body?.cancel();
-        if (response.ok) return;
+        // A server being stopped can still answer: the next turn of the loop refuses it.
+        if (response.ok && !running.halted) return;
       } catch { /* not listening yet: the model loads before the port opens */ }
       // The caller stops it, after which another start is admitted.
       if (Date.now() > deadline) {
