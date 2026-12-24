@@ -6,7 +6,7 @@ use crate::{
     terminal::Shells,
 };
 use anyhow::Result;
-use api::{Method, Problem, code};
+use api::{Method, Problem, code, core::CoreInfo};
 use client::{Client, Events, Told};
 use serde::Deserialize;
 use std::{
@@ -121,8 +121,8 @@ impl Teller {
 async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller, shells: Shells) {
     let mut wait = SOON;
     loop {
-        if let Ok((client, machine, events)) = connect(&folder).await {
-            news.tell(News::Connected(machine));
+        if let Ok((client, core, events)) = connect(&folder).await {
+            news.tell(News::Connected(core));
             if talk(&client, events, &mut asks, &news, &shells).await.is_none() {
                 return;
             }
@@ -143,12 +143,12 @@ async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller, sh
     }
 }
 
-/// The connection, with the name of the machine it goes to.
-async fn connect(folder: &std::path::Path) -> Result<(Client, String, Events)> {
+/// The connection, with what the core at its end says of itself.
+async fn connect(folder: &std::path::Path) -> Result<(Client, Box<CoreInfo>, Events)> {
     let record: Record = serde_json::from_slice(&fs::read(folder.join("core.json"))?)?;
     let url = format!("http://{}:{}", record.host, record.port);
     let (client, welcome, events) = Client::connect(&url, &record.token, "app").await?;
-    Ok((client, welcome.core.hostname, events))
+    Ok((client, Box::new(welcome.core), events))
 }
 
 /// Until the connection ends, or `None` when the window does.

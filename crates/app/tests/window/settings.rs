@@ -198,3 +198,17 @@ fn a_page_explains_a_setting_and_has_its_updates_beside_its_machines() {
     window.harness.step();
     window.gone("Add a device");
 }
+
+#[test]
+fn a_machine_offers_its_builds_when_it_has_a_fleet() {
+    for (name, has_fleet) in [("fleet", true), ("alone", false)] {
+        // Any file stands for the socket of a fleet that nobody calls.
+        let socket = |folder: &Path| if has_fleet { folder.join("site").display().to_string() } else { String::new() };
+        let Some(core) = Core::among(name, 15, |folder| vec![("BOITE_FLEET_LINK", socket(folder))]) else { return };
+        let mut window = core.window();
+        window.page("Machines and updates");
+        window.see("Conversations from other machines");
+        let builds = window.harness.query_by_role_and_label(Role::Switch, "Builds from other machines");
+        assert_eq!(builds.is_some(), has_fleet);
+    }
+}

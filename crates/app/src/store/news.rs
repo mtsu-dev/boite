@@ -10,6 +10,7 @@ use api::{
     activity::ActivityChanged,
     asides::AsideAnswered,
     composer::{Key, Queued, Record},
+    core::CoreInfo,
     installs::InstallState,
     keybindings::Keybindings,
     mcp::SignIn,
@@ -37,8 +38,8 @@ pub enum News {
     Store(Change),
     /// Only the conversation has to, when it is on screen.
     Said(ThreadId, Said),
-    /// The name of the machine the core is on.
-    Connected(String),
+    /// The core is there, and says what it is.
+    Connected(Box<CoreInfo>),
     Projects(Vec<Project>),
     Project(Project),
     /// The one a person just added.

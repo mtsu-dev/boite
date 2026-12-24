@@ -225,8 +225,9 @@ impl Pages {
         let pages = pages.map(|page| (*page, page.name(), None));
         let lines = CARDS.iter().flat_map(|card| card.lines.iter().map(|line| (card.page, line)));
         let named = pages.filter(|(_, name, _)| words.say(*name).to_lowercase().contains(&sought));
-        let known =
-            lines.filter(|(_, line)| line.says(words, &sought)).map(|(page, line)| (page, line.name, Some(line.key)));
+        let known = lines
+            .filter(|(_, line)| line.is_there(view.store) && line.says(words, &sought))
+            .map(|(page, line)| (page, line.name, Some(line.key)));
         let all: Vec<_> = named.chain(known).collect();
         if all.is_empty() {
             let text = Theme::text(Face::Text, TEXT_META, view.set.theme.muted);

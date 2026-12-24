@@ -35,6 +35,8 @@ pub struct Store {
     pub connected: bool,
     /// What the core is on, by its name.
     pub machine: String,
+    /// What that core has and another may not, as it said when the window came to it.
+    pub features: Map<String, Value>,
     /// The projects were heard: that there is none means it.
     pub listed: bool,
     pub projects: Vec<Project>,
