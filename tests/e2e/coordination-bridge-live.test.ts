@@ -36,7 +36,12 @@ test('the owner app relays signed reads and preserves directional grants on relo
     page = await BrowserPage.launch({ url: `${origin}/?core=${encodeURIComponent(cores[0]!.url)}&token=${encodeURIComponent(cores[0]!.token)}` });
     await page.click('[data-testid=confirm-ok]');
     await page.waitFor(`document.querySelector('[data-thread-id="${threads[0]!.id}"]')`);
-    expect(await page.evaluate(`globalThis.__boiteTest.workspace.add(${JSON.stringify({ url: cores[1]!.url, token: cores[1]!.token })}, 'Build server')`)).toBe(true);
+    // A refused add says why here: the words the form would show, and what became of the machine.
+    expect(await page.evaluate(`(async () => {
+      const { workspace } = globalThis.__boiteTest;
+      return await workspace.add(${JSON.stringify({ url: cores[1]!.url, token: cores[1]!.token })}, 'Build server')
+        || { error: workspace.error, machines: workspace.machines.map(machine => [machine.label, machine.store.connection]) };
+    })()`)).toBe(true);
     await page.waitFor('globalThis.__boiteTest.workspace.machines.length === 2 && globalThis.__boiteTest.workspace.machines.every(machine => machine.store.connection === "ready")');
     await page.evaluate('globalThis.__boiteTest.workspace.machines[0].label = "Client PC"');
     // Wait for the app's automatic link, not a manually installed test relay.
