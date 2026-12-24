@@ -74,6 +74,23 @@ async fn its_name_is_enough_to_be_the_core() {
     core.stop().await;
 }
 
+/// An update of Windows leaves the script of the Boite before when something still reads it, and the app and the command
+/// of agents start the core with it for as long as it is there.
+#[tokio::test]
+async fn a_script_that_stayed_there_changes_nothing() {
+    let folder = Folder::new();
+    let package = Package::new(&folder);
+    let (program, script) = (package.program(), package.0.join("core").join("main.js"));
+    let script = script.to_str().unwrap();
+    let core = Core::called(&program, &folder, &[script, "--port", "0", "--channel", "dev"], []).await;
+    let (_, welcome, _) = Client::connect(&core.url, &core.token, "test").await.unwrap();
+    assert_eq!(welcome.core.channel, "dev");
+    let mut ask = Command::new(program);
+    ask.args([script, "cli", "settings", "listenOnLan", "--data-dir"]).arg(folder.data());
+    assert_eq!(said(ask.output().unwrap()), (true, "listenOnLan false".into()));
+    core.stop().await;
+}
+
 /// The host outlives an update for its agents, and what it starts by itself, as for OpenCode 2, still has to start.
 #[tokio::test]
 async fn its_host_goes_on_once_another_package_took_its_place() {

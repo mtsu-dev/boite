@@ -71,10 +71,15 @@ Usage: boite <command>, or boite help for those of agents and their owner
   echo                an agent that repeats what it is told, for the tests";
 
 fn main() -> ExitCode {
-    let typed: Vec<_> = env::args_os().map(|word| word.to_string_lossy().into_owned()).collect();
-    let args: Vec<_> = typed.iter().skip(1).map(String::as_str).collect();
+    let mut typed: Vec<_> = env::args_os().map(|word| word.to_string_lossy().into_owned()).collect();
     // The app, the services and the scripts beside it start `boite-core`, and mean the core.
     let is_core = typed.first().is_some_and(|own| Path::new(own).file_stem().is_some_and(|own| own == "boite-core"));
+    // The program of before ran a script. An installer of Windows leaves one that is in use, and they name it first for
+    // as long as it is there.
+    if is_core && typed.get(1).is_some_and(|word| Path::new(word).ends_with("core/main.js")) {
+        typed.remove(1);
+    }
+    let args: Vec<_> = typed.iter().skip(1).map(String::as_str).collect();
     let own = args.strip_prefix(&["core"]).or(is_core.then_some(&args[..]));
     if let Some([name, options @ ..]) = own
         && let Some(code) = owner::run(name, options)
