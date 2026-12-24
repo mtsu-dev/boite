@@ -131,7 +131,10 @@ async fn what_was_ended_for_its_memory_stays_known() {
     let anchor = json!({ "messageId": format!("msg_{:020}", 2), "partIndex": 1 });
     let ended = json!({ "threadId": thread, "pid": 7, "exe": "make", "bytes": 5, "state": "critical", "at": 5,
         "anchor": anchor, "kind": "killed", "reason": "machine", "limitBytes": 9 });
-    for payload in [&ended, &json!({ "at": 6 })] {
+    // That Boite held to a share of the memory, down to a fraction of a byte.
+    let mut told = ended.clone();
+    told["limitBytes"] = json!(9.6);
+    for payload in [&told, &json!({ "at": 6 })] {
         let sql = "INSERT INTO events (thread_id, ts, type, version, payload) VALUES (?1, 5, 'thread.memory', 1, ?2)";
         before.db.execute(sql, params![thread.to_string(), payload.to_string()]).unwrap();
     }

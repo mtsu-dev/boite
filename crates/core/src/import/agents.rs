@@ -62,9 +62,11 @@ const LOSSES: &str = "
     SELECT json_array(loss.value ->> 'id', loss.value ->> 'line') FROM settings, json_each(settings.value) AS loss
     WHERE settings.key = 'background-loss:' || ?1 AND loss.value ->> 'retryFingerprint' IS NULL";
 
-/// The lines that a person reads of programs which used too much memory.
+/// The lines that a person reads of programs which used too much memory. A limit that is a share of what the machine has
+/// ended in a fraction of a byte.
 const ENDED: &str = "
-    SELECT payload FROM (SELECT id, payload FROM events WHERE thread_id = ?1 AND type = 'thread.memory'
+    SELECT json_replace(payload, '$.limitBytes', CAST(payload ->> 'limitBytes' AS INTEGER))
+    FROM (SELECT id, payload FROM events WHERE thread_id = ?1 AND type = 'thread.memory'
       ORDER BY id DESC LIMIT 100) ORDER BY id";
 
 /// Those of them that the agent has yet to hear.
