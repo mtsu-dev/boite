@@ -15,14 +15,17 @@ const OWN: [&str; 7] =
 /// this one was told, and with the limits of that service.
 pub fn apart() -> Option<Command> {
     let groups = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let own = service(&groups)?;
     let mut asks = Command::new("systemctl");
-    asks.args(["--user", "show", service(&groups)?, "--property=MemoryHigh,MemoryMax,CPUWeight"]).stderr(Stdio::null());
+    asks.args(["--user", "show", own, "--property=MemoryHigh,MemoryMax,CPUWeight"]).stderr(Stdio::null());
     let limits = String::from_utf8(asks.output().ok()?.stdout).ok()?;
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let mut starts = Command::new("systemd-run");
     starts.args(["--user", "--quiet", "--collect", "--same-dir", &format!("--unit=boite-host-{since}")]);
     // One process that the system ends for its memory is no reason to end all agents.
     starts.arg("--property=OOMPolicy=continue");
+    // With the machine both go down: that one first, which ends the agents itself and says so.
+    starts.arg(format!("--property=Before={own}"));
     let is_limit = |line: &&str| line.split_once('=').is_some_and(|(_, most)| most.parse::<u64>().is_ok());
     starts.args(limits.lines().filter(is_limit).map(|limit| format!("--property={limit}")));
     let is_name = |name: &String| name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_');
@@ -31,6 +34,21 @@ pub fn apart() -> Option<Command> {
     // Without the values, which others would read among its words.
     starts.args(names.map(|name| format!("--setenv={name}"))).arg("--");
     Some(starts)
+}
+
+/// Whether somebody stops the service this process is in, which hears the same as one that starts again.
+pub fn is_stopped() -> bool {
+    let jobs = |groups: String| {
+        let mut asks = Command::new("systemctl");
+        asks.args(["--user", "list-jobs", "--plain", "--no-legend", service(&groups)?]).stderr(Stdio::null());
+        String::from_utf8(asks.output().ok()?.stdout).ok()
+    };
+    fs::read_to_string("/proc/self/cgroup").ok().and_then(jobs).is_some_and(|jobs| is_stop(&jobs))
+}
+
+/// Whether the job of a service is to stop it: its number, its name, what it does and how far it is.
+fn is_stop(jobs: &str) -> bool {
+    jobs.lines().any(|job| job.split_whitespace().nth(2) == Some("stop"))
 }
 
 /// The service of the person that these groups are in. One of the system has no such person to ask.
@@ -55,5 +73,12 @@ mod tests {
         assert_eq!(is(""), None);
         assert_eq!(service("0::/system.slice/boite.service\n"), None);
         assert_eq!(service("0::/\n"), None);
+    }
+
+    #[test]
+    fn a_service_that_starts_again_is_not_stopped() {
+        assert!(is_stop("  412 boite.service stop running\n"));
+        assert!(!is_stop("412 boite.service restart running\n"));
+        assert!(!is_stop(""));
     }
 }

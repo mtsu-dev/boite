@@ -58,6 +58,21 @@ async fn the_next_prompt_tells_again_what_was_stopped_until_one_is_answered() {
 }
 
 #[tokio::test]
+async fn a_command_stays_one_for_an_agent_that_had_no_session_yet() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "Earlier request").await;
+    core.stop().await;
+    // As after a first message that was stopped before its agent said what the session is called.
+    let without = "UPDATE threads SET data = json_remove(data, '$.sessionId', '$.sessionResumeAt')";
+    assert_eq!(folder.journal().execute(without, []).unwrap(), 1);
+    let mut core = Core::reopen(&folder, thread).await;
+    assert_eq!(core.answer(thread, "/status").await, "/status");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn files_of_a_stopped_message_go_with_the_next_one() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;

@@ -161,9 +161,9 @@ Both work with every agent and keep running when you switch conversations or
 close the app. The bar above the box can pause, resume or remove them;
 removing one also stops the turn it is running.
 While a turn of a loop runs, the bar's Stop the turn and pause the loop
-button is its one stop; Escape does the same. Both go on through an update or
-a restart of Boite. After you closed Boite, or when it was stopped for more
-than an hour, press resume to continue. Archiving the conversation pauses
+button is its one stop; Escape does the same. After a
+restart of Boite, press resume to continue: the turn the restart cut does not
+go on by itself. Archiving the conversation pauses
 them. Undoing a loop's turns takes them off its count: a finished loop waits
 paused, ready to resume, and putting the turns back returns them.
 
@@ -198,9 +198,9 @@ left them, and Boite restores only the agent's own edits, including commits the
 agent made. A file that both the Git operation and another edit changed is left
 as it is, and a "Files left as they are" notice names it.
 
-Claude Code, Codex, Muse Code, pi and DeepSeek Harness can resume their saved
-sessions when the edit keeps a completed turn with its session history. Other
-edits carry the retained conversation into a new session.
+Claude Code, Codex and pi can resume their saved sessions when the edit keeps
+a completed turn with its session history. Other edits carry the retained
+conversation into a new session.
 
 To take back only the last exchange, type `/undo` in the empty box once the
 agent has finished and nothing is queued. Boite removes your last message and

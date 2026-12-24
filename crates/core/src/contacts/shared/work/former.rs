@@ -54,6 +54,12 @@ impl Former {
         self
     }
 
+    /// The job, and on which side of it this machine is.
+    pub fn name(&self) -> String {
+        let role = if self.role == Role::Host { "host" } else { "source" };
+        format!("{}/{role}", self.job.id)
+    }
+
     /// The conversations that it stands on here.
     pub fn threads(&self) -> impl Iterator<Item = ThreadId> {
         let source = self.job.source.thread_id.thread().filter(|_| self.role == Role::Source);
@@ -62,7 +68,7 @@ impl Former {
 
     pub fn take_over(self, tx: &mut Tx) -> Result<()> {
         let (is_here, mut job) = (self.role == Role::Host, self.job);
-        let told = self.notified.filter(|told| *told == hash(self.said)).map(|_| job.revision);
+        let mut told = self.notified.filter(|told| *told == hash(self.said)).map(|_| job.revision);
         // Its agent is held to that folder even if nothing else is known of whom it worked for.
         if let (true, Some(worker)) = (is_here, job.worker.as_ref().and_then(|worker| worker.thread_id.thread())) {
             let checkout = self.checkout_path.or(self.cwd);
@@ -75,6 +81,22 @@ impl Former {
         if let Some(status) = self.stopping.filter(|_| is_here && !job.status.is_over()) {
             (job.status, job.result, job.error) = (status, None, None);
             job.revision += 1;
+        }
+        if let Some(here) = tx.find::<Work>(job.id.clone())? {
+            let counts = match (here.is_here, is_here) {
+                // The machine that does it knows most.
+                (false, true) => true,
+                (true, false) => false,
+                (true, true) => job.status.is_over() || !here.job.status.is_over(),
+                (false, false) => job.revision >= here.job.revision,
+            };
+            if !counts {
+                return Ok(());
+            }
+            // The other side takes nothing with a count that it had.
+            if here.is_here && here.job != job {
+                (job.revision, told) = (job.revision.max(here.job.revision + 1), None);
+            }
         }
         let root = self.root_id.zip(self.account_id).filter(|_| is_here);
         let root = root.map(|(thread, account)| Root { thread, account });

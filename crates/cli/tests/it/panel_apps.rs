@@ -13,6 +13,8 @@ use api::{
     threads::{Archive, Thread},
 };
 use serde_json::{Value, json};
+use std::{fs, time::Duration};
+use tokio::time::sleep;
 
 async fn start(folder: &Folder, internet: &Internet) -> Core {
     let core = Core::start_with(folder, [("BOITE_WEB", internet.address.clone())]).await;
@@ -138,6 +140,27 @@ async fn a_source_shows_only_once_allowed_and_stays_true() {
         one.error.as_deref() == Some("unavailable") && one.value.is_none()
     })
     .await;
+    core.stop().await;
+}
+
+/// What cannot be read is tried again in its time, not as fast as the machine can.
+#[tokio::test]
+async fn a_damaged_app_does_not_keep_the_core_busy() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let core = start(&folder, &internet).await;
+    let own = core.thread(&folder).await;
+    let app = core.ask::<Create>(clock(&own)).await;
+    write(own.cwd.as_ref(), "items.json", "[1]");
+    let asked = core.ask::<Ask>(of(&own, &app, json!({ "spec": { "kind": "file", "path": "items.json" } }))).await;
+    core.ask::<Allow>(of(&own, &app, json!({ "sourceId": asked.sources[0].id }))).await;
+    let is_read = async || core.ask::<Read>(of(&own, &app, json!({}))).await.sources[0].value.is_some();
+    soon("it is read", is_read).await;
+    folder.journal().execute("UPDATE panel_apps SET sources = '['", []).unwrap();
+    let log = folder.data().join("logs/core.ndjson");
+    let failed = || fs::read_to_string(&log).unwrap().matches("the panel apps: ").count();
+    soon("nobody can read it any more", async || failed() > 0).await;
+    sleep(Duration::from_millis(500)).await;
+    assert!(failed() < 4, "{}", failed());
     core.stop().await;
 }
 

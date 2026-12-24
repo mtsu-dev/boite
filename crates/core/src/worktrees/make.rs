@@ -20,7 +20,7 @@ use super::{
     CHECKOUT,
     base::{commit, newest},
     gate, listed,
-    undo::{take_back, undo},
+    undo::{self, take_back, undo},
 };
 
 /// The longest branch name a person may choose.
@@ -338,6 +338,13 @@ fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<From>> {
     Ok(folder.map(From::Folder))
 }
 
+/// Says what a worktree starts from before git makes it: this core may end first, and what its agent leaves there is
+/// counted from here.
+fn will_start(app: &'static App, thread: &Thread, commit: &str) -> Result<()> {
+    let start = Start { commit: commit.into(), fallback: None, diverged: None };
+    app.write(|tx| tx.edit(thread.id, |thread: &mut Thread| thread.worktree_start = Some(start))).map(drop)
+}
+
 /// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the
 /// branch is new, and `None` when it cannot.
 pub(super) async fn back(
@@ -348,14 +355,22 @@ pub(super) async fn back(
     let (Some(project), Some(branch)) = (project, &thread.branch) else { return Ok(None) };
     let _alone = gate(app, &project.path).await;
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
-    if Path::new(&thread.cwd).is_dir() {
-        // It was on its way out, and came back.
-        return Ok(Some(None));
+    let folder = Path::new(&thread.cwd);
+    let was_part = undo::is_part(folder);
+    let is_part = was_part && undo::stays_part(folder).await;
+    let known = commit(&git, &format!("refs/heads/{branch}")).await.ok().flatten();
+    let is_new = thread.worktree_removed.as_ref().map_or(thread.worktree_start.is_none(), |gone| gone.branch_deleted);
+    // Made with that part of a worktree, the branch has nothing of its own yet.
+    let mut start = if was_part && is_new { known.clone() } else { None };
+    if is_part {
+        undo::clear(&git, &thread.cwd).await?;
+    } else if folder.is_dir() {
+        // It was on its way out, and came back, or git had the rest.
+        return Ok(Some(start));
     }
-    let exists = matches!(commit(&git, &format!("refs/heads/{branch}")).await, Ok(Some(_)));
-    let mut args = vec!["worktree", "add", "--force"];
-    let mut start = None;
-    if exists {
+    // One that outlives its core has nobody to talk to, and would fail as it tries.
+    let mut args = vec!["worktree", "add", "--quiet", "--force"];
+    if known.is_some() {
         args.extend([&*thread.cwd, branch]);
     } else if let Some(from) = app.read(|view| base(view, project, thread))? {
         let from = match (app.read(|view| contacts::base(view, thread.id))?, from) {
@@ -364,10 +379,12 @@ pub(super) async fn back(
         };
         let Some(from) = from else { return Ok(None) };
         let head = start.insert(from);
+        will_start(app, thread, head)?;
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.
         let head = start.insert(from_remote(app, &git, project).await?.commit);
+        will_start(app, thread, head)?;
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else {
         return Ok(None);

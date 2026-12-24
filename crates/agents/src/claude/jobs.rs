@@ -25,6 +25,8 @@ impl Claude {
     /// All of them, as it says itself.
     pub(super) fn lists_jobs(&mut self, input: &Value, out: &mut Out) {
         self.jobs = Jobs { known: list(&input["session_crons"]).cloned().collect(), ..Jobs::default() };
+        // A wake that is not listed any more came, or was taken back.
+        self.wakes.retain(|wake| self.jobs.known.iter().any(|job| is_of(job, wake)));
         self.tells_jobs(out);
     }
 
@@ -49,16 +51,15 @@ impl Claude {
     }
 
     fn tells_jobs(&self, out: &mut Out) {
-        let jobs = self.jobs.known.iter().filter(|job| !self.is_wake(job));
+        let jobs = self.jobs.known.iter().filter(|job| !self.wakes.iter().any(|wake| is_of(job, wake)));
         out.event(Event::Jobs(jobs.filter_map(|job| string(&job["prompt"])).collect()));
     }
+}
 
-    /// Whether it is a call of `ScheduleWakeup`, for which the core has a timer. The program cuts its prompt when it is
-    /// long, and says how much is left out.
-    fn is_wake(&self, job: &Value) -> bool {
-        let prompt = words(&job["prompt"]);
-        let start = prompt.rsplit_once("\u{2026} [+").map_or(prompt, |(start, _)| start);
-        job["recurring"] != true
-            && self.wakes.iter().any(|wake| wake == prompt || (start != prompt && wake.starts_with(start)))
-    }
+/// Whether a job is that call of `ScheduleWakeup`, for which the core has a timer. The program cuts its prompt when it is
+/// long, and says how much is left out.
+fn is_of(job: &Value, wake: &str) -> bool {
+    let prompt = words(&job["prompt"]);
+    let start = prompt.rsplit_once("\u{2026} [+").map_or(prompt, |(start, _)| start);
+    job["recurring"] != true && (wake == prompt || (start != prompt && wake.starts_with(start)))
 }

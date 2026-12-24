@@ -4,6 +4,7 @@ mod awake;
 mod changes;
 pub mod computer;
 pub mod desktop;
+mod drive;
 mod files;
 mod firewall;
 mod frames;
@@ -23,39 +24,34 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
+pub use drive::drive;
 pub use files::{
-    documents, hold, identity, identity_of, is_at, is_held, is_only_name, new_file, open_file, open_up, real, stamp,
+    documents, hold, identity, identity_of, is_at, is_held, is_only_name, is_worked_in, new_file, open_file, open_up,
+    real, stamp,
 };
 pub use firewall::{Firewall, adapters};
 pub use git::git;
 pub use group::{Group, METERS, Orphans, Table, traffic};
 pub use keeper::Keeper;
 pub use look::{look, look_at, make_file, open_itself};
-pub use machine::room;
+pub use machine::{hostname, room};
 pub use processes::{FOLLOWS, end_process, programs};
 pub use sandbox::{Walls, place};
 pub use screen::{Screen, conpty, open};
 pub use shell::{sandbox_path, shell};
 pub use tree::Tree;
 
-use super::{Driven, short_name};
+use super::{Wish, short_name};
 use crate::frame::Exit;
 use anyhow::{Context, Result};
 use std::{
     env,
     ffi::OsString,
-    fs,
-    future::Future as _,
-    io,
-    os::windows::{
-        io::{AsHandle, AsRawHandle},
-        process::CommandExt,
-    },
+    fs, io,
+    os::windows::{io::AsHandle, process::CommandExt},
     path::{Path, PathBuf},
-    pin::pin,
     process::{ExitStatus, Stdio},
     ptr::null_mut,
-    task::{self, Poll, Waker},
     time::UNIX_EPOCH,
 };
 use tokio::{
@@ -160,17 +156,17 @@ pub fn compared(path: &str) -> String {
     path.to_lowercase()
 }
 
-/// Waits until this process is asked to end. Whether that is the wish of a person, at its console or by closing it, and
-/// not of the machine, which goes off.
-pub async fn told_to_end() -> bool {
+/// Waits until this process is asked to end: by a person at its console, who may close that, or by a machine that goes
+/// off.
+pub async fn told_to_end() -> Wish {
     let heard = "a console can be heard";
     let (mut machine, mut console) = (ctrl_shutdown().expect(heard), ctrl_close().expect(heard));
     let (mut key, mut other) = (ctrl_c().expect(heard), ctrl_break().expect(heard));
     tokio::select! {
-        _ = machine.recv() => false,
-        _ = console.recv() => true,
-        _ = key.recv() => true,
-        _ = other.recv() => true,
+        _ = machine.recv() => Wish::Restart,
+        _ = console.recv() => Wish::Close,
+        _ = key.recv() => Wish::Close,
+        _ = other.recv() => Wish::Close,
     }
 }
 
@@ -287,30 +283,6 @@ fn instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
     }
 }
 
-/// Starts a browser, which is told the numbers of the two handles it inherits.
-pub fn drive(mut command: Command) -> io::Result<Driven> {
-    let ((to, orders), (from, answers)) = (inherited()?, inherited()?);
-    let (reads, writes) = (orders.as_raw_handle() as usize, answers.as_raw_handle() as usize);
-    command.arg(format!("--remote-debugging-io-pipes={reads},{writes}"));
-    let (child, group) = Group::spawn(&mut command, None)?;
-    Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
-}
-
-/// A pipe of which a child has the other end.
-fn inherited() -> io::Result<(NamedPipeServer, fs::File)> {
-    let name = format!(r"\\.\pipe\boite-browser-{:016x}", getrandom::u64().map_err(io::Error::other)?);
-    let ours = instance(&name, true)?;
-    let theirs = fs::File::options().read(true).write(true).open(&name)?;
-    // SAFETY: the handle is open.
-    checked(unsafe { SetHandleInformation(theirs.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
-    // The other end is there already. Until ours asks, it neither reads nor writes.
-    let met = pin!(ours.connect()).poll(&mut task::Context::from_waker(Waker::noop()));
-    match met {
-        Poll::Ready(met) => met.map(|()| (ours, theirs)),
-        Poll::Pending => Err(io::ErrorKind::NotConnected.into()),
-    }
-}
-
 /// Only a Mac plays an iPhone.
 pub const SIMULATORS: bool = false;
 
@@ -370,14 +342,14 @@ pub fn own_output() {
 }
 
 /// Starts the host so that nothing ends it with the core: no console, no pipe back, and out of the job the core may be
-/// in, where that job allows it.
-pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+/// in, where that job allows it. Gives its process.
+pub fn detached(program: &Path, dir: &Path) -> io::Result<Option<std::process::Child>> {
     let own = copy(program, &dir.join("host"));
     let start = |flags| {
         let log = fs::File::create(dir.join("host.log"))?;
         let mut command = std::process::Command::new(own.as_deref().unwrap_or(program));
         command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
-        command.creation_flags(flags).spawn().map(drop)
+        command.creation_flags(flags).spawn().map(Some)
     };
     let alone = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
     start(alone | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(alone))

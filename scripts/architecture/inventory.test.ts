@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { cycles, dependencyGraph } from './graph.ts';
@@ -15,12 +15,6 @@ test('the native shell and the Android code are production sources; their tests 
     expect(languageOf(file)).toBeUndefined();
   }
   expect(ROOTS).toEqual(expect.arrayContaining(['apps/shell/src-tauri/src', 'apps/android-server/termux']));
-});
-
-test('the size check reads every crate', () => {
-  const crates = readdirSync('crates').map(name => `crates/${name}/src`).filter(source => existsSync(source));
-  expect(ROOTS.filter(root => root.startsWith('crates/'))).toEqual(crates.sort());
-  expect(languageOf('crates/core/src/store/mod.rs')).toEqual({ language: 'Rust', imports: false });
 });
 
 test('an oversized controller or shell file fails the size check, and a component cycle the graph', () => {

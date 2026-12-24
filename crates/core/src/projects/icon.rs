@@ -68,11 +68,14 @@ async fn look(app: &'static App, id: ProjectId) -> Result<Project> {
 
 /// The projects that have none are looked at once a run, after somebody read the list.
 pub fn sweep(app: &'static App) -> Result<()> {
-    if app.disks.swept.swap(true, Ordering::Relaxed) {
+    if app.disks.swept.load(Ordering::Relaxed) {
         return Ok(());
     }
     let none = "SELECT id FROM projects WHERE data ->> 'icon' IS NULL AND data ->> 'kind' IS NULL ORDER BY rowid";
-    look_later(app, app.read(|view| view.all(none, [], |row| row.get(0)))?);
+    let projects = app.read(|view| view.all(none, [], |row| row.get(0)))?;
+    if !app.disks.swept.swap(true, Ordering::Relaxed) {
+        look_later(app, projects);
+    }
     Ok(())
 }
 

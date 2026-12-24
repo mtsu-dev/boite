@@ -8,7 +8,7 @@ use crate::{
     core::{Core, Folder},
     devices::hex,
 };
-use api::{Empty, accounts, devices, incidents, projects, settings, todos};
+use api::{Empty, Time, accounts, devices, incidents, projects, settings, todos};
 use client::Client;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ const HERE: &str = "prj_00000000000000000001";
 
 impl Before {
     /// Opened again as somebody went back to it. A setting that changes there leaves no event.
-    fn reopened(folder: &Folder) -> Self {
+    pub(super) fn reopened(folder: &Folder) -> Self {
         let folder = folder.data();
         let db = Connection::open(folder.join("journal.db")).unwrap();
         Self { folder, db }
@@ -28,8 +28,14 @@ impl Before {
         self.db.execute(sql, params![session(number), hex(token(number).as_bytes())]).unwrap();
     }
 
-    fn change(&self, key: &str, value: &Value) {
+    pub(super) fn change(&self, key: &str, value: &Value) {
         self.db.execute("REPLACE INTO settings VALUES (?1, ?2)", params![key, value.to_string()]).unwrap();
+    }
+
+    /// It ran again, whether or not anybody changed something.
+    pub(super) fn ran(&self) {
+        let sql = "INSERT INTO events (ts, type, version, payload) VALUES (?1, 'x', 1, '{}')";
+        self.db.execute(sql, [Time::now().0 - MINUTE]).unwrap();
     }
 
     fn project(&self, number: i64, name: &str) {
@@ -139,8 +145,7 @@ async fn what_was_changed_there_comes_and_the_rest_stays_as_it_is_here() {
         assert_eq!(listed, known);
         core.ask::<settings::Set>(json!({ "shortAnswers": false })).await;
         core.stop().await;
-        let ran = "INSERT INTO events (ts, type, version, payload) VALUES (?1, 'x', 1, '{}')";
-        Before::reopened(&folder).db.execute(ran, [api::Time::now().0 - MINUTE]).unwrap();
+        Before::reopened(&folder).ran();
     }
 }
 
@@ -177,7 +182,9 @@ async fn the_projects_and_the_accounts_are_those_that_were_left_there() {
     assert_eq!(listed, [("Named here", None), ("gone", None), ("new", Some("other"))]);
     assert_eq!(json!(core.call::<projects::Categories>(Empty {}).await), groups);
     assert!(core.threads().await.iter().all(|one| one.id != thread), "it went with its project");
-    let labels = core.call::<accounts::List>(Empty {}).await.into_iter().map(|one| one.label).collect::<Vec<_>>();
-    assert_eq!(labels, ["First", "Third"]);
+    let mut accounts = core.call::<accounts::List>(Empty {}).await;
+    // Each agent that this machine happens to have brings one of its own.
+    accounts.retain(|one| one.provider_id == "echo");
+    assert_eq!(accounts.iter().map(|one| one.label.as_str()).collect::<Vec<_>>(), ["First", "Third"]);
     core.stop().await;
 }

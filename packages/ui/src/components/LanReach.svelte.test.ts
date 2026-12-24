@@ -75,7 +75,7 @@ test('a core the desktop app did not start keeps the manual hint and no button',
   card(false);
   await settle();
   expect(document.querySelector('[data-testid=lan-reach-button]')).toBeNull();
-  expect(document.querySelector('[data-testid=lan-reach]')?.textContent).toContain(strings.group.lanHint);
+  expect(document.querySelector('[data-testid=lan-reach]')?.textContent).toContain('restarted');
 });
 
 test('isLoopback names the links that only reach the computer opening them', () => {

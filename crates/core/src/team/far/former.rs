@@ -56,12 +56,18 @@ pub struct Parent {
 /// gone for good.
 pub fn stopped(tx: &mut Tx, machine: &str, stop: Stop) -> Result<()> {
     let Stop { parent_id: parent, child_id: child, seq, silent, retire, .. } = stop;
-    let stop = match super::of(tx, parent, child)?.and_then(|before| before.stop) {
+    let before = super::of(tx, parent, child)?;
+    let stop = match before.as_ref().and_then(|before| before.stop) {
         Some(before) => {
             Halt { seq: seq.max(before.seq), silent: silent && before.silent, retire: retire || before.retire }
         }
         None => Halt { seq, silent, retire },
     };
+    // One that is known here since the last look goes on under its name.
+    if let Some(before) = before {
+        tx.put(&Away { seq: stop.seq.max(before.seq), stop: Some(stop), ..before })?;
+        return group::call(tx, machine);
+    }
     tx.put(&Away {
         id: format!("{parent}:{child}"),
         parent,

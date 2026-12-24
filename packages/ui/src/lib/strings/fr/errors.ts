@@ -15,7 +15,7 @@ export const fr: Translation = {
     coreRetrying: 'Boite réessaie tout seul.',
     coreUnresponsive: 'Boite ne répond plus sur cet ordinateur.',
     forceCoreRestart: 'Forcer le redémarrage',
-    forceCoreRestartBody: 'Boite va relancer le moteur local. Les agents et les terminaux continuent pendant ce temps.',
+    forceCoreRestartBody: 'Boite va relancer le moteur local et interrompre les tours en cours. Il reprendra les tours qu’il peut récupérer.',
     connect: 'Connexion au cœur impossible.',
     clipboard: 'Le presse-papiers a refusé le texte.',
     revoked: "Cet appareil a été retiré du groupe. Rajoutez-le avec un nouveau code depuis l'une de vos machines.",

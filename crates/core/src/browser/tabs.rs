@@ -6,7 +6,7 @@ use crate::{
     error::{Result, refuse},
     token,
 };
-use ::browser::{Tab, Take};
+use ::browser::{Room, Tab, Take};
 use api::{
     QuestionId, ThreadId,
     browser::{self, Changed, Stuck},
@@ -28,7 +28,7 @@ pub struct Conversation {
     pub tabs: Vec<Held>,
     pub active: Option<String>,
     /// The page a script of the agent runs in, which nobody sees.
-    pub script: Option<Arc<Tab>>,
+    pub script: Option<Arc<Room>>,
     /// One command after the other, as they came.
     pub turn: Arc<tokio::sync::Mutex<()>>,
     pub running: Option<Arc<Running>>,

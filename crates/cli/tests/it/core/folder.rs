@@ -152,10 +152,12 @@ impl Drop for Folder {
     }
 }
 
-/// Git as a person who set nothing up has it.
+/// Git as a person who set nothing up has it. It tidies nothing behind the test, which would find files that go again.
 pub fn git(folder: &Path, args: &[&str]) -> String {
     let identity = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-c", "init.defaultBranch=main"];
-    let output = Command::new("git").current_dir(folder).args(identity).args(args).output().unwrap();
+    let mut git = Command::new("git");
+    git.current_dir(folder).args(identity).args(["-c", "maintenance.auto=false"]);
+    let output = git.args(args).output().unwrap();
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
@@ -182,4 +184,15 @@ pub fn repository(folder: &Folder) -> PathBuf {
     git(&project, &["add", "."]);
     git(&project, &["commit", "-q", "-m", "first"]);
     project
+}
+
+/// Has the next checkout of a repository take that many seconds, and those after it as long as they do. Gives a file
+/// that is there once that one has begun.
+pub fn slow_checkout(project: &Path, seconds: u32) -> PathBuf {
+    let begun = project.with_file_name("a checkout has begun");
+    let at = begun.to_string_lossy().replace('\\', "/");
+    write(project, ".git/info/attributes", "main.rs filter=slow\n");
+    let does = format!("test -e '{at}' || {{ : > '{at}'; sleep {seconds}; }}; cat");
+    git(project, &["config", "filter.slow.smudge", &does]);
+    begun
 }

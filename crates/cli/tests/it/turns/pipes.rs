@@ -59,10 +59,15 @@ while read -r line; do
     esac
 done"#;
 
+/// Puts it there, as `piper`.
+pub fn install(folder: &Folder, way: &str) {
+    let file = [json!({ "kind": "file", "value": script(&folder.path().join("piper"), AGENT) })];
+    describe(folder, "piper", json!(file), json!({ "protocol": way }));
+}
+
 async fn open(way: &str) -> (Folder, Core, ThreadId) {
     let folder = Folder::new();
-    let file = [json!({ "kind": "file", "value": script(&folder.path().join("piper"), AGENT) })];
-    describe(&folder, "piper", json!(file), json!({ "protocol": way }));
+    install(&folder, way);
     let core = Core::start(&folder).await;
     core.keep_agents().await;
     let thread = core.thread_with(&folder, "piper").await.id;

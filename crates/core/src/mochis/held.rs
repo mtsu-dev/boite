@@ -103,7 +103,14 @@ pub fn release(tx: &mut Tx, mochi: &Mochi) -> Result<bool> {
     if Held::of(tx, thread)?.0.is_empty() {
         return Ok(false);
     }
-    if threads::is_busy(tx, thread)? || why(tx, mochi)?.is_some() {
+    if threads::is_busy(tx, thread)? {
+        return Ok(true);
+    }
+    if let Some((.., until)) = why(tx, mochi)? {
+        // What holds it now may be another thing than what held it first.
+        if let Some(until) = until {
+            timers::set(tx, &Timer::Facts(mochi.profile.id), until)?;
+        }
         return Ok(true);
     }
     Held::forget(tx, thread)?;

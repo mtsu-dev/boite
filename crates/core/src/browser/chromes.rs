@@ -255,7 +255,7 @@ impl App {
                         }
                         thread.into_iter().for_each(|thread| self.lull(thread, tab.clone()));
                     }
-                    // One too many, or that of a script, which nobody would see.
+                    // One too many.
                     None => drop(tokio::spawn(async move { tab.close().await })),
                 }
                 thread

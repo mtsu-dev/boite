@@ -33,11 +33,12 @@ its own, and the desktop split comes back on a wider screen.
 
 ## Where the shell runs
 
-The shell runs in the host, in a pseudo-terminal (ConPTY on Windows), so it
-survives a restart or an update of the core; `BOITE_KEEPER=0` turns that off. The UI
-draws it with xterm.js, which loads the first time a terminal opens, never at
-startup. In the TypeScript core the shell is a process of the core, from Bun's
-`Bun.spawn({ terminal })`, or of the [keeper](keeper.md) on Linux and macOS.
+The shell is a process of the core, in a pseudo-terminal from Bun's
+`Bun.spawn({ terminal })` (ConPTY on Windows), and the UI draws it with
+xterm.js. xterm loads the first time a terminal opens, never at startup.
+On Linux and macOS a thread's shell runs under the [keeper](keeper.md)
+instead and survives a restart or an update of the core; `BOITE_KEEPER=0`
+turns that off, and a keeper that does not start leaves the shell in the core.
 
 - `terminals.open` starts a shell of the thread at the client's size, or attaches
   to the one already running and resizes it. The answer carries the last

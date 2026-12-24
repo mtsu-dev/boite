@@ -118,8 +118,16 @@ async fn a_closed_terminal_takes_what_it_started_with_it() {
     }
 
     write(&core, shell.id, TYPED.deaf).await;
-    let text = until(&mut core, ".\r\n").await;
-    let pid = text.rsplit("pid=").next().unwrap().split('.').next().unwrap().trim().parse().unwrap();
+    // On Windows that process prints there too, and may do so before the line of its number ends.
+    let (mut text, mut pid) = (String::new(), None);
+    core.hear::<Printed>(|event| {
+        text += &event.data;
+        let mut numbers = text.split("pid=").filter_map(|after| after.split_once([' ', '.']));
+        pid = numbers.find_map(|(number, _)| number.parse().ok());
+        pid.is_some()
+    })
+    .await;
+    let pid = pid.unwrap();
     assert!(runs(pid));
     core.call::<terminals::Close>(TerminalParams { id: shell.id }).await;
     assert!(!runs(pid), "{pid} is still there");

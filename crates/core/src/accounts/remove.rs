@@ -35,7 +35,7 @@ pub async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
         }
         forget(tx, &account)?;
         // An idle agent still has the login.
-        turns::let_go(tx, "providerId", &account.provider_id)?;
+        turns::let_go(tx, "accountId", &id.to_string())?;
         Ok(is_linked)
     })?;
     if is_linked {

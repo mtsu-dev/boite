@@ -6,6 +6,7 @@
 
 use super::{
     CHECKOUT, KEPT,
+    base::commit,
     emptied::{Leftovers, clear},
     gate, key,
     listed::{self, Listed},
@@ -16,7 +17,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     git::Git,
 };
-use api::{ThreadId, Time, projects::Project, worktrees::Recovery};
+use api::{ThreadId, Time, projects::Project, threads::Thread, worktrees::Recovery};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -81,6 +82,8 @@ pub(super) async fn remove(app: &'static App, it: &Settled<'_>, late: impl Fn() 
     late()?;
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
     let (own, aside) = aside(&one.path)?;
+    // An empty one is of a core that ended before git moved anything.
+    let _ = fs::remove_dir(&own);
     fs::create_dir(&own).map_err(|error| match error.kind() {
         io::ErrorKind::AlreadyExists => {
             Error::Refused(format!("an interrupted removal of {} still needs recovery", one.path))
@@ -229,6 +232,34 @@ pub(super) async fn resume(app: &'static App, project: &Project, all: &[Listed])
         any = true;
     }
     Ok(any)
+}
+
+/// Goes on with the removal of a worktree that left nothing, if its folder is not there and a core ended in the middle.
+/// Gives the worktree once it is gone, with its branch.
+pub(super) async fn over(app: &'static App, project: &Project, thread: &Thread, start: &str) -> Result<Option<Listed>> {
+    let path = &thread.cwd;
+    let Some(branch) = thread.branch.as_ref().filter(|_| !Path::new(path).exists()) else { return Ok(None) };
+    let _alone = gate(app, &project.path).await;
+    resume(app, project, &listed::read(&project.path).await?).await?;
+    let all = listed::read(&project.path).await?;
+    if Path::new(path).exists() || all.iter().any(|one| one.branch.as_ref() == Some(branch)) {
+        return Ok(None);
+    }
+    let (git, own) = (Git::at(&project.path), format!("refs/heads/{branch}"));
+    let is_gone = match commit(&git, &own).await? {
+        // One with commits is told as it is.
+        Some(at) => at == start && git.ask(["update-ref", "-d", &own, start]).await?.is_some(),
+        None => true,
+    };
+    let one = || Listed {
+        path: path.clone(),
+        key: key(path),
+        head: None,
+        branch: Some(branch.clone()),
+        locked: None,
+        is_main: false,
+    };
+    Ok(is_gone.then(one))
 }
 
 /// What came late in the worktrees that are kept in a folder.

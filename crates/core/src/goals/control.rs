@@ -9,7 +9,7 @@ use crate::{
     turns,
 };
 use api::{
-    Time,
+    ThreadId, Time,
     activity::{
         Activity, ActivityKind, ActivityTurn, Control, ControlParams, Controls, Course, CourseStatus, Goal, Loop,
         NewGoal, NewLoop, SetActivityParams,
@@ -52,12 +52,16 @@ pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) ->
         tx.put_document(&written_for(kind, id), &choice)?;
     }
     save(tx, id, now)?;
-    if new.contains(&true) && turns::is_after_error(tx, &thread)? {
-        // It comes next, not another try at what failed.
-        turns::give_up(tx, id)?;
+    if new.contains(&true) {
+        comes_next(tx, id)?;
     }
     due(tx, id)?;
     activity(tx, id)
+}
+
+/// A person set it going: it comes next, not another try at what failed.
+fn comes_next(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    if turns::is_after_error(tx, &tx.get(id)?)? { turns::give_up(tx, id) } else { Ok(()) }
 }
 
 fn new_goal(NewGoal { objective, only_if_missing, review }: NewGoal, has_one: bool) -> Result<Goal> {
@@ -138,6 +142,9 @@ pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: Contr
     }
     if action == Control::Remove {
         turns::stop_own(tx, id, ActivityTurn { kind, iteration })?;
+    }
+    if action == Control::Resume {
+        comes_next(tx, id)?;
     }
     due(tx, id)?;
     activity(tx, id)

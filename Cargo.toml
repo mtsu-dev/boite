@@ -75,14 +75,3 @@ opt-level = 2
 codegen-units = 1
 lto = "thin"
 strip = "debuginfo"
-
-# For the packages that nobody installs: a fifth of the time (docs/internals/ci.md#build-cost).
-[profile.quick]
-inherits = "release"
-codegen-units = 16
-lto = "off"
-opt-level = 0
-strip = "symbols"
-
-[profile.quick.package."*"]
-opt-level = 1

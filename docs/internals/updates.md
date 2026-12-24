@@ -73,10 +73,10 @@ and no machine waits for another:
    the card's last check installs in place of the one it showed
    ([server](server.md#updating-from-the-app)).
 3. The release installs once no agent updater runs: the restart cannot cut a
-   half-written agent install. Nothing else is waited for: the turns, the
-   terminals and the commands go on in the host while the core is replaced
+   half-written agent install. Any other work hands off at once: running turns
+   end their tool call, 30 seconds at most, and resume after the restart
    ([server](server.md#updating-from-the-app)). An agent update that still
-   waits for a turn, which can take hours, goes to the next core, which runs
+   waits for a turn, which can take hours, hands off too: the next core runs
    it before those turns go on ([agent updates](agent-updates.md#restarts)).
 
 This computer's app downloads at the same moment and never restarts by
@@ -117,8 +117,7 @@ its core:
 3. The window checks the version against its own offer, downloads it if
    needed and installs it with no dialog there: the owner's click on the other
    machine is the consent. It shows a short notice first. The shell then does
-   what [an install here does](#download-and-restart) and relaunches on the new
-   version.
+   the restart handoff below and relaunches on the new version.
 
 The row follows the window's download, then Restarting while that PC is out of
 reach. A window that closes to install keeps its last report on the core, so
@@ -152,9 +151,9 @@ policy permits automatic installation and both conditions hold:
   be in use even with nothing running, and its restart would take it away. It
   is checked again right before the core is asked, so a window restored from
   the tray while the install waited calls it off;
-- a running core grants `POST /shutdown-if-idle`, asked once. It refuses while a
-  turn runs or waits to, an agent left something running, a side question is open
-  or an agent's program is being updated.
+- a running core grants `POST /shutdown-if-idle`, asked once. No turn,
+  queued execution, RPC, peer request, tracked process or provider background
+  work can be in flight. A quiet update never asks for a turn handoff.
 
 On Linux and macOS the shell takes `core.lock` after an acknowledged stop
 and holds it through installation, until restart or failure. It writes
@@ -203,14 +202,11 @@ title bar inside the window never shows the app's name: its room goes to the
 project, the thread or settings.
 
 A release is offered only when it reads the journal this build left on disk.
-Each `latest.json` carries `journal_schema`, which
-`scripts/ci/updater-manifest.ts` reads in the sources, and the shell's `build.rs`
-compiles the same number in. For the Rust core it is 1000 and the number of steps
-of `crates/core/src/store/mod.rs`; for the TypeScript core it was the
-`SCHEMA_VERSION` of `packages/core/src/journal/schema.ts`, 55 at the end. So a build of
-the TypeScript core is never offered to data that the Rust core has taken over. A
-release whose schema is lower answers the check with the `blocked` phase: the card
-names it and offers nothing, and it is not reported to other machines. A manifest without
+Each `latest.json` carries `journal_schema`, the `SCHEMA_VERSION` of
+`packages/core/src/journal/schema.ts` that `scripts/ci/updater-manifest.ts`
+reads; the shell's `build.rs` compiles the same line in. A release whose schema
+is lower answers the check with the `blocked` phase: the card names it and
+offers nothing, and it is not reported to other machines. A manifest without
 the field is trusted only for v0.1.0, which writes schema 50; nightlies before
 the field wrote 49 or 50, so one of them is never offered to data of schema 50.
 The channel stays chosen, so the first release that reads the data is offered
@@ -220,9 +216,10 @@ its server core keeps a stored channel, so a server moved off Nightly may instal
 it by itself ([update channel](server.md#update-channel)).
 
 Keep a backup before trying nightlies: the check covers the journal, not every
-file a nightly may write. A core refuses a journal of a newer Boite: it says so
-on stderr, leaves the file untouched and exits with code 1. Going back to a
-TypeScript core by hand is [going back](rust.md#going-back). The
+file a nightly may write. Boite refuses a journal schema it
+cannot read: the core names the file and both schema versions on stderr, leaves
+the file untouched and exits with code 1. Cores built before this check open a
+newer journal anyway, so restore the backup before going back to one. The
 separate `build:shell:dev` build still uses `com.boite.two.dev` and `boite2-dev`, and does not receive these updates. Older manually built
 nightlies using that development identifier remain separate; their data is not
 silently moved.
@@ -279,8 +276,8 @@ the notice adds the blocked text and that the move ends with the next Release.
 **The install.** A moved app whose build is still a nightly installs the
 Release without asking: `appUpdater.finishMove()` checks Release at once,
 downloads what it finds and calls `install`, at start and on each tick of the
-timer, whatever `autoInstallUpdates` says. It waits for an agent's updater, as
-[any install](#download-and-restart) does. A Release that is absent or
+timer, whatever `autoInstallUpdates` says. The usual wait of the
+[restart handoff](restart-handoff.md) applies. A Release that is absent or
 `blocked` installs nothing, and the notice stays unseen so the Release that
 starts shows it. An owner back on Nightly by choice is left alone. The Android
 app only opens an APK, so it keeps its Update button.
@@ -352,12 +349,9 @@ before handing those bytes to Tauri's installer.
 
 Installing requires a click and an in-app confirmation. Boite does not wait
 for the threads to finish. The shell sends the owner-authenticated
-`POST /shutdown-for-update` with the expected core PID. The core ends at once and
-its host stays with the agents, terminals and commands: the new core goes on with
-them where the last one stopped ([closing and restart](architecture.md#closing-and-restart)).
-No turn is cut, unless the release changed how a core speaks to its host
-(`VERSION` in `crates/host/src/frame.rs`): the new core then ends the old host with
-all it runs, and takes the turns up again with new agents.
+`POST /shutdown-for-update` with the expected core PID. The [restart handoff](restart-handoff.md) gives
+active tool calls up to 30 seconds before stopping. The new core resumes those
+threads and queued turns.
 
 While an agent's updater runs, the core answers 409 and keeps running: the
 shell asks again every 250 ms, and Cancel still works. An accepted request
@@ -366,15 +360,12 @@ seconds for the core to exit and never force-kills it for an update. No
 installer runs if the request is refused or the exit
 cannot be confirmed. The shell holds reconnects until installation takes over,
 so the window cannot relaunch the old executable. An installation failure
-releases that hold; the core then starts again and goes on with the threads as it
+releases that hold; the core then starts again and resumes the threads as it
 would after the update. The desktop updater never installs on another
 machine by itself: another PC's app installs through that PC's own window
 ([the desktop app of another PC](#the-desktop-app-of-another-pc)).
 
-An installed TypeScript core that updates to this one still hands its turns off:
-it gives active tool calls up to 30 seconds, stops them, and the next core resumes
-them ([restart handoff](restart-handoff.md)). One released before that handoff
-answers 404 to the request. The shell then
+A core released before the handoff answers 404 to that request. The shell then
 falls back to the earlier rule, once, for that update: it polls
 `POST /shutdown-if-idle` and the core refuses while a turn, queued execution,
 RPC, signed peer request or tracked process is active, or while a provider
@@ -401,19 +392,21 @@ are left alone. The program of the Rust core is also the command line of its
 agents and what listens to a dictation: a process of that file whose first
 argument is a word other than `core` is no core. It never holds an installation
 back; once the core is gone it has ten seconds to end, then it is ended, since
-it holds the file. Accepting the interactive prompt authorizes the stop of an
-update, which leaves the agents of a Rust core at work. The installer verifies the
-expected PID in the reply and gives the core up to 60 seconds to exit. Silent and passive installations, and
+it holds the file. Accepting the interactive prompt authorizes a restart handoff
+for the resident core. The installer verifies the expected PID in the reply and
+gives the core up to 60 seconds to exit. Silent and passive installations, and
 cores without handoff support, require idle admission with a 15-second exit
 deadline. Installation aborts before replacing files if admission or exit
-cannot be confirmed. Explicit uninstall still requests ordinary shutdown, which
-ends the agents too, and ends any core of that install left after 15 seconds. Boite
-Dev's core runs another file and is left alone. The stop script opens no window. Once the core
+cannot be confirmed. Explicit uninstall still requests ordinary shutdown and
+ends any core of that install left after 15 seconds. Boite Dev's core runs
+another file and is left alone. The stop script opens no window. Once the core
 is stopped, the install hook removes the install's `core/` and `ui/`
 directories before the copy, and the uninstall hook removes them as well, so
 no earlier build's hashed chunks remain ([releasing](releasing.md#what-the-installer-holds)).
-The host of the agents and their terminals, which outlives the core, runs from a
-copy in the data folder, so the installer finds nothing of the install in use.
+[The Rust core](rust.md#the-next-boite) is the same file at the same place and
+answers the same requests. What outlives it on Windows, the host of the agents
+and their terminals, runs from a copy in the data folder, so the installer finds
+nothing of the install in use.
 `scripts/ci/installer-hooks.test.ts` builds the
 hooks into the generated installer script and runs them over a shell that
 restarts its core; it needs a Windows `build:shell` first. Local runs skip without fixtures;
@@ -449,11 +442,11 @@ replaced by hand while its core runs leaves that core running the deleted file
 until the next shell starts, which then replaces it as described below.
 
 When the new shell starts, it reads the version the running core reports on
-`/health`. A core of another version is stopped with `POST /shutdown`, so its
-agents end with it, and the shell starts its own. A reinstall of the same version
-leaves the running core alone. An install that holds the TypeScript core on
-Windows also compares the SHA-256 of `core/main.js` with the hash that core
-captured at its start, and replaces it when they differ.
+`/health`. For Windows split bundles it also compares the entry file's SHA-256
+with the hash captured by the core at startup. A previous bundle is replaced
+even when a reinstall keeps the same version number. A legacy core without a
+hash is also replaced when this install has a split bundle. Compiled sidecars
+and source runs continue to compare versions.
 
 Offline checks, missing releases, signature failures and installation failures
 appear in the card with a retry action. They do not display a system dialog or

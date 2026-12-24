@@ -70,7 +70,7 @@ impl Followed {
 pub fn wake(app: &'static App, thread: ThreadId) {
     let mut sessions = app.sessions.lock();
     // The agents end with this core, and no other starts. What waits is in the journal for the next one.
-    if *app.ending.borrow() == Some(Ending::All) {
+    if app.ending.borrow().is_some_and(Ending::is_whole) {
         return;
     }
     sessions.entry(thread).or_insert_with(|| follow(app, thread, None)).bell.notify_one();
@@ -161,7 +161,7 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
-            } else if again == Again::AfterCrash && !left.is_empty() {
+            } else if matches!(again, Again::AfterCrash | Again::HandedOver) && !left.is_empty() {
                 work_lost(tx, thread, left)?;
             }
             tx.then(move |app| {

@@ -8,13 +8,16 @@ mod copies;
 mod gone;
 mod left;
 mod live;
-mod pipes;
+pub mod pipes;
 mod requests;
 mod resume;
 mod stopped;
 mod warm;
 
-use crate::core::{Core, Folder, shown, words};
+use crate::{
+    core::{Core, Folder, shown, words},
+    providers::describe,
+};
 use api::{
     ThreadId, TurnId,
     accounts::{self, AccountStatus},
@@ -204,6 +207,22 @@ async fn a_signed_out_account_says_so() {
     core.ask::<accounts::Check>(json!({ "accountId": thread.account_id, "refresh": true })).await;
     core.turn(thread.id, "back").await;
     assert_eq!(status(&core).await, AccountStatus::Ok);
+    core.stop().await;
+}
+
+/// An agent of several services, each with a key of its own: one that refuses leaves the others at work.
+#[tokio::test]
+async fn an_agent_of_several_services_is_not_signed_out_by_one() {
+    let folder = Folder::new();
+    let boite = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    let auth = json!({ "kind": "oauth-cli", "session": ["login.json"], "optional": true });
+    describe(&folder, "painter", boite, json!({ "auth": auth }));
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread_with(&folder, "painter").await;
+    let turn = core.turn(thread.id, "/signout").await;
+    assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Error, Some("401")), "in the words of its agent");
+    let turn = core.turn(thread.id, "with another model").await;
+    assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
     core.stop().await;
 }
 

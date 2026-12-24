@@ -93,7 +93,7 @@ fn answer(mut stream: TcpStream) -> Option<()> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut first = String::new();
     reader.read_line(&mut first).ok()?;
-    let mut length = 0;
+    let (mut length, mut cookies) = (0, String::new());
     loop {
         let mut line = String::new();
         reader.read_line(&mut line).ok()?;
@@ -102,6 +102,9 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         }
         if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
             length = value.trim().parse().ok()?;
+        }
+        if let Some(value) = line.strip_prefix("Cookie:") {
+            cookies = value.trim().into();
         }
     }
     let mut body = vec![0; length];
@@ -126,6 +129,11 @@ fn answer(mut stream: TcpStream) -> Option<()> {
             ("200 OK", kind, CLIENT.into())
         }
         "/save" => ("200 OK", "application/json", body),
+        // Who asks is told what they are signed in with, a page with no address too.
+        "/who" => {
+            let kind = "text/plain\r\nAccess-Control-Allow-Origin: null\r\nAccess-Control-Allow-Credentials: true";
+            ("200 OK", kind, cookies.into())
+        }
         _ => ("404 Not Found", "text/html", b"<title>Nothing</title>".to_vec()),
     };
     let head = format!(

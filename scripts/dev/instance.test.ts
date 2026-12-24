@@ -2,23 +2,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { BARE_CORE, coreCommand, coreSchema, isRust, missing } from './dev-core.ts';
-import { journalSchema as schemaOf, lockHolder, schemaState } from './dev-data.ts';
+import { join, resolve } from 'node:path';
+import { BRANCH_SCHEMA, journalSchema, lockHolder, schemaState } from './dev-data.ts';
 import { parseArgs, statePath } from './instance.ts';
 import { connect } from '../../packages/core/src/client.ts';
-import { removeDirectory } from '../../tests/e2e/lib/cleanup.ts';
 
+const ROOT = resolve(import.meta.dir, '..', '..');
 const SCRIPT = join(import.meta.dir, 'instance.ts');
-/**
- * The core that `dev:instance` starts here, or the TypeScript one where that is not built: the repository checks of a
- * pull request compile nothing, and rust.yml names the program it built.
- */
-const CORE = missing(BARE_CORE) === null ? BARE_CORE : 'ts';
-const RUST = isRust(CORE);
-const JOURNAL = RUST ? 'boite.db' : 'journal.db';
-const BRANCH_SCHEMA = coreSchema(CORE);
-const journalSchema = (dataDir: string): number | null => schemaOf(dataDir, RUST);
+const MAIN = join(ROOT, 'packages', 'core', 'src', 'main.ts');
 const TIMEOUT = 120_000;
 
 /** A home of its own: the real Dev data of the machine running the tests is never resolved. */
@@ -26,7 +17,7 @@ function sandbox(): { env: Record<string, string>; devDir: string; home: string 
   const home = mkdtempSync(join(tmpdir(), 'boite-dev-instance-test-'));
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) if (value !== undefined && !name.startsWith('BOITE_')) env[name] = value;
-  Object.assign(env, { HOME: home, USERPROFILE: home, XDG_DATA_HOME: join(home, 'data'), LOCALAPPDATA: join(home, 'data'), BOITE_E2E_CORE: CORE, BOITE_HOST_AGENTS: '0', BOITE_TAILNET: '0', BOITE_TELEMETRY_URL: '' });
+  Object.assign(env, { HOME: home, USERPROFILE: home, XDG_DATA_HOME: join(home, 'data'), LOCALAPPDATA: join(home, 'data'), BOITE_HOST_AGENTS: '0', BOITE_TAILNET: '0', BOITE_TELEMETRY_URL: '' });
   const devDir = process.platform === 'darwin' ? join(home, 'Library', 'Application Support', 'boite2-dev') : join(home, 'data', 'boite2-dev');
   return { env, devDir, home };
 }
@@ -49,28 +40,28 @@ function fresh(): ReturnType<typeof sandbox> {
 }
 
 const stampSchema = (devDir: string, version: number): void => {
-  const db = new Database(join(devDir, JOURNAL));
-  db.run(`PRAGMA user_version = ${RUST ? version - 1000 : version}`);
+  const db = new Database(join(devDir, 'journal.db'));
+  db.run(`PRAGMA user_version = ${version}`);
   db.close();
 };
 
 const temporaryDir = (out: string): string => /^data\s+(\S+)/m.exec(out)?.[1] ?? '';
 
 afterEach(async () => {
-  // Only the processes this file spawned, before their folders: Windows removes none that a program has open.
+  for (const box of boxes.splice(0)) {
+    await instance(box, 'stop');
+    rmSync(statePath(box.devDir).replace(/\.json$/, '.log'), { force: true });
+    rmSync(box.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+  // Only the processes this file spawned.
   for (const proc of spawned.splice(0)) {
     proc.kill();
     await proc.exited;
   }
-  for (const box of boxes.splice(0)) {
-    await instance(box, 'stop');
-    rmSync(statePath(box.devDir).replace(/\.json$/, '.log'), { force: true });
-    await removeDirectory(box.home);
-  }
 }, TIMEOUT);
 
 describe('bun run dev:instance', () => {
-  test('restart hands the turn that runs over to the next core', async () => {
+  test('restart asks the running Dev core to hand over an interrupted echo turn', async () => {
     const box = fresh();
     const first = await instance(box, '--echo');
     expect(first.code).toBe(0);
@@ -97,11 +88,6 @@ describe('bun run dev:instance', () => {
       const deadline = Date.now() + 10_000;
       for (;;) {
         const thread = await next.call('threads.get', { threadId });
-        if (RUST) {
-          // Its agent is a child of the host: the same turn goes on, and no other one takes it up.
-          expect(thread.turns.map(turn => [turn.id, turn.status])).toEqual([[turnId, 'running']]);
-          break;
-        }
         expect(thread.turns.find(turn => turn.id === turnId)?.status).toBe('stopped');
         const continued = thread.turns.find(turn => turn.execution?.operation === 'resume');
         if (continued || Date.now() > deadline) {
@@ -136,8 +122,7 @@ describe('bun run dev:instance', () => {
       const response = await fetch(`${url}/shutdown-for-update?pid=${record.pid}`, { method: 'POST', headers: { authorization: `Bearer ${record.token}` } });
       expect(response.status).toBe(202);
       await response.arrayBuffer();
-      // The Rust core has nothing to drain, and may be gone by now.
-      if (!RUST) expect(lockHolder(box.devDir)?.pid).toBe(record.pid);
+      expect(lockHolder(box.devDir)?.pid).toBe(record.pid);
       return new Response('{', { status: 202 });
     } });
     try {
@@ -221,7 +206,7 @@ describe('bun run dev:instance', () => {
     box.env.BOITE_DATA_DIR = stable;
     const started = await instance(box);
     expect(started.code).toBe(0);
-    expect(existsSync(join(box.devDir, JOURNAL))).toBe(true);
+    expect(existsSync(join(box.devDir, 'journal.db'))).toBe(true);
     expect(existsSync(stable)).toBe(false);
     expect(() => parseArgs(['--shell', '--copy'])).toThrow('--shell always opens the real Dev data');
     expect(() => parseArgs(['--shell', '--scratch'])).toThrow('--shell always opens the real Dev data');
@@ -234,8 +219,6 @@ describe('bun run dev:instance', () => {
     const state = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     await instance(box, 'stop');
     // The core crashed, its core.json stayed, and its pid and the shell's went to two unrelated processes.
-    // macOS says when a process began to the second, and the Rust core comes and goes within one.
-    if (process.platform === 'darwin') await Bun.sleep(1000);
     const reused = [0, 1].map(() => Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1000)'], { stdout: 'ignore', stderr: 'ignore', windowsHide: true }));
     spawned.push(...reused);
     const core = JSON.parse(readFileSync(join(box.devDir, 'core.json'), 'utf8')) as Record<string, unknown>;
@@ -289,7 +272,7 @@ describe('bun run dev:instance', () => {
   test('Dev data held by another core is named, left alone, and still open to --copy', async () => {
     const box = fresh();
     // What the Boite Dev app runs: a core on the dev channel, started by someone else.
-    const holder = Bun.spawn(coreCommand(CORE, ['--channel', 'dev', '--port', '0', '--data-dir', box.devDir]), { env: box.env, stdout: 'pipe', stderr: 'ignore', windowsHide: true });
+    const holder = Bun.spawn([process.execPath, MAIN, '--channel', 'dev', '--port', '0'], { env: box.env, stdout: 'pipe', stderr: 'ignore', windowsHide: true });
     spawned.push(holder);
     const reader = holder.stdout.getReader();
     for (let text = ''; !text.includes('boite-core ready');) {
@@ -304,7 +287,6 @@ describe('bun run dev:instance', () => {
     expect(refused.err).toContain(`The Dev data ${box.devDir} is in use`);
     expect(refused.err).toContain(`pid ${holder.pid}`);
     expect(refused.err).toContain('the holder was left alone');
-    if (process.platform === 'linux' && !process.env.BOITE_E2E_CORE) expect(refused.err).toContain('a core started from a checkout');
     expect(refused.err).toContain('bun run dev:instance --copy');
     expect(holder.exitCode).toBeNull();
 
@@ -319,13 +301,12 @@ describe('bun run dev:instance', () => {
     expect(holder.exitCode).toBeNull();
   }, TIMEOUT);
 
-  // The first version of a journal has none before it.
-  test.skipIf(BRANCH_SCHEMA === 1001)('a branch whose journal schema is newer than the Dev data needs --copy or --migrate', async () => {
+  test('a branch whose journal schema is newer than the Dev data needs --copy or --migrate', async () => {
     const box = fresh();
     await instance(box);
     await instance(box, 'stop');
     stampSchema(box.devDir, BRANCH_SCHEMA - 1);
-    expect(schemaState(box.devDir, BRANCH_SCHEMA)).toEqual({ kind: 'older', found: BRANCH_SCHEMA - 1, branch: BRANCH_SCHEMA });
+    expect(schemaState(box.devDir)).toEqual({ kind: 'older', found: BRANCH_SCHEMA - 1, branch: BRANCH_SCHEMA });
 
     const refused = await instance(box);
     expect(refused.code).toBe(4);
@@ -350,60 +331,6 @@ describe('bun run dev:instance', () => {
     expect(migrated.out).toContain(`goes from journal schema ${BRANCH_SCHEMA - 1} to ${BRANCH_SCHEMA}, for good`);
     await instance(box, 'stop');
     expect(journalSchema(box.devDir)).toBe(BRANCH_SCHEMA);
-  }, TIMEOUT);
-
-  test.skipIf(!RUST)('Dev data of the TypeScript core is taken over in a copy, or in place once --migrate says so', async () => {
-    const box = fresh();
-    box.env.BOITE_E2E_CORE = 'ts';
-    expect((await instance(box)).code).toBe(0);
-    expect((await instance(box, 'cli', 'projects', 'add', box.home, '--name', 'known-before')).code).toBe(0);
-    await instance(box, 'stop');
-    const before = schemaOf(box.devDir, false)!;
-    box.env.BOITE_E2E_CORE = CORE;
-
-    const refused = await instance(box);
-    expect(refused.code).toBe(4);
-    expect(refused.err).toContain(`This branch's journal schema (${BRANCH_SCHEMA}) is newer than the Dev data's (${before})`);
-    expect(refused.err).toContain('The Rust core takes it over and goes on in boite.db');
-    expect(existsSync(join(box.devDir, 'boite.db'))).toBe(false);
-
-    const copy = await instance(box, '--copy');
-    expect(copy.err).toBe('');
-    expect((await instance(box, 'cli', 'projects')).out).toContain('known-before');
-    expect(journalSchema(temporaryDir(copy.out))).toBe(BRANCH_SCHEMA);
-    await instance(box, 'stop');
-    expect(existsSync(join(box.devDir, 'boite.db'))).toBe(false);
-
-    const migrated = await instance(box, '--migrate');
-    expect(migrated.out).toContain(`goes from journal schema ${before} to ${BRANCH_SCHEMA}, for good`);
-    // The cli and a restart stay with the core that runs, whatever this branch would start.
-    delete box.env.BOITE_E2E_CORE;
-    expect((await instance(box, 'cli', 'projects')).out).toContain('known-before');
-    expect((await instance(box, 'restart')).err).toBe('');
-    await instance(box, 'stop');
-    expect(schemaOf(box.devDir, false)).toBe(before);
-    expect(journalSchema(box.devDir)).toBe(BRANCH_SCHEMA);
-    // A copy of that has both journals.
-    box.env.BOITE_E2E_CORE = CORE;
-    const second = temporaryDir((await instance(box, '--copy')).out);
-    expect(['boite.db', 'journal.db'].map(name => existsSync(join(second, name)))).toEqual([true, true]);
-    expect((await instance(box, 'cli', 'projects')).out).toContain('known-before');
-  }, TIMEOUT);
-
-  test('a core that is not there is named with both ways to get one, and nothing starts', async () => {
-    const box = fresh();
-    box.env.BOITE_E2E_CORE = join(box.home, 'boite');
-    const refused = await instance(box);
-    expect(refused.code).toBe(5);
-    expect(refused.err).toContain(`There is no core at ${box.env.BOITE_E2E_CORE}`);
-    expect(refused.err).toContain('cargo build -p boite-cli');
-    expect(refused.err).toContain('BOITE_E2E_CORE=<path of a boite-core>');
-    expect(existsSync(box.devDir)).toBe(false);
-    expect((await instance(box, 'status')).code).toBe(0);
-    // Another program is not taken for one.
-    box.env.BOITE_E2E_CORE = Bun.which('git')!;
-    expect((await instance(box)).err).toContain('is not a Rust core of Boite');
-    expect(existsSync(box.devDir)).toBe(false);
   }, TIMEOUT);
 
   test('Dev data newer than the branch is refused, and --scratch runs on empty temporary data', async () => {
@@ -462,7 +389,7 @@ describe('bun run dev:instance', () => {
       expect(existsSync(left)).toBe(true);
     } finally {
       process.kill(state.pid, 'SIGKILL');
-      expect(await removeDirectory(left)).toBe(true);
+      rmSync(left, { recursive: true, force: true });
     }
   }, TIMEOUT);
 

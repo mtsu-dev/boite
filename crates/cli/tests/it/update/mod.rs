@@ -335,8 +335,9 @@ async fn agents_end_before_a_core_that_cannot_talk_to_them() {
 #[tokio::test]
 async fn a_host_that_speaks_otherwise_is_replaced() {
     let folder = Folder::new();
-    host::private_folder(&folder.data()).unwrap();
-    let socket = folder.data().join("host.sock");
+    let logs = folder.data().join("logs");
+    host::private_folder(&logs).unwrap();
+    let socket = logs.join("host.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let old = async {
         let (mut stream, _) = listener.accept().await.unwrap();

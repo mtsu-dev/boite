@@ -23,34 +23,14 @@ jobs:
   measure:
     name: Measure main
     runs-on: ubuntu-24.04
-    # A change to the Rust core compiles it as it is published, 20 minutes or more.
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: bun run build:ui
-      # The core that the packages hold (scripts/ci/core-kind.ts), and the crates it is made of.
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: bundle-size
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - id: kept
-        uses: ./.github/actions/kept-core
-        with:
-          name: release-linux-x64
-      - run: bun apps/shell/scripts/build-core.ts
-        env:
-          BOITE_CORE_KEPT: target/kept
-      - if: steps.kept.outputs.hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: target/kept
-          key: ${{ steps.kept.outputs.key }}
+      - run: bun run build:core
       - name: Measure
         run: bun scripts/ci/budgets.ts measure .artifacts/bundle-sizes/bundle-sizes.json
       - uses: ./.github/actions/upload-artifact

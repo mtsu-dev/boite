@@ -1,11 +1,5 @@
 # Restart handoff
 
-This is how the TypeScript core stops for the next one. In the Rust core the agents
-live in the host, which a restart leaves alone
-([closing and restart](architecture.md#closing-and-restart)); what goes on after one
-that did not survive is in `crates/core/src/turns/restart.rs`
-([a turn](rust.md#a-turn), [taking over](rust.md#taking-over)).
-
 An update or graceful restart records eligible turns before stopping them,
 then lets the next core continue that work. The journal owns the record;
 `packages/core/src/threads/handoff.ts` owns its lifecycle.

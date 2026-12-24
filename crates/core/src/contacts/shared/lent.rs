@@ -64,6 +64,10 @@ pub struct Former {
 }
 
 impl Former {
+    pub fn shared(&self) -> &str {
+        &self.value.shared_project_id
+    }
+
     pub fn take_over(self, tx: &mut Tx) -> Result<()> {
         let Self { value: shown, root, identity: before, revision } = self;
         if tx.find::<Kept>(shown.shared_project_id.clone())?.is_none() {

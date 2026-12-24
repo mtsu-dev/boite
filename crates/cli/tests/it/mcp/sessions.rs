@@ -58,6 +58,21 @@ while read -r line; do
 done
 "#;
 
+/// A server that has prompts for as long as a file is there.
+const LESS: &str = r#"
+[ -e "$PROMPTS" ] && more=',"prompts":{}' || more=
+while read -r line; do
+  id=${line#*\"id\":}; id=${id%%[,\}]*}
+  say() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$1"; }
+  case $line in
+    *'"method":"initialize"'*) say '{"protocolVersion":"2025-06-18","capabilities":{"tools":{}'"$more"'}}';;
+    *'"method":"tools/list"'*) say '{"tools":[]}';;
+    *'"method":"prompts/list"'*) say '{"prompts":[{"name":"report"}]}';;
+    *'"method":"tools/call"'*) say '{"content":[]}';;
+  esac
+done
+"#;
+
 /// The stream of an answer, message by message.
 struct Stream {
     body: Incoming,
@@ -182,6 +197,28 @@ async fn a_call_given_up_while_its_server_starts_never_reaches_it() {
     let mut answer = Stream::open(&agent, "", "POST", &call(2)).await;
     assert_eq!(answer.next().await.unwrap()["result"]["content"][0]["text"], "Done.");
     assert!(heard().contains(r#""call":2"#) && !heard().contains(r#""call":1"#), "{}", heard());
+}
+
+/// The next version of a server may do less than the one before.
+#[tokio::test]
+async fn what_a_server_lists_no_more_is_forgotten() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let [script, prompts] = ["less.sh", "prompts"].map(|name| folder.path().join(name));
+    fs::write(&script, LESS).unwrap();
+    fs::write(&prompts, "").unwrap();
+    let asked = json!({ "name": "Less", "transport": "stdio", "command": "sh", "args": [script], "scope": "global",
+        "projectIds": [], "enabled": true, "env": { "PROMPTS": prompts } });
+    save(&core, asked).await;
+    let known = "SELECT group_concat(key) FROM (SELECT key FROM documents, json_each(data, '$.lists')
+                 WHERE documents.id = 'mcp/less' ORDER BY key)";
+    let known = || folder.journal().query_row(known, (), |row| row.get::<_, Option<String>>(0)).unwrap();
+    for lists in ["prompts/list,tools/list", "tools/list"] {
+        let thread = core.thread(&folder).await.id;
+        Agent::new(&mut core, thread).await.call("less", "look").await.unwrap();
+        soon(&format!("its lists are {lists}"), async || known().as_deref() == Some(lists)).await;
+        let _ = fs::remove_file(&prompts);
+    }
 }
 
 /// The agent goes on in its session with the next core, which never saw it.

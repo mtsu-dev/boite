@@ -814,7 +814,11 @@ values enable compression and delta batching.
 - Every frame is deflated. Bun runs permessage-deflate without context
   takeover, which takes a 30 KB JSON answer to 1.6 KB. The mode with a shared
   context was measured too and rejected: on Bun 1.4.2 it shrinks small frames
-  ten times but only Huffman-codes a large one, 30 KB to 20.9 KB.
+  ten times but only Huffman-codes a large one, 30 KB to 20.9 KB. The Rust core
+  keeps the context both ways, at zlib's level 6: opening a long conversation
+  takes 18.4 KB, where it took 26.2 at level 1 and takes 21.6 with Bun. A piece
+  of 16 KB costs 0.65 ms of one processor instead of 0.2, and holds a road of
+  1 Mbit/s for 128 ms when it is not compressed.
 - The text of an answer opens at once: each text part's first sentence leaves
   as it is written, ended by a stop and a space or by the first line break.
   After it, text is held per message part and leaves at each blank line, one

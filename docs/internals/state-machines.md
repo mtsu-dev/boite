@@ -6,12 +6,6 @@ states, the invariants the rest of the code relies on, and a transition table
 The last section lists the invalid states and transitions this audit found
 reachable, what was fixed, and what is only suspected.
 
-The owner files and the tables are those of the TypeScript core and of the
-interface. The states that clients see are the same with the Rust core, but who
-writes them, and all of section 6, is not: its machines are in [a turn](rust.md#a-turn),
-[taking over](rust.md#taking-over) and [closing and
-restart](architecture.md#closing-and-restart).
-
 How to read the tables: a row is one transition the code performs. "Writer"
 is the only place that transition should be written; a second writer of the
 same state is a bug by the house rule in

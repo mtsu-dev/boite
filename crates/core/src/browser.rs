@@ -230,9 +230,6 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) {
                 app.keep_sign_ins(&held.profile).await;
                 held.tab.close().await;
             }
-            if let Some(script) = gone.script {
-                script.close().await;
-            }
             app.tabs_changed(thread, false);
         });
     });

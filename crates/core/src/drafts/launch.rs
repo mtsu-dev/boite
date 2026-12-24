@@ -29,6 +29,10 @@ pub fn launch(tx: &mut Tx, key: Key, sent: String) {
 fn launch_now(app: &'static App, key: Key, sent: String) {
     tokio::spawn(async move {
         let Err(error) = open(app, &key, &sent).await else { return };
+        // It ended with this core, and goes with the [next](start).
+        if app.ending.borrow().is_some() {
+            return;
+        }
         let why = error.problem().message;
         if let Error::Internal(error) = error {
             log!("draft {}: {error:?}", key.id);
@@ -117,6 +121,8 @@ pub(super) fn find_folder(tx: &mut Tx, thread: ThreadId) {
             let told = app.write(|tx| match &found {
                 Ok(_) if turns::is_free(tx, thread)? => leave(tx, thread),
                 Ok(_) => Ok(()),
+                // It ended with this core, and the next one [looks again](start).
+                Err(_) if app.ending.borrow().is_some() => Ok(()),
                 Err(why) => hold(tx, key_of(thread), &why.problem().message),
             });
             if let Err(error) = told {

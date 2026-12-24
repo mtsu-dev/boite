@@ -311,7 +311,7 @@ export const fr: Translation = {
     connect: 'Connecter',
     warmProcessMinutes: 'Garder un agent chargé après son tour, minutes',
     listenOnLan: 'Accessible sur le réseau local',
-    listenOnLanHint: 'Permet à un téléphone du même réseau d\'atteindre cet ordinateur. Les agents en cours continuent quand vous le changez. Une option --host ou --lan l\'emporte.',
+    listenOnLanHint: 'Permet à un téléphone du même réseau d\'atteindre cet ordinateur, à partir du prochain démarrage de Boite. Une option --host ou --lan l\'emporte.',
     agentCpuCapPercent: 'Plafond CPU, %',
     agentCpuCapHint: 'Pour tous les agents ensemble. 0 signifie aucun plafond. Windows uniquement.',
     threadMemoryCapMb: 'Plafond mémoire par conversation, Mo',
@@ -393,8 +393,8 @@ export const fr: Translation = {
     },
     transcripts: {
       heading: 'Stockage des conversations',
-      info: 'Ce que cette machine garde d’une conversation avec le temps. Une conversation compactée garde chaque message, le raisonnement, chaque appel d’outil avec sa sortie et chaque erreur ; les fichiers de l’agent lui-même sont compressés.',
-      help: 'Ce que cette machine garde d’une conversation avec le temps. Suppression : une conversation supprimée est compactée aussitôt et effacée après 7 jours. Classique : une conversation supprimée est compactée après 7 jours et gardée pour les audits, ses images effacées après 30 jours. Stockage : tout reste, compacté après 30 jours sans activité. Personnalisé règle chaque délai. Une conversation compactée garde chaque message, le raisonnement, chaque appel d’outil avec sa sortie et chaque erreur ; les fichiers de l’agent lui-même sont compressés. L’usage et les coûts restent dans tous les modes.',
+      info: 'Ce que cette machine garde d’une conversation avec le temps. Une conversation compactée garde chaque message, le raisonnement, chaque appel d’outil et chaque erreur ; les longues sorties d’outils sont raccourcies.',
+      help: 'Ce que cette machine garde d’une conversation avec le temps. Suppression : une conversation supprimée est compactée aussitôt et effacée après 7 jours. Classique : une conversation supprimée est compactée après 7 jours et gardée pour les audits, ses images effacées après 30 jours. Stockage : tout reste, compacté après 30 jours sans activité. Personnalisé règle chaque délai. Une conversation compactée garde chaque message, le raisonnement, chaque appel d’outil et chaque erreur ; les longues sorties d’outils sont raccourcies. L’usage et les coûts restent dans tous les modes.',
       modes: {
         delete: { name: 'Suppression', line: 'Ce préréglage efface une conversation supprimée après 7 jours' },
         classic: { name: 'Classique', line: 'Une conversation supprimée reste, compactée' },
@@ -434,7 +434,7 @@ export const fr: Translation = {
         idleCompactDays: { label: 'Conversation sans activité, compactée', tip: 'La conversation reste ouverte dans l’app. Y répondre démarre une session d’agent neuve à partir de ce que l’app affiche.' },
         deletedCompactDays: { label: 'Conversation supprimée, compactée', tip: 'Avant ce délai elle se restaure telle quelle. Après, elle quitte l’app et reste lisible pour les audits, par vous et par les agents.' },
         deletedEraseDays: { label: 'Conversation supprimée, effacée', tip: 'La conversation quitte le disque. Son usage reste compté.' },
-        imagesEraseDays: { label: 'Images effacées', tip: 'Captures et images jointes d’une conversation supprimée, retirées de son historique. La place de chacune reste notée.' },
+        imagesEraseDays: { label: 'Images effacées', tip: 'Captures et images jointes d’une conversation supprimée, chacune déjà stockée une seule fois. La place de chacune reste notée.' },
       },
       usage: 'Usage et coûts',
       usageKept: 'toujours gardés',

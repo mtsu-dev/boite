@@ -9,7 +9,7 @@ use api::{
 };
 use hyper::{Response, StatusCode, header::HeaderMap};
 use serde_json::{Map, json};
-use std::{env, fs, net::IpAddr, path::Path, process};
+use std::{env, net::IpAddr, path::Path, process};
 
 pub fn info(app: &App, dir: &Path, endpoint: Endpoint) -> CoreInfo {
     let (mode, reason, note) = host::FOLLOWS;
@@ -93,8 +93,7 @@ pub fn machine_name() -> String {
 
 /// What the network calls this machine.
 pub fn hostname() -> String {
-    let name = env::var("COMPUTERNAME").ok().or_else(|| fs::read_to_string("/etc/hostname").ok());
-    name.map_or_else(|| "this machine".into(), |name| name.trim().into())
+    Some(host::hostname()).filter(|name| !name.is_empty()).unwrap_or_else(|| "this machine".into())
 }
 
 impl Server {
@@ -120,7 +119,7 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+    use std::{collections::BTreeSet, fs};
 
     /// The clients show a part of the interface only to a core that says it has it, so nothing fails without the word.
     #[test]

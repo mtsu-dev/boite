@@ -12,9 +12,11 @@
 //! What cannot be read is told, and stays there.
 
 mod afar;
+mod again;
 mod agents;
 mod archive;
 mod beside;
+mod both;
 mod coming;
 mod contacts;
 mod disk;
@@ -41,6 +43,7 @@ mod trash;
 
 pub use coming::{Coming, holds, is_coming};
 pub use machine::keys;
+pub use since::{Kind, Since};
 pub use trash::{complete, wake};
 
 use crate::{
@@ -50,11 +53,10 @@ use crate::{
     projects, speech, turns,
 };
 use api::{AccountId, ProjectId, ThreadId, Time, threads::Thread, turns::Turn};
-use marks::{DONE, is_due, is_here, mark, moved, without_words};
+use marks::{DONE, READS, is_due, is_here, mark, moved, without_words};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use since::Since;
 use starting::Starting;
 use std::{
     cell::Cell,
@@ -170,6 +172,7 @@ impl Old {
         app.write(|tx| announcements::take_over(tx, &old.folder))?;
         if goes_on {
             old.outlines()?;
+            old.mochis()?;
             old.looked()?;
         }
         Ok(Some(old))
@@ -207,9 +210,9 @@ impl Old {
         self.mode == Mode::Trial
     }
 
-    /// What stands in [`DONE`] once all of this journal is here: up to when, and the build that brought it in.
+    /// What stands in [`DONE`] once all of this journal is here: up to when, and how much of it this core can read.
     fn whole(&self) -> Result<Value> {
-        Ok(json!([self.at()?, env!("CARGO_PKG_VERSION")]))
+        Ok(json!([self.at()?, READS]))
     }
 
     /// Every row a statement gives.
@@ -330,7 +333,7 @@ impl Old {
         let beside = self.what_is_beside(&thread)?;
         // What an import that was cut left, or what came in before.
         self.app.write(|tx| remove_all(tx, id))?;
-        thread.last_user_message_at = self.all_said(id)?;
+        thread.last_user_message_at = self.all_said(id, None)?;
         let turns = self.turns(&thread)?;
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;

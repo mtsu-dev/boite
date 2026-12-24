@@ -26,6 +26,7 @@ impl Agent {
         while written.iter().flatten().any(|reading| !reading.is_finished()) {
             if let Err(end) = self.pause(Duration::from_millis(1)) {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err(end);
             }
         }

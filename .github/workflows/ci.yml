@@ -676,26 +676,26 @@ jobs:
         with:
           persist-credentials: false
       - id: kept
-        uses: ./.github/actions/kept-core
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          name: debug-windows-x64
           path: target/debug/boite.exe
-      - if: steps.kept.outputs.hit != 'true'
+          key: e2e-core-${{ hashFiles('crates/**', '!crates/*/tests/**', 'Cargo.*', '.cargo/**', 'package.json', 'packages/contracts/src/**', 'packages/core/src/**', 'packages/core/vendor/**', 'apps/shell/src-tauri/tauri.conf.json') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           toolchain: stable
-      - if: steps.kept.outputs.hit != 'true'
+      - if: steps.kept.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: rust-${{ runner.os }}
           save-if: false
-      - if: steps.kept.outputs.hit != 'true'
+      - if: steps.kept.outputs.cache-hit != 'true'
         run: cargo build --locked --quiet --package boite-cli
-      - if: steps.kept.outputs.hit != 'true' && github.ref == 'refs/heads/main'
+      - if: steps.kept.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: target/debug/boite.exe
-          key: ${{ steps.kept.outputs.key }}
+          key: ${{ steps.kept.outputs.cache-primary-key }}
       - uses: ./.github/actions/upload-artifact
         with:
           name: e2e-core
@@ -745,9 +745,7 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.size == 'true'
     runs-on: ubuntu-24.04
-    # A change to the Rust core compiles it as it is published, 20 minutes or more, and its base's
-    # too while main has no measurement of it.
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
       # The base's and the published build's artifacts from main's runs.
@@ -760,29 +758,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: bun run build:ui
-      # The core that the packages hold (scripts/ci/core-kind.ts), and the crates it is made of.
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: bundle-size
-          save-if: false
-      # The one that bundle-size.yml measured on main, when nothing it is made of has changed.
-      - uses: ./.github/actions/kept-core
-        with:
-          name: release-linux-x64
-      - run: bun apps/shell/scripts/build-core.ts
-        env:
-          BOITE_CORE_KEPT: target/kept
-      # What the pull request makes, to try it before anything is published.
-      - uses: ./.github/actions/upload-artifact
-        with:
-          name: boite-linux-x64
-          path: |
-            packages/core/dist/boite-core*
-            packages/ui/dist
-          retention-days: 3
+      - run: bun run build:core
       - name: Measure
         run: bun scripts/ci/budgets.ts measure .artifacts/bundle-sizes/bundle-sizes.json
       - name: Compare with the base and the ceiling

@@ -59,6 +59,14 @@ impl Document for Nights {
     type Id = MochiId;
 }
 
+impl Nights {
+    /// What another Boite read since is read. Its notes stay there.
+    pub fn again(self, tx: &mut Tx, id: MochiId) -> Result<()> {
+        let here = Self::of(tx, id)?;
+        Self { until: here.until.max(self.until), tried: here.tried.max(self.tried), kept: here.kept }.put(tx, id)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Night {
     note: TidyNote,

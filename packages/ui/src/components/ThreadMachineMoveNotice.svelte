@@ -1,13 +1,12 @@
 <script lang="ts">
   import { ArrowRightLeft, LoaderCircle } from '@lucide/svelte';
-  import { machineMoveLocks, type ThreadMachineMove, type ThreadSummary } from '@boite/contracts';
+  import { machineMoveLocks, type ThreadId, type ThreadMachineMove } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { canMoveToMachine, machineMovePicker, mayMoveMachine } from '../lib/thread-machine-move.svelte';
+  import { machineMovePicker, mayMoveMachine } from '../lib/thread-machine-move.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
-  let { store, thread: source, move }: { store: Store; thread: ThreadSummary; move: ThreadMachineMove } = $props();
-  let threadId = $derived(source.id);
+  let { store, threadId, move }: { store: Store; threadId: ThreadId; move: ThreadMachineMove } = $props();
   let labels = $derived(strings.threadMove.machine);
   let status = $derived(move.status === 'proposed' ? labels.proposed : fill(labels[move.status], { machine: move.target.machine }));
   let reason = $derived('reason' in move ? move.reason : '');
@@ -27,8 +26,7 @@
       {@const { target, thread } = move}
       <button type="button" class="small primary" onclick={() => void workspace.openThreadLink(store, threadId, target.coreId, thread.threadId)}>{labels.open}</button>
     {:else if mayMoveMachine(store, 'threads.moveMachineCancel') && !transferring}
-      <!-- A mochi goes with its settings, from its own page: a machine chosen here would be refused. -->
-      {#if (move.status === 'proposed' || move.status === 'failed') && canMoveToMachine(store, source)}
+      {#if (move.status === 'proposed' || move.status === 'failed') && mayMoveMachine(store, 'threads.moveMachines')}
         <button type="button" class="small primary" onclick={() => void machineMovePicker.open(store, threadId)}>{labels.choose}</button>
       {/if}
       <button type="button" class="small ghost" onclick={() => void store.cancelMachineMove(threadId)}>{move.status === 'waiting' ? strings.threadMove.cancelMove : labels.dismiss}</button>

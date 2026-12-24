@@ -55,6 +55,12 @@ pub fn put(tx: &mut Tx, kept: &Kept, asked: &Asked) -> Result<()> {
     tx.execute(sql, (&kept.contact, serde_json::to_string(asked)?)).map(drop)
 }
 
+/// The other side is to hear nothing more of an association.
+pub fn forget(tx: &mut Tx, id: &str) -> Result<()> {
+    let sql = "DELETE FROM shared_queue WHERE coalesce(data ->> 'sharedProjectId', data ->> '$.project.id') = ?1";
+    tx.execute(sql, [id]).map(drop)
+}
+
 /// What it may do here changed.
 pub fn add_access(tx: &mut Tx, kept: &Kept) -> Result<()> {
     add(tx, kept, &said(kept, "access", json!({ "access": kept.given() })))
@@ -241,5 +247,5 @@ pub fn once(
 
 /// Something was done already as it was asked of the Boite before this one, whose hashes are of other words.
 pub fn remember(tx: &mut Tx, actor: &str, request: &str, answer: &str) -> Result<()> {
-    tx.execute("INSERT INTO shared_receipts VALUES (?1, ?2, x'', ?3)", (actor, request, answer)).map(drop)
+    tx.execute("INSERT OR IGNORE INTO shared_receipts VALUES (?1, ?2, x'', ?3)", (actor, request, answer)).map(drop)
 }

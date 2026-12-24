@@ -131,7 +131,7 @@ impl Address {
                 let answer = self.hear(number, &text).await;
                 return answer.unwrap_or_else(|| Err(Trouble::odd("The MCP server returned no JSON-RPC answer")));
             }
-            let Some(last) = events.last.take() else {
+            let Some(last) = events.cut() else {
                 return Err(Trouble::odd("The MCP server returned no JSON-RPC answer"));
             };
             sleep(events.pause).await;

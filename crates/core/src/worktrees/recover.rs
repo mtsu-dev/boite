@@ -7,6 +7,7 @@ use super::{
     gate, key,
     listed::has_git,
     make::{Made, New, add, back, hide, root},
+    undo,
 };
 use crate::{
     App,
@@ -48,12 +49,16 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
             hide(project, &root).await?;
         }
     }
-    let there = is_there(&thread.cwd).await;
+    let there = is_there(&thread.cwd).await && !undo::is_part(thread.cwd.as_ref());
     if there && thread.folder_gone.is_none() && thread.worktree_removed.is_none() {
         return Ok(thread);
     }
     let back = if there { Some(None) } else { back(app, project.as_ref(), &thread).await? };
     let Some(start) = back else {
+        // Git ended with this core, and the folder comes back with the next one.
+        if app.ending.borrow().is_some() {
+            refuse!("the core is stopping; reconnect before sending another prompt");
+        }
         let worktree = match &project {
             Some(project) => has_git(project).await,
             None => false,

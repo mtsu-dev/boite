@@ -10,14 +10,14 @@ use api::{
 };
 use app::{App, Words};
 use client::Client;
-use egui::{Key, Modifiers, accesskit::Role};
+use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{self, NodeT, Queryable},
 };
 use serde_json::Value;
 use std::{
-    fs,
+    env, fs,
     io::{BufRead, BufReader, Write},
     net::TcpStream,
     path::{Path, PathBuf},
@@ -55,8 +55,8 @@ mod windows;
 #[path = "window/work.rs"]
 mod work;
 
-/// Far more than any of this takes: it only ends a test that is stuck.
-const STUCK: Duration = Duration::from_secs(20);
+/// Far more than any of this takes on a machine that does ten other things: it only ends a test that is stuck.
+const STUCK: Duration = Duration::from_secs(60);
 
 struct Core {
     child: Child,
@@ -65,6 +65,19 @@ struct Core {
     client: Client,
     token: String,
     address: String,
+}
+
+/// The program of the same build. Where Cargo puts a test, below the folder of the programs, is its own affair.
+fn program() -> Option<PathBuf> {
+    let name = format!("boite{}", env::consts::EXE_SUFFIX);
+    let test = env::current_exe().unwrap();
+    let built = test.ancestors().skip(1).map(|folder| folder.join(&name)).find(|program| program.is_file());
+    if built.is_none() {
+        // Nobody would read there that nothing was tried.
+        assert!(env::var_os("CI").is_none(), "{name} is not built: cargo build --package boite-cli");
+        eprintln!("skipped: {name} is not built");
+    }
+    built
 }
 
 /// The window, and the news that it wants a frame, with how long it can wait for it.
@@ -85,19 +98,16 @@ impl Core {
 
     /// One on a machine where something was put first, with what is said to the core of it.
     fn among(name: &str, pace: u32, put: impl FnOnce(&Path) -> Vec<(&'static str, String)>) -> Option<Self> {
-        let program =
-            std::env::current_exe().unwrap().ancestors().nth(2)?.join(format!("boite{}", std::env::consts::EXE_SUFFIX));
-        if !program.exists() {
-            eprintln!("skipped: {} is not built", program.display());
-            return None;
-        }
-        let folder = std::env::temp_dir().join(format!("boite-app-{name}-{}", std::process::id()));
+        let program = program()?;
+        let folder = env::temp_dir().join(format!("boite-app-{name}-{}", std::process::id()));
         // Two tests with one name would stop each other's core.
         fs::create_dir(&folder).unwrap();
         fs::create_dir(folder.join("site")).unwrap();
         let env = put(&folder);
         let mut child = Command::new(program)
             .args(["core", "--port", "0"])
+            // The agents of this machine are real, and the core waits for the version of each before it names any.
+            .env("BOITE_HOST_AGENTS", "0")
             .envs(env)
             .env("HOME", &folder)
             .env("USERPROFILE", &folder)
@@ -154,6 +164,13 @@ impl Core {
         all.read().unwrap()
     }
 
+    /// Removes the account that a conversation runs on.
+    fn forget_account(&self, id: ThreadId) {
+        let account = self.threads().iter().find(|thread| thread.id == id).unwrap().account_id;
+        let named = serde_json::from_value(serde_json::json!({ "accountId": account })).unwrap();
+        self.runtime.block_on(self.client.call::<accounts::Remove>(&named)).unwrap();
+    }
+
     /// Waits for the end of an answer.
     fn rests(&self, id: ThreadId) {
         let runs = |thread: &Thread| thread.id == id && thread.status != ThreadStatus::Idle;
@@ -193,7 +210,8 @@ impl Drop for Core {
             eprintln!("the core did not take the order: {answer}");
         }
         self.child.wait().unwrap();
-        fs::remove_dir_all(&self.folder).unwrap();
+        // Windows keeps the folder of a program that ended a moment ago.
+        let _ = fs::remove_dir_all(&self.folder);
     }
 }
 
@@ -229,16 +247,33 @@ impl Window<'_> {
     }
 
     fn click(&mut self, name: &str) {
-        self.until(name, |window| window.query_by_role_and_label(Role::Button, name).is_some());
-        self.harness.get_by_role_and_label(Role::Button, name).click();
-        self.harness.step();
+        self.hit(name, |window| window.query_by_role_and_label(Role::Button, name).map(|button| button.rect()));
     }
 
     /// Clicks the last button that says this among other things.
     fn press(&mut self, text: &str) {
         let says = || kittest::By::new().role(Role::Button).label_contains(text);
-        self.until(text, |window| window.query_all(says()).next().is_some());
-        self.harness.get_all(says()).last().unwrap().click();
+        self.hit(text, |window| window.query_all(says()).last().map(|button| button.rect()));
+    }
+
+    /// Clicks what is at this place once it stays there: the news of the core can move it away from the pointer, and
+    /// something else would take the click.
+    fn hit(&mut self, what: &str, place: impl Fn(&Harness<App>) -> Option<Rect>) {
+        let start = Instant::now();
+        let pos = loop {
+            self.until(what, |window| place(window).is_some());
+            let at = place(&self.harness).unwrap();
+            self.harness.event(Event::PointerMoved(at.center()));
+            self.harness.step();
+            if place(&self.harness) == Some(at) {
+                break at.center();
+            }
+            assert!(start.elapsed() < STUCK, "{what} never stays at its place");
+        };
+        for pressed in [true, false] {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
+        }
         self.harness.step();
     }
 

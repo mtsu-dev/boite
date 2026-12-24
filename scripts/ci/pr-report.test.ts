@@ -67,4 +67,8 @@ test('a bundle measure fails above its ceiling or on unexplained growth, as budg
   // Main already above the ceiling: only growth past main fails it.
   expect(row(renderBundle({ sizes: SIZES, baseSizes: SIZES, ceiling: { ...SIZES, uiEntryChunk: 900 }, reason: false }))).toContain('| 900 | ✅ |');
   expect(row(renderBundle({ sizes: grown, baseSizes: null, ceiling: null, reason: false }))).toBe('| uiEntryChunk | n/a | 1,002 | n/a | n/a |  |');
+  // What only the other core has is left out, and what only this one has is compared with nothing.
+  const ported = renderBundle({ sizes: { ...SIZES, coreBundle: 0, coreJavaScript: 0, coreProgram: 5_000 }, baseSizes: SIZES, ceiling: SIZES, reason: false });
+  expect(ported).not.toContain('coreBundle');
+  expect(ported).toContain('| coreProgram | n/a | 5,000 | n/a | n/a |  |');
 });

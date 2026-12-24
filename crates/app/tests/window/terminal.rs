@@ -14,9 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Shells with nothing of the person who runs this.
+/// Shells with nothing of the person who runs this. The `sh` of macOS takes its prompt from a file of the system.
 fn plain(_: &Path) -> Vec<(&'static str, String)> {
-    vec![("SHELL", "/bin/sh".into()), ("PS1", "$ ".into()), ("ENV", String::new())]
+    let shell = if cfg!(target_os = "macos") { "/bin/dash" } else { "/bin/sh" };
+    vec![("SHELL", shell.into()), ("PS1", "$ ".into()), ("ENV", String::new())]
 }
 
 /// What is on the screen of a shell.

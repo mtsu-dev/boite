@@ -41,9 +41,11 @@ pub async fn look(app: &'static App, id: RoutineId) {
             let mochi = view.get::<Mochi>(routine.agent_id)?;
             Ok(routine.check.zip(Some(view.get::<Thread>(mochi.thread())?)))
         })?;
-        let Some((command, thread)) = asked else { return Ok(()) };
-        let found = run(app, &command, thread).await?;
-        app.write(|tx| routines::looked(tx, id, &found))
+        let found = match asked {
+            Some((command, thread)) => Some(run(app, &command, thread).await?),
+            None => None,
+        };
+        app.write(|tx| routines::looked(tx, id, found.as_ref()))
     };
     if let Err(error) = looked.await {
         log!("the check of routine {id}: {error:?}");

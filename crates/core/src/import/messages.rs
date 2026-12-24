@@ -31,6 +31,8 @@ const FIRST: i64 = -1 << 60;
 const PARTS: u32 = 20;
 /// Whether something of here is in the place that a message had there, or in that of one of its parts.
 const TAKEN: &str = "SELECT 1 FROM messages WHERE seq = ?1 UNION ALL SELECT 1 FROM parts WHERE seq BETWEEN ?2 AND ?3";
+/// Whether a message is here.
+const SAID: &str = "SELECT 1 FROM messages WHERE id = ?1";
 /// The last of those places that something is in.
 const LAST: &str = "SELECT max(coalesce((SELECT max(seq) FROM messages WHERE seq < 0) - ?1, 0),
     coalesce((SELECT max(seq) FROM parts WHERE seq < 0) - ?2 >> ?3, 0))";
@@ -44,9 +46,10 @@ const APART: &str = "$blob";
 /// How the picture of a document is named there, before its place among those of its call.
 const PICTURE: &str = "documents.";
 
-/// A message on its way in: its place there, and its parts as the journal has them, or as one of our files.
+/// A message on its way in: its place there unless it comes behind all that is here, and its parts as the journal has
+/// them, or as one of our files.
 pub struct Said {
-    place: i64,
+    place: Option<i64>,
     pub head: Head,
     pub parts: Vec<Kept>,
 }
@@ -57,9 +60,10 @@ pub enum Kept {
 }
 
 impl Old {
-    /// Writes all that was said in a conversation, and says when its person last spoke.
-    pub(super) fn all_said(&self, id: ThreadId) -> Result<Option<Time>> {
-        let places = self.db.prepare_cached(rows::PLACES)?.query_map([id], |row| row.get(0))?.collect::<Vec<_>>();
+    /// Writes all that was said in a conversation, or behind it what was `since`, and says when its person last spoke.
+    pub(super) fn all_said(&self, id: ThreadId, since: Option<Time>) -> Result<Option<Time>> {
+        let places =
+            self.db.prepare_cached(rows::PLACES)?.query_map((id, since), |row| row.get(0))?.collect::<Vec<_>>();
         let further =
             self.further(&places.iter().filter_map(|place| place.as_ref().ok().copied()).collect::<Vec<_>>())?;
         let (mut step, mut bytes, mut last) = (vec![], 0, None);
@@ -68,7 +72,13 @@ impl Old {
                 self.db.prepare_cached(rows::MESSAGE)?.query_row([place], |row| Ok(self.message(row)))?
             });
             let said = match said {
-                Ok(said) => Said { place: said.place + further, ..said },
+                Ok(said) if since.is_some() => {
+                    if self.app.read(|view| view.one::<i64>(SAID, [said.head.id]))?.is_some() {
+                        continue;
+                    }
+                    Said { place: None, ..said }
+                }
+                Ok(said) => Said { place: said.place.map(|place| place + further), ..said },
                 Err(error) => {
                     self.stays(format!("a message of {id}"), error.into_anyhow())?;
                     continue;
@@ -227,7 +237,7 @@ impl Old {
                 return Ok(());
             }
             for Said { place, head, parts } in step {
-                let before = self.goes_on().then(|| BEFORE + place);
+                let before = place.filter(|_| self.goes_on()).map(|place| BEFORE + place);
                 let sql = "INSERT INTO messages (seq, data) VALUES (?1, ?2)";
                 let message = tx.insert(sql, (before, serde_json::to_string(head)?))?;
                 for (index, part) in parts.iter().enumerate() {
@@ -235,7 +245,7 @@ impl Old {
                         Kept::File(part) => drop(messages::put(tx, Place { message, index }, part)?),
                         Kept::Packed(head, body) => {
                             let sql = "INSERT INTO parts (seq, message, idx, head, body) VALUES (?1, ?2, ?3, ?4, ?5)";
-                            let seq = FIRST + (place << PARTS) + index as i64;
+                            let seq = place.map(|place| FIRST + (place << PARTS) + index as i64);
                             tx.execute(sql, (seq, message, index as i64, head, body))?;
                         }
                     }

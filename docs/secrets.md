@@ -126,6 +126,8 @@ that reads the file, and in logs and diagnostic exports, as long as
 Boite runs. Masking works only inside Boite, and it has gaps:
 
 - A value shorter than eight bytes is not masked.
+- A value split across two chunks of streamed output can show while it
+  streams, or when an output limit cuts it.
 - The command that receives the value is not sandboxed. It can print it,
   store it or send it elsewhere.
 - An agent can read a file the secret was written to. That value then reaches

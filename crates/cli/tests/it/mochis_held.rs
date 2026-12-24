@@ -101,6 +101,15 @@ async fn what_nobody_asked_for_waits_while_a_mochi_may_not_begin() {
     assert!(told.contains("three"), "{told}");
     let (_, told) = woken(&mut core, own, Operation::Event).await;
     assert!(told.contains("it opened"), "{told}");
+
+    // What the budget holds in its turn begins by itself tomorrow.
+    core.pause_all(true).await;
+    core.writes_to(other, own, "four").await;
+    core.budget(id, json!(0.01)).await;
+    let looks_again = "SELECT count(*) FROM timers WHERE what LIKE '{\"Facts\"%'";
+    assert_eq!(count(&folder, looks_again), 0);
+    core.pause_all(false).await;
+    assert_eq!(count(&folder, looks_again), 1);
     core.stop().await;
 }
 

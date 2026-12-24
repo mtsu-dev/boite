@@ -66,11 +66,10 @@ These steps are for you and for any agent writing the PR for you.
   starts when the PR is marked ready. Captures go in the description, not "in a
   comment later". `gh` cannot upload images: an agent saves the files and says
   where, and you drag them into the description on GitHub.
-- **Run what the PR's CI skips.** A change of the core (`crates/`) runs its tests
-  on Linux, Windows and macOS
-  ([the Rust core's checks](docs/internals/ci.md#the-checks-of-the-rust-core)).
-  Any other pull request runs the Linux checks and, for a UI change, three phone
-  E2E files on Windows; the merge queue runs every E2E file, Windows and macOS
+- **Run what the PR's CI skips.** A pull request runs the Linux checks and, for
+  a UI change, three phone E2E files on Windows, and the Windows core suite
+  only for protection code and shared toolchain inputs; the merge queue runs
+  every E2E file, Windows and macOS
   ([pull request runs](docs/internals/ci.md#pull-request-runs)). A UI change
   runs `BOITE_E2E_SKIP_SHELL=1 bun run e2e` before it goes ready; a shell
   change builds the shell first
@@ -93,17 +92,10 @@ Code boundaries are in [AGENTS.md](AGENTS.md), setup in
 [development.md](docs/internals/development.md). Before you push:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test
 bun install --frozen-lockfile
 bun run check
 bun run test
 ```
-
-The first three are for a change of the core (`crates/`), the others for all
-the rest. The core that ships is that one: a fix in `packages/core` alone reaches
-nobody.
 
 A desktop or integration fix also follows the
 [shell build and E2E steps](docs/internals/development.md#rebuilding-the-shell-executable).

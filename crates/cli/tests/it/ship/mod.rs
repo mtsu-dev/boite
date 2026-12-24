@@ -74,6 +74,17 @@ async fn its_name_is_enough_to_be_the_core() {
     core.stop().await;
 }
 
+/// It is by this name that its owner finds it among other machines, on a phone too.
+#[tokio::test]
+async fn it_calls_the_machine_as_its_system_does() {
+    let folder = Folder::new();
+    let core = Core::called(&Package::new(&folder).program(), &folder, &["--port", "0"], []).await;
+    let (_, welcome, _) = Client::connect(&core.url, &core.token, "test").await.unwrap();
+    let (_, name) = said(Command::new("hostname").output().unwrap());
+    assert_eq!(welcome.core.hostname, name);
+    core.stop().await;
+}
+
 /// An update of Windows leaves the script of the Boite before when something still reads it, and the app and the command
 /// of agents start the core with it for as long as it is there.
 #[tokio::test]

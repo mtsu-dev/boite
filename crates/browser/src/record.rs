@@ -1,7 +1,7 @@
 //! A tab filmed as an MP4 with no sound. Another page of the same Chrome, which nobody sees, encodes the pictures
 //! (`record.js`) and holds the video until it is read.
 
-use crate::{Chrome, kit::Evaluated, screen::Look, tab::Tab, wire::Session};
+use crate::{Chrome, room::Room, screen::Look, tab::Tab, wire::Session};
 use anyhow::{Context, Result, bail};
 use api::browser::{Codec, Ending, RECORDING_MAX, Recording};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -42,33 +42,11 @@ pub struct Take {
     filming: AbortHandle,
 }
 
-/// The page that encodes, alone in what shares no cookie with any other.
-struct Room {
-    session: Session,
-    root: Session,
-    context: String,
-}
-
+/// The page that encodes.
 impl Room {
     async fn call<T: DeserializeOwned>(&self, call: &str, args: &[Value]) -> Result<T> {
         let args: Vec<_> = args.iter().map(Value::to_string).collect();
         self.run(&format!("film.{call}({})", args.join(","))).await
-    }
-
-    async fn run<T: DeserializeOwned>(&self, script: &str) -> Result<T> {
-        let asked = json!({ "expression": script, "awaitPromise": true, "returnByValue": true });
-        let answer: Evaluated = self.session.wait("Runtime.evaluate", asked).await?;
-        Ok(serde_json::from_value(answer.read()?.value())?)
-    }
-
-    fn leave(&self) {
-        drop(self.root.send("Target.disposeBrowserContext", json!({ "browserContextId": self.context })));
-    }
-}
-
-impl Drop for Room {
-    fn drop(&mut self) {
-        self.leave();
     }
 }
 
@@ -83,8 +61,7 @@ impl Take {
         machine: &str,
         is_secret: fn(&str) -> bool,
     ) -> Result<Self> {
-        let (context, session) = chrome.room().await?;
-        let room = Arc::new(Room { session, root: tab.root.clone(), context });
+        let room = Arc::new(chrome.room().await?);
         room.run::<Value>(SCRIPT).await?;
         let kind = encoder(&room, codec, machine).await?;
         let picture = json!({ "format": "jpeg", "quality": 80, "captureBeyondViewport": false });

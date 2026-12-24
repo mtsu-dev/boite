@@ -207,8 +207,14 @@ async fn moves(git: &Git, folder: &Path, before: &Head, after: &Head) -> Result<
     if before.in_table != after.in_table || after.log <= before.log {
         return Ok(None);
     }
-    let entries =
+    let mut entries =
         if after.in_table { counted(git, before, after).await? } else { written(git, folder, before, after).await? };
+    // A branch that gets another name leaves `HEAD` where it was, and the log says it went to no commit and came back.
+    let all = entries.len();
+    entries.retain(|(from, to, what)| !(what.starts_with("Branch: renamed ") && (is_none(from) || is_none(to))));
+    if entries.is_empty() && all > 0 && before.commit == after.commit {
+        return Ok(Some(vec![]));
+    }
     let moves = joined(&before.commit, &after.commit, &entries);
     if moves.len() > MOST_MOVES {
         refuse!("Git moved {} times, and {MOST_MOVES} at most are read.", moves.len());
@@ -257,6 +263,11 @@ async fn counted(git: &Git, before: &Head, after: &Head) -> Result<Vec<Entry>> {
     Ok(entries.collect())
 }
 
+/// The name git writes where there is no commit.
+fn is_none(commit: &str) -> bool {
+    commit.bytes().all(|digit| digit == b'0')
+}
+
 /// What git says it did, without the subject of the commit that may follow, which can read like anything.
 fn act(what: &str) -> &str {
     what.split_once(": ").map_or("", |(act, _)| act)
@@ -287,7 +298,7 @@ fn joined(from: &str, to: &str, entries: &[Entry]) -> Vec<Move> {
     let (mut at, mut end, mut run) = (from, 0, None::<&str>);
     for (place, (before, after, what)) in entries.iter().enumerate() {
         // The first commit of a branch has nothing before it. It follows where the turn was.
-        let is_first = before.bytes().all(|digit| digit == b'0');
+        let is_first = is_none(before);
         let start = if is_first && (at.is_empty() || act(what) == "commit (initial)") { at } else { before };
         if start != at {
             break;

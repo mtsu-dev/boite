@@ -27,7 +27,7 @@ member and reaches the others with the same role. Pairing links and the CLI
 remain available for connecting a device or repairing a remembered key.
 
 The client saves the exchanged session key and discards the grant
-([pairing](phone.md#adding-a-phone)). Startup restores the selected connection and
+([pairing](phone.md#pairing)). Startup restores the selected connection and
 connects remembered machines. A fresh local core without threads yields to a
 remembered core on the same computer that already has them.
 

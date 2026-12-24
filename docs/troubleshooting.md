@@ -8,9 +8,9 @@ exporting a report.
 ## Restart an unresponsive desktop app
 
 If Boite on this computer stops answering for 30 seconds, the desktop app can
-offer Force restart. Confirm to restart the local engine. Agents and terminals
-keep working meanwhile, and what they did shows once Boite is back. A turn that
-was cut all the same goes on from its last saved state. An open incognito draft stays in the desktop app during the restart.
+offer Force restart. Confirm to restart the local engine. Boite interrupts
+running turns and resumes those it can recover from their last saved state.
+An open incognito draft stays in the desktop app during the restart.
 
 ## Read the log
 
@@ -124,7 +124,8 @@ ones it started. Turn the switch off on the same page to stop it.
   folders, but does not read your shell configuration or every Node version
   manager. An agent that only exists in an interactive shell may stay
   missing.
-- On macOS and Linux, a hard crash of the app can leave its core running.
+- On macOS and Linux, a process that leaves its group can outlive its
+  conversation, and a hard crash of the app can leave its core running.
 - The CPU cap, focus protection and audio muting work on Windows only, and
   their controls are greyed out elsewhere. The memory guard works everywhere.
 - "Claude Code did not start within 90 s": Claude Code stayed silent at

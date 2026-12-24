@@ -1,8 +1,13 @@
 //! A core that ends while the prompts of a queue leave one after the other.
 
-use super::{keep, key, note, put, queue::item, written};
-use crate::core::{Core, Folder, soon, words};
-use api::{composer::Section, messages::Role, threads::ThreadStatus, turns::TurnStatus};
+use super::{keep, key, note, put, queue::item, waiting, written};
+use crate::core::{Core, Folder, repository, slow_checkout, soon, words};
+use api::{
+    composer::{self, Section},
+    messages::Role,
+    threads::{self, ThreadStatus},
+    turns::TurnStatus,
+};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::sleep;
@@ -76,5 +81,34 @@ async fn a_prompt_whose_agent_never_began_goes_before_the_next_one() {
         answers.iter().filter(|said| said.head.role == Role::Assistant).map(|said| words(&said.parts)).collect();
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said[0].contains("One") && said[0].contains("note.txt") && said[1].contains("Two"), "{said:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_draft_whose_folder_was_being_made_begins_when_boite_is_back() {
+    let folder = Folder::new();
+    let begun = slow_checkout(&repository(&folder), 90);
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let mut value = written("", json!([item("one", "Begin")]));
+    value["draft"] = json!({ "projectId": thread.project_id, "worktree": true });
+    value["choice"] = json!({ "providerId": "echo", "accountId": thread.account_id, "permissionMode": "default",
+        "model": null, "effort": null });
+    let draft = key(Section::Drafts, "one");
+    put(&core.client, &draft, 0, value).await;
+    soon("its folder is being made", async || begun.exists()).await;
+    core.stop().await;
+
+    let core = Core::start(&folder).await;
+    soon("it began", async || {
+        let record = core.call::<composer::Get>(draft.clone()).await;
+        assert_eq!(waiting(&record).1, None, "nobody has to send it again");
+        record.value.is_none()
+    })
+    .await;
+    let rows = core.ask::<threads::List>(json!({})).await.read().unwrap();
+    let began: Vec<_> = rows.iter().filter(|row| row.id != thread.id).collect();
+    assert_eq!(began.len(), 1, "{began:?}");
+    assert_eq!((&*began[0].title, began[0].branch.is_some()), ("Begin", true));
     core.stop().await;
 }

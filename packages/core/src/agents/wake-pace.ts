@@ -49,7 +49,7 @@ interface PaceRecord<F> {
  * thread's pull request watch at work. A turn that answered a letter from
  * another agent goes on by letter. An error is always told, and so is the turn
  * that answers the mochi's own letter: the mochi reads that answer only here
- * (`docs/internals/coordination.md#letters-from-a-personal-mochi`).
+ * (`docs/internals/coordination.md#letters-from-the-mochi-of-a-project`).
  */
 export function restartsAlone(core: Core, turn: Turn): boolean {
   if (turn.status === 'error') return false;

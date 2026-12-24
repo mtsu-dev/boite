@@ -1,6 +1,6 @@
 //! Updates that nobody asked for, and what agents left running or are to go on with.
 
-use super::{behind, is_time, is_updated, named, row, seen};
+use super::{behind, busy_with_an_update, is_time, is_updated, named, row, seen};
 use crate::{
     core::{Core, Folder, script, soon},
     internet::Internet,
@@ -134,5 +134,17 @@ async fn a_conversation_goes_on_after_its_limit_once_its_agent_is_there() {
     let row = core.row(thread).await;
     assert_eq!((turns(&core, thread).await.len(), row.retry), (1, None), "nobody wants it to go on by itself");
     assert!(row.recovery.is_some(), "a person still can");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_update_that_boite_was_closed_on_says_so() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    busy_with_an_update(&folder, &internet).await.stop().await;
+    let core = super::start(&folder, &internet).await;
+    let now = async || row(&core.call::<Updates>(Refresh::default()).await, "theirs");
+    soon("it is known how it went", async || now().await.message.is_some()).await;
+    let row = now().await;
+    assert_eq!((row.state, row.message.as_deref()), (UpdateState::Failed, Some("Boite was closed before it was done")));
     core.stop().await;
 }

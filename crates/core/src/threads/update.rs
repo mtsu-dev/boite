@@ -123,15 +123,19 @@ fn go_to(tx: &mut Tx, thread: &mut Thread, account: &Account, provider: &Provide
         let from = from.map_or_else(|_| thread.provider_id.clone(), |known| known.name.clone());
         thread.context_mode = context::on(provider, thread.context_mode.take(), &from)?;
     }
+    let is_other = account.provider_id != thread.provider_id;
+    let model = if is_other { provider.default_model() } else { thread.model.clone() };
+    hand_over(tx, thread, account, model)
+}
+
+/// Another account goes on with the conversation, on that model.
+pub fn hand_over(tx: &mut Tx, thread: &mut Thread, account: &Account, model: Option<String>) -> Result<()> {
     let go_on = turns::moves(tx, thread, account)?;
     // The next agent says which ones it has.
     Slash::default().put(tx, thread.id)?;
     tx.emit(&CommandsChanged { thread_id: thread.id, commands: vec![] });
     turns::review(tx, thread.id);
-    if account.provider_id != thread.provider_id {
-        thread.model = provider.default_model();
-    }
-    (thread.account_id, thread.provider_id) = (account.id, account.provider_id.clone());
+    (thread.account_id, thread.provider_id, thread.model) = (account.id, account.provider_id.clone(), model);
     go_on(thread);
     Ok(())
 }

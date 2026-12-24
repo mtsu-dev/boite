@@ -4,12 +4,6 @@ Every agent process starts through one registry. Windows records Job Object
 tree events; Linux and macOS expose more limited tracking. The trace reports
 observed processes and resources, with unknown values left unknown.
 
-The files and the registry described below are those of the TypeScript core. In the
-Rust core the host starts every child and ends all that came from it, and its agents
-outlive a core that dies: [what agents may not do to the
-machine](rust.md#what-agents-may-not-do-to-the-machine), [what
-runs](rust.md#what-runs).
-
 A running turn's footer shows its last observed activity: startup, thinking,
 compaction, retry, tool work or provider wait. Its timestamp advances on an
 event, not a timer. After a minute without execution activity it offers Trace;

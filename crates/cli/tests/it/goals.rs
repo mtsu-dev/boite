@@ -51,6 +51,24 @@ async fn a_side_question_is_answered_while_the_agent_works() {
 }
 
 #[tokio::test]
+async fn a_fork_from_a_side_question_has_all_that_was_said_before_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.turn(id, "one\n/tool look\ntwo\n/tool read\nthree").await;
+    core.call::<AskAside>(aside(id, "one", "Which?\n/aside That one.")).await;
+    let request_id = core.hear::<AsideAnswered>(|_| true).await.request_id;
+    let fork = json!(core.call::<ForkAside>(AsideParams { thread_id: id, request_id }).await);
+    let fork = serde_json::from_value::<ThreadId>(fork["id"].clone()).unwrap();
+
+    let lengths = async |id| core.messages(id).await.iter().map(|said| said.parts.len()).collect::<Vec<_>>();
+    let (before, after) = (lengths(id).await, lengths(fork).await);
+    assert!(before[1] > 3, "{before:?}");
+    assert_eq!(after, [&before[..], &[1, 1]].concat());
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_side_question_can_fail_or_be_cancelled() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
@@ -168,11 +186,15 @@ async fn a_goal_waits_for_the_person_who_stopped_it() {
     core.sets(id, json!({ "loop": { "prompt": "/fail no", "intervalMs": 0, "maxIterations": 5 } })).await;
     let failed = core.paused("loop").await;
     assert_eq!((&failed["error"], &failed["history"][0]["status"]), (&json!("no"), &json!("error")));
+    core.control(id, "loop", "resume").await;
+    let again = core.paused("loop").await;
+    let turns = core.open(id).await["turns"].as_array().unwrap().len();
+    assert_eq!((&again["iterations"], turns), (&json!(2), 4), "what failed is not tried again before the loop");
 
     core.sets(id, json!({ "loop": null, "goal": { "objective": GOAL } })).await;
     core.hear::<questions::Asked>(|_| true).await;
     let turns = core.open(id).await["turns"].as_array().unwrap().len();
-    assert_eq!(turns, 4, "what failed is not tried again before the goal");
+    assert_eq!(turns, 5, "what failed is not tried again before the goal");
     core.ask::<Archive>(json!({ "threadId": id })).await;
     let archived = core.open(id).await;
     assert_eq!(

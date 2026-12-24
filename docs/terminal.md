@@ -23,12 +23,10 @@ In a mochi chat, `Ctrl+J` keeps you in that conversation.
 
 The shell keeps running when you switch conversations, reload the app, open a
 second window or quit the app: the screen comes back with its recent output.
-It also keeps running through an update or a restart of Boite, with what it
-printed meanwhile, except for [the one update](updates.md#during-an-app-update)
-that brings your conversations into another form. To end the shells and the
-agents with Boite instead, set `BOITE_KEEPER=0` in the environment Boite starts
-with. Archiving the conversation closes its shells. Stopping a turn ends what the
-agent started, never your shell.
+On macOS and Linux it also keeps running through an update or a restart of
+Boite, with what it printed meanwhile. To turn that off, set `BOITE_KEEPER=0` in
+the environment Boite starts with. Archiving the conversation closes its
+shells. Stopping a turn ends what the agent started, never your shell.
 
 ![A terminal drawer below the conversation](images/terminal.png)
 
@@ -154,6 +152,8 @@ opens that sign-in in the same kind of shell.
   the machine gives more access than a phone holds.
 - On Windows, mouse clicks do not reach full-screen programs such as vim or
   htop. Their screen and colors work.
+- On Linux and macOS, a program that leaves its process group can keep
+  running after its shell closes.
 - After five minutes hidden, a screen is rebuilt from about the last
   260,000 characters of output when it shows again, so older scrollback is gone.
 - zsh, fish, cmd, sh and the macOS login bash run without the prompt dots.

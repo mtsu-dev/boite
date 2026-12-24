@@ -1,32 +1,14 @@
 # Architecture
 
-Boite is one program, `boite-core`, that runs on the machine that holds the
-project folders, and clients that connect to it: the desktop app, a browser, a
-phone, another machine. This page says how they fit together. [The Rust
-core](rust.md) is the map of the program itself, part by part, and
-[the last section](#the-typescript-core) describes the core it replaced.
-
 ## The core is the host, the shell is a client
 
-| Process | Owns |
-| --- | --- |
-| Core (`crates/core`, started by `crates/cli`) | conversations, accounts, settings, the journal, what starts and when, and the door every client comes through |
-| Host (`crates/host`, the same program under another command) | the agents, terminals and commands the core asked for. It has one thread and no journal, and outlives the core |
-| Shell (`apps/shell`, Tauri) | windows, tray, native dialogs, desktop updates, and starting the local core |
-| UI (`packages/ui`, Svelte) | what a person sees, in the shell, in a browser and on a phone. It keeps no truth of its own |
-
-The UI connects to a local or remote core. The [phone client](phone.md),
-including the [native Android app](android-native.md), connects to an existing
-core. The separate [Android server](android-server.md) runs a core and agents on
-the phone in Termux. `crates/app` is a client drawn without a web page, and no
-build packs it.
-
-The core and its host are two processes so that the core can end without ending
-work: an update, a restart or a crash of the core leaves every agent writing to
-the host, and the next core reads on from the byte where the last one stopped
-([a turn](rust.md#a-turn)). Every agent, terminal and command is a child of the
-host, in a process group on Linux and macOS and in a job object on Windows
-([what agents may not do to the machine](rust.md#what-agents-may-not-do-to-the-machine)).
+The Bun core owns execution, accounts, scheduling and persistence on the machine
+that owns the project folder. The Tauri shell owns windows, tray integration,
+native dialogs, desktop updates and local core startup. The Svelte UI connects
+to a local or remote core. The [phone client](phone.md), including the
+[native Android app](android-native.md), connects to an existing core. The separate
+[Android server](android-server.md) runs a core and agents on the phone in
+Termux.
 
 A desktop core runs in the user's session. Windows session 0 cannot use the
 user's DPAPI state, OAuth loopback callback or profile. Local cores are resident
@@ -36,22 +18,21 @@ keeps the shell's `KILL_ON_JOB_CLOSE` Job Object. Adopted and remote cores remai
 independent. [Mochis](mochis.md) describes background work.
 
 The shell passes `--data-dir` and adopts a local core only when its PID is alive
-and `/health` reports the shell's version. A core of another version, one that an
-install by hand left running, is stopped through `POST /shutdown` and replaced:
-its agents end with it. An [update](updates.md) goes another way and leaves them
-at work. Startup failure includes the last output lines. A resident core still
-starting after 60 seconds stays alive for the next endpoint request, and
-`core.starting.json` asks the shell to wait longer while a core reads a large
-journal. After four seconds without a local response, the UI asks the shell to
-check the cached process and its health endpoint. A core that has exited is
-resolved again. A live core that cannot answer is reported without interrupting
-its turns. The next checks run after 8, 16 and 32 seconds, then every minute
-while the socket is reconnecting.
+and `/health` reports the shell's version. Split JavaScript bundles must also
+match the SHA-256 captured at core startup. A mismatched core is stopped through
+`POST /shutdown` and replaced. Startup failure includes the last output lines.
+A resident core still starting after 60 seconds stays alive for the next endpoint
+request. After four seconds without a local response, the UI asks the shell
+to check the cached process and its health endpoint. A core that has exited
+is resolved again. A live core that cannot answer is reported without
+interrupting its turns. The next checks run after 8, 16 and 32 seconds, then
+every minute while the socket is reconnecting.
 
 The shell's bundle identifier selects the stable or dev data directory. Stable
 and nightly update tracks share the regular installation's data; Boite Dev is
 separate. Desktop updates use main-webview-only IPC and signed installers on the
-local machine. See [updates](updates.md) and [release layout](releasing.md).
+local machine. See [updates](updates.md), [restart handoff](restart-handoff.md)
+and [release layout](releasing.md).
 
 ## One WebSocket, one contract
 
@@ -73,7 +54,7 @@ clock, so it is never compared there. `core.lock` carries the same key.
 | --- | --- |
 | Owner | Core token, a group ticket from a member, or an owner pairing; may configure the core |
 | Session | A device of the group, signing with its own key; limited to `DEVICE_METHODS` and `DEVICE_EVENTS` |
-| Agent | A token of its conversation, given to each process Boite starts for it and good until the conversation is put away. The journal keeps its hash; limited to `AGENT_METHODS` and that conversation |
+| Agent | In-memory per-thread token supplied to a launched process; limited to `AGENT_METHODS` and its authenticated thread |
 
 `hello` also names the client and, optionally, its `device`: the shell sends
 the computer's name, which its own core reported, and the web app sends `phone`
@@ -88,14 +69,11 @@ turns it off too. A shell on the loopback that
 names no device is given the core's hostname. The name is whatever the client
 said, so it is information for the agent and never grants anything.
 
-The contract is written twice: `packages/contracts` for the UI, `crates/api` for
-the core. `crates/api/tests/contract.rs` fails when a method, an event or who may
-call it differs between the two. Device and agent access lists and method
-reasons live in `packages/contracts/src/access.ts`, and in `crates/api` as
-`DEVICE` and `AGENT` beside the name of the method. New methods remain
-owner-only unless they are listed there. The
-[in-memory client](development.md#contract-scenarios) of the UI's tests follows
-the same contract. The [CLI](cli.md) uses the agent credential inside a thread.
+Device and agent access lists and method reasons live in
+`packages/contracts/src/access.ts`. New methods remain
+owner-only unless the access lists explicitly permit them. The router and
+[in-memory client](development.md#contract-scenarios) enforce the same contract.
+The [CLI](cli.md) uses the agent credential inside a thread.
 
 Project, settings, provider and account changes reach authenticated connections
 allowed to receive them. Message, permission, question, panel, process and
@@ -115,165 +93,16 @@ The core keeps the terminal's incognito queue in memory across reconnects;
 other connections receive no composer record for it.
 Private delivery receipts stay in memory to protect reconnects; durable receipts
 are stored in the journal.
-The core sends accepted queues even when every client is closed.
-Subscribing does not prepare a provider session. A reconnect reads pending cards
-from `permissions.list`; an answered, ended or withdrawn request leaves the list
-and emits `permission.resolved`. An agent that cancels its request takes the card
-away with it.
-
-## Where each part is described
-
-| Question | Page |
-| --- | --- |
-| How a request is answered, and what one change does | [One request](rust.md#one-request), [One change](rust.md#one-change) |
-| What is stored, and how the journal changes shape | [The journal](rust.md#the-journal) |
-| How a prompt becomes a turn, and what follows a cut | [A turn](rust.md#a-turn) |
-| How an agent is found, installed, updated and spoken to | [The programs of the agents](rust.md#the-programs-of-the-agents), [Providers](providers.md) |
-| Who may do what from another machine | [Several machines](rust.md#several-machines), [Groups](groups.md), [Contacts](contacts.md) |
-| How the folder of the TypeScript core is taken over | [Taking over](rust.md#taking-over) |
-| Where a new method, event or agent goes | [Adding something](rust.md#adding-something) |
-
-The journal is the truth. A record is a row that holds its JSON document in the
-shape the clients receive, and what a query filters on is generated from that
-document. A change is one transaction: the rows are written, the clients hear of
-them, then a process starts or a file goes. An effect never holds the only copy
-of what has to be done, so a core that stops anywhere goes on from its rows.
-
-## The UI streams, and stops streaming
-
-Each machine owns its `Client` and Store. IDs can collide across machines.
-Only the open thread on the visible machine streams; other rows use summaries.
-Asynchronous reads and actions capture their client and navigation generation.
-A stale thread read, trace response, page completion or folder dialog cannot
-replace a newer selection or publish an error into another machine's view.
-A thread creation already accepted by its original core still belongs there;
-a later navigation does not redirect its prompt or overwrite the newer draft.
-
-Streaming Markdown renders closed paragraphs. At more than sixty messages, the
-timeline uses a measured window with eight messages of overscan on each side.
-Unmeasured messages start at 80 px; measurements above the reading position
-adjust `scrollTop`. The same UI runs on local RPC, remote RPC and the in-memory
-client. [Machines](machines.md) describes connection and routing behavior.
-
-Minor file-opening, download and clipboard errors dismiss after five seconds.
-Unknown errors, connection failures and core or turn errors stay until dismissed.
-Error sources explicitly mark minor failures; repeating one restarts its delay.
-Switching between desktop and phone layouts preserves the current error's expiry.
-
-## Module boundaries and complexity
-
-A crate depends on those above it in [the map](rust.md#map), never on one below,
-and `cargo` refuses a cycle. The [house rules](rust.md#house-rules) say how large
-a function and a file are.
-
-`lib/fake-client.ts` is the in-memory socket entry. Domain handlers live under
-`lib/fake-client/`, with state in `context.ts` and shared refusals in `checks.ts`.
-Handlers validate inputs and results against the contract. Common
-[contract scenarios](development.md#contract-scenarios) run against real and fake
-cores; a fixed known divergence must leave its explicit exception list.
-
-`bun run check:architecture` checks production runtime imports, including literal
-dynamic imports. It rejects cycles, runtime cross-imports, contracts importing
-runtimes, native backends imported outside their boundary and internal imports
-of entry modules. Svelte component scripts count as modules; type-only imports
-do not. Rust, Kotlin and Java have no import graph here. Unmapped workspace
-exports fail. The same check enforces 900 source lines, `crates/`, the shell's
-Rust and the Android sources included, or a shrinking allowance in
-`scripts/architecture/size-budget.json`.
-`bun run audit:complexity` provides an advisory ranking, not a CI threshold.
-[Development](development.md#architecture-checks) owns the commands and scope.
-
-## Agent coordination
-
-Ordinary conversations default to communication across projects and linked
-machines, subject to explicit owner restrictions and directional remote read
-grants. The core owns discovery, durable inboxes and attributed delivery.
-Per-thread RPC tokens identify local senders; signed Ed25519 exchanges identify
-trusted remote cores. Read permissions are checked again after asynchronous
-responses before returning data. Pause controls delivery without revoking an
-otherwise authorized lookup. [Coordination](coordination.md) owns trust and
-message semantics.
-
-## Closing and restart
-
-How a core ends says what ends with it (`Ending` in `crates/core/src/server/mod.rs`):
-
-| What asks | Agents |
-| --- | --- |
-| **Stop this core** in the app (`core.shutdown`), `POST /shutdown`, Ctrl+C or a closed terminal | end with it |
-| A restart asked by a client (`core.restart`), an update (`/shutdown-for-update`, `/shutdown-if-idle`), SIGTERM | go on with the host |
-| A core that is killed or that crashes | go on with the host |
-| A machine that restarts, a container that stops | end with the machine |
-
-`/shutdown-for-update` and `/shutdown-if-idle` name the PID they mean, and are
-refused while an agent's program is being updated. The second is refused too
-while a turn runs or waits, something is left running or a side question is
-open. A core that ends closes its doors first, then says goodbye to each
-connection, for one second at most.
-
-The next core asks the host what still runs and goes on with it. A host it cannot
-speak to, since `VERSION` in `crates/host/src/frame.rs` changed, is ended with all
-it runs, and another takes its place. A turn whose
-agent is gone is taken up again when the core was away for less than an hour
-(`crates/core/src/turns/restart.rs`); after that it waits for a person. A host
-whose core never comes back ends its agents an hour after their last word.
-[A turn](rust.md#a-turn) has the rules, and [restart handoff](restart-handoff.md)
-those of the TypeScript core.
-
-## Groups
-
-A group is one roster every member core holds: the machines of one owner, their
-public keys, addresses and the origins their pages are served at, and the
-devices of the group, each with one Ed25519 key a member signed in. Members
-exchange it through the signed coordination endpoint and merge it by revision.
-A device says `hello` on any member with a signature made for that member; a
-member's desktop app gets a signed ticket from its own core for the others.
-Browser origins and coordination peers are read off the same roster. A member
-listens on its tailnet address beside the one it started on. [Groups](groups.md)
-describes the trust this assumes and where it stops.
-
-Contacts link different owners rather than adding group members. Explicit
-shared projects keep their association and execution on the
-selected original cores. A group gateway forwards only the bounded
-`contact.project` protocol under a current exact project grant, with canonical
-source/target endpoints and admission checks before and after the wait. It
-never turns that peer into an owner RPC client. File/tool enforcement and
-captured cancellation remain on the execution host. [Contacts](contacts.md)
-documents the protocol, acceptance evidence and unavailable provider isolation.
-
-## The phone keeps the app
-
-The service worker registers after first paint on the core's HTTP(S) origin.
-Navigation is network-first with a cached shell fallback; hashed assets are
-cache-first. RPC, upgrades, the worker and the manifest are never cached.
-An offline phone can draw the shell and reconnect when the core returns.
-[Phone](phone.md) owns adding a device, secure origins and device limits.
-
-## The TypeScript core
-
-The rest of this page describes `packages/core`, the Bun core that shipped before
-the Rust one and stays in the repository as the way back
-([which core is packed](releasing.md#which-core-is-packed)). What it says of a
-Worker, a schema number or a file under `packages/core` holds for that core
-alone. Below, "the core" is that one.
-
-A shell that starts its split JavaScript bundles also compares their SHA-256 with
-the one captured at the start of that core.
-
 Batching, activity command parsing and permission auto-decisions live in contracts
 and are shared with the render fixture. The core drains accepted durable queues
 even when every client is closed, waking only
 records with queued input and targeting thread events to that thread's record.
+Subscribing does not prepare a provider session. A reconnect reads pending cards
+from `permissions.list`; an answered, ended or withdrawn request leaves the list
+and emits `permission.resolved`. Driver cancellation withdraws the card instead
+of leaving an unanswered request behind.
 
-### Its modules
-
-Driver entry files compose protocol modules. Framing, sessions, turns, model
-mapping and wire types stay separate; internal modules do not import their entry.
-The server separates handshake, buffering and dispatch under `server/`; Git
-separates parsing, bounded reads and diff assembly under `git/`. Git refs resolve
-to object IDs before reads, and working files are sized and read on one handle.
-
-### The journal is the truth, the tables are a projection
+## The journal is the truth, the tables are a projection
 
 `bun:sqlite` uses WAL mode with SQLite's automatic checkpoint off
 (`journal/wal-checkpoints.ts`). A Worker with its own connection, started at the
@@ -589,7 +418,7 @@ inserts the same rows at the end of the thread, gives back the session the cut
 dropped under a new generation and emits `message.restored`. The next turn of
 the thread, any other rewind of it and a core restart end the hold.
 
-#### Reading ahead
+### Reading ahead
 
 A message row past one page is a chain of 4 KiB pages that SQLite reads one
 after the other, 2,600 for a 10 MB row, and a column stored after `parts`
@@ -621,7 +450,7 @@ full. An older page skips the rows written since by the date the search
 index keeps, and reads a row's own only for a message that is not in it. Only
 the messages shown are read whole.
 
-### The scheduler tracks independent turns
+## The scheduler tracks independent turns
 
 Independent conversations start immediately, including on the same account.
 There is no global or per-account interactive turn ceiling. A conversation has
@@ -729,7 +558,7 @@ untouched: a local process probe cannot establish another host's owner is dead.
 Rejected uploads retain their selected entry, so typing does not retry them.
 Sending uses the original bytes; deselecting and reselecting permits a new upload.
 
-### Delegation shares the scheduler
+## Delegation shares the scheduler
 
 Ordinary conversations start with delegation enabled and the built-in
 `conversation` route: the current harness, account, model and effort. Only an
@@ -744,7 +573,7 @@ need no enabled delegation team or extra orchestration model, but a paused team
 holds launches. Output corrections remain durable waiting executions until the
 runner can admit them after the preceding turn settles.
 
-### Process tracking follows the host OS
+## Process tracking follows the host OS
 
 Every process starts through `procs.spawn`, `procs.spawnChild` or
 `procs.spawnPiped`. `ProcessPlatform` owns native tracking and protection under
@@ -776,7 +605,7 @@ macOS record direct children. Stopping a live child signals its group and
 captures its current descendants, including those that started a separate session.
 [Trace](trace.md#platform-boundary) owns process records, caps, guards and shutdown.
 
-### Drivers, one interface
+## Drivers, one interface
 
 Brain skills marked `disable-model-invocation: true` stay out of the model catalog; the core expands a leading `/<name>` into their body before recording and delivering user input, unless the driver advertises that command.
 
@@ -857,7 +686,7 @@ another answer. Pending requests block idle updater shutdown. Pending requests
 and retained answers protect their conversation family from automatic archive;
 manual family archive cancels them. See [side questions](context.md#side-questions).
 
-### Descriptors, tokens, managed installs
+## Descriptors, tokens, managed installs
 
 Descriptors declare a supported protocol, executable candidates, OS profiles,
 account isolation and optional managed releases. JSON can add a provider for an
@@ -866,7 +695,7 @@ per-account `{isolationDir}` have different lifetimes. Managed installs check
 archive length, SHA-256 and listed file sizes before switching `current`.
 [Providers](providers.md) is the schema and installation reference.
 
-### Accounts and isolation
+## Accounts and isolation
 
 An account combines a descriptor and a login directory. Default accounts use
 the user's CLI configuration; isolated accounts receive the descriptor's
@@ -875,7 +704,7 @@ links configured directories and copies files while keeping login files private.
 [Accounts](accounts.md) owns login, sharing and removal; [hooks](hooks.md) owns
 hook discovery and reports; [usage](usage.md) owns limits and monitoring.
 
-### The models probe
+## The models probe
 
 `providers.probe` uses the agent's own discovery operation. Codex and ACP can
 read through an explicitly targeted, compatible prepared session; other reads
@@ -892,7 +721,64 @@ fresh read runs behind it. Disposable processes close on
 every path. Background failures retain display fallbacks; explicit refreshes report
 their reason. See [provider discovery](providers.md#the-models-probe).
 
-### How it closes
+## The UI streams, and stops streaming
+
+Each machine owns its `Client` and Store. IDs can collide across machines.
+Only the open thread on the visible machine streams; other rows use summaries.
+Asynchronous reads and actions capture their client and navigation generation.
+A stale thread read, trace response, page completion or folder dialog cannot
+replace a newer selection or publish an error into another machine's view.
+A thread creation already accepted by its original core still belongs there;
+a later navigation does not redirect its prompt or overwrite the newer draft.
+
+Streaming Markdown renders closed paragraphs. At more than sixty messages, the
+timeline uses a measured window with eight messages of overscan on each side.
+Unmeasured messages start at 80 px; measurements above the reading position
+adjust `scrollTop`. The same UI runs on local RPC, remote RPC and the in-memory
+client. [Machines](machines.md) describes connection and routing behavior.
+
+Minor file-opening, download and clipboard errors dismiss after five seconds.
+Unknown errors, connection failures and core or turn errors stay until dismissed.
+Error sources explicitly mark minor failures; repeating one restarts its delay.
+Switching between desktop and phone layouts preserves the current error's expiry.
+
+## Module boundaries and complexity
+
+Driver entry files compose protocol modules. Framing, sessions, turns, model
+mapping and wire types stay separate; internal modules do not import their entry.
+The server separates handshake, buffering and dispatch under `server/`; Git
+separates parsing, bounded reads and diff assembly under `git/`. Git refs resolve
+to object IDs before reads, and working files are sized and read on one handle.
+
+`lib/fake-client.ts` is the in-memory socket entry. Domain handlers live under
+`lib/fake-client/`, with state in `context.ts` and shared refusals in `checks.ts`.
+Handlers validate inputs and results against the contract. Common
+[contract scenarios](development.md#contract-scenarios) run against real and fake
+cores; a fixed known divergence must leave its explicit exception list.
+
+`bun run check:architecture` checks production runtime imports, including literal
+dynamic imports. It rejects cycles, runtime cross-imports, contracts importing
+runtimes, native backends imported outside their boundary and internal imports
+of entry modules. Svelte component scripts count as modules; type-only imports
+do not. Rust, Kotlin and Java have no import graph here. Unmapped workspace
+exports fail. The same check enforces 900 source lines, Rust and the Android
+sources included, or a shrinking allowance in
+`scripts/architecture/size-budget.json`.
+`bun run audit:complexity` provides an advisory ranking, not a CI threshold.
+[Development](development.md#architecture-checks) owns the commands and scope.
+
+## Agent coordination
+
+Ordinary conversations default to communication across projects and linked
+machines, subject to explicit owner restrictions and directional remote read
+grants. The core owns discovery, durable inboxes and attributed delivery.
+Per-thread RPC tokens identify local senders; signed Ed25519 exchanges identify
+trusted remote cores. Read permissions are checked again after asynchronous
+responses before returning data. Pause controls delivery without revoking an
+otherwise authorized lookup. [Coordination](coordination.md) owns trust and
+message semantics.
+
+## Closing and restart
 
 `Core.drain` shares one shutdown promise. It closes new admission and automatic
 launchers before waiting for accepted turns, while sockets still deliver terminal
@@ -901,3 +787,32 @@ fenced after close. `Core.close` releases drivers, logins, terminals and process
 resources before disposing the bus and journal, then flushes diagnostic logs.
 A restart continuation remains durable until it starts or is explicitly excluded.
 [Restart handoff](restart-handoff.md) owns deadlines and recovery exclusions.
+
+## Groups
+
+A group is one roster every member core holds: the machines of one owner, their
+public keys, addresses and the origins their pages are served at, and the
+devices of the group, each with one Ed25519 key a member signed in. Members
+exchange it through the signed coordination endpoint and merge it by revision.
+A device says `hello` on any member with a signature made for that member; a
+member's desktop app gets a signed ticket from its own core for the others.
+Browser origins and coordination peers are read off the same roster. A member
+listens on its tailnet address beside the one it started on. [Groups](groups.md)
+describes the trust this assumes and where it stops.
+
+Contacts link different owners rather than adding group members. Explicit
+shared projects keep their association and execution on the
+selected original cores. A group gateway forwards only the bounded
+`contact.project` protocol under a current exact project grant, with canonical
+source/target endpoints and admission checks before and after the wait. It
+never turns that peer into an owner RPC client. File/tool enforcement and
+captured cancellation remain on the execution host. [Contacts](contacts.md)
+documents the protocol, acceptance evidence and unavailable provider isolation.
+
+## The phone keeps the app
+
+The service worker registers after first paint on the core's HTTP(S) origin.
+Navigation is network-first with a cached shell fallback; hashed assets are
+cache-first. RPC, upgrades, the worker and the manifest are never cached.
+An offline phone can draw the shell and reconnect when the core returns.
+[Phone](phone.md) owns adding a device, secure origins and device limits.

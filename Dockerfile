@@ -39,13 +39,11 @@ COPY crates crates
 COPY apps/shell/scripts/crate-licenses.ts apps/shell/scripts/crate-licenses.ts
 ARG BOITE_VERSION
 ARG BOITE_RELEASE_TELEMETRY=
-# `quick` for an image that is only tried (Cargo.toml).
-ARG BOITE_CORE_PROFILE=release
 RUN mkdir -p /out/app/packages/core /out/app/packages/ui /out/usr/local/bin \
     && if [ "$(bun -p 'require("./package.json").boite.core')" = rust ]; then \
          BOITE_VERSION=$(bun -p 'require("./packages/core/package.json").version') \
-           cargo build --profile "$BOITE_CORE_PROFILE" --locked --package boite-cli \
-         && cp "target/$BOITE_CORE_PROFILE/boite" /out/app/boite-core \
+           cargo build --release --locked --package boite-cli \
+         && cp target/release/boite /out/app/boite-core \
          && cp -r packages/ui/dist /out/app/ui \
          && bun apps/shell/scripts/crate-licenses.ts /out/app/ui/crate-licenses.txt "$(rustc --print host-tuple)"; \
        else \

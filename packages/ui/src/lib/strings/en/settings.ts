@@ -331,7 +331,7 @@ export const strings = {
     connect: 'Connect',
     warmProcessMinutes: 'Keep an agent loaded after its turn, minutes',
     listenOnLan: 'Reachable on the local network',
-    listenOnLanHint: 'Lets a phone on the same network reach this computer. Running agents keep working when you change it. A --host or --lan flag wins over it.',
+    listenOnLanHint: 'Lets a phone on the same network reach this computer, from the next start of Boite. A --host or --lan flag wins over it.',
     agentCpuCapPercent: 'CPU cap, %',
     agentCpuCapHint: 'For all agents together. 0 means no cap. Windows only.',
     threadMemoryCapMb: 'Memory cap per conversation, MB',
@@ -418,8 +418,8 @@ export const strings = {
     /** What the machine keeps of a conversation as it ages (TranscriptStorage.svelte). */
     transcripts: {
       heading: 'Conversation storage',
-      info: 'What this machine keeps of a conversation as it ages. A compacted conversation keeps every message, the reasoning, every tool call with its output and every error; the agent\'s own files of it are compressed.',
-      help: 'What this machine keeps of a conversation as it ages. Delete: a deleted conversation is compacted at once and erased after 7 days. Classic: a deleted conversation is compacted after 7 days and kept for audits, its images erased after 30 days. Storage: everything stays, compacted after 30 days without activity. Custom sets each delay. A compacted conversation keeps every message, the reasoning, every tool call with its output and every error; the agent\'s own files of it are compressed. Usage and costs are kept in every mode.',
+      info: 'What this machine keeps of a conversation as it ages. A compacted conversation keeps every message, the reasoning, every tool call and every error; long tool outputs are shortened.',
+      help: 'What this machine keeps of a conversation as it ages. Delete: a deleted conversation is compacted at once and erased after 7 days. Classic: a deleted conversation is compacted after 7 days and kept for audits, its images erased after 30 days. Storage: everything stays, compacted after 30 days without activity. Custom sets each delay. A compacted conversation keeps every message, the reasoning, every tool call and every error; long tool outputs are shortened. Usage and costs are kept in every mode.',
       modes: {
         delete: { name: 'Delete', line: 'This preset erases a deleted conversation after 7 days' },
         classic: { name: 'Classic', line: 'A deleted conversation stays, compacted' },
@@ -459,7 +459,7 @@ export const strings = {
         idleCompactDays: { label: 'Quiet conversation, compacted', tip: 'The conversation stays open in the app. Replying to it starts a fresh agent session from what the app shows.' },
         deletedCompactDays: { label: 'Deleted conversation, compacted', tip: 'Until then it restores as it was. After, it leaves the app and stays readable for audits, by you and by agents.' },
         deletedEraseDays: { label: 'Deleted conversation, erased', tip: 'The conversation leaves the disk. Its usage stays counted.' },
-        imagesEraseDays: { label: 'Images erased', tip: 'Captures and attached images of a deleted conversation, removed from its history. Where each one stood stays noted.' },
+        imagesEraseDays: { label: 'Images erased', tip: 'Captures and attached images of a deleted conversation, each already stored once. Where each one stood stays noted.' },
       },
       usage: 'Usage and costs',
       usageKept: 'always kept',

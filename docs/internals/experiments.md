@@ -36,7 +36,7 @@ A build has a kind, read from its version by one function, `buildKindOf`:
 | --- | --- | --- |
 | Release | plain: `2.0.0` | the release workflow |
 | Nightly | `2.0.0-nightly.YYYYMMDD.N` | the nightly workflow, which stamps it (`scripts/ci/nightly-build.ts`) |
-| Dev | any other prerelease: `2.0.0-beta.1`, `2.0.0-test.0` | a build from source: `cargo build`, `bun run build:shell:dev` (the app "Boite Dev"), a test core |
+| Dev | any other prerelease: `2.0.0-beta.1`, `2.0.0-test.0` | a build from source: `bun run dev:core`, `bun run build:shell:dev` (the app "Boite Dev"), a test core |
 
 An unknown version reads as a Release, so nothing unfinished shows by
 accident. A feature exists in a build whose kind is at or above its tag
@@ -553,10 +553,9 @@ feature keeps its tests on the day a Release or a Nightly is cut.
 `2.0.0-test.0`, a Dev stamp stays). The core harness and the UI test setup take
 it, and `tests/preload.ts` puts it in `BOITE_BUILD_VERSION` for the end-to-end
 suite (`tests/e2e/lib/suite-build.ts`): the UI it builds or serves is compiled
-as that build, in `tests/e2e/.artifacts` and never in `packages/ui/dist`. A core
-built with `cargo` alone is a Dev build by the version of the root `Cargo.toml`;
-the TypeScript core run from its sources takes the variable as its version
-(`sourceBuildVersion` in `packages/core/src/main.ts`). A core bundle ignores it, and a
+as that build, in `tests/e2e/.artifacts` and never in `packages/ui/dist`, and a
+core run from the sources takes it as its version (`sourceBuildVersion` in
+`packages/core/src/main.ts`). A core bundle ignores the variable, and a
 packaged UI has no feature compiled above its stamp, so no shipped app can
 turn a cut feature on with it. `shell.test.ts` drives the shell the desktop or
 the nightly workflow packaged, as its stamp made it, so its own cases cover

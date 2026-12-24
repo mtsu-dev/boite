@@ -56,9 +56,38 @@ pub struct Former {
 
 /// What two owners wrote to each other: a row of theirs.
 #[derive(Deserialize)]
-pub struct Said(i64, String, String, String, String, Time, String, bool, Option<String>);
+pub struct Said(
+    pub(super) i64,
+    pub(super) String,
+    pub(super) String,
+    pub(super) String,
+    pub(super) String,
+    pub(super) Time,
+    pub(super) String,
+    pub(super) bool,
+    pub(super) Option<String>,
+);
+
+impl Former {
+    /// The number of the last message.
+    pub fn last(&self) -> i64 {
+        self.messages.last().map_or(0, |said| said.0)
+    }
+
+    /// That Boite forgot what a yes had begun when it stopped, and brought plans here that nobody said yes to. Without a
+    /// card, a plan is one that [starts](operator::resume): these do not.
+    pub(super) fn without_plans(mut self) -> Self {
+        let cards = &self.operator.cards;
+        for one in &mut self.requests {
+            let has_card = cards.values().any(|card| card.request() == Some(&one.shown.id));
+            one.shown.plan = one.shown.plan.take().filter(|_| has_card);
+        }
+        self
+    }
+}
 
 pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
+    let former = former.without_plans();
     tx.put_document(DOCUMENT, &former.contacts)?;
     tx.put_document(SETTINGS, &former.settings)?;
     invite::keep(tx, &former.invitations)?;

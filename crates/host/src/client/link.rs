@@ -10,7 +10,8 @@ use bytes::Bytes;
 use std::{
     future::pending,
     path::{Path, PathBuf},
-    time::Duration,
+    process::Child,
+    time::{Duration, Instant},
 };
 use tokio::{
     sync::mpsc::{self, error::TryRecvError},
@@ -18,8 +19,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-/// How long a host has to greet, and one that is not of this version to leave.
-const PATIENCE: Duration = Duration::from_secs(10);
+/// How long a host has to start, and to greet. A machine can be too busy to run it for a while, and one that is given up
+/// takes every agent with it.
+const PATIENCE: Duration = Duration::from_secs(60);
+/// How long one that is not of this version has to leave.
+const LEAVES: Duration = Duration::from_secs(10);
 
 /// The connection to the host, and what it takes to make another.
 pub struct Link {
@@ -125,24 +129,30 @@ pub async fn greet(dir: &Path, program: &Path) -> Result<(os::Stream, Vec<Status
             Some(stream) => stream,
             None => start(dir, program).await?,
         };
-        if let Ok(Ok((VERSION, children))) = timeout(PATIENCE, hello(&mut stream)).await {
-            return Ok((stream, children));
+        match timeout(PATIENCE, hello(&mut stream)).await {
+            Ok(Ok((VERSION, children))) => return Ok((stream, children)),
+            Ok(_) => {}
+            Err(_) => break,
         }
         // It was ending, or another version of Boite left it. It closes the connection as it goes.
         let leaves = async {
             let _ = frame::write(&mut stream, &Order::Stop, &[]).await;
             while frame::read::<News>(&mut stream).await.is_ok_and(|frame| frame.is_some()) {}
         };
-        let _ = timeout(PATIENCE, leaves).await;
+        let _ = timeout(LEAVES, leaves).await;
     }
     bail!("the host does not greet back, see {}", dir.join("host.log").display())
 }
 
 async fn hello(stream: &mut os::Stream) -> Result<(u32, Vec<Status>)> {
     frame::write(stream, &Order::Hello { version: VERSION }, &[]).await?;
-    match frame::read(stream).await? {
-        Some((News::Hello { version, children }, _)) => Ok((version, children)),
-        _ => bail!("the host did not greet back"),
+    loop {
+        match frame::read(stream).await? {
+            Some((News::Hello { version, children }, _)) => return Ok((version, children)),
+            // Its agents are at work, and it tells whoever is there what they say on their error stream.
+            Some(_) => {}
+            None => bail!("the host did not greet back"),
+        }
     }
 }
 
@@ -150,12 +160,45 @@ async fn hello(stream: &mut os::Stream) -> Result<(u32, Vec<Status>)> {
 async fn start(dir: &Path, program: &Path) -> Result<os::Stream> {
     let (own, folder) = (program.to_path_buf(), dir.to_path_buf());
     let started = spawn_blocking(move || os::detached(&own, &folder)).await?;
-    started.with_context(|| format!("could not start {}", program.display()))?;
-    for _ in 0..600 {
+    let mut process = started.with_context(|| format!("could not start {}", program.display()))?;
+    let (log, until) = (dir.join("host.log"), Instant::now() + PATIENCE);
+    while Instant::now() < until {
         sleep(Duration::from_millis(5)).await;
         if let Ok(stream) = os::connect(dir).await {
             return Ok(stream);
         }
+        if let Some(Ok(Some(status))) = process.as_mut().map(Child::try_wait) {
+            bail!("the host ended before it answered ({status}), see {}", log.display());
+        }
     }
-    bail!("the host did not answer within 3 s, see {}", dir.join("host.log").display())
+    bail!("the host did not answer within {} s, see {}", PATIENCE.as_secs(), log.display())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The machine is too busy to run it, and its agents are at work.
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_greets_late_is_not_told_to_stop() {
+        let folder = std::env::temp_dir().join(format!("boite-late-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut listener = os::Listener::bind(&folder).unwrap();
+        let late = async {
+            let mut stream = listener.accept().await.unwrap();
+            let first = frame::read::<Order>(&mut stream).await.unwrap();
+            assert!(matches!(first, Some((Order::Hello { version: VERSION }, _))), "{first:?}");
+            sleep(PATIENCE / 2).await;
+            let news = News::Hello { version: VERSION, children: vec![] };
+            frame::write(&mut stream, &news, &[]).await.unwrap();
+            frame::read::<Order>(&mut stream).await.unwrap()
+        };
+        let core = async {
+            let (_, children) = greet(&folder, Path::new("nothing starts another")).await.unwrap();
+            assert!(children.is_empty());
+        };
+        let (next, ()) = tokio::join!(late, core);
+        assert!(next.is_none(), "{next:?}");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

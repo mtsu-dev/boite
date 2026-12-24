@@ -1,7 +1,11 @@
 //! The contacts, and what is between each of them and the person of this machine.
 
-use super::{Mode, Old, machine::under, marks::is_new};
-use crate::{contacts, error::Result, settings};
+use super::{
+    Mode, Old,
+    machine::under,
+    marks::{came, is_new, mark},
+};
+use crate::{contacts, error::Result, settings, store::Tx};
 use api::ThreadId;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -56,9 +60,44 @@ const BOARDS: &str = "
         FROM settings WHERE key = 'activity:shared:' || ?1
       UNION ALL SELECT value -> '$.scope' FROM settings WHERE key = 'shared-file-descendant:' || ?1)";
 
+/// What the document is about that keeps the number of the last message there.
+const LAST: &str = "contact-messages";
+
 impl Old {
     pub(super) fn contacts(&self) -> Result<()> {
-        let former = contacts::Former {
+        if self.app.read(|view| came(view, "contacts"))?.is_none() {
+            let former = self.people()?;
+            self.app.write(|tx| {
+                is_new(tx, "contacts")?;
+                tx.put_document(&mark(LAST), &former.last())?;
+                contacts::take_over(tx, former)?;
+                self.are_on(tx)
+            })?;
+        } else if self.since.ran {
+            let former = self.people()?;
+            self.follows("what changed of the contacts", |tx| {
+                let last = tx.document(&mark(LAST))?;
+                tx.put_document(&mark(LAST), &former.last().max(last))?;
+                if contacts::follow_up(tx, former, &self.since, last)? { self.are_on(tx) } else { Ok(()) }
+            })?;
+        }
+        // In its own folder the key is where it was.
+        let (there, here) = (self.folder.join(contacts::KEY), self.app.dir.join(contacts::KEY));
+        if self.mode == Mode::Machine && there.exists() && !here.exists() {
+            fs::copy(there, here)?;
+        }
+        Ok(())
+    }
+
+    /// Contacts from before anybody had to turn them on. Those that a group told of which it left since are gone by now.
+    fn are_on(&self, tx: &mut Tx) -> Result<()> {
+        let had = self.goes_on() && !contacts::copies::everybody(tx)?.is_empty();
+        if had { under(tx, settings::DOCUMENT, json!({ "contacts": true })) } else { Ok(()) }
+    }
+
+    /// Everybody, with all that is between them and the person.
+    fn people(&self) -> Result<contacts::Former> {
+        Ok(contacts::Former {
             contacts: self.each("contacts")?,
             settings: self.setting("contacts:settings")?,
             invitations: self.setting("contacts:invites")?,
@@ -86,22 +125,7 @@ impl Old {
             taken: self.each("contacts:handed")?,
             called_off: self.each("contacts:hand-cancels")?,
             receipts: self.each("contacts:move-receipts")?,
-        };
-        self.app.write(|tx| {
-            if !is_new(tx, "contacts")? {
-                return Ok(());
-            }
-            contacts::take_over(tx, former)?;
-            // From before anybody had to turn them on. Those that a group told of which it left since are gone by now.
-            let had = self.goes_on() && !contacts::copies::everybody(tx)?.is_empty();
-            if had { under(tx, settings::DOCUMENT, json!({ "contacts": true })) } else { Ok(()) }
-        })?;
-        // In its own folder the key is where it was.
-        let (there, here) = (self.folder.join(contacts::KEY), self.app.dir.join(contacts::KEY));
-        if self.mode == Mode::Machine && there.exists() && !here.exists() {
-            fs::copy(there, here)?;
-        }
-        Ok(())
+        })
     }
 
     /// Each of a list. One that cannot be read takes no other with it.

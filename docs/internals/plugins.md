@@ -1239,10 +1239,10 @@ steps below test the whole install, from a git URL with real downloads.
    the JSON above and exit 0.
 3. Publish the artifacts at https URLs, for example a pre-release, and push
    the manifest to a branch of a public repository.
-4. Start Boite on throwaway data with
-   [`bun run dev:instance --scratch`](development.md#testing-in-boite-dev), and
-   open the link that `bun run dev:instance url` prints. In Settings > Plugins,
-   paste the repository URL and the branch name, read the manifest and install.
+4. Start a core on a throwaway data directory and the UI beside it:
+   `bun run dev:core --data-dir <empty directory>` and `bun run dev:ui`.
+   In Settings > Plugins, paste the repository URL and the branch name, read
+   the manifest and install.
 
 `add`, `switch` and `remove` act on the real CLI logins of the machine
 whatever data directory the core uses. Try `list` first.

@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    contacts::{Bot, Direction, Outcome},
+    contacts::{Bot, Direction, Outcome, Relation},
     letters::{Correspondent, Mode},
     talk::Contact,
     threads::ThreadStatus,
@@ -18,15 +18,14 @@ use api::{
 pub fn in_touch(view: &View, thread: ThreadId) -> Result<Vec<Contact>> {
     let reached = reached(view, thread)?;
     let is_operator = super::is_it(view, thread)?;
+    let is_its = |one: &Relation| is_operator || one.local.thread_id == thread;
     let mut found = vec![];
-    for one in relations::all(view)? {
-        if is_operator || one.local.thread_id == thread {
-            found.push(met(one.contact, one.remote, one.created_at));
-        }
+    for one in relations::all(view)?.into_iter().filter(is_its) {
+        found.push(met(one.contact, one.remote, one.created_at));
     }
     let requests = requests::all(view)?.into_iter().map(|one| one.shown).collect::<Vec<_>>();
     // With one that another machine of the group is linked to, by what the answer said of it.
-    for one in requests.iter().filter_map(|one| one.relation.clone()).filter(|one| one.local.thread_id == thread) {
+    for one in requests.iter().filter_map(|one| one.relation.clone()).filter(is_its) {
         if reached.iter().any(|known| known.joined.iter().any(|joined| joined.id == one.id)) {
             found.push(met(one.contact, one.remote, one.created_at));
         }

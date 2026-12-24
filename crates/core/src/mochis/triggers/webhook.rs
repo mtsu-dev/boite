@@ -26,6 +26,7 @@ use hyper::{
 };
 use parking_lot::Mutex;
 use ring::hmac;
+use serde_json::json;
 use std::{collections::HashMap, net::IpAddr, time::Duration};
 use tokio::time::timeout;
 
@@ -227,7 +228,9 @@ fn names(id: TriggerId, headers: &HeaderMap, signature: Option<&str>) -> Vec<Del
         (1..=128).contains(&name.len()) && name.chars().all(is_plain)
     });
     let signed = signature.map(|signature| Delivery { name: format!("webhook-signed:{id}:{signature}"), kept: REPLAY });
-    let named = named.map(|name| Delivery { name: format!("webhook:{id}:{name}"), kept: NAMED });
+    // The Boite before this one gave it the same name.
+    let named = named
+        .map(|name| Delivery { name: format!("webhook:{}", token::hash(json!([id, name]).to_string())), kept: NAMED });
     signed.into_iter().chain(named).collect()
 }
 

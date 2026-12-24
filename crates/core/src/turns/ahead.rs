@@ -11,6 +11,7 @@ use crate::{
     moves,
     providers::updates,
     store::{Db, Tx},
+    worktrees,
 };
 use api::{
     ThreadId,
@@ -140,7 +141,12 @@ fn can_start(app: &App, db: &Db, thread: Option<&Thread>) -> Result<bool> {
     let is_put_away = thread.archived || thread.council_id.is_some() || thread.worktree_removed.is_some();
     // The next one is told all of it again, with its prompt.
     let is_only_told = thread.is_private() && thread.session_id.is_some();
-    if is_put_away || is_only_told || moves::is_held(db, thread.id)? || !Path::new(&thread.cwd).is_dir() {
+    if is_put_away || is_only_told || moves::is_held(db, thread.id)? {
+        return Ok(false);
+    }
+    let folder = Path::new(&thread.cwd);
+    // Its next prompt has git put the rest there first, or waits for the git that does.
+    if !folder.is_dir() || worktrees::is_part(folder) {
         return Ok(false);
     }
     let provider = app.providers.get(&thread.provider_id);

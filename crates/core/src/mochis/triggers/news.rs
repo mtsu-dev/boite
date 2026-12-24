@@ -41,6 +41,10 @@ pub fn of_pull(tx: &mut Tx, thread: ThreadId, url: &str, found: &[(Moment, Strin
         if !wanted.iter().any(|(events, _)| events.contains(moment)) {
             continue;
         }
+        // The Boite before this one counted the moment of a merge in milliseconds, and may have told of it.
+        let merged = "SELECT CAST(unixepoch(?1) * 1000 AS TEXT)";
+        let merged = if *moment == Moment::Merged { tx.one::<Option<String>>(merged, [key])?.flatten() } else { None };
+        let key = merged.as_ref().unwrap_or(key);
         let what = json!([project, repository.host, repository.path.to_lowercase(), number, moment, key]);
         let name = format!("pull:{}", token::hash(what.to_string()));
         if turns::made::<String>(tx, Some(&name))?.is_none() {

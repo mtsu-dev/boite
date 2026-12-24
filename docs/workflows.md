@@ -115,11 +115,11 @@ output. Back to the graph returns to the run.
   history. The red banner of a failed or stopped run says why in your language
   and carries a Retry button.
 - Stopping or archiving the conversation stops its runs too.
-- An update, a restart or a crash of Boite does not stop a run: its agents stay
-  at work, and a step that was cut goes on. After you closed Boite, or when it
-  stayed stopped for more than an hour, running runs pause until you or the
-  agent resume them. A finished or failed run with a summary still waiting
-  sends it after restart, once the conversation is free.
+- An update or a restart from the app hands the run over: the next start of
+  Boite runs the cut steps again. After a crash, or when Boite stayed stopped
+  for more than an hour, running runs pause until you or the agent resume
+  them. A finished or failed run with a summary still waiting sends it after
+  restart, once the conversation is free.
 - The owner can pause, resume and stop from a phone. A paired phone can
   follow the run, stop it and skip a waiting step unless it is a checkpoint.
   Only the owner can skip a checkpoint or press Continue in the panel.

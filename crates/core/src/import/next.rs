@@ -81,7 +81,9 @@ impl Old {
         let private = self.beside("what an incognito conversation left", private, [])?;
         transcripts::leave(self.app, private.into_iter().collect());
         let queued = "SELECT json_quote(id) FROM composer_records WHERE section = 'inputs' AND value IS NOT NULL";
-        self.rows::<String>(queued, [])?.iter().try_for_each(|id| self.draft("inputs", id))?;
+        self.beside::<String>("what waits to be sent", queued, [])?
+            .iter()
+            .try_for_each(|id| self.draft("inputs", id))?;
 
         let (left, asleep) = self.app.read(|view| without_words(view))?;
         let mut order = ids.into_iter().filter(|id| left.contains(id)).collect::<Vec<_>>();
@@ -95,7 +97,7 @@ impl Old {
     fn outline(&self, id: ThreadId, trash: Option<&Deleted>, is_under_way: bool) -> Result<Option<Outline>> {
         let Some(mut thread) = self.thread(id)? else { return Ok(None) };
         if !self.app.read(|view| is_next(view, id, thread.updated_at, trash.is_some()))? {
-            return Ok(None);
+            return if trash.is_none() { self.both(&thread) } else { Ok(()) }.map(|()| None);
         }
         let mut turns = if is_under_way && trash.is_none() { self.turns_left(&thread)? } else { vec![] };
         if self.is_pass(&thread) {
@@ -245,7 +247,7 @@ impl Old {
 
     fn bring(&self, id: ThreadId, turns: &[Turn]) -> Result<()> {
         self.app.write(|tx| messages::remove_former(tx, id))?;
-        self.all_said(id)?;
+        self.all_said(id, None)?;
         let thread = self.app.read(|view| view.find::<Thread>(id))?;
         let beside = thread.map(|thread| self.what_is_beside(&thread)).transpose()?;
         self.app.write(|tx| {

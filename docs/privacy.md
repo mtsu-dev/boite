@@ -19,9 +19,7 @@ on a managed machine.
 | Agent installs and sign-ins | The agent's vendor | When you press Install or Sign in | Do not press |
 | Limits | Each provider's usage service, with the account's token | Limits page and sidebar bars | Quota monitoring off for the account |
 | Subscription gateway | The gateway you saved | While it is on | Turn the gateway off |
-| Model prices | `models.dev` | When Boite works out a cost, at most once a day | Policy `modelPrices: false` |
-| Agent desktop tool, on Linux | `registry.npmjs.org` | Once, at an agent's first desktop of its own | Policy `agentDesktop: false` |
-| Plugins | The plugin's Git repository and downloads, and GitHub once for Bun, which runs plugins that are a script | Install, update checks | Uninstall the plugin |
+| Plugins | The plugin's Git repository and downloads | Install, update checks | Uninstall the plugin |
 | MCP servers | Servers you add and their sign-in services | Setup, tests, tool calls and background sign-in renewal | Disconnect the account or remove the server |
 | [Mail triggers](mail-trigger.md) | Gmail through the configured MCP server | While a connected mailbox has a Mail trigger | Disconnect the mailbox or remove the trigger |
 | Cloud dictation | Groq or OpenRouter, with your key | Each dictation with the API engine | Settings, Voice: the Local engine, fallback off |

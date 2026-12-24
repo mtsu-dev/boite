@@ -16,7 +16,10 @@ use std::sync::Arc;
 pub fn bring(app: &'static App, provider: &Arc<Provider>) -> Result<()> {
     let id = provider.id.clone();
     app.providers.doing.lock().insert(id.clone(), Doing::Bringing);
-    app.write(|tx| note(tx, &id, |known| known.failed = None))?;
+    if let Err(error) = app.write(|tx| note(tx, &id, |known| known.failed = None)) {
+        app.providers.doing.lock().remove(&id);
+        return Err(error);
+    }
     tokio::spawn(async move {
         log_start(app, &id);
         let done = brought(app, &id).await;

@@ -135,6 +135,8 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
         let ready = ready.await;
         let told = app.write(|tx| match ready.and_then(|_| can_run(tx, turn)) {
             Ok(()) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
+            // What it needed ended with this core. The next one [makes it again](super::recover).
+            Err(_) if app.ending.borrow().is_some() => Ok(()),
             Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {
                 end(tx, turn, End::Cut { why: error.problem().message, again: Again::IfAsked }, None)
             }

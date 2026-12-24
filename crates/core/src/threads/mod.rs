@@ -22,7 +22,7 @@ pub use from_prompt::project;
 pub use new::{as_asked, blank, check, create, open_new};
 pub use place::{Place, erase as erase_folder, sweep, waiting};
 pub use shelf::{shelve, unshelve};
-pub use update::{refuse_accountless, update};
+pub use update::{hand_over, refuse_accountless, update};
 
 use crate::{
     agent, contacts,

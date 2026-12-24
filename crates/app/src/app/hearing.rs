@@ -71,6 +71,10 @@ impl App {
                 self.composer.drafts.of(shown).back(prompt);
                 self.store.problem = Some(reason);
             }
+            News::NotSentAgain(thread, prompt, files, reason) => {
+                self.give_back(Shown::Thread(thread), &prompt, files);
+                self.store.problem = Some(reason);
+            }
             News::Chosen(thread, problem) => self.chosen(thread, problem),
             News::ThreadGone(thread) => {
                 self.store.apply(Change::ThreadGone(thread));
@@ -231,6 +235,11 @@ impl App {
     fn taken_back(&mut self, open: Box<Conversation>, prompt: &str, files: Vec<Attachment>) {
         let shown = Shown::Thread(open.thread);
         self.opened(open);
+        self.give_back(shown, prompt, files);
+    }
+
+    /// Puts what was sent back in the box, with its files.
+    fn give_back(&mut self, shown: Shown, prompt: &str, files: Vec<Attachment>) {
         self.composer.drafts.of(shown).restore(prompt);
         let files = files.into_iter().map(|file| Given::Sent(Box::new(file))).collect();
         self.composer.attach(&self.link, shown, files);

@@ -11,12 +11,14 @@ pub(super) mod family;
 mod files;
 mod look;
 mod terminal;
+mod wish;
 
 pub use family::{Table, own_output};
 pub use files::*;
 pub use look::{look, look_at, make_file, open_itself};
 pub use system::{SIMULATORS, Walls, computer, desktop, view};
 pub use terminal::{Screen, conpty, open, sandbox_path, shell};
+pub use wish::told_to_end;
 
 use super::{Driven, Moved, Process, Usage, short_name};
 use crate::{
@@ -28,6 +30,7 @@ use family::{Family, lead};
 use rustix::{
     io::{dup2, fcntl_dupfd_cloexec, ioctl_fionbio},
     process::{Pid, Signal, getuid, kill_process},
+    system::uname,
 };
 use std::{
     env, fs,
@@ -52,7 +55,6 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
     process::{Child, Command},
-    signal::unix::{SignalKind, signal},
     task::spawn_blocking,
     time::{sleep, timeout},
 };
@@ -66,6 +68,11 @@ pub fn name_locale() {
         // SAFETY: a program calls it before it starts any thread, so nobody reads the environment meanwhile.
         unsafe { env::set_var("LANG", usual) };
     }
+}
+
+/// What the network calls this machine.
+pub fn hostname() -> String {
+    uname().nodename().to_string_lossy().into()
 }
 
 pub type Stream = UnixStream;
@@ -91,10 +98,13 @@ pub fn turn_into(command: &mut std::process::Command) -> io::Error {
     command.exec()
 }
 
-/// The path of a socket holds about a hundred bytes. When the data folder leaves no room, the socket is in a folder
-/// of this user's own among the temporary files: only its owner can set the permissions of a folder.
+/// Among the logs, since a Boite of before this one updates by a copy of the data folder without its logs, and a socket
+/// ends that copy. The path of a socket holds about a hundred bytes: when the data folder leaves no room, it is in a
+/// folder of this user's own among the temporary files, as only its owner can set the permissions of a folder.
 fn socket(dir: &Path) -> io::Result<PathBuf> {
-    let near = dir.join("host.sock");
+    let logs = dir.join("logs");
+    private_folder(&logs)?;
+    let near = logs.join("host.sock");
     if near.as_os_str().len() <= 100 {
         return Ok(near);
     }
@@ -190,13 +200,13 @@ impl Listener {
 }
 
 /// Starts the host so that nothing ends it with the core: its own session, no pipe back, and out of its service. It takes
-/// the time that others need to answer.
-pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+/// the time that others need to answer. Gives its process, unless that is one of the system's.
+pub fn detached(program: &Path, dir: &Path) -> io::Result<Option<std::process::Child>> {
     let mut log = fs::File::create(dir.join("host.log"))?;
     if let Some(mut apart) = system::apart() {
         let said = apart.arg(program).arg("host").arg(dir).stdin(Stdio::null()).output();
         let why = match said {
-            Ok(said) if said.status.success() => return Ok(()),
+            Ok(said) if said.status.success() => return Ok(None),
             Ok(said) => String::from_utf8_lossy(&said.stderr).into_owned(),
             Err(error) => error.to_string(),
         };
@@ -210,20 +220,7 @@ pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
     if !["LANG", "LC_ALL", "LC_CTYPE"].into_iter().any(named) {
         command.env("LANG", system::LANGUAGE);
     }
-    lead(&mut command).spawn().map(drop)
-}
-
-/// Waits until this process is asked to end. Whether that is the wish of a person, at its terminal or by closing it,
-/// and not of a service, which starts it again.
-pub async fn told_to_end() -> bool {
-    let on = |kind| signal(kind).expect("signals can be heard");
-    let (mut service, mut key, mut terminal) =
-        (on(SignalKind::terminate()), on(SignalKind::interrupt()), on(SignalKind::hangup()));
-    tokio::select! {
-        _ = service.recv() => false,
-        _ = key.recv() => true,
-        _ = terminal.recv() => true,
-    }
+    lead(&mut command).spawn().map(Some)
 }
 
 /// These systems hold a program to nothing that another asks for. What takes too much memory is ended by the core.

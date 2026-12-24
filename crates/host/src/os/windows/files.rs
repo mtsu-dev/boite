@@ -17,8 +17,8 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_DIR_NOT_EMPTY, ERROR_SHARING_VIOLATION},
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle, LOCKFILE_EXCLUSIVE_LOCK,
+        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle, LOCKFILE_EXCLUSIVE_LOCK,
         LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
     },
     System::{Com::CoTaskMemFree, IO::OVERLAPPED},
@@ -52,6 +52,12 @@ pub fn real(path: impl AsRef<Path>) -> io::Result<PathBuf> {
 /// What tells a folder from another that takes its place.
 pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
     identity_of(&OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder)?)
+}
+
+/// Whether a program has it as the folder it works in: then the system lets nobody remove it.
+pub fn is_worked_in(folder: &Path) -> bool {
+    let removes = OpenOptions::new().access_mode(DELETE).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder);
+    removes.is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32))
 }
 
 /// Opens a file. One in a cloud drive is a link of a kind, so a link is followed: its identity tells on it.

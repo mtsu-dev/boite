@@ -33,7 +33,7 @@ fn megabytes(bytes: u64) -> String {
 
 /// Refuses what the disk cannot hold. `part` is where it is downloaded to, and may have some of it already.
 pub fn check_room(name: &str, install: &Install, part: &Path) -> Result<()> {
-    let there = fs::metadata(part).map_or(0, |part| part.len());
+    let there = shelf::came(part, install)?;
     // A program that is no archive is not there twice.
     let unpacked = if install.is_program() { 0 } else { install.files.iter().map(|file| file.bytes).sum() };
     let needed = install.archive_bytes.saturating_sub(there) + unpacked + MARGIN;
@@ -51,7 +51,7 @@ pub fn check_room(name: &str, install: &Install, part: &Path) -> Result<()> {
 /// `heard` is told now and then how far it is. What came stays in `part` for the next try, unless that is hopeless.
 pub async fn download(name: &str, install: &Install, part: &Path, heard: impl Fn(u64)) -> Result<()> {
     let whole = install.archive_bytes;
-    let mut far = fs::metadata(part).map_or(0, |part| part.len());
+    let mut far = shelf::came(part, install)?;
     let (mut told, mut waits, mut same) = (None::<Instant>, AGAIN.iter(), shelf::same(part, install));
     if far > 0 {
         log!(Info, "resuming the download of {name} at {} of {}", megabytes(far), megabytes(whole));

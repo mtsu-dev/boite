@@ -28,8 +28,7 @@ jobs:
     name: verify server (amd64)
     if: inputs.enabled
     runs-on: ubuntu-24.04
-    # The Rust core is compiled in the image, whatever changed.
-    timeout-minutes: 30
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
@@ -44,14 +43,12 @@ jobs:
           arch: ${{ env.SERVER_ARCH }}
           channel: ${{ inputs.channel }}
           version: ${{ inputs.version }}
-          core-profile: quick
 
   build-arm64:
     name: verify server (arm64)
     if: inputs.enabled
     runs-on: ubuntu-24.04-arm
-    # The Rust core is compiled in the image, whatever changed.
-    timeout-minutes: 30
+    timeout-minutes: 25
     permissions:
       contents: read
     env:

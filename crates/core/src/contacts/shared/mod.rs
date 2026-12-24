@@ -23,7 +23,7 @@ pub use agents::{
     ELSEWHERE, address, admit, belongs, directory, has_one, is_over, parted, read, refuse_plain, search, sender, still,
 };
 pub use closed::{Side, bound, caught, check_files, may_call, refuse_pieces, strayed};
-pub use former::{Former, take_over};
+pub use former::{Former, gone, take_over};
 pub use hear::hear;
 pub use owner::{forget, settle};
 pub use queue::{again, came_back, flush, hand_over};

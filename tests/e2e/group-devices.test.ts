@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { ServerWebSocket } from 'bun';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startUi } from './lib/ui.ts';
-import { startCore, type RunningCore } from './lib/core.ts';
+import { RUST_CORE, startCore, type RunningCore } from './lib/core.ts';
 import { mobileAction, screensSettled } from './lib/mobile.ts';
 import { codeVideo } from './lib/qr-video.ts';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
@@ -216,8 +216,8 @@ test('a phone installed from one machine scans the code of another and lists and
     await phone.click(id(`mobile-thread-${thread}`));
     await phone.waitFor(`globalThis.__boiteTest.workspace.active.openThread?.id === ${JSON.stringify(thread)}`);
     await phone.waitFor(`document.querySelector('${id('composer-input')}')`);
-    // A tap on Send misses it while the conversation still slides in.
-    await phone.waitFor(screensSettled);
+    // It answers while the conversation still slides in, and the place that a click takes for Send is an old one then.
+    if (RUST_CORE) await phone.waitFor(screensSettled);
     await phone.type(id('composer-input'), words);
     await phone.click(`${id('composer-send')}:enabled`);
     await phone.waitFor(`document.querySelector('${id('chat')}')?.textContent.split(${JSON.stringify(words)}).length > 2`, 20_000);

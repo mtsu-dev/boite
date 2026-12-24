@@ -1,44 +1,40 @@
 # Working on boite
 
-A Rust core (`crates/`), a Svelte UI and a Tauri desktop shell. Map and house
-rules of the core: [the Rust core](docs/internals/rust.md). Runtime boundaries:
+A Bun core, a Svelte UI and a Tauri desktop shell. Runtime boundaries:
 [architecture](docs/internals/architecture.md). Setup, tests, captures and
 shell rebuilds: [development](docs/internals/development.md). Which checks run
 where: [CI](docs/internals/ci.md).
 
 ```sh
-cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
-cargo test            # `-p boite-cli --test it todos::` for one file
 bun install --frozen-lockfile
-bun run check         # UI, contract and scripts
+bun run check
 bun run test
 bun run test:shell
 bun run build:shell   # builds the UI and stages the core
 bun run apps/shell/scripts/stage-sidecar.ts
-bun run e2e           # on target/debug/boite, or the core BOITE_E2E_CORE names
+bun run e2e
 ```
 
 ## Boundaries
 
-- `packages/core`, the core before this one, is the way back: no build packs it,
-  nothing new goes there, and what it wrote on a disk stays readable.
-- Agents, terminals and commands are children of the host (`crates/host`), never
-  of the core. OS code sits in `crates/host/src/os/`, that of the shell in
-  `apps/shell/src-tauri/src/platform/`.
-- One change is one `Tx`, whose effects never carry the only copy of a task.
-- An RPC method, event or shared type is declared in `packages/contracts/src/`,
-  `crates/api/src/<domain>.rs` and `lib/fake-client.ts` together
-  ([Adding an RPC method](docs/internals/development.md#adding-an-rpc-method)).
-- New RPC methods are owner-only unless they say `DEVICE` or `AGENT`, as
-  `packages/contracts/src/access.ts` does with the reason beside it.
+- Agent processes start only through `procs.spawn`, `procs.spawnChild` or
+  `procs.spawnPiped`, which own tracing, Job Objects and the guards.
+- Native process code sits behind `ProcessPlatform` in
+  `packages/core/src/platform/`; drivers and RPC handlers never import an OS
+  backend. Shell OS code goes in `apps/shell/src-tauri/src/platform/`.
+- An RPC method, event or shared type starts in its domain file in
+  `packages/contracts/src/`. Update the real core and `lib/fake-client.ts`
+  together ([Adding an RPC method](docs/internals/development.md#adding-an-rpc-method)).
+- New RPC methods are owner-only unless `DEVICE_METHODS` or `AGENT_METHODS` in
+  `packages/contracts/src/access.ts` permit them, with the reason beside it.
 - Tests and benches use a fresh temporary `BOITE_DATA_DIR`. Real data and CLI
   logins only in opt-in live tests, which spend tokens.
-- Kill only a PID the test captured at spawn, never by executable name or path.
-  Launch the shell from automation only with `BOITE_SHELL_HIDDEN=1`; browsers
-  hidden and muted; close what you start.
+- Kill only a PID the test captured at spawn, or use `resources.killTree`;
+  never by executable name or path. Launch the shell from automation only with
+  `BOITE_SHELL_HIDDEN=1`; browsers hidden and muted; close what you start.
 - Reject bad descriptors, paths, origins and tokens naming the file or field
   and the expected value. Rejected providers stay visible to the client.
-- Nothing polls, and nothing heavy runs at core startup.
+- SDKs and Workers load lazily: nothing heavy at core startup.
 - The shell owns windows, the tray, native dialogs and core startup; logic
   belongs in the core. Reach the main window through `window::main_window`
   (`get_webview_window` returns `None` once a browser surface is its child).
@@ -50,9 +46,8 @@ bun run e2e           # on target/debug/boite, or the core BOITE_E2E_CORE names
   lower builds ([experiments](docs/internals/experiments.md)).
 - Each connected machine owns its client and Store; route actions through the
   owning Store, since project and thread IDs collide across machines.
-- A new outbound connection goes through `crates/core/src/web.rs`, asks a rule,
-  and updates [network flows](docs/internals/network.md) and
-  [admin policy](docs/internals/enterprise.md).
+- A new outbound connection updates [network flows](docs/internals/network.md)
+  and [admin policy](docs/internals/enterprise.md).
 
 ## Check the affected paths
 
@@ -60,15 +55,17 @@ Desktop and phone (no right-click-only action); every affected protocol
 (Claude, ACP, Codex, Muse, pi, echo; limits in
 [providers](docs/internals/providers.md)); the real core and the fake client;
 reverse actions (create/archive, install/uninstall, subscribe/unsubscribe,
-warm session/core shutdown); Windows, Linux and macOS.
+warm session/core shutdown);
+Windows and Linux (exact process events exist only on Windows).
 
 Run the relevant checks before claiming success. Visual changes need captures
 opened at desktop and phone widths; performance claims need a fresh
 measurement with its command and date. Add a regression test only for a
 failure existing coverage cannot catch.
 
-To try a branch on real data, import it into a folder of its own
-([a trial core](docs/internals/development.md#a-trial-core-beside-the-real-one)).
+`bun run dev:instance` runs this branch headless on the owner's Dev data
+(real quota); `bun run dev:instance stop` ends it
+([Testing in Boite Dev](docs/internals/development.md#testing-in-boite-dev)).
 
 ## Documentation
 

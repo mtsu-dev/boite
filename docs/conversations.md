@@ -608,8 +608,8 @@ a mode and press Apply.
 | Custom | you set each delay | you set each delay |
 
 - Compacted means smaller, not summarized: every message, the agent's
-  reasoning, every tool call with its output, every image and every error stay.
-  The agent's own files of the conversation are compressed.
+  reasoning, every tool call and every error stay. Long tool outputs are
+  shortened and each image is stored once.
 - A deleted conversation restores until it is compacted. After that it has
   left the app and stays readable for audits, by you and by your agents.
 - An open conversation that was compacted still shows whole. Replying to it

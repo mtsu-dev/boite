@@ -59,6 +59,13 @@ pub fn briefed(db: &Db, routine: RoutineId) -> Result<Time> {
     Ok(Past::of(db, routine)?.until)
 }
 
+/// What a run in the Boite before this one came to, which is later than those here. What was new here before it was in no
+/// brief of there.
+pub fn again(tx: &mut Tx, routine: RoutineId, there: Past) -> Result<()> {
+    let until = Some(Past::of(tx, routine)?.until).filter(|until| *until > Time(0)).unwrap_or(there.until);
+    Past { until, ..there }.put(tx, routine)
+}
+
 pub fn brief(tx: &mut Tx, routine: RoutineId, until: Time) -> Result<()> {
     Past { until, ..Past::of(tx, routine)? }.put(tx, routine)
 }

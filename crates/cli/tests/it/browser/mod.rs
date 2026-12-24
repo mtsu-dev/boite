@@ -338,6 +338,15 @@ async fn a_script_does_many_steps_in_one_call() {
     let returned: Value = serde_json::from_str(&format!("{{{returned}")).unwrap();
     assert_eq!(returned, json!({ "said": ["Saved Ada", "Saved Grace"], "sum": 3 }));
 
+    // Its own page has no sign-in of the profile its tabs are in.
+    let script = r#"
+      await page.eval(() => { document.cookie = 'who=Ada; SameSite=None; Secure' });
+      const own = await fetch(args[0] + '/who', { credentials: 'include' });
+      return { tab: (await page.fetch('/who')).text, own: await own.text() };
+    "#;
+    let ran: Value = serde_json::from_str(&typed.run(&["run", "-", &site], script).await.unwrap()).unwrap();
+    assert_eq!(ran, json!({ "tab": "who=Ada", "own": "" }));
+
     let failed = typed.run(&["run", "-"], "await page.get('title')\nawait page.click('#nowhere')").await.unwrap_err();
     assert!(failed.starts_with("✗ step 2, click #nowhere: "), "{failed}");
     assert!(failed.contains(&format!("\npage now: Form  {site}/form\n")), "{failed}");

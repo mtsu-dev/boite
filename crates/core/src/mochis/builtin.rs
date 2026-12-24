@@ -64,7 +64,7 @@ pub fn operator(db: &Db) -> Result<Option<Mochi>> {
 /// One that comes in is put away where one of its kind is there already.
 pub fn beside(db: &Db, mut newcomer: Profile) -> Result<Profile> {
     if let Some(kind) = newcomer.builtin
-        && living(db, kind)?.is_some()
+        && living(db, kind)?.is_some_and(|mochi| mochi.profile.id != newcomer.id)
     {
         newcomer.own.status = Standing::Archived;
     }

@@ -104,7 +104,7 @@ impl Old {
             self.devices(tx)
         })?;
         let drafts = "SELECT json_quote(id) FROM composer_records WHERE section = 'drafts'";
-        self.rows::<String>(drafts, [])?.iter().try_for_each(|id| self.draft("drafts", id))
+        self.beside::<String>("a draft", drafts, [])?.iter().try_for_each(|id| self.draft("drafts", id))
     }
 
     /// What a person chose for the whole machine.

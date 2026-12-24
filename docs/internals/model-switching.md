@@ -377,8 +377,8 @@ request alone. The session's history counts as ending at its last answered
 turn: a prompt stopped before that goes with the missed exchanges, or with the
 interrupted messages when a compaction came after it. A resume after a cut
 first turn back carries them again. Images among them go as attachments within
-one turn's limits; an agent that cannot read images gets their names alone, as at a
-fresh start. Otherwise the thread starts fresh with the whole transfer, and
+one turn's limits; an agent that cannot read images refuses them, as a fresh
+start does. Otherwise the thread starts fresh with the whole transfer, and
 the log says why (`thread.session-not-resumed`).
 
 Before warning about a fresh session on a long thread, the composer asks its
