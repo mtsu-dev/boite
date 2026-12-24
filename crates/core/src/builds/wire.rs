@@ -281,7 +281,7 @@ where
         let gone = match frame {
             Frame::Data(bytes) => to.data(&bytes).await,
             Frame::End => return to.end().await.map_err(|error| broken(error.into())),
-            Frame::Ping => Ok(()),
+            Frame::Ping => to.ping().await,
             Frame::Fault(fault) => return Err(fault),
         };
         gone.map_err(|error| broken(error.into()))?;
@@ -291,6 +291,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::duplex;
 
     async fn read(bytes: &[u8], key: Option<&[u8; 32]>) -> (Vec<u8>, String) {
         let (mut from, mut said) = (Reader::new(bytes, key), vec![]);
@@ -341,5 +342,30 @@ mod tests {
         plain.data(b"here").await.unwrap();
         plain.fault(&Fault::new(NO_FLEET, "none")).await;
         assert_eq!(read(&plain.to, None).await, (b"here".to_vec(), "none".into()));
+    }
+
+    /// A build may say nothing for hours: each machine on the way says to the next that it is still there.
+    #[tokio::test(start_paused = true)]
+    async fn a_ping_goes_all_the_way() {
+        let [(to_first, first), (to_second, second), (to_last, last)] = [(); 3].map(|()| duplex(1 << 10));
+        for (from, to) in [(first, to_second), (second, to_last)] {
+            tokio::spawn(async move {
+                carry(&mut Source::Frames(Reader::new(from, None)), &mut Sink::Frames(Writer::new(to, None))).await
+            });
+        }
+        tokio::spawn(async move {
+            let mut to = Writer::new(to_first, None);
+            // Before any of them would say it by itself.
+            for _ in 0..10 {
+                sleep(QUIET - Duration::from_secs(5)).await;
+                to.ping().await.unwrap();
+            }
+            to.end().await.unwrap();
+        });
+        let (mut last, mut pings) = (Reader::new(last, None), 0);
+        while let Frame::Ping = last.next().await.unwrap() {
+            pings += 1;
+        }
+        assert_eq!(pings, 10);
     }
 }
