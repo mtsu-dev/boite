@@ -57,6 +57,13 @@ struct Said {
     able: bool,
 }
 
+impl Said {
+    /// A Boite that says nothing of a fleet is one that uses none.
+    fn of(there: &Stand) -> Self {
+        Self { lends: there.value, able: there.able == Some(true) }
+    }
+}
+
 type Lenders = BTreeMap<String, Said>;
 
 pub fn routes(routes: &mut Routes) {
@@ -101,7 +108,7 @@ pub fn look_again(app: &App) {
 /// Another machine says how its own stands.
 pub fn told(tx: &mut Tx, there: &Member, now: &Stand) -> Result<()> {
     let mut said: Lenders = tx.document(DOCUMENT)?;
-    let now = Said { lends: now.value, able: now.able != Some(false) };
+    let now = Said::of(now);
     if said.insert(there.card.core_id.clone(), now) != Some(now) {
         tx.put_document(DOCUMENT, &said)?;
         list::write(tx)?;
@@ -149,4 +156,16 @@ pub async fn hand_over(app: &'static App, to: &Member) -> Result<()> {
     }
     app.group.peers.lock().entry(id.clone()).or_default().builds = Some(lends);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_that_says_nothing_of_a_fleet_has_none() {
+        let is_able = |there: &str| Said::of(&serde_json::from_str(there).unwrap()).able;
+        assert!(is_able(r#"{"key":"groupBuilds","value":true,"able":true}"#));
+        assert!(!is_able(r#"{"key":"groupBuilds","value":true}"#));
+    }
 }

@@ -118,7 +118,7 @@ pub async fn ask(app: &'static App, machine: &str, key: Option<&str>) -> Result<
         ),
         stand => stand?,
     };
-    if stand.able == Some(false) {
+    if key == BUILDS && stand.able != Some(true) {
         refuse!("{name} has no fleet, so it cannot run the builds of other machines, whatever its owner wants");
     }
     Ok((there, stand))
