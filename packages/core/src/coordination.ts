@@ -9,7 +9,7 @@ import { askContact, askMember, CoordinationBridge } from './coordination-bridge
 import { dropGroupRead, policedRoutes, policyAllowsLetter } from './coordination-group.ts';
 import { address, coordinationGuide, coordinationUrl, LETTER_TTL_MS, letterPrompt, RESIDENT_LETTER_TTL_MS, same, text, SWEEP_PROBES } from './coordination-letter.ts';
 import { senderContext, withProjects, withRelations } from './coordination-relation.ts';
-import { pauseInterruptedCoordination, replaceAutoPause, wakesAfterRestart, wakesOnNewLetter, type AutoPauseReason } from './coordination-recovery.ts';
+import { AUTO_PAUSE_PREFIX, pausedRefusal, pauseInterruptedCoordination, replaceAutoPause, wakesAfterRestart, wakesOnNewLetter, type AutoPauseReason } from './coordination-recovery.ts';
 import { deadlineOf, PeerGone, PeerRefusal, post, settle, type Answer, type Envelope, type Operation, type RequestOptions } from './coordination-wire.ts';
 import { checkTailnetName } from './contacts/invite.ts';
 import { outgoingContact, incomingContact } from './contacts/human-letters.ts';
@@ -33,8 +33,6 @@ import { CoordinationKey } from './coordination-key.ts';
 const HOUR = 3_600_000;
 /** How long a delivered, expired, rejected or uncertain letter stays in the journal. */
 export const LETTER_RETENTION_MS = 30 * 24 * HOUR;
-/** Marks a pause the core applied by itself, as opposed to the owner's in Communication settings. */
-const AUTO_PAUSE_PREFIX = 'coordination-autopause:';
 /** A thread's communication settings from its saved value, a falsy one counting as none. A bot's thread starts on like any other: it finds, reads and
  * messages threads without the owner turning it on, and still reaches the threads of its projects as theirs (`resident` letters) whatever this says. */
 function savedConfig(saved: unknown): CoordinationConfig { return (saved as CoordinationConfig | undefined) || defaultCoordinationConfig(); }
@@ -88,7 +86,7 @@ export class Coordination {
       readable: id => { const t = this.#core.journal.getThread(id); return t && this.#open(t, true) ? this.#contact(id, false, true) : undefined; }, receive: (letter, peer) => this.mailboxes.receive(letter, peer) ?? this.#receive(letter, peer), received: id => this.#find(id, 'in') ?? this.mailboxes.received(id),
     });
     if (!threadJsonChecked) core.journal.validateVisibleThreadJson();
-    pauseInterruptedCoordination(core.journal, threadId => this.pause(threadId, 'restart'));
+    pauseInterruptedCoordination(core.journal, threadId => this.pause(threadId, 'restart'), core.threads.handoff.olderCutsSince);
     // A thread that finishes a turn can take its waiting letters now, not at the next sweep.
     this.#off = core.bus.onAny((name, payload) => {
       if (name === 'turn.finished' && !this.#closed) this.#kick((payload as { threadId: string }).threadId);
@@ -203,6 +201,8 @@ export class Coordination {
   }
   /** Paused by Stop or by the owner: what holds a thread's own scheduled wake (`threads/scheduled-wakes.ts`). */
   heldByUser(threadId: string): boolean { return this.config(threadId).paused && !this.#wakesForAgent(threadId); }
+  /** Refuses what a held thread's agent sends, and says which pause holds it. A pause left by a restart or a failed wake holds nothing back. */
+  checkUnheld(threadId: string): void { if (this.heldByUser(threadId)) throw refused(pausedRefusal(this.#core.journal.getSetting(`${AUTO_PAUSE_PREFIX}${threadId}`))); }
   #wakesForAgent(threadId: string): boolean {
     return wakesOnNewLetter(this.#core.journal.getSetting(`${AUTO_PAUSE_PREFIX}${threadId}`));
   }
@@ -366,8 +366,7 @@ export class Coordination {
     let from = this.#contact(params.threadId, resident !== null);
     const id = answerId ?? randomUUID(), config = this.scope(params.threadId, { id, to });
     const returnAnswer = answerId !== undefined && this.#core.threads.spawns.answers(params.threadId, to, answerId);
-    const paused = () => this.heldByUser(params.threadId);
-    if (paused()) throw refused('coordination paused by the owner');
+    this.checkUnheld(params.threadId);
     const body = text(params.text, 'text');
     const requestId = text(params.requestId, 'requestId', 128);
     const fingerprint = createHash('sha256').update(JSON.stringify([to, body, params.replyTo ?? null, ...(human ? ['contact-human'] : [])])).digest('hex');
@@ -395,7 +394,7 @@ export class Coordination {
       if (!peer && !route) throw refused('destination machine is not trusted for coordination');
       if (!human && (this.#core.contacts.isContact(to.coreId) || route)) this.#core.contacts.checkSendTier(params.threadId, to.coreId);
       from = this.#contact(params.threadId, resident !== null);
-      if (!this.scope(params.threadId, { id, to }).machine(to.coreId) || paused()) throw refused('coordination permissions changed; retry the send');
+      if (!this.scope(params.threadId, { id, to }).machine(to.coreId) || this.heldByUser(params.threadId)) throw refused('coordination permissions changed; retry the send');
       // No directory round trip on send: a disconnected recipient can receive after reconnect.
       toTitle = to.threadId;
       toMachine = peer?.name ?? route!.name;
@@ -408,7 +407,7 @@ export class Coordination {
     }
     const provenance = await outgoingContact(this.#core, from, to, human, connection);
     if (to.coreId !== from.coreId) this.#core.contacts.reach.checkSend(from.threadId, to, provenance.sharedProjectId !== undefined);
-    this.#contact(params.threadId, resident !== null); if (paused()) throw refused('coordination paused by the owner');
+    this.#contact(params.threadId, resident !== null); this.checkUnheld(params.threadId);
     if (to.coreId !== from.coreId && !this.scope(params.threadId, { id, to }).machine(to.coreId)) throw refused('coordination permissions changed; retry the send');
     const raced = this.rows('thread_id = ? AND request_id = ?', params.threadId, requestId)[0];
     if (raced) { if (raced.fingerprint !== fingerprint) throw refused('requestId already used for different content'); return JSON.parse(raced.data) as AgentLetter; }

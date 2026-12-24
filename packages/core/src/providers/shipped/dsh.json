@@ -179,9 +179,35 @@
   ],
   "models": [
     {
-      "id": "opencode_go/deepseek-v4.1-flash",
-      "name": "DeepSeek V4.1 Flash 1214",
+      "id": "auto/deepseek-flash",
+      "name": "DeepSeek Flash · Auto",
       "default": true,
+      "effort": {
+        "levels": [
+          {
+            "id": "off",
+            "label": "Off"
+          },
+          {
+            "id": "low",
+            "label": "Low"
+          },
+          {
+            "id": "high",
+            "label": "High"
+          },
+          {
+            "id": "max",
+            "label": "Max"
+          }
+        ],
+        "default": "max"
+      }
+    },
+    {
+      "id": "opencode_go/deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash 1214 · OpenCode Go",
+      "default": false,
       "effort": {
         "levels": [
           {

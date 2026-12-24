@@ -2,8 +2,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { Check, ChevronRight, Star, RefreshCw, Zap } from '@lucide/svelte';
-  import { orderedModels } from '../lib/model-order';
-  import { resolveModelSelection, type Account, type ModelInfo } from '@boite/contracts';
+  import { DSH_PROVIDER_ID, resolveModelSelection, type Account, type ModelInfo } from '@boite/contracts';
   import AccountSeats from './AccountSeats.svelte';
   import ModelSearch from './ModelSearch.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
@@ -13,7 +12,7 @@
   import { Closing } from '../lib/closing.svelte';
   import type { AnchoredPopover } from '../lib/anchored-popover.svelte';
   import { fill, strings } from '../lib/strings';
-  import { FIRST_MODELS, favoriteIds, firstModels, groupModels, modelMatches, modelSource } from '../lib/model-list';
+  import { FIRST_MODELS, favoriteIds, firstModels, groupLabel, groupModels, modelMatches, modelSource, nameInGroup, pickerModels } from '../lib/model-list';
   import { pickerKeydown } from '../lib/model-picker-keys';
   import type { Choice, PickPatch, Store } from '../lib/store.svelte';
   import type { ResolvedFavorite } from '../lib/model-favorites.svelte';
@@ -166,7 +165,7 @@
     const install = store.installOf(shown.id);
     return install !== null && install.state !== 'installed';
   });
-  let shownModels = $derived(shown ? orderedModels(store.modelsOf(shown.id, shownAccountId)) : []);
+  let shownModels = $derived(shown ? pickerModels(shown.id, store.modelsOf(shown.id, shownAccountId)) : []);
   let probing = $derived(shown ? store.isProbing(shown.id, shownAccountId) : false);
   /** No answer yet for this instance: the descriptor's list would be replaced once it lands. */
   let pending = $derived(shown ? store.modelsPending(shown.id, shownAccountId) : false);
@@ -453,7 +452,7 @@
   {/if}
 
   <div class="column models main-models">
-    {#snippet modelRow(model: ModelInfo)}
+    {#snippet modelRow(model: ModelInfo, group = '')}
       <div class="model-entry" class:current={isCurrentModel(model)}>
       <button
         type="button"
@@ -468,7 +467,7 @@
         onclick={() => pickModel(model)}
       >
         <span class="mark" aria-hidden="true">{#if isCurrentModel(model)}<Check size={14} />{/if}</span>
-        <span class="name ui-label">{model.name}</span>
+        <span class="name ui-label">{group ? nameInGroup(model, group) : model.name}</span>
         {#if model.badge === 'new'}
           <span class="badge ui-label-box"><span class="ui-label">{strings.composer.newBadge}</span></span>
         {/if}
@@ -502,7 +501,7 @@
       {#each favorites as entry (`${entry.providerId}:${entry.accountId}:${entry.model.id}:${entry.effort ?? ''}`)}
         <div class="model-entry">
           <button type="button" class="row model favorite-row" role="menuitem" data-row data-testid="favorite-model" title={entry.items[0]?.model.id ?? entry.model.id} disabled={disabled || pickPending || !store.providerOf(entry.providerId)?.available} onclick={() => void pickFavorite(entry)}>
-            <ProviderLogo providerId={entry.providerId} size={16} /><span class="name">{entry.model.name}{#if entry.effort}<span class="account-label">{entry.model.effort?.levels.find(level => level.id === entry.effort)?.label ?? entry.effort}</span>{/if}{#if modelSource(entry.model)}<span class="account-label">{modelSource(entry.model)}</span>{/if}{#if multipleAccounts.has(favoriteKey(entry))}<span class="account-label">{store.accountOf(entry.accountId)?.label}</span>{/if}</span>
+            <ProviderLogo providerId={entry.providerId} size={16} /><span class="name">{entry.model.name}{#if entry.effort}<span class="account-label">{entry.model.effort?.levels.find(level => level.id === entry.effort)?.label ?? entry.effort}</span>{/if}{#if entry.providerId !== DSH_PROVIDER_ID && modelSource(entry.model)}<span class="account-label">{modelSource(entry.model)}</span>{/if}{#if multipleAccounts.has(favoriteKey(entry))}<span class="account-label">{store.accountOf(entry.accountId)?.label}</span>{/if}</span>
           </button>
           {#if store.owner}
             <button type="button" class="favorite-button" aria-label={strings.composer.unfavorite} title={strings.composer.unfavorite} onclick={() => store.removeFavorite(entry)}><Star size={14} fill="currentColor" /></button>
@@ -552,11 +551,12 @@
           {@render modelRow(pinnedModel)}
         {/if}
         {#each groups as group (group.key)}
+          {@const label = groupLabel(shown?.id, group.key)}
           {#if group.key}
-            <span class="section-label group" data-group={group.key}>{group.key}</span>
+            <span class="section-label group" data-group={group.key}>{label}</span>
           {/if}
           {#each group.models as model (model.id)}
-            {@render modelRow(model)}
+            {@render modelRow(model, label)}
           {/each}
         {/each}
         {#if capped}

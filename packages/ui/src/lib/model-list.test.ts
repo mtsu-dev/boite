@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import type { ModelInfo } from '@boite/contracts';
-import { FIRST_MODELS, favoriteIds, firstModels, groupModels } from './model-list';
+import { dshModel, type ModelInfo } from '@boite/contracts';
+import { FIRST_MODELS, favoriteIds, firstModels, groupLabel, groupModels, nameInGroup, pickerModels } from './model-list';
 import { orderedModels, readFavorites, FAVORITES_KEY } from './model-order';
 
 const models = (count: number): ModelInfo[] =>
@@ -60,4 +60,13 @@ test('favorites survive reload and malformed storage is ignored', () => {
   localStorage.setItem(FAVORITES_KEY, '{');
   expect(readFavorites()).toEqual([]);
   localStorage.removeItem(FAVORITES_KEY);
+});
+
+test('DeepSeek Harness keeps its Auto first and its sources in order, each group under the name of who serves it', () => {
+  const models = [dshModel('auto/deepseek-flash', 'DeepSeek Flash'), dshModel('opendesign/deepseek-v4.1-flash-eco', 'DeepSeek V4.1 Flash Eco'),
+    dshModel('opencode_go/deepseek-v4-pro', 'DeepSeek V4 Pro')];
+  expect(pickerModels('dsh', models)).toEqual(models);
+  const groups = groupModels(models).map(({ key, models: rows }) => { const label = groupLabel('dsh', key); return [label, rows.map(row => nameInGroup(row, label))]; });
+  expect(groups).toEqual([['Auto', ['DeepSeek Flash']], ['OpenDesign', ['DeepSeek V4.1 Flash Eco']], ['OpenCode Go', ['DeepSeek V4 Pro']]]);
+  expect(groupLabel('opencode', 'opencode_go')).toBe('opencode_go');
 });

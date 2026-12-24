@@ -82,6 +82,9 @@ up to four and expire after 15 minutes while waiting.
 
 Coordination settings hold contacts and permissions. Pause suspends
 automatic coordination; Resume enables it again. Stop pauses coordination too.
+A turn the core stops to restart, update or close is not a Stop: its agent may
+write again as soon as anything wakes it, a routine included. A refused message
+or contact request says whether Stop or your setting holds it.
 A failed turn does not: another agent's message wakes the thread to resume, and
 a message that arrived during the failed turn reaches it right after. Each
 message starts at most one turn, so a provider that keeps failing cannot loop.

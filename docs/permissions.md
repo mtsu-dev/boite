@@ -129,6 +129,8 @@ With Codex in its default mode, a command or file change outside what This
 folder allows, a wider sandbox (granted for the rest of the turn) and a tool
 from an MCP server each draw a card. A request that needs a form, a link or a
 device check is declined. Stop cancels an open Codex card rather than refusing it.
+Boite asks you even if your Codex settings leave approvals to Codex's automatic
+review. Only a policy your organization manages can still impose that review.
 
 ## Root commands on BoiteOS
 

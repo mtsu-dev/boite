@@ -22,7 +22,7 @@ export const fr: Translation = {
     manualHint: '{provider} vient avec son propre installateur. Lancez-le, puis revenez : Boite le trouve tout seul.',
     externalHint: '{provider} se connecte depuis sa propre application. Connectez-vous là-bas, puis vérifiez à nouveau.',
     gatewayAction: 'Configurer Douane',
-    gatewayHint: "{provider} n'a pas de connexion à lui : chaque requête passe par Douane, qui sert son unique modèle avec l'abonnement OpenCode Go.",
+    gatewayHint: "{provider} n'a pas de connexion à lui : chaque requête passe par Douane, qui lui sert les modèles DeepSeek de vos abonnements.",
     needs: {
       claude: 'Demande un abonnement Claude ou une clé d\'API Anthropic.',
       codex: 'Demande un abonnement ChatGPT ou une clé d\'API OpenAI.',
@@ -34,7 +34,7 @@ export const fr: Translation = {
       hermes: 'Demande un modèle et sa clé, saisis dans Boite.',
       vibe: 'Demande une connexion Mistral dans un navigateur, ou une clé Vibe.',
       pi: 'Demande une connexion ou une clé, choisie avec /login dans le terminal de Boite.',
-      dsh: 'Demande un abonnement OpenCode Go dans Douane.',
+      dsh: 'Demande un abonnement avec DeepSeek dans Douane.',
       echo: 'Ne demande rien : il répète votre message, pour essayer Boite.'
     } as Record<string, string>,
     setup: "Instructions d'installation",

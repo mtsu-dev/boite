@@ -13,7 +13,7 @@ export const fr: Translation = {
       codex: 'Avec un forfait ChatGPT',
       opencode: 'Modèles gratuits, sans compte',
       'opencode-v2': 'Modèles gratuits, sans compte',
-      dsh: "Avec l'abonnement OpenCode Go de Douane"
+      dsh: "Avec les modèles DeepSeek de votre Douane"
     },
     otherPlan: 'Avec votre compte {provider}',
     install: 'Installer {provider}',

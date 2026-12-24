@@ -1,4 +1,4 @@
-import { DSH_CONTEXT_WINDOW, DSH_GATEWAY_ROUTE, type ThreadId } from '@boite/contracts';
+import { DSH_CONTEXT_WINDOW, type ThreadId } from '@boite/contracts';
 import { createHash } from 'node:crypto';
 import { messageOf } from '../../errors.ts';
 import { IdleTimer } from '../idle-timer.ts';
@@ -42,7 +42,7 @@ export class DshSession {
   private async open(ctx: SessionContext, previous?: Promise<void>) {
     await previous;
     if (this.#closed) throw Error('dsh session closed');
-    if (ctx.thread.model && ctx.thread.model !== DSH_GATEWAY_ROUTE) throw Error('dsh only runs DeepSeek Flash on OpenCode Go');
+    if (ctx.thread.model && !/(?:^|\/)deepseek-[^/]*$/i.test(ctx.thread.model)) throw Error('dsh only runs DeepSeek models');
     if (ctx.protectedExecution) throw Error('dsh does not support protected execution');
     const peer = this.#peer = new DshPeer(ctx, () => this.close());
     await peer.initialize(ctx.thread.effort);
