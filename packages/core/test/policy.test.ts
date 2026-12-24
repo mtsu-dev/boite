@@ -521,7 +521,7 @@ test('network.groups: false refuses groups and turns the group settings off', as
   const { client } = await core({ network: { groups: false } });
   await refusedBy(client.call('group.create', {} as never), 'network.groups');
   await refusedBy(client.call('group.join', {} as never), 'network.groups');
-  expect(await client.call('settings.get', {})).toMatchObject({ groupThreads: false, groupBots: false });
+  expect(await client.call('settings.get', {})).toMatchObject({ groupThreads: false, groupBots: false, groupBuilds: false });
   await refusedBy(client.call('settings.set', { groupThreads: true }), 'network.groups');
 });
 

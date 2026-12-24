@@ -218,7 +218,7 @@ export class SettingsStore {
   #withoutHeld(saved: Settings, patch: Partial<Settings>): Partial<Settings> {
     const held = this.#core.policy.lockedSettings(saved);
     const kept = { ...patch };
-    for (const key of ['listenOnLan', 'autoInstallUpdates', 'autoUpdateHarnesses', 'groupThreads', 'groupBots'] as const) {
+    for (const key of ['listenOnLan', 'autoInstallUpdates', 'autoUpdateHarnesses', 'groupThreads', 'groupBots', 'groupBuilds'] as const) {
       if (key in held) Reflect.deleteProperty(kept, key);
     }
     const proxy = kept.subscriptionProxy;
