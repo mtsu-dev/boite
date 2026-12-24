@@ -761,9 +761,12 @@ describe('WsClient', () => {
     // The browser hid the page and showed it again: the socket out may be dead, so another one opens.
     void client.resume().catch(() => undefined);
     expect([sockets.length, first.closed]).toEqual([2, true]);
-    const second = take(sockets, 1);
-    second.open();
-    second.receive({ id: second.frame(0).id, result: { core: CORE, principal: 'owner' } });
+    // And once more before that one answered.
+    if (sent) take(sockets, 1).open();
+    void client.resume().catch(() => undefined);
+    const last = take(sockets, 2);
+    last.open();
+    last.receive({ id: last.frame(0).id, result: { core: CORE, principal: 'owner' } });
     expect(await connecting).toBe(CORE.pid);
     client.close();
 
@@ -771,9 +774,9 @@ describe('WsClient', () => {
     const refused = withSockets('http://127.0.0.1:8777', 'key');
     const ending = outcome(refused.client.connect());
     void refused.client.resume().catch(() => undefined);
-    const last = take(refused.sockets, 1);
-    last.open();
-    last.receive({ id: last.frame(0).id, error: { code: RpcErrorCode.Unauthorized, message: 'wrong key' } });
+    const refusing = take(refused.sockets, 1);
+    refusing.open();
+    refusing.receive({ id: refusing.frame(0).id, error: { code: RpcErrorCode.Unauthorized, message: 'wrong key' } });
     expect(await ending).toBe('wrong key');
     refused.client.close();
     const closed = withSockets('http://127.0.0.1:8777', 'key');
