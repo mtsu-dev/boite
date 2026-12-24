@@ -41,19 +41,6 @@ impl Server {
             && token.bytes().zip(self.token.bytes()).fold(0, |wrong, (a, b)| wrong | (a ^ b)) == 0
     }
 
-    /// Where a request really comes from: `None` for this machine. What Tailscale or another program passes on
-    /// arrives from here as well, but asks for another host, or says from whom in the last word of a header.
-    pub fn origin(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
-        let host = text(headers, HOST).unwrap_or_default();
-        let passed = text(headers, HeaderName::from_static("x-forwarded-for"));
-        let is_passed = PASSED.iter().any(|name| headers.contains_key(*name));
-        match from.to_canonical() {
-            from if !from.is_loopback() => Some(from),
-            _ if LOOPBACK.contains(&name_of(host)) && !is_passed => None,
-            from => Some(passed.and_then(|passed| passed.rsplit(',').next()?.trim().parse().ok()).unwrap_or(from)),
-        }
-    }
-
     /// Whether nobody reads along on the way of a distant client.
     pub fn is_sealed(&self, headers: &HeaderMap, from: IpAddr) -> bool {
         let public = self.app.read(|view| settings(view)).ok().and_then(|settings| settings.public_url);
@@ -131,6 +118,19 @@ impl Server {
             let agent = door::holder(view, key)?;
             Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?).or_else(|| plugins::holder(self.app, key)))
         })
+    }
+}
+
+/// Where else than from this machine a request really comes from. What Tailscale or another program passes on arrives
+/// from here as well, but asks for another host, or says from whom in the last word of a header.
+pub fn elsewhere(headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
+    let host = text(headers, HOST).unwrap_or_default();
+    let passed = text(headers, HeaderName::from_static("x-forwarded-for"));
+    let is_passed = PASSED.iter().any(|name| headers.contains_key(*name));
+    match from.to_canonical() {
+        from if !from.is_loopback() => Some(from),
+        _ if LOOPBACK.contains(&name_of(host)) && !is_passed => None,
+        from => Some(passed.and_then(|passed| passed.rsplit(',').next()?.trim().parse().ok()).unwrap_or(from)),
     }
 }
 
