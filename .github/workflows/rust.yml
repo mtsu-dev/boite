@@ -175,11 +175,6 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: bash scripts/ci/rust-part.sh "$PART"
-      # A clean Windows has no Visual C++ runtime, and the runner does (.cargo/config.toml).
-      - name: Asks for no Visual C++ runtime
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        shell: bash
-        run: test -f target/debug/boite.exe && ! grep -aiqE '(vcruntime|msvcp)[0-9]+' target/debug/boite.exe
 
   windows-2:
     name: Rust core (Windows x64) 2/3

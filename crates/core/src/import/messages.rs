@@ -29,6 +29,11 @@ const BEFORE: i64 = -1 << 40;
 /// places first. There is room for a million parts in a message.
 const FIRST: i64 = -1 << 60;
 const PARTS: u32 = 20;
+/// Whether something of here is in the place that a message had there, or in that of one of its parts.
+const TAKEN: &str = "SELECT 1 FROM messages WHERE seq = ?1 UNION ALL SELECT 1 FROM parts WHERE seq BETWEEN ?2 AND ?3";
+/// The last of those places that something is in.
+const LAST: &str = "SELECT max(coalesce((SELECT max(seq) FROM messages WHERE seq < 0) - ?1, 0),
+    coalesce((SELECT max(seq) FROM parts WHERE seq < 0) - ?2 >> ?3, 0))";
 /// One change writes this many messages at most, or bytes: every other change waits for it.
 const MESSAGES: usize = 200;
 const BYTES: usize = 4 << 20;
@@ -55,13 +60,15 @@ impl Old {
     /// Writes all that was said in a conversation, and says when its person last spoke.
     pub(super) fn all_said(&self, id: ThreadId) -> Result<Option<Time>> {
         let places = self.db.prepare_cached(rows::PLACES)?.query_map([id], |row| row.get(0))?.collect::<Vec<_>>();
+        let further =
+            self.further(&places.iter().filter_map(|place| place.as_ref().ok().copied()).collect::<Vec<_>>())?;
         let (mut step, mut bytes, mut last) = (vec![], 0, None);
         for place in places {
             let said = place.map_err(Error::from).and_then(|place: i64| {
                 self.db.prepare_cached(rows::MESSAGE)?.query_row([place], |row| Ok(self.message(row)))?
             });
             let said = match said {
-                Ok(said) => said,
+                Ok(said) => Said { place: said.place + further, ..said },
                 Err(error) => {
                     self.stays(format!("a message of {id}"), error.into_anyhow())?;
                     continue;
@@ -80,6 +87,30 @@ impl Old {
         }
         self.write(id, &step, bytes)?;
         Ok(last)
+    }
+
+    /// How much further than there a conversation comes in, whose messages have these places. That Boite gives the place
+    /// of what was taken back to whatever is said next, and the conversation that it was taken back in may be here with it.
+    fn further(&self, places: &[i64]) -> Result<i64> {
+        let (Some(first), Some(last)) = (places.first(), places.last()) else { return Ok(0) };
+        let parts = |place: i64| FIRST + (place << PARTS);
+        let is_free = self.app.read(|view| {
+            for place in places {
+                if view.one::<i64>(TAKEN, (BEFORE + place, parts(*place), parts(place + 1) - 1))?.is_some() {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })?;
+        if is_free {
+            return Ok(0);
+        }
+        let there: i64 = self.db.query_row("SELECT max(rowid) FROM messages", [], |row| row.get(0))?;
+        let here = self.app.read(|view| view.one::<i64>(LAST, (BEFORE, FIRST, PARTS)))?.unwrap_or_default();
+        // Another one may come in between two steps of this one.
+        let free = there.max(here).max(self.moved.get()) + 1;
+        self.moved.set(free + last - first);
+        Ok(free - first)
     }
 
     fn message(&self, row: &Row) -> Result<Said> {

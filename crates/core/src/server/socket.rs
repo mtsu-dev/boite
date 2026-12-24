@@ -1,6 +1,6 @@
 //! One connection of a client: its requests come in, their answers and the events go out.
 
-use super::{Body, Server, answers::too_many, relay, reply, strangers::Knock};
+use super::{Body, Server, answers::too_many, relay, reply, strangers::Knock, who::elsewhere};
 use crate::{
     attachments,
     devices::Known,
@@ -56,7 +56,7 @@ pub fn upgrade(
     door: watch::Receiver<()>,
     way: Option<relay::Way>,
 ) -> Response<Body> {
-    let distant = server.origin(request.headers(), from);
+    let distant = elsewhere(request.headers(), from);
     let knock = distant.and_then(|from| server.strangers.knock(from));
     let near = distant.is_none();
     let is_plain = request.headers().get(relay::LINK).is_some_and(|link| link == "plain");

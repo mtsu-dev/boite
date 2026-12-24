@@ -478,6 +478,18 @@ describe('the resident whisper-server', () => {
     expect(existsSync(`${b}.log`)).toBe(true);
   }, 15_000);
 
+  test('a server that still answers while it is stopped for another model is refused', async () => {
+    const { server } = harness.core.speech.local;
+    const command = [process.execPath, join(import.meta.dir, 'fixtures', 'whisper-server.ts')];
+    const other = join(harness.dataDir, 'other-model.bin');
+    writeFileSync(other, 'fixture model');
+    // Each answer comes one timer late, once the second request has begun to stop the first one's server.
+    fetchSpy = stubFetch(async () => { await Bun.sleep(1); return Response.json({ status: 'ok' }); });
+    const [first, second] = await Promise.allSettled([server.ensure(command, model), server.ensure(command, other)]);
+    expect(first.status === 'rejected' ? String(first.reason) : first.value).toContain('unloaded before it loaded');
+    expect(second.status).toBe('fulfilled');
+  });
+
   test('a configured language wins over what a preview heard', async () => {
     harness.core.speech.configure({ ...DEFAULT_SPEECH, language: 'en', executable: process.execPath, modelPath: model });
     await request('final', { language: 'french' });

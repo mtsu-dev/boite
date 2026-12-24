@@ -133,6 +133,9 @@ test('a change of the Rust core builds what holds it, once the packages do', () 
     expect(affectedChecks([file], true), file).toEqual({ ...none, desktop: true, shellRust: true, server: true });
     expect(affectedChecks([file], false), file).toEqual(none);
   }
+  const words = ['crates/core/src/guide/blocks.txt'];
+  expect(affectedChecks(words, true)).toEqual({ ...none, web: true, desktop: true, shellRust: true, server: true });
+  expect(affectedChecks(words, false)).toEqual({ ...none, web: true });
 });
 
 const root = new URL('../../', import.meta.url).pathname;

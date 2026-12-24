@@ -1,14 +1,15 @@
 //! What this core says of itself.
 
-use super::Server;
+use super::{Body, Server, reply, who::elsewhere};
 use crate::{App, Caller, update, words};
 use api::{
     PROTOCOL, Time,
     core::{CoreInfo, Endpoint, Principal, Welcome},
     devices::Role,
 };
+use hyper::{Response, StatusCode, header::HeaderMap};
 use serde_json::{Map, json};
-use std::{env, fs, path::Path, process};
+use std::{env, fs, net::IpAddr, path::Path, process};
 
 pub fn info(app: &App, dir: &Path, endpoint: Endpoint) -> CoreInfo {
     let (mode, reason, note) = host::FOLLOWS;
@@ -28,6 +29,12 @@ pub fn info(app: &App, dir: &Path, endpoint: Endpoint) -> CoreInfo {
         data_dir: dir.to_string_lossy().into(),
         trace: json!({ "os": env::consts::OS, "mode": mode, "reason": reason, "note": note }),
     }
+}
+
+/// Whether it is there, and for whoever asks from this machine, which one it is.
+pub fn health(headers: &HeaderMap, from: IpAddr) -> Response<Body> {
+    let near = json!({ "ok": true, "version": *update::VERSION, "pid": process::id(), "bundleHash": null });
+    reply(StatusCode::OK, &if elsewhere(headers, from).is_none() { near } else { json!({ "ok": true }) })
 }
 
 /// What the answers of this core have that those of an older one did not.

@@ -386,7 +386,7 @@ export class TerminalStore {
     let quiet: ReturnType<typeof setTimeout> | null = null;
     let session: Session | null = null;
     const typeNow = () => {
-      if (typed || session === null) return;
+      if (typed || session === null || session.closing) return;
       typed = true;
       if (quiet !== null) clearTimeout(quiet);
       clearTimeout(fallback);
@@ -414,6 +414,8 @@ export class TerminalStore {
       throw refused(`the shell ${launch.exe} did not start: ${messageOf(error)}`, { id, shell: launch.exe });
     }
     session = this.#begin(output, options, spawned.terminal, spawned.exited, () => {
+      // Windows still prints a last frame after the exit, which would plan the typing again on a closed terminal.
+      typed = true;
       clearTimeout(fallback);
       if (quiet !== null) clearTimeout(quiet);
     });

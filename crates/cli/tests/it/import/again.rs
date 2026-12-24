@@ -5,7 +5,7 @@ use super::{
     next::{MINUTE, all_here, to_come},
 };
 use crate::{
-    core::{Core, Folder, soon},
+    core::{Core, Folder, soon, words},
     group::AsItIs,
 };
 use api::{
@@ -79,6 +79,36 @@ async fn what_was_deleted_or_restored_there_is_so_here() {
         core.ask::<trash::Restore>(json!({ "threadId": thread })).await;
         assert_eq!(core.last_words(thread).await, words);
     }
+    core.stop().await;
+}
+
+/// That Boite gives the place of a message that was taken back to the next one of any conversation, and the one it was
+/// taken back in may be here with it.
+#[tokio::test]
+async fn what_is_said_there_after_words_were_taken_back_comes_in_whole() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [used, other] = [1, 2].map(|number| before.thread(number, 900 - number));
+    before.turn(other, 1, "done", "first");
+    before.turn(used, 2, "done", "taken back");
+    before.turn(used, 3, "done", "and this too");
+    before.left();
+    let mut core = Core::start(&folder).await;
+    all_here(&folder).await;
+    core.turn(used, "said here").await;
+    core.stop().await;
+
+    let before = Before::again(&folder);
+    before.db.execute("DELETE FROM messages WHERE thread_id = ?1", [used.to_string()]).unwrap();
+    before.turn(other, 11, "done", "said there");
+    before.turn(other, 12, "done", "to the end");
+    before.set(other, "updated_at = updated_at + 1000");
+    before.left();
+    let core = Core::start(&folder).await;
+    soon("what went on there comes in", async || to_come(&folder) == 0).await;
+    let said = async |thread| core.messages(thread).await.iter().map(|one| words(&one.parts)).collect::<Vec<_>>();
+    assert_eq!(said(other).await, ["first", "said there", "to the end"]);
+    assert_eq!(said(used).await[..3], ["taken back", "and this too", "said here"]);
     core.stop().await;
 }
 

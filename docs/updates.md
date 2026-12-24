@@ -170,7 +170,8 @@ into the new version. The conversation you open comes first, and until all are
 there, search and usage know only some of them. The disk needs room for both
 forms: when it lacks some, Activity shows The disk is nearly full with the space
 to free, and the other conversations come in by themselves after that. What was
-there before stays in the same data folder, unchanged.
+there before stays in the same data folder, unchanged. This one update ends the
+terminals that are open: finish what runs in them first.
 
 ### During an agent update
 

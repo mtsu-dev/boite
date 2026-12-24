@@ -110,6 +110,8 @@ pub struct Old {
     /// How much was written since the log was last emptied.
     logged: Cell<usize>,
     said: Cell<usize>,
+    /// The last place of a conversation that came in [further](Old::further) than it was there.
+    moved: Cell<i64>,
     /// How much could not be read.
     unread: Cell<usize>,
     /// The projects that were taken off the list, and when.
@@ -168,9 +170,9 @@ impl Old {
 
     fn of(app: &'static App, folder: &Path, mode: Mode, db: Connection) -> Self {
         let (accounts, projects, left, gone, passes) = Default::default();
-        let (logged, said, unread, starting) = Default::default();
+        let (logged, said, moved, unread, starting) = Default::default();
         let folder = folder.into();
-        Self { app, folder, mode, db, accounts, projects, left, logged, said, unread, gone, passes, starting }
+        Self { app, folder, mode, db, accounts, projects, left, logged, said, moved, unread, gone, passes, starting }
     }
 
     fn goes_on(&self) -> bool {

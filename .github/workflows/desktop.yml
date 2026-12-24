@@ -100,7 +100,10 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          workspaces: apps/shell/src-tauri -> target
+          # Those of the job that saves it: another list looks for another cache.
+          workspaces: |
+            apps/shell/src-tauri -> target
+            . -> target
           shared-key: desktop-release-v2
           save-if: false
       - name: Shell Rust tests

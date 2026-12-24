@@ -1449,9 +1449,9 @@ Production TypeScript, JavaScript, Svelte, Rust, Kotlin and Java files have a
 900-line ceiling; tests, declarations and a Rust module's `tests.rs` do not
 count. One file above it has an allowance in
 `scripts/architecture/size-budget.json` that may only shrink:
-`apps/android-server/termux/boite-server.ts`, the Termux controller, ships as one
-file, which `install.sh` fetches alone and an update copies alone. It splits once
-the bootstrap carries a directory. For `crates/` the size is all this check
+`apps/android-server/termux/boite-server.ts`, the Termux controller. The package
+and `install.sh` build one file of it and of the files beside it that it imports,
+so it can split. For `crates/` the size is all this check
 holds: clippy and the [house rules](rust.md#house-rules) hold the rest, a lower
 number of lines included.
 

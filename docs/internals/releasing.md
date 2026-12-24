@@ -55,8 +55,8 @@ What a build with the Rust core holds:
 - `crate-licenses.txt`, among the files of the interface, has the licence of every
   crate in the program. `apps/shell/scripts/crate-licenses.ts` writes it, and
   stops the build at a licence that is not in its list.
-- On Windows the program has the Visual C++ runtime in it (`.cargo/config.toml`), as
-  a clean Windows has none. `build-core.ts` stops at one that asks for it.
+- On Windows the program has the Visual C++ runtime in it, as a clean Windows has
+  none. `build-core.ts` builds it so, and stops at a program that asks for one.
 - The program carries no publisher's signature on Windows, so each new one pays
   the inspection at its first start that Bun's signed runtime does not. The
   process that holds the agents runs from a copy in the data folder, so that an

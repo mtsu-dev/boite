@@ -36,6 +36,9 @@ const GLIBC: Record<string, string> = {
   arm64: 'quay.io/pypa/manylinux_2_28_aarch64@sha256:1f465d74b21124b939ef162897c89b92d97d287e3e82480618edd5a9ae5126a6',
 };
 
+/** A clean Windows has no Visual C++ runtime, so the program has it inside. */
+const INSIDE = { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static' };
+
 /**
  * What `build` made for one target of the same sources before, from the folder
  * that CI keeps from run to run (.github/actions/kept-core), or what it makes
@@ -62,7 +65,7 @@ async function cargo(triple: string | null, more: Record<string, string>, image?
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('CARGO_PROFILE_RELEASE_')));
   // The image has a C library of its own, so what is built in it is kept apart.
   const target = resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', image ? 'manylinux' : '');
-  const own = { ...more, BOITE_VERSION: process.env.BOITE_VERSION ?? manifest.version, BOITE_RELEASE_TELEMETRY: process.env.BOITE_RELEASE_TELEMETRY ?? '' };
+  const own = { ...INSIDE, ...more, BOITE_VERSION: process.env.BOITE_VERSION ?? manifest.version, BOITE_RELEASE_TELEMETRY: process.env.BOITE_RELEASE_TELEMETRY ?? '' };
   const command = ['cargo', 'build', '--profile', profile, '--locked', '--package', 'boite-cli', '--target-dir', target, ...(triple ? ['--target', triple] : [])];
   if (image) {
     const home = homedir();
@@ -78,7 +81,7 @@ async function cargo(triple: string | null, more: Record<string, string>, image?
 /**
  * The library of Visual C++ that a Windows program asks for, if any: a clean
  * Windows has none, and the program ends there before its first line. The names
- * of the libraries are plain text in it (`.cargo/config.toml` leaves them out).
+ * of the libraries are plain text in it.
  */
 export function visualCpp(program: Uint8Array): string | null {
   return /(?:vcruntime|msvcp)\d+(?:_\d+)?\.dll/i.exec(Buffer.from(program).toString('latin1'))?.[0] ?? null;
@@ -89,7 +92,7 @@ async function rustCore(): Promise<void> {
   const image = process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true' ? GLIBC[arch] : undefined;
   const program = await core(cross ? triple : null, {}, image);
   const missing = process.platform === 'win32' ? visualCpp(readFileSync(program)) : null;
-  if (missing) throw new Error(`${program} needs ${missing}, which a clean Windows does not have: RUSTFLAGS must not replace those of .cargo/config.toml`);
+  if (missing) throw new Error(`${program} needs ${missing}, which a clean Windows does not have: RUSTFLAGS must not be set, it takes the place of the flag that puts it inside`);
   const dist = join(root, 'packages', 'core', 'dist');
   mkdirSync(dist, { recursive: true });
   copyFileSync(program, join(dist, `boite-core${suffix}`));

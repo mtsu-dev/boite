@@ -24,9 +24,11 @@ In a mochi chat, `Ctrl+J` keeps you in that conversation.
 The shell keeps running when you switch conversations, reload the app, open a
 second window or quit the app: the screen comes back with its recent output.
 It also keeps running through an update or a restart of Boite, with what it
-printed meanwhile. To end the shells and the agents with Boite instead, set
-`BOITE_KEEPER=0` in the environment Boite starts with. Archiving the conversation closes its
-shells. Stopping a turn ends what the agent started, never your shell.
+printed meanwhile, except for [the one update](updates.md#during-an-app-update)
+that brings your conversations into another form. To end the shells and the
+agents with Boite instead, set `BOITE_KEEPER=0` in the environment Boite starts
+with. Archiving the conversation closes its shells. Stopping a turn ends what the
+agent started, never your shell.
 
 ![A terminal drawer below the conversation](images/terminal.png)
 
