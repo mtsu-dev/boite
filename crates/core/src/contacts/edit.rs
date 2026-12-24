@@ -98,19 +98,25 @@ fn is_called() -> Error {
 
 pub fn remove(tx: &mut Tx, ContactParams { core_id: id }: ContactParams) -> Result<Done> {
     let known = get(tx, &id)?;
+    handing::removed(tx, &known)?;
+    forget(tx, &id)?;
+    Ok(DONE)
+}
+
+/// It is no contact of this machine any more, and nothing here waits for it.
+pub fn forget(tx: &mut Tx, id: &str) -> Result<()> {
     let mut list = list(tx)?;
     list.retain(|contact| contact.core_id != id);
     keep(tx, &list)?;
-    handing::removed(tx, &known)?;
-    messages::forget(tx, &id)?;
-    relations::forget(tx, &id)?;
-    requests::forget(tx, &id)?;
-    flags::cut(tx, &id, None)?;
-    reach::forget(tx, &id, |_, _| Ok(true))?;
-    reach::shut(tx, &id, GONE)?;
-    mail::forget(tx, &id)?;
-    shared::forget(tx, &id)?;
-    tx.then(move |app| link::close(app, &id));
-    machines::look(tx)?;
-    Ok(DONE)
+    messages::forget(tx, id)?;
+    relations::forget(tx, id)?;
+    requests::forget(tx, id)?;
+    flags::cut(tx, id, None)?;
+    reach::forget(tx, id, |_, _| Ok(true))?;
+    reach::shut(tx, id, GONE)?;
+    mail::forget(tx, id)?;
+    shared::forget(tx, id)?;
+    let gone = id.to_string();
+    tx.then(move |app| link::close(app, &gone));
+    machines::look(tx)
 }

@@ -31,7 +31,7 @@ class FakeRecorder {
   onstop: (() => void) | null = null;
   onerror: (() => void) | null = null;
   constructor(readonly stream: MediaStream, readonly options: MediaRecorderOptions) { this.mimeType = options.mimeType ?? ''; FakeRecorder.instances.push(this); }
-  start() { this.state = 'recording'; }
+  start() { this.state = 'recording'; queueMicrotask(() => this.requestData()); }
   requestData() { this.ondataavailable?.({ data: new Blob(['ftyp']) }); }
   stop() { this.state = 'inactive'; queueMicrotask(() => this.onstop?.()); }
 }
@@ -169,7 +169,7 @@ test('the encoder warms ahead of a first take, which never waits for it nor for 
   const { BrowserRecorder, warmRecordingEncoder } = await import('./browser-recording');
   fakeTime();
   // An encoder that has not written yet keeps the throwaway recording running, up to 5 s.
-  vi.spyOn(FakeRecorder.prototype, 'requestData').mockImplementation(() => {});
+  const cold = vi.spyOn(FakeRecorder.prototype, 'requestData').mockImplementation(() => {});
   warmRecordingEncoder('av1');
   expect(FakeRecorder.instances.map(instance => instance.options.mimeType)).toEqual(['video/mp4;codecs=av01']);
   const source = { capture: vi.fn(async () => btoa('jpeg')), stream: vi.fn(async () => async () => {}) };
@@ -181,12 +181,35 @@ test('the encoder warms ahead of a first take, which never waits for it nor for 
   expect(FakeRecorder.instances.map(instance => instance.state)).toEqual(['recording', 'recording']);
   await vi.advanceTimersByTimeAsync(5000);
   expect(FakeRecorder.instances[0]!.state).toBe('inactive');
+  cold.mockRestore();
+  FakeRecorder.instances[1]!.requestData();
   recorder.discard((await recorder.stop()).id);
   // A take in a cold codec warms it itself: nothing throwaway runs after it.
   await startAt(recorder, 30, 'h264');
   warmRecordingEncoder('h264');
   expect(FakeRecorder.instances).toHaveLength(3);
   await recorder.stop();
+});
+
+test('a take stopped before its encoder gave a picture ends with that picture, or after 10 s without one', async () => {
+  fakeTime();
+  const cold = vi.spyOn(FakeRecorder.prototype, 'requestData').mockImplementation(() => {});
+  const recorder = new BrowserRecorder(streamed().source, () => {});
+  await startAt(recorder);
+  const stopped = recorder.stop();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(FakeRecorder.instances[0]!.state).toBe('recording');
+  cold.mockRestore();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(FakeRecorder.instances[0]!.state).toBe('inactive');
+  const result = await stopped;
+  expect(result).toMatchObject({ bytes: 4, reason: 'stopped' });
+  recorder.discard(result.id);
+  vi.spyOn(FakeRecorder.prototype, 'requestData').mockImplementation(() => {});
+  await startAt(recorder);
+  const silent = recorder.stop();
+  await vi.advanceTimersByTimeAsync(10_100);
+  expect(await silent).toMatchObject({ bytes: 0, reason: 'stopped' });
 });
 
 test('input marks fade at the frame rate over a still page', async () => {
@@ -205,7 +228,8 @@ test('a recording is read in chunks a core accepts: 512 KiB unless it asks for m
   const { source } = streamed();
   const recorder = new BrowserRecorder(source, () => {});
   await recorder.start();
-  FakeRecorder.instances.at(-1)!.ondataavailable!({ data: new Blob([new Uint8Array(600 * 1024)]) });
+  // The encoder's first picture is the 4 bytes before these.
+  FakeRecorder.instances.at(-1)!.ondataavailable!({ data: new Blob([new Uint8Array(600 * 1024 - 4)]) });
   const { id } = await recorder.stop();
   expect(await recorder.read(id, 0)).toMatchObject({ nextOffset: 512 * 1024, done: false });
   expect(await recorder.read(id, 0, BROWSER_RECORDING_CHUNK_BYTES)).toMatchObject({ nextOffset: 600 * 1024, done: true });

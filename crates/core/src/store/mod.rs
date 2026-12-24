@@ -23,7 +23,11 @@ use serde::de::DeserializeOwned;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{OnceLock, mpsc},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -49,6 +53,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub struct Store {
     path: PathBuf,
     writer: Mutex<Db>,
+    is_closed: AtomicBool,
     readers: Mutex<Vec<Db>>,
     /// Rung after a change, once the journal is [this program's](Store::keep).
     wrote: OnceLock<mpsc::SyncSender<()>>,
@@ -65,7 +70,13 @@ impl Store {
         )?;
         migrate(&writer, STEPS)?;
         writer.0.execute_batch(include_str!("private.sql"))?;
-        Ok(Self { path: path.into(), writer: Mutex::new(writer), readers: Mutex::default(), wrote: OnceLock::new() })
+        Ok(Self {
+            path: path.into(),
+            writer: Mutex::new(writer),
+            is_closed: AtomicBool::new(false),
+            readers: Mutex::default(),
+            wrote: OnceLock::new(),
+        })
     }
 
     /// This program stays. Until then all it changed is in the log alone, and [`take_back`] undoes it.
@@ -86,12 +97,22 @@ impl Store {
 
     /// The journal, for one change after the other. Whoever asks for one does not wait for ever behind one that waits.
     fn writer(&self, is_asked: bool) -> Result<MutexGuard<'_, Db>> {
-        if let Some(db) = self.writer.try_lock() {
-            return Ok(db);
+        let db = match self.writer.try_lock() {
+            Some(db) => db,
+            None if is_asked => block_in_place(|| self.writer.try_lock_for(2 * PATIENCE)).ok_or_else(held)?,
+            None => block_in_place(|| self.writer.lock()),
+        };
+        if self.is_closed.load(Ordering::Relaxed) {
+            return Err(Error::Unavailable("Boite ended.".into()));
         }
-        block_in_place(|| {
-            if is_asked { self.writer.try_lock_for(2 * PATIENCE).ok_or_else(held) } else { Ok(self.writer.lock()) }
-        })
+        Ok(db)
+    }
+
+    /// The core ended: nothing is written from here on. What still runs is cut short with the program and takes that
+    /// for a failure of its own, while the next core has yet to go on with it.
+    pub fn close(&self) {
+        let _last = self.writer.lock();
+        self.is_closed.store(true, Ordering::Relaxed);
     }
 
     pub fn reader(&self) -> Result<Db> {
@@ -317,6 +338,18 @@ mod tests {
         let place = |db: &Db| db.one::<i64>("PRAGMA temp_store", []).unwrap();
         let (writer, reader) = (place(&store.writer.lock()), place(&store.reader().unwrap()));
         assert_eq!((writer, reader), (Some(2), Some(2)));
+        drop(store);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_core_that_ended_writes_nothing_more() {
+        let folder = std::env::temp_dir().join(format!("boite-ended-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let store = Store::open(&folder.join("journal")).unwrap();
+        assert!(store.writer(false).is_ok());
+        store.close();
+        assert!(store.writer(false).is_err() && store.writer(true).is_err() && store.reader().is_ok());
         drop(store);
         fs::remove_dir_all(folder).unwrap();
     }

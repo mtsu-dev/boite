@@ -24,7 +24,7 @@ use tokio::net::lookup_host;
 use url::{Host, Url};
 
 const PREFIX: &str = "boite://contact#";
-const DOCUMENT: &str = "contacts:invites";
+pub const DOCUMENT: &str = "contacts:invites";
 /// How many invitations are open at most.
 const OPEN: usize = 16;
 const GOOD_FOR: Duration = Duration::from_secs(24 * 60 * 60);

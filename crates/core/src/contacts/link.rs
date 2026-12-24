@@ -86,6 +86,9 @@ impl Peer {
 
 /// Makes the links be as the contacts are: who is to be called is, and who is gone hears it.
 pub fn settle(app: &'static App) {
+    if app.contacts.is_up.get().is_none() {
+        return;
+    }
     let mut known = app.read(|view| Ok(if is_on(view) { list(view)? } else { vec![] })).unwrap_or_default();
     known.retain(is_carried);
     let mut to_call = vec![];

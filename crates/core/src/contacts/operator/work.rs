@@ -201,6 +201,8 @@ pub fn start_later(app: &'static App, question: String, work: WorkParams) {
     tokio::spawn(async move {
         let outcome = match start(app, work.clone(), Decider::Owner).await {
             Ok(thread) => format!("started thread {thread}"),
+            // It ended with this core. Its card is there for the next one.
+            Err(_) if app.ending.borrow().is_some() => return,
             Err(error) => why(&error),
         };
         let told = app.write(|tx| {

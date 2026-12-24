@@ -355,11 +355,16 @@ async fn a_damaged_page_takes_only_what_was_on_it() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
     let threads = long(&before, 3, 20);
+    before.write("inputs", threads[0], 5, &json!({ "input": { "text": "after that" } }));
+    before.write("drafts", "draft", 5, &json!({ "input": { "text": "half a thought" } }));
     let mut old = before.left();
     let words = b"words 7 of 1 ";
     let at = old.windows(words.len()).rposition(|there| there == words).unwrap();
-    let page = at / 4096 * 4096;
-    old[page..page + 4096].fill(0xff);
+    old[at / 4096 * 4096..][..4096].fill(0xff);
+    let is_written = |there: &[u8]| there == b"inputsthr_" || there == b"draftsdraf";
+    let written = old.chunks_mut(4096).filter(|page| page.windows(10).any(is_written)).collect::<Vec<_>>();
+    assert_eq!(written.len(), 2, "the table and its index");
+    written.into_iter().for_each(|page| page.fill(0xff));
     fs::write(folder.data().join("journal.db"), &old).unwrap();
 
     let core = Core::start(&folder).await;
@@ -370,6 +375,9 @@ async fn a_damaged_page_takes_only_what_was_on_it() {
     assert!((15..20).contains(&left.len()), "{} of 20", left.len());
     assert!(left.iter().all(|message| message.head.role == Role::User));
     core.stop().await;
+    let said = super::logged(&folder);
+    let stay = ["a draft stays there: ", "what waits to be sent stays there: "].map(|one| said.contains(one));
+    assert_eq!(stay, [true, true]);
 }
 
 #[tokio::test]

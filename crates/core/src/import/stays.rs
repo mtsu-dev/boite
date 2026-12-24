@@ -1,7 +1,10 @@
 //! What stays in the old journal. Nothing does without a line in the log that says why.
 
 use super::{Old, disk::is_full, rows};
-use crate::error::{Result, log};
+use crate::{
+    error::{Result, log},
+    store::Tx,
+};
 use api::ThreadId;
 use rusqlite::ErrorCode;
 use std::{collections::BTreeMap, fmt::Display, io};
@@ -21,6 +24,11 @@ impl Old {
             log!("import: {count} conversations stay there: {why}");
         }
         Ok(ids)
+    }
+
+    /// Brings in something that changed there. What is refused of it stays there, for the core has to start.
+    pub(super) fn follows(&self, what: &str, bring: impl FnOnce(&mut Tx) -> Result<()>) -> Result<()> {
+        self.app.write(bring).or_else(|error| self.stays(what, error.into_anyhow()))
     }
 
     /// Something cannot be read. An error that is not of that thing alone comes back.

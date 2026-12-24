@@ -2,10 +2,7 @@
 
 use super::cards::{self, Cards};
 use crate::{
-    contacts::{
-        machines::{self, Withdrawn},
-        requests,
-    },
+    contacts::machines::{self, Withdrawn},
     error::Result,
     store::Tx,
 };
@@ -28,21 +25,22 @@ pub struct Done(i64, String, Option<String>, Option<String>, Option<String>);
 
 /// Once the messages are here. What is of one that did not come stays there with it.
 pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
-    // That Boite forgot what a yes had begun when it stopped, and brought plans here that nobody said yes to. Without a
-    // card, a plan is one that [starts](cards::resume): these do not.
-    let mut kept = requests::all(tx)?;
-    for one in &mut kept {
-        let has_card = former.cards.values().any(|card| card.request() == Some(&one.shown.id));
-        one.shown.plan = one.shown.plan.take().filter(|_| has_card);
-    }
-    tx.put_document(requests::DOCUMENT, &kept)?;
     cards::keep(tx, &former.cards)?;
     for seq in former.waiting {
         tx.execute("INSERT INTO contact_chat_wakes SELECT seq FROM contact_messages WHERE seq = ?1", [seq])?;
     }
-    let sql = "INSERT INTO contact_chat_work SELECT seq, ?2, ?3, ?4, ?5 FROM contact_messages WHERE seq = ?1";
-    for Done(seq, outcome, project, brief, thread) in former.work {
-        tx.execute(sql, (seq, outcome, project, brief, thread))?;
-    }
+    did(tx, &former.work, Some)?;
     machines::take_over(tx, former.away, former.coming, &former.withdrawn)
+}
+
+/// The same work is not started twice. `here` says which number a message of there has.
+pub fn did(tx: &mut Tx, work: &[Done], here: impl Fn(i64) -> Option<i64>) -> Result<()> {
+    let sql = "INSERT OR IGNORE INTO contact_chat_work
+        SELECT seq, ?2, ?3, ?4, ?5 FROM contact_messages WHERE seq = ?1";
+    for Done(seq, outcome, project, brief, thread) in work {
+        if let Some(seq) = here(*seq) {
+            tx.execute(sql, (seq, outcome, project, brief, thread))?;
+        }
+    }
+    Ok(())
 }

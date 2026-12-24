@@ -3,7 +3,8 @@
 //! What brings a server its next version is still the program of the one before. It gives this one half a minute to say
 //! which it is, and then puts the other one back: on such a disk no update would ever stay. So once half of that is over,
 //! the core says that it is there, and to whoever wants more, that it is not ready yet. Whoever knocks before that waits.
-//! What makes a start fail does so sooner, and the other one is still put back.
+//! What makes a start fail does so sooner, and the other one is still put back, but for one thing: a journal whose list of
+//! conversations cannot be read. No Boite can show it, and its folder has the copy that the update made before.
 
 use super::{Record, about, reply};
 use crate::{error::log, update};

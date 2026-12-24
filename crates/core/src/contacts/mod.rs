@@ -59,6 +59,7 @@ pub mod route;
 mod rules;
 mod shared;
 mod shares;
+mod since;
 mod state;
 mod sync;
 mod taken;
@@ -88,10 +89,11 @@ pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
 pub use shared::{
     Former as FormerShared, FormerWork, base, belongs, bound, caught, check_files, check_offer, drop_job, end_job,
-    ended as work_ended, job, refuse_pieces, refuse_turn as refuse_work, still, take_job,
+    ended as work_ended, gone as shared_gone, job, refuse_pieces, refuse_turn as refuse_work, still, take_job,
     take_over as take_over_shared, team_changed,
 };
 pub use shares::KEY;
+pub use since::follow_up;
 use state::{own, port, shown, state};
 pub use tell::{moved, tell_all};
 
@@ -122,7 +124,7 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use tokio::{sync::Notify, time::Instant};
 
@@ -176,6 +178,8 @@ impl DerefMut for Known {
 /// What is known of the contacts only while the core runs.
 #[derive(Default)]
 pub struct Live {
+    /// The core started: what called somebody earlier would do so before all of it is here.
+    is_up: OnceLock<()>,
     peers: Mutex<HashMap<String, Peer>>,
     /// Those this machine is going to: each has its place among the contacts already.
     joining: Mutex<HashSet<String>>,
@@ -251,6 +255,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// The core starts: the contacts are called again, and find it where they did.
 pub fn start(app: &'static App) -> Result<()> {
+    let _ = app.contacts.is_up.set(());
     app.write(|tx| {
         due(tx)?;
         operator::resume(tx)?;

@@ -221,8 +221,19 @@ fn apps(db: &Db, project: ProjectId) -> Result<Vec<AllowedApp>> {
     Vec::of(db, project)
 }
 
-/// What the projects of the Boite before this one allow.
-pub fn take_over(tx: &mut Tx, programs: Vec<(ProjectId, AllowedApp)>) -> Result<()> {
+/// What the projects of the Boite before this one allow, in the place of those that `moved` there, each by its project
+/// and its path.
+pub fn take_over<'a>(
+    tx: &mut Tx,
+    programs: Vec<(ProjectId, AllowedApp)>,
+    moved: impl Iterator<Item = &'a str>,
+) -> Result<()> {
+    for (project, path) in moved.filter_map(|name| name.split_once('/')) {
+        let Ok(project) = project.parse::<ProjectId>() else { continue };
+        let mut apps = Vec::<AllowedApp>::of(tx, project)?;
+        apps.retain(|app| compared(&app.path) != compared(path));
+        apps.put(tx, project)?;
+    }
     for (project, program) in programs {
         let mut apps = Vec::<AllowedApp>::of(tx, project)?;
         if apps.iter().all(|app| compared(&app.path) != compared(&program.path)) {

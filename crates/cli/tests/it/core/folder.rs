@@ -183,3 +183,14 @@ pub fn repository(folder: &Folder) -> PathBuf {
     git(&project, &["commit", "-q", "-m", "first"]);
     project
 }
+
+/// Has the next checkout of a repository take longer than any test, and those after it as long as they do. Gives a file
+/// that is there once that one has begun.
+pub fn slow_checkout(project: &Path) -> PathBuf {
+    let begun = project.with_file_name("a checkout has begun");
+    let at = begun.to_string_lossy().replace('\\', "/");
+    write(project, ".git/info/attributes", "main.rs filter=slow\n");
+    let does = format!("test -e '{at}' || {{ : > '{at}'; sleep 90; }}; cat");
+    git(project, &["config", "filter.slow.smudge", &does]);
+    begun
+}

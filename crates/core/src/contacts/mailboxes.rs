@@ -283,12 +283,25 @@ fn remove(tx: &mut Tx, ids: &[End]) -> Result<()> {
 /// Those of the Boite before this one. Whether the other machine has a letter was not written down: it is given again.
 pub fn take_over(tx: &mut Tx, mailboxes: &[Mailbox], letters: Vec<(End, Letter)>) -> Result<()> {
     tx.put_document(DOCUMENT, &mailboxes)?;
-    for (mailbox, letter) in letters {
-        let status = match letter.status {
-            LetterStatus::Received | LetterStatus::Uncertain => LetterStatus::Queued,
-            settled => settled,
-        };
-        put(tx, &mailbox, &Letter { status, ..letter })?;
+    letters.into_iter().try_for_each(|(mailbox, letter)| take(tx, &mailbox, letter))
+}
+
+fn take(tx: &mut Tx, mailbox: &End, letter: Letter) -> Result<()> {
+    let status = match letter.status {
+        LetterStatus::Received | LetterStatus::Uncertain => LetterStatus::Queued,
+        settled => settled,
+    };
+    put(tx, mailbox, &Letter { status, ..letter })
+}
+
+/// The same later on: those that are not known here, unless they may have been forgotten since.
+pub fn hear(tx: &mut Tx, letters: Vec<(End, Letter)>) -> Result<()> {
+    let (all, now) = (all(tx)?, tx.now);
+    for (mailbox, letter) in letters.into_iter().filter(|(_, letter)| now < letter.created_at + KEPT) {
+        let is_open = all.iter().any(|one| one.id == mailbox);
+        if is_open && found(tx, "mailbox = ?1 AND id = ?2", [mailbox.as_str(), &letter.id])?.is_empty() {
+            take(tx, &mailbox, letter)?;
+        }
     }
     Ok(())
 }

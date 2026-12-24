@@ -49,10 +49,12 @@ pub fn put_household(tx: &mut Tx, household: &Household) -> Result<()> {
     tx.put_document("mochis", household)
 }
 
-/// Those to come have their folder in the one that a person chose before, unless they chose another one here.
-pub fn live_in(tx: &mut Tx, root: PathBuf) -> Result<()> {
+/// Those to come have their folder in the one that a person chose before, unless they chose another one here. What they
+/// chose there since counts.
+pub fn live_in(tx: &mut Tx, root: Option<PathBuf>, is_first: bool) -> Result<()> {
     let household = household(tx)?;
-    put_household(tx, &Household { root: household.root.or(Some(root)), ..household })
+    let kept = household.root.clone().filter(|_| is_first).or(root);
+    if kept == household.root { Ok(()) } else { put_household(tx, &Household { root: kept, ..household }) }
 }
 
 pub fn root(db: &Db, app: &App) -> Result<Root> {

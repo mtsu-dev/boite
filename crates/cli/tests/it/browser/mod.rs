@@ -11,7 +11,7 @@ mod profiles;
 use crate::core::{Core, Folder, PATIENCE, runs, soon};
 use api::{
     ThreadId,
-    browser::{Action, Changed, Command as Act, CommandParams, Status},
+    browser::{self, Action, Changed, Command as Act, CommandParams, Status},
     questions,
     threads::{Archive, ArchiveParams, ThreadParams},
     turns::Finished,
@@ -236,8 +236,9 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     typed.say(&["close"]).await;
     // Its address is known before the site answers.
     typed.say(&["eval", "window.open('/slow', 'other') !== null"]).await;
-    let at = core.call::<Status>(ThreadParams { thread_id: typed.thread }).await.tabs;
-    assert!(at.iter().any(|tab| tab.active && tab.url.ends_with("/slow")), "{at:?}");
+    let waits =
+        |tab: &browser::Tab| tab.active && tab.url.ends_with("/slow") && tab.health.is_some_and(|it| it.loading);
+    core.hear::<Changed>(|changed| changed.tabs.iter().any(waits)).await;
     typed.say(&["close"]).await;
 
     let id = typed.downloads("Notes").await;
