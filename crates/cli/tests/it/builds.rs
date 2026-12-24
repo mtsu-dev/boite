@@ -85,16 +85,21 @@ impl Pair {
     }
 }
 
+/// Has a command run as the owner does it, and not an agent of whoever runs the tests.
+fn alone(command: &mut Command) -> &mut Command {
+    ["BOITE_CORE_URL", "BOITE_CORE_TOKEN", "BOITE_THREAD_ID"].iter().for_each(|name| {
+        command.env_remove(name);
+    });
+    command
+}
+
 /// `boite builds link` at work.
 struct Link(Child);
 
 impl Link {
     fn to(folder: &Folder, machine: &str) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
-        command.args(["builds", "link", machine, "--data-dir"]).arg(folder.data()).arg("fleet link");
-        for name in ["BOITE_CORE_URL", "BOITE_CORE_TOKEN", "BOITE_THREAD_ID"] {
-            command.env_remove(name);
-        }
+        alone(&mut command).args(["builds", "link", machine, "--data-dir"]).arg(folder.data()).arg("fleet link");
         let command = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         Self(command.spawn().unwrap())
     }
@@ -136,6 +141,11 @@ async fn a_machine_that_lends_itself_is_reached_and_no_other() {
     let mode = fs::metadata(folder.join("boite.json")).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     fs::write(folder.join("own.json"), "{}").unwrap();
+    let mut told = Command::new(env!("CARGO_BIN_EXE_boite"));
+    let told = alone(&mut told).arg("builds").env("BOITE_DATA_DIR", pair.folders[0].data()).output().await.unwrap();
+    let told = (String::from_utf8(told.stdout).unwrap(), String::from_utf8(told.stderr).unwrap());
+    let lends = format!("{} {}: lends itself", pair.id, list["boxes"][0]["name"].as_str().unwrap());
+    assert!(told.0.lines().any(|line| line == lends), "{told:?}");
 
     // The words of the list are those that lead there. This side is done first, and hears the rest.
     let mut link = Command::new(via[0]);

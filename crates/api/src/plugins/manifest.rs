@@ -156,6 +156,7 @@ pub const BUILT_IN: &[&str] = &[
     "bot",
     "browse",
     "browser",
+    "builds",
     "contacts",
     "delegate",
     "design",
