@@ -111,7 +111,7 @@ impl Google {
     /// The owner connects a mailbox of a mochi, with the client if nobody did yet.
     pub async fn connect(&self, core: &mut Core, mochi: MochiId) -> MailboxId {
         let asked = json!({ "agentId": mochi, "client": client() });
-        let mails::Connecting { mailbox, url } = core.ask::<mails::Connect>(asked).await;
+        let mails::Connecting { mailbox, url } = super::begun(core, asked).await;
         self.signs_in(&url.expect("somebody is to sign in")).await;
         super::until_is(core, mailbox.id, mails::Access::Connected).await;
         mailbox.id
