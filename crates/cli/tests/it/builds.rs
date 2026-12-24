@@ -179,7 +179,7 @@ async fn a_machine_that_lends_itself_is_reached_and_no_other() {
     let mut told = Command::new(env!("CARGO_BIN_EXE_boite"));
     let told = alone(&mut told).arg("builds").env("BOITE_DATA_DIR", pair.folders[0].data()).output().await.unwrap();
     let told = (String::from_utf8(told.stdout).unwrap(), String::from_utf8(told.stderr).unwrap());
-    let lends = format!("{} {}: lends itself", pair.id, host.trim());
+    let lends = format!("{} {}: lends itself", pair.id, host::hostname());
     assert!(told.0.lines().any(|line| line == lends), "{told:?}");
 
     // The words of the list are those that lead there. This side is done first, and hears the rest.
