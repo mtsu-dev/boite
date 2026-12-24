@@ -90,8 +90,7 @@ export class ContactMailboxes {
   #source(threadId: string, sending = false): AgentContact {
     this.#core.coordination.checkLookupAccess(threadId, true);
     const from = this.#core.coordination.describe(threadId);
-    const config = this.#core.coordination.config(threadId);
-    if (sending && config.paused) throw refused('coordination paused by the owner');
+    if (sending) this.#core.coordination.checkUnheld(threadId);
     return from;
   }
   #contact(coreId: string): CoordinationPeer {

@@ -668,7 +668,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
       const thread = ctx.thread(params?.threadId);
       const config = coordinationConfig(ctx, params.threadId);
       if (!config.remote || config.mode === 'off' || thread.archived) throw refuse('threadId: cross-machine coordination is disabled for this thread', 'threadId');
-      if (config.paused) throw refuse('coordination paused by the owner');
+      if (config.paused) throw refuse('coordination paused by the owner in Linked conversations');
       // The asking thread's model is at least the tier the owner set for contacts.
       checkTier(thread);
       const botThread = ctx.agents.builtinThread('contacts');
