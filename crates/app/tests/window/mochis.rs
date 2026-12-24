@@ -48,9 +48,10 @@ impl Window<'_> {
 
     /// Presses the row of the panel with this name, which the list has too.
     fn row(&mut self, name: &str) {
-        self.until(name, |window| window.query_all_by_role_and_label(Role::Button, name).count() == 2);
-        self.harness.get_all_by_role_and_label(Role::Button, name).last().unwrap().click();
-        self.harness.step();
+        self.hit(name, |window| {
+            let row = window.query_all_by_role_and_label(Role::Button, name).nth(1);
+            row.map(|row| row.rect())
+        });
     }
 
     /// Writes in a field of a form, and leaves it.
@@ -76,7 +77,7 @@ impl Window<'_> {
 
 #[test]
 fn a_person_talks_to_a_mochi() {
-    let Some(core) = Core::start("mochi") else { return };
+    let Some(core) = Core::paced("mochi", 1) else { return };
     core.conversation("A garden", "Hello");
     let mut window = core.window();
     // The window hears of the one that comes while it is open.
@@ -171,7 +172,7 @@ fn a_person_takes_back_what_a_mochi_tidied() {
 
 #[test]
 fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
-    let Some(core) = Core::start("mochi-card") else { return };
+    let Some(core) = Core::paced("mochi-card", 1) else { return };
     core.mochi("Olive", None);
     let mut window = core.window();
     window.press("Olive, Done");
@@ -200,7 +201,7 @@ fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
 
 #[test]
 fn the_key_of_a_remote_access_is_shown_once() {
-    let Some(core) = Core::start("mochi-remote") else { return };
+    let Some(core) = Core::paced("mochi-remote", 1) else { return };
     core.mochi("Olive", None);
     core.call::<api::settings::Set>(json!({ "remoteAccess": true }));
     let mut window = core.window();

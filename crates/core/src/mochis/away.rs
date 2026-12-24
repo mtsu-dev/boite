@@ -162,12 +162,15 @@ pub fn titles(db: &Db, id: MochiId) -> Result<Vec<String>> {
     Ok(titles)
 }
 
-/// It lives on another machine now. Its conversation stays here to be read, and its folder under another name.
-pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
+/// It lives on another machine now, which its conversation says if `machine` names it. That one stays here to be read, and
+/// its folder under another name.
+pub fn leave(tx: &mut Tx, id: MochiId, machine: Option<&str>) -> Result<()> {
     let mochi = tx.get::<Mochi>(id)?;
     let thread_id = mochi.thread();
     pass::halt(tx, Some(id))?;
-    wakes::remark(tx, thread_id, Text { text: format!("Moved to {machine}"), ..Text::default() })?;
+    if let Some(machine) = machine {
+        wakes::remark(tx, thread_id, Text { text: format!("Moved to {machine}"), ..Text::default() })?;
+    }
     forget_wakers(tx, id)?;
     contacts::operator_leaves(tx, id)?;
     asks::close_all(tx, thread_id)?;

@@ -71,10 +71,13 @@ pub fn create(folder: &Path) -> Result<()> {
 const DEEP: usize = 3;
 
 /// The text of a file, if there is one. A link in the folder of a mochi, or in its place, may lead to what another one
-/// knows, and whoever reads a pipe waits for what may never come.
+/// knows, and whoever reads a pipe waits for what may never come. What holds the folder of all of them is where a person
+/// put it.
 pub fn held(path: &Path) -> Result<Option<String>> {
     let shown = path.display();
-    for at in path.ancestors().take(1 + DEEP) {
+    let own = path.ancestors().skip(1).take(DEEP).position(|at| at.join(INSTRUCTIONS).exists());
+    let deep = own.map_or(DEEP, |own| own + 2);
+    for at in path.ancestors().take(1 + deep) {
         let Ok(about) = fs::symlink_metadata(at) else { continue };
         if about.is_symlink() && at == path {
             refuse!("{shown}: refused, it is a symbolic link; put the file itself in its place");

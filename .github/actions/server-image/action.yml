@@ -14,7 +14,7 @@ inputs:
     description: Set to 1 for release-intended images; smoke disables telemetry networking.
     default: ''
   core-profile:
-    description: How the Rust core is built. quick takes a fifth of the time, for an image that is not pushed.
+    description: How the Rust core is built. quick takes less than half the time, for an image that is not pushed.
     default: release
 runs:
   using: composite

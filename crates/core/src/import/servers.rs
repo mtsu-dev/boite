@@ -2,7 +2,11 @@
 //! All of them come in turned off while that Boite may still use it: a token that one of them renews is worth nothing to
 //! the other.
 
-use super::{Old, marks::is_new};
+use super::{
+    Old,
+    marks::is_new,
+    since::{Kind, Since, digest},
+};
 use crate::{
     error::Result,
     mcp::{
@@ -13,10 +17,11 @@ use crate::{
         mail::{self, Queued, Reading, Seen, Sort},
         remote, triggers,
     },
+    store::Tx,
     token,
 };
 use api::{
-    MochiId, Time, TriggerId,
+    MochiId, RemoteId, Time, TriggerId,
     mails::Mailbox,
     mcp::{Server, Values},
     remote::Access,
@@ -25,6 +30,12 @@ use api::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, io::ErrorKind};
+
+/// What opens the servers, whichever of its two files counts, and what came of the sign-ins.
+const GIVEN: &str = "mcp-secrets.json";
+const GRANTS: &str = "mcp-oauth.json";
+const REMOTE_KEYS: &str = "mochi-remote-secrets.json";
+const TRIGGER_KEYS: &str = "mochi-trigger-secrets.json";
 
 const SERVERS: &str = "
     SELECT one.value FROM settings, json_each(settings.value) AS one WHERE settings.key = 'mcp:servers' ORDER BY one.id";
@@ -75,6 +86,17 @@ struct Read {
     sorted: BTreeMap<TriggerId, BTreeMap<String, String>>,
 }
 
+impl Since {
+    /// Whether what opens it is something else there.
+    pub fn opens_trigger(&self, id: TriggerId) -> bool {
+        self.says(TRIGGER_KEYS, id)
+    }
+
+    pub fn opens_remote(&self, id: RemoteId) -> bool {
+        self.says(REMOTE_KEYS, id)
+    }
+}
+
 impl Old {
     /// What a file beside the journal says of each thing, by its id.
     fn secrets<T: DeserializeOwned>(&self, file: &str) -> Result<BTreeMap<String, T>> {
@@ -89,27 +111,83 @@ impl Old {
         Ok(all.into_iter().filter_map(|(id, one)| Some((id, serde_json::from_value(one).ok()?))).collect())
     }
 
-    pub(super) fn servers(&self) -> Result<()> {
-        let servers = self.beside::<Server>("an MCP server", SERVERS, [])?;
-        // It writes the next ones beside those, and says in the journal which of the two counts.
+    /// What the servers are given. That Boite writes the next ones beside those, and says in the journal which of the
+    /// two counts.
+    fn opens<T: DeserializeOwned>(&self) -> Result<BTreeMap<String, T>> {
         let next = "mcp-secrets.pending.json";
         let is_next = self.setting::<bool>("mcp:secrets-pending")? && self.folder.join(next).exists();
-        let mut given = self.secrets::<Given>(if is_next { next } else { "mcp-secrets.json" })?;
-        let mut grants = self.secrets::<Grant>("mcp-oauth.json")?;
+        self.secrets(if is_next { next } else { GIVEN })
+    }
+
+    /// What the files say of each thing, as a digest: nothing else of a secret is kept.
+    pub(super) fn files(&self) -> Result<BTreeMap<String, String>> {
+        let mut all = BTreeMap::new();
+        let files = [
+            (GIVEN, self.opens::<Value>()?),
+            (GRANTS, self.secrets(GRANTS)?),
+            (REMOTE_KEYS, self.secrets(REMOTE_KEYS)?),
+            (TRIGGER_KEYS, self.secrets(TRIGGER_KEYS)?),
+        ];
+        for (file, things) in files {
+            all.extend(things.iter().map(|(id, one)| (format!("{file}/{id}"), digest(&one.to_string()))));
+        }
+        for file in self.choice_files() {
+            match fs::read_to_string(self.folder.join(&file)) {
+                Ok(text) => drop(all.insert(file, digest(&text))),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(all)
+    }
+
+    pub(super) fn servers(&self) -> Result<()> {
+        let servers = self.beside::<Server>("an MCP server", SERVERS, [])?;
+        let mut given = self.opens::<Given>()?;
+        let mut grants = self.secrets::<Grant>(GRANTS)?;
         self.app.write(|tx| {
-            for server in servers {
-                if is_new(tx, format!("mcp:{}", server.id))? && tx.find::<Server>(server.id.clone())?.is_none() {
-                    let Given { env, headers } = given.remove(&server.id).unwrap_or_default();
-                    let own = Own { env, headers, grant: grants.remove(&server.id) };
-                    mcp::take_over(tx, server, own, self.goes_on())?;
+            for id in self.since.gone(Kind::Server) {
+                if tx.find::<Server>(id.into())?.is_some() {
+                    mcp::forget(tx, id)?;
                 }
+            }
+            for server in servers {
+                let Given { env, headers } = given.remove(&server.id).unwrap_or_default();
+                let own = Own { env, headers, grant: grants.remove(&server.id) };
+                self.server(tx, server, own)?;
             }
             Ok(())
         })
     }
 
+    /// Brings in one that never came or that is another one there now, and only what opens it if that is all.
+    fn server(&self, tx: &mut Tx, server: Server, mut own: Own) -> Result<()> {
+        let id = &server.id;
+        let (is_new, here) = (is_new(tx, format!("mcp:{id}"))?, tx.find::<Server>(id.clone())?);
+        let is_other = self.since.has(Kind::Server, id);
+        let [is_given, is_granted] = [GIVEN, GRANTS].map(|file| self.since.says(file, id));
+        let Some(here) = here else {
+            return if is_new || is_other { mcp::take_over(tx, server, own, self.goes_on()) } else { Ok(()) };
+        };
+        if !is_other && !is_given && !is_granted {
+            return Ok(());
+        }
+        let server = if is_other { server } else { here };
+        let held = self.app.mcp.safe.of(&server.id);
+        let has = |names: &[String], values: &Values| names.iter().all(|name| values.contains_key(name));
+        if !is_given && has(&server.secret_env_keys, &held.env) && has(&server.secret_header_keys, &held.headers) {
+            (own.env, own.headers) = (held.env, held.headers);
+        }
+        // Its tokens may only be lost there because this core renewed them.
+        let is_lost = |there: &Grant| there.lost && held.grant.as_ref().is_some_and(|here| here.live().is_some());
+        if !is_granted || own.grant.as_ref().is_some_and(is_lost) {
+            own.grant = held.grant;
+        }
+        mcp::take_over(tx, server, own, true)
+    }
+
     pub(super) fn remotes(&self, mochi: MochiId) -> Result<Vec<remote::Former>> {
-        let mut opens = self.secrets::<Opens>("mochi-remote-secrets.json")?;
+        let mut opens = self.secrets::<Opens>(REMOTE_KEYS)?;
         let bring = |access: Access| {
             let Log { seq } = self.kept("agents:remote-log", access.id)?;
             let key = opens.remove(access.id.as_str());
@@ -139,7 +217,7 @@ impl Old {
 
     /// Each with what opens it, if it is a webhook.
     pub(super) fn triggers(&self, mochi: MochiId) -> Result<Vec<triggers::Former>> {
-        let mut opens = self.secrets::<String>("mochi-trigger-secrets.json")?;
+        let mut opens = self.secrets::<String>(TRIGGER_KEYS)?;
         let found = self.beside::<(Trigger, _, _)>(format!("a trigger of {mochi}"), TRIGGERS, [mochi])?.into_iter();
         let found = found.map(|(trigger, fired_at, tried_at)| {
             let secret = opens.remove(trigger.id.as_str());

@@ -30,6 +30,7 @@ interface FakeStore {
   group: Group | null;
   groupKnown: boolean;
   ungrouped?: boolean;
+  core?: { coreId: string } | null;
   endpointUrl: string | null;
   loadGroup: ReturnType<typeof vi.fn>;
   owner?: boolean;
@@ -53,6 +54,7 @@ function workspace(machines: Machine[]) {
     settled: true,
     machines,
     primary: machines[0]!.store,
+    active: machines[0]!.store,
     add: vi.fn(async (endpoint: Endpoint, label?: string, quiet = false) => {
       added.push({ endpoint, label, quiet });
       return true;
@@ -729,6 +731,41 @@ describe('group links', () => {
     await reloaded.links.reconcile();
     await settle();
     expect(reloaded.added.map(({ endpoint }) => endpoint)).toEqual([{ url: A, token: '', ticket: `ticket-for-${LOCAL}`, coreId: 'boite', groupId: 'grp', epoch: 1 }]);
+  });
+
+  it('does not reach a second time a machine paired by hand that said who it is, before it said what its group is', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const byHand = machine('http://203.0.113.9:1', { core: { coreId: 'b' }, groupKnown: false });
+    const { workspace: ws, added, removed } = workspace([a, byHand]);
+    const reach = vi.fn(async (addresses: string[]) => addresses[0] ?? null);
+    const links = new GroupLinks(ws, { reach, secure: () => false });
+    await links.reconcile();
+    await settle();
+    expect(reach).not.toHaveBeenCalled();
+    expect([added, removed]).toEqual([[], []]);
+    expect(links.states).toEqual({});
+  });
+
+  it('lets go of what the group brought once the same machine, paired by hand, answers too, but never under the window', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const brought = machine('http://192.168.1.20:1', { group: group('b', members) }, { coreId: 'b' });
+    const byHand = machine('http://203.0.113.9:1', { connection: 'connecting', groupKnown: false });
+    const { stub, workspace: ws, added, removed } = workspace([a, brought, byHand]);
+    const links = new GroupLinks(ws, { reach: async (addresses) => addresses[0] ?? null, secure: () => false });
+    // It has not answered yet: only the group reaches the machine.
+    stub.active = brought.store;
+    await links.reconcile();
+    expect(removed).toEqual([]);
+    Object.assign(storeOf(byHand), { connection: 'ready', core: { coreId: 'b' } });
+    await links.reconcile();
+    expect(removed).toEqual([]);
+    stub.active = a.store;
+    await links.reconcile();
+    await links.reconcile();
+    await settle();
+    expect(removed).toEqual([brought.id]);
+    expect(added).toEqual([]);
+    expect(links.states).toEqual({});
   });
 
   it('waits for the remembered machines to be added before it looks for a missing member', async () => {

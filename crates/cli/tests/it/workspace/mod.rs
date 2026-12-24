@@ -6,6 +6,7 @@ mod cleanup;
 mod copies;
 mod phone;
 mod shown;
+mod stops;
 mod worktrees;
 
 use crate::core::{Core, Folder, git, repository, write};
@@ -27,7 +28,7 @@ use std::{
 /// What somebody calls a file. Windows has no name with a tab in it.
 const RENAMED: &str = if cfg!(windows) { "new  name é.txt" } else { "new\tname é.txt" };
 
-async fn add_project(core: &Core, path: &Path) -> Project {
+pub async fn add_project(core: &Core, path: &Path) -> Project {
     core.ask::<projects::Add>(json!({ "path": path })).await
 }
 

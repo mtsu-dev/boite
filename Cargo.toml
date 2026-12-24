@@ -71,12 +71,13 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 
+# Two units compile in half the time of one, for a program as quick (docs/internals/ci.md#the-rust-core).
 [profile.release]
-codegen-units = 1
+codegen-units = 2
 lto = "thin"
 strip = "debuginfo"
 
-# For the packages that nobody installs: a fifth of the time (docs/internals/ci.md#build-cost).
+# For the packages that nobody installs: less than half the time (docs/internals/ci.md#the-rust-core).
 [profile.quick]
 inherits = "release"
 codegen-units = 16

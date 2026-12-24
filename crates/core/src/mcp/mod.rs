@@ -118,14 +118,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.write::<Remove>(|tx, ById { id }| {
         installed(tx, &id)?;
-        tx.remove::<Server>(id.clone())?;
-        Kept::forget(tx, id.clone())?;
-        tx.app.mcp.attempts.lock().remove(&id);
-        if let Some(mut grant) = Safe::change(tx.app, |held| held.servers.remove(&id))?.and_then(|own| own.grant) {
-            tokens::forget(&mut grant);
-        }
-        end(tx, &id);
-        changed(tx);
+        forget(tx, &id)?;
         Ok(Removed { removed: true })
     });
     routes.call::<Test, _>(probe::test);
@@ -338,6 +331,18 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
     })?;
     end(tx, &server.id);
     Ok(server)
+}
+
+pub fn forget(tx: &mut Tx, id: &str) -> Result<()> {
+    tx.remove::<Server>(id.into())?;
+    Kept::forget(tx, id.into())?;
+    tx.app.mcp.attempts.lock().remove(id);
+    if let Some(mut grant) = Safe::change(tx.app, |held| held.servers.remove(id))?.and_then(|own| own.grant) {
+        tokens::forget(&mut grant);
+    }
+    end(tx, id);
+    changed(tx);
+    Ok(())
 }
 
 /// One that comes from the Boite before this one. Unless it `goes_on` here, its person turns it on.

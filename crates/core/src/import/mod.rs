@@ -12,6 +12,7 @@
 //! What cannot be read is told, and stays there.
 
 mod afar;
+mod again;
 mod agents;
 mod archive;
 mod beside;
@@ -41,6 +42,7 @@ mod trash;
 
 pub use coming::{Coming, holds, is_coming};
 pub use machine::keys;
+pub use since::{Kind, Since};
 pub use trash::{complete, wake};
 
 use crate::{
@@ -54,7 +56,6 @@ use marks::{DONE, READS, is_due, is_here, mark, moved, without_words};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-pub use since::{Kind, Since};
 use starting::Starting;
 use std::{
     cell::Cell,
@@ -170,6 +171,7 @@ impl Old {
         app.write(|tx| announcements::take_over(tx, &old.folder))?;
         if goes_on {
             old.outlines()?;
+            old.mochis()?;
             old.looked()?;
         }
         Ok(Some(old))

@@ -123,6 +123,12 @@ Windows asks nobody to stop when there is none.
 of the internet there (`BOITE_WEB`). What is sent, and how a person turns it off,
 is in [network flows](network.md).
 
+A machine that has `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` goes by that proxy,
+but for what `NO_PROXY` names and for itself (`web/proxy.rs`). An address that
+was looked up first, such as that of a panel app, and the other machines of the
+owner are always reached directly. The authorities in the file that
+`NODE_EXTRA_CA_CERTS` names are trusted with those of the system.
+
 | What | When | Rule that closes it |
 |---|---|---|
 | What is counted of the use of Boite (`telemetry/`) | once the owner said how much, at most every five minutes | `analytics` |
@@ -435,11 +441,18 @@ was deleted, restored or packed there is so here, and what went on in both stays
 as it is here.
 
 Little else there says when it changed, so `imported:seen` keeps a digest of
-every setting, account, project, card, incident, device and the like, as they
-were at the last look (`since.rs`). What a person changed, added or removed there
-since is so here too, whatever became of it here: it is the last thing they did.
-What they left alone there stays as it is here. A device that was removed there
-is let in nowhere.
+every setting, account, project, card, incident, device, mochi, MCP server,
+plugin and the like, as they were at the last look (`since.rs`). What a person
+changed, added or removed there since is so here too, whatever became of it here:
+it is the last thing they did. What they left alone there stays as it is here. A
+device that was removed there is let in nowhere. What changes by itself, such as
+when a routine ran last, is in no digest, or each look would undo what was done
+here. The files beside the journal that hold keys have a digest for each key.
+
+What a mochi did there by itself is not done again here (`again.rs`): the mails it
+read, the runs of its routines, what it was told and what woke it, whether its
+person changed anything or not. One that its person sent to another machine from
+there leaves here too.
 
 The same goes for other persons and other machines. A contact or a link that was
 removed there ends here as if it was removed here, and one that changed there is

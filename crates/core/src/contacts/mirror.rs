@@ -53,15 +53,20 @@ pub fn settle(app: &'static App) {
         for machine in group::others(view, app)? {
             let id = machine.card.core_id;
             if let Some((_, now)) = news(view, app, &id)?
-                && app.contacts.called.lock().insert(id.clone(), now.clone()) != Some(now)
+                && app.contacts.called.lock().get(&id) != Some(&now)
             {
-                called.push(id);
+                called.push((id, now));
             }
         }
         Ok(called)
     });
     let settled = settled.and_then(|called| {
-        if called.is_empty() { Ok(()) } else { app.write(|tx| called.iter().try_for_each(|id| group::call(tx, id))) }
+        if called.is_empty() {
+            return Ok(());
+        }
+        app.write(|tx| called.iter().try_for_each(|(id, _)| group::call(tx, id)))?;
+        app.contacts.called.lock().extend(called);
+        Ok(())
     });
     settled.unwrap_or_else(|error| log!("contacts: the other machines were not told: {error:?}"));
 }

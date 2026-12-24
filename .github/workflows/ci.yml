@@ -745,7 +745,7 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.size == 'true'
     runs-on: ubuntu-24.04
-    # A change to the Rust core compiles it as it is published, 20 minutes or more, and its base's
+    # A change to the Rust core compiles it as it is published, 10 minutes or more, and its base's
     # too while main has no measurement of it.
     timeout-minutes: 60
     permissions:

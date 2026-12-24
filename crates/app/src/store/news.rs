@@ -62,6 +62,8 @@ pub enum News {
     Created(Box<Thread>, Option<Queued>),
     /// A prompt the core did not take: it goes back where it was typed.
     NotSent(Shown, Queued, String),
+    /// The same, for one that was taken back and did not leave again.
+    NotSentAgain(ThreadId, String, Vec<Attachment>, String),
     /// The core took what was chosen for a conversation, or says why not.
     Chosen(ThreadId, Option<String>),
     Opened(Box<Conversation>),

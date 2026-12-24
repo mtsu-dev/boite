@@ -30,6 +30,7 @@ pub async fn here(boite: Boite) -> Result<Said> {
 }
 
 pub async fn status(boite: Boite) -> Result<Said> {
+    boite.no_more_than(0)?;
     let status = boite.call::<Status>(ThreadParams { thread_id: boite.thread()? }).await?;
     let mut lines = vec![format!("branch: {}", status.branch.as_deref().unwrap_or("(detached)"))];
     let upstream = |name| format!("upstream: {name} +{} -{}", status.ahead, status.behind);

@@ -19,7 +19,7 @@ pub use make::{Made, New, add, carry_out, head, name_branch, place, plan, root};
 pub use recover::{present, ready, recover};
 pub use repeated::repeated;
 pub use scratch::due as scratch_due;
-pub use undo::undo;
+pub use undo::{is_part, undo};
 
 use crate::{
     App,
@@ -235,14 +235,18 @@ pub async fn leave(app: &'static App, thread: &Thread) -> Result<Left> {
     let (Some(start), Some(project)) = (&thread.worktree_start, thread.project_id) else {
         return Ok(Left::default());
     };
+    let project = app.read(|view| view.get::<Project>(project))?;
+    if project.auto_remove_worktrees != Some(false)
+        && let Some(one) = removal::over(app, &project, thread, &start.commit).await?
+    {
+        cleanup::tell(app, &[thread.id], &one, true, None)?;
+        return Ok(Left::default());
+    }
     let git = Git::at(&thread.cwd);
     let dirty = git.has_own_files().await?;
     let commits = git.line(["rev-list", "--count", &format!("{}..HEAD", start.commit)]).await?;
     let commits = commits.parse().unwrap_or_default();
-    let (project, again, rules) = app.read(|view| {
-        let rules = settings(view)?.storage_cleanup;
-        Ok((view.get::<Project>(project)?, !turns::is_free(view, thread.id)?, rules))
-    })?;
+    let (again, rules) = app.read(|view| Ok((!turns::is_free(view, thread.id)?, settings(view)?.storage_cleanup)))?;
     if commits > 0 || dirty || again || project.auto_remove_worktrees == Some(false) {
         app.write(hasten)?;
         return Ok(Left { commits, dirty, error: None });

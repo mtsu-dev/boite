@@ -75,17 +75,18 @@ pub fn keep(app: &'static App, id: &str, edition: u64, change: impl FnOnce(&mut 
 
 /// Reads again all that a server lists which runs: it may be another version of itself. Whether its tools are others.
 pub async fn refresh(app: &'static App, id: &str, edition: u64, link: &Link) -> bool {
-    let mut lists = BTreeMap::new();
+    let (mut lists, mut none) = (BTreeMap::new(), vec![]);
     for (method, field, ability) in LISTS {
-        if link.about["capabilities"][ability].is_object()
-            && let Ok(all) = link.all(method, field).await
-        {
+        if !link.about["capabilities"][ability].is_object() {
+            none.push(method);
+        } else if let Ok(all) = link.all(method, field).await {
             lists.insert(method.to_string(), all);
         }
     }
     let mut is_other = false;
     let kept = keep(app, id, edition, |kept| {
         is_other = lists.contains_key("tools/list") && kept.lists.get("tools/list") != lists.get("tools/list");
+        kept.lists.retain(|method, _| !none.contains(&method.as_str()));
         kept.lists.extend(lists);
     });
     kept.unwrap_or_else(|error| log!("mcp: {error:?}"));

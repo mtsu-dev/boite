@@ -171,6 +171,9 @@ impl Palette {
     fn line(&mut self, ui: &Ui, set: &Setter, place: Rect, (number, line): (usize, &Line)) -> bool {
         let theme = set.theme;
         let pressed = press(ui, Id::unique(("line", number)), place, line.title, Look::Drawn, theme);
+        if !line.about.is_empty() {
+            ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(&*line.about));
+        }
         if pressed.hovered() && ui.input(|input| input.pointer.is_moving()) {
             self.at = number;
         }

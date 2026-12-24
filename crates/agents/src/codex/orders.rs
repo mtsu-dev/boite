@@ -13,8 +13,10 @@ impl Codex {
         let Session { cwd, permission_mode, instructions, .. } = &self.session;
         let (approval, sandbox) = settings::policy(*permission_mode);
         let instructions = Some(instructions).filter(|text| !text.is_empty());
+        // A Codex signed in to OpenAI has an agent of its own answer what it asks, unless it is told who does.
         let mut thread = json!({ "cwd": cwd, "model": self.session.asked_model(), "approvalPolicy": approval,
-            "sandbox": sandbox, "config": self.settings(), "developerInstructions": instructions });
+            "approvalsReviewer": "user", "sandbox": sandbox, "config": self.settings(),
+            "developerInstructions": instructions });
         if self.session.bare || self.session.private {
             thread["ephemeral"] = json!(true);
         }

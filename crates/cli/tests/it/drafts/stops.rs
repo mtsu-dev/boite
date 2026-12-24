@@ -87,7 +87,7 @@ async fn a_prompt_whose_agent_never_began_goes_before_the_next_one() {
 #[tokio::test]
 async fn a_draft_whose_folder_was_being_made_begins_when_boite_is_back() {
     let folder = Folder::new();
-    let begun = slow_checkout(&repository(&folder));
+    let begun = slow_checkout(&repository(&folder), 90);
     let core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let mut value = written("", json!([item("one", "Begin")]));

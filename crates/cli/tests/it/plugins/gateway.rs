@@ -164,7 +164,8 @@ async fn a_gateway_serves_the_agents_of_this_machine() {
     // A version waits for what was asked of the one before it.
     list("1.1.0");
     let core = online(&folder, &internet, Some(own.clone())).await;
-    becomes(&core, "running").await;
+    // It has another port if a connection of some other test took its own meanwhile.
+    let port = becomes(&core, "running").await["port"].as_u64().unwrap();
     write(&home, "in-flight", "busy");
     core.ask::<Install>(json!({ "id": "douane" })).await;
     let waiting = becomes(&core, "updating").await;

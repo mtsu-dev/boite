@@ -40,9 +40,27 @@ pub enum Kind {
     Association,
     /// Work that an association had done, `<id>/<role>`.
     Job,
+    /// What a mochi is yet to be told, `<mochi>/<fact>`. One that is gone was told there.
+    Fact,
+    /// What a mochi was told of the pull requests of a place on its desk, `<mochi>/<conversation>`.
+    Pull,
+    /// When a conversation goes on by itself.
+    Wake,
+    /// An MCP server.
+    Server,
+    /// Who a mochi is. The others of one are after its own name: `<mochi>/<routine>`.
+    Profile,
+    Routine,
+    Trigger,
+    Mailbox,
+    Remote,
+    /// A conversation on the desk of a mochi.
+    Desk,
+    /// What a [file](super::servers) beside the journal says of one thing, `<file>/<thing>`, or a file of a plugin.
+    File,
 }
 
-const KINDS: [Kind; 16] = [
+const KINDS: [Kind; 27] = [
     Kind::Row,
     Kind::Entry,
     Kind::Account,
@@ -59,10 +77,21 @@ const KINDS: [Kind; 16] = [
     Kind::Between,
     Kind::Association,
     Kind::Job,
+    Kind::Fact,
+    Kind::Pull,
+    Kind::Wake,
+    Kind::Server,
+    Kind::Profile,
+    Kind::Routine,
+    Kind::Trigger,
+    Kind::Mailbox,
+    Kind::Remote,
+    Kind::Desk,
+    Kind::File,
 ];
 
 /// The rows that come in whole.
-const ROWS: [&str; 29] = [
+const ROWS: [&str; 37] = [
     "account-auth-rejected:*",
     "account-default-removed:*",
     "agents:brain-root",
@@ -92,12 +121,29 @@ const ROWS: [&str; 29] = [
     "group",
     "remote-delegation-stops:*",
     "thread-machine-receipt:*",
+    "agents:account-grants",
+    "agents:brain-dir:*",
+    "agents:moved-in:*",
+    "agents:runtime:*",
+    "gateway-port:*",
+    "plugin-grants:*",
+    "plugin-off:*",
+    "plugin-settings:*",
 ];
 
 impl Kind {
     /// The name of each, and all that it is.
     fn sql(self) -> String {
         let rows = |of: &str| format!("WITH one (data) AS ({of}) SELECT data ->> 'id', data FROM one");
+        // Without what changes by itself.
+        let of_mochi = |kind: &str, but: &str| {
+            let but = ["revision", "updatedAt"].into_iter().chain(but.split_whitespace());
+            let but = but.map(|field| format!(", '$.{field}'")).collect::<String>();
+            format!(
+                "SELECT (data ->> 'agentId') || '/' || id, json_remove(data{but}) FROM agent_entities
+                WHERE kind = '{kind}'"
+            )
+        };
         match self {
             // With an `OR`, SQLite would read what every conversation keeps there.
             Self::Row => {
@@ -159,6 +205,46 @@ impl Kind {
                 FROM shared_projects AS own"
                 .into(),
             Self::Job => "SELECT (data ->> '$.job.id') || '/' || (data ->> 'role'), data FROM shared_compute_jobs".into(),
+            // What the pass of a routine had taken waits again once that Boite ended.
+            Self::Fact => "SELECT substr(settings.key, 16) || '/' || (one.value ->> 'key'), one.value ->> 'text'
+                FROM settings, json_each(settings.value, '$.facts') AS one WHERE settings.key GLOB 'agents:pending:*'
+                UNION ALL SELECT substr(settings.key, 16) || '/' || (one.value ->> 'key'), one.value ->> 'prompt'
+                FROM settings, json_each(settings.value, '$.events') AS one WHERE settings.key GLOB 'agents:pending:*'
+                UNION ALL SELECT (settings.value ->> 'agentId') || '/' || (one.value ->> 'key'), one.value ->> 'text'
+                FROM settings, json_each(settings.value, '$.facts') AS one
+                WHERE settings.key GLOB 'agents:apart-run:*'"
+                .into(),
+            Self::Pull => "SELECT substr(settings.key, 17) || '/' || one.key,
+                  coalesce(one.value -> 'pr', '') || coalesce(one.value -> 'below', '')
+                FROM settings, json_each(settings.value) AS one WHERE settings.key GLOB 'resident-follow:*'"
+                .into(),
+            Self::Wake => "SELECT one.key, one.value ->> '$.wake.at' FROM settings, json_each(settings.value) AS one
+                WHERE settings.key = 'scheduled-wakes'"
+                .into(),
+            Self::Server => "SELECT one.value ->> 'id', one.value FROM settings, json_each(settings.value) AS one
+                WHERE settings.key = 'mcp:servers'"
+                .into(),
+            // What the one that comes with Boite is for changes with each version.
+            Self::Profile => "SELECT id, json_remove(data, '$.revision', '$.updatedAt',
+                  iif(data ->> 'builtin' IS NULL, '$.revision', '$.domain'),
+                  iif(data ->> 'builtin' IS NULL, '$.revision', '$.instructions'))
+                FROM agent_entities WHERE kind = 'profile'"
+                .into(),
+            Self::Routine => {
+                of_mochi("routine", "nextAt lastTurnId lastScheduledAt lastOutcome checkSeen quietRun")
+            }
+            Self::Trigger => of_mochi(
+                "trigger",
+                "configRevision lastFiredAt lastOutcome lastOutcomeAt watchUnavailable watchUnavailableReason",
+            ),
+            Self::Mailbox => of_mochi("mailbox", "withheld setAside"),
+            Self::Remote => of_mochi("remote", "configRevision lastCall lastNotice"),
+            // Its pull requests come by themselves.
+            Self::Desk => "SELECT substr(settings.key, 17) || '/' || one.key, json_remove(one.value, '$.pr', '$.below')
+                FROM settings, json_each(settings.value) AS one WHERE settings.key GLOB 'resident-follow:*'"
+                .into(),
+            // They are no rows.
+            Self::File => String::new(),
         }
     }
 }
@@ -180,6 +266,8 @@ pub struct Since {
     now: Seen,
     /// Those that are new or another there, and those that are gone.
     moved: BTreeMap<Kind, BTreeMap<String, bool>>,
+    /// The digests of the last look.
+    last: BTreeMap<Kind, BTreeMap<String, String>>,
     /// Whether that Boite ran.
     pub ran: bool,
 }
@@ -192,6 +280,23 @@ impl Since {
     /// Those whose name begins so, by the rest of it.
     pub fn of<'a>(&'a self, kind: Kind, start: &'a str) -> impl Iterator<Item = &'a str> {
         self.moved.get(&kind).into_iter().flatten().filter_map(move |(name, _)| name.strip_prefix(start))
+    }
+
+    /// Whether one is gone there. Another that cannot be read is still there.
+    pub fn lost(&self, kind: Kind, name: impl Display) -> bool {
+        self.moved.get(&kind).and_then(|moved| moved.get(&name.to_string())) == Some(&false)
+    }
+
+    /// Whether a [file](super::servers) beside the journal says something else of one thing. When it says nothing any
+    /// more, that one stays here.
+    pub fn says(&self, file: &str, thing: impl Display) -> bool {
+        let name = format!("{file}/{thing}");
+        self.has(Kind::File, &name) && !self.lost(Kind::File, &name)
+    }
+
+    /// Whether one was this when that Boite was last looked at.
+    pub fn was(&self, kind: Kind, name: impl Display, what: &str) -> bool {
+        self.last.get(&kind).and_then(|last| last.get(&name.to_string())) == Some(&digest(what))
     }
 
     pub fn gone(&self, kind: Kind) -> impl Iterator<Item = &str> {
@@ -227,7 +332,7 @@ impl Old {
         for kind in KINDS {
             let (name, sql) = (format!("{kind:?}"), kind.sql());
             let last = before.remove(&name).filter(|last| last.0 == digest(&sql));
-            let things = match self.things(&sql) {
+            let things = match if kind == Kind::File { self.files() } else { self.things(&sql) } {
                 Ok(things) => things,
                 Err(error) => {
                     self.stays(format!("what changed since of {kind:?}"), error.into_anyhow())?;
@@ -240,6 +345,7 @@ impl Old {
                 let gone = last.keys().filter(|name| !things.contains_key(*name));
                 let moved = there.map(|(name, _)| (name.clone(), true)).chain(gone.map(|name| (name.clone(), false)));
                 since.moved.insert(kind, moved.collect());
+                since.last.insert(kind, last);
             }
             since.now.things.insert(name, Things(digest(&sql), things));
         }
@@ -277,6 +383,6 @@ impl Old {
 /// What the document is about that keeps the last look.
 const SEEN: &str = "seen";
 
-fn digest(text: &str) -> String {
+pub(super) fn digest(text: &str) -> String {
     token::hash(text)[..16].into()
 }

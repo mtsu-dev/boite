@@ -2,12 +2,13 @@
 //!
 //! When that Boite lives on, they come in turned off: two programs that answer for one bot would answer twice.
 
-use super::{Old, marks::is_new};
+use super::{Old, marks::is_new, since::Kind};
 use crate::{
     disk::copy_folder,
     error::{Result, log},
     panel_apps,
     plugins::{self, Choices, Runs},
+    store::Document,
 };
 use api::{ThreadId, Time, panel_apps::Summary};
 use serde::Deserialize;
@@ -50,6 +51,7 @@ impl Old {
             let Some(id) = entry?.file_name().into_string().ok().filter(|id| plugins::is_id(id)) else { continue };
             let mark = format!("plugin:{id}");
             if self.app.read(|view| Ok(view.document::<Option<Time>>(&super::mark(&mark))?.is_some()))? {
+                self.chosen_since(&id)?;
                 continue;
             }
             // Of what they hold, only the folder of the plugin goes with it when it is taken away.
@@ -66,6 +68,51 @@ impl Old {
             log!("import: these plugins are off until you turn them on here: {}", off.join(", "));
         }
         Ok(())
+    }
+
+    /// Of one that is here, what its owner chose there since. When it is taken away here, its files go there too: one
+    /// that is gone says nothing.
+    fn chosen_since(&self, id: &str) -> Result<()> {
+        let (since, there) = (&self.since, self.choices(id)?);
+        self.app.write(|tx| {
+            let mut chosen = Choices::of(tx, id.into())?;
+            // It was taken away here and put in again there, with what it may do there.
+            let is_back = chosen.grants.is_none() && there.grants.is_some();
+            let row = |what: &str| is_back && since.ran || since.has(Kind::Row, format!("{what}:{id}"));
+            let files = format!("plugins/{id}");
+            let moved = [row("plugin-off"), row("plugin-grants"), row("plugin-settings"), row("gateway-port")];
+            let ([is_off, is_granted, is_set, has_port], its_app, its_gateway) =
+                (moved, since.says(&files, "app.json"), since.says(&files, "gateway.json"));
+            if !moved.contains(&true) && !its_app && !its_gateway {
+                return Ok(());
+            }
+            if is_off {
+                chosen.is_off = there.is_off;
+            }
+            if is_granted {
+                chosen.grants = there.grants;
+            }
+            if is_set {
+                chosen.values = there.values;
+            }
+            if has_port {
+                chosen.port = there.port;
+            }
+            if its_app {
+                chosen.app = there.app;
+            }
+            if its_gateway {
+                chosen.gateway = there.gateway;
+            }
+            chosen.put(tx, id.into())
+        })
+    }
+
+    /// The files that say what of each plugin runs, below the folder of that Boite.
+    pub(super) fn choice_files(&self) -> Vec<String> {
+        let all = fs::read_dir(self.folder.join("plugins")).into_iter().flatten().flatten();
+        let ids = all.filter_map(|entry| entry.file_name().into_string().ok().filter(|id| plugins::is_id(id)));
+        ids.flat_map(|id| ["app.json", "gateway.json"].map(|file| format!("plugins/{id}/{file}"))).collect()
     }
 
     fn choices(&self, id: &str) -> Result<Choices> {

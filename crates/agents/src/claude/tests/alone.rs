@@ -59,6 +59,9 @@ fn it_tells_what_it_will_start_by_itself() {
     assert_eq!((events, answer), (vec![Event::Jobs(vec!["Look again.".into()])], json!({})));
     let (events, _) = hook(&mut talk, "Stop", json!({ "hook_event_name": "Stop" }));
     assert_eq!(events, [Event::Jobs(vec![])]);
+    // Its wake came by then: a job with the same words is another one.
+    let jobs = json!({ "hook_event_name": "Stop", "session_crons": [job(&cut, false)] });
+    assert_eq!(hook(&mut talk, "Stop", jobs).0, [Event::Jobs(vec![cut.clone()])]);
 }
 
 #[test]

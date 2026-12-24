@@ -4,6 +4,7 @@ mod awake;
 mod changes;
 pub mod computer;
 pub mod desktop;
+mod drive;
 mod files;
 mod firewall;
 mod frames;
@@ -23,8 +24,10 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
+pub use drive::drive;
 pub use files::{
-    documents, hold, identity, identity_of, is_at, is_held, is_only_name, new_file, open_file, open_up, real, stamp,
+    documents, hold, identity, identity_of, is_at, is_held, is_only_name, is_worked_in, new_file, open_file, open_up,
+    real, stamp,
 };
 pub use firewall::{Firewall, adapters};
 pub use git::git;
@@ -38,21 +41,17 @@ pub use screen::{Screen, conpty, open};
 pub use shell::{sandbox_path, shell};
 pub use tree::Tree;
 
-use super::{Driven, short_name};
+use super::short_name;
 use crate::frame::Exit;
 use anyhow::{Context, Result};
 use std::{
     env,
     ffi::OsString,
-    fs,
-    future::Future as _,
-    io,
-    os::windows::{io::AsRawHandle, process::CommandExt},
+    fs, io,
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    pin::pin,
     process::{ExitStatus, Stdio},
     ptr::null_mut,
-    task::{self, Poll, Waker},
     time::UNIX_EPOCH,
 };
 use tokio::{
@@ -281,30 +280,6 @@ fn instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
         let pipe = options.create_with_security_attributes_raw(name, (&raw mut security).cast());
         LocalFree(security.lpSecurityDescriptor);
         pipe
-    }
-}
-
-/// Starts a browser, which is told the numbers of the two handles it inherits.
-pub fn drive(mut command: Command) -> io::Result<Driven> {
-    let ((to, orders), (from, answers)) = (inherited()?, inherited()?);
-    let (reads, writes) = (orders.as_raw_handle() as usize, answers.as_raw_handle() as usize);
-    command.arg(format!("--remote-debugging-io-pipes={reads},{writes}"));
-    let (child, group) = Group::spawn(&mut command, None)?;
-    Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
-}
-
-/// A pipe of which a child has the other end.
-fn inherited() -> io::Result<(NamedPipeServer, fs::File)> {
-    let name = format!(r"\\.\pipe\boite-browser-{:016x}", getrandom::u64().map_err(io::Error::other)?);
-    let ours = instance(&name, true)?;
-    let theirs = fs::File::options().read(true).write(true).open(&name)?;
-    // SAFETY: the handle is open.
-    checked(unsafe { SetHandleInformation(theirs.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
-    // The other end is there already. Until ours asks, it neither reads nor writes.
-    let met = pin!(ours.connect()).poll(&mut task::Context::from_waker(Waker::noop()));
-    match met {
-        Poll::Ready(met) => met.map(|()| (ours, theirs)),
-        Poll::Pending => Err(io::ErrorKind::NotConnected.into()),
     }
 }
 

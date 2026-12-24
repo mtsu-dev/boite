@@ -120,6 +120,13 @@ impl Document for Spotted {
     type Id = ThreadId;
 }
 
+impl Spotted {
+    /// One that another Boite sent since is the last one.
+    pub fn again(self, tx: &mut Tx, thread: ThreadId) -> Result<()> {
+        Self(self.0.max(Self::of(tx, thread)?.0)).put(tx, thread)
+    }
+}
+
 /// A turn it began by itself is over: a find in it is the one of the day.
 pub fn sent(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let is_find = |line: &str| start(line.trim(), SPOTTED.len()).eq_ignore_ascii_case(SPOTTED);

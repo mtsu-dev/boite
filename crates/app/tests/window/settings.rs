@@ -147,7 +147,7 @@ fn a_person_signs_in_to_an_agent() {
             test "$code" = right || { echo "Wrong code"; exit 3; }
             echo "{}" > "$HERMES_HOME/auth.json""#;
         script(&signs, login);
-        let program = std::env::current_exe().unwrap().ancestors().nth(2).unwrap().join("boite");
+        let program = super::program().unwrap();
         let profile = json!({
             "executable": [{ "kind": "file", "value": program }],
             "isolation": { "HERMES_HOME": "{isolationDir}" },
@@ -159,6 +159,7 @@ fn a_person_signs_in_to_an_agent() {
                 "planMode": false, "resume": true },
             "auth": { "kind": "oauth-cli", "session": ["auth.json"] },
             "login": { "command": [signs] },
+            "roots": ["{isolationDir}"],
             "profiles": { std::env::consts::OS: profile },
         });
         write(&folder.join("data/providers/signer.json"), &agent);

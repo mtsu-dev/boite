@@ -155,7 +155,7 @@ pub fn places(db: &Db, mochi: MochiId) -> Result<Vec<Place>> {
 /// A conversation on a desk of the Boite before this one.
 #[derive(Deserialize)]
 pub struct Follow {
-    thread: ThreadId,
+    pub thread: ThreadId,
     origin: Origin,
     since: Time,
     objective: Option<String>,
@@ -176,6 +176,11 @@ pub fn take_over(tx: &mut Tx, mochi: MochiId, former: Follow) -> Result<bool> {
     let pull = Some(pulls::told_of(&pulls)?);
     put(tx, mochi, &Place { thread, origin, since, objective, before, pull, quiet, lasting })?;
     Ok(true)
+}
+
+/// What a mochi was told there of the pull requests of a place that it has here too is no news any more.
+pub fn told(tx: &mut Tx, mochi: MochiId, former: &Follow) -> Result<()> {
+    pulls::told_too(tx, mochi, former.thread, &former.pulls)
 }
 
 /// Has a mochi have a conversation like that, whatever it was to it before. No other keeps what it was given for.

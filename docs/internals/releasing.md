@@ -116,8 +116,8 @@ A published shell is built with fat LTO over one codegen unit:
 `desktop.yml` sets `CARGO_PROFILE_RELEASE_LTO=fat` and
 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` when `sign-updates` is on, and
 neither otherwise. The core has the release profile of the root `Cargo.toml`
-instead (thin LTO, one codegen unit), which `build-core.ts` keeps these variables
-away from. `BOITE_CORE_PROFILE=quick` builds it in a fifth of the time, for a
+instead (thin LTO, two codegen units), which `build-core.ts` keeps these variables
+away from. `BOITE_CORE_PROFILE=quick` builds it in less than half the time, for a
 package that nobody installs ([CI](ci.md#the-rust-core)). Local builds and pull requests of the shell keep Cargo's release
 defaults, since that final step is serial ([CI](ci.md#build-cost)). Published
 builds restore a Rust cache of their own, so only the shell crate pays for

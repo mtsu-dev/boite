@@ -18,10 +18,11 @@ interface Metadata {
 
 /** Whether an SPDX expression leaves a choice Boite can take. */
 export function isAllowed(license: string): boolean {
-  const parts = license.replaceAll('/', ' OR ').match(/\([^)]*\)|[^()\s]+/g) ?? [];
-  const words = parts.map((part) => !part.startsWith('(') ? part : isAllowed(part.slice(1, -1)) ? 'MIT' : 'none');
-  const either = words.join(' ').replace(/ WITH \S+/g, '').split(' OR ');
-  return either.some((all) => all.split(' AND ').every((one) => ALLOWED.has(one)));
+  const leaves = (words: string) => words.split(' OR ').some((all) => all.split(' AND ').every((one) => ALLOWED.has(one.trim())));
+  let words = license.replaceAll('/', ' OR ').replace(/ WITH [^\s()]+/g, '');
+  // From the inside out: what is between parentheses becomes one licence.
+  for (let inner; (inner = /\(([^()]*)\)/.exec(words));) words = words.replace(inner[0], leaves(inner[1]!) ? 'MIT' : 'none');
+  return leaves(words);
 }
 
 /** What the program `boite-cli` is made of on these targets, itself and its own crates left out. */

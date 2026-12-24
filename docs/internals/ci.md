@@ -813,8 +813,8 @@ which every user downloads. On Windows `stage:core` no longer compiles `dist/boi
 
 ### The Rust core
 
-A core that is published has thin LTO over one codegen unit, which compiles it
-for 20 minutes on a runner of 4 processors. Nobody runs the core of a package
+A core that is published has thin LTO over two codegen units, which compiles it
+for 10 minutes on a runner of 4 processors. Nobody runs the core of a package
 that the merge queue tries, so `BOITE_CORE_PROFILE=quick` has
 `apps/shell/scripts/build-core.ts` and the Dockerfile build it with the `quick`
 profile of the root `Cargo.toml`: 16 units, no LTO, and only what it depends on
@@ -824,13 +824,19 @@ and `server-verify.yml` always. Cold builds of `boite-cli` on `ubuntu-24.04` on
 
 | how | build | program, compressed | memory at rest / at most | processor time |
 | --- | ---: | ---: | ---: | ---: |
-| thin LTO, 1 unit (`release`) | 1192 s | 29.2 MB | 47.0 / 69.0 MB | reference |
+| thin LTO, 1 unit | 1192 s | 29.2 MB | 47.0 / 69.0 MB | reference |
 | fat LTO, 1 unit | 1601 s | 26.4 MB | 40.3 / 66.1 MB | the same |
 | thin LTO, 4 units | 687 s | 26.1 MB | 53.5 / 78.9 MB | the same |
 | thin LTO, 16 units | 585 s | 30.9 MB | +22 % / +16 % | +10 % |
 | no LTO, 16 units | 547 s | not measured | not measured | +10 to +18 % |
 | no LTO, 16 units, `opt-level` 1 | 262 s | 26.2 MB | not measured | not measured |
 | the same, `opt-level` 0 for our own code (`quick`) | 208 s, 253 s | not measured | not measured | not measured |
+
+Two units (`release`) against one on 2026-12-24, 28 alternating pairs on one
+runner: compiled in 601 s for 1157, ready after 21 ms, a command in 2 ms and
+`turns.start` in 1.6 ms with both. The program is 84.0 MB for 81.8, and holds
+50.7 MB at rest for 47.3 and 76.6 at most for 72.9, nearly all of it pages of
+the program itself.
 
 The `quick` one of Linux is 160 MB, and 38 MB in the cache of Actions. On Windows
 it takes 400 s.

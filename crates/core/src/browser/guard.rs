@@ -4,6 +4,7 @@
 use crate::error::{Error, Result, refuse};
 use api::browser::Reply;
 use serde_json::Value;
+use url::Url;
 
 const SECRET: &str = "GOCSPX-";
 const CLIENT: &str = ".apps.googleusercontent.com";
@@ -70,9 +71,9 @@ fn client(text: &str) -> Option<(usize, usize)> {
 }
 
 pub fn is_console(url: &str) -> bool {
-    let host =
-        url.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#', ':']).next().unwrap_or_default());
-    ["console.cloud.google.com", "console.developers.google.com"].contains(&host.to_lowercase().as_str())
+    let url = Url::parse(url).ok();
+    let host = url.as_ref().and_then(Url::host_str).unwrap_or_default();
+    ["console.cloud.google.com", "console.developers.google.com"].contains(&host.trim_end_matches('.'))
 }
 
 pub fn refuse_picture(url: &str) -> Result<()> {
@@ -101,6 +102,21 @@ mod tests {
         ] {
             assert_eq!(hidden(said.clone()), told);
             assert_eq!(holds_client(said.as_bytes()), said != told);
+        }
+    }
+
+    #[test]
+    fn a_console_is_known_however_its_address_is_written() {
+        for (url, is) in [
+            ("https://console.cloud.google.com/auth", true),
+            ("https://Console.Developers.Google.com:443", true),
+            ("https://someone:word@console.cloud.google.com/", true),
+            ("https://console.cloud.google.com./", true),
+            ("https://example.com/console.cloud.google.com", false),
+            ("https://console.cloud.google.com@example.com/", false),
+            ("about:blank", false),
+        ] {
+            assert_eq!(is_console(url), is, "{url}");
         }
     }
 }

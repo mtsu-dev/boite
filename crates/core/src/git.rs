@@ -28,7 +28,11 @@ use std::{
     process::Output,
     time::{Duration, Instant},
 };
-use tokio::{process::Command, sync::Semaphore};
+use tokio::{
+    process::Command,
+    sync::{Semaphore, SemaphorePermit},
+    time::timeout,
+};
 
 /// Longer than any look at a repository on this machine should take.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -36,12 +40,24 @@ const LIMIT: Duration = Duration::from_secs(30);
 const SLOW: Duration = Duration::from_secs(5);
 /// How many short ones run at once. The next waits, and that is not counted against it.
 static ROOM: Semaphore = Semaphore::const_new(8);
+/// Each one at work holds one of these, and the end of the core all of them.
+static WORK: Semaphore = Semaphore::const_new(ALL as usize);
+const ALL: u32 = 1 << 16;
+/// How long the core waits as it ends for those at work.
+const LAST: Duration = Duration::from_secs(2);
 /// Those whose complaint is an answer: there is no such name.
 const QUESTIONS: [&str; 5] = ["rev-parse", "symbolic-ref", "show-ref", "merge-base", "check-ignore"];
 
 /// The name of a tree without files, in either format of git.
 const NOTHING: [&str; 2] =
     ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
+
+/// Has none begin any more, and lets those at work come to their end: one that is cut leaves its lock in the repository,
+/// and nobody gets past that. One that takes longer is cut all the same.
+pub async fn close() {
+    let all = tokio::spawn(async { WORK.acquire_many(ALL).await.map(SemaphorePermit::forget) });
+    let _ = timeout(LAST, all).await;
+}
 
 /// Git in one folder.
 #[derive(Clone)]
@@ -162,6 +178,7 @@ impl Git {
             command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
         }
         let _room = if self.limit <= LIMIT { Some(ROOM.acquire().await?) } else { None };
+        let _work = WORK.acquire().await?;
         let began = Instant::now();
         let ended = host::run(command, input, self.limit).await;
         let took = began.elapsed();

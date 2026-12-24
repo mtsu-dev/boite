@@ -2,9 +2,9 @@
 import { parseGroupRelayUrl, RPC_PATH, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory, type SocketLike } from './client';
 import { deviceKey } from './device-key';
-import { relayKeyFor, type Endpoint, type StoredEnvironment } from './endpoint';
+import { relayKeyFor, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
-import type { Machine } from './workspace.svelte';
+import type { Machine, Workspace } from './workspace.svelte';
 
 /** A machine that answered and then failed is asked again no sooner than this; each failure in a row doubles it, up to `RETRY_MAX_MS`. */
 export const RETRY_MS = 60_000;
@@ -43,6 +43,16 @@ export interface MemberRetry {
  * the request (opening the member, a sign of life), only restarting the fast pace if it answers nothing.
  */
 export type Pending = 'follow' | 'coalesce';
+
+/**
+ * What the group gave to reach a machine that one paired by hand reaches too, now that this one answers: the group can
+ * give it again at any time. The window's own entry stays, and so does the one on screen.
+ */
+export function spares(held: readonly Machine[], { primary, active }: Workspace): Machine[] {
+  const isGiven = (machine: Machine) => machine.coreId !== undefined || signsFor(machine.id) !== undefined;
+  if (!held.some((machine) => machine.store.connection === 'ready' && !isGiven(machine))) return [];
+  return held.filter((machine) => isGiven(machine) && machine.store !== primary && machine.store !== active);
+}
 
 /** The routes of a member in any order: a roster that only reorders them changes nothing. */
 export function routeKey({ core, addresses, relays }: Wanted): string {

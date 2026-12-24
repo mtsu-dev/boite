@@ -272,7 +272,7 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
             goals::pause(tx, thread)?;
             turns::stop_all(tx, thread)?;
             tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
-            before.mochi.map_or(Ok(()), |id| crate::mochis::away::leave(tx, id, &to.machine))?;
+            before.mochi.map_or(Ok(()), |id| crate::mochis::away::leave(tx, id, Some(&to.machine)))?;
         }
         Step::Nothing | Step::Forget => {}
     }

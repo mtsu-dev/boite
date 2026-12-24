@@ -1,8 +1,6 @@
 //! Going back on what was said: a prompt taken back to be written again, or to be sent again as it was.
 
 use crate::{
-    app::Shown,
-    drafts,
     link::Link,
     store::{Conversation, News},
 };
@@ -43,7 +41,7 @@ pub fn again(link: &Link, thread_id: ThreadId, prompt: String, attachments: Vec<
     let params = StartParams {
         thread_id,
         prompt: prompt.clone(),
-        attachments,
+        attachments: attachments.clone(),
         attachment_ids: Vec::new(),
         preview_references: Vec::new(),
         expected_selection_version: None,
@@ -51,6 +49,6 @@ pub fn again(link: &Link, thread_id: ThreadId, prompt: String, attachments: Vec<
     };
     link.try_ask::<Start>(params, move |answer| match answer {
         Ok(turn) => News::Turn(turn.into()),
-        Err(problem) => News::NotSent(Shown::Thread(thread_id), drafts::item(prompt, Vec::new()), problem.message),
+        Err(problem) => News::NotSentAgain(thread_id, prompt, attachments, problem.message),
     });
 }

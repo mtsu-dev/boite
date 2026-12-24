@@ -149,6 +149,11 @@ impl Provider {
         Json::trusted(Value::Object(shown).to_string())
     }
 
+    /// Whether an account of it holds the keys of several services: one that refuses leaves the others at work.
+    pub fn has_many_logins(&self) -> bool {
+        self.auth.optional || self.protocol == Some(Protocol::Pi) || self.is("hermes")
+    }
+
     /// Whether its agent takes more while it works.
     pub fn steers(&self) -> bool {
         self.protocol.is_some_and(|protocol| protocol != Protocol::Acp) || self.id == "opencode-v2" || self.is("grok")

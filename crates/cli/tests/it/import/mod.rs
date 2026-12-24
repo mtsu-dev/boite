@@ -18,7 +18,10 @@ mod person;
 mod plugins;
 mod shared;
 mod since;
+mod since_mochis;
 mod since_people;
+mod since_profile;
+mod since_things;
 mod trash;
 mod work;
 

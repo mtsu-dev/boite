@@ -3,7 +3,7 @@
 
 mod written;
 
-pub use written::{Written, failure, item};
+pub use written::{Written, failure};
 
 use crate::app::Shown;
 use api::{
@@ -122,7 +122,7 @@ impl Drafts {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{written::item, *};
     use crate::waiting::Wish;
     use api::{
         ThreadId, Time,

@@ -1,6 +1,6 @@
 //! What a mochi had beside its profile, and what was on its desk.
 
-use super::{Old, marks::is_new};
+use super::{Old, marks::is_new, since::Kind};
 use crate::{
     accounts::share::usual,
     brain::INSTRUCTIONS,
@@ -172,6 +172,15 @@ impl Old {
     /// What every mochi follows, once all the conversations are on the list.
     pub(super) fn desks(&self) -> Result<()> {
         let places = self.beside::<(MochiId, Follow)>("a place on the desk of a mochi", DESKS, [Time::now() - PACE])?;
+        let mut left = vec![];
+        for (mochi, thread) in self.since.gone(Kind::Desk).filter_map(|place| place.split_once('/')) {
+            let (Ok(mochi), Ok(thread)) = (mochi.parse::<MochiId>(), thread.parse::<ThreadId>()) else { continue };
+            // One that is put away leaves the desks by itself, and may be at work here.
+            let is_open = "SELECT 'true' FROM threads WHERE id = ?1 AND NOT archived";
+            if self.needed::<bool>(is_open, [thread])?.is_some() {
+                left.push((mochi, thread));
+            }
+        }
         let gone = self.app.write(|tx| {
             let (mut desks, mut gone) = (HashMap::new(), 0);
             for (mochi, follow) in places {
@@ -179,7 +188,15 @@ impl Old {
                     Some(is_due) => *is_due,
                     None => *desks.entry(mochi).or_insert(is_new(tx, format!("desk:{mochi}"))?),
                 };
-                gone += usize::from(is_due && !former::follow(tx, mochi, follow)?);
+                let place = format!("{mochi}/{}", follow.thread);
+                if is_due || self.since.has(Kind::Desk, &place) {
+                    gone += usize::from(!former::follow(tx, mochi, follow)?);
+                } else if self.since.has(Kind::Pull, &place) {
+                    former::told_of(tx, mochi, &follow)?;
+                }
+            }
+            for (mochi, thread) in left {
+                former::leave(tx, mochi, thread)?;
             }
             Ok(gone)
         })?;

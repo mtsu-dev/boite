@@ -1,6 +1,7 @@
 //! The questions of a page. Nobody sees them in a browser without a window, and each stops every script of its page
-//! until it has an answer. One that an action raised is answered as the agent decided, and told with that action. Any
-//! other is of a person or of a timer: an alert is accepted and a question declined, so that nobody confirms by accident.
+//! until it has an answer. One that an action raised is accepted unless the agent decided otherwise before, and told with
+//! that action. Any other is of a person or of a timer: an alert is accepted and a question declined, so that nobody
+//! confirms by accident.
 
 use crate::{
     hears::complaint,

@@ -1,6 +1,8 @@
 //! Requests to the internet and to the other machines of the owner. Nothing else in the core opens a connection to one.
 
 mod files;
+mod first;
+mod proxy;
 
 pub use files::{Heard, begin, download, fetch, follow, onward};
 
@@ -12,9 +14,10 @@ use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
     client::conn::http1,
-    header::{CONTENT_LENGTH, HOST, HeaderValue},
+    header::{CONTENT_LENGTH, HOST, HeaderValue, PROXY_AUTHORIZATION},
 };
 use hyper_util::rt::TokioIo;
+use proxy::Proxy;
 use std::{
     env,
     net::{IpAddr, SocketAddr},
@@ -96,10 +99,27 @@ pub async fn open(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
 pub async fn open_at(request: Request<Vec<u8>>, at: Option<SocketAddr>) -> Result<Response<Incoming>> {
     let (request, to) = bare(request)?;
     // Tests stand in for the whole internet.
-    if let Ok(everything) = env::var("BOITE_WEB") {
+    if let Some(everything) = env::var("BOITE_WEB").ok().filter(|everything| !everything.is_empty()) {
         return ask(TcpStream::connect(everything).await?, request).await;
     }
-    ask(connect(&to, at).await?, request).await
+    match proxy::to(&to, |name| env::var(name).ok()).filter(|_| at.is_none()) {
+        Some(proxy) => by(proxy, &to, request).await,
+        None => ask(connect(&to, at).await?, request).await,
+    }
+}
+
+/// The answer of a server that this machine reaches by a proxy. What anybody can read is asked of the proxy itself.
+async fn by(proxy: Proxy, to: &Uri, mut request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
+    let stream = connect(&proxy.at, None).await.context("the proxy of this machine cannot be reached")?;
+    if to.scheme_str() != Some("http") {
+        let way = proxy::pass(stream, to, proxy.key.as_ref()).await?;
+        return ask(safe(to, way).await?, request).await;
+    }
+    *request.uri_mut() = to.clone();
+    if let Some(key) = proxy.key {
+        request.headers_mut().insert(PROXY_AUTHORIZATION, key);
+    }
+    ask(stream, request).await
 }
 
 /// The request as the server at its address reads it, and that address.
@@ -133,13 +153,21 @@ pub async fn connect(to: &Uri, at: Option<SocketAddr>) -> Result<Stream> {
     let is_plain = to.scheme_str() == Some("http");
     let stream = match at {
         Some(at) => TcpStream::connect(at).await?,
-        None => TcpStream::connect((host, to.port_u16().unwrap_or(if is_plain { 80 } else { 443 }))).await?,
+        None => {
+            first::connect(lookup_host((host, to.port_u16().unwrap_or(if is_plain { 80 } else { 443 }))).await?).await?
+        }
     };
     if is_plain {
         return Ok(Box::new(stream));
     }
+    safe(to, stream).await
+}
+
+/// The same way, once the server has proved to be the one that is meant.
+async fn safe(to: &Uri, way: impl Wire + 'static) -> Result<Stream> {
+    let host = to.host().context("an address has a host")?.trim_matches(['[', ']']);
     let name = ServerName::try_from(host.to_string())?;
-    Ok(Box::new(TlsConnector::from(trust().await?).connect(name, stream).await?))
+    Ok(Box::new(TlsConnector::from(trust().await?).connect(name, way).await?))
 }
 
 /// Where a server of the internet is. `None` when one of its addresses is that of a private network, which only
@@ -204,6 +232,7 @@ async fn trust() -> Result<Arc<ClientConfig>> {
     let read = || async {
         let mut roots = RootCertStore::empty();
         roots.add_parsable_certificates(spawn_blocking(rustls_native_certs::load_native_certs).await?.certs);
+        roots.add_parsable_certificates(proxy::added(env::var_os("NODE_EXTRA_CA_CERTS").as_deref()));
         let config = ClientConfig::builder_with_provider(ring::default_provider().into())
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)

@@ -72,8 +72,8 @@ permissions:
 env:
   CARGO_BUILD_JOBS: 8
   # How the Rust core is built (docs/internals/ci.md#build-cost): what is published, for whoever runs it, the rest
-  # in a fifth of the time, and only when no run of main has made it of the same sources.
-  BOITE_CORE_PROFILE: release
+  # in less than half the time, and only when no run of main has made it of the same sources.
+  BOITE_CORE_PROFILE: ${{ inputs.version != '' && 'release' || 'quick' }}
   BOITE_CORE_KEPT: ${{ !inputs.sign-updates && inputs.version == '' && 'target/kept' || '' }}
 
 jobs:

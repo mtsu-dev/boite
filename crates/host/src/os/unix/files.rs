@@ -23,6 +23,13 @@ pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
     fs::metadata(folder).map(|found| [found.dev(), found.ino()])
 }
 
+/// Whether a program has it as the folder it works in, or one inside it. Only Linux tells.
+pub fn is_worked_in(folder: &Path) -> bool {
+    let Ok(own) = real(folder) else { return false };
+    let mut programs = fs::read_dir("/proc").into_iter().flatten().flatten();
+    programs.any(|program| fs::read_link(program.path().join("cwd")).is_ok_and(|there| there.starts_with(&own)))
+}
+
 /// Opens a file, or fails: nothing that waits for a writer, and no link that stands in its place.
 pub fn open_file(path: &Path, writing: bool) -> io::Result<fs::File> {
     let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;

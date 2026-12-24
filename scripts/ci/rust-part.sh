@@ -23,5 +23,7 @@ if grep -qx units <<< "$mine"; then
   cargo test --locked --quiet --workspace --exclude boite-cli --no-fail-fast || code=1
   cargo test --locked --quiet --package boite-cli --bins --no-fail-fast || code=1
 fi
-"${it[@]}" $(grep -vx units <<< "$mine") || code=1
+modules=$(grep -vx units <<< "$mine" || true)
+# With no name after it, this would run them all.
+[ -z "$modules" ] || "${it[@]}" $modules || code=1
 exit $code

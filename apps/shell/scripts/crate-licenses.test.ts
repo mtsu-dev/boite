@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { cratesOf, isAllowed } from './crate-licenses.ts';
 
 test('a licence is allowed when one of its choices is', () => {
-  const allowed = ['MIT', 'MIT/Apache-2.0', 'GPL-3.0 OR MIT', '(MIT OR Apache-2.0) AND Unicode-3.0', 'Apache-2.0 WITH LLVM-exception OR GPL-2.0', 'Apache-2.0 AND ISC'];
-  const refused = ['', 'GPL-3.0', 'MIT AND GPL-3.0', '(GPL-2.0 OR LGPL-3.0) AND MIT', 'AGPL-3.0 OR SSPL-1.0', 'true'];
+  const allowed = ['MIT', 'MIT/Apache-2.0', 'GPL-3.0 OR MIT', '(MIT OR Apache-2.0) AND Unicode-3.0', 'Apache-2.0 WITH LLVM-exception OR GPL-2.0', 'Apache-2.0 AND ISC', '((MIT OR GPL-2.0) AND (GPL-3.0 OR ISC))', '(Apache-2.0 WITH LLVM-exception) AND MIT'];
+  const refused = ['', 'GPL-3.0', 'MIT AND GPL-3.0', '(GPL-2.0 OR LGPL-3.0) AND MIT', 'AGPL-3.0 OR SSPL-1.0', 'true', '(GPL-3.0 AND (GPL-2.0 OR MIT))', '(GPL-3.0 AND (GPL-2.0 OR MIT) AND MIT)', '(MIT'];
   expect(allowed.filter((license) => !isAllowed(license))).toEqual([]);
   expect(refused.filter(isAllowed)).toEqual([]);
 });

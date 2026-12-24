@@ -393,7 +393,8 @@ impl App {
         drafts::start(self)?;
         providers::tidy(self);
         providers::updates::start(self)?;
-        incognito::sweep(self);
+        incognito::forget_all(self);
+        incognito::erase_all(self);
         threads::sweep(self)?;
         titles::recover(self)?;
         resources::start(self);
