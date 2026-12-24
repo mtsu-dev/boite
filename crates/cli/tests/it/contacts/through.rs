@@ -28,6 +28,13 @@ pub async fn opened([ada, barn, bob]: [Person; 3]) -> [Desk; 3] {
     open(&ada, &barn, &bob, false).await;
     bob.open(&ada, false).await;
     hears_of(&mut barn, &bob).await;
+    // It may hear of him before it hears what is open to him, and it shows that to nobody.
+    if !barn.person.is_shipped {
+        let is_open = "SELECT count(*) FROM documents WHERE id = 'contacts:relayed' AND instr(data, ?1) > 0";
+        let journal = barn.person.folder.journal();
+        let hears = async || journal.query_row(is_open, [&barn.project], |row| row.get::<_, u32>(0)).unwrap() > 0;
+        soon("the barn hears what is open", hears).await;
+    }
     [ada, barn, bob]
 }
 
