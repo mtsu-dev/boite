@@ -73,6 +73,7 @@ import type { JobWakeRpcMethods } from './job-wakes';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
 import type { IncidentsRpcEvents, IncidentsRpcMethods } from './incidents';
+import type { BuildsRpcEvents, BuildsRpcMethods } from './builds';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
 import type { TurnsRpcEvents, TurnsRpcMethods } from './turns';
 import type { UsageRpcMethods } from './usage';
@@ -111,6 +112,7 @@ export * from './message-search';
 export * from './permissions';
 export * from './questions';
 export * from './secrets';
+export * from './builds';
 export * from './trace';
 export * from './scheduler';
 export * from './settings';
@@ -207,6 +209,7 @@ export interface RpcMethods extends
   PermissionsRpcMethods,
   QuestionsRpcMethods,
   SecretsRpcMethods,
+  BuildsRpcMethods,
   TraceRpcMethods,
   SchedulerRpcMethods,
   SettingsRpcMethods,
@@ -263,6 +266,7 @@ export interface RpcEvents extends
   PermissionsRpcEvents,
   QuestionsRpcEvents,
   SecretsRpcEvents,
+  BuildsRpcEvents,
   TraceRpcEvents,
   SchedulerRpcEvents,
   SettingsRpcEvents,

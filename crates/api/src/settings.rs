@@ -108,6 +108,7 @@ settings! {
     trusted_proxies: Items<Network, 32>;
     group_threads: bool = false;
     group_bots: bool = false;
+    group_builds: bool = false;
     /// What this machine does not take from the one whose settings it follows.
     sync_overrides: Items<SyncKey, 256>;
 

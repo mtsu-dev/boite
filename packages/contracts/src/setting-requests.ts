@@ -141,6 +141,7 @@ export const REQUESTABLE_SETTINGS = {
   discordPresence: { page: 'general', section: 'discord-presence', sensitive: false },
   groupThreads: { page: 'machines', section: 'machines', sensitive: false },
   groupBots: { page: 'machines', section: 'machines', sensitive: false },
+  groupBuilds: { page: 'machines', section: 'machines', sensitive: false },
   agentBotCreation: { page: 'general', section: AGENTS_ALONE_SECTION, sensitive: false },
   coordinationReach: { page: 'general', section: AGENTS_ALONE_SECTION, sensitive: false },
   // It opens this machine to other people's Boites: the card opens the page, where the switch sits beside its explanation.
@@ -159,7 +160,7 @@ export function isRequestableSetting(key: unknown): key is RequestableSetting {
  * (`boite settings request <key> <value> --machine <name>`): what that machine
  * lets the others do there. Apply writes it on that machine.
  */
-export const MACHINE_SETTINGS = ['groupThreads', 'groupBots'] as const satisfies readonly RequestableSetting[];
+export const MACHINE_SETTINGS = ['groupThreads', 'groupBots', 'groupBuilds'] as const satisfies readonly RequestableSetting[];
 export type MachineSetting = (typeof MACHINE_SETTINGS)[number];
 
 export function isMachineSetting(key: unknown): key is MachineSetting {
@@ -323,6 +324,7 @@ const MISSING: Partial<Record<RequestableSetting, unknown>> = {
   discordPresence: false,
   groupThreads: false,
   groupBots: false,
+  groupBuilds: false,
   agentBotCreation: 'ask',
   coordinationReach: 'project',
   contacts: false,

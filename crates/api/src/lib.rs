@@ -33,6 +33,7 @@ pub mod attachments;
 pub mod brain;
 pub mod branches;
 pub mod browser;
+pub mod builds;
 pub mod capabilities;
 pub mod composer;
 pub mod contacts;

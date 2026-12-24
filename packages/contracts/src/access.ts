@@ -549,6 +549,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['secrets.revoke', 'erasing a key its own thread holds once it no longer needs it; it only removes access'],
   ['agent.state', 'what the user sees in Boite, read-only: version, limits by account label, machines, failing updates, its Activity rows and the task manager; no token, key, address credential or full email'],
   ['agent.settings', 'the settings it may ask the user about, with their values and pages; credentials, accounts and browser profiles are not among them'],
+  ['builds.list', 'which machines of the group lend themselves to builds, so an agent knows why its command waits; names and yes or no, nothing that opens one of them'],
   ['settings.request', 'a settings card on its own thread proposing a change or pointing at a page; only the owner applies it, through settings.set'],
   ['agents.settings.read', 'the settings of one of the owner\'s agents a card may propose to change (name, domain, instructions, avatar, status, projects, model, effort, memory pass, event wakes, adding projects, subagents, daily budget), so it reads before it proposes; never their brains or conversations'],
   ['agents.settings.request', 'a card on its own thread proposing a change to one agent setting; only the owner, or a device they paired, applies it, through agents.settings.apply'],
