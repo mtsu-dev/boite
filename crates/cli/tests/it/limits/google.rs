@@ -16,7 +16,7 @@ while read -r line; do
     id=${line#*\"id\":}; id=${id%%[,\}]*}
     case "$line" in
         *'"initialize"'*) say '{"protocolVersion":1,"agentCapabilities":{}}' ;;
-        *'"session/new"'*) say '{"sessionId":"s","models":{"availableModels":[{"modelId":"gemini-4-neon"}]}}' ;;
+        *'"session/new"'*) say '{"sessionId":"s","models":{"availableModels":[{"modelId":"gemini-4-neon"},{"modelId":"claude-opus-5-6"}]}}' ;;
         *'"session/prompt"'*) say '{"stopReason":"refusal"}' ;;
         *'"id":'*) say '{}' ;;
     esac
@@ -84,7 +84,25 @@ async fn a_failure_leaves_the_limits_that_it_hides() {
     let quotas = look(&core).await;
     let row = of(&quotas, "antigravity");
     let shown = [("Claude and GPT · 5 hours", 50.0), ("Gemini · Quota", 75.0)];
-    assert_eq!((row.status, used(row)), (QuotaStatus::Unavailable, shown.into()));
+    assert_eq!((row.status, used(row)), (QuotaStatus::Ready, shown.into()));
     assert_eq!(row.error.as_deref(), Some("Antigravity usage returned HTTP 429. Retry in five minutes."));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_failure_for_gemini_leaves_the_room_of_the_others() {
+    let (machine, mut core) = open().await;
+    machine.web.give(MODELS, 429, json!({}));
+    look(&core).await;
+    // The others are used up right after a reading that said they were not.
+    let spent =
+        json!({ "bucketId": "3p-5h", "window": "5h", "remainingFraction": 0, "resetTime": "2099-01-01T00:00:00Z" });
+    machine.web.give(SUMMARY, 200, json!({ "buckets": [spent] }));
+    let thread = core.thread_with(&machine.folder, "antigravity").await.id;
+    core.change(thread, json!({ "model": "claude-opus-5-6" })).await;
+    assert_eq!(core.turn(thread, "work").await.status, TurnStatus::Error);
+    let until = |told: &Updated| told.0.read().unwrap().retry?.resets_at;
+    let told = core.hear::<Updated>(|told| until(told).is_some()).await;
+    assert_eq!(until(&told), Some(Time(4_070_908_800_000)));
     core.stop().await;
 }

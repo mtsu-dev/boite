@@ -57,9 +57,9 @@ impl Said {
         !self.windows.iter().any(is_gemini)
     }
 
-    /// Gemini and the other models are limited apart: one side that is missing may be what a failure hides.
+    /// Gemini is the group that a server leaves out: without it, a failure may be what hides it.
     fn is_whole(&self) -> bool {
-        self.failure.is_none() || !self.lacks_gemini() && !self.windows.iter().all(is_gemini)
+        self.failure.is_none() || !self.lacks_gemini()
     }
 }
 
@@ -324,6 +324,17 @@ mod tests {
         assert_eq!(shown(models), expected);
         let unknown = json!({ "buckets": [{ "bucketId": "gemini-5h", "resetTime": "2030-01-01T05:00:00Z" }] });
         assert_eq!(shown(groups(&unknown)), [], "a bucket says it when nothing is left");
+    }
+
+    #[test]
+    fn a_failure_hides_nothing_beside_gemini() {
+        let said = |id: &str| Said {
+            windows: vec![window(id, id, 0.0, &Value::Null)],
+            failure: Some(Error::Refused("busy".into())),
+            ..Said::default()
+        };
+        assert!(said("gemini-5h").is_whole(), "an account may have no other group");
+        assert!(!said("3p-5h").is_whole());
     }
 
     #[test]

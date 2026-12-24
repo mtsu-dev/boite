@@ -96,7 +96,7 @@ function antigravityModelWindows(raw: unknown): QuotaWindow[] {
 /** Access tokens by the sign-in they came from, so a new sign-in never reuses the previous one's. */
 const accessTokens = new Map<string, { token: string; expiresAt: number }>();
 
-/** A failed read that still has some limits: `windows` are current, the message says why others may be missing. */
+/** A failure that may hide limits: `windows` are the ones read all the same, the message says why others may be missing. */
 export class PartialQuota extends Error {
   constructor(message: string, readonly windows: QuotaWindow[]) { super(message); }
 }
@@ -121,7 +121,7 @@ async function json(fetchImpl: Fetch, url: string, init: RequestInit): Promise<u
 /**
  * The limits of the account whose server home is `home`. Throws a sentence the
  * Limits page can show: no sign-in, an expired one, or no usable answer. A
- * failure that may hide a group of limits is a `PartialQuota`.
+ * failure that may hide the Gemini limits is a `PartialQuota`.
  */
 export async function readAntigravityQuota(home: string, fetchImpl: Fetch = fetch, now = Date.now()): Promise<QuotaWindow[]> {
   let file: Json;
@@ -198,8 +198,8 @@ export async function readAntigravityQuota(home: string, fetchImpl: Fetch = fetc
     accessTokens.delete(key);
     throw new RejectedSignIn();
   }
-  // Gemini and the other models are limited apart: one side missing may be what the failure hid.
-  if (read.failure !== null && !(read.windows.some(isGemini) && read.windows.some(row => !isGemini(row)))) throw new PartialQuota(read.failure.message, read.windows);
+  // Gemini is the group a server leaves out: without it, the failure may be what hides it.
+  if (read.failure !== null && !read.windows.some(isGemini)) throw new PartialQuota(read.failure.message, read.windows);
   if (read.windows.length > 0) return read.windows;
   throw new Error('Antigravity did not return usable quota information. Retry in five minutes.');
 }

@@ -424,10 +424,12 @@ export class QuotaStore {
         }
       } catch (error) {
         const kept = epoch === (this.#epochs.get(account.id) ?? 0) ? this.#kept(account) : undefined;
-        value = { ...(kept ?? base), label: base.label, providerName: base.providerName, windows: mergeWindows(kept?.windows ?? [], error instanceof PartialQuota ? error.windows : []), status: 'unavailable', checkedAt: kept?.checkedAt ?? null,
+        // What was read counts for the models it limits, with the error beside it.
+        const read = error instanceof PartialQuota ? error.windows : [];
+        value = { ...(kept ?? base), label: base.label, providerName: base.providerName, windows: mergeWindows(kept?.windows ?? [], read), status: read.length > 0 ? 'ready' : 'unavailable', checkedAt: read.length > 0 ? Date.now() : kept?.checkedAt ?? null,
           error: error instanceof Error ? error.message : 'Quota request failed.' };
       }
-      if (generation === this.#generation && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0) && epoch === (this.#epochs.get(account.id) ?? 0)) this.#cache.set(account.id, value.status === 'ready' ? { value, retryAt: Date.now() + 10_000, readAt: value.checkedAt! } : { value, retryAt: Date.now() + RETRY_MS });
+      if (generation === this.#generation && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0) && epoch === (this.#epochs.get(account.id) ?? 0)) this.#cache.set(account.id, value.error === null ? { value, retryAt: Date.now() + 10_000, readAt: value.checkedAt! } : { value, retryAt: Date.now() + RETRY_MS });
       return value;
     })();
     const pending = { read: running, epoch, identity: account.identity, accountGeneration };

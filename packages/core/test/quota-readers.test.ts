@@ -185,10 +185,13 @@ test('Gemini limits a summary leaves out come from the models, an omitted fracti
   ]);
 });
 
-test('a server failure that hides a group of Antigravity limits is told with the limits that were read', async () => {
+test('a server failure that may hide the Gemini limits is told with the limits that were read', async () => {
   const read = await antigravityReading((operation, daily) => operation !== 'retrieveUserQuotaSummary' ? 404 : daily ? { groups: [OTHERS] } : 429);
   expect(read).toBeInstanceOf(PartialQuota);
   expect(read).toMatchObject({ message: 'Antigravity usage returned HTTP 429. Retry in five minutes.', windows: [{ id: '3p-5h' }] });
+  // An account may have Gemini alone: the other server's failure hides nothing.
+  const gemini = { displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.5 }] };
+  expect(await antigravityReading((_, daily) => daily ? { groups: [gemini] } : 429)).toEqual([['gemini-5h', 'Gemini · 5 hours', 50, null]]);
   // A server that does not serve this account is no failure: what the other says is all there is.
   expect(await antigravityReading((_, daily) => daily ? { groups: [OTHERS] } : 403)).toEqual([['3p-5h', 'Claude and GPT · 5 hours', 10, null]]);
 });

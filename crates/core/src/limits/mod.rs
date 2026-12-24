@@ -122,6 +122,13 @@ impl Document for Reading {
     type Id = AccountId;
 }
 
+impl Reading {
+    /// Its provider said nothing when it was last asked. A part of the limits counts, with what went wrong beside it.
+    fn is_lost(&self) -> bool {
+        self.error.is_some() && self.at != self.asked
+    }
+}
+
 pub fn routes(routes: &mut Routes) {
     routes.call::<Quotas, _>(list);
     routes.write::<ConfigureQuota>(configure);
@@ -238,7 +245,8 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
         let due = app.read(|view| {
             let kept = Reading::of(view, account.id)?;
             let is_ours = !is_off(view, account.id)? && !is_served(view, &provider)?;
-            Ok(is_ours && haste.is_due(kept.asked, kept.error.is_some(), Time::now()))
+            let failed = if haste == Haste::Now { kept.is_lost() } else { kept.error.is_some() };
+            Ok(is_ours && haste.is_due(kept.asked, failed, Time::now()))
         })?;
         if !due {
             return Ok(());
@@ -270,7 +278,10 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<(Limits, Option<Error>)>) 
     let reading = match failure {
         None => Reading { limits, at: asked, asked, ..Reading::default() },
         Some(error) => {
-            merge(&mut before.limits.windows, limits.windows);
+            if !limits.windows.is_empty() {
+                before.at = asked;
+                merge(&mut before.limits.windows, limits.windows);
+            }
             let message = format!("Reading the limits of account {} failed: {error:?}", account.id);
             let data = json!({ "accountId": account.id, "providerId": account.provider_id });
             story::told(Level::Warn, "quotas", "quota.read-failed", message, data);
@@ -386,7 +397,7 @@ fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
     let status = match &kept {
         _ if is_served || !tells => QuotaStatus::Unsupported,
         _ if is_unwanted || forbidden.is_some() => QuotaStatus::Disabled,
-        Reading { error: Some(_), .. } => QuotaStatus::Unavailable,
+        kept if kept.is_lost() => QuotaStatus::Unavailable,
         Reading { at: Some(_), .. } => QuotaStatus::Ready,
         _ => QuotaStatus::Unavailable,
     };

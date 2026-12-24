@@ -352,7 +352,7 @@ test('an Antigravity account has its own limits row', async () => {
   expect(read).toContain(account.id);
 });
 
-test('a partial reading updates what it read and keeps the last value of the rest, as stale', async () => {
+test('a partial reading counts for what it read, keeps the last value of the rest and tells the error', async () => {
   harness = await startTestCore();
   const account = harness.core.accounts.add({ providerId: 'antigravity', label: 'Google' });
   const row = (id: string, usedPercent: number) => ({ id, label: id, usedPercent, resetsAt: null });
@@ -362,6 +362,12 @@ test('a partial reading updates what it read and keeps the last value of the res
   read = async () => { throw new PartialQuota('HTTP 429', [row('3p-5h', 20), row('3p-weekly', 5)]); };
   harness.core.bus.emit('providers.updated', harness.core.providers.list());
   expect(await store.readAccount(account.id, true, true)).toMatchObject({
-    status: 'unavailable', error: 'HTTP 429', windows: [row('gemini-5h', 30), row('3p-5h', 20), row('3p-weekly', 5)],
+    status: 'ready', error: 'HTTP 429', windows: [row('gemini-5h', 30), row('3p-5h', 20), row('3p-weekly', 5)],
   });
+  // A look waits for the backoff; a limit just hit asks again at once.
+  read = async () => { throw new PartialQuota('HTTP 429', [row('3p-5h', 100)]); };
+  expect((await store.readAccount(account.id, true))?.windows).toContainEqual(row('3p-5h', 20));
+  expect((await store.readAccount(account.id, true, true))?.windows).toContainEqual(row('3p-5h', 100));
+  read = async () => { throw new PartialQuota('HTTP 429', []); };
+  expect(await store.readAccount(account.id, true, true)).toMatchObject({ status: 'unavailable', windows: [row('gemini-5h', 30), row('3p-5h', 10)] });
 });
