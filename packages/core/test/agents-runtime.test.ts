@@ -58,7 +58,7 @@ test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s proj
   expect(bot).not.toContain('boite team');
   expect(thread).not.toContain('# Mochi');
   for (const command of ['boite help', 'boite ask', 'boite settings mochi', 'boite attach', 'boite browse <url>', 'boite browser help']) expect(bot).toContain(command);
-  for (const projectBound of ['boite where', 'Stay in the checkout', 'boite todo', 'projects add', 'boite pr link']) {
+  for (const projectBound of ['boite where', 'Stay in the checkout', 'boite todo', 'boite projects help', 'boite pr link']) {
     expect(thread).toContain(projectBound);
     expect(bot).not.toContain(projectBound);
   }

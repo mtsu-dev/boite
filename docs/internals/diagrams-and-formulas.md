@@ -226,18 +226,18 @@ gated, so notes written meanwhile stay.
 ## What the agent is told
 
 One line of the session guide (`CHAT_VISUALS` in
-`packages/core/src/agent-guide.ts`) makes these blocks the first choice for a
-visual: a diagram, a chart, a formula or a small page needs no command and no
-help to read. It names the Mermaid headers worth knowing (`flowchart`,
+`packages/contracts/src/boite-instructions.ts`) makes these blocks the first
+choice for a visual: it names the fences and the `$$` delimiter, asks for a
+picture whenever one explains better than text, and sends the agent to
+`boite help visuals` for the syntax. Every conversation carries that line, so
+the syntax stays in the help: the Mermaid headers worth knowing (`flowchart`,
 `sequenceDiagram`, `xychart-beta` for bars and lines, `pie`, `gantt`,
 `timeline`, `quadrantChart`, `sankey-beta`, `mindmap`) and the TeX delimiters,
-and asks for a picture whenever one explains better than text. It asks for
-quoted `xychart-beta` labels: Pele rejects a bare label with an accent, such
-as `x-axis [Jan, Fév]`. It offers a ```` ```view ```` block of HTML, SVG, CSS
-and script for an interactive or animated piece, and says the page is offline
-and takes the app's look, so it writes no fixed color. It names the four
-native fences, their `title | detail` and `label | value | note` lines and the
-`* ` highlight, to be preferred to a view. Only a larger page, or
+with quoted `xychart-beta` labels, since Pele rejects a bare label with an
+accent, such as `x-axis [Jan, Fév]`; the ```` ```view ```` block of HTML, SVG,
+CSS and script, offline and in the app's look, so without a fixed color; the
+four native fences with their `title | detail` and `label | value | note`
+lines and the `* ` highlight, to be preferred to a view. Only a larger page, or
 one to keep as a file, goes to `boite view`
 ([chat files](chat-files.md#what-the-agent-is-told)).
 
@@ -247,7 +247,7 @@ one to keep as a file, goes to `boite view`
   the code shown.
 - Links (`click`) and images in a diagram are never drawn.
 - A single `$…$` is never math. Agents are told to write `$$…$$` or `\(…\)`
-  (`CHAT_VISUALS`).
+  (`boite help visuals`).
 - A page larger than a block allows, or one worth keeping as a file, belongs
   to `boite view` ([chat files](chat-files.md#inline-views)).
 - A view block that fails is shown as code to the reader; the agent is not

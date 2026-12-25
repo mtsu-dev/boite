@@ -54,8 +54,8 @@ fills the templates, checks each variant appears in the matching output and
 compares the pause notices with `pauseLine`.
 
 - `agent.logs`: the report-issue skill's name and path.
-- `agent.skillList`, `agent.plugins`: one entry per installed skill, plugin
-  command, plugin skill and plugin prompt.
+- `agent.skillList`: where the skills are, once, then one entry per skill.
+- `agent.plugins`: one entry per plugin command, plugin skill and plugin prompt.
 - `delegation.spawn`: shown for any model and no other machine; variants for
   a model held to the conversation's, profiles and the group's machines.
 - `delegation.pausedBy*`: the four pause notices (`pauseLine` reads them).

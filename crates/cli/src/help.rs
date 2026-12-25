@@ -27,6 +27,8 @@ const FAMILIES: &[(&str, &str)] = &[
     ("transcripts", include_str!("help/transcripts.txt")),
     ("mochi mail", include_str!("help/mail.txt")),
 ];
+/// What an agent reads of a subject that is no command: the guide names it, and carries none of it.
+const VISUALS: (&str, &str) = ("visuals", include_str!("help/visuals.txt"));
 const INCIDENTS: &str = include_str!("help/incidents.txt");
 /// A word that agents guess, and what it is.
 const GUESSED: (&str, &str) = ("council", "unknown command council: it is boite delegate council <request>");
@@ -34,6 +36,9 @@ const GUESSED: (&str, &str) = ("council", "unknown command council: it is boite 
 /// What there is to say of a command, or of all of them.
 pub fn about(words: &[String]) -> Result<String> {
     let Some(family) = words.first() else { return Ok(USAGE.trim_end().into()) };
+    if family == VISUALS.0 {
+        return Ok(VISUALS.1.trim_end().into());
+    }
     if !is_ours(family) {
         return Err(unknown(family, ""));
     }
@@ -161,6 +166,10 @@ mod tests {
         let projects = about(&of("projects")).unwrap();
         assert!(projects.starts_with("boite projects  ") && !projects.contains("boite threads"), "{projects}");
         assert!(about(&of("mochi")).unwrap().contains("boite mochi remember <fact>"));
+        // A subject that is no command: the guide of an agent sends it here.
+        assert!(
+            about(&of("visuals")).unwrap().contains("sankey-beta") && about(&of("proof")).unwrap().contains("capture")
+        );
         assert_eq!(about(&of("nope")).unwrap_err().to_string(), "unknown command nope");
     }
 }

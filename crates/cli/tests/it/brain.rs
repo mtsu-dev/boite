@@ -370,11 +370,11 @@ async fn each_agent_is_told_of_the_skills_for_it() {
     let (_, thread) = born(&mut core, &folder, "Pixel").await;
     let path = folder.data().join("skills").join("boite-finding").join("SKILL.md");
     let (said, skill) = (told(&folder, thread), fs::read_to_string(&path).unwrap());
-    let line = format!(
-        "boite-finding: When: on a routine or event wake you notice something the user did not ask about and would want to know. Not for: an answer to the user, or the news a routine exists to report.\nFile: {}\n",
-        path.display()
-    );
-    assert!(said.contains(&line) && said.contains("`boite logs problems`"), "{said}");
+    let line = "boite-finding: When: on a routine or event wake you notice something the user did not ask about and would want to know. Not for: an answer to the user, or the news a routine exists to report.\n";
+    // They are side by side: where one is tells where all are.
+    let files = path.display().to_string().replace("boite-finding", "<name>");
+    assert!(said.contains(&format!("before using one.\nFiles: {files}\n")), "{said}");
+    assert!(said.contains(line) && said.contains("`boite logs problems`"), "{said}");
     assert!(skill.contains("whose first line starts with `[spotted]`"), "{skill}");
 
     let other = core.thread(&folder).await.id;

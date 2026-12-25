@@ -27,10 +27,9 @@ use serde::{Deserialize, Serialize};
 
 /// What an agent reads once the owner turned the incidents on.
 pub const INCIDENTS: &str = "\
-Incidents: this project keeps a private incident list. `boite report \"<title>\" [--body <text>] [--priority P0..P3] \
-[--tag <t>]` files one; report a broken tool, a crash or a guard, even one you worked around, and keep working. `!123` \
-in a message names incident 123 of this project; `boite incidents [show <n>|take <n>|resolve <n> --why <text>|reopen <n> \
---why <text>]` reads and closes them. Never put a secret in one.
+Incidents: this project keeps a private incident list. `boite report \"<title>\"` files one; report a broken tool, \
+a crash or a guard, even one you worked around, and keep working. `!123` in a message names incident 123: `boite \
+incidents show 123`. Never put a secret in one. More: `boite report help`.
 ";
 
 /// All that the agent of a conversation is told beside its task: the rules of the conversation, then the rest unless it

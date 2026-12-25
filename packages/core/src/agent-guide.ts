@@ -1,3 +1,4 @@
+import { join, sep } from 'node:path';
 import { boiteInstruction, CHAT_VISUALS, UNASKED_CHOICES, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS, type BoiteInstructions, type EditableBoiteInstructionId } from '@boite/contracts';
 import { REPORT_ISSUE_SKILL } from './builtin-skills.ts';
 
@@ -32,9 +33,16 @@ function mochiHead(edits: BoiteInstructions | undefined): string[] {
 /** The default mochi prompt less its tools section. */
 export const BOT_GUIDE = botGuide();
 
-/** Listed skills as the guide shows them: the body stays on disk until the agent reads it. Only the heading is the owner's to edit. */
+/**
+ * Listed skills as the guide shows them: the body stays on disk until the agent reads it. Only the heading is the owner's to edit.
+ * Boite writes its skills side by side, so one line says where they all are; one kept elsewhere has them name each its file.
+ */
 function skillLines(skills: readonly ListedSkill[], edits: BoiteInstructions | undefined): string[] {
-  return skills.length ? [text(edits, 'agent.skills'), ...skills.map(skill => `${skill.name}: ${skill.description}\nFile: ${skill.path}`)].filter(Boolean) : [];
+  if (!skills.length) return [];
+  const places = new Set(skills.map(({ name, path }) => path.endsWith(join(sep, name, 'SKILL.md')) ? path.slice(0, -join(name, 'SKILL.md').length) + join('<name>', 'SKILL.md') : null));
+  const [place] = places;
+  const beside = places.size === 1 && place;
+  return [text(edits, 'agent.skills'), beside ? `Files: ${beside}` : '', ...skills.map(skill => `${skill.name}: ${skill.description}${beside ? '' : `\nFile: ${skill.path}`}`)].filter(Boolean);
 }
 
 /** Where Boite's own logs are, while the owner lets agents read them; a skill that could not be written leaves the hint. */
