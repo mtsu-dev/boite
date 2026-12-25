@@ -12,7 +12,7 @@ use super::{
 use crate::{
     asks, contacts,
     error::{Result, refuse},
-    group, moves, pulls,
+    group, moves, order, pulls,
     router::Ctx,
     store::{Db, Tx, View},
     talk, threads, turns, worktrees,
@@ -71,7 +71,7 @@ pub fn rows(db: &Db, projects: &[Project], archived: bool) -> Result<Vec<Row>> {
         found.extend(db.rows::<Thread>(sql, (project.id, archived))?);
     }
     found.retain(|thread| thread.agent_session_id.is_none() && !thread.incognito);
-    found.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
+    order::by_key(&mut found, |thread| std::cmp::Reverse(thread.updated_at));
     found.truncate(MOST);
     found.iter().map(|thread| row(db, thread)).collect()
 }
@@ -308,7 +308,7 @@ fn change(tx: &mut Tx, thread: &Thread, asked: &ActParams) -> Result<Option<Stri
         }
         Action::Rename => {
             let title = text("title", asked.title.as_deref().unwrap_or_default(), 120, true)?;
-            threads::update(tx, serde_json::from_value(json!({ "threadId": thread_id, "title": title }))?)?;
+            threads::update(tx, api::from_value(&json!({ "threadId": thread_id, "title": title }))?)?;
             return Ok(Some(format!("Renamed {title:?}")));
         }
         Action::Move | Action::Recover => return Ok(None),

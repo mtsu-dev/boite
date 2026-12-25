@@ -1,14 +1,23 @@
 //! Waiting for what an agent names: a state of the page, an address, something shown in it.
 
-use crate::{Page, act::YOUNG, kit::moved, tab::Tab};
+use crate::{
+    Page,
+    act::YOUNG,
+    hand::{FRAME_ANSWERS, is_ref},
+    kit::moved,
+    tab::Tab,
+};
 use anyhow::{Result, bail};
 use api::browser::{Load, Wait};
-use serde_json::json;
+use futures_util::future::join_all;
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout};
 
 const NETWORK_QUIET: Duration = Duration::from_millis(500);
 const WAITS: Duration = Duration::from_secs(10);
+/// How often the frames of other sites are looked at.
+const LOOKS_AGAIN: Duration = Duration::from_millis(250);
 
 impl Tab {
     pub(crate) async fn wait(&self, wait: &Wait) -> Result<()> {
@@ -94,8 +103,16 @@ impl Tab {
     async fn shows(&self, wait: &Wait, left: Duration) -> Result<bool> {
         let Some(condition) = &wait.r#fn else {
             let asked = json!({ "selector": wait.selector, "text": wait.text });
-            let frame = self.frame_of(wait.selector.as_deref().unwrap_or_default())?;
-            return frame.once("until", &[asked, json!(left.as_millis())]).await;
+            let target = wait.selector.as_deref().unwrap_or_default();
+            if is_ref(target) {
+                let frame = self.frame_of(target).await?;
+                return frame.once("until", &[asked, json!(left.as_millis())]).await;
+            }
+            let (page, for_long) = (self.main(), [asked.clone(), json!(left.as_millis())]);
+            return tokio::select! {
+                shows = page.once("until", &for_long) => shows,
+                () = self.shows_in_a_frame(&asked) => Ok(true),
+            };
         };
         let script = format!(
             "(async () => {{ const end = performance.now() + {}; while (performance.now() < end) {{ \
@@ -104,6 +121,21 @@ impl Tab {
             left.as_millis()
         );
         self.evaluate(&script).await
+    }
+
+    /// Returns once a frame of another site shows it. Each is asked again and again: it cannot wait by itself, as one
+    /// that is out of sight draws nothing.
+    async fn shows_in_a_frame(&self, asked: &Value) {
+        let now = [asked.clone(), json!(-1)];
+        loop {
+            sleep(LOOKS_AGAIN).await;
+            let others = self.others().await;
+            // All at the same time: the ones that hang take no more time than one does.
+            let shows = others.iter().map(|frame| timeout(FRAME_ANSWERS, frame.call::<bool>("until", &now)));
+            if join_all(shows).await.into_iter().any(|shows| matches!(shows, Ok(Ok(true)))) {
+                return;
+            }
+        }
     }
 }
 

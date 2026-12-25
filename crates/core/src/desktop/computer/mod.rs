@@ -212,7 +212,7 @@ pub fn forget(app: &'static App, thread: ThreadId) {
     if !folder.exists() {
         return;
     }
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         let _alone = app.desktops.computer.alone.lock(thread).await;
         if let Err(error) = in_background(move || Ok(fs::remove_dir_all(folder)?)).await {
             log!("the pictures of {thread} stay: {error:?}");

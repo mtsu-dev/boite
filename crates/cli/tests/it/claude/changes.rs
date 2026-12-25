@@ -10,7 +10,7 @@ use crate::{
 use api::{
     messages::{Decision, Delta},
     threads::{PermissionMode, Thread},
-    turns::{StartedOn, TurnStatus},
+    turns::{Steer, TurnStatus},
 };
 use serde_json::json;
 use std::fs;
@@ -35,7 +35,7 @@ while read -r line; do
     id=${id%%'"'*}
     case "$line" in
         *'"set_permission_mode"'*) echo "asked" >> "NOTES"; MODE;;
-        *'"apply_flag_settings"'*) echo "asked" >> "NOTES"; answer error; finish;;
+        *'"apply_flag_settings"'*) echo "asked" >> "NOTES"; answer error;;
         *'"interrupt"'*) echo "stop" >> "NOTES"; answer success; finish;;
         *'"type":"user"'*)
             case "$line" in
@@ -93,16 +93,15 @@ async fn a_mode_that_it_does_not_take_is_for_another_process() {
 }
 
 #[tokio::test]
-async fn an_effort_that_it_refuses_is_for_the_next_turn() {
+async fn an_effort_that_it_refuses_is_for_another_process() {
     let (folder, mut core, thread) = played(":").await;
-    let turn = core.prompt(thread.id, "work").await;
-    soon("it works", async || notes(&folder).len() == 2).await;
-    core.change(thread.id, json!({ "effort": "high" })).await;
-    let turn = core.finished(turn.id).await;
-    assert_eq!((turn.status, turn.execution.effort.as_deref()), (TurnStatus::Done, Some("low")));
-    let next = core.turn(thread.id, "again").await;
-    assert_eq!((next.status, next.execution.effort.as_deref()), (TurnStatus::Done, Some("high")));
-    let expected = ["start default low", "prompt", "asked", "asked", "start default high", "prompt"];
+    core.change(thread.id, json!({ "permissionMode": "acceptEdits" })).await;
+    for effort in ["low", "high"] {
+        core.change(thread.id, json!({ "effort": effort })).await;
+        let turn = core.turn(thread.id, "work").await;
+        assert_eq!((turn.status, turn.execution.effort.as_deref()), (TurnStatus::Done, Some(effort)));
+    }
+    let expected = ["start acceptEdits low", "prompt", "asked", "start acceptEdits high", "prompt"];
     assert_eq!(notes(&folder), expected);
     core.stop().await;
     let log = fs::read_to_string(folder.data().join("logs/core.ndjson")).unwrap();
@@ -110,7 +109,7 @@ async fn an_effort_that_it_refuses_is_for_the_next_turn() {
 }
 
 #[tokio::test]
-async fn what_is_chosen_meanwhile_is_taken_at_once() {
+async fn it_may_do_less_at_once_and_thinks_harder_from_the_next_turn_on() {
     let script =
         [vec![Say::Text("One."), Say::Hold, bash("touch a.txt")], vec![Say::Text("Two.")], vec![Say::Text("Three.")]];
     let Some(mut scene) = scene(script).await else { return };
@@ -121,21 +120,38 @@ async fn what_is_chosen_meanwhile_is_taken_at_once() {
     scene.core.hear::<Delta>(|delta| delta.text.contains("One")).await;
     scene.choose(on("high", "default")).await;
     let now = async |scene: &Scene| turns(&scene.core, scene.thread.id).await[0].execution.clone();
-    soon("it took both", async || {
-        let on = now(&scene).await;
-        (on.effort.as_deref(), on.permission_mode) == (Some("high"), PermissionMode::Default)
-    })
-    .await;
+    soon("it asks first", async || now(&scene).await.permission_mode == PermissionMode::Default).await;
+    let more = json!({ "threadId": scene.thread.id, "turnId": turn.id, "prompt": "more", "clientRequestId": "more" });
+    let more = scene.core.ask::<Steer>(more).await;
+    assert!(!more.accepted, "what is said on the new effort is for the turn that has it");
     scene.stage.go_on();
     assert_eq!(scene.decide(Decision::Allow, false).await["command"], "touch a.txt");
     let turn = scene.core.finished(turn.id).await;
     assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
-    assert_eq!(turn.execution.started_on, Some(StartedOn { effort: Some("low".into()), speed: None }));
+    assert_eq!((turn.execution.effort.as_deref(), turn.execution.started_on), (Some("low"), None));
     scene.said("again").await;
     let asked = scene.stage.asked();
     let efforts = asked.iter().map(|asked| asked["output_config"]["effort"].clone()).collect::<Vec<_>>();
-    // Claude Code 2.1.355 takes an effort at once, and the requests of the turn go on with the old one.
-    let [first, _, next] = &efforts[..] else { panic!("{efforts:?}") };
-    assert_eq!([first, next], ["low", "high"]);
+    assert_eq!(efforts, ["low", "low", "high"]);
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn it_goes_no_longer_fast_from_the_next_request_on() {
+    let script = [vec![Say::Text("One."), Say::Hold, bash("true")], vec![Say::Text("Two.")], vec![Say::Text("Three.")]];
+    let Some(mut scene) = scene(script).await else { return };
+    scene.core.keep_agents().await;
+    scene.choose(json!({ "model": "claude-fable-5-2" })).await;
+    scene.choose(json!({ "speed": "fast", "permissionMode": "bypassPermissions" })).await;
+    let turn = scene.core.prompt(scene.thread.id, "work").await;
+    scene.core.hear::<Delta>(|delta| delta.text.contains("One")).await;
+    scene.choose(json!({ "speed": null })).await;
+    let now = async |scene: &Scene| turns(&scene.core, scene.thread.id).await[0].execution.speed.clone();
+    soon("it says that it took it", async || now(&scene).await.is_none()).await;
+    scene.stage.go_on();
+    assert_eq!(scene.core.finished(turn.id).await.status, TurnStatus::Done);
+    scene.said("again").await;
+    let speeds = scene.stage.asked().iter().map(|asked| asked["speed"].clone()).collect::<Vec<_>>();
+    assert_eq!(speeds, [json!("fast"), json!(null), json!(null)]);
     scene.core.stop().await;
 }

@@ -99,7 +99,7 @@ pub struct Files {
 pub struct GitFiles {
     /// Only git changed them.
     pub kept: usize,
-    /// Somebody else changed them too.
+    /// Somebody else changed them too, or wrote them once the turn was over.
     pub refused: usize,
     /// The first of these, from the folder of the conversation.
     pub refused_paths: Vec<String>,

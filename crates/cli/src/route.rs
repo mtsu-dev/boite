@@ -28,7 +28,7 @@ pub async fn new(boite: Boite) -> Result<Said> {
         "effort": args.text("--effort"), "speed": args.text("--speed"), "context": context(args)?,
         "machine": args.text("--machine"),
     });
-    let spawned = boite.call::<SpawnThread>(serde_json::from_value(params)?).await?;
+    let spawned = boite.call::<SpawnThread>(api::from_value(&params)?).await?;
     let desk = boite.call::<mochis::Get>(mochis::GetParams { thread_id: Some(thread_id), desk: None }).await;
     let is_mochi = desk.is_ok_and(|desk| !desk.profiles.is_empty());
     let (thread, machine) = (spawned.thread.read()?, spawned.machine.clone().or_else(|| args.own("--machine")));
@@ -72,7 +72,7 @@ async fn of_owner(boite: &Boite) -> Result<Said> {
         "title": args.text("--title"), "model": args.text("--model"), "effort": args.text("--effort"),
         "speed": args.text("--speed"), "worktree": args.has("--worktree").then_some(true), "context": context(args)?,
     });
-    let made = boite.call::<CreateFromPrompt>(serde_json::from_value(params)?).await?;
+    let made = boite.call::<CreateFromPrompt>(api::from_value(&params)?).await?;
     let thread = made.thread.read()?;
     let lines = [
         format!("thread: {}", thread.id),
@@ -82,7 +82,7 @@ async fn of_owner(boite: &Boite) -> Result<Said> {
         format!("agent: {} {}", thread.provider_id, thread.model.as_deref().unwrap_or("default")),
         format!("turn: {}", made.turn.id),
     ];
-    Said::new(lines, &json!({ "thread": thread, "turn": made.turn }))
+    Said::new(lines, &json!({ "thread": api::to_value(&thread)?, "turn": api::to_value(&made.turn)? }))
 }
 
 /// `--thread` names the conversation to change here, and not the one that speaks.
@@ -96,7 +96,7 @@ pub async fn model(boite: Boite) -> Result<Said> {
         "threadId": source, "target": args.text("--thread"), "model": args.words.first(),
         "account": args.text("--account"), "effort": args.text("--effort"), "now": args.has("--now").then_some(true),
     });
-    let set = boite.call::<SetModel>(serde_json::from_value(params)?).await?;
+    let set = boite.call::<SetModel>(api::from_value(&params)?).await?;
     let ModelSet { thread_id, provider_id, account_id, pick: Pick { model, effort, speed }, .. } = &set;
     let [model, effort, speed] = [(model, "default"), (effort, "default"), (speed, "standard")]
         .map(|(picked, other)| picked.as_deref().unwrap_or(other));

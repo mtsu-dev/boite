@@ -1,11 +1,13 @@
 //! Conversations: the rows of the sidebar, and one of them opened.
 
 mod background;
+mod new;
 mod opened;
 mod row;
 mod shape;
 
 pub use background::*;
+pub use new::*;
 pub use opened::*;
 pub use row::*;
 pub use shape::*;
@@ -50,6 +52,8 @@ pub struct Command {
 
 methods! {
     List = "threads.list" (ListParams) -> Json<Vec<Thread>>, DEVICE;
+    /// The archived ones alone, for a client that has the others.
+    ListArchived = "threads.archived" (ArchivedParams) -> Json<Vec<Thread>>, DEVICE;
     /// The sidebar, whole or since a cursor.
     ListChanges = "threads.listChanges" (ChangesParams) -> Changes, DEVICE;
     /// One conversation with its latest messages. Once a client opened it, it hears its events.
@@ -111,6 +115,13 @@ pub struct ListParams {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedParams {
+    #[serde(default, skip_serializing_if = "none")]
+    pub project_id: Option<ProjectId>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ChangesParams {
     #[serde(default, skip_serializing_if = "none", deserialize_with = "here")]
     pub since: Option<Cursor>,
@@ -154,50 +165,6 @@ pub struct Changes {
 pub enum ChangesKind {
     Full,
     Changes,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateParams {
-    pub project_id: ProjectId,
-    pub provider_id: String,
-    pub account_id: AccountId,
-    #[serde(default, skip_serializing_if = "none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub cwd: Option<String>,
-    /// Works in a new worktree of the project, on a branch of its own.
-    #[serde(default, skip_serializing_if = "none")]
-    pub worktree: Option<NewWorktree>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub speed: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub permission_mode: Option<PermissionMode>,
-    /// Only in the drafts, in a folder the core makes for it.
-    #[serde(default)]
-    pub incognito: bool,
-    #[serde(default, skip_serializing_if = "none")]
-    pub context: Option<Asked>,
-    /// What this connection had [prepared](crate::composer::Prepare) for it, under a name of its own.
-    #[serde(default, skip_serializing_if = "none")]
-    pub preparation_id: Option<String>,
-    /// A client that lost the answer asks again under the same id, and gets the conversation that it made.
-    #[serde(default, skip_serializing_if = "none")]
-    pub client_request_id: Option<String>,
-    /// The caller hears its events at once, without opening it.
-    #[serde(default)]
-    pub subscribe: bool,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct NewWorktree {
-    /// Named by the core when absent.
-    #[serde(default, skip_serializing_if = "none")]
-    pub branch: Option<String>,
 }
 
 /// What to change. An absent field stays as it is, a `null` one goes back to the provider's default.

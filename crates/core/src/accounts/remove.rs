@@ -13,8 +13,8 @@ use api::{
     AccountId, DONE, Done,
     accounts::{Account, Named, Removed},
 };
+use host::task::spawn_blocking;
 use std::{collections::BTreeSet, path::Path};
-use tokio::task::spawn_blocking;
 
 /// The account goes with its login. Its conversations stay, and wait for another.
 pub async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
@@ -45,7 +45,10 @@ pub async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
     let folder = folder(app, id);
     let place = folder.display().to_string();
     if let Err(error) = spawn_blocking(move || host::remove_folder(&folder)).await? {
-        refuse!("The account is removed, but {place} could not be deleted: {error}");
+        refuse!(
+            { "says": "account-folder-stays", "place": place, "error": error.to_string() },
+            "The account is removed, but {place} could not be deleted: {error}"
+        );
     }
     Ok(DONE)
 }
@@ -55,7 +58,7 @@ fn removable(db: &Db, id: AccountId) -> Result<Account> {
     let account = db.get::<Account>(id)?;
     if mochis::uses(db, id)? {
         refuse!(
-            { "accountId": id },
+            { "says": "account-of-mochi", "accountId": id },
             "this account is used by a mochi; choose another account in its settings first"
         );
     }
@@ -63,7 +66,7 @@ fn removable(db: &Db, id: AccountId) -> Result<Account> {
                 AND data ->> '$.execution.accountId' = ?1 LIMIT 1";
     if db.one::<i64>(busy, [id])?.is_some() {
         refuse!(
-            { "accountId": id },
+            { "says": "account-at-work", "accountId": id },
             "this account is running a turn; stop it or wait for it before removing the account"
         );
     }

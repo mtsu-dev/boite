@@ -42,7 +42,7 @@ pub async fn open(ctx: Ctx, SkipParams { thread_id, question_id }: SkipParams) -
     } else {
         Action::Open { url, profile: None, reuse: false, manual: false }
     };
-    let tab_id = command(ctx, CommandParams { thread_id, tab_id, action }).await?.tab_id;
+    let tab_id = command(ctx, CommandParams { thread_id, tab_id, script: None, action }).await?.tab_id;
     if let Some(of) = app.browsers.of.lock().get_mut(&thread_id) {
         let shown = of.tabs.iter_mut().find(|held| Some(&held.name) == tab_id.as_ref());
         shown.into_iter().for_each(|held| held.question = Some(question_id));

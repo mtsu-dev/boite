@@ -1,10 +1,10 @@
 //! What an agent puts before a person: something in the panel of its conversation, a file or a proof in the chat.
 
 use crate::{
-    boite::{Boite, Said},
+    boite::{Boite, Said, refused},
     usage, view,
 };
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use api::{
     MessageId,
     artifacts::{Prove, ProveParams, Publish},
@@ -133,7 +133,7 @@ pub async fn proof(boite: Boite) -> Result<Said> {
                 Err(problem) if problem.data.as_ref().is_some_and(|data| data["messageId"] == *first) => {
                     boite.call::<Prove>(asked(None, first, second, Some(third))?).await?
                 }
-                proven => proven.map_err(|problem| anyhow!(problem.message))?,
+                proven => proven.map_err(refused)?,
             }
         }
         [line, unchecked, capture] => boite.call::<Prove>(asked(None, line, unchecked, Some(capture))?).await?,

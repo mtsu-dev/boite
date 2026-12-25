@@ -2,6 +2,7 @@ import type { AccountId, ProviderId, Timestamp } from './ids';
 import type { RpcEvents } from './index';
 import type { SubscriptionProxy } from './subscription-proxy';
 import type { TerminalState } from './terminals';
+import type { Said } from './wire';
 
 // ---------------------------------------------------------------------------
 // Accounts: a descriptor plus an isolation directory. One account per thread.
@@ -222,6 +223,8 @@ export interface AccountQuota extends QuotaReading {
   source?: 'observation';
   checkedAt: Timestamp | null;
   error: string | null;
+  /** The code of `error` and what it names, for a client with words of its own. */
+  said?: Said;
   /** Set on a subscription gateway's entry: it is not a Boite account and has no switch. */
   gateway?: AccountQuotaGateway;
   /** The alerts set on this row, missing when none is. */

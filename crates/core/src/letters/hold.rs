@@ -3,6 +3,7 @@
 use super::AT_ONCE;
 use crate::{
     error::Result,
+    order,
     store::Tx,
     team,
     timers::{self, Timer},
@@ -64,7 +65,7 @@ pub fn batch(letters: Vec<Letter>) -> Vec<Letter> {
     }
     let last = letters.len() - 1;
     let mut order: Vec<usize> = (0..letters.len()).collect();
-    order.sort_by_key(|&at| match letters[at].origin {
+    order::by_key(&mut order, |&at| match letters[at].origin {
         Origin::Result if at == last => 1,
         Origin::Result => 2,
         _ => 0,

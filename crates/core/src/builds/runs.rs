@@ -76,7 +76,7 @@ pub async fn of(Ctx { app, .. }: Ctx, RunsParams { thread_id }: RunsParams) -> R
             cwd: env::home_dir().unwrap_or_else(|| "/".into()).to_string_lossy().into_owned(),
             ..Spec::default()
         };
-        tokio::spawn(follow(app, spec));
+        host::task::spawn(follow(app, spec));
         let _ = timeout(FIRST, news.changed()).await;
     }
     // The disk may take its time, and whoever holds the lock has everybody wait.

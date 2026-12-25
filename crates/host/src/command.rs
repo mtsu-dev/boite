@@ -1,6 +1,6 @@
 //! Short commands: `git status` and the like, run by whoever needs the answer.
 
-use crate::os::Group;
+use crate::{os::Group, task::spawn_blocking};
 use anyhow::{Context, Result, bail};
 use std::{
     env,
@@ -17,7 +17,6 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStderr, ChildStdout, Command},
-    task::spawn_blocking,
     time::timeout,
 };
 
@@ -133,7 +132,7 @@ pub async fn capture_after(
     command.stdin(if input.is_empty() && greet.is_none() { Stdio::null() } else { Stdio::piped() });
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let grace = if command.get_kill_on_drop() { Duration::ZERO } else { GRACE };
-    let (mut child, group) = Group::spawn(&mut command, None).with_context(|| format!("could not run {program}"))?;
+    let (mut child, group) = Group::brief(&mut command).with_context(|| format!("could not run {program}"))?;
     let outputs = (child.stdout.take().map(BufReader::new), child.stderr.take());
     let mut leash = Leash { group: Some(group), grace, outputs };
     started();
@@ -275,8 +274,61 @@ mod tests {
         assert!(matches!(left, Ok(Ok(0) | Err(_))), "the helper is still there");
     }
 
-    #[test]
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_script_that_names_no_shell_runs() {
+        let script = env::temp_dir().join(format!("boite-bare-{}", process::id()));
+        fs::write(&script, "echo \"$1\"\n").unwrap();
+        crate::make_program(&script).unwrap();
+        let mut command = Command::new(&script);
+        command.arg("here");
+        let said = run(command, b"", Duration::from_secs(30)).await.unwrap().stdout;
+        fs::remove_file(&script).unwrap();
+        assert_eq!(said, b"here\n");
+    }
+
+    /// In a program of its own: the other tests here start some that need a copy.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_command_starts_without_a_copy_of_this_program() {
+        let said = part("starts_another").output().await.unwrap();
+        assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+    }
+
+    /// How many pages of memory the system had to give this thread, or to give again.
+    #[cfg(target_os = "linux")]
+    fn faults() -> u64 {
+        let stat = fs::read_to_string("/proc/thread-self/stat").unwrap();
+        stat.rsplit(')').next().unwrap().split_whitespace().nth(7).unwrap().parse().unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     #[ignore = "it is what the test above starts"]
+    async fn starts_another() {
+        if fs::File::open("/dev/tty").is_ok() {
+            // Where there is a terminal, a copy is the only way: see `Group::brief`.
+            return;
+        }
+        let mut memory = vec![1_u8; 64 << 20];
+        let captured = capture(part("says_nothing"), b"", Duration::from_secs(30), 4, || {
+            let before = faults();
+            memory.iter_mut().step_by(4096).for_each(|byte| *byte = 2);
+            let again = faults() - before;
+            // After a copy it is each of the 16,384, or each of the 32 where they are large ones.
+            assert!(again < 8, "{again} pages were asked for again");
+        });
+        assert!(captured.await.unwrap().status.unwrap().success());
+        assert!(memory.iter().step_by(4096).all(|byte| *byte == 2));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "it is what the test above starts"]
+    fn says_nothing() {}
+
+    #[test]
+    #[ignore = "it is what the first test starts"]
     #[expect(clippy::zombie_processes, reason = "it leaves it behind on purpose")]
     fn leaves_a_helper() {
         let helper = part("holds_on");

@@ -13,9 +13,10 @@ use api::{
     ProjectId,
     projects::{IconImage, Project, ProjectIcon, ProjectParams},
 };
+use host::task::spawn_blocking;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::atomic::Ordering, time::Duration};
-use tokio::{task::spawn_blocking, time::timeout};
+use tokio::time::timeout;
 
 /// How long a folder may take.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -48,8 +49,9 @@ async fn look(app: &'static App, id: ProjectId) -> Result<Project> {
     let folder = path.clone();
     let Ok(found) = timeout(PATIENCE, spawn_blocking(move || icons::find(Path::new(&folder)))).await else {
         refuse!(
-            { "field": "projectId", "projectId": id, "path": path },
-            "the project's folder could not be read within {} ms; its icon is unchanged", PATIENCE.as_millis()
+            { "says": "icon-slow", "field": "projectId", "projectId": id, "path": path },
+            "the project's folder could not be read within {} ms; its icon is unchanged",
+            PATIENCE.as_millis()
         );
     };
     let (icon, image) = found?.unzip();
@@ -80,7 +82,7 @@ pub fn sweep(app: &'static App) -> Result<()> {
 }
 
 pub(super) fn look_later(app: &'static App, projects: Vec<ProjectId>) {
-    tokio::spawn(async move {
+    host::task::spawn(async move {
         for id in projects {
             if let Err(Error::Internal(error)) = look(app, id).await {
                 log!("icon: {error:?}");

@@ -1,11 +1,8 @@
 //! How this process is asked to end.
 
 use super::system;
-use crate::os::Wish;
-use tokio::{
-    signal::unix::{SignalKind, signal},
-    task::spawn_blocking,
-};
+use crate::{os::Wish, task::spawn_blocking};
+use tokio::signal::unix::{SignalKind, signal};
 
 /// Waits until this process is asked to end.
 pub async fn told_to_end() -> Wish {

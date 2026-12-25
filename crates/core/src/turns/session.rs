@@ -37,11 +37,10 @@ use api::{
 };
 use due::Due;
 use futures_util::FutureExt;
-use host::Status;
+use host::{Status, task::Task};
 use std::{collections::HashMap, mem::take, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{
     sync::Notify,
-    task::JoinHandle,
     time::{Instant, sleep_until},
 };
 
@@ -56,7 +55,7 @@ pub type Sessions = HashMap<ThreadId, Followed>;
 /// The task of a conversation, and the bell that says something waits for its agent.
 pub struct Followed {
     bell: Arc<Notify>,
-    task: JoinHandle<()>,
+    task: Task<()>,
 }
 
 impl Followed {
@@ -114,7 +113,7 @@ pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             followed.leave();
             app.mcp.leave(thread);
         }
-        tokio::spawn(prepared::discard(app, thread));
+        host::task::spawn(prepared::discard(app, thread));
     });
     lost(tx, thread, "This conversation was deleted.", Again::IfAsked)?;
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
@@ -134,7 +133,7 @@ pub fn expel(app: &'static App, thread: ThreadId, why: &str) -> Result<()> {
 pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> Followed {
     let bell = Arc::new(Notify::new());
     let hears = bell.clone();
-    let task = tokio::spawn(async move {
+    let task = host::task::spawn(async move {
         // A bug is an error in one conversation, not the end of its task.
         let ended = AssertUnwindSafe(serve(app, thread, &hears, left)).catch_unwind().await;
         let ended = ended.unwrap_or_else(|_| Err(Error::Internal(anyhow!("a bug stopped it"))));
@@ -298,12 +297,14 @@ fn retell(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
     Ok(())
 }
 
+/// The last turn of a conversation that an agent received and stopped. There is hardly ever one.
+const RECEIVED: &str = "SELECT id FROM turns INDEXED BY turns_received
+    WHERE thread = ?1 AND data ->> '$.execution.queuedInputSession' IS NOT NULL ORDER BY queued DESC, rowid DESC LIMIT 1";
+
 /// The agent that had received a turn it stopped for the next prompt is gone, and the one that takes this prompt, the
 /// command at `place`, may not find that turn in its conversation. It is told of it again.
 fn remind(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
-    let received = "SELECT id FROM turns WHERE thread = ?1 AND data ->> '$.execution.queuedInputSession' IS NOT NULL
-                    ORDER BY queued DESC, rowid DESC LIMIT 1";
-    let Some(received) = tx.one::<TurnId>(received, [thread])? else { return Ok(()) };
+    let Some(received) = tx.one::<TurnId>(RECEIVED, [thread])? else { return Ok(()) };
     let Some(turn) = active(tx, thread)?.into_iter().next() else { return Ok(()) };
     let told = tx.one::<String>("SELECT data FROM commands WHERE seq = ?1", [place])?.unwrap_or_default();
     let Command::Prompt(prompt) = serde_json::from_str(&told)? else { return Ok(()) };
@@ -357,5 +358,18 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
             () = sleep_until(at) => agent.act(due)?,
         }
     }
+    // The prompt it was started for says how it went, once its files have their copy.
+    while !ends_them(app) && agent.codec.is_fit().is_none() && due::is_held(app, thread)? {
+        bell.notified().await;
+    }
     if ends_them(app) { agent.last_count().await } else { agent.leave().await }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_agent_starts_without_a_look_at_every_turn() {
+        let plan = crate::store::Db::empty().plan(super::RECEIVED);
+        assert!(plan.contains("turns_received"), "{plan}");
+    }
 }

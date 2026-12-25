@@ -41,7 +41,7 @@ pub fn parse(db: &Db, text: &str) -> anyhow::Result<Vec<Announcement>> {
 }
 
 fn check(db: &Db, item: Value) -> anyhow::Result<Announcement> {
-    let item: Announcement = serde_json::from_value(item)?;
+    let item: Announcement = api::from_value(&item)?;
     ensure!(is_name(&item.id), "id expects lowercase letters, digits and inner dashes, at most {NAME} characters");
     for date in [&item.at].into_iter().chain(&item.expires) {
         ensure!(is_date(db, date), "{date} is no date, such as \"2026-12-04\"");

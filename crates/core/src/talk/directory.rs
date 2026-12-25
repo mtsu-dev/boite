@@ -4,7 +4,7 @@
 use super::{OUT_OF_REACH, are_near, hidden, letter::agent, reach, too_far};
 use crate::{
     error::{Result, refuse},
-    messages, projects, search,
+    messages, order, projects, search,
     store::{Db, Tx, View},
     team, threads, words,
 };
@@ -83,8 +83,10 @@ pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
     })
 }
 
+/// The turns of a conversation come one after the other, so the last to end is among the last that were asked for.
 pub fn last_completed(db: &Db, thread: ThreadId) -> Result<Option<Time>> {
-    let last = "SELECT max(data ->> 'finishedAt') FROM turns WHERE thread = ?1 AND status = 'done'";
+    let last = "SELECT max(finished) FROM
+                (SELECT finished FROM turns WHERE thread = ?1 AND status = 'done' ORDER BY queued DESC LIMIT 8)";
     Ok(db.one::<Option<Time>>(last, [thread])?.flatten())
 }
 
@@ -170,7 +172,7 @@ pub fn find(db: &Db, among: Vec<Contact>, words: &[String], chat: &Chat) -> Resu
 pub fn best(mut matches: Vec<Match>) -> Vec<Match> {
     // What a conversation is called says more than what was said in it once.
     let named = |found: &Match| found.matched.iter().filter(|field| *field != "chat").count();
-    matches.sort_by_key(|found| Reverse((named(found), found.contact.active_at)));
+    order::by_key(&mut matches, |found| Reverse((named(found), found.contact.active_at)));
     matches.truncate(FOUND);
     matches
 }
@@ -210,7 +212,7 @@ fn matched(
         found.extend(its.into_iter().enumerate());
     }
     // The last text with each of the words, then the ones before.
-    found.sort_by_key(|(turn, _)| *turn);
+    order::by_key(&mut found, |(turn, _)| *turn);
     let mut once = HashSet::new();
     found.retain(|(_, (place, _))| once.insert(*place));
     let excerpts: Vec<_> = found.into_iter().map(|(_, (_, text))| text).take(EXCERPTS).collect();

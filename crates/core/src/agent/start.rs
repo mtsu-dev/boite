@@ -167,6 +167,7 @@ pub async fn start_with(
         client_request_id: None,
         preparation_id: None,
         subscribe: false,
+        first: None,
     };
     let made = threads::create(ctx, new, Some(&from), |tx, id| {
         // The same request may have come twice at once, and the source may have changed meanwhile.
@@ -316,7 +317,9 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
     let thread = view.get::<Thread>(id)?;
     let project = projects::of(view, &thread)?;
     let first = view.rows::<Turn>("WHERE thread = ?1 ORDER BY queued, rowid LIMIT 1", [id])?.pop();
-    let Some(Turn { id: turn_id, .. }) = first else { refuse!("Nothing was said here yet.") };
+    let Some(Turn { id: turn_id, .. }) = first else {
+        refuse!({ "says": "aside-empty" }, "Nothing was said here yet.")
+    };
     Ok(Spawned {
         thread: threads::one(view, id)?,
         turn_id,
@@ -346,7 +349,7 @@ pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     if thread.retry.is_some() || goes_on {
         return Ok(());
     }
-    let status = serde_json::to_value(turn.status)?;
+    let status = api::to_value(&turn.status)?;
     let head = format!("{}: {}\n", thread.title, status.as_str().unwrap_or_default());
     let answer = team::answer(tx, turn)?;
     send_back(tx, &thread, started.by, words::start(&format!("{head}{answer}"), LONGEST))

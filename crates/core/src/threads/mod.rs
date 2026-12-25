@@ -14,14 +14,16 @@ mod place;
 mod request;
 pub mod selection;
 mod shelf;
+mod tidy;
 mod update;
 
-pub use away::{archive, erase_incognito, finish, forget, refuse_at_work, take_over, take_over_deleted, tidy};
+pub use away::{archive, erase_incognito, finish, refuse_at_work, take_over, take_over_deleted};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
 pub use new::{as_asked, blank, check, create, open_new};
 pub use place::{Place, erase as erase_folder, sweep, waiting};
 pub use shelf::{shelve, unshelve};
+pub use tidy::{due, forget, hasten, is_leaving, tidy, watch};
 pub use update::{hand_over, refuse_accountless, update};
 
 use crate::{
@@ -40,9 +42,10 @@ use api::{
     capabilities::Get as Capabilities,
     merge,
     threads::{
-        Archive, BackgroundWait, Command, CommandsChanged, Create, CreateFromPrompt, Get, List, ListChanges,
-        ListParams, MarkRead, MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats,
-        StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, Unsubscribe, Update, Updated,
+        Archive, ArchivedParams, BackgroundWait, Command, CommandsChanged, Create, CreateFromPrompt, Get, List,
+        ListArchived, ListChanges, ListParams, MarkRead, MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove,
+        Retitle, Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, Unsubscribe, Update,
+        Updated,
     },
     trash::{Deleted, Restore},
 };
@@ -72,11 +75,12 @@ impl Row for Thread {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(list);
+    routes.read::<ListArchived>(|view, ArchivedParams { project_id }| rows(view, ARCHIVED, [project_id]));
     routes.read::<ListChanges>(listed::changes);
     routes.open::<Get>(opened::open, opened::get);
     routes.open::<Subscribe>(opened::watch, |_, _| Ok(DONE));
     routes.open::<Unsubscribe>(opened::unwatch, |_, _| Ok(DONE));
-    routes.call::<Create, _>(|ctx, asked| create(ctx, asked, None, |_, _| Ok(())));
+    routes.call_then::<Create, _>(new::create_for);
     routes.write_after::<Update>(update::learn, |tx, asked| {
         mochis::check_pick(tx, &asked)?;
         update(tx, asked)
@@ -113,8 +117,8 @@ pub fn routes(routes: &mut Routes) {
 
 /// A row as the clients receive it.
 fn shown(row: &str, running: Option<&Running>) -> String {
-    let known = running.map(|running| json!({ "load": running.load, "progress": running.progress }));
-    merge(&merge(stub::THREAD, row), &known.unwrap_or_else(|| json!({ "load": null, "progress": null })).to_string())
+    let known = running.map(|running| json!({ "load": running.load, "progress": running.progress }).to_string());
+    merge(&merge(stub::THREAD, row), known.as_deref().unwrap_or(r#"{"load":null,"progress":null}"#))
 }
 
 pub fn updated(row: &str, running: Option<&Running>) -> Updated {
@@ -128,9 +132,16 @@ fn rows(view: &View, filter: &str, params: impl Params) -> Result<Json<Vec<Threa
     Ok(Json::list(found))
 }
 
+const OF_ALL: &str = "WHERE ?1 IS NULL AND (?2 OR NOT archived) ORDER BY updated DESC, rowid DESC";
+/// No conversation of another project is opened.
+const OF_ONE: &str = "WHERE project = ?1 AND (?2 OR NOT archived) ORDER BY updated DESC, rowid DESC";
+
+/// Those alone are opened.
+const ARCHIVED: &str = "INDEXED BY threads_placed WHERE archived AND (?1 IS NULL OR project = ?1)
+                        ORDER BY updated DESC, rowid DESC";
+
 fn list(view: &View, ListParams { project_id, include_archived }: ListParams) -> Result<Json<Vec<Thread>>> {
-    let filter = "WHERE (?1 IS NULL OR project = ?1) AND (?2 OR NOT archived) ORDER BY updated DESC, rowid DESC";
-    rows(view, filter, (project_id, include_archived))
+    rows(view, if project_id.is_some() { OF_ONE } else { OF_ALL }, (project_id, include_archived))
 }
 
 /// The slash commands an agent said it has.
@@ -217,7 +228,7 @@ fn left_with(db: &Db, thread: &Thread) -> Result<Vec<ThreadId>> {
 fn refuse_busy(db: &Db, thread: &Thread) -> Result<()> {
     if is_busy(db, thread.id)? {
         refuse!(
-            { "threadId": thread.id, "reason": "turn-in-flight", "status": thread.status, "expected": "an idle thread" },
+            { "says": "thread-running", "name": thread.title, "threadId": thread.id, "reason": "turn-in-flight", "status": thread.status, "expected": "an idle thread" },
             "{} is running. Stop it first.",
             thread.title
         );
@@ -265,4 +276,15 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         turns::stand(thread, waits, now);
     })?;
     thread.parent_thread_id.map_or(Ok(()), |parent| team::count(tx, parent))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_what_is_listed_is_opened() {
+        let db = crate::store::Db::empty();
+        let plan = db.plan(&format!("SELECT data FROM threads {}", super::OF_ONE));
+        assert!(plan.contains("SEARCH threads USING INDEX threads_placed (project=?"), "{plan}");
+        assert!(!db.opens(&format!("SELECT id FROM threads {}", super::ARCHIVED), "threads"));
+    }
 }

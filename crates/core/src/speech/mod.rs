@@ -361,7 +361,7 @@ async fn warm(Ctx { app, .. }: Ctx, _: Empty) -> Result<Done> {
     let config = app.speech.kept.lock().file.config.clone();
     if config.engine == Engine::Local && status(app).ready {
         // Whoever dictates next is told why it does not start.
-        tokio::spawn(async move { app.speech.slot.warm(app, &config).await });
+        host::task::spawn(async move { app.speech.slot.warm(app, &config).await });
     }
     Ok(DONE)
 }

@@ -8,23 +8,27 @@ use crate::{
 use api::worktrees::Start;
 use std::time::Duration;
 
-/// A conversation starts within this, whatever its remote does.
-const REMOTE: Duration = Duration::from_millis(2500);
+/// Whoever may wait for a remote waits this long at most, whatever it does.
+pub(super) const REMOTE: Duration = Duration::from_millis(2500);
+/// How long it may take to answer. Nobody waits that long, and a look at a repository of this machine finds room beside.
+const ASKED: Duration = Duration::from_secs(60);
 
 pub(super) async fn commit(git: &Git, name: &str) -> Result<Option<String>> {
     git.ask(["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).await
 }
 
-/// The commit a new worktree starts from: what the default branch of the remote is now, or what is known of it here.
-pub(super) async fn newest(git: &Git, path: &str) -> Result<Start> {
-    let remote = remote(git).await?;
-    if let Some(remote) = &remote
-        && let Ok(Some(commit)) = fetched(&git.clone().within(REMOTE), remote).await
-    {
-        return Ok(Start { commit, fallback: None, diverged: None });
-    }
-    let Some(Known { name, commit, diverged }) = default_branch(git, remote.as_deref()).await? else {
-        refuse!("cannot identify a default branch in {path}: a worktree starts from a commit, and there is none");
+/// The commit the default branch of a remote is at now, which is here from then on. `None` when it does not say.
+pub(super) async fn at_remote(git: &Git, remote: &str) -> Option<String> {
+    fetched(&git.clone().within(ASKED), remote).await.ok().flatten()
+}
+
+/// The commit a new worktree starts from as far as it is known here.
+pub(super) async fn known(git: &Git, path: &str, remote: Option<&str>) -> Result<Start> {
+    let Some(Known { name, commit, diverged }) = default_branch(git, remote).await? else {
+        refuse!(
+            { "says": "branch-default", "path": path },
+            "cannot identify a default branch in {path}: a worktree starts from a commit, and there is none"
+        );
     };
     Ok(Start { commit, fallback: remote.is_some().then_some(name), diverged: remote.is_some().then_some(diverged) })
 }

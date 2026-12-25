@@ -5,6 +5,7 @@ use super::{Known, call, follow::Way, machines, offer::Touch, own_face, reach};
 use crate::{
     App,
     error::{Error, Result, refuse},
+    order,
     store::{Db, Tx},
     team::far::dashed,
     token,
@@ -45,7 +46,7 @@ pub fn between(db: &Db, contact: &str, local: &End, remote: &End) -> Result<Opti
 }
 
 fn keep(tx: &mut Tx, mut relations: Vec<Relation>) -> Result<()> {
-    relations.sort_by_key(|relation| Reverse(relation.created_at));
+    order::by_key(&mut relations, |relation| Reverse(relation.created_at));
     tx.put_document(DOCUMENT, &relations)?;
     super::changed(tx);
     Ok(())

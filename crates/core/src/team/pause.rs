@@ -244,7 +244,7 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
         refuse!("a subagent cannot resume its team; tell its parent what blocks you with boite send <parent> <text>");
     }
     if parent.archived {
-        refuse!("subagents of an archived thread stay stopped");
+        refuse!({ "says": "archived-team", "threadId": root }, "subagents of an archived thread stay stopped");
     }
     let before = Config::of(tx, root)?;
     if !before.enabled {

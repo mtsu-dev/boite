@@ -4,6 +4,7 @@ use super::{Event, GRACE, traffic::Watched};
 use crate::{
     frame::{ChildId, Exit, Left, Load, Status, Traffic},
     os::{Group, Moved, Screen, Usage},
+    task::{Task, spawn_blocking},
 };
 use bytes::Bytes;
 use std::{
@@ -17,7 +18,6 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy, sink},
     select,
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
-    task::{JoinHandle, spawn_blocking},
     time::{sleep, timeout},
 };
 
@@ -89,7 +89,7 @@ impl Child {
 
     /// Asks it to end, and ends it if it has not after `grace`. Where nothing can be asked, an agent may be leaving by
     /// itself once its input ended, and all else ends at once: a person who closes a terminal waits for that.
-    pub fn kill(&self, grace: Duration) -> JoinHandle<()> {
+    pub fn kill(&self, grace: Duration) -> Task<()> {
         self.ending.send_replace(true);
         let (group, is_leaving) = (self.group.clone(), self.is_talked_to() && self.status.closed);
         spawn_blocking(move || group.finish(grace, is_leaving))
@@ -181,7 +181,7 @@ pub async fn follow(
         }
     }
     // What it left running would die of an output that nobody holds.
-    tokio::spawn(async move { copy(&mut pipe, &mut sink()).await });
+    crate::task::spawn(async move { copy(&mut pipe, &mut sink()).await });
 }
 
 /// Waits until it is so.
@@ -202,7 +202,7 @@ pub async fn hear(
         Event::Wrote(child, bytes)
     };
     follow(pipe, events.clone(), room, over, wrote).await;
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         sleep(ENDS).await;
         let _ = events.send(Event::Hushed(child)).await;
     });
@@ -255,7 +255,7 @@ mod tests {
         let (events, mut inbox) = mpsc::channel(1000);
         let room = Arc::new(Semaphore::new(1 << 20));
         let (_goes_on, over) = watch::channel(false);
-        tokio::spawn(follow(tokio::io::repeat(b'x'), events, room.clone(), over, |bytes, room| {
+        crate::task::spawn(follow(tokio::io::repeat(b'x'), events, room.clone(), over, |bytes, room| {
             Event::Errors(1, bytes, room)
         }));
         let mut held = vec![];

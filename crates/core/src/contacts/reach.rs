@@ -237,7 +237,8 @@ pub fn forget(tx: &mut Tx, contact: &str, is_one: impl Fn(&Tx, &str) -> Result<b
 /// What it wrote that waits here for a conversation it no longer reaches goes back.
 pub fn shut(tx: &mut Tx, contact: &str, why: &str) -> Result<()> {
     let known = copies::met(tx, contact)?;
-    let waiting = "WHERE status = 'received' AND data ->> '$.from.coreId' = ?1 AND data ->> '$.to.coreId' = ?2";
+    let waiting = "WHERE status IN ('queued', 'received', 'uncertain') AND status = 'received'
+        AND data ->> '$.from.coreId' = ?1 AND data ->> '$.to.coreId' = ?2";
     for letter in letters::all(tx, waiting, (contact, HERE))? {
         // What this core says of a request is no letter of theirs.
         if letter.origin == Origin::Contact && known.is_some() {

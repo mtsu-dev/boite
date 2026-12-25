@@ -76,7 +76,7 @@ impl Take {
         room.call::<Value>("start", &start).await?;
         let look = tab.look().await?;
         let (told, film) = watch::channel(Film::Runs);
-        let filming = tokio::spawn(run(look, room.clone(), told, codec, rate, is_secret)).abort_handle();
+        let filming = host::task::spawn(run(look, room.clone(), told, codec, rate, is_secret)).abort_handle();
         Ok(Self { room, film, filming })
     }
 
@@ -280,7 +280,7 @@ mod tests {
         let (told, mut film) = watch::channel(Film::Runs);
         let is_secret = |url: &str| url == "https://secret/";
         let look = tab.look().await.unwrap();
-        tokio::spawn(run(look, Arc::new(room), told, Codec::H264, 30, is_secret));
+        host::task::spawn(run(look, Arc::new(room), told, Codec::H264, 30, is_secret));
         for url in ["https://plain/", "https://secret/"] {
             tokio::task::yield_now().await;
             assert!(matches!(*film.borrow(), Film::Runs));

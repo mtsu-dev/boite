@@ -1,6 +1,7 @@
 //! The instruction files that Claude Code would read twice. It reads those of every folder from the one it works in up
 //! to the root, and a worktree is often below its project, which has the same files as another branch has them.
 
+use crate::order;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -38,7 +39,7 @@ fn rules(project: &Path, folder: &Path, found: &mut Vec<PathBuf>) {
     let entries = fs::read_dir(project.join(folder)).into_iter().flatten().flatten();
     let mut entries =
         entries.filter_map(|entry| Some((entry.file_name(), entry.file_type().ok()?))).collect::<Vec<_>>();
-    entries.sort_by(|(one, _), (other, _)| one.cmp(other));
+    order::by(&mut entries, |(one, _), (other, _)| one.cmp(other));
     for (name, kind) in entries {
         let path = folder.join(name);
         if found.len() >= FILES.len() + MOST {

@@ -10,6 +10,7 @@ use crate::{
     token,
 };
 use api::{ThreadId, TurnId};
+use host::task::spawn_blocking;
 use serde::{Deserialize, Deserializer};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, btree_map::Entry},
@@ -17,7 +18,6 @@ use std::{
     io::{self, Read},
     path::{Component, Path, PathBuf},
 };
-use tokio::task::spawn_blocking;
 
 /// No list is longer than this, in bytes.
 const LONGEST: u64 = 64 << 20;
@@ -146,10 +146,10 @@ fn together(folder: &Path, turns: Vec<Noted>) -> Result<(Changed, Brought)> {
             refuse!("{reason}");
         }
         let (Some(before), Some(mut after)) = (before, after) else {
-            refuse!("Nobody noted the files the last turn ended with.")
+            refuse!({ "says": "files-unnoted" }, "Nobody noted the files the last turn ended with.")
         };
         if root != folder {
-            refuse!("The conversation works in another folder since these turns.");
+            refuse!({ "says": "files-other-folder" }, "The conversation works in another folder since these turns.");
         }
         let brought = git.and_then(|git| git.moved).unwrap_or_default();
         let mut states: Vec<_> =
@@ -213,7 +213,9 @@ fn lay(kept: &Path, folder: &Path, files: Vec<(String, Option<File>)>) -> Result
         if let Some(link) = file.link {
             links.push((path, link));
         } else {
-            let Some(content) = content(kept, &file.hash) else { refuse!("The copy of {name} is missing or damaged.") };
+            let Some(content) = content(kept, &file.hash) else {
+                refuse!({ "says": "files-copy-damaged", "name": name }, "The copy of {name} is missing or damaged.")
+            };
             fs::create_dir_all(path.parent().unwrap_or(folder))?;
             fs::write(&path, content)?;
             if file.is_program {

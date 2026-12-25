@@ -41,6 +41,15 @@ const AROUND: &str = r#"<!doctype html><title>Around</title>
 const INSIDE: &str =
     r#"<label>Code <input oninput="said.textContent = 'Typed ' + this.value"></label><p id="said"></p>"#;
 
+/// It holds a page of its own site, then one of another.
+const FRAMED: &str = r#"<!doctype html><title>Framed</title><h1>Shop</h1>
+<iframe src="/form" title="Own"></iframe><iframe id="inner" title="Other"></iframe>
+<script>inner.src = `http://localhost:${location.port}/inside`</script>"#;
+
+/// Its own script never lets go of it once somebody pressed its button.
+const HANGS: &str = r#"<!doctype html><title>Hangs</title><h1>Still here</h1>
+<button onclick="setTimeout(() => { for (;;) {} }, 200)">Begin</button>"#;
+
 const NAPS: &str = r#"<!doctype html><title>Up</title><script>
   document.addEventListener('freeze', () => document.title = 'Asleep');
   document.addEventListener('resume', () => document.title = 'Awake');
@@ -119,6 +128,8 @@ fn answer(mut stream: TcpStream) -> Option<()> {
             ("200 OK", "text/html", b"<title>Slow</title>".to_vec())
         }
         "/around" => ("200 OK", "text/html", AROUND.into()),
+        "/framed" => ("200 OK", "text/html", FRAMED.into()),
+        "/hangs" => ("200 OK", "text/html", HANGS.into()),
         "/inside" => ("200 OK", "text/html", INSIDE.into()),
         "/glass" => ("200 OK", "text/html", GLASS.into()),
         "/long" => ("200 OK", "text/html", LONG.into()),
@@ -132,6 +143,12 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         "/client" => {
             let kind = "application/json\r\nContent-Disposition: attachment; filename=\"client.json\"";
             ("200 OK", kind, CLIENT.into())
+        }
+        // A file of which nothing more comes, for as long as somebody waits for it.
+        "/endless" => {
+            let kind = "application/zip\r\nContent-Disposition: attachment; filename=\"endless.zip\"";
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: 4000000\r\n\r\nPK").ok()?;
+            return reader.read(&mut [0]).ok().map(drop);
         }
         "/save" => ("200 OK", "application/json", body),
         // Who asks is told what they are signed in with, a page with no address too.

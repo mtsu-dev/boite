@@ -24,6 +24,7 @@ use crate::{
 };
 use api::installs::{CancelParams, InstallState, Progress, ProviderParams};
 use futures_util::FutureExt;
+use host::task::spawn_blocking;
 use parking_lot::Mutex;
 use std::{
     collections::HashMap,
@@ -32,10 +33,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use tokio::{
-    sync::{Notify, watch},
-    task::spawn_blocking,
-};
+use tokio::sync::{Notify, watch};
 
 /// The installations at work, and those that failed until they are tried again. By the id of the agent.
 pub type Attempts = Mutex<HashMap<String, Attempt>>;
@@ -168,7 +166,7 @@ pub fn begin(app: &'static App, provider: &Arc<Provider>, install: Install) -> R
     let megabytes = (install.archive_bytes + (1 << 19)) >> 20;
     log!(Info, "Installing {id} {}: downloading {megabytes} MiB", install.version);
     app.hub.lock().emit(&Progress { provider_id: id.clone(), state: state.clone() });
-    tokio::spawn(attempt.run(install, part));
+    host::task::spawn(attempt.run(install, part));
     updates::tell(app)?;
     Ok(state)
 }

@@ -101,7 +101,8 @@ impl<'a> Panel<'a> {
 }
 
 async fn act(core: &Core, thread_id: ThreadId, action: Value) -> Result<Reply, String> {
-    let params = CommandParams { thread_id, tab_id: None, action: serde_json::from_value(action).unwrap() };
+    let params =
+        CommandParams { thread_id, tab_id: None, script: None, action: serde_json::from_value(action).unwrap() };
     core.client.call::<Act>(&params).await.map_err(|problem| problem.message)
 }
 

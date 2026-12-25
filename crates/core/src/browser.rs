@@ -106,8 +106,8 @@ async fn status(Ctx { app, client, .. }: Ctx, ThreadParams { thread_id }: Thread
 /// Opens a page in a tab of its own, and brings it before whoever looks at the conversation.
 pub async fn show(ctx: Ctx, thread_id: ThreadId, url: String) -> Result<()> {
     let action = Action::Open { url, profile: None, reuse: false, manual: false };
-    let tab_id = command(ctx, CommandParams { thread_id, tab_id: None, action }).await?.tab_id;
-    command(ctx, CommandParams { thread_id, tab_id, action: Action::Show }).await.map(drop)
+    let tab_id = command(ctx, CommandParams { thread_id, tab_id: None, script: None, action }).await?.tab_id;
+    command(ctx, CommandParams { thread_id, tab_id, script: None, action: Action::Show }).await.map(drop)
 }
 
 async fn command(ctx: Ctx, asked: CommandParams) -> Result<Reply> {
@@ -116,7 +116,7 @@ async fn command(ctx: Ctx, asked: CommandParams) -> Result<Reply> {
 
 /// Answers what only reads what is known, and lines up what is done in the browser.
 async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<Reply> {
-    let CommandParams { thread_id, tab_id, mut action } = asked;
+    let CommandParams { thread_id, tab_id, script, mut action } = asked;
     living(app, thread_id)?;
     limits::check(&action)?;
     if !tab_id.as_deref().is_none_or(limits::is_tab) {
@@ -137,11 +137,11 @@ async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<R
         Action::Profiles => profiles::list(app)?,
         Action::Downloads => downloads::run(app, thread_id, action).await?,
         Action::Recipes | Action::RecipeGet { .. } => recipes::run(app, action)?,
-        Action::Script(asked) => script::run(app, thread_id, asked).await?,
+        Action::Script(asked) => script::run(app, client, thread_id, asked).await?,
         Action::Passkey { decision, request_id, passkeys } => {
             return passkeys::run(app, thread_id, decision, request_id, passkeys.unwrap_or_default()).await;
         }
-        action => return queue::run(app, client, thread_id, tab_id, action).await,
+        action => return queue::run(app, client, thread_id, (tab_id, script), action).await,
     };
     Ok(Reply { value: Some(value), ..Reply::default() })
 }
@@ -194,7 +194,7 @@ fn failed(error: anyhow::Error) -> Error {
 pub fn turn_begins(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
         for held in app.browsers.all_of(thread) {
-            tokio::spawn(async move { held.tab.wake().await });
+            ::host::task::spawn(async move { held.tab.wake().await });
         }
     });
 }
@@ -222,7 +222,7 @@ pub fn settled(tx: &mut Tx) {
 
 fn prune(app: &'static App) {
     app.browsers.is_pruned.store(true, Relaxed);
-    tokio::spawn(async move {
+    ::host::task::spawn(async move {
         if let Err(error) = profiles::prune(app).await {
             log!("browser profile cleanup failed: {error:?}");
         }
@@ -234,7 +234,7 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
         app.forget_downloads_of(thread);
         let Some(gone) = app.browsers.of.lock().remove(&thread) else { return };
-        tokio::spawn(async move {
+        ::host::task::spawn(async move {
             for held in gone.tabs {
                 app.keep_sign_ins(&held.profile).await;
                 held.tab.close().await;

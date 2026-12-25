@@ -13,7 +13,7 @@ pub use sides::{COMPARED, Side, compare, side};
 use crate::{
     designs, edits,
     error::{Result, refuse},
-    find,
+    find, order,
     router::{Ctx, Routes},
     tickets, words,
 };
@@ -25,6 +25,7 @@ use api::{
     },
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
+use host::task::spawn_blocking;
 use kinds::language;
 use sides::{cut, is_binary};
 use std::{
@@ -33,7 +34,6 @@ use std::{
     path::Path,
     time::UNIX_EPOCH,
 };
-use tokio::task::spawn_blocking;
 
 /// How many entries of a folder are listed.
 const LISTED: usize = 2000;
@@ -107,7 +107,7 @@ fn list(reader: &Reader, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
             (!entry.file_type().is_ok_and(|kind| kind.is_dir()), name.to_lowercase(), name, entry)
         })
         .collect();
-    entries.sort_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
+    order::by(&mut entries, |a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
     entries.truncate(LISTED);
     let listed = entries.into_iter().map(|(is_file, _, name, entry)| {
         let metadata = entry.path().metadata().ok();

@@ -6,6 +6,7 @@
 mod after;
 mod ahead;
 mod alone;
+mod asked;
 mod begin;
 mod check;
 mod clock;
@@ -35,6 +36,7 @@ pub use ahead::{Ahead, changed, show};
 pub use alone::{
     add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake, woke,
 };
+pub use asked::start_first;
 pub use begin::{begin_waiting, let_go, pump, says_loss};
 use check::refuse_second;
 pub use check::{check, check_images, refusal, sees};
@@ -62,18 +64,18 @@ pub use stop::{drop_queued, interrupt, is_stopping, make_way, stay, stop, stop_a
 pub use warm::{due as ping, is_ping};
 
 use crate::{
-    App, Caller, accounts, agent,
+    App, Caller, agent,
     attachments::{for_agent, refuse_named, settle},
     contacts,
-    error::{Result, refuse},
-    goals, messages, moves, origin, providers, references,
+    error::Result,
+    goals, messages, moves, origin, references,
     router::Routes,
     secrets::pastes,
     snooze,
     store::{Row, Tx},
     talk, team,
     threads::{self, UNTITLED},
-    titles, worktrees,
+    titles,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -89,7 +91,6 @@ use api::{
 };
 use begin::{opening, prepare, queue, started};
 use serde_json::Value;
-use tokio::runtime::Handle;
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -107,46 +108,18 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    let ready = |app: &'static App, asked: &mut StartParams| {
-        refuse_named(app, asked.thread_id, &asked.attachments)?;
-        Handle::current().block_on(providers::known(app, asked.thread_id))?;
-        worktrees::present(app, asked.thread_id)?;
-        settle(app, &mut asked.attachments, &asked.attachment_ids)?;
-        contacts::check_files(app, asked.thread_id, &asked.attachments)
-    };
     let added = |app: &'static App, asked: &mut SteerParams| {
         refuse_named(app, asked.thread_id, &asked.attachments)?;
         settle(app, &mut asked.attachments, &[])?;
         contacts::check_files(app, asked.thread_id, &asked.attachments)
     };
-    routes.write_after::<Start>(ready, start_now);
+    routes.write_after::<Start>(asked::ready, asked::start);
     routes.write_after::<Steer>(added, steer);
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
     routes.write::<Resume>(resume::resume);
     routes.write::<CancelRetry>(stop::cancel);
-}
-
-/// The turn a client asks for now. One that runs already is that client's to wait for, or to add to.
-fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
-    let thread_id = asked.thread_id;
-    if let Some(request) = &asked.client_request_id {
-        requests::check_request(request)?;
-        let said = content(&asked.prompt, &asked.attachments, &asked.preview_references);
-        if let Some(turn) = made_saying(tx, Some(&request_in(thread_id, request)), &said)? {
-            return tx.get(turn);
-        }
-    }
-    if tx.app.ending.borrow().is_some() {
-        refuse!("the core is stopping; reconnect before sending another prompt");
-    }
-    team::back(tx, thread_id)?;
-    let thread = tx.get::<Thread>(thread_id)?;
-    check(tx, &thread, asked.expected_selection_version)?;
-    refuse_second(tx, &thread)?;
-    accounts::check_login(tx, thread.account_id)?;
-    start(tx, asked)
 }
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {

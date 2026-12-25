@@ -209,7 +209,7 @@ pub fn at(folder: &Path, then: &str) -> Result<(String, String)> {
         _ => anyhow!("{named} cannot be read: {error}"),
     })?;
     let record: Value = serde_json::from_slice(&text).ok().with_context(|| format!("{named} is not JSON"))?;
-    let record = serde_json::from_value(record).ok().filter(|record: &Record| !record.token.is_empty());
+    let record = api::from_value(&record).ok().filter(|record: &Record| !record.token.is_empty());
     let Record { host, port, token } = record.with_context(|| format!("{named} has no port or no token"))?;
     // One that listens on every address does so on this one.
     let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());

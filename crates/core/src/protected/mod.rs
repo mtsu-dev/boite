@@ -150,7 +150,7 @@ fn folder(app: &App) -> PathBuf {
 
 pub fn start(app: &'static App) {
     let left = folder(app);
-    tokio::task::spawn_blocking(move || copy::wipe(&left));
+    host::task::spawn_blocking(move || copy::wipe(&left));
 }
 
 /// Has the room of a conversation ready before its agent is told anything. There is none for one that is free.
@@ -193,7 +193,7 @@ async fn enter(app: &'static App, thread: ThreadId, bound: &Bound) -> Result<Tak
         seat.reads.lock().clone_from(&bound.reads);
         if let Some(until) = bound.reads.iter().map(|read| read.until).min() {
             // What was lent does not stay in a room that nobody uses.
-            tokio::spawn(async move {
+            host::task::spawn(async move {
                 sleep(until - Time::now()).await;
                 let seat = app.protected.seat(thread);
                 let mut room = seat.room.lock().await;
@@ -263,7 +263,7 @@ pub fn hold(app: &App, db: &Db, session: &mut agents::Session, protocol: Protoco
         refuse!("execution.provider: {why}");
     }
     if !agents::protected::keeps(protocol, provider, mode) {
-        let mode = serde_json::to_value(mode)?;
+        let mode = api::to_value(&mode)?;
         refuse!("execution.permissionMode: {provider} cannot enforce {}", mode.as_str().unwrap_or_default());
     }
     if protocol == Protocol::Echo {
@@ -293,7 +293,7 @@ pub fn erase(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
         app.protected.close(thread);
         let home = home(app, thread);
-        tokio::task::spawn_blocking(move || copy::wipe(&home));
+        host::task::spawn_blocking(move || copy::wipe(&home));
     });
 }
 

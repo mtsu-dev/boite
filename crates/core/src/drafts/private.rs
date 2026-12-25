@@ -100,7 +100,7 @@ pub fn receive(ctx: Ctx, file: &Attachment) -> Result<String> {
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         // One that left meanwhile would leave it here for good.
         if !tx.app.hub.lock().knows(ctx.client) {
-            refuse!("The connection of this private composer is over.");
+            refuse!({ "says": "draft-private-over" }, "The connection of this private composer is over.");
         }
         tx.execute("DELETE FROM private_files WHERE until <= ?1", [tx.now])?;
         if tx.one::<i64>("SELECT 1 FROM private_files WHERE id = ?1", [&id])?.is_some() {
