@@ -143,7 +143,7 @@ const REFUSING: [&str; 11] = [
 
 /// What an interface asks by itself of every conversation that it lists, or has open somewhere. While the words of
 /// those are [still to come](crate::import::Coming), a person who opens one does not wait for all of these.
-const LISTING: [&str; 2] = ["sharedProjects.list", "threads.pullRequest"];
+const LISTING: [&str; 3] = ["sharedProjects.list", "threads.pullRequest", "turns.steps"];
 
 /// What a slow method works with.
 #[derive(Clone, Copy)]

@@ -139,7 +139,7 @@ impl Coming {
     }
 
     /// Whether a conversation is without its words.
-    pub(super) fn is_left(&self, id: ThreadId) -> bool {
+    pub fn is_left(&self, id: ThreadId) -> bool {
         self.now.lock().lacks(id)
     }
 

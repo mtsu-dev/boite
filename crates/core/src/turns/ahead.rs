@@ -82,7 +82,8 @@ pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, is_wr
         session::ring(app, left);
     }
     let Some(thread) = thread else { return };
-    if before == Some(thread) && !is_writing {
+    // One that is without its words waits until it [has them](came).
+    if before == Some(thread) && !is_writing || app.coming.is_left(thread) {
         return;
     }
     if before != Some(thread) {
@@ -98,6 +99,15 @@ pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, is_wr
             make_ready(app, thread);
         }
     });
+}
+
+/// What was said in a conversation is here, and whatever was left of its agent is over: it is made ready for whoever has
+/// it on a screen.
+pub fn came(app: &'static App, thread: ThreadId) {
+    if app.ahead.lock().shows(thread) {
+        compact::shown(app, thread);
+        make_ready(app, thread);
+    }
 }
 
 /// A conversation on a screen changed: its agent may have to be another one, or none.

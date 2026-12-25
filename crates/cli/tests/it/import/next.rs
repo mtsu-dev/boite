@@ -2,9 +2,11 @@
 
 use super::{ACCOUNT, Before, text};
 use crate::{
+    ahead::{look, ready},
     core::{Core, Folder, PATIENCE, soon, words as words_of},
     devices::{Browser, hex},
     group::AsItIs,
+    turns::pipes,
 };
 use api::{
     Empty, ThreadId, Time, TurnId, accounts, composer, devices,
@@ -325,6 +327,30 @@ async fn whoever_opens_a_conversation_waits_for_none_that_is_only_listed() {
     assert!(looked > 0, "where a person looks is known at once");
     assert!(listed.iter().all(|(shared, badge)| shared.is_empty() && badge.is_none()));
     all_here(&folder).await;
+    core.stop().await;
+}
+
+/// One that was ready sooner would end as what was left of the last one comes in.
+#[tokio::test]
+async fn an_agent_is_ready_once_the_words_of_its_conversation_are_here() {
+    let folder = Folder::new();
+    pipes::install(&folder, "acp");
+    let before = Before::in_place(&folder);
+    let thread = *long(&before, 40, 60).last().unwrap();
+    let account = "INSERT INTO accounts VALUES ('acc_00000000000000000002', 'piper', 'Default', NULL, 'ok', NULL, 1)";
+    before.db.execute(account, []).unwrap();
+    let agent = "provider_id = 'piper', account_id = 'acc_00000000000000000002'";
+    before.set(thread, &format!("{agent}, cwd = '{}'", folder.path().display()));
+    before.left();
+    let mut core = Core::start(&folder).await;
+    core.keep_agents().await;
+    look(&core, Some(thread), true).await;
+    assert!(to_come(&folder) > 0, "its person was there first");
+
+    all_here(&folder).await;
+    ready(&folder, thread).await;
+    core.subscribe(thread).await;
+    assert_eq!(core.answer(thread, "hello").await, "Fine.");
     core.stop().await;
 }
 
