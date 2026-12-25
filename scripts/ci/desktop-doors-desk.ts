@@ -21,6 +21,8 @@ export const shown = process.platform === 'linux' || (process.platform === 'darw
 export const must = (truth: unknown, what: string): void => { if (!truth) throw new Error(what); };
 /** What the test agent was asked, without the instructions that the TypeScript core has it repeat. */
 const asked = (text: string): string => (text.split('User request:').at(-1) ?? text).split('\nBoite coordination:')[0]!.trim();
+/** A value as the script of a page has it, whatever its text holds. */
+const js = (value: unknown): string => (JSON.stringify(value) ?? 'undefined').replace(/[<>/\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 /** What went wrong, for a call that may be refused. */
 export const why = (error: unknown): string => `refused: ${error instanceof Error ? error.message : String(error)}`;
 
@@ -104,12 +106,12 @@ export class Desk {
   }
 
   invoke<T>(command: string, args: unknown = {}, options?: unknown): Promise<T> {
-    return this.sees<T>(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}${options === undefined ? '' : `, ${JSON.stringify(options)}`})`);
+    return this.sees<T>(`window.__TAURI_INTERNALS__.invoke(${js(command)}, ${js(args)}${options === undefined ? '' : `, ${js(options)}`})`);
   }
 
   async press(selector: string): Promise<void> {
-    await until(`${selector} can be pressed`, 15, () => this.sees(`(() => { const one = document.querySelector(${JSON.stringify(selector)}); return !!one && !one.disabled; })()`));
-    await this.sees(`void document.querySelector(${JSON.stringify(selector)}).click()`);
+    await until(`${selector} can be pressed`, 15, () => this.sees(`(() => { const one = document.querySelector(${js(selector)}); return !!one && !one.disabled; })()`));
+    await this.sees(`void document.querySelector(${js(selector)}).click()`);
   }
 
   /** The person closes the window: by its button, which on Linux and macOS is the system's. */
@@ -125,13 +127,13 @@ export class Desk {
 
   /** Types into the message box, and sends nothing. */
   async writes(text: string): Promise<void> {
-    await this.sees(`(() => { const box = document.querySelector('[data-testid=composer-input]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, ${JSON.stringify(text)}); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await this.sees(`(() => { const box = document.querySelector('[data-testid=composer-input]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, ${js(text)}); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await Bun.sleep(2000);
   }
 
   /** Whether the page still shows a text that was not sent: in the message box, or as a row of its own. */
   keeps(text: string): Promise<boolean> {
-    return this.sees<boolean>(`document.body.innerText.includes(${JSON.stringify(text)}) || document.querySelector('[data-testid=composer-input]')?.value === ${JSON.stringify(text)}`);
+    return this.sees<boolean>(`document.body.innerText.includes(${js(text)}) || document.querySelector('[data-testid=composer-input]')?.value === ${js(text)}`);
   }
 
   /** The app closes and its engine goes on. */
