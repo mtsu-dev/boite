@@ -44,7 +44,9 @@ async fn a_page_that_its_own_script_holds_answers_again() {
     let site = serve();
     typed.say(&["open", "-q", &format!("{site}/hangs")]).await;
     typed.say(&["click", "-q", "text=Begin"]).await;
-    typed.say(&["wait", "400"]).await;
+    // Not a `wait` of the page: it waits for the script as well, longer on a slow machine than the script lasts.
+    let begins = std::time::Duration::from_millis(400);
+    tokio::time::sleep(begins).await;
     let held = typed.run(&["get", "text", "h1"], "").await.unwrap_err();
     assert!(held.contains("a script of its own keeps it busy"), "{held}");
     let mut answers = vec![];
@@ -59,7 +61,7 @@ async fn a_page_that_its_own_script_holds_answers_again() {
 
     // Whoever goes elsewhere has not even to wait for that.
     typed.say(&["click", "-q", "text=Begin"]).await;
-    typed.say(&["wait", "400"]).await;
+    tokio::time::sleep(begins).await;
     assert!(typed.say(&["goto", "-q", &format!("{site}/second")]).await.starts_with("✓ Second"));
     core.stop().await;
 }
