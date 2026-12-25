@@ -148,19 +148,20 @@ describe('cache keepalive', () => {
 
       const child = await s.spawn();
       s.state.holdPings = true;
-      // From its last request the ping is due 50 ms after the turn ends, from
-      // its end 300 ms after: the gap leaves a loaded runner's timers 250 ms.
-      // At 100 ms, a macOS x64 run fired it 118 ms late (main ea79290b).
-      Object.assign(s.state, { turnMs: 300, lastRequestMs: 250 });
+      // From its last request the ping is due 50 ms after the turn ends, from its end a minute later:
+      // however late a loaded runner's timer fires, the two cannot be mistaken.
+      CACHE_KEEPALIVE.marginMs = 300_000 - 60_050;
+      s.state.lastRequestMs = 60_000;
       const pinged = s.client.next('turn.started', t => t.threadId === s.threadId && t.execution?.operation === 'keepalive');
       const real = await s.turn();
       const ping = await pinged;
-      Object.assign(s.state, { turnMs: 5, lastRequestMs: 100 });
+      CACHE_KEEPALIVE.marginMs = 300_000 - 300;
+      s.state.lastRequestMs = 100;
       const cache = h.core.threads.require(s.threadId).promptCache!;
-      // The clock starts at the last request, 250 ms before the turn ended, not at its end.
-      expect(cache.at).toBeLessThan(real.finishedAt!);
-      expect(ping.queuedAt).toBeGreaterThanOrEqual(cache.at + 300);
-      expect(ping.queuedAt).toBeLessThan(real.finishedAt! + 300);
+      // The clock starts at the last request, a minute before the turn ended, not at its end.
+      expect(cache.at).toBeLessThanOrEqual(real.finishedAt! - 60_000);
+      expect(ping.queuedAt).toBeGreaterThanOrEqual(cache.at + 60_050);
+      expect(ping.queuedAt).toBeLessThan(real.finishedAt! + 60_050);
       expect(ping.execution).toMatchObject({ operation: 'keepalive', automatic: true, model: real.execution!.model, effort: real.execution!.effort, accountId: real.execution!.accountId });
       const opening = (await s.client.call('threads.get', { threadId: s.threadId })).messages.find(m => m.turnId === ping.id)!;
       expect(opening.role).toBe('system');
