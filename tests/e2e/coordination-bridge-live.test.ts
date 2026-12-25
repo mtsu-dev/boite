@@ -114,6 +114,8 @@ test('a turn that went quiet says so on desktop and phone', async () => {
     await page.waitFor('globalThis.__boiteTest.workspace.active.openThread?.progress?.phase === "thinking"');
     const observed = await client.call('threads.get', { threadId: thread.id });
     expect(observed.progress?.phase).toBe('thinking');
+    // The title comes in a row of the whole thread, whose own activity would replace the aged one below.
+    await page.waitFor('globalThis.__boiteTest.workspace.active.openThread?.title === "Echo: Prepare the filesystem"');
     // Age only the view fixture to exercise the quiet-state layout without a one-minute sleep.
     await page.evaluate('(() => { const store = globalThis.__boiteTest.workspace.active; store.openThread = { ...store.openThread, progress: { ...store.openThread.progress, at: Date.now() - 65000 } }; })()');
     await page.waitFor('document.querySelector("[data-testid=turn-last-activity]")?.textContent.includes("No new activity")');
