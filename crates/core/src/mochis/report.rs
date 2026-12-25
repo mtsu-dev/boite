@@ -59,19 +59,22 @@ impl Answer {
         Self { checked, not_checked, ..parts }
     }
 
-    /// What the next run reads of it.
-    pub fn kept(&self, now: Time, name: &str, is_new: bool, needs: &[Waiting]) -> String {
+    /// What the next run reads of it. `hears`: whether the mochi was told, which a full hour keeps from it.
+    pub fn kept(&self, now: Time, name: &str, is_new: bool, hears: bool, needs: &[Waiting]) -> String {
         let at = now.iso()[..16].replace('T', " ");
         let said = |text: &str, none: &str| if text.is_empty() { none.to_string() } else { text.into() };
         let (outcome, mut finding) = match &self.finding {
             None => ("quiet".into(), "Nothing new.".into()),
             Some(finding) => {
-                let sent =
-                    if is_new { "Sent to the mochi." } else { "The same as the last finding sent: not sent again." };
+                let sent = match (is_new, hears) {
+                    (true, true) => "Sent to the mochi.",
+                    (true, false) => "Not sent, for too many events this hour: report it again if it still holds.",
+                    (false, _) => "The same as the last finding sent: not sent again.",
+                };
                 (format!("finding, priority {}", self.priority), format!("{finding}\n{sent}"))
             }
         };
-        if !needs.is_empty() {
+        if hears && !needs.is_empty() {
             let keys: Vec<_> = needs.iter().map(|event| event.key.as_str()).collect();
             finding += &format!("\nPassed on to the mochi: {}.", keys.join(", "));
         }

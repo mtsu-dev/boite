@@ -126,8 +126,18 @@ impl Told {
         running.values().map(|known| known.process(false)).collect()
     }
 
-    pub fn is_of(&self, pid: u32, these: &[u32]) -> bool {
-        lock(&self.heard).kin.get(&pid).is_some_and(|kin| kin.is_of(these))
+    /// Whether any other still runs than these and what they started.
+    pub fn has_other(&self, these: &[u32]) -> bool {
+        lock(&self.heard).others(these).any(Known::runs)
+    }
+
+    /// Ends all but these and what they started, and says whether it knew of any. None of those can lend its number to
+    /// another: it is held here.
+    pub fn end_others(&self, these: &[u32]) -> bool {
+        let heard = lock(&self.heard);
+        let others: Vec<_> = heard.others(these).collect();
+        others.iter().for_each(|known| end_process(known.first.pid));
+        !others.is_empty()
     }
 
     /// Those that ended since this was last asked.
@@ -159,6 +169,11 @@ fn lock(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
 }
 
 impl Heard {
+    fn others(&self, these: &[u32]) -> impl Iterator<Item = &Known> {
+        let is_of = |pid| self.kin.get(pid).is_some_and(|kin| kin.is_of(these));
+        self.running.iter().filter(move |(pid, _)| !is_of(pid)).map(|(_, known)| known)
+    }
+
     /// An agent may have put what it started in a job of its own: when that one is ended, no job tells of it.
     fn look(&mut self) {
         // One that is ending has its code before it has its time.

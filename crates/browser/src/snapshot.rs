@@ -123,10 +123,10 @@ impl Tab {
         Ok(told)
     }
 
-    /// Which elements of the page have an `onclick`: only a script of its own can tell.
+    /// How many elements the page has, then the places of those with an `onclick`: only a script of its own can tell.
     async fn clicks(&self) -> Result<Value> {
-        let script =
-            "[...document.querySelectorAll('*')].flatMap((el, at) => typeof el.onclick === 'function' ? at : [])";
+        let script = "(all => [all.length, ...all.flatMap((el, at) => typeof el.onclick === 'function' ? at : [])])(
+            [...document.querySelectorAll('*')])";
         let asked = json!({ "expression": script, "returnByValue": true });
         let read = async { Ok(self.session.ask::<Evaluated>("Runtime.evaluate", asked).await) };
         let clicks = soon(read).await?.and_then(Evaluated::read).map(Remote::value).unwrap_or_default();

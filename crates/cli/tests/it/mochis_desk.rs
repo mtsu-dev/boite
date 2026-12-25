@@ -2,7 +2,7 @@
 
 use crate::{
     core::{Core, Folder, script as script_at},
-    mochis::{born, born_beside, count, snapshot, until},
+    mochis::{born, born_beside, count, missed, snapshot, until, woken},
     mochis_cards::raised,
     mochis_passes::{apart, go, run, script},
     providers::{self, describe},
@@ -18,8 +18,9 @@ use api::{
     projects,
     providers::{List, SetEnabled},
     pulls::{Linked, Watch},
-    routines::{Outcome, Run},
-    threads::{Archive, Thread},
+    routines::{Checkpoints, Outcome, Run, Save as SaveRoutine},
+    threads::{Archive, Snooze, Thread},
+    turns::Operation,
 };
 use serde_json::json;
 
@@ -178,6 +179,14 @@ async fn what_needs_a_mochi_outlives_a_full_hour() {
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let look = apart(&core, id, "/say There is ink.").await;
+    let check = json!({ "id": look.id, "expectedRevision": look.revision, "value": { "check": "echo ink" } });
+    core.ask::<SaveRoutine>(check).await;
+    let other = core.thread(&folder).await.id;
+    let is_due = async |core: &Core| {
+        folder.journal().execute_batch(&missed(&look)).unwrap();
+        // The core looks at its timers when one is set.
+        core.ask::<Snooze>(json!({ "threadId": other, "until": Time::now().0 + 60_000 })).await;
+    };
     let hour = || Time::now().0 / 3_600_000;
     let full = hour();
     let change = format!(
@@ -185,10 +194,29 @@ async fn what_needs_a_mochi_outlives_a_full_hour() {
          INSERT OR REPLACE INTO documents VALUES ('heard/{thread}', '{{\"hour\":{full},\"told\":60,\"dropped\":0}}')"
     );
     folder.journal().execute_batch(&change).unwrap();
-    core.ask::<Run>(run(&look, "one")).await;
+    is_due(&core).await;
     until(&mut core, |shown| shown.routines.iter().any(|one| one.last_outcome == Some(Outcome::Done))).await;
     let waits = count(&folder, "SELECT count(*) FROM facts WHERE key = 'bell' AND turn IS NULL");
     assert!(waits == 1 || hour() != full);
+    let said = async |core: &Core| {
+        let kept = core.ask::<Checkpoints>(json!({ "agentId": id, "routineId": look.id })).await;
+        kept.into_iter().next().unwrap().text.unwrap()
+    };
+    let first = said(&core).await;
+    assert!(first.contains("Not sent") && !first.contains("Passed on") || hour() != full, "{first}");
+
+    // What it found is still news to its mochi, though its check prints the same.
+    folder
+        .journal()
+        .execute_batch("UPDATE documents SET data = json_set(data, '$.told', 0) WHERE id LIKE 'heard/%'")
+        .unwrap();
+    is_due(&core).await;
+    if hour() == full {
+        let (_, told) = woken(&mut core, thread, Operation::Event).await;
+        assert!(told.contains("There is ink.") && told.contains("Who rings?"), "{told}");
+        let second = said(&core).await;
+        assert!(second.contains("Sent to the mochi.") && second.contains("Passed on"), "{second}");
+    }
     core.stop().await;
 }
 

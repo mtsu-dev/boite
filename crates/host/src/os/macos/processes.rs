@@ -199,7 +199,8 @@ mod tests {
     fn what_hermes_shares_comes_from_nobody() {
         for (name, is_so) in [("HERMES_HOME", false), ("HERMES_GATEWAY_DETACHED", true)] {
             let mut command = Command::new(current_exe().unwrap());
-            command.args(["--ignored", "waits_for_its_end"]).env(name, "1");
+            // What runs the tests may have it.
+            command.args(["--ignored", "waits_for_its_end"]).env_remove("HERMES_GATEWAY_DETACHED").env(name, "1");
             let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
             let pid = Pid::from_child(&child);
             assert_eq!(is_shared(pid), is_so, "{name}");

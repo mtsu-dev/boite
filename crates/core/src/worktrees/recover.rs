@@ -230,11 +230,17 @@ async fn pull(app: &'static App, project: &Project, branch: &str, path: &str) ->
     let wanted = format!("+refs/heads/{branch}:{tracked}");
     let quietly = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
     let fetched = git.clone().within(FETCH).ask(quietly.into_iter().chain([&*remote, &*wanted])).await;
-    let Some(at) = commit(&git, &tracked).await?.filter(|_| matches!(fetched, Ok(Some(_)))) else { return Ok(None) };
+    if !matches!(fetched, Ok(Some(_))) || commit(&git, &tracked).await?.is_none() {
+        return Ok(None);
+    }
     let start = format!("{remote}/{branch}");
     let args = ["worktree", "add", "--force", "--track", "-b", branch, path, &start];
     let _alone = gate(app, &project.path).await;
-    Ok(git.of_person().within(CHECKOUT).ask(args).await?.map(|_| at))
+    if git.of_person().within(CHECKOUT).ask(args).await?.is_none() {
+        return Ok(None);
+    }
+    // Another fetch may have moved the branch while this one waited for its turn.
+    commit(&Git::at(path), "HEAD").await
 }
 
 async fn with_folder(app: &'static App, thread: &Thread, project: ProjectId) -> Result<Project> {

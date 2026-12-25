@@ -52,7 +52,7 @@ struct Shared {
     port: OnceLock<Port>,
     /// Wakes the thread.
     bell: OwnedHandle,
-    /// Rings when the thread is gone after [`Keeper::end`].
+    /// Rings when the thread is gone.
     gone: Condvar,
     tell: Box<dyn Fn(News) + Send + Sync>,
 }
@@ -182,7 +182,7 @@ impl Keeper {
         change(&mut state);
         if state.is_needed() && !state.runs {
             let own = self.clone();
-            state.runs = thread::Builder::new().name("quiet".into()).spawn(move || own.watch()).is_ok();
+            state.runs = thread::Builder::new().name("quiet".into()).spawn(move || own.stay()).is_ok();
         }
         drop(state);
         // SAFETY: the event is open for as long as this is.
@@ -191,6 +191,19 @@ impl Keeper {
 
     fn whose(&self, pid: u32) -> Option<String> {
         self.lock().agents.get(&pid).map(|whose| whose.to_string())
+    }
+
+    /// Looks after agents for as long as there are some. There is a thread until the last of them has its sound back, or
+    /// the host could end before.
+    fn stay(&self) {
+        loop {
+            self.watch();
+            let mut state = self.lock();
+            if state.over || !state.is_needed() {
+                state.runs = false;
+                return self.0.gone.notify_all();
+            }
+        }
     }
 
     fn watch(&self) {
@@ -208,8 +221,7 @@ impl Keeper {
             let (is_needed, bounds, [stirred, moved]) = {
                 let mut state = self.lock();
                 let is_needed = state.is_needed();
-                if !is_needed && (state.over || needed.elapsed() >= STAYS) {
-                    state.runs = state.over;
+                if state.over || !is_needed && needed.elapsed() >= STAYS {
                     break;
                 }
                 (is_needed, state.bounds, state.heard())
@@ -249,11 +261,6 @@ impl Keeper {
         // The sound of the last ones, before the system is told that nobody asks for any.
         hush.keep(|_| None);
         drop((hush, sound, hook));
-        let mut state = self.lock();
-        if state.over {
-            state.runs = false;
-            self.0.gone.notify_all();
-        }
     }
 
     /// Waits until then, or until something happens, and hears what the system says of windows.

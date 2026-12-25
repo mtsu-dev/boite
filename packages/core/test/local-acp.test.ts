@@ -125,6 +125,8 @@ exec "${process.execPath}" "${fixture}"
       options.onExit?.();
       return { id, cwd: options.cwd, output: '' };
     });
+    // An empty file stands for the CLI on Windows: it lists nothing.
+    const listed = windows ? null : client.next('providers.probed', probed => probed.accountId === account.id, 20_000);
     try {
       await client.call('accounts.loginTerminal', login);
       expect(open).toHaveBeenCalledWith('login:' + account.id, expect.objectContaining({ type: [agy], cwd: harness.dataDir }));
@@ -146,10 +148,10 @@ exec "${process.execPath}" "${fixture}"
     const thread = await client.call('threads.create', { projectId: project.id, providerId, accountId: account.id, title: 'local' });
     const core = harness.core;
     const env = () => core.accounts.accountEnv(account, core.providers.require(providerId));
-    const settings = core.settings.get();
-    const proxy = spyOn(core.settings, 'get').mockReturnValue({ ...settings, subscriptionProxy: {
-      enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/',
-    } });
+    // The sign-in reads the models behind its answer: the gateway must refuse a list already kept too.
+    await listed;
+    const gateway = { kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/' } as const;
+    core.settings.set({ subscriptionProxy: { ...gateway, enabled: true } });
     try {
       expect(env).toThrow(/gateway/);
       expect((await refusal(client.call('accounts.loginTerminal', login))).code).toBe(RpcErrorCode.Refused);
@@ -157,7 +159,7 @@ exec "${process.execPath}" "${fixture}"
       expect((await refusal(client.call('providers.probe', { providerId, accountId: account.id }))).code).toBe(RpcErrorCode.Refused);
       expect((await refusal(client.call('turns.start', { threadId: thread.id, prompt: 'blocked' }))).code).toBe(RpcErrorCode.Refused);
       expect(core.journal.listTurns(thread.id)).toEqual([]);
-    } finally { proxy.mockRestore(); }
+    } finally { core.settings.set({ subscriptionProxy: { ...gateway, enabled: false } }); }
     renameSync(agy, agy + '.offline');
     try {
       expect(env).toThrow(/Reconnect the Antigravity CLI/);
