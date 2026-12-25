@@ -34,6 +34,7 @@ import {
 } from '@boite/contracts';
 import { checkSurface } from '../agent.ts';
 import { answerText, attachToAnswer } from '../attachments.ts';
+import { HAS_FLEET } from '../builds.ts';
 import type { Core } from '../core.ts';
 import type { PermissionTicket, QuestionAsk, QuestionTicket } from '../drivers/types.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
@@ -373,12 +374,14 @@ export class ThreadCards {
     if (!isMachineSetting(params.key)) throw refused(`${String(params.key)} is this machine's own; a card for another machine asks about ${MACHINE_SETTINGS.join(', ')}`, { field: 'key', expected: MACHINE_SETTINGS });
     const peer = memberNamed(this.#core, params.machine, 'settings.request');
     const since = this.#announcements;
-    let read: { value?: unknown };
-    try { read = (await this.#core.coordination.request(peer, 'setting.read', { key: params.key })) as { value?: unknown }; }
+    let read: { value?: unknown; able?: unknown };
+    try { read = (await this.#core.coordination.request(peer, 'setting.read', { key: params.key })) as typeof read; }
     catch (error) {
       if (error instanceof PeerRefusal) throw refused(`Boite on ${peer.name} cannot answer about ${params.key}: ${error.message}; the owner updates it in Settings, Machines and updates`, { field: 'machine' });
       throw unavailable(`${peer.name} did not answer: ${messageOf(error)}`, { field: 'machine' });
     }
+    // A machine that says nothing of a fleet has none.
+    if (params.key === 'groupBuilds' && read?.able !== true) throw refused(`${peer.name} has no fleet, so it cannot run the builds of other machines, whatever its owner wants`, { field: 'key', key: params.key });
     // The owner flipped it while the read was on its way back: the announcement, newer, is what that machine has.
     const late = this.#announced.get(`${peer.coreId}:${params.key}`);
     const value = late !== undefined && late.seq > since ? late.value : read?.value;
@@ -397,7 +400,7 @@ export class ThreadCards {
         const field = (error.data as { field?: unknown } | undefined)?.field;
         return { ok: false, message: error.message, field: typeof field === 'string' ? field : 'value' };
       }
-    }, open, this.#core.clients.current(), machine, this.#core.version);
+    }, open, this.#core.clients.current(), machine, this.#core.version, HAS_FLEET);
     if (!checked.ok) throw refused(checked.message, checked.data);
     const { reason, setting, options } = checked;
     const { questionId } = this.drawAsync(thread, { text: reason, options, allowText: false, multiple: false, async: true, setting });

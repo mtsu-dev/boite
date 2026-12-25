@@ -1,12 +1,12 @@
 //! What a client can call, by domain.
 
 use crate::{
-    accounts, agent, announcements, artifacts, aside, asks, attachments, awake, brain, browser, contacts, council,
-    designs, desktop, devices, diagnostics, drafts, files, gateway, git, goals, group, hooks, incidents, journal,
-    keybindings, limits, mcp, messages, mobiles, mochis, moves, outside, panel, panel_apps, plugins, policy, presence,
-    processes, projects, providers, pulls, push, resources, router::Routes, search, secrets, server, settings, speech,
-    steps, talk, tasks, team, telemetry, terminals, threads, todos, transcripts, turns, update, usage, wakes, whips,
-    windows, workflows, worktrees,
+    accounts, agent, announcements, artifacts, aside, asks, attachments, awake, brain, browser, builds, contacts,
+    council, designs, desktop, devices, diagnostics, drafts, files, gateway, git, goals, group, hooks, incidents,
+    journal, keybindings, limits, mcp, messages, mobiles, mochis, moves, outside, panel, panel_apps, plugins, policy,
+    presence, processes, projects, providers, pulls, push, resources, router::Routes, search, secrets, server,
+    settings, speech, steps, talk, tasks, team, telemetry, terminals, threads, todos, transcripts, turns, update,
+    usage, wakes, whips, windows, workflows, worktrees,
 };
 
 /// Every method, by domain.
@@ -38,6 +38,7 @@ pub fn routes() -> Routes {
     git::routes(&mut routes);
     goals::routes(&mut routes);
     group::routes(&mut routes);
+    builds::routes(&mut routes);
     hooks::routes(&mut routes);
     incidents::routes(&mut routes);
     journal::routes(&mut routes);

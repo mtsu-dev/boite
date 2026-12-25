@@ -39,7 +39,7 @@ pub use tickets::enter;
 pub use visits::{call, has_answered, is_away, soon, visit};
 
 use crate::{
-    App, Caller, contacts, devices,
+    App, Caller, builds, contacts, devices,
     error::{Error, Result, log, refuse},
     mochis::afar,
     router::{Ctx, Routes},
@@ -200,6 +200,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     contacts::copies::settle(tx)?;
     far::settle(tx)?;
     afar::settle(tx)?;
+    builds::settle(tx)?;
     tx.execute("DELETE FROM timers WHERE what LIKE '{\"Visit\":%'", [])?;
     for other in links::machines(tx, app)? {
         timers::set(tx, &Timer::Visit(other.card.core_id), tx.now)?;

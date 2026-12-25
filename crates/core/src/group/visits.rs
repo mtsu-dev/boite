@@ -7,7 +7,7 @@ use super::{
     speak,
 };
 use crate::{
-    App,
+    App, builds,
     contacts::{self, machines, mirror},
     error::{Error, Result, log, refuse},
     mochis::afar,
@@ -45,6 +45,10 @@ pub struct Peer {
     away: bool,
     /// What it was told of the mochis here.
     pub mochis: afar::Told,
+    /// Whether it was told that this machine lends itself to [builds].
+    pub builds: Option<bool>,
+    /// The last answer came through an app of the owner: no address leads there.
+    pub carried: bool,
     noted: Option<Time>,
     /// One visit at a time.
     turn: Arc<tokio::sync::Mutex<()>>,
@@ -134,6 +138,7 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
     asked.extend(contacts::hand_over(app, member).await?);
     far::news::hand_over(app, member).await?;
     afar::hand_over(app, member).await?;
+    builds::hand_over(app, member).await?;
     moved?;
     machines::hand_over(app, member).await?;
     app.write(|tx| match again(tx, id, &asked)? {
@@ -146,7 +151,7 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
 
 /// When a machine is to be visited again, if something still waits for it after the letters that were `asked` about.
 fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
-    if moves::waits(tx, id)? || mirror::waits(tx, id)? || afar::waits(tx, id)? {
+    if moves::waits(tx, id)? || mirror::waits(tx, id)? || afar::waits(tx, id)? || builds::waits(tx, id)? {
         return Ok(Some(tx.now));
     }
     let news = far::news::again(tx, tx.now, id)?;

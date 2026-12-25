@@ -25,6 +25,8 @@ export const strings = {
       'jobs-unavailable': 'Windows could not group the processes here: only the ones the conversation launches directly are seen, and a very short one can be missed.',
       children: 'On this system only the programs the conversation starts itself are listed, not the programs those start.',
     },
+    /** A command the machines of the group share out: where it stands, and on which machine. */
+    build: { waits: 'waiting', machine: 'Machine', failed: 'Failed' },
     /** One row for the same command that ended the same way several times. */
     runs: '{count} runs',
     runsTitle: 'The same command ended the same way {count} times; the last run is shown.',

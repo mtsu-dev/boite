@@ -620,6 +620,7 @@ export class Projects {
     threads.leaveArchived(null);
     s.openThread = null;
     s.trace = [];
+    s.builds = [];
     workbench.tracedThreadId = null;
     this.ctx.requests.keepRequestsOf(null);
     this.ctx.drafts.resume(target, { fresh, ...(draftId === undefined ? {} : { draftId }), ...(options.box ? { box: options.box } : {}) });

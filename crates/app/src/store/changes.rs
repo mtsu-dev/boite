@@ -3,7 +3,9 @@
 use super::{Change, Conversation, Request, Said, Store};
 use crate::{choices, chords::Chords, facts::Fact, mochis};
 use api::{
-    ThreadId, keybindings,
+    ThreadId,
+    core::CoreInfo,
+    keybindings,
     settings::Settings,
     steps::{Stepped, Work},
     threads::{Thread, ThreadStatus},
@@ -13,8 +15,9 @@ use std::{cmp::Reverse, collections::HashSet};
 
 impl Store {
     /// The core is there. What was asked about its conversations is asked again.
-    pub fn connected(&mut self, machine: String) {
-        (self.connected, self.machine, self.problem) = (true, machine, None);
+    pub fn connected(&mut self, core: CoreInfo) {
+        (self.connected, self.problem) = (true, None);
+        (self.machine, self.features) = (core.hostname, core.features);
         self.pulls.clear();
         self.steps.clear();
         self.asked.clear();

@@ -3,6 +3,7 @@
   import { bytes, percent } from '../lib/format';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { buildEnded } from '../lib/trace-runs';
   import TraceTable from './TraceTable.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
   import { panelTools } from '../lib/panel-tools.svelte';
@@ -13,7 +14,10 @@
   const tools = panelTools();
   /** In a desktop panel's strip, eight tabs leave the head no width: the totals go above the list there. */
   const inStrip = $derived(!!tools?.slot);
-  const active = $derived(load?.processes ?? store.trace.filter(record => record.exitedAt === null).length);
+  /** What the group builds for the conversation is among the rows, so it counts. */
+  const recorded = $derived(store.trace.length + store.builds.length);
+  const processes = $derived(load?.processes ?? store.trace.filter(record => record.exitedAt === null).length);
+  const active = $derived(processes + store.builds.filter(run => !buildEnded(run)).length);
   /** A macOS core reads no CPU per thread: its 0 is unknown, as the Task manager says. */
   const cpuUnknown = $derived(store.core?.os === 'macos');
 
@@ -37,7 +41,7 @@
       <RefreshCw size={14} strokeWidth={1.75} />
     </button>
   </SurfaceHead>
-  {#snippet totals()}<span class="totals" data-testid="trace-totals">{strings.trace.recorded(store.trace.length)} · {strings.trace.active(active)}</span>{/snippet}
+  {#snippet totals()}<span class="totals" data-testid="trace-totals">{strings.trace.recorded(recorded)} · {strings.trace.active(active)}</span>{/snippet}
   {#if inStrip || load}
     <div class="load" class:strip={inStrip}>
     {#if inStrip}{@render totals()}{/if}
@@ -45,7 +49,7 @@
     </div>
   {/if}
   <div class="scroll">
-    <TraceTable records={store.trace} capability={store.core?.trace ?? null} />
+    <TraceTable records={store.trace} builds={store.builds} capability={store.core?.trace ?? null} />
   </div>
 </div>
 

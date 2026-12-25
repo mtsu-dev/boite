@@ -26,6 +26,7 @@ usage: boite <command> [args] [--json]
   projects recoveries            files kept on worktree removal, owner only
   projects cleanup [apply]       list, then remove, settled worktrees and old
                                  scratch folders; owner only
+  builds                         which machines of the group build for this one
   threads [list] [--project <p>] [--archived]
                                  owner: all local threads. Mochi: desk and active
                                  projects, including <machine>/<id> and unavailable
@@ -119,13 +120,11 @@ usage: boite <command> [args] [--json]
                                  the name the user's app shows; first, the
                                  language the app speaks; experiments last
   settings request <key> <value> --why <text>
-                                 a card with the switch or value itself, for
-                                 the user to change in the chat; value is JSON
-                                 or a bare word (experiment.<id> true|false);
-                                 the outcome arrives as a message (applied,
-                                 changed or refused); --machine <name> asks
-                                 about another machine of the group
-                                 (groupThreads, groupBots)
+                                 a card whose switch or value the user changes in the
+                                 chat; value is JSON or a bare word (experiment.<id>
+                                 true|false); the outcome arrives as a message
+                                 (applied, changed or refused); --machine <name>:
+                                 that one's groupThreads, groupBots or groupBuilds
   settings open <page>[#<card>] --why <text>
                                  a card with a button to that Settings page,
                                  for what is not one value: a provider login,

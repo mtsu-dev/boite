@@ -917,3 +917,50 @@ proxies, installs the phone app from the first one's address at phone width,
 scans the QR code the second one drew through Chromium's fake camera, lists and
 answers conversations on both with no origin set by hand, then removes the phone
 on one machine and shows every machine refusing it.
+
+## Builds of another machine
+
+`crates/core/src/builds/`. The program `fleet` of each machine decides which box
+runs a command; Boite only carries its link between two members. Boite never
+schedules, installs a fleet or looks at what passes. Only the Rust core does so:
+the TypeScript core answers as a machine without a fleet, so the settings show
+no switch and the others neither list nor reach it.
+
+- **The switch** is `groupBuilds`, each machine's own, off by default. It goes
+  both ways: with it off, a machine neither runs the builds of the others nor
+  sends them its own. A Linux machine with a fleet (its link socket, or the
+  program on `PATH`) says `features.fleet`, and only then do the settings show it
+  and may an agent read it or ask for it. An agent may ask for it on another
+  machine, which says whether it can (`able`; one that does not say cannot). The
+  others hear of the switch as `setting.changed` (`key`, `value`, `able`), carried
+  by visits, so a machine that was off hears it when it is back. It is told again
+  to one that starts, as the Boite it had before may have been too old to keep it.
+- **The list**: a core writes `$XDG_CONFIG_HOME/fleet.d/boite-<id>.json`
+  (`~/.config` without it; the first 8 characters of its id), mode 0600, one box
+  for each member that lends itself, whether a fleet is here yet or not, and none
+  while its own switch is off. A name that this machine or another box has gets a
+  number (`Studio 2`). It takes away only a file it wrote, and touches no other.
+- **Opening**: `boite builds link <machine>` upgrades `GET /builds/link/<machine>`
+  on its own core with the owner's token. That core asks `builds.open` with 32
+  fresh bytes and gets a ticket, good once and for 5 s, then upgrades
+  `GET /builds/stream` (`x-boite-peer`, `x-boite-ticket`) at the address that
+  answered. A member reached only through the owner's app cannot do it.
+- **The frames**: length (u32, big endian), then a kind and at most 64 KiB, sealed
+  with AES-256-GCM. HKDF-SHA256 of the fresh key, over both core ids and the
+  ticket, gives a key for each direction; the nonce counts frames and the length
+  is authenticated. Kinds: 0 data, 1 end of a direction, 2 ping, 3 fault (a code
+  and a sentence). The first frame is a ping, before which the far core joins
+  nothing. Each hop holds one frame, so a slow reader makes the sender wait.
+- **Its end**: a side is silent for at most 20 s and taken for lost after 70 s.
+  A frame that cannot be opened, a cut, a member removed, the switch turned off or
+  a policy that closes the groups on either machine ends the stream with a fault.
+  The command exits with 255 and the reason, or 127 when that machine has no
+  fleet.
+- **What runs** (`builds.runs`, `builds.ran`): `fleet watch` is read only while a
+  person has a conversation open and its Processes panel asked. When it ends, the
+  runs shown go, and it starts again after 2 s, then every 30 s while it fails. A
+  run belongs to the conversations whose nearest folder with a `.git` is its
+  `path`; without one, to those whose folder is in it.
+
+`BOITE_FLEET_LINK` names the only socket to use; empty, the machine has no fleet.
+Tests set it, so that they never reach the fleet of a developer.

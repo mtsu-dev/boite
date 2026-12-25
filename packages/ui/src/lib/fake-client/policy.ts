@@ -59,13 +59,13 @@ export function lockedSettingsOf(values: AdminPolicy, settings: Settings): Parti
   if (values.network?.lan === false) locked.listenOnLan = false;
   if (values.updates?.app !== undefined) locked.autoInstallUpdates = values.updates.app === 'auto';
   if (values.updates?.agents !== undefined) locked.autoUpdateHarnesses = values.updates.agents === 'auto';
-  if (values.network?.groups === false) { locked.groupThreads = false; locked.groupBots = false; }
+  if (values.network?.groups === false) { locked.groupThreads = false; locked.groupBots = false; locked.groupBuilds = false; }
   if (settings.subscriptionProxy?.enabled && gatewayBlockOf(values, settings.subscriptionProxy.baseUrl) !== null) locked.subscriptionProxy = { ...settings.subscriptionProxy, enabled: false };
   return locked;
 }
 
 const SETTING_KEYS: Partial<Record<keyof Settings, PolicyKey>> = {
-  listenOnLan: 'network.lan', autoInstallUpdates: 'updates.app', autoUpdateHarnesses: 'updates.agents', groupThreads: 'network.groups', groupBots: 'network.groups'
+  listenOnLan: 'network.lan', autoInstallUpdates: 'updates.app', autoUpdateHarnesses: 'updates.agents', groupThreads: 'network.groups', groupBots: 'network.groups', groupBuilds: 'network.groups'
 };
 
 /** What each key forbids, the start of the core's refusal. */

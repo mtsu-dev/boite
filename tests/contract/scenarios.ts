@@ -33,6 +33,7 @@ import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
 import { DEFAULT_SUBAGENT_ROUTE_SCENARIOS } from './default-subagent-route.ts';
 import { PROJECT_CATEGORY_SCENARIOS } from './project-categories.ts';
 import { INCIDENT_SCENARIOS } from './incidents.ts';
+import { BUILDS_SCENARIOS } from './builds.ts';
 import { PANEL_APP_SCENARIOS } from './panel-apps.ts';
 import { STORAGE_CLEANUP_SCENARIOS } from './storage-cleanup.ts';
 import { JOB_WAKE_SCENARIOS } from './job-wakes.ts';
@@ -391,6 +392,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...DEFAULT_SUBAGENT_ROUTE_SCENARIOS,
   ...PROJECT_CATEGORY_SCENARIOS,
   ...INCIDENT_SCENARIOS,
+  ...BUILDS_SCENARIOS,
   ...PANEL_APP_SCENARIOS,
   ...STORAGE_CLEANUP_SCENARIOS,
   ...JOB_WAKE_SCENARIOS,

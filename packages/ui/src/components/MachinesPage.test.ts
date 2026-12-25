@@ -422,6 +422,20 @@ test('each machine says for itself whether the others may start threads on it, a
   expect([source.store.settings?.groupThreads, target.store.settings?.groupThreads]).toEqual([true, false]);
 });
 
+test('a machine with a fleet lends itself to the builds of the others by its own switch, and one without shows none', async () => {
+  const { source, target } = await setup();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelectorAll('[data-testid="machine-menu"]')).toHaveLength(2); });
+  const toggle = option('target', 'machine-group-builds-switch');
+  expect([toggle.getAttribute('aria-checked'), toggle.querySelector('.hint')?.textContent]).toEqual(['false', strings.machines.groupBuildsBrief]);
+  toggle.click();
+  await vi.waitFor(() => expect(target.store.settings?.groupBuilds).toBe(true));
+  expect(source.store.settings?.groupBuilds ?? false).toBe(false);
+  source.store.core = { ...source.store.core!, features: { ...source.store.core!.features, fleet: false } };
+  flushSync();
+  option('source', 'machine-group-threads-switch');
+  expect(document.querySelector('[data-machine-id="source"] [data-testid="machine-group-builds-switch"]')).toBeNull();
+});
+
 test('an emptied machine name says why until the field is left or Escape restores it, and a full one says it is full', async () => {
   await setup();
   const name = () => query<HTMLInputElement>('[data-machine-id="source"] [data-testid="machine-rename"]');

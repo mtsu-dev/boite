@@ -469,6 +469,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   discordPresence: bool('discordPresence') as FieldRule<'discordPresence'>,
   groupThreads: bool('groupThreads') as FieldRule<'groupThreads'>,
   groupBots: bool('groupBots') as FieldRule<'groupBots'>,
+  groupBuilds: bool('groupBuilds') as FieldRule<'groupBuilds'>,
   titleModel: value => {
     if (value === null) return null;
     const { providerId, model } = (record(value) ?? {}) as Partial<TitleModel>;

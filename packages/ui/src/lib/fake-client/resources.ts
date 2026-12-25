@@ -88,6 +88,20 @@ export function resourceMethods(ctx: FakeContext) {
         volumes: [{ name: 'C:', totalBytes: 931 * gib, freeBytes: 284 * gib }, { name: 'D:', totalBytes: 1863 * gib, freeBytes: 1210 * gib }],
       };
     },
+    'builds.list': async () => ({
+      fleet: true,
+      lends: ctx.settings.groupBuilds === true,
+      machines: [{ coreId: 'core_studio', name: 'Studio', lends: true }]
+    }),
+    'builds.runs': async (params) => {
+      if (!ctx.processes.some(process => process.threadId === params.threadId)) return [];
+      const now = Math.round(Date.now() / 1000);
+      return [
+        { run: 'boite-14', state: 'waits', cmd: 'cargo clippy --workspace', box: null, asked: now - 12, began: null, secs: null, cpu: null, note: 'Studio is busy, the laptop is on battery' },
+        { run: 'boite-13', state: 'runs', cmd: 'cargo test -p boite-core', box: 'Studio', asked: now - 95, began: now - 90, secs: null, cpu: null, note: '' },
+        { run: 'boite-12', state: 'ok', cmd: 'cargo build --release', box: 'Studio', asked: now - 640, began: now - 638, secs: 214, cpu: 2890, note: '' }
+      ];
+    },
     'trace.get': async (params) => {
       const rows = ctx.processes
         .filter((p) => p.threadId === params.threadId)

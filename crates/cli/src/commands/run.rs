@@ -4,7 +4,7 @@ use super::{Run, find, is_plugins};
 use crate::{
     args::{Args, Usage, wrong},
     boite::{Boite, Said},
-    desktop, help, msys, only, plugins,
+    builds, desktop, help, msys, only, plugins,
     reach::{Reach, reach},
 };
 use anyhow::{Error, Result, anyhow};
@@ -16,6 +16,14 @@ use std::{
 };
 
 pub fn run(typed: Vec<String>) -> ExitCode {
+    // The fleet runs this one: it speaks bytes, and ends with codes of its own.
+    if let [family, action, words @ ..] = &typed[..]
+        && family == "builds"
+        && action == "link"
+        && !words.iter().any(|word| word == "--help")
+    {
+        return builds::link(words);
+    }
     let (args, read) = Args::read(msys::undone(typed));
     let (words, is_json) = (args.words.clone(), args.has("--json"));
     let read =

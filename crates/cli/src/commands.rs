@@ -7,9 +7,9 @@ use crate::{
     args::wrong,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, device, help, logs, mcp, mochi, operator, panel_apps, pending, place,
-    plugins, projects, pulls, report, route, secrets, send, server, settings, show, state, talk, thread, threads,
-    todos, transcripts, view, window, workflow,
+    browser, builds, council, delegate, design, desktop, device, help, logs, mcp, mochi, operator, panel_apps, pending,
+    place, plugins, projects, pulls, report, route, secrets, send, server, settings, show, state, talk, thread,
+    threads, todos, transcripts, view, window, workflow,
 };
 use anyhow::{Error, Result};
 use api::plugins::BUILT_IN;
@@ -49,6 +49,7 @@ const COMMANDS: &[Command] = commands! {
     "projects category order" projects::order_categories;
     "projects category set" projects::set_category;
     "projects category clear" projects::clear_category;
+    "builds" builds::list;
     "threads" threads::list;
     "threads list" threads::list;
     "threads send" talk::send;

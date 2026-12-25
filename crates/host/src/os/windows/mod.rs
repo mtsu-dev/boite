@@ -48,7 +48,7 @@ use std::{
     env,
     ffi::OsString,
     fs, io,
-    os::windows::process::CommandExt,
+    os::windows::{io::AsHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     ptr::null_mut,
@@ -322,6 +322,11 @@ fn wide(text: &str) -> Vec<u16> {
 /// What a function of the system says with a `BOOL`.
 fn checked(done: i32) -> io::Result<()> {
     if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// The output of this process. Here whoever reads it finds its end only with that of the process.
+pub fn take_output() -> io::Result<fs::File> {
+    Ok(io::stdout().as_handle().try_clone_to_owned()?.into())
 }
 
 /// What the core and the host do first, for themselves and all they start.

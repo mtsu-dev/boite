@@ -1,14 +1,17 @@
 <script lang="ts">
   import { ChevronRight } from '@lucide/svelte';
-  import type { ProcessRecord, TraceCapability } from '@boite/contracts';
+  import type { FleetRun, ProcessRecord, TraceCapability } from '@boite/contracts';
   import { bytes, millis } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import { secondClock } from '../lib/clock.svelte';
-  import { processRuns } from '../lib/trace-runs';
-  let { records, capability }: { records: ProcessRecord[]; capability: TraceCapability | null } = $props();
+  import { buildEnded, processRuns } from '../lib/trace-runs';
+  let { records, builds = [], capability }: { records: ProcessRecord[]; builds?: FleetRun[]; capability: TraceCapability | null } = $props();
   /** Running first, then the newest; the same command ended the same way folds into one row (lib/trace-runs.ts). */
   let runs = $derived(processRuns(records));
   function name(exe: string) { return exe.split(/[\\/]/).pop() ?? exe; }
+  const buildState = (run: FleetRun) => run.state === 'waits' ? strings.trace.build.waits : run.state === 'runs' ? strings.trace.live : run.state === 'ok' ? strings.trace.finished
+    : run.state.startsWith('exit ') ? `${strings.trace.exit} ${run.state.slice(5)}` : strings.trace.build.failed;
+  const buildTime = (run: FleetRun) => run.secs !== null ? run.secs * 1000 : secondClock.now - (run.began ?? run.asked) * 1000;
   /** An older core sends no reason: its mode says enough. */
   const reason = (capability: TraceCapability) => capability.reason ?? (capability.mode === 'events' ? 'jobs' : 'children');
 </script>
@@ -20,10 +23,28 @@
       <p>{strings.trace.reason[reason(capability)]}</p>
     </details>
   {/if}
-  {#if records.length === 0}
+  {#if records.length === 0 && builds.length === 0}
     <p class="empty" data-testid="trace-empty">{strings.trace.empty}</p>
   {:else}
     <div class="processes" data-testid="trace-table">
+      {#each builds as run (run.run)}
+        <details class="process" class:live={!buildEnded(run)} data-testid="trace-build" data-run={run.run} data-state={run.state}>
+          <summary>
+            <div class="headline">
+              <ChevronRight size={14} class="fold-caret" />
+              <span class="exe ui-label" title={run.cmd}>{run.cmd}</span>
+              <span class="status ui-label" class:failed={buildEnded(run) && run.state !== 'ok'}>{buildState(run)}</span>
+            </div>
+            <div class="metrics">
+              {#if run.box}<span>{strings.trace.build.machine} <b>{run.box}</b></span>{/if}
+              <span>{strings.trace.duration} <b>{millis(Math.max(0, buildTime(run)))}</b></span>
+              {#if run.cpu !== null}<span>{strings.trace.cpuTime} <b>{millis(run.cpu * 1000)}</b></span>{/if}
+            </div>
+            {#if run.state === 'waits' && run.note}<p class="line" title={run.note}>{run.note}</p>{/if}
+          </summary>
+          <div class="details"><p class="command mono">{run.cmd}</p>{#if run.note}<p class="path">{run.note}</p>{/if}</div>
+        </details>
+      {/each}
       {#each runs as { record, count } (`${record.pid}-${record.startedAt}`)}
         <details class="process" class:live={record.exitedAt === null} data-testid="trace-row" data-pid={record.pid} data-runs={count}>
           <summary>

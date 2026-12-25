@@ -20,7 +20,7 @@ mod who;
 use crate::{
     App,
     artifacts::views,
-    aside, browser, contacts, desktop,
+    aside, browser, builds, contacts, desktop,
     disk::write_private,
     drafts,
     error::{Error, log},
@@ -124,7 +124,7 @@ pub fn routes(routes: &mut Routes) {
 /// Whether a path is how machines come into a group, and clients go from one to another. What machines ask of each other
 /// is looked at [there](group::hear): some are linked without a group.
 fn is_of_group(path: &str) -> bool {
-    path == group::JOIN || path.starts_with(relay::ROUTE)
+    path == group::JOIN || path == builds::ROUTE || path.starts_with(relay::ROUTE)
 }
 
 fn end(tx: &mut Tx, what: Ending) -> Done {
@@ -332,6 +332,12 @@ impl Server {
             (&Method::POST, group::ASK) if contacts::is_one(self.app, named(request.headers(), PEER)) => {
                 self.contact(request, from, door).await
             }
+            (&Method::GET, path) if path.starts_with(builds::NEAR) => {
+                if elsewhere(request.headers(), from).is_some() {
+                    return reply(StatusCode::FORBIDDEN, &json!({ "error": "This is for programs of this machine." }));
+                }
+                builds::near(self.app, request, |token| self.is_owner(token), door)
+            }
             (_, path) if is_of_group(path) && policy::forbids(Rule::NetworkGroups) => {
                 reply(StatusCode::FORBIDDEN, &json!({ "error": "forbidden" }))
             }
@@ -342,6 +348,7 @@ impl Server {
                     .flatten()
                     .unwrap_or_else(|| reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." })))
             }
+            (&Method::GET, builds::ROUTE) => builds::accept(self.app, request, door),
             (_, "/health") => about::health(request.headers(), from),
             (method, "/shutdown" | "/shutdown-for-update" | IF_IDLE) if method != Method::POST => {
                 let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "POST only" }));

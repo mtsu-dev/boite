@@ -153,6 +153,14 @@ pub async fn dial(path: &Path) -> io::Result<Stream> {
     UnixStream::connect(path).await.map_err(wrong)
 }
 
+/// The output of this process, for one that has to end it while it goes on reading. Whatever prints later is heard by
+/// nobody.
+pub fn take_output() -> io::Result<fs::File> {
+    let own = fcntl_dupfd_cloexec(io::stdout(), 3)?;
+    rustix::stdio::dup2_stdout(fs::File::options().write(true).open("/dev/null")?)?;
+    Ok(own.into())
+}
+
 /// Only Windows has one that Boite looks at.
 pub struct Firewall {
     pub look: Command,

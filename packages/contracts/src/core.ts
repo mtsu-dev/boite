@@ -31,6 +31,8 @@ export interface CoreInfo {
   protocolVersion: typeof PROTOCOL_VERSION;
   /** Optional optimizations. Their absence keeps older cores and clients interoperable. */
   features?: {
+    /** This machine has a fleet, so it and the others can run each other's builds (`Settings.groupBuilds`). */
+    fleet?: boolean;
     threadSnapshots?: boolean;
     /** Snapshot proofs cover the held messages before the resume anchor as well as its tail. */
     threadPrefixProofs?: boolean;

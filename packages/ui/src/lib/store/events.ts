@@ -355,6 +355,10 @@ export function listen(ctx: StoreContext, client: Client): void {
     s.trace = s.trace.map((p) => (sameProcess(p, record) ? record : p));
   });
 
+  on('builds.ran', ({ threadId, runs }) => {
+    if (s.openThread?.id === threadId && s.traceWatched) s.builds = runs;
+  });
+
   on('scheduler.updated', (state) => {
     ctx.metadataRevision.scheduler++;
     s.scheduler = state;
