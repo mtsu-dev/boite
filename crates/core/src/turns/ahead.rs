@@ -102,9 +102,9 @@ pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, is_wr
 }
 
 /// What was said in a conversation is here, and whatever was left of its agent is over: it is made ready for whoever has
-/// it on a screen.
+/// it on a screen. One that left the trash meanwhile comes in once more, and waits for that.
 pub fn came(app: &'static App, thread: ThreadId) {
-    if app.ahead.lock().shows(thread) {
+    if !app.coming.is_left(thread) && app.ahead.lock().shows(thread) {
         compact::shown(app, thread);
         make_ready(app, thread);
     }

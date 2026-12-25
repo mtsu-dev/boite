@@ -233,11 +233,11 @@ impl Old {
         }
         let is_apart = self.app.read(|view| came(view, id))? == Some(WORDS);
         self.app.coming.arrived(id, is_apart);
-        turns::came(self.app, id);
         // It may be on the list again since that was written.
         if is_apart && self.app.read(|view| moved(view, id))?.is_some() {
             self.app.coming.wake(id);
         }
+        turns::came(self.app, id);
         Ok(())
     }
 
