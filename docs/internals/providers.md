@@ -2371,11 +2371,11 @@ the highest is the default. The quota rows are those of the route's pool
 `auto/deepseek-flash` is a model of Douane, set there as
 `[auto_models.deepseek-flash]` with the sources to try in order. Boite lists
 Auto only when `GET /v1/models` has that row, and otherwise makes the first
-Flash of the list the default. Before that list is read, and for a thread
-created without a model, the default is OpenCode Go. Douane moves a refused request to the next
+Flash of the list the default. Before that list is read, the default is
+OpenCode Go. Douane moves a refused request to the next
 source and keeps a conversation on the one that answered. The relay sends one
-request and reads the source from the `x-douane-source` response header. Each
-move is logged as `dsh: source=<source>`. `DSH_AUTO_POOLS` names the pools of
+request, reads the source from the `x-douane-source` response header and logs
+it as `dsh: source=<source>`. `DSH_AUTO_POOLS` names the pools of
 the quota rows of Auto and sorts the list. It does not route anything.
 
 The built-in DeepSeek adapters, DeepSeek session logging and telemetry are

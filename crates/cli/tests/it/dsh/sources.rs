@@ -16,8 +16,6 @@ use serde_json::{Value, json};
 const FIRST: &str = "opendesign/deepseek-v4.1-flash";
 /// It is paid by the token.
 const PAID: &str = "openrouter/deepseek/deepseek-v4.1-flash";
-const NOT_READY: &str = "Douane has no DeepSeek source ready for Auto: check [auto_models.deepseek-flash] in its \
-    configuration, or pick a source by name";
 /// What the model says when a test wrote nothing for it.
 const OVER: &str = "The script is over.";
 
@@ -39,6 +37,14 @@ impl Set {
     fn asked(&self) -> Vec<String> {
         self.levels().into_iter().map(|(model, _)| model).collect()
     }
+}
+
+/// What Auto says where Douane has nobody for it.
+fn not_ready(status: u16) -> String {
+    format!(
+        "Douane has no DeepSeek source ready for Auto ({status}): check [auto_models.deepseek-flash] in its \
+         configuration, or pick a source by name"
+    )
 }
 
 /// Nobody asks a model for the name of a conversation that has one.
@@ -74,8 +80,8 @@ async fn auto_is_one_request_to_douane_which_says_who_answered() {
 
     // The same two words of Douane are said of a source by its name.
     for (status, model, said) in [
-        (503, AUTO, NOT_READY),
-        (404, AUTO, NOT_READY),
+        (503, AUTO, &*not_ready(503)),
+        (404, AUTO, &*not_ready(404)),
         (429, AUTO, "Douane refused the DeepSeek request (Auto 429)"),
         (503, MISTRAL, "Douane refused the DeepSeek request (Mistral 503)"),
     ] {

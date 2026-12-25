@@ -47,9 +47,6 @@ const LIMIT: Duration = Duration::from_secs(600);
 /// Where Douane says which model answered a request for Auto.
 const SOURCE: &str = "x-douane-source";
 const FAILED: &str = "The Douane request failed";
-/// Douane answers the same without an Auto as when no source of it can answer.
-const NOT_READY: &str = "Douane has no DeepSeek source ready for Auto: check [auto_models.deepseek-flash] in its \
-    configuration, or pick a source by name";
 const UNPAID: &str = "Douane did not confirm OpenCode Go billing";
 const OFF: &str = "dsh requires an enabled Douane subscription proxy with a DeepSeek model";
 
@@ -146,7 +143,16 @@ async fn send(
     }
     Err(match status {
         _ if status.is_redirection() => failed(),
-        StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE if model == AUTO => (status, NOT_READY.into()),
+        // Douane answers the same without an Auto as when no source of it can answer. The number has a turn wait and ask
+        // again where that can pass.
+        StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE if model == AUTO => {
+            let words = format!(
+                "Douane has no DeepSeek source ready for Auto ({}): check [auto_models.deepseek-flash] in its \
+                 configuration, or pick a source by name",
+                status.as_u16()
+            );
+            (status, words)
+        }
         _ => (status, format!("Douane refused the DeepSeek request ({} {})", name(model), status.as_u16())),
     })
 }

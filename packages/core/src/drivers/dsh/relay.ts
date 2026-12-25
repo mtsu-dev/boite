@@ -85,7 +85,7 @@ export function relay(env: Record<string, string>, session: string, model: strin
           await response.body?.cancel();
           // Douane answers these when it has no Auto model as well as when none of its sources can answer.
           if (model === DSH_AUTO_MODEL && (response.status === 404 || response.status === 503)) {
-            return new Response('Douane has no DeepSeek source ready for Auto: check [auto_models.deepseek-flash] in its configuration, or pick a source by name', { status: response.status });
+            return new Response('Douane has no DeepSeek source ready for Auto (' + response.status + '): check [auto_models.deepseek-flash] in its configuration, or pick a source by name', { status: response.status });
           }
           return new Response('Douane refused the DeepSeek request (' + dshSourceName(model) + ' ' + response.status + ')', { status: response.status });
         }
