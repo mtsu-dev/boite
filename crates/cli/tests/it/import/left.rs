@@ -35,6 +35,8 @@ async fn no_conversation_stays_there_without_a_word() {
     // Of the days when a mochi had a conversation for each thing it did.
     before.set(former, "agent_session_id = 'agt_session_00000000000000000077', project_id = NULL, archived = 1");
     let id = a_mochi(&before, operator);
+    // Or it begins a turn at once, which counts as well, and then a conversation of its own.
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
     let sql = "UPDATE agent_entities SET data = json_set(data, '$.builtin', 'contacts') WHERE kind = 'profile'";
     before.db.execute(sql, []).unwrap();
     before.deleted(old, old, 31);
