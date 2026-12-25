@@ -1,6 +1,6 @@
 //! Whoever watches a tab, and acts in it: its pictures one by one, and what a person does in them.
 
-use super::{failed, in_turn, limits, living, presses, streams, tabs::Held};
+use super::{boiteos, failed, in_turn, limits, living, presses, streams, tabs::Held};
 use crate::{
     App,
     error::{Result, refuse},
@@ -201,9 +201,12 @@ fn answer(held: &Held, picture: &Picture, after: Option<&str>, start: Instant) -
     FrameAnswer::New(browser::Picture { page, base64: BASE64_STANDARD.encode(&picture.jpeg), waited_ms })
 }
 
-async fn input(ctx: Ctx, InputParams { thread_id, frame_id, input }: InputParams) -> Result<InputAnswer> {
+async fn input(ctx: Ctx, InputParams { thread_id, frame_id, mut input }: InputParams) -> Result<InputAnswer> {
     let Ctx { app, client, .. } = ctx;
     limits::check_gesture(&input)?;
+    if let Gesture::Navigate { url } = &mut input {
+        *url = boiteos::meant(app, thread_id, std::mem::take(url));
+    }
     admit(app, client, thread_id)?;
     let (viewer, done) = ((client, thread_id), InputAnswer { ok: true, picker: None });
     let is_up = matches!(input, Gesture::Pointer { action: PointerAction::Up, .. });

@@ -23,8 +23,9 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Reveal, _>(reveal);
 }
 
-async fn open(ctx: Ctx, OpenParams { thread_id, surface }: OpenParams) -> Result<Shown> {
+async fn open(ctx: Ctx, OpenParams { thread_id, surface, boiteos }: OpenParams) -> Result<Shown> {
     let cwd = files::folder(ctx.app, thread_id).await?;
+    browser::learn(ctx.app, ctx.caller, thread_id, boiteos);
     let shown = match spawn_blocking(move || checked(&cwd, surface)).await?? {
         Surface::Browser { url, .. } => {
             browser::show(ctx, thread_id, url).await?;

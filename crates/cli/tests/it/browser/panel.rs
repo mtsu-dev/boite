@@ -16,7 +16,7 @@ use tokio::{
 use yawc::{Frame, OpCode, Options, WebSocket};
 
 /// A tab as the panel of a person shows it.
-struct Panel<'a> {
+pub struct Panel<'a> {
     core: &'a Core,
     thread: ThreadId,
     socket: WebSocket<Tcp>,
@@ -24,7 +24,7 @@ struct Panel<'a> {
 }
 
 impl<'a> Panel<'a> {
-    async fn open(core: &'a Core, thread_id: ThreadId, width: u32) -> Self {
+    pub async fn open(core: &'a Core, thread_id: ThreadId, width: u32) -> Self {
         let asked = json!({ "threadId": thread_id, "maxWidth": width });
         let path = match core.ask::<browser::Stream>(asked).await {
             browser::StreamPath::Open { path } => path,
@@ -74,7 +74,7 @@ impl<'a> Panel<'a> {
         timeout(PATIENCE, taken).await.expect("a picture comes")
     }
 
-    async fn until(&mut self, met: impl Fn(&browser::Page) -> bool) {
+    pub async fn until(&mut self, met: impl Fn(&browser::Page) -> bool) {
         let told = async {
             while !met(&self.page) {
                 match Self::next(&mut self.socket).await.expect("the tab is open") {
@@ -95,13 +95,14 @@ impl<'a> Panel<'a> {
         self.core.client.call::<browser::Input>(&params).await.map_err(|problem| problem.message)
     }
 
-    async fn input(&self, input: Value) -> browser::InputAnswer {
+    pub async fn input(&self, input: Value) -> browser::InputAnswer {
         self.try_input(&self.page.id, input).await.unwrap()
     }
 }
 
 async fn act(core: &Core, thread_id: ThreadId, action: Value) -> Result<Reply, String> {
-    let params = CommandParams { thread_id, tab_id: None, action: serde_json::from_value(action).unwrap() };
+    let params =
+        CommandParams { thread_id, tab_id: None, action: serde_json::from_value(action).unwrap(), boiteos: None };
     core.client.call::<Act>(&params).await.map_err(|problem| problem.message)
 }
 

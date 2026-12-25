@@ -67,6 +67,16 @@ pub struct CommandParams {
     #[serde(default, skip_serializing_if = "none")]
     pub tab_id: Option<String>,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "none")]
+    pub boiteos: Option<BoiteosThread>,
+}
+
+/// Where an agent runs on BoiteOS, as its variables name it. It counts from an agent only: `localhost` is the network
+/// of that thread in the browser of its conversation from then on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoiteosThread {
+    pub thread: String,
+    pub project: String,
 }
 
 /// What a command answers. `value` is what each action says it is.

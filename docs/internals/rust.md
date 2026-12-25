@@ -1294,6 +1294,12 @@ What the tests of plugins put in place of the world: `BOITE_WEB`, `BOITE_BUN=<fi
   (`record.js`): the core has no encoder.
 - A download waits in `<data>/browser-downloads` under a name that says nothing,
   until it is copied out or an hour passed.
+- On BoiteOS the browser of a conversation takes `http://localhost:<port>/` for
+  the server of its agent ([localhost of a BoiteOS
+  thread](browser.md#localhost-of-a-boiteos-thread), `core/src/browser/boiteos.rs`).
+  A name counts here when BoiteOS could have given it: `_` in both, as in the
+  threads of Boite's worktrees, and a dot in that of a project. The TypeScript
+  core takes neither, and leaves the address as it is.
 - What each site made necessary is in [the agent's browser](browser.md), which
   names the files of the TypeScript core.
 
