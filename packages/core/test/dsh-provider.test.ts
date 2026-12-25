@@ -5,7 +5,7 @@ import { shareProfile } from '../src/profile-share.ts';
 import type { GatewayQuotaProvider, QuotaWindow, SubscriptionProxy } from '@boite/contracts';
 import { contextAbility, defaultTitleModel, DSH_AUTO_MODEL, DSH_GATEWAY_ROUTE, dshModels, gatewayPoolHasRoom, gatewayPoolSpent, limitQuotaRoute, matchGatewayProvider, subscriptionProxyOnly, subscriptionProxyServes } from '@boite/contracts';
 import { getDriver, setDriver } from '../src/drivers/index.ts';
-import { needsModelDiscovery } from '../src/threads/selection.ts';
+import { botDefaultModel, needsModelDiscovery } from '../src/threads/selection.ts';
 import { agentEnv } from '../src/providers/resolve.ts';
 import { readNativeList } from '../src/providers/saved-catalogs.ts';
 import { updaterEnv } from '../src/providers/update-program.ts';
@@ -104,6 +104,9 @@ test('behind Douane it lists the DeepSeek sources, whatever else the gateway and
       ['mistral/deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017 · Mistral', false],
     ]);
     expect(readNativeList(harness.core, provider.id, account.id)).toBeNull();
+    // A mochi made without a model takes the gateway's default, not the descriptor's.
+    expect(botDefaultModel(provider, account.id)).toBe(DSH_AUTO_MODEL);
+    expect(botDefaultModel(provider, 'unread')).toBe(DSH_GATEWAY_ROUTE);
 
     // The two values are for the relay in the core, and nothing else.
     const env = subscriptionProxyEnv(harness.core, provider);
