@@ -156,12 +156,13 @@ the machine refusing this device, erases these copies.
 | Mochis | Group card | Hosts new mochis and the Contacts mochi. |
 | Conversations from other machines | A machine's row | Accept moved conversations. Agents on other machines may start conversations in this machine's projects and add its folders. Off by default. |
 | Mochis from other machines | A machine's row | A personal mochi on another machine in your group may use all active projects here except drafts. Off by default. |
+| Builds between machines | A machine's row | Machines with this on run commands for each other, such as builds and tests. Agents send the files of their checkout along, and each command runs in a folder of its own. Shown for a Linux machine that has the `fleet` program. Off by default. |
 
 The settings copy runs from a window connected to both machines, while it is
 open. It covers conversation options such as short answers and automatic
 compaction, keybindings, Install updates by itself when nothing runs and the
 brain switches. Network settings, public addresses, provider sign-ins,
-automatic agent updates and the two switches above stay on each machine.
+automatic agent updates and the three switches above stay on each machine.
 
 Agents of machines in a group can find and message each other
 ([coordination](coordination.md)).
