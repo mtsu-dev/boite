@@ -214,8 +214,8 @@ fn answered(tx: &mut Tx, mochi: &Mochi, routine: &Routine, pass: &Pass, answer: 
     let finding = finding.map(|finding| format!("{}:{}", answer.priority, line(&finding.to_lowercase())));
     let is_new = finding.as_ref().is_some_and(|finding| *finding != before.finding);
     let needs = passed_on(tx, pass.turn)?;
-    let mut is_told = true;
-    let path = runs::write(tx, mochi, routine.id, &answer.kept(tx.now, &routine.name, is_new, &needs))?;
+    let hears = facts::hears(tx, mochi.profile.id)?;
+    let path = runs::write(tx, mochi, routine.id, &answer.kept(tx.now, &routine.name, is_new, hears, &needs))?;
     let is_brief = routine.builtin == Some(Builtin::Morning);
     if is_new || !needs.is_empty() {
         let mut text = format!(
@@ -244,13 +244,21 @@ fn answered(tx: &mut Tx, mochi: &Mochi, routine: &Routine, pass: &Pass, answer: 
         }
         let key = format!("apart:{}:{}", routine.id, pass.turn);
         let fact = Fact { key, text, needs: is_brief || !needs.is_empty(), ..Fact::default() };
-        is_told = facts::is_told(tx, mochi.profile.id, fact)?;
+        facts::tell(tx, mochi.profile.id, fact)?;
+        if !hears {
+            // What its check printed is to bring the next run too, though it prints the same.
+            tx.edit(routine.id, |routine: &mut Routine| routine.check_seen = None)?;
+        }
     }
-    // What a full hour kept from its mochi waits for the next run.
-    spend(tx, pass.turn, if is_told { &needs } else { &[] })?;
-    // A run that found nothing forgets the last finding: the same news counts again after it.
-    let until = if is_new { pass.at } else { before.until };
-    Past { finding: finding.unwrap_or_default(), until, ..Past::default() }.put(tx, routine.id)?;
+    // What a full hour kept from its mochi waits for the next run, and is news to it then.
+    spend(tx, pass.turn, if hears { &needs } else { &[] })?;
+    let (finding, until) = match (is_new, hears) {
+        (true, false) => (before.finding, before.until),
+        (true, true) => (finding.unwrap_or_default(), pass.at),
+        // A run that found nothing forgets the last finding: the same counts again after it.
+        (false, _) => (finding.unwrap_or_default(), before.until),
+    };
+    Past { finding, until, ..Past::default() }.put(tx, routine.id)?;
     Ok(if answer.finding.is_some() { Outcome::Done } else { Outcome::Quiet })
 }
 

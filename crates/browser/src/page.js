@@ -179,7 +179,11 @@
   // `frames` are those whose document only their own process can read: Rust puts their lines under theirs, then the
   // hints, in the room that is left.
   const snapshot = ({ interactive, compact, depth: deepest, selector, urls, most, limit, frame = 0, base = 0, clicks = [] }) => {
-    if (clicks.length) { const all = document.querySelectorAll('*'); for (const at of clicks) if (all[at]) clicked.add(all[at]); }
+    if (clicks.length > 1) {
+      // The page may have changed since: these are the places of other elements then.
+      const all = document.querySelectorAll('*'), [count, ...places] = clicks;
+      if (all.length === count) for (const at of places) clicked.add(all[at]);
+    }
     last ||= frame * BLOCK;
     for (const [ref, el] of refs) if (!el.deref()) refs.delete(ref);
     const out = [], frames = [], controls = [];

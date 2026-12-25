@@ -4,6 +4,10 @@ use super::add_project;
 use crate::core::{Core, Folder, git, repository, write};
 use api::{ProjectId, files, projects};
 use serde_json::json;
+use std::{
+    fs::{self, File},
+    process::Command,
+};
 
 async fn found(core: &Core, project: ProjectId, query: &str) -> Vec<String> {
     let mut files = core.ask::<projects::ListFiles>(json!({ "projectId": project, "query": query })).await.files;
@@ -32,6 +36,27 @@ async fn a_repository_inside_a_project_is_looked_through_as_well() {
     let project = add_project(&core, &path).await;
     assert_eq!(found(&core, project.id, "wanted").await, ["clone/wanted.rs", "libs/module/wanted.rs"]);
     assert_eq!(found(&core, project.id, "libs/module").await.len(), 4, "its files, and not itself");
+    core.stop().await;
+}
+
+/// As many as a list has room for, and one more in a repository among them.
+#[tokio::test]
+async fn a_list_that_is_full_says_so() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, "inner/wanted.rs", "");
+    git(&path.join("inner"), &["init", "-q"]);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    // Git knows them all, and none is on the disk.
+    let blob = git(&path, &["rev-parse", "HEAD:src/main.rs"]);
+    let names = folder.path().join("names");
+    fs::write(&names, (2..200_000).map(|at| format!("100644 {blob}\t{at}.txt\n")).collect::<String>()).unwrap();
+    let mut index = Command::new("git");
+    index.current_dir(&path).args(["update-index", "--index-info"]).stdin(File::open(names).unwrap());
+    assert!(index.status().unwrap().success());
+    let found = core.ask::<projects::ListFiles>(json!({ "projectId": project.id, "query": "main.rs" })).await;
+    assert_eq!((found.files, found.capped), (vec!["src/main.rs".to_string()], true));
     core.stop().await;
 }
 

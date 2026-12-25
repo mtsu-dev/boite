@@ -194,8 +194,9 @@ async fn an_agent_hears_why_it_was_refused_memory() {
 /// started it, and a machine may start its tests low.
 const ASKS: &str = "try { [byte[]]::new(800MB).Length } catch { 'refused' }";
 
-/// A server that writes down what it was given, and greets whoever does.
-const HELD: &str = r#"ASKS | Out-File -Encoding ascii $env:LOG
+/// A server that writes down what it was given, and greets whoever does. It names no command: in a home where it never
+/// ran, PowerShell first reads all the modules of the machine to find one, which can take a minute.
+const HELD: &str = r#"[IO.File]::WriteAllText($env:LOG, ASKS)
 while ($null -ne ($line = [Console]::In.ReadLine())) {
     if ($line -notmatch '"id":(\d+)') { continue }
     $result = '{"protocolVersion":"2025-06-18","capabilities":{}}'

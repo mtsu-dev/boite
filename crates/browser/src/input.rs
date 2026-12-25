@@ -79,7 +79,7 @@ fn key(said: &str) -> Result<(u32, Key)> {
         number,
         text: text.map(Into::into),
     };
-    let key = match rest {
+    let mut key = match rest {
         "Enter" => named(rest, 13, Some("\r")),
         "Tab" => named(rest, 9, None),
         "Escape" => named(rest, 27, None),
@@ -100,8 +100,11 @@ fn key(said: &str) -> Result<(u32, Key)> {
             _ => letter(rest)?,
         },
     };
-    let text = key.text.map(|text| if held & SHIFT != 0 { text.to_uppercase() } else { text });
-    Ok((held, Key { text, ..key }))
+    if held & SHIFT != 0 && key.text.as_ref() == Some(&key.name) {
+        key.name = key.name.to_uppercase();
+        key.text = Some(key.name.clone());
+    }
+    Ok((held, key))
 }
 
 fn letter(said: &str) -> Result<Key> {
@@ -132,12 +135,15 @@ impl Tab {
             });
             self.session.order("Input.dispatchKeyEvent", event).await
         };
+        let mut down = 0;
         for hold in &holds {
-            turn("rawKeyDown", *hold, held).await?;
+            down |= hold.0;
+            turn("rawKeyDown", *hold, down).await?;
         }
         self.strike(held, key).await?;
         for hold in holds.iter().rev() {
-            turn("keyUp", *hold, 0).await?;
+            down &= !hold.0;
+            turn("keyUp", *hold, down).await?;
         }
         Ok(())
     }
@@ -232,7 +238,7 @@ mod tests {
         };
         for (said, held, key) in [
             ("Enter", 0, of("Enter", "Enter", 13, Some("\r"))),
-            ("Control+Shift+a", CONTROL | SHIFT, of("a", "KeyA", 65, Some("A"))),
+            ("Control+Shift+a", CONTROL | SHIFT, of("A", "KeyA", 65, Some("A"))),
             ("+", 0, of("+", "", 0, Some("+"))),
             ("Control++", CONTROL, of("+", "", 0, Some("+"))),
             ("F12", 0, of("F12", "F12", 123, None)),

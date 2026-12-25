@@ -99,14 +99,22 @@ async fn what_the_conversations_of_an_agent_share_outlives_the_one_that_started_
     // The number that Windows gives it is not the one that its shell knows.
     let runs = "sleep 1005 & cat /proc/$$/winpid 2> /dev/null || echo $$; wait";
     let shared = format!("{alone} sh -c '{runs}' hermes gateway run --quiet --idle-exit");
-    let all = format!("(HERMES_GATEWAY_DETACHED=1 {shared} & sh -c 'sleep 1006; :' &); read -r _");
+    // These start others at every moment, as they are ended too.
+    let busy = "for one in 1 2 3 4; do (for each in $(seq 50); do sleep 1007 & done; wait) & done";
+    let all = format!("(HERMES_GATEWAY_DETACHED=1 {shared} & sh -c 'sleep 1006; :' &); read -r _; {busy}; read -r _");
     let mut agent = script(&host, &folder, &all);
     let shared = printed(&mut agent, |text| text.ends_with('\n')).await.trim().parse().unwrap();
     let left = started(&host, &agent, |line| line.ends_with("1006") && !line.contains("-c")).await;
+    agent.write("\n");
+    started(&host, &agent, |line| line.ends_with("1007")).await;
     // It ends by itself, as one that crashed.
     agent.write("\n");
     printed(&mut agent, |_| false).await;
     assert!(!core::runs(left));
+    let is_one = |line: &str| line.ends_with("1007");
+    let inside = async || host.measure(vec![agent.id]).await.into_iter().flat_map(|measure| measure.inside);
+    let others = async || inside().await.any(|one| one.ended.is_none() && one.line.as_deref().is_some_and(is_one));
+    soon("those that they started meanwhile are gone", async || !others().await).await;
     assert!(core::runs(shared), "it would end with what it started");
     #[cfg(unix)]
     assert!(std::process::Command::new("kill").args(["--", &format!("-{shared}")]).status().unwrap().success());

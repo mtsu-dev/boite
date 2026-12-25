@@ -4,7 +4,7 @@ use super::{
     super::{Moved, Usage},
     checked,
     keeper::Keeper,
-    processes::{self, Port, Told, end_process},
+    processes::{self, Port, Told},
 };
 use crate::frame::{Bounds, Process};
 use std::{
@@ -13,7 +13,8 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     ptr::{from_mut, from_ref, null, null_mut},
     sync::{PoisonError, RwLock},
-    time::Duration,
+    thread::sleep,
+    time::{Duration, Instant},
 };
 use tokio::process::{Child, Command};
 use windows_sys::Win32::System::{
@@ -114,24 +115,38 @@ impl Group {
         false
     }
 
+    /// Whether anything still runs that ends with it.
     pub fn is_there(&self) -> bool {
+        let shared = self.shared();
+        if shared.is_empty() { self.is_left() } else { self.told.has_other(&shared) }
+    }
+
+    /// Whether anything is still there that ends with the host, what Hermes shares too.
+    pub fn is_left(&self) -> bool {
         let mut times = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         ask(&self.job, JobObjectBasicAccountingInformation, &mut times).is_some() && times.ActiveProcesses > 0
     }
 
-    pub fn is_left(&self) -> bool {
-        self.is_there()
+    /// The one that Hermes shares, which does not end with it.
+    fn shared(&self) -> Vec<u32> {
+        let is_shared = |one: &Process| one.line.as_deref().is_some_and(|line| line.contains(SHARED));
+        self.told.running().into_iter().filter(is_shared).map(|one| one.pid).collect()
     }
 
     /// Ends what is left of it, at once.
     pub fn end(&self) {
-        let running = self.told.running();
-        let is_shared = |one: &&Process| one.line.as_deref().is_some_and(|line| line.contains(SHARED));
-        let shared: Vec<_> = running.iter().filter(is_shared).map(|one| one.pid).collect();
-        if shared.is_empty() {
-            return end(&self.job);
+        let late = Instant::now() + Duration::from_secs(1);
+        loop {
+            let shared = self.shared();
+            if shared.is_empty() {
+                return end(&self.job);
+            }
+            if !self.told.end_others(&shared) || Instant::now() > late {
+                return;
+            }
+            // One of them can have started another just then, which is told of before its own end is.
+            sleep(Duration::from_millis(5));
         }
-        running.iter().filter(|one| !self.told.is_of(one.pid, &shared)).for_each(|one| end_process(one.pid));
     }
 
     /// What it uses, or `None` where the system does not say.

@@ -33,6 +33,17 @@ async fn what_an_element_shows_in_its_slots_is_read() {
     let page = typed.say(&["snapshot", "-i"]).await;
     typed.say(&["click", "-q", &target(&page, "clickable \"Open the card\"")]).await;
     assert_eq!(typed.say(&["get", "title"]).await, "Opened");
+
+    // The page changes between the look for such boxes and the snapshot: nothing else is taken for one.
+    let made =
+        "document.body.innerHTML = '<div>Only words</div><div id=card>Open the card</div>'; card.onclick = () => {};
+      document.querySelectorAll = what => {
+        queueMicrotask(() => document.body.prepend(document.createElement('hr')));
+        return Document.prototype.querySelectorAll.call(document, what);
+      }; 1";
+    typed.say(&["eval", made]).await;
+    let page = typed.say(&["snapshot"]).await;
+    assert!(!page.contains("clickable \"Only words\"") && page.contains("Only words"), "{page}");
     core.stop().await;
 }
 
@@ -52,7 +63,8 @@ async fn a_key_is_pressed_with_those_held_for_it() {
     let Some(core) = start(&folder).await else { return };
     let typed = blank(&folder, &core).await;
     let made = "document.body.innerHTML = '<input id=in>'; window.keys = [];
-      for (const kind of ['keydown', 'keyup']) addEventListener(kind, event => keys.push(kind.slice(3) + ' ' + event.code)); 1";
+      for (const kind of ['keydown', 'keyup']) addEventListener(kind, event =>
+        keys.push([kind.slice(3), event.code, event.key, +event.ctrlKey, +event.shiftKey].join(' '))); 1";
     typed.say(&["eval", made]).await;
     typed.say(&["focus", "-q", "#in"]).await;
     typed.say(&["press", "-q", "Shift+a"]).await;
@@ -60,7 +72,18 @@ async fn a_key_is_pressed_with_those_held_for_it() {
     typed.say(&["eval", "keys.length = 0"]).await;
     typed.say(&["press", "-q", "Control+Shift+x"]).await;
     let keys = typed.say(&["eval", "keys.join()"]).await;
-    assert_eq!(keys, "down ControlLeft,down ShiftLeft,down KeyX,up KeyX,up ShiftLeft,up ControlLeft");
+    // As a keyboard says it: each key with those that are down by then.
+    assert_eq!(
+        keys.split(',').collect::<Vec<_>>(),
+        [
+            "down ControlLeft Control 1 0",
+            "down ShiftLeft Shift 1 1",
+            "down KeyX X 1 1",
+            "up KeyX X 1 1",
+            "up ShiftLeft Shift 1 0",
+            "up ControlLeft Control 0 0",
+        ]
+    );
     core.stop().await;
 }
 

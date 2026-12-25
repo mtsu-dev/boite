@@ -32,7 +32,7 @@ pub struct Names {
 
 /// The files of a project that answer a query, the best first.
 pub async fn files(app: &'static App, root: PathBuf, query: String, limit: usize) -> Result<Files> {
-    let names = app.names.keep(root.clone(), KEPT, async { Ok(Arc::new(names(root).await?)) }).await?;
+    let names = app.names.keep(root.clone(), KEPT, async { Ok(Arc::new(names(root, LISTED).await?)) }).await?;
     let rank = move || {
         let words: Vec<_> = query.to_lowercase().split_whitespace().map(String::from).collect();
         let mut found: Vec<_> = names
@@ -49,7 +49,8 @@ pub async fn files(app: &'static App, root: PathBuf, query: String, limit: usize
     Ok(spawn_blocking(rank).await?)
 }
 
-async fn names(root: PathBuf) -> Result<Names> {
+/// As many as there is room for.
+async fn names(root: PathBuf, room: usize) -> Result<Names> {
     let listed = Git::at(&root).finish(["ls-files", "--cached", "--others", "--exclude-standard", "-z"], &[]).await;
     let listed = match listed {
         Ok(listed) if listed.status.success() => listed.stdout,
@@ -72,19 +73,24 @@ async fn names(root: PathBuf) -> Result<Names> {
     files.dedup();
     // Of another repository in there git names the folder only.
     let inner: Vec<_> = files.extract_if(.., |path| path.ends_with('/') || modules.contains(&path.as_str())).collect();
-    let mut names = Names { capped: files.len() > LISTED, files };
+    let mut names = Names { files, capped: false };
     for path in inner {
+        let left = room.saturating_sub(names.files.len());
+        if left == 0 && (names.capped || names.files.len() > room) {
+            break;
+        }
         let folder = root.join(&path);
         // A worktree has a file there as a module does, and the same files as this one.
         let is_other = folder.join(".git").is_dir() || !path.ends_with('/') && folder.join(".git").is_file();
-        if is_other && !folder.is_symlink() && names.files.len() < LISTED {
-            let more = Box::pin(self::names(folder)).await?;
+        if is_other && !folder.is_symlink() {
+            let more = Box::pin(self::names(folder, left)).await?;
             let path = path.trim_end_matches('/');
             names.files.extend(more.files.iter().map(|file| format!("{path}/{file}")));
             names.capped |= more.capped;
         }
     }
-    names.files.truncate(LISTED);
+    names.capped |= names.files.len() > room;
+    names.files.truncate(room);
     Ok(names)
 }
 

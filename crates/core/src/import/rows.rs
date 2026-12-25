@@ -133,13 +133,15 @@ pub const PASSES: &str = "
     UNION SELECT json_quote(substr(key, 15)) FROM settings WHERE key GLOB 'agents:keeper:*'
     UNION SELECT json_quote(thread_id) FROM delegated_agents WHERE profile_id = 'mail-sort'";
 
-/// The salon of a council is a child here, of the conversation that started it. A model of Claude once had the name of
-/// its provider in front, which nobody lists any more.
+/// The salon of a council is a child here, of the conversation that started it, which may be a mochi's. A model of Claude
+/// once had the name of its provider in front, which nobody lists any more.
 pub const THREAD: &str = "
     SELECT json_object('id', id, 'projectId', project_id, 'councilId', debate_id, 'parentThreadId',
       coalesce(parent_thread_id, (SELECT parent_thread_id FROM debates WHERE debates.id = debate_id)),
       'parentIsBot', json(iif(EXISTS (SELECT 1 FROM threads AS parent
-        WHERE parent.id = threads.parent_thread_id AND parent.agent_session_id IS NOT NULL), 'true', 'false')),
+        WHERE parent.id = coalesce(threads.parent_thread_id,
+          (SELECT parent_thread_id FROM debates WHERE debates.id = threads.debate_id))
+        AND parent.agent_session_id IS NOT NULL), 'true', 'false')),
       'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source, 'titleState', json(title_state),
       'agentSessionId', agent_session_id, 'providerId', provider_id,
       'accountId', account_id,

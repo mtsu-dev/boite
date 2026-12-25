@@ -111,15 +111,24 @@ impl Family {
         self.doomed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether it comes from the leader by itself: it is the leader, in its group, or an app that the system opened for
+    /// it. The number of one that is gone can be somebody else's by now, its `heir`: that group is of the heir then, and
+    /// so are the apps that were opened since.
+    fn is_own(&self, process: &Process, heir: Option<&Process>, is_app: impl FnOnce() -> bool) -> bool {
+        heir.is_none() && (process.pid == self.leader || process.group == self.leader.as_raw_pid())
+            || process.parent == 1
+                && process.born >= self.born
+                && heir.is_none_or(|heir| process.born < heir.born)
+                && is_app()
+    }
+
     /// `spares`: without what belongs to no conversation, as far as it left the group.
     fn members(&self, Table(all): &Table, doomed: &[Doomed], spares: bool) -> Vec<Process> {
         let leader = self.leader.as_raw_pid();
-        // The number of a leader that is gone, and of its group, can be somebody else's by now.
-        let reused = all.iter().any(|process| process.pid == self.leader && process.born != self.born);
+        let heir = all.iter().find(|process| process.pid == self.leader && process.born != self.born);
         let is_ours = |process: &Process| {
-            !reused && (process.pid == self.leader || process.group == leader)
-                || doomed.iter().any(|one| one.is(process))
-                || process.parent == 1 && process.born >= self.born && is_app_of(process.pid, self.leader)
+            doomed.iter().any(|one| one.is(process))
+                || self.is_own(process, heir, || is_app_of(process.pid, self.leader))
         };
         let enters = |process: &Process| !spares || process.group == leader || !is_shared(process.pid);
         let mut rest = all.clone();
@@ -217,4 +226,31 @@ fn grown(mut fresh: Vec<Process>, mut rest: Vec<Process>, enters: impl Fn(&Proce
     }
     found.retain(|process| !process.dead);
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_has_the_number_of_a_leader_that_is_gone_has_its_own_apps() {
+        let process = |pid, parent, born| Process {
+            pid: Pid::from_raw(pid).unwrap(),
+            parent,
+            group: pid,
+            busy: Duration::ZERO,
+            born,
+            dead: false,
+        };
+        let leader = process(7, 1, 10);
+        let family = Family { leader: leader.pid, born: leader.born, doomed: Mutex::default() };
+        let heir = process(7, 1, 20);
+        assert!(family.is_own(&leader, None, || false) && !family.is_own(&heir, Some(&heir), || false));
+        for (heir, born, is_own) in
+            [(None, 15, true), (None, 5, false), (Some(&heir), 15, true), (Some(&heir), 25, false)]
+        {
+            let app = process(8, 1, born);
+            assert_eq!(family.is_own(&app, heir, || true), is_own, "opened at {born}, {heir:?}");
+        }
+    }
 }
