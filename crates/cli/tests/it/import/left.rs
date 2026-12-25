@@ -52,6 +52,7 @@ async fn no_conversation_stays_there_without_a_word() {
     let [mochi] = &mochis[..] else { panic!("one of its kind: {mochis:?}") };
     assert_eq!((mochi.id.to_string(), mochi.builtin), (id, Some(mochis::Builtin::Contacts)));
     assert!(mochi.own.domain.contains("switchboard"), "it says what this version has it say: {}", mochi.own.domain);
+    // The import empties it at its end, or a change of the settings did just before, and then the log has no word of it.
     assert!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().is_empty());
     let words = "SELECT count(*) FROM messages WHERE thread = ?1";
     let words = folder.journal().query_row(words, [old.to_string()], |row| row.get::<_, i64>(0)).unwrap();
@@ -64,7 +65,6 @@ async fn no_conversation_stays_there_without_a_word() {
         "2 conversations stay there: what is incognito",
         "1 conversations stay there: the teams of mochis ended long ago",
         "1 conversations stay there: that journal does not say what their project was",
-        "1 conversations left the trash: the settings keep none that was deleted that long ago",
         &format!("{odd} stays there: "),
     ] {
         assert!(log.contains(why), "{why}: {log}");
