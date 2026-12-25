@@ -409,6 +409,7 @@ export class Connection {
     s.todos = {};
     s.resources = [];
     s.trace = [];
+    s.builds = [];
     this.ctx.accounts.proxyQuotas = null;
     this.ctx.workbench.tracedThreadId = null;
     this.principal = null;

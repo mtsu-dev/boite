@@ -15,6 +15,7 @@ use api::{
     MessageId, ThreadId,
     accounts::{Named, SignIn},
     composer::Queued,
+    core::CoreInfo,
     mcp::{self, SignInState},
     messages::Attachment,
     projects::{Project, SetCategory, SetCategoryParams},
@@ -35,7 +36,7 @@ impl App {
                 }
             }
             News::Said(thread, said) => self.store.said(thread, said),
-            News::Connected(machine) => self.connected(machine),
+            News::Connected(core) => self.connected(*core),
             News::Refused(reason) => self.store.problem = Some(reason),
             News::Done => {}
 
@@ -143,8 +144,8 @@ impl App {
     }
 
     /// Everything is asked again: the core is new, or was away.
-    fn connected(&mut self, machine: String) {
-        self.store.connected(machine);
+    fn connected(&mut self, core: CoreInfo) {
+        self.store.connected(core);
         self.composer.drafts.again();
         self.panel.again();
         self.drawer.again();

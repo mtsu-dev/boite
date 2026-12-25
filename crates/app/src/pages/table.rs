@@ -4,6 +4,7 @@ use super::Page;
 use crate::{
     app::{Order, View},
     form::{Field, Form},
+    store::Store,
     texts::Text,
 };
 use serde_json::Value;
@@ -35,6 +36,8 @@ pub struct Line {
     is_written: bool,
     /// The key of another that must be on, or chosen, for this one to do anything.
     needs: Option<&'static str>,
+    /// What the core must have for there to be this one at all.
+    feature: Option<&'static str>,
 }
 
 /// What a person sets it with. Values are written as JSON.
@@ -54,12 +57,16 @@ pub enum Control {
 }
 
 pub const fn line(key: &'static str, control: Control, name: Text, about: Option<Text>) -> Line {
-    Line { key, control, name, about, is_written: false, needs: None }
+    Line { key, control, name, about, is_written: false, needs: None, feature: None }
 }
 
 impl Line {
     pub const fn needs(self, key: &'static str) -> Self {
         Self { needs: Some(key), ..self }
+    }
+
+    pub const fn with(self, feature: &'static str) -> Self {
+        Self { feature: Some(feature), ..self }
     }
 
     pub const fn written(self) -> Self {
@@ -83,11 +90,12 @@ impl Card {
         let title = self.title.map_or("", |title| words.say(title));
         if let Tips::Title(about) = self.tips {
             form.explain(about.map(|about| ("", words.say(about))));
-            let lines = self.lines.iter().filter(|line| !line.is_written);
+            let store = form.view.store;
+            let lines = self.lines.iter().filter(|line| !line.is_written && line.is_there(store));
             form.explain(lines.filter_map(|line| Some((words.say(line.name), words.say(line.about?)))));
         }
         form.card(title, |form| {
-            for line in self.lines {
+            for line in self.lines.iter().filter(|line| line.is_there(form.view.store)) {
                 let top = form.ui.cursor();
                 form.part(line.name.0, line.is_of_use(&form.view), |form| {
                     line.show(form, matches!(self.tips, Tips::Each))
@@ -101,6 +109,10 @@ impl Card {
 }
 
 impl Line {
+    pub fn is_there(&self, store: &Store) -> bool {
+        self.feature.is_none_or(|feature| store.features.get(feature) == Some(&Value::Bool(true)))
+    }
+
     fn is_of_use(&self, view: &View) -> bool {
         self.needs.is_none_or(|key| !matches!(value(view, key), Value::Null | Value::Bool(false)))
     }

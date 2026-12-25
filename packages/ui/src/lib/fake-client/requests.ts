@@ -241,7 +241,7 @@ export function requestSetting(ctx: FakeContext, thread: Thread, turn: Turn, par
     const experiment = result.ok ? experimentalSettingRefusal(result.patch, ctx.core.version) : null;
     if (experiment !== null) return { ok: false, message: experiment.message, field: experiment.key };
     return result.ok ? { ok: true, patch: result.patch } : { ok: false, message: result.message, field: result.field };
-  }, open, ctx.clientPreferences, machine, ctx.core.version);
+  }, open, ctx.clientPreferences, machine, ctx.core.version, ctx.core.features?.fleet === true);
   if (!checked.ok) throw new RpcFailure({ code: RpcErrorCode.Refused, message: checked.message, data: checked.data });
   return { questionId: askSetting(ctx, thread, turn, checked.reason, checked.options, checked.setting), setting: checked.setting };
 }
@@ -457,7 +457,7 @@ export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
     },
     'agent.settings': async () => ({
       app: ctx.clientPreferences === null ? null : { language: ctx.clientPreferences.language, device: null, client: null },
-      settings: readSettings(ctx.settingsInForce(), ctx.clientPreferences, ctx.core.version),
+      settings: readSettings(ctx.settingsInForce(), ctx.clientPreferences, ctx.core.version, ctx.core.features?.fleet === true),
     }),
     'client.preferences': async (params) => {
       const checked = checkClientPreferences(params);

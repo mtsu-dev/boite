@@ -6,7 +6,7 @@ use super::{
     visits,
 };
 use crate::{
-    App,
+    App, builds,
     contacts::{copies, machines, mirror, relay, route, through},
     error::{Error, Result},
     mochis::afar::{self, here as guests, wire as steward},
@@ -144,6 +144,9 @@ operations! {
     SettingRead = "setting.read", there::Which => there::Stand, there::read;
     /// It changed there.
     SettingChanged = "setting.changed", there::Stand => Value, there::heard;
+
+    /// A build of this machine is to run there: the [stream](crate::builds) that carries it opens with the answer.
+    OpenBuilds = "builds.open", builds::Open => builds::Opened, builds::open;
 }
 
 fn unknown(operation: &str) -> Error {
@@ -161,6 +164,8 @@ pub struct Told {
 
 async fn sync(app: &'static App, from: Member, theirs: Roster) -> Result<Told> {
     theirs.check()?;
+    // A machine that starts begins with this, and what was told to the Boite before may be lost on it.
+    app.group.peers.lock().entry(from.card.core_id.clone()).or_default().builds = None;
     let roster = app.write(|tx| visits::absorb(tx, &from.card.core_id, &theirs))?;
     Ok(Told { left: roster.is_none(), roster })
 }

@@ -6,10 +6,11 @@
 
 use super::{
     apps, check, experiments, settings,
-    there::{self, Stand},
+    there::{self, BUILDS, Stand},
 };
 use crate::{
     asks::{self, Draw},
+    builds,
     error::{Error, Result, refuse},
     group::Member,
     mochis,
@@ -30,7 +31,7 @@ use std::sync::Arc;
 
 /// The settings an agent may read and ask about: the page and the card of each, and whether a person changes it only
 /// there, beside what it says of itself. No credential, no account and no browser profile: those are no agent's to read.
-const ASKABLE: [(&str, &str, &str, bool); 42] = [
+const ASKABLE: [(&str, &str, &str, bool); 43] = [
     ("asyncQuestions", "general", "conversations", false),
     ("shortAnswers", "general", "conversations", false),
     ("toolSummaries", "general", "conversations", false),
@@ -70,6 +71,7 @@ const ASKABLE: [(&str, &str, &str, bool); 42] = [
     ("discordPresence", "general", "discord-presence", false),
     ("groupThreads", "machines", "machines", false),
     ("groupBots", "machines", "machines", false),
+    ("groupBuilds", "machines", "machines", false),
     ("agentBotCreation", "general", "agents-alone", false),
     ("coordinationReach", "general", "agents-alone", false),
     ("contacts", "experiments", "contacts", true),
@@ -134,9 +136,10 @@ pub fn is_named(key: &str) -> bool {
     is_experiment || PAGES.contains(&key) || ASKABLE.iter().any(|(name, ..)| *name == key)
 }
 
-/// Those that this build has.
+/// Those that this build has and this machine can do.
 fn askable() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, bool)> {
-    ASKABLE.iter().filter(|(key, ..)| experiments::runs(key))
+    let has_fleet = builds::has_fleet();
+    ASKABLE.iter().filter(move |(key, ..)| experiments::runs(key) && (has_fleet || *key != BUILDS))
 }
 
 fn values(settings: &impl Serialize) -> Result<Map<String, Value>> {
@@ -227,6 +230,11 @@ fn change(
         (Some(&(key, page, section, sensitive)), _) => {
             if let Some(why) = experiments::lacks(key) {
                 return no(why, json!({ "field": "key", "key": key, "reason": "experiment-off" }));
+            }
+            // Another machine said so of itself.
+            if key == BUILDS && there.is_none() && !builds::has_fleet() {
+                let why = "this machine has no fleet, so it cannot run the builds of other machines";
+                return no(why.into(), json!({ "field": "key", "key": key }));
             }
             let read = check::read(&Map::from_iter([(key.into(), wanted)]));
             let wanted =
@@ -336,7 +344,9 @@ pub fn changed(tx: &mut Tx) -> Result<()> {
     close(tx, |setting| {
         let SettingAsk::Change { key, machine: None, .. } = setting else { return None };
         let name = named(key);
-        askable().any(|(key, ..)| *key == name).then(|| value(&values, &name))
+        // A card stays right when the fleet went since.
+        let is_one = ASKABLE.iter().any(|(key, ..)| *key == name) && experiments::runs(&name);
+        is_one.then(|| value(&values, &name))
     })
 }
 

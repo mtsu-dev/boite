@@ -26,6 +26,7 @@ export const fr: Translation = {
       'jobs-unavailable': "Windows n'a pas pu regrouper les processus ici : seuls ceux que la conversation lance directement sont vus, et un processus très court peut échapper.",
       children: 'Sur ce système, seuls les programmes que la conversation lance elle-même sont listés, pas ceux que ces programmes lancent à leur tour.',
     },
+    build: { waits: 'en attente', machine: 'Machine', failed: 'Échec' },
     runs: '{count} lancements',
     runsTitle: 'La même commande a fini de la même façon {count} fois ; le dernier lancement est affiché.',
   }

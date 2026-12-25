@@ -143,7 +143,7 @@ export async function markThreadOpened(client: Client, thread: Thread, newest: (
 /** The workbench trace belongs to the thread on screen. */
 export function showThreadTrace(ctx: StoreContext, threadId: ThreadId, refresh: boolean): void {
   const { store, workbench } = ctx;
-  if (workbench.tracedThreadId !== threadId) store.trace = [];
+  if (workbench.tracedThreadId !== threadId) { store.trace = []; store.builds = []; }
   else if (refresh && store.traceWatched) void store.refreshTrace();
   workbench.tracedThreadId = threadId;
 }

@@ -55,6 +55,7 @@ function surroundings(dataDir: string): void {
     BOITE_ECHO: '1',
     BOITE_HOST_AGENTS: '0',
     BOITE_TAILNET: '0',
+    BOITE_FLEET_LINK: '',
     BOITE_TERMINAL_SHELL: '/bin/sh',
   });
 }

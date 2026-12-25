@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import type { ProcessRecord, TraceCapability } from '@boite/contracts';
+import type { FleetRun, ProcessRecord, TraceCapability } from '@boite/contracts';
 import { setLocaleSetting } from '../lib/i18n.svelte';
 import { processRuns } from '../lib/trace-runs';
 import TraceTable from './TraceTable.svelte';
@@ -55,4 +55,21 @@ test('the expanded row gives a path line only when the program was started by a 
   flushSync();
   const paths = [...document.querySelectorAll('[data-testid="trace-row"]')].map(row => row.querySelector('.path')?.textContent ?? null);
   expect(paths).toEqual(['/usr/bin/python3', null]);
+});
+
+test('a build of the group is one row: its command, its machine or what it waits for, and its CPU time once it ended', () => {
+  const now = Math.round(Date.now() / 1000);
+  const build = (run: string, change: Partial<FleetRun>): FleetRun => ({ run, state: 'runs', cmd: 'cargo test', box: 'Studio', asked: now - 30, began: now - 20, secs: null, cpu: null, note: '', ...change });
+  const builds = [
+    build('b-4', { state: 'waits', box: null, began: null, note: 'Studio is busy' }), build('b-3', {}),
+    build('b-2', { state: 'ok', secs: 214, cpu: 2890 }), build('b-1', { state: 'exit 101', secs: 4, cpu: 3 })
+  ];
+  mounted = mount(TraceTable, { target: document.body, props: { records: [], builds, capability: linux } });
+  flushSync();
+  expect(document.querySelector('[data-testid="trace-empty"]')).toBeNull();
+  const rows = [...document.querySelectorAll('[data-testid="trace-build"]')];
+  const text = (row: Element, what: string) => row.querySelector(what)?.textContent?.trim() ?? null;
+  expect(rows.map(row => [text(row, '.status'), text(row, '.line')])).toEqual([['waiting', 'Studio is busy'], ['live', null], ['Finished', null], ['Exit 101', null]]);
+  expect(rows.map(row => row.querySelector('.status')!.classList.contains('failed'))).toEqual([false, false, false, true]);
+  expect(rows.map(row => row.querySelectorAll('.metrics > span').length)).toEqual([1, 2, 3, 3]);
 });

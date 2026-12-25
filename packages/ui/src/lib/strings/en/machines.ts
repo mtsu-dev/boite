@@ -67,6 +67,9 @@ export const strings = {
     groupThreadsHint: 'Agents on the other machines of the group may start conversations on this machine, in its projects, on their own agent (boite thread new --machine), and add its folders as projects (boite projects add --machine). Off by default.',
     /** The line under each switch in a machine's menu; the request card an agent sends keeps the full hint. */
     groupThreadsBrief: 'Their agents may start conversations and add projects here.',
+    groupBuilds: 'Builds between machines',
+    groupBuildsBrief: "Machines with this on run each other's commands, in folders of their own.",
+    groupBuildsHint: 'Machines of the group with this on run commands for each other, such as builds and tests: agents on the others may use this machine, and agents here may send the files of their checkout to the others. Each command runs in a folder of its own, and what it changes stays there. Turning this off ends both. Off by default.',
     groupBots: 'Mochis from other machines',
     groupBotsBrief: "Their personal mochis can use all active projects here except drafts.",
     groupBotsHint: "Personal mochis on other machines in this group can list, read and steer conversations in every active project except drafts. They can answer questions. Only you can approve tools, delete conversations or change this machine's settings. Turning this off cuts access immediately. Off by default.",

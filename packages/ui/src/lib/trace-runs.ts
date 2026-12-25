@@ -1,4 +1,4 @@
-import type { ProcessRecord } from '@boite/contracts';
+import type { FleetRun, ProcessRecord } from '@boite/contracts';
 
 /** One row of a thread's processes: a record, and how many runs of the same command it stands for. */
 export interface ProcessRun { record: ProcessRecord; count: number }
@@ -25,3 +25,6 @@ export function processRuns(records: readonly ProcessRecord[]): ProcessRun[] {
   }
   return runs;
 }
+
+/** Whether a build of the group ended. It `waits` and `runs` until then. */
+export const buildEnded = (run: FleetRun) => run.state !== 'waits' && run.state !== 'runs';

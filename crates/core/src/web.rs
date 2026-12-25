@@ -6,7 +6,7 @@ mod proxy;
 
 pub use files::{Heard, begin, download, fetch, follow, onward};
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
 use files::rest;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -225,6 +225,28 @@ async fn ask(
     let (mut server, connection) = http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(connection);
     Ok(server.send_request(request.map(Full::<Bytes>::from)).await?)
+}
+
+/// A connection to another machine of the owner that is no HTTP any more once that one agreed. If it does not, the error
+/// is what it says.
+pub async fn become_stream(request: Request<Vec<u8>>, limit: Duration) -> Result<Stream> {
+    let opened = timeout(limit, async {
+        let (request, to) = bare(request)?;
+        let stream = connect(&to, None).await?;
+        let (mut server, connection) = http1::handshake(TokioIo::new(stream)).await?;
+        tokio::spawn(connection.with_upgrades());
+        let mut answer = server.send_request(request.map(Full::<Bytes>::from)).await?;
+        if answer.status() == StatusCode::SWITCHING_PROTOCOLS {
+            return Ok(Box::new(TokioIo::new(hyper::upgrade::on(&mut answer).await?)) as Stream);
+        }
+        let status = answer.status();
+        let body =
+            Limited::new(answer.body_mut(), 4096).collect().await.map(|body| body.to_bytes()).unwrap_or_default();
+        let said = serde_json::from_slice::<serde_json::Value>(&body).ok();
+        let said = said.and_then(|said| Some(said.get("error")?.as_str()?.to_string()));
+        bail!("{}", said.unwrap_or_else(|| status.to_string()))
+    });
+    opened.await.map_err(|late| anyhow!(late).context("it took too long")).flatten()
 }
 
 /// Mozilla's authorities, and those this machine trusts, read from its disk the first time. A new Windows has few: it

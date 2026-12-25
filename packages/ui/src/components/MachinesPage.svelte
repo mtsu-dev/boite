@@ -40,8 +40,8 @@
    * The switches a machine of a group holds for itself: whether the agents of
    * the other machines may start threads there (`groupThreads`), and whether
    * their bots may look after the projects their owner entrusted to them
-   * there (`groupBots`). Drawn for a
-   * member this client owns and reaches, once the group has another machine.
+   * there (`groupBots`), and whether their agents may run builds there
+   * (`groupBuilds`, for a machine with a fleet). Drawn for a member this client owns and reaches, once the group has another machine.
    */
   function groupThreadsShown(machine: Machine, owner: Store, coreId: string | undefined): boolean {
     const store = machine.store;
@@ -230,7 +230,8 @@
     const locked = lockedBy(machine.store.policy, 'network.groups') !== null;
     const items: MenuItem[] = shared ? [
       { id: 'threads', label: strings.machines.groupThreads, hint: strings.machines.groupThreadsBrief, checked: settings?.groupThreads === true, disabled: locked, testid: 'machine-group-threads-switch' },
-      { id: 'bots', label: strings.machines.groupBots, hint: strings.machines.groupBotsBrief, checked: settings?.groupBots === true, disabled: locked, testid: 'machine-group-bots-switch' }
+      { id: 'bots', label: strings.machines.groupBots, hint: strings.machines.groupBotsBrief, checked: settings?.groupBots === true, disabled: locked, testid: 'machine-group-bots-switch' },
+      ...(machine.store.core?.features?.fleet ? [{ id: 'builds', label: strings.machines.groupBuilds, hint: strings.machines.groupBuildsBrief, checked: settings?.groupBuilds === true, disabled: locked, testid: 'machine-group-builds-switch' }] : [])
     ] : [];
     if (machine.store !== primary) items.push(...(items.length ? [separator()] : []), { id: 'remove', label: strings.machines.remove, glyph: Trash2, danger: true, testid: 'machine-remove' });
     return items;
@@ -240,6 +241,7 @@
     const settings = machine.store.settings;
     if (id === 'threads') void machine.store.saveSettings({ groupThreads: settings?.groupThreads !== true });
     else if (id === 'bots') void machine.store.saveSettings({ groupBots: settings?.groupBots !== true });
+    else if (id === 'builds') void machine.store.saveSettings({ groupBuilds: settings?.groupBuilds !== true });
     else if (id === 'remove') void removeMachine(machine, owner);
   }
 

@@ -1,4 +1,5 @@
 import { agentDefaultsToWrite, browserUserAgentIsWhole, contactsDefaultToWrite, checkSettingsPatch, defaultSettings, experimentalSettingRefusal, followedPatch, holdExperimentalSettings, keepLaterFavorites, keepStoredExperimentalSettings, readSettings, withBoiteInstruction, MACHINE_SETTINGS, subscriptionProxyOf, type AdminPolicy, type ProviderDescriptor, type Settings, type SubscriptionProxy } from '@boite/contracts';
+import { HAS_FLEET } from './builds.ts';
 import type { Core } from './core.ts';
 import { writesTitles } from './drivers/index.ts';
 import { invalidParams, refused } from './errors.ts';
@@ -218,7 +219,7 @@ export class SettingsStore {
   #withoutHeld(saved: Settings, patch: Partial<Settings>): Partial<Settings> {
     const held = this.#core.policy.lockedSettings(saved);
     const kept = { ...patch };
-    for (const key of ['listenOnLan', 'autoInstallUpdates', 'autoUpdateHarnesses', 'groupThreads', 'groupBots'] as const) {
+    for (const key of ['listenOnLan', 'autoInstallUpdates', 'autoUpdateHarnesses', 'groupThreads', 'groupBots', 'groupBuilds'] as const) {
       if (key in held) Reflect.deleteProperty(kept, key);
     }
     const proxy = kept.subscriptionProxy;
@@ -276,7 +277,7 @@ export function registerSettingsMethods(core: Core): void {
     const followed = followedPatch(core.settings.unheld(), patch);
     return Object.keys(followed).length === 0 ? core.settings.get() : core.settings.set(followed, undefined, true);
   });
-  core.router.register('agent.settings', () => ({ app: core.clients.app(), settings: readSettings(core.settings.get(), core.clients.current(), core.version) }));
+  core.router.register('agent.settings', () => ({ app: core.clients.app(), settings: readSettings(core.settings.get(), core.clients.current(), core.version, HAS_FLEET) }));
   core.router.register('client.preferences', (params, ctx) => {
     core.clients.report(ctx.connection, params);
     return { ok: true, desktop: core.clients.desktopExperiments(), desktopChosen: core.clients.desktopChosen() } as const;

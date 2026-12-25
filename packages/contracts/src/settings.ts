@@ -354,6 +354,13 @@ export interface Settings {
    */
   groupBots?: boolean;
   /**
+   * This machine and the others of its group that have it on run each other's
+   * builds, through their fleets, each in a folder of its own. Turned off,
+   * nothing comes or goes, and every open stream ends at once. Only a machine
+   * with a fleet can. Each machine decides for itself. Missing reads as off.
+   */
+  groupBuilds?: boolean;
+  /**
    * While this machine follows its group's settings home, what it keeps for
    * itself (`SyncKey`): each entry was changed here and the copy skips it.
    * Missing or empty: everything synced follows. Clients write it; the core

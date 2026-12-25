@@ -148,6 +148,9 @@ impl Core {
             .env("BOITE_BOITEOS_GUIDE", "")
             // And neither is a command that somebody else wants run as root.
             .env("BOITE_ROOT_REQUESTS", "0")
+            // The builds of a developer are none of theirs either, nor is the list of who takes them.
+            .env("BOITE_FLEET_LINK", "")
+            .env_remove("XDG_CONFIG_HOME")
             // What a test leaves as it fails is gone soon after, and not in an hour.
             .env("BOITE_HOST_ALONE", "30")
             // How much of the disk is free here says nothing.
@@ -395,7 +398,7 @@ pub fn memory(pid: u32) -> usize {
 }
 
 /// A line on a process. On Windows it has all there is to know, elsewhere what is asked for.
-fn told(pid: u32, what: &str) -> String {
+pub fn told(pid: u32, what: &str) -> String {
     let (program, args) = match cfg!(windows) {
         true => ("tasklist", ["/nh".into(), "/fi".into(), format!("pid eq {pid}")]),
         false => ("ps", [what.into(), "-p".into(), pid.to_string()]),

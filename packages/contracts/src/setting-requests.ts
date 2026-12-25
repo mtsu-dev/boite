@@ -141,6 +141,7 @@ export const REQUESTABLE_SETTINGS = {
   discordPresence: { page: 'general', section: 'discord-presence', sensitive: false },
   groupThreads: { page: 'machines', section: 'machines', sensitive: false },
   groupBots: { page: 'machines', section: 'machines', sensitive: false },
+  groupBuilds: { page: 'machines', section: 'machines', sensitive: false },
   agentBotCreation: { page: 'general', section: AGENTS_ALONE_SECTION, sensitive: false },
   coordinationReach: { page: 'general', section: AGENTS_ALONE_SECTION, sensitive: false },
   // It opens this machine to other people's Boites: the card opens the page, where the switch sits beside its explanation.
@@ -159,7 +160,7 @@ export function isRequestableSetting(key: unknown): key is RequestableSetting {
  * (`boite settings request <key> <value> --machine <name>`): what that machine
  * lets the others do there. Apply writes it on that machine.
  */
-export const MACHINE_SETTINGS = ['groupThreads', 'groupBots'] as const satisfies readonly RequestableSetting[];
+export const MACHINE_SETTINGS = ['groupThreads', 'groupBots', 'groupBuilds'] as const satisfies readonly RequestableSetting[];
 export type MachineSetting = (typeof MACHINE_SETTINGS)[number];
 
 export function isMachineSetting(key: unknown): key is MachineSetting {
@@ -323,6 +324,7 @@ const MISSING: Partial<Record<RequestableSetting, unknown>> = {
   discordPresence: false,
   groupThreads: false,
   groupBots: false,
+  groupBuilds: false,
   agentBotCreation: 'ask',
   coordinationReach: 'project',
   contacts: false,
@@ -357,9 +359,10 @@ function experimentPlace(id: ExperimentId): SettingPlace {
   return { page: 'experiments', section: id, sensitive: false };
 }
 
-/** The requestable keys visible on a machine's build, before any app reports. */
-function machineSettingKeys(version?: string): RequestableSetting[] {
+/** The requestable keys visible on a machine's build, before any app reports. Without a fleet it has no `groupBuilds`. */
+function machineSettingKeys(version?: string, fleet = true): RequestableSetting[] {
   return REQUESTABLE_SETTING_KEYS.filter(key => {
+    if (key === 'groupBuilds' && !fleet) return false;
     const id = experimentOfSetting(key);
     return id === null || version === undefined || featureRuns(id, version);
   });
@@ -370,9 +373,9 @@ function appExperimentIds(version?: string): ExperimentId[] {
 }
 
 /** Every readable setting, an app's experiments after the core's settings once an app reported them. */
-export function readSettings(settings: Settings, client: ClientPreferences | null = null, version?: string): SettingReading[] {
+export function readSettings(settings: Settings, client: ClientPreferences | null = null, version?: string, fleet = true): SettingReading[] {
   const labelled = (key: RequestableKey): { label?: string } => (client?.labels[key] === undefined ? {} : { label: client.labels[key] });
-  const core: SettingReading[] = machineSettingKeys(version).map(key => ({ key, value: effectiveSetting(settings, key), ...REQUESTABLE_SETTINGS[key], ...labelled(key) }));
+  const core: SettingReading[] = machineSettingKeys(version, fleet).map(key => ({ key, value: effectiveSetting(settings, key), ...REQUESTABLE_SETTINGS[key], ...labelled(key) }));
   if (client === null) return core;
   // With the build's version, only the switches that build shows: a finished feature or one a Release lacks is not a setting.
   return [...core, ...appExperimentIds(version).map(id => {
@@ -408,9 +411,9 @@ export type SettingNormalizer = (patch: Partial<Settings>) => { ok: true; patch:
  * `normalize` is the store's own validation; `open` lists the change cards
  * the thread already has open, one per key and machine at most. For a card
  * about another machine, `machine` names it and `settings` holds the value
- * that machine reported for the key.
+ * that machine reported for the key. `fleet` is whether this machine has one.
  */
-export function checkSettingRequest(params: SettingRequestParams, settings: Settings, normalize: SettingNormalizer, open: readonly SettingCardAsk[], client: ClientPreferences | null = null, machine: SettingMachine | null = null, version?: string): SettingRequestCheck {
+export function checkSettingRequest(params: SettingRequestParams, settings: Settings, normalize: SettingNormalizer, open: readonly SettingCardAsk[], client: ClientPreferences | null = null, machine: SettingMachine | null = null, version?: string, fleet = true): SettingRequestCheck {
   const reason = typeof params.reason === 'string' ? params.reason.trim() : '';
   if (reason.length === 0 || reason.length > SETTING_REASON_MAX) return { ok: false, message: `reason must hold 1 to ${SETTING_REASON_MAX} characters`, data: { field: 'reason' } };
   const hasKey = params.key !== undefined;
@@ -434,7 +437,7 @@ export function checkSettingRequest(params: SettingRequestParams, settings: Sett
   }
   const experiment = typeof key === 'string' ? experimentOf(key) : null;
   if (!isRequestableSetting(key) && experiment === null) {
-    const keys = [...machineSettingKeys(version), ...appExperimentIds(version).map(id => `experiment.${id}`)];
+    const keys = [...machineSettingKeys(version, fleet), ...appExperimentIds(version).map(id => `experiment.${id}`)];
     return { ok: false, message: `${String(key)} is not a setting an agent may ask about; the keys are ${keys.join(', ')}`, data: { field: 'key', expected: keys } };
   }
   if (value === undefined) return { ok: false, message: 'a change needs a value', data: { field: 'value' } };
@@ -452,6 +455,7 @@ export function checkSettingRequest(params: SettingRequestParams, settings: Sett
     const id = experimentOfSetting(key as RequestableSetting);
     const unavailable = id === null || version === undefined ? null : experimentStartRefusal(id, version);
     if (unavailable !== null) return { ok: false, message: unavailable, data: { field: 'key', key, reason: 'experiment-off' } };
+    if (key === 'groupBuilds' && machine === null && !fleet) return { ok: false, message: 'this machine has no fleet, so it cannot run the builds of other machines', data: { field: 'key', key } };
     const normalized = normalize({ [key]: value } as Partial<Settings>);
     if (!normalized.ok) return { ok: false, message: normalized.message, data: { field: 'value', setting: normalized.field } };
     proposed = normalized.patch[key as RequestableSetting] ?? null;

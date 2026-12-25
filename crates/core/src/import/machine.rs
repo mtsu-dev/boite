@@ -37,13 +37,14 @@ use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::BTreeMap, ffi::OsStr, fs, path::Path, time::Duration};
 
 /// The settings that stay off.
-const HELD: [&str; 11] = [
+const HELD: [&str; 12] = [
     "listenOnLan",
     "publicUrl",
     "remoteAccess",
     "contacts",
     "groupThreads",
     "groupBots",
+    "groupBuilds",
     "coordinationReach",
     "deviceStream",
     "discordPresence",

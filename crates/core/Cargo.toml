@@ -46,5 +46,8 @@ yawc.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
 zstd.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

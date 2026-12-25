@@ -369,7 +369,7 @@ export class PolicyStore {
     if (app !== undefined) locked.autoInstallUpdates = app === 'auto';
     const agents = values.updates?.agents;
     if (agents !== undefined) locked.autoUpdateHarnesses = agents === 'auto';
-    if (values.network?.groups === false) { locked.groupThreads = false; locked.groupBots = false; }
+    if (values.network?.groups === false) { locked.groupThreads = false; locked.groupBots = false; locked.groupBuilds = false; }
     const proxy = settings.subscriptionProxy;
     if (proxy?.enabled && gatewayBlockOf(values, proxy.baseUrl) !== null) locked.subscriptionProxy = { ...proxy, enabled: false };
     return locked;
@@ -379,7 +379,7 @@ export class PolicyStore {
   settingsRefusal(patch: Partial<Settings>, current: Settings): RpcFailure | null {
     const locked = this.lockedSettings({ ...current, ...patch });
     const keyOf: Partial<Record<keyof Settings, PolicyKey>> = {
-      listenOnLan: 'network.lan', autoInstallUpdates: 'updates.app', autoUpdateHarnesses: 'updates.agents', groupThreads: 'network.groups', groupBots: 'network.groups',
+      listenOnLan: 'network.lan', autoInstallUpdates: 'updates.app', autoUpdateHarnesses: 'updates.agents', groupThreads: 'network.groups', groupBots: 'network.groups', groupBuilds: 'network.groups',
     };
     for (const [setting, key] of Object.entries(keyOf) as [keyof Settings, PolicyKey][]) {
       if (!(setting in patch) || !(setting in locked)) continue;

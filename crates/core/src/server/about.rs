@@ -1,7 +1,7 @@
 //! What this core says of itself.
 
 use super::{Body, Server, reply, who::elsewhere};
-use crate::{App, Caller, update, words};
+use crate::{App, Caller, builds, update, words};
 use api::{
     PROTOCOL, Time,
     core::{CoreInfo, Endpoint, Principal, Welcome},
@@ -107,6 +107,10 @@ impl Server {
         let mut core = CoreInfo { now: Time::now(), ..self.info.clone() };
         if let Some(address) = self.app.reach.address() {
             core.endpoint.host = address.to_string();
+        }
+        // It can come while the core runs.
+        if builds::has_fleet() {
+            core.features.insert("fleet".into(), true.into());
         }
         Welcome { core, principal, thread_id, session: None, device: None }
     }

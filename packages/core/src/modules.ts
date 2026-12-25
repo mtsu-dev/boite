@@ -30,6 +30,7 @@ import { registerPolicy } from './policy-gate.ts';
 import { registerSubscriptionProxy } from './subscription-proxy.ts';
 import { registerGatewayMove } from './gateway-move.ts';
 import { registerThreadMethods } from './threads/rpc.ts';
+import { registerBuildsMethods } from './builds.ts';
 import { registerTraceMethods } from './trace.ts';
 import { registerUsageMethods } from './usage.ts';
 import { registerPushMethods } from './push.ts';
@@ -176,6 +177,7 @@ export function registerModules(core: Core): void {
   registerThreadMethods(core, probe);
   registerSchedulerMethods(core);
   registerTraceMethods(core);
+  registerBuildsMethods(core);
   registerUsageMethods(core);
   registerSettingsMethods(core);
   registerStateMethods(core);
