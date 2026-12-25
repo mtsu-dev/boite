@@ -747,8 +747,25 @@ goes back as one letter, `council:<id>:<round>`.
 Every agent, terminal and command is a child of the host (`host/src/server.rs`),
 a process apart that has one thread and no journal.
 
-- On Linux and macOS a child leads a process group, on Windows it is in a job
-  object. All of it ends together, and what a turn left running ends with it.
+- On Linux and macOS a child leads a session of its own, on Windows it is in a
+  job object. A child that is told to end takes all that comes from it along
+  (`Group::finish`): it is asked first and has two seconds, and who that is was
+  written down before anybody left. The input of an agent that closes counts as
+  told.
+- What was left running on purpose goes on, as it would without Boite: on Linux
+  and macOS what has a session of its own and no parent any more (`nohup ... &`
+  in the shell of an agent, a daemon). `Spec::left` says the rest for a child that
+  ends by itself: with an agent goes what is in its group, a terminal, a sign-in, a
+  check and a program of a hidden desktop leave all of it, and a command of
+  the composer is over once nothing holds its output. The host ends what is left
+  in those groups when it ends (`Host::left`). A job that a person left in a shell
+  (`npm run dev &`, then `exit`) has a group of its own and outlives Boite too, as
+  it would any terminal; on Windows nothing outlives the host.
+- A child finds what the terminal of a person would give it (`host::begin`,
+  `lead`): as many open files as the system allows, no signal that is ignored, and
+  on Windows no window of the system once a program breaks. Nothing there starts
+  in a process group of its own: it would ignore Ctrl+C, and so would all that it
+  starts.
 - A core that a user service of systemd started asks for its host as a unit of
   its own, with the limits of that service: a service that stops ends all that
   is in it.
@@ -871,7 +888,13 @@ merges.
   next start, unless a conversation or a project is in it by then.
 
 - Git is run by `git.rs` alone: away from the hooks of the person, in English,
-  with `-z`, paths as bytes.
+  with `-z`, paths as bytes. One that is at its limit, or that nobody waits for
+  any more, is asked to end before it is killed (`command.rs` of the host): a
+  killed one leaves its locks in the person's repository. Windows knows no way
+  of asking, and `git worktree add` is killed everywhere, since it would take
+  apart what it has made for as long as that takes. The next core takes back
+  what such a one leaves, with its locks on a branch of ours
+  (`worktrees/undo.rs`).
 - A checkpoint is two trees in the repository's own object store, made with an
   index of ours in `<git dir>/boite`. The person's index, branches and stash are
   never touched. `refs/boite/turns/<conversation>` keeps the trees from `gc`.
@@ -1475,6 +1498,8 @@ one file at a time. It should look like one person wrote it on a good day.
   what the next line does.
 - One way to do each thing. Before adding a second, change the first.
   What is done to a text (one line, a cut, a list that fits) is in `words.rs`.
+  JSON of another program is read with `api::json::read`, which takes what
+  JavaScript does: half of a character where a text was cut, a byte order mark.
 
 **Keep it small**
 

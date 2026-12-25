@@ -229,7 +229,7 @@ async fn greet(
     }
     let unknown = || (close::UNAUTHORIZED, "The first message has to be a hello.".to_string(), None);
     let frame = timeout(HELLO, from.next()).await.ok().flatten().filter(|frame| frame.payload().len() <= LARGEST_HELLO);
-    let mut hello: Value = frame.and_then(|frame| serde_json::from_slice(frame.payload()).ok()).ok_or_else(unknown)?;
+    let mut hello: Value = frame.and_then(|frame| api::json::read(frame.payload()).ok()).ok_or_else(unknown)?;
     if hello["method"] != "hello" || hello["id"].is_null() {
         return Err(unknown());
     }

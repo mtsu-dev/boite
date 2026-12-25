@@ -77,7 +77,8 @@ export class WsClient implements ObservableClient {
   #opening: Promise<CoreInfo> | null = null;
   /** The check of an explicit open (`resume`), asked before each hello of the socket opening and of its retries until one is ready. */
   #admit: (() => boolean) | undefined;
-  #cancelOpen: (() => void) | null = null;
+  /** Ends the attempt out: failed, or with `next`, what waits on it waits on that attempt instead. */
+  #cancelOpen: ((next?: Promise<CoreInfo>) => void) | null = null;
   /** Remote sockets request sliced answers and race the old link on resume. */
   #remote: boolean;
   #lastFrameAt = Date.now();
@@ -219,11 +220,16 @@ export class WsClient implements ObservableClient {
     }
     if (this.#retryTimer !== null) clearTimeout(this.#retryTimer);
     this.#retryTimer = null;
+    // Kept from the teardown, which would fail whoever is connecting this machine, though the new socket is on its way.
+    const handOver = this.#cancelOpen;
+    this.#cancelOpen = null;
     this.#teardown('connection resumed; check the conversation before resending', true);
     // The failures before the page went away say nothing of the network it came back to:
     // the new socket gets the first deadline and backoff, not the 30 s and 10 s they climbed to.
     this.#attempt = 0;
-    await this.#startOpen(admit);
+    const opening = this.#startOpen(admit);
+    handOver?.(opening);
+    await opening;
   }
 
   /**
@@ -463,7 +469,8 @@ export class WsClient implements ObservableClient {
         closeQuietly(socket);
         if (candidate !== null) this.#dropPending(message, false, candidate.pending);
       };
-      if (candidate === null) this.#cancelOpen = () => fail('connection replaced');
+      // Resolved with `next` first, the failure after it changes nothing but this attempt's own end.
+      if (candidate === null) this.#cancelOpen = (next) => { if (next) resolve(next); fail('connection replaced'); };
       else candidate.cancel = () => dropAside('connection replaced');
 
       socket.onmessage = (event) => {

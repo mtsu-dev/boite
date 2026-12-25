@@ -173,6 +173,21 @@ pub struct Spec {
     /// Whose agent this is or works for, which is then held to the [`Bounds`]. Any other child is one that a person
     /// started to see.
     pub agent: Option<String>,
+    /// What becomes of what it left running.
+    #[serde(default)]
+    pub left: Left,
+}
+
+/// What becomes of what a child left running, once it ended by itself. All of it ends with one that is told to end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Left {
+    /// It ends too, as far as it stayed in the group of the child.
+    #[default]
+    Ends,
+    /// It goes on, as what a person started in a terminal does.
+    GoesOn,
+    /// It goes on, and the child is over only once all of it let go of its output.
+    IsWaitedFor,
 }
 
 /// Of a terminal, in characters.

@@ -317,6 +317,7 @@ async fn serve(app: &'static App, id: TerminalId, mut child: Child, asks: &mut U
                 Output::Errors(bytes) => fresh.extend_from_slice(&bytes),
                 Output::Exited(exit) => {
                     print(app, id, &(mask.over(known, text(&mut fresh)) + &mask.rest(known)), end);
+                    child.forget();
                     return exit.code;
                 }
                 Output::Lost(why) => {

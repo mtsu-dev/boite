@@ -316,7 +316,8 @@ async fn a_child_has_a_worktree_for_as_long_as_there_is_something_in_it() {
     assert_eq!((kept.state, kept.commits, kept.dirty), (FolderState::Kept, Some(0), Some(true)));
     assert!(Path::new(&kept.path).join("notes.txt").exists());
 
-    let idle = spawn_with(&core, parent, "nothing to do", own).await;
+    // Its agent is there for a moment after its turn, and Windows moves no folder that a program runs in.
+    let idle = spawn_with(&core, parent, "/linger 1000\nnothing to do", own).await;
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     let removed = |agents: Vec<Child>| agents.into_iter().nth(2).unwrap().worktree.unwrap();
     let gone = removed(wait(&core, parent).await.1);

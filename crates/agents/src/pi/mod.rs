@@ -266,7 +266,7 @@ impl Pi {
 
 impl Codec for Pi {
     fn line(&mut self, line: &str, out: &mut Out) {
-        let Ok(told) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(told) = api::json::read::<Value>(line) else { return };
         if told["type"] == "response" {
             let Some(to) = self.asked.remove(words(&told["id"])) else { return };
             let refused = || string(&told["error"]).unwrap_or(format!("pi refused {}", words(&told["command"])));

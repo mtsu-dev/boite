@@ -211,7 +211,7 @@ fn read(protocol: Protocol, file: impl Read, enough: impl Fn(&Past) -> bool) -> 
     let (mut file, mut line, mut past) = (BufReader::new(file), vec![], Past::default());
     let mut reader = protocol.past().expect("its files are read");
     while !enough(&past) && file.read_until(b'\n', &mut line)? > 0 {
-        if let Ok(line) = serde_json::from_slice(&line) {
+        if let Ok(line) = api::json::read(&line) {
             reader.line(&line, &mut past);
         }
         line.clear();

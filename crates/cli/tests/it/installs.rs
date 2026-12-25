@@ -110,7 +110,10 @@ async fn an_agent_is_installed_and_works_without_a_terminal() {
     let InstallState::Downloading { version, total_bytes, .. } = install(&core, "kept").await else { panic!() };
     assert_eq!((&*version, total_bytes), ("1.2.0", archive.len() as u64));
     let listing = core.hear::<providers::Updated>(|event| listed(&event.0, "kept")["available"] == true).await;
-    assert_eq!(listed(&listing.0, "kept")["enabled"], true);
+    let shown = listed(&listing.0, "kept");
+    assert_eq!(shown["enabled"], true);
+    let at = format!("kept/current/{RUN}").replace('/', std::path::MAIN_SEPARATOR_STR);
+    assert!(shown["executable"].as_str().unwrap().ends_with(&at), "{} as its system writes it", shown["executable"]);
     let done = installed(&mut core, "kept").await;
     assert!(matches!(&done, InstallState::Installed { version, available, .. } if version == available), "{done:?}");
     assert_eq!(internet.asked("far.test/kept"), [0, archive.len() as u64 / 2], "it goes on from where it was cut");

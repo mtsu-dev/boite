@@ -15,10 +15,18 @@ use agents::{Command, Event, Outcome};
 use api::{ThreadId, accounts::Account, logs::Level, messages::Part, threads::Thread};
 use serde_json::json;
 use std::time::Duration;
-use tokio::{select, sync::oneshot, time::timeout};
+use tokio::{
+    select,
+    sync::oneshot,
+    time::{sleep, timeout},
+};
 
 /// How long a summary may take.
 const PATIENCE: Duration = Duration::from_secs(300);
+/// What Claude Code says of an entry that the file of its session does not have.
+const UNWRITTEN: &str = "No message found with message.uuid";
+/// How long a busy machine may take to write one there, once it was said.
+const WRITES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
 /// Makes a copy, and has its conversation looked at again.
 pub async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwanted: oneshot::Receiver<()>) {
@@ -71,8 +79,26 @@ pub async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwa
     session::ring(app, id);
 }
 
-/// Has the agent compact a copy of a session. Its name is there as soon as it has one.
+/// Has the agent compact a copy of a session, once its file has all of it.
 async fn compacted(
+    app: &'static App,
+    id: ThreadId,
+    of: &Source,
+    from: &Point,
+    agent: &mut Option<Apart>,
+    name: &mut Option<String>,
+) -> Result<Made> {
+    for wait in WRITES {
+        match attempted(app, id, of, from, agent, name).await {
+            Err(error) if error.problem().message.contains(UNWRITTEN) => sleep(wait).await,
+            made => return made,
+        }
+    }
+    attempted(app, id, of, from, agent, name).await
+}
+
+/// Its name is there as soon as it has one.
+async fn attempted(
     app: &'static App,
     id: ThreadId,
     of: &Source,

@@ -12,7 +12,7 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     group::{Member, ask},
-    letters,
+    letters, moves,
     store::{Db, Document, Row, Tx},
     team::ends::LONGEST,
     turns, words, workflows,
@@ -213,7 +213,9 @@ fn take_in(tx: &mut Tx, from: &Member, report: Report) -> Result<()> {
         // What the others said may have waited for this one alone.
         turns::read_letters(tx, root)?;
     }
-    moved(tx, root)
+    moved(tx, root)?;
+    // A mochi goes to another machine once nobody works for it.
+    moves::rested(tx, root)
 }
 
 /// The questions that a child no longer asks need no answer.

@@ -1,15 +1,11 @@
 //! A Mac has one desktop for its person. An app of an agent opens there, behind the one in front.
 
-use super::processes::{processes, program, started_with};
-use crate::{
-    command::locate,
-    desktop::Way,
-    os::{real, unix::family},
-};
+use super::processes::{APP, processes, program, started_with};
+use crate::{command::locate, desktop::Way, os::real};
 use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use std::{
-    env, fs,
+    fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
     process, thread,
@@ -40,6 +36,9 @@ pub fn hold(_name: &str) -> Result<()> {
     bail!("only Windows has hidden desktops")
 }
 
+/// An app that shows there ends with who opened it.
+pub fn clear(_mark: &str) {}
+
 /// The program of an app: of `TextEdit`, of the path of its folder, or its own.
 pub fn app(name: &str) -> Option<String> {
     if name.contains(&format!(".app{INSIDE}")) {
@@ -66,8 +65,8 @@ pub fn app(name: &str) -> Option<String> {
 /// it to: `-n` for a copy beside that of the person, `-g` behind what they do, `-W` to end with it.
 pub fn run(_name: &str, app: &str, args: &[&str]) -> Result<i32> {
     let (folder, _) = app.split_once(INSIDE).context("only an app opens there")?;
-    // The host finds an app that has it, whoever its parent is.
-    let mark = format!("{}={}", family::MARK, env::var(family::MARK).unwrap_or_else(|_| process::id().to_string()));
+    // The host finds an app that has it, whoever its parent is: this process leads its group.
+    let mark = format!("{APP}={}", process::id());
     let mut open = Command::new("/usr/bin/open");
     open.args(["-n", "-g", "-W", "--env", &mark, "-a", folder]).kill_on_drop(true);
     if !args.is_empty() {

@@ -36,6 +36,16 @@ async fn what_an_element_shows_in_its_slots_is_read() {
     core.stop().await;
 }
 
+/// A script may cut a text in the middle of a character.
+#[tokio::test]
+async fn words_cut_in_the_middle_of_a_character_are_read() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = blank(&folder, &core).await;
+    assert_eq!(typed.say(&["eval", r"'cut \ud83d'"]).await, "cut \u{FFFD}");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_key_is_pressed_with_those_held_for_it() {
     let folder = Folder::new();

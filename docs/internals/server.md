@@ -602,9 +602,10 @@ whatever is left there. `OOMPolicy=continue` keeps the unit up when the kernel k
 one of its processes for memory: with systemd's default, `stop`, everything in it
 would end.
 
-Each child leads a session of its own. Ending it ends all that came from it, also
-what left its group with `setsid`: a variable that a child hands on, `BOITE_GROUP`,
-tells whose it is (`crates/host/src/os/unix/family.rs`).
+Each child leads a session of its own. Ending it ends its group and all that still
+has a parent in it, also in another session. What lost its parent there was left
+on purpose, such as a server started with `nohup` or `setsid`: it goes on until
+the unit of the host ends (`crates/host/src/os/unix/family.rs`).
 
 Under the TypeScript core the agents are in the group of the service unless its
 [keeper](keeper.md) holds them, and `SIGTERM` starts a

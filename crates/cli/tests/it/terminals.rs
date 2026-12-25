@@ -1,6 +1,6 @@
 //! The shells beside a conversation. They are those of this machine: Unix has at least `sh`, and Windows PowerShell.
 
-use crate::core::{Core, Folder, runs};
+use crate::core::{Core, Folder, runs, soon};
 use api::{
     ThreadId,
     messages::{Completed, Message, Part, ToolStatus},
@@ -8,6 +8,7 @@ use api::{
     threads::{Archive, ArchiveParams},
 };
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 /// What is typed into either: nothing of what it prints is in it, for a terminal shows both.
 struct Typed {
@@ -15,9 +16,14 @@ struct Typed {
     /// Prints more than comes in one piece.
     long: &'static str,
     kept: &'static str,
+    /// Runs until somebody ends it, and prints `runs` once it does.
+    endless: &'static str,
+    runs: &'static str,
     /// Prints the number of a process that hears of no polite end.
     deaf: &'static str,
     print_and_fail: &'static str,
+    /// Leaves something that runs and holds its output.
+    leaves: &'static str,
     /// Prints the conversation it is in.
     place: &'static str,
     /// The `one` a shell keeps among its commands.
@@ -29,10 +35,13 @@ const TYPED: Typed = Typed {
     keep: "kept=still; echo be''fore; stty size\r",
     long: "i=0; while [ $i -lt 400 ]; do echo line $i; i=$((i+1)); done; echo la''st\r",
     kept: "echo $kept there; stty size\r",
+    endless: "echo ru''ns; sleep 1000\r",
+    runs: "runs",
     // In the background, so that the wait is for its end and not for its output. The old bash of macOS takes a `!` with
     // no space after it for a line of its history.
     deaf: "(trap '' HUP TERM; sleep 1000) & echo pid=$! '.'\r",
     print_and_fail: "echo one; echo two >&2; exit 4",
+    leaves: "sleep 1000 &",
     place: "echo $BOITE_THREAD_ID$BOITE_AGENT_TOKEN",
     one: "echo o''ne",
 };
@@ -41,11 +50,18 @@ const TYPED: Typed = Typed {
     keep: "$kept = 'still'; \"be$('')fore\"; $s = $Host.UI.RawUI.WindowSize; \"$($s.Height) $($s.Width)\"\r",
     long: "1..400 | % { \"line $_\" }; \"la$('')st\"\r",
     kept: "\"$kept there\"; $s = $Host.UI.RawUI.WindowSize; \"$($s.Height) $($s.Width)\"\r",
+    // PowerShell gives up on a program that it only begins as Ctrl+C comes, and leaves it: ping itself says that it runs.
+    endless: "ping -t 127.0.0.1\r",
+    runs: "TTL=",
     deaf: "\"pid=$((Start-Process -PassThru -NoNewWindow ping '-n 1000 127.0.0.1').Id).\"\r",
     print_and_fail: "echo one; [Console]::Error.WriteLine('two'); exit 4",
+    leaves: "Start-Process -NoNewWindow ping '-n 1000 127.0.0.1'",
     place: "echo $env:BOITE_THREAD_ID$env:BOITE_AGENT_TOKEN",
     one: "echo o$('')ne",
 };
+
+/// What a shell prints once it waits for a command: PowerShell marks it.
+const PROMPT: &str = if cfg!(windows) { "\x1b]133;D" } else { "$ " };
 
 /// A core whose shells have nothing of the person who runs this.
 async fn start(folder: &Folder) -> Core {
@@ -107,6 +123,65 @@ async fn a_shell_outlives_its_core_with_its_screen() {
 }
 
 #[tokio::test]
+async fn ctrl_c_ends_what_runs_in_a_shell() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let shell = open(&core, thread, 80).await;
+    write(&core, shell.id, TYPED.endless).await;
+    until(&mut core, TYPED.runs).await;
+    write(&core, shell.id, "\x03").await;
+    // What is typed before the prompt is back goes with what was ended.
+    until(&mut core, PROMPT).await;
+    write(&core, shell.id, &format!("{}\r", TYPED.one)).await;
+    until(&mut core, "one").await;
+    core.stop().await;
+}
+
+/// As in any terminal: `npm run dev &`, then `exit`.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_a_person_left_in_the_background_goes_on() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let shell = open(&core, thread, 80).await;
+    // The second is in the group of the shell, which leaves with a signal to it. A space after each `!`, for macOS.
+    write(&core, shell.id, "sleep 1007 & echo pid=$! $(nohup sleep 1009 > /dev/null 2>&1 & echo $! ) '.'\r").await;
+    let text = until(&mut core, " .\r\n").await;
+    let mut pids = text.rsplit_once("pid=").unwrap().1.split(' ').map_while(|pid| pid.parse().ok());
+    let (job, inner) = (pids.next().unwrap(), pids.next().unwrap());
+    write(&core, shell.id, "exit 3\r").await;
+    let asked = Instant::now();
+    assert_eq!(core.hear::<terminals::Exited>(|_| true).await.exit_code, Some(3));
+    assert!(asked.elapsed() < Duration::from_secs(60), "nobody waits for what is left");
+    assert!(runs(job) && runs(inner));
+    core.stop().await;
+    assert!(runs(job), "the shell gave it a group of its own: it outlives Boite as well");
+    assert!(std::process::Command::new("kill").arg(job.to_string()).status().unwrap().success());
+    soon("what is in a group of Boite ends with it", async || !runs(inner)).await;
+}
+
+/// Its tab goes once the shell is gone. The fastest of three: the machine may be busy with other tests.
+#[tokio::test]
+async fn a_terminal_closes_at_once() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let mut waits = vec![];
+    for _ in 0..3 {
+        let shell = open(&core, thread, 80).await;
+        write(&core, shell.id, TYPED.endless).await;
+        until(&mut core, TYPED.runs).await;
+        let asked = Instant::now();
+        core.call::<terminals::Close>(TerminalParams { id: shell.id }).await;
+        waits.push(asked.elapsed());
+    }
+    assert!(waits.iter().min() < Some(&Duration::from_millis(1500)), "{waits:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_closed_terminal_takes_what_it_started_with_it() {
     let folder = Folder::new();
     let mut core = start(&folder).await;
@@ -162,8 +237,11 @@ async fn a_command_of_the_composer_becomes_a_message() {
     core.turn(thread_id, "hello").await;
 
     let printed = core.call::<terminals::Run>(run(TYPED.print_and_fail)).await;
-    let endless = core.call::<terminals::Run>(run("sleep 1000")).await;
+    // The shell is gone at once, and what it left prints until somebody stops it.
+    let endless = core.call::<terminals::Run>(run(TYPED.leaves)).await;
     core.hear::<Completed>(|event| event.message_id == printed.message_id).await;
+    let placed = core.call::<terminals::Run>(run(TYPED.place)).await;
+    core.hear::<Completed>(|event| event.message_id == placed.message_id).await;
     let stop = RunStopParams { thread_id, run_id: endless.run_id };
     assert!(core.call::<terminals::RunStop>(stop).await.stopped);
     core.hear::<Completed>(|event| event.message_id == endless.message_id).await;
@@ -173,17 +251,15 @@ async fn a_command_of_the_composer_becomes_a_message() {
         Part::Tool(tool) => tool,
         other => panic!("{other:?}"),
     };
-    let [.., first, second] = &*messages else { panic!("two messages") };
-    let (first, second) = (tool(first), tool(second));
+    // Each has its place once it ends.
+    let [.., first, second, third] = &*messages else { panic!("three messages") };
+    let (first, second, third) = (tool(first), tool(second), tool(third));
     let output = first.output.unwrap();
-    assert!(output.lines().eq(["one", "two"]) || output.lines().eq(["two", "one"]), "{output:?}");
+    // Of two pipes, either may be read first, and PowerShell writes the end of a line on its own.
+    assert!(["onetwo", "twoone"].contains(&&*output.split_whitespace().collect::<String>()), "{output:?}");
     assert_eq!((first.status, first.exit_code), (ToolStatus::Error, Some(4)));
-    assert_eq!((second.exit_code, second.user_run.unwrap().stopped.as_deref()), (None, Some("user")));
-
-    let placed = core.call::<terminals::Run>(run(TYPED.place)).await;
-    core.hear::<Completed>(|event| event.message_id == placed.message_id).await;
-    let said = tool(core.messages(thread_id).await.last().unwrap()).output.unwrap();
-    assert_eq!(said.trim(), thread_id.to_string(), "`boite` in it speaks of this conversation");
+    assert_eq!(second.output.unwrap().trim(), thread_id.to_string(), "`boite` in it speaks of this conversation");
+    assert_eq!((third.exit_code, third.user_run.unwrap().stopped.as_deref()), (None, Some("user")));
 
     for _ in 0..4 {
         core.call::<terminals::Run>(run("sleep 1000")).await;

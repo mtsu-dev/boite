@@ -227,12 +227,13 @@ async fn ask(
     Ok(server.send_request(request.map(Full::<Bytes>::from)).await?)
 }
 
-/// The authorities this machine trusts, read from its disk the first time.
+/// Mozilla's authorities, and those this machine trusts, read from its disk the first time. A new Windows has few: it
+/// fetches one when a program has it check a server that needs it, and this one checks them itself.
 #[expect(deprecated, reason = "it lacks post-quantum keys, and the other one takes a C toolchain")]
 async fn trust() -> Result<Arc<ClientConfig>> {
     static TRUST: OnceCell<Arc<ClientConfig>> = OnceCell::const_new();
     let read = || async {
-        let mut roots = RootCertStore::empty();
+        let mut roots: RootCertStore = webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
         roots.add_parsable_certificates(spawn_blocking(rustls_native_certs::load_native_certs).await?.certs);
         roots.add_parsable_certificates(proxy::added(env::var_os("NODE_EXTRA_CA_CERTS").as_deref()));
         let config = ClientConfig::builder_with_provider(ring::default_provider().into())

@@ -25,29 +25,46 @@ pub struct Trace {
     page: Page,
     revision: u64,
     known: Option<Result<Vec<ProcessRecord>, String>>,
+    /// What was told since the list was asked for: that one may have been read before.
+    since: Option<Vec<ProcessRecord>>,
 }
 
-impl Pane for Trace {
-    fn ask(&mut self, asks: &Asks) {
-        asks.ask::<Self, Get>(GetParams { thread_id: asks.thread, limit: Some(MOST) }, |pane, known, _| {
-            pane.known = Some(known);
-            pane.revision += 1;
-        });
+impl Trace {
+    fn answered(&mut self, known: Result<Vec<ProcessRecord>, String>) {
+        self.known = Some(known);
+        self.since.take().into_iter().flatten().for_each(|record| self.learn(record));
+        self.revision += 1;
     }
 
-    fn told(&mut self, told: &Told, asks: &Asks) {
-        let record = told.read().map(|Started(record)| record);
-        let Ok(record) = record.or_else(|_| told.read().map(|Exited(record)| record)) else {
-            return;
-        };
-        let Some(Ok(known)) = self.known.as_mut().filter(|_| record.thread_id == asks.thread) else {
-            return;
-        };
+    fn learn(&mut self, record: ProcessRecord) {
+        if let Some(since) = &mut self.since {
+            since.push(record.clone());
+        }
+        let Some(Ok(known)) = &mut self.known else { return };
         match known.iter_mut().find(|one| (one.pid, one.started_at) == (record.pid, record.started_at)) {
+            // The list says more than what was told before it was read.
+            Some(one) if one.exited_at.is_some() && record.exited_at.is_none() => {}
             Some(one) => *one = record,
             None => known.push(record),
         }
         self.revision += 1;
+    }
+}
+
+impl Pane for Trace {
+    fn ask(&mut self, asks: &Asks) {
+        self.since = Some(vec![]);
+        let which = GetParams { thread_id: asks.thread, limit: Some(MOST) };
+        asks.ask::<Self, Get>(which, |pane, known, _| pane.answered(known));
+    }
+
+    fn told(&mut self, told: &Told, asks: &Asks) {
+        let record = told.read().map(|Started(record)| record);
+        if let Ok(record) = record.or_else(|_| told.read().map(|Exited(record)| record))
+            && record.thread_id == asks.thread
+        {
+            self.learn(record);
+        }
     }
 
     fn flip(&mut self, key: &str, _: &Asks) {
@@ -98,4 +115,38 @@ fn process(rows: &mut Rows, view: &View, one: &ProcessRecord) {
         tip: format!("{}\n{line}", details.collect::<Vec<_>>().join(", ")),
         ..Row::default()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{ThreadId, Time};
+
+    #[test]
+    fn what_ends_while_the_list_is_on_its_way_is_over() {
+        let thread_id = ThreadId::new();
+        let one = |pid, exited_at: Option<i64>| ProcessRecord {
+            pid,
+            parent_pid: None,
+            thread_id,
+            exe: "bike".into(),
+            command_line: None,
+            started_at: Time(1),
+            exited_at: exited_at.map(Time),
+            exit_code: None,
+            cpu_ms: None,
+            peak_memory_bytes: None,
+            io_bytes: None,
+        };
+        let mut trace = Trace { since: Some(vec![]), ..Trace::default() };
+        // The list was read before the first ended, and after the second did.
+        [one(1, Some(5)), one(2, None)].into_iter().for_each(|record| trace.learn(record));
+        trace.answered(Ok(vec![one(1, None), one(2, Some(4))]));
+        let ends = |trace: &Trace| -> Vec<_> {
+            trace.known.iter().flatten().flatten().map(|one| one.exited_at.map(|at| at.0)).collect()
+        };
+        assert_eq!(ends(&trace), [Some(5), Some(4)]);
+        trace.learn(one(3, None));
+        assert_eq!(ends(&trace), [Some(5), Some(4), None], "it goes on after that");
+    }
 }

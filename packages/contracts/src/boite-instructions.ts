@@ -38,13 +38,11 @@ export const SHORT_ANSWERS = 'Answer style: brief updates. Lead with the result.
 
 /**
  * What chat draws by itself (docs/internals/diagrams-and-formulas.md): the first choice
- * for a visual, since it costs the agent no command and no help to read. Each
- * Mermaid header named is one Pele draws. Pele's xychart lexer rejects a bare
- * label with an accent (`x-axis [Jan, Fév]`), the one slip a live run made.
- * The four plain-line fences cost a few tokens where a view of the same list
- * costs its HTML and CSS (`packages/ui/src/lib/native-blocks.ts`).
+ * for a visual, since it costs the agent no command. What each block takes is in
+ * `boite help visuals` (`VISUALS_HELP` in the core's `cli-help.ts`), read once by who draws
+ * instead of carried by every conversation.
  */
-export const CHAT_VISUALS = 'Visuals need no command. Use them when asked for a visual or when a picture explains better than text. ```mermaid (flowchart, sequenceDiagram, xychart-beta with "quoted" labels, pie, gantt, timeline, quadrantChart, sankey-beta, mindmap). TeX (`$$` or backslash-parens, never single `$`). An interactive or animated ```view fence of HTML, SVG, CSS and script (offline, app theme, no fixed color). Lists (prefer them to a view) use ```steps, ```options (`title | detail`), ```bars, ```stats (`label | value | note`). A leading `* ` highlights one.';
+export const CHAT_VISUALS = 'Visuals need no command: ```mermaid, ```view (interactive), ```steps, ```options, ```bars and ```stats fences, TeX in `$$`. Use them when asked for a visual or when a picture explains better than text. Syntax, before your first: `boite help visuals`.';
 
 /**
  * The choices an agent made that the user did not ask for, said at the end of
@@ -147,7 +145,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops. Delete scratch folders you created once done.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },
   { id: 'agent.done', group: 'agent', editable: true, text: OWN_DONE },
-  { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. Copy external screenshots to a gitignored checkout folder. `boite attach <file>` (512 MB), then remove the copy. Paste its `![caption](file)` line alone. `boite proof <output-line> <unchecked> [capture]` shares the last command with that line.' },
+  { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. Copy external screenshots to a gitignored checkout folder. `boite attach <file>` (512 MB), then remove the copy. Paste its `![caption](file)` line alone. Share a command\'s output: `boite proof help`.' },
   { id: 'agent.web', group: 'agent', editable: true, text: '`boite browser help`, `boite device help` (emulators). Boite browser actions print the page they leave. Batch with `&&` or `boite browser run -`.' },
   { id: 'agent.windows', group: 'agent', editable: true, text: '`boite window help`: check that the returned file exists before use. ~w×h/750 tokens. Use `--max`/`--crop`.' },
   // Only Linux has a virtual desktop (docs/internals/desktop.md): elsewhere the line would point at a refusal.
@@ -159,10 +157,10 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.secrets', group: 'agent', editable: true, text: 'Open a requested Secret Drop first with `boite secret ask <NAME> --why <reason>`. Keep secrets out of chat. `boite secret write|run|pipe <ref>`: RAM, user-picked lifetime.' },
   { id: 'agent.state', group: 'agent', editable: true, text: '`boite state` reads the UI state. `boite settings [mochi]` reads settings or asks for changes with a card. `boite settings mochi create` creates a requested mochi.' },
   { id: 'agent.tasks', group: 'agent', editable: true, text: 'Task tracking is optional. Use it only when steps help you and the user. `boite task` tracks steps. `boite todo` tracks project work; claim asks the user to confirm completion.' },
-  { id: 'agent.projects', group: 'agent', editable: true, text: 'List with `boite projects`, add with `boite projects add <folder>`. `boite thread new <project> <brief>` returns an independent thread\'s first reply. `boite thread model [provider/model] [--account <id>] [--effort <level>] [--thread <id>] [--now]` requests a switch next turn (another provider needs owner approval), or mid-turn for your own subagent with `--now`. Honor user picks. Don\'t wait.' },
+  { id: 'agent.projects', group: 'agent', editable: true, text: '`boite projects` lists them. `boite thread new <project> <brief>` returns an independent thread\'s first reply. `boite thread model` requests another model (another provider needs owner approval). Options: `boite thread help`, `boite projects help`. Honor user picks. Don\'t wait.' },
   { id: 'agent.logs', group: 'agent', editable: false, text: 'Boite itself failing (turn, window, phone)? `boite logs problems`; skill {report skill}: {SKILL.md path}' },
   { id: 'agent.skills', group: 'agent', editable: true, text: 'Boite skills. Read the named SKILL.md before using one.' },
-  { id: 'agent.skillList', group: 'agent', editable: false, text: '{skill name}: {skill description}\nFile: {SKILL.md path}' },
+  { id: 'agent.skillList', group: 'agent', editable: false, text: 'Files: {skills folder}/<name>/SKILL.md\n{skill name}: {skill description}' },
   { id: 'agent.plugins', group: 'agent', editable: false, text: lines(
     'Plugin commands, run in your directory like any boite command:',
     '`boite {command} {usage}`: {command description}',

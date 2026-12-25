@@ -38,7 +38,8 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     process::{self, Stdio},
-    time::Duration,
+    thread::sleep,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -177,6 +178,17 @@ pub struct Moved {
 }
 
 impl Group {
+    /// Ends all of it: asks first, and gives those who hear that `grace`. `is_leaving`: it may be ending by itself.
+    pub fn finish(&self, grace: Duration, is_leaving: bool) {
+        let late = Instant::now() + grace;
+        if self.ask() || is_leaving {
+            while self.is_there() && Instant::now() < late {
+                sleep(Duration::from_millis(20));
+            }
+        }
+        self.end();
+    }
+
     /// Ends one of its processes and what that one started. Another that has its number by now stays.
     pub fn end_one(&self, pid: u32, since: u64) {
         let all = self.running();

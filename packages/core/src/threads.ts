@@ -471,7 +471,7 @@ export class ThreadStore {
     // Nobody answers a card on a thread put away, and no turn should start from one.
     this.cards.clearQuestionsOf(threadId, true, 'archive');
     this.cards.forgetAlways(threadId);
-    for (const pending of [this.deferred.deferredAnswers, this.deferred.consumed, this.deferred.pendingWakes]) pending.delete(threadId);
+    for (const pending of [this.deferred.deferredAnswers, this.deferred.consumed, this.deferred.pendingWakes, this.deferred.ownTurns]) pending.delete(threadId);
     void this.#core.terminals.closeThread(threadId);
     // A removal waits for the same stops itself before it hides the family.
     if (!this.#removing.has(threadId)) void this.#endArchivedWork(threadId);

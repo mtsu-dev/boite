@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Core } from '../src/core.ts';
 import type { Account } from '@boite/contracts';
 import { grokQuotaWindows, openCodeQuotaWindows, readExtraQuota } from '../src/quota-readers.ts';
-import { forgetAntigravityTokens } from '../src/antigravity-quota.ts';
+import { forgetAntigravityTokens, PartialQuota, readAntigravityQuota } from '../src/antigravity-quota.ts';
 import { thrown } from './settle.ts';
 let directory = '';
 let restore: (() => void) | undefined;
@@ -146,4 +146,52 @@ test('an Antigravity account reads its limits from the server sign-in, renewing 
   refused.add('*');
   expect(await thrown(readExtraQuota(core, account))).toThrow('The Antigravity sign-in expired');
   expect(issued).toBe(3);
+});
+
+/** The reading of a signed-in account when Google's two servers answer as `answer` says. */
+async function antigravityReading(answer: (operation: string, daily: boolean) => unknown): Promise<unknown> {
+  directory ||= await mkdtemp(join(tmpdir(), 'boite-quota-test-'));
+  forgetAntigravityTokens();
+  await mkdir(join(directory, 'antigravity-acp'), { recursive: true });
+  await writeFile(join(directory, 'antigravity-acp', 'acp_token.json'), JSON.stringify({ client_id: 'c', client_secret: 's', refresh_token: 'r' }));
+  return readAntigravityQuota(directory, async url => {
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'a', expires_in: 3600 });
+    const said = answer(url.slice(url.lastIndexOf(':') + 1), url.startsWith('https://daily-'));
+    return typeof said === 'number' ? new Response('', { status: said }) : Response.json(said);
+  }).then(windows => windows.map(row => [row.id, row.label, Math.round(row.usedPercent), row.resetsAt]), (error: unknown) => error);
+}
+
+const RESET = '2030-01-01T05:00:00Z';
+const OTHERS = { displayName: 'Claude and GPT', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.9 }] };
+
+test('Gemini limits a summary leaves out come from the models, an omitted fraction being a spent one', async () => {
+  const models = {
+    'gemini-4-neon-high': { modelProvider: 'MODEL_PROVIDER_GOOGLE', quotaInfo: { resetTime: RESET } },
+    'gemini-4-argon': { modelProvider: 'MODEL_PROVIDER_GOOGLE', quotaInfo: { remainingFraction: 0.4, resetTime: RESET } },
+    'gemini-unread': { modelProvider: 'MODEL_PROVIDER_GOOGLE', quotaInfo: {} },
+    'claude-opus-5-6': { quotaInfo: { remainingFraction: 0.2 } },
+  };
+  const gemini = [
+    ['gemini-quota', 'Gemini · Quota', 100, Date.parse(RESET)],
+    ['gemini-argon-quota', 'Gemini Argon · Quota', 60, Date.parse(RESET)],
+  ];
+  const answer = (summary: unknown) => (operation: string) => operation === 'retrieveUserQuotaSummary' ? summary : { models };
+  expect(await antigravityReading(answer({ groups: [OTHERS] }))).toEqual([['3p-5h', 'Claude and GPT · 5 hours', 10, null], ...gemini]);
+  // The summary writes a zero, so a fraction it leaves out is unknown: the models say how much is left.
+  const unknown = { displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', window: '5h', resetTime: RESET }] };
+  expect(await antigravityReading(answer({ groups: [unknown, OTHERS] }))).toEqual([['3p-5h', 'Claude and GPT · 5 hours', 10, null], ...gemini]);
+  expect(await antigravityReading(answer({ groups: [{ ...unknown, buckets: [{ ...unknown.buckets[0], remainingFraction: 0 }] }, OTHERS] }))).toEqual([
+    ['gemini-5h', 'Gemini · 5 hours', 100, Date.parse(RESET)], ['3p-5h', 'Claude and GPT · 5 hours', 10, null],
+  ]);
+});
+
+test('a server failure that may hide the Gemini limits is told with the limits that were read', async () => {
+  const read = await antigravityReading((operation, daily) => operation !== 'retrieveUserQuotaSummary' ? 404 : daily ? { groups: [OTHERS] } : 429);
+  expect(read).toBeInstanceOf(PartialQuota);
+  expect(read).toMatchObject({ message: 'Antigravity usage returned HTTP 429. Retry in five minutes.', windows: [{ id: '3p-5h' }] });
+  // An account may have Gemini alone: the other server's failure hides nothing.
+  const gemini = { displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.5 }] };
+  expect(await antigravityReading((_, daily) => daily ? { groups: [gemini] } : 429)).toEqual([['gemini-5h', 'Gemini · 5 hours', 50, null]]);
+  // A server that does not serve this account is no failure: what the other says is all there is.
+  expect(await antigravityReading((_, daily) => daily ? { groups: [OTHERS] } : 403)).toEqual([['3p-5h', 'Claude and GPT · 5 hours', 10, null]]);
 });

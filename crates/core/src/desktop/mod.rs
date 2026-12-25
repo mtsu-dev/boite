@@ -39,7 +39,11 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{sync::watch, task::JoinHandle, time::timeout};
+use tokio::{
+    sync::watch,
+    task::{JoinHandle, spawn_blocking},
+    time::timeout,
+};
 
 /// How long a program has to end by itself.
 const GRACE: Duration = Duration::from_secs(2);
@@ -69,9 +73,17 @@ struct Desktop {
     /// What makes the screen, in the order it started. Without one of them there is none.
     parts: Vec<ChildId>,
     programs: Vec<Program>,
+    /// Those that ended and are not in that list any more. What they left there ends with the desktop.
+    #[serde(default)]
+    older: Vec<ChildId>,
 }
 
 impl Desktop {
+    /// What all that is started there has among its variables.
+    fn mark(&self) -> String {
+        format!("{MARK}={}", self.id)
+    }
+
     fn session(&self) -> Session {
         Session {
             kind: self.kind,
@@ -241,7 +253,7 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
             env.insert(MARK.into(), id.clone());
             env.insert("AGENT_DESKTOP_HOME".into(), folder.join("agent-desktop").to_string_lossy().into_owned());
             let (started_at, parts, programs) = (Time::now(), children.clone(), vec![]);
-            let desktop = Desktop { id, kind, display, size, started_at, env, parts, programs };
+            let desktop = Desktop { id, kind, display, size, started_at, env, parts, programs, older: vec![] };
             app.write(|tx| {
                 // It may have been put away meanwhile, and nobody would end this.
                 active(tx, thread)?;
@@ -334,8 +346,9 @@ fn close(tx: &mut Tx, thread: ThreadId, is_it: impl FnOnce(&Desktop) -> bool) ->
 
 /// What runs on the screen first, so that none of it sees the screen go.
 async fn end(app: &'static App, desktop: Desktop) {
-    let programs = desktop.programs.iter().map(|program| program.child).collect();
-    for children in [programs, desktop.parts.clone()] {
+    let programs: Vec<_> =
+        desktop.programs.iter().map(|program| program.child).chain(desktop.older.iter().copied()).collect();
+    for children in [programs.clone(), desktop.parts.clone()] {
         let ends: Vec<_> = {
             let mut followed = app.desktops.followed.lock();
             children.iter().filter_map(|child| followed.remove(child)).collect()
@@ -348,10 +361,25 @@ async fn end(app: &'static App, desktop: Desktop) {
         };
         let _ = timeout(3 * GRACE, all).await;
     }
+    programs.into_iter().for_each(|child| app.host.forget(child));
+    let mark = desktop.mark();
+    let _ = spawn_blocking(move || host::desktop::clear(&mark)).await;
     let folder = desktop.folder(app);
     if let Err(error) = fs::remove_dir_all(&folder) {
         log!("{} stays: {error}", folder.display());
     }
+}
+
+/// By what each that is open is found in what strayed from it, for when the host is gone.
+pub fn marks(app: &'static App) -> Vec<String> {
+    let all = app.read(|view| {
+        let each = Its::ids(view)?.into_iter().filter_map(|thread| Its::of(view, thread).transpose());
+        each.map(|desktop| desktop.map(|desktop| desktop.mark())).collect()
+    });
+    all.unwrap_or_else(|error| {
+        log!("what strayed from the desktops goes on: {error:?}");
+        vec![]
+    })
 }
 
 /// Takes back the desktops the last core left whole. Gives the children that belong to none, which the host ends.
@@ -365,12 +393,15 @@ pub fn recover(app: &'static App, survivors: Vec<host::Status>) -> Result<Vec<ho
             if is_whole {
                 kept.push((thread, desktop))
             } else {
+                let mark = desktop.mark();
+                tx.then(move |_| drop(spawn_blocking(move || host::desktop::clear(&mark))));
                 Its::forget(tx, thread)?;
             }
         }
         asks::own::close_all(tx)
     })?;
     for (thread, desktop) in &kept {
+        left.retain(|child, _| !desktop.older.contains(child));
         let mut take = |child| left.remove(&child).map(|status| app.host.adopt(child, 0, status.received));
         for part in desktop.parts.iter().filter_map(|part| take(*part)) {
             programs::hold(app, *thread, &desktop.id, part);

@@ -161,6 +161,12 @@ impl Host {
         let _ = self.orders.send((Order::End { child, pid, since }, Bytes::new()));
     }
 
+    /// The end of a child is known and saved.
+    pub fn forget(&self, child: ChildId) {
+        self.children.lock().children.remove(&child);
+        let _ = self.orders.send((Order::Forget { child }, Bytes::new()));
+    }
+
     /// Ends a child nobody follows any more.
     pub fn discard(&self, id: ChildId) {
         for said in discard(id) {
@@ -274,8 +280,7 @@ impl Child {
 
     /// Its end is known and saved.
     pub fn forget(self) {
-        self.host.children.lock().children.remove(&self.id);
-        self.order(Order::Forget { child: self.id }, Bytes::new());
+        self.host.forget(self.id);
     }
 
     fn order(&self, order: Order, body: Bytes) {

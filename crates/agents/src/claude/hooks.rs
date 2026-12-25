@@ -70,7 +70,7 @@ impl Claude {
 /// One has run. It refuses with the exit code 2, or in the JSON it writes, which can also stop the turn.
 pub(super) fn ran(line: &Value) -> Ran {
     let text = |name: &str| line[name].as_str().unwrap_or_default().trim();
-    let told: Value = serde_json::from_str(text("stdout")).unwrap_or_default();
+    let told: Value = api::json::read(text("stdout")).unwrap_or_default();
     let (asked, none, cancelled) = (&told["hookSpecificOutput"], &Value::Null, json!("cancelled before it answered"));
     let (outcome, reason) = match line["outcome"].as_str() {
         Some("cancelled") => (Outcome::Failed, &cancelled),

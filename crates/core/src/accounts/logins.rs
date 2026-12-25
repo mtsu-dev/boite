@@ -29,7 +29,7 @@ use api::{
     terminals::TerminalId,
 };
 use attempt::Attempt;
-use host::{ChildId, Spec};
+use host::{ChildId, Left, Spec};
 use serde_json::json;
 use std::{collections::HashMap, env, iter, sync::Arc};
 use talk::Talk;
@@ -216,7 +216,10 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
     if logins.contains_key(&id) {
         return Err(running(&account));
     }
-    let mut errand = Errand::start(app, Spec { program: path, args, env, cwd: folder, scratch, ..Spec::default() })?;
+    // The browser of the person, if it opened that.
+    let left = Left::GoesOn;
+    let spec = Spec { program: path, args, env, cwd: folder, scratch, left, ..Spec::default() };
+    let mut errand = Errand::start(app, spec)?;
     logins.insert(id, Followed { news: news.clone(), orders, child: errand.id() });
     drop(logins);
     app.hub.lock().emit(&news);

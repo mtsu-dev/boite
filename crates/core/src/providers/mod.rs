@@ -53,7 +53,10 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     mem,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -84,8 +87,9 @@ pub struct Providers {
     /// When the package manager of a folder last had the list of what there is.
     listed: Mutex<HashMap<PathBuf, Instant>>,
     checks: Shared<(), ()>,
-    /// How many readings of versions are under way.
+    /// How many readings of versions are under way, and whether there was one since the core started.
     learning: watch::Sender<usize>,
+    learned: AtomicBool,
     /// The list as the clients know it.
     told: Mutex<String>,
     /// The same as the log knows it.
@@ -144,12 +148,13 @@ fn go_on(tx: &mut Tx) -> Result<()> {
     mochis::consider_all(tx)
 }
 
-/// The same for a core that starts, once it knows the versions that it has to ask for.
+/// The same for a core that starts, once it knows the versions that it had to ask for. It may know them by now, and have
+/// looked at a mochi before it did.
 pub fn once_known(app: &'static App) {
-    let mut learning = app.providers.learning.subscribe();
-    if *learning.borrow() == 0 {
+    if !app.providers.learned.load(Relaxed) {
         return;
     }
+    let mut learning = app.providers.learning.subscribe();
     tokio::spawn(async move {
         let _ = learning.wait_for(|under_way| *under_way == 0).await;
         if let Err(error) = app.write(go_on) {
@@ -199,6 +204,7 @@ pub fn reload(app: &'static App) -> Result<()> {
         hear(app);
         return Ok(());
     }
+    app.providers.learned.store(true, Relaxed);
     app.providers.learning.send_modify(|under_way| *under_way += 1);
     tokio::spawn(async move {
         if let Err(error) = learn(app, unsure).await {

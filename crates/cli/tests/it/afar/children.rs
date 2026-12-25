@@ -5,7 +5,7 @@ use crate::{core::soon, mochis::snapshot, turns::turns};
 use api::{
     ThreadId, Time,
     mochis::{Configure, GetConfig},
-    settings,
+    moves, settings,
     team::{self, Child},
     threads::Snooze,
     turns::TurnStatus,
@@ -89,6 +89,30 @@ async fn a_mochi_has_a_child_on_a_machine_that_did_not_change_yet() {
 #[tokio::test]
 async fn a_mochi_of_a_machine_that_did_not_change_yet_has_a_child_here() {
     delegates(true, false).await;
+}
+
+/// What it finds there comes back to where the mochi was. One that is told to stop holds it no more.
+#[tokio::test]
+async fn a_mochi_goes_once_nobody_works_for_it_on_another_machine() {
+    let mut pair = Pair::new(false, false).await.unwrap();
+    delegation(&pair, false).await;
+    pair.lets(true).await;
+    pair.far.core.set(json!({ "groupThreads": true })).await;
+    let asked = json!({ "threadId": pair.own, "machine": pair.far.id, "project": "project", "requestId": "ink",
+        "task": "/ask Which ink?" });
+    let child = pair.near.core.ask::<team::Spawn>(asked).await.thread.read().unwrap().id;
+    let there = json!({ "agentId": pair.mochi, "machine": pair.far.id });
+    // Its memory may learn from its first turn until then.
+    soon("only the child holds it", async || {
+        let why = pair.near.core.refused::<moves::MoveMochi>(there.clone()).await;
+        why.data.unwrap()["busyThreadId"] == json!(child)
+    })
+    .await;
+    pair.near.core.ask::<moves::QueueMochi>(there).await;
+    assert_eq!(json!(pair.near.core.row(pair.own).await.machine_move)["status"], "waiting");
+    pair.near.core.ask::<team::StopTeam>(json!({ "threadId": pair.own, "agentId": child })).await;
+    let moved = pair.near.settled(pair.own).await;
+    assert_eq!(moved["status"], "moved", "{moved}");
 }
 
 /// Its plan is known where it runs, and whether it is still to go on where its parent is.

@@ -14,7 +14,7 @@ pub fn ending(id: &str) -> String {
 
 /// The entry that its last line holds: where to go on from.
 pub fn entry(line: &str) -> Option<String> {
-    let entry: Value = serde_json::from_str(line).ok()?;
+    let entry: Value = api::json::read(line).ok()?;
     let id = entry["id"].as_str().filter(|_| entry["type"] != "session")?;
     Some(id.into())
 }
@@ -24,14 +24,14 @@ pub fn entry(line: &str) -> Option<String> {
 pub fn copy(text: &str, id: &str, entry: &str, about: Value) -> Option<String> {
     // pi may be writing the last line.
     let mut lines = text[..text.rfind('\n')?].lines();
-    let mut header: Value = serde_json::from_str(lines.next()?).ok()?;
+    let mut header: Value = api::json::read(lines.next()?).ok()?;
     if header["type"] != "session" || header["id"] != id {
         return None;
     }
     let mut entries = HashMap::new();
     for line in lines {
         // pi passes over a line that makes no sense. Only a hole in what led here matters.
-        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(entry) = api::json::read::<Value>(line) else { continue };
         if let Some(id) = entry["id"].as_str() {
             entries.insert(id.to_string(), (entry["parentId"].clone(), line));
         }
@@ -82,7 +82,7 @@ struct Said {
 /// What pi goes on with in a folder, from an entry or from the last. `None` when it starts as a new conversation does.
 pub fn resumed(text: &str, folder: &Path, entry: Option<&str>) -> Option<Resumed> {
     let (first, rest) = text.split_once('\n')?;
-    let header: Entry = serde_json::from_str(first).ok()?;
+    let header: Entry = api::json::read(first).ok()?;
     let as_named = |path: &str| if cfg!(windows) { path.to_lowercase() } else { path.into() };
     // It takes no conversation of another folder. One that goes back to an entry is copied to this one first.
     let is_here = header.cwd.is_some_and(|cwd| as_named(&cwd) == as_named(&folder.to_string_lossy()));
@@ -93,7 +93,7 @@ pub fn resumed(text: &str, folder: &Path, entry: Option<&str>) -> Option<Resumed
     let mut is_first = next.is_none();
     let (mut is_said, mut answered, mut given) = (false, None, None);
     // Each entry comes after the one it follows. Pi passes over a line that makes no sense.
-    for entry in rest.lines().rev().filter_map(|line| serde_json::from_str::<Entry>(line).ok()) {
+    for entry in rest.lines().rev().filter_map(|line| api::json::read::<Entry>(line).ok()) {
         if entry.id.is_none() || (entry.id != next && !is_first) {
             continue;
         }
@@ -158,7 +158,8 @@ mod tests {
         let line = |id: &str, after: Value| json!({ "type": "message", "id": id, "parentId": after }).to_string();
         let lines = [
             json!({ "type": "session", "id": "one", "version": 3 }).to_string(),
-            line("a", Value::Null),
+            // pi may cut a text in the middle of a character.
+            line("a", Value::Null).replace(r#""message""#, r#""message","text":"cut \ud83d""#),
             line("b", json!("a")),
             "nonsense".into(),
             line("c", json!("a")),
@@ -168,7 +169,7 @@ mod tests {
         assert_eq!((entry(&lines[5]).as_deref(), entry(&lines[0])), (Some("d"), None));
         let copied = copy(&text, "one", "c", json!({ "id": "two" })).unwrap();
         let ids: Vec<Value> =
-            copied.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["id"].clone()).collect();
+            copied.lines().map(|line| api::json::read::<Value>(line).unwrap()["id"].clone()).collect();
         assert_eq!(ids, ["two", "a", "c"]);
         let first: Value = serde_json::from_str(copied.lines().next().unwrap()).unwrap();
         assert_eq!(first, json!({ "type": "session", "id": "two", "version": 3 }));

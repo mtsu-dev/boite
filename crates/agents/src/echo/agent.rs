@@ -107,6 +107,10 @@ pub fn run() {
                 came => next = came.ok(),
             }
             say(&Output::Begin("It is over.".into()));
+            if let Some(why) = text.strip_prefix("/busy ") {
+                say(&Output::Busy(why.into()));
+                continue;
+            }
             say(&Output::Text(text));
             say(&Output::Done { words: 1 });
         }

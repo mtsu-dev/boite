@@ -284,9 +284,9 @@ reader's theme or accent, and a font of the page's own (`viewAdvice` in
 
 The guide every session starts with (`packages/core/src/agent-guide.ts`) sends
 a diagram, a chart or a formula to the chat first: `CHAT_VISUALS` names the
-Mermaid headers chat draws and the TeX delimiters, and says when a picture is
+fences chat draws and the TeX delimiter, and says when a picture is
 called for ([diagrams and formulas](diagrams-and-formulas.md)). That costs the
-agent no command and no help to read, and so does a small interactive or
+agent no command and one short help, `boite help visuals`, and so does a small interactive or
 animated piece: the same line offers a ```` ```view ```` block of HTML in the
 answer ([view blocks](diagrams-and-formulas.md#view-blocks)). The next line,
 `VIEW_GUIDE_LINE` in `packages/contracts/src/view.ts`, keeps `boite view` for a

@@ -152,7 +152,7 @@ fn card(item: &Value) -> Option<Tool> {
         "toolCall" => {
             // The model wrote them, and may have written anything.
             let args = text(&item["args"]);
-            tool.input = serde_json::from_str(&args).unwrap_or_else(|_| json!({ "args": args }));
+            tool.input = api::json::read(&args).unwrap_or_else(|_| json!({ "args": args }));
             tool.name = item["tool"].as_str().unwrap_or("tool").into();
             tool.output = string(&item["visibleOutput"]);
             let command = string(&item["commandText"]);
@@ -182,7 +182,7 @@ fn card(item: &Value) -> Option<Tool> {
 
 /// Muse tells how a command ended in JSON, for its model to read.
 fn ran(tool: &mut Tool) {
-    let told = tool.output.as_deref().and_then(|output| serde_json::from_str::<Value>(output).ok());
+    let told = tool.output.as_deref().and_then(|output| api::json::read::<Value>(output).ok());
     if let Some(told) = told.filter(|told| told["output"].is_string() && told["terminal_status"].is_string()) {
         tool.output = Some(text(&told["output"]));
         tool.exit_code = told["exit_code"].as_i64().and_then(|code| code.try_into().ok());

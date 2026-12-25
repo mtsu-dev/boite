@@ -224,11 +224,18 @@ pub async fn shut_down(app: &App, id: &MobileId) -> Result<()> {
     Ok(())
 }
 
-/// Lets go of a device that is off.
-pub fn end(app: &App, mut device: Device) {
+/// Lets go of a device that is off. An emulator that heard so leaves by itself, once it has saved itself.
+pub fn end(app: &'static App, mut device: Device) {
     device.stop_film();
     if let Boot::Going { task, .. } = &device.boot {
         task.abort();
     }
-    device.child.into_iter().for_each(|child| app.host.kill(child, GRACE));
+    let has_heard = device.serial().is_some();
+    let Some(child) = device.child else { return };
+    tokio::spawn(async move {
+        if has_heard {
+            sleep(GRACE).await;
+        }
+        app.host.kill(child, GRACE);
+    });
 }

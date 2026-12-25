@@ -20,7 +20,7 @@ use crate::{
     mochis::{self, Mochi, away},
     router::{Ctx, Routes},
     store::{Db, Tx},
-    threads, token, turns,
+    team, threads, token, turns,
 };
 use api::{
     Cancelled, MochiId, ThreadId,
@@ -95,6 +95,9 @@ pub fn at_work(db: &Db, thread: ThreadId) -> Result<Option<Thread>> {
     for id in threads::family(db, thread)? {
         if !turns::is_free(db, id)? {
             return db.find(id);
+        }
+        if let Some(elsewhere) = team::far::at_work(db, id)? {
+            return Ok(Some(elsewhere));
         }
     }
     Ok(None)

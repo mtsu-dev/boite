@@ -2720,9 +2720,15 @@ runs hosted models and local ones through any OpenAI-compatible server
 - Hermes' own `/` commands reach Boite as `available_commands_update`. A prompt
   sent while Hermes runs a turn is queued by Hermes for the next one; Boite
   does not send one.
-- Not covered: Hermes' `main` branch starts a gateway daemon per
-  `HERMES_HOME` behind `hermes acp`, which outlives the ACP process; this
-  descriptor was read against the release before it.
+- Hermes 1.1.0 runs its turns and commands in one gateway per `HERMES_HOME`.
+  The first `hermes acp` starts it, and it ends after ten idle minutes. It keeps
+  the environment of that conversation, so `boite` in the shell of another one
+  speaks for the first. A gateway that is ended in the middle of a turn has
+  Hermes refuse every later prompt of that session until `/discard <id>`. The
+  Rust core therefore never ends it with a conversation (`SHARED` in
+  `crates/host/src/os/unix/family.rs` and `os/windows/group.rs`). On Windows
+  only a `hermes acp` that does not end by itself takes it along, in its job,
+  and so does the end of the core.
 - Live test: `BOITE_E2E_HERMES=1 HERMES_E2E_BASE_URL=http://127.0.0.1:8089/v1 HERMES_E2E_MODEL=qwen2.5-0.5b bun test test/hermes.live.test.ts`
   in `packages/core`. It refuses a non-loopback URL, so no turn leaves the
   machine.

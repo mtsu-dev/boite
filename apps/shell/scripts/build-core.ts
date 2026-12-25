@@ -37,7 +37,7 @@ const GLIBC: Record<string, string> = {
 };
 
 /** A clean Windows has no Visual C++ runtime, so the program has it inside. */
-const INSIDE = { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static' };
+export const INSIDE = { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static' };
 
 /**
  * What `build` made for one target of the same sources before, from the folder

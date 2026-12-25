@@ -18,6 +18,7 @@ use api::{
     messages::Role,
     providers::{Probe, ProbeParams},
     threads::{TitleSource, Update},
+    trace,
     turns::{Switched, TurnStatus},
 };
 use serde_json::json;
@@ -166,6 +167,29 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
     assert!(started.lines().last().unwrap().contains("--no-session"), "{started}");
     assert!(!kept(hidden.id).exists());
+}
+
+/// What it does last may still write in the file of the conversation, which the next one goes on with.
+#[tokio::test]
+async fn a_pi_that_leaves_has_its_time_when_the_turn_behind_it_is_stopped() {
+    let folder = Folder::new();
+    // Another one gives the conversation its title.
+    let last = r#"[ "$id" = none ] || { : > "$HOME/leaves"; sleep 3; : > "$HOME/left"; }"#;
+    install(&folder, &format!("{PROGRAM}\n{last}"));
+    let mut core = Core::start(&folder).await;
+    core.keep_agents().await;
+    let thread = core.thread_with(&folder, "pi").await.id;
+    assert_eq!(core.answer(thread, "one").await, "1 on b");
+    core.change(thread, json!({ "model": "a/c" })).await;
+    let turn = core.prompt(thread, "two").await;
+    let home = folder.path().join("home");
+    soon("it makes way for another one", async || home.join("leaves").exists()).await;
+    assert_eq!(core.stop_turn(&turn).await.status, TurnStatus::Stopped);
+    let asked = trace::GetParams { thread_id: thread, limit: None };
+    soon("it is gone", async || core.call::<trace::Get>(asked).await.iter().all(|process| process.exited_at.is_some()))
+        .await;
+    assert!(home.join("left").exists(), "it was ended before its last word");
+    core.stop().await;
 }
 
 #[tokio::test]

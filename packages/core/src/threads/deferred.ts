@@ -1,4 +1,4 @@
-import type { Message, ThreadId } from '@boite/contracts';
+import type { Message, ThreadId, TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { TurnHandle } from '../drivers/types.ts';
 import { journalLocked, messageOf } from '../errors.ts';
@@ -32,6 +32,8 @@ export class DeferredInput {
   readonly consumed = new Map<ThreadId, string>();
   /** A driver asked for a background turn while the thread's last turn was still closing. */
   readonly pendingWakes = new Map<ThreadId, string>();
+  /** The last turn each agent opened by itself, until its first attempt takes what the agent wrote. */
+  readonly ownTurns = new Map<ThreadId, TurnId>();
   /** What background work wrote while a persistent agent was held (paused, out of budget): one turn once it may run. */
   readonly #heldWakes = new Map<ThreadId, string[]>();
   readonly #flushing = new Map<ThreadId, boolean>();
@@ -258,6 +260,11 @@ export class DeferredInput {
     return text.length > 0 ? `${text}\n\n` : '';
   }
 
+  /** Whether the agent opened this turn by itself. True once: a later attempt has its prompt to send. */
+  takeOwnTurn(threadId: ThreadId, turnId: TurnId): boolean {
+    return this.ownTurns.get(threadId) === turnId && this.ownTurns.delete(threadId);
+  }
+
   /** Opens the turn a busy thread or a held journal lock put off. A prompt accepted meanwhile took its output and left nothing here. */
   wakePending(threadId: ThreadId): void {
     this.#core.journal.unattended.run('background wake', () => {
@@ -283,7 +290,10 @@ export class DeferredInput {
     }
     let admitted = false;
     try {
-      this.#threads.startTurn(threadId, display === undefined ? text : { prompt: text, display }, { kind: 'background' }, { persistAdmission: () => () => { admitted = true; } });
+      this.#threads.startTurn(threadId, display === undefined ? text : { prompt: text, display }, { kind: 'background' }, { persistAdmission: turn => () => {
+        admitted = true;
+        this.ownTurns.set(threadId, turn.id);
+      } });
     } catch (error) {
       // A held journal lock puts the turn off.
       if (journalLocked(error) && !admitted) {

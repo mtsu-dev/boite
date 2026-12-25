@@ -1,7 +1,7 @@
 //! A desktop for programs whose windows nobody is to see: what this system has for it.
 
 pub use crate::os::{
-    desktop::{app, way},
+    desktop::{app, clear, way},
     mouse::Mouse,
     programs,
 };

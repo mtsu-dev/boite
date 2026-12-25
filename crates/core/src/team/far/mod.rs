@@ -21,7 +21,7 @@ pub mod wire;
 
 pub use machines::{Wish, ask, called, dashed, goes_by, is_called, is_unknown, named, unread};
 pub use stops::{retire, stop, stop_all, unheard};
-pub use sum::summed;
+pub use sum::{at_work, summed};
 
 use crate::{
     error::{Error, Result, refuse},

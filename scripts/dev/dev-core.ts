@@ -48,9 +48,9 @@ export function coreSchema(core: string): number {
   if (!isRust(core)) return SCHEMA_VERSION;
   const folder = mkdtempSync(join(tmpdir(), 'boite-dev-schema-'));
   try {
-    spawnSync(core, ['try', folder], { env: { ...process.env, BOITE_DATA_DIR: folder }, timeout: 20_000, killSignal: 'SIGKILL', windowsHide: true });
+    const { error } = spawnSync(core, ['try', folder], { env: { ...process.env, BOITE_DATA_DIR: folder }, timeout: 20_000, killSignal: 'SIGKILL', windowsHide: true });
     const found = rustVersion(folder);
-    if (found === null) throw new Error(`${core} is not a Rust core of Boite: it made no journal. Expected the program boite or boite-core of a build that has one, or ts.`);
+    if (found === null) throw new Error(`${core} is not a Rust core of Boite: ${error?.message ?? 'it made no journal'}. Expected the program boite or boite-core of a build that has one, or ts.`);
     return found;
   } finally {
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

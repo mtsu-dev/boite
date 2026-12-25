@@ -2,23 +2,38 @@
 
 use super::{
     super::{Process as Shown, Usage},
-    system::{carries, handed, heir, memory, of, prepare, processes, shown},
+    system::{handed, is_app_of, is_shared, memory, of, prepare, processes, shown},
 };
-use rustix::process::{Pid, Signal, kill_process, setsid};
+use rustix::process::{
+    Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit, setsid, test_kill_process_group,
+};
 use std::{
     io,
     os::unix::process::CommandExt,
     process,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
-    time::Duration,
+    sync::{Mutex, MutexGuard, PoisonError},
+    thread::sleep,
+    time::{Duration, Instant},
 };
 use tokio::process::{Child, Command};
 
-/// A program has only the outputs it is given here.
-pub fn own_output() {}
+/// What the core and the host do first, for themselves and all they start: they may have as many files open as the
+/// system allows. Most desktops hold a program to 1,024 and that of macOS to 256, which a server that watches a project
+/// soon uses up.
+pub fn begin() {
+    let limit = getrlimit(Resource::Nofile);
+    // macOS names no end to it, and may refuse a number over one that it does not tell.
+    for most in [limit.maximum.unwrap_or(1 << 20), 10_240] {
+        let more = Rlimit { current: Some(most), ..limit };
+        if limit.current.is_none_or(|now| now >= most) || setrlimit(Resource::Nofile, more).is_ok() {
+            break;
+        }
+    }
+}
 
-/// A variable a child hands on to all it starts. It tells whose a process is that left the group and lost its parent.
-pub const MARK: &str = "BOITE_GROUP";
+/// What Hermes gives the one program that runs the turns of all its conversations. Whichever of them started it, it
+/// belongs to none, and it ends by itself once nobody asks it.
+pub const SHARED: &str = "HERMES_GATEWAY_DETACHED=1";
 
 /// Every process there is, at one moment.
 pub struct Table(Vec<Process>);
@@ -43,64 +58,133 @@ impl Table {
 }
 
 /// Has a program begin a session, and with it a group. What it starts finds no terminal to ask for a password on, not
-/// even the one Boite was started in.
+/// even the one Boite was started in. It hears every signal: a script has what it starts in its background ignore
+/// Ctrl+C, and so would every shell of a Boite that was started like that.
 pub fn lead(command: &mut process::Command) -> &mut process::Command {
-    // SAFETY: between fork and exec a child may only make system calls, and this is one.
-    unsafe { command.pre_exec(|| Ok(setsid().map(drop)?)) }
+    let begin = || {
+        for signal in 1..32 {
+            // SAFETY: it only makes a system call. Two of them cannot be ignored, and are refused.
+            unsafe { libc::signal(signal, libc::SIG_DFL) };
+        }
+        Ok(setsid().map(drop)?)
+    };
+    // SAFETY: between fork and exec a child may only make system calls, and these are some.
+    unsafe { command.pre_exec(begin) }
 }
 
-/// A child and all that comes from it: its group, and whatever left that group with a session of its own.
-#[derive(Clone, Debug)]
+/// A child and all that comes from it: its group, and what is below it in a session of its own. What lost its parent
+/// out there is nobody's any more: whoever started it like that wanted it to stay.
+#[derive(Debug)]
 pub struct Family {
     leader: Pid,
     born: u64,
-    mark: String,
+    /// Those that are to end. One whose parent leaves first is still known by this.
+    doomed: Mutex<Vec<Doomed>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Doomed {
+    pid: Pid,
+    born: u64,
+    /// The last signal it was sent.
+    told: Option<Signal>,
+}
+
+impl Doomed {
+    fn is(&self, process: &Process) -> bool {
+        (self.pid, self.born) == (process.pid, process.born)
+    }
 }
 
 impl Family {
-    pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
-        static SPAWNED: AtomicU64 = AtomicU64::new(0);
-        let mark = format!("{}-{}", process::id(), SPAWNED.fetch_add(1, Relaxed));
-        let child = command.env(MARK, &mark).spawn()?;
+    pub fn spawn(command: &mut Command, is_agent: bool) -> io::Result<(Child, Self)> {
+        let child = command.spawn()?;
         let leader = child.id().and_then(|pid| Pid::from_raw(pid as i32)).ok_or(io::ErrorKind::NotFound)?;
-        prepare(leader);
-        Ok((child, Self { leader, born: of(leader).map_or(0, |process| process.born), mark: format!("{MARK}={mark}") }))
+        if is_agent {
+            prepare(leader);
+        }
+        let born = of(leader).map_or(0, |process| process.born);
+        Ok((child, Self { leader, born, doomed: Mutex::default() }))
     }
 
-    fn members(&self, Table(all): &Table) -> Vec<Process> {
-        let (heir, leader) = (heir(), self.leader.as_raw_pid());
+    fn doomed(&self) -> MutexGuard<'_, Vec<Doomed>> {
+        self.doomed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `spares`: without what belongs to no conversation, as far as it left the group.
+    fn members(&self, Table(all): &Table, doomed: &[Doomed], spares: bool) -> Vec<Process> {
+        let leader = self.leader.as_raw_pid();
         // The number of a leader that is gone, and of its group, can be somebody else's by now.
         let reused = all.iter().any(|process| process.pid == self.leader && process.born != self.born);
+        let is_ours = |process: &Process| {
+            !reused && (process.pid == self.leader || process.group == leader)
+                || doomed.iter().any(|one| one.is(process))
+                || process.parent == 1 && process.born >= self.born && is_app_of(process.pid, self.leader)
+        };
+        let enters = |process: &Process| !spares || process.group == leader || !is_shared(process.pid);
         let mut rest = all.clone();
-        let fresh: Vec<_> = rest
-            .extract_if(.., |process| {
-                !reused && (process.pid == self.leader || process.group == leader)
-                    || process.parent == heir && process.born >= self.born && carries(process.pid, leader, &self.mark)
-            })
-            .collect();
-        grown(fresh, rest)
+        let fresh = rest.extract_if(.., |process| is_ours(process) && enters(process)).collect();
+        grown(fresh, rest, enters)
     }
 
     /// The same with an agent that the system runs apart for it. It counts, and nothing here can end it.
     fn whole(&self, table: &Table) -> Vec<Process> {
         let agent = handed(self.leader, self.born, &table.0);
-        let apart = agent.map(|agent| grown(vec![agent], table.0.clone()));
-        self.members(table).into_iter().chain(apart.into_iter().flatten()).collect()
+        let apart = agent.map(|agent| grown(vec![agent], table.0.clone(), |_| true));
+        self.members(table, &self.doomed(), false).into_iter().chain(apart.into_iter().flatten()).collect()
     }
 
-    /// Whether there was anybody to hear it.
-    pub fn signal(&self, signal: Signal) -> bool {
-        let members = self.members(&Table::read());
-        for process in &members {
-            // One that ended meanwhile needs nothing more.
-            let _ = kill_process(process.pid, signal);
+    /// Sends it to each that has not had it, or only writes down who they are. Says whether there was one.
+    fn tell(&self, signal: Option<Signal>) -> bool {
+        let mut doomed = self.doomed();
+        let mut is_any = false;
+        for process in self.members(&Table::read(), &doomed, true) {
+            let at = doomed.iter().position(|one| one.is(&process)).unwrap_or_else(|| {
+                doomed.push(Doomed { pid: process.pid, born: process.born, told: None });
+                doomed.len() - 1
+            });
+            if signal.is_some() && doomed[at].told != signal {
+                // One that ended meanwhile needs nothing more.
+                let _ = signal.map(|signal| kill_process(process.pid, signal));
+                doomed[at].told = signal;
+                is_any = true;
+            }
         }
-        !members.is_empty()
+        is_any
     }
 
+    /// Writes down who is to end with it, before it leaves.
+    pub fn note(&self) {
+        self.tell(None);
+    }
+
+    /// Says whether there is anybody to hear it.
+    pub fn ask(&self, polite: Signal) -> bool {
+        self.tell(Some(polite));
+        self.is_there()
+    }
+
+    /// Whether one of those that are to end is still there.
+    pub fn is_there(&self) -> bool {
+        self.doomed().iter().any(|one| of(one.pid).is_some_and(|now| one.is(&now) && !now.dead))
+    }
+
+    /// Whether anybody is left in the group.
+    pub fn is_left(&self) -> bool {
+        test_kill_process_group(self.leader).is_ok()
+    }
+
+    /// Ends what is left of it, at once. All of it stands still first: one that started another just then would leave
+    /// it behind.
     pub fn end(&self) {
-        // One that was starting another when it was found has left one more.
-        let _ = (0..20).any(|_| !self.signal(Signal::KILL));
+        if (0..20).take_while(|_| self.tell(Some(Signal::STOP))).count() > 0 {
+            self.tell(Some(Signal::KILL));
+        }
+        // The system takes a moment for each, and another may be ending them just now.
+        let late = Instant::now() + Duration::from_millis(100);
+        while self.is_there() && Instant::now() < late {
+            sleep(Duration::from_millis(1));
+        }
     }
 
     pub fn usage(&self, table: &Table) -> Usage {
@@ -118,17 +202,16 @@ impl Family {
     }
 
     pub fn inside(&self, table: &Table) -> Vec<Shown> {
-        self.members(table).into_iter().filter_map(shown).collect()
+        self.members(table, &self.doomed(), false).into_iter().filter_map(shown).collect()
     }
 }
 
-/// Those that run of these, and all that comes from them in the `rest`.
-fn grown(mut fresh: Vec<Process>, mut rest: Vec<Process>) -> Vec<Process> {
+/// Those that run of these, and all that comes from them in the `rest`, as far as it `enters`.
+fn grown(mut fresh: Vec<Process>, mut rest: Vec<Process>, enters: impl Fn(&Process) -> bool) -> Vec<Process> {
     let mut found = vec![];
     while !fresh.is_empty() {
-        let next = rest
-            .extract_if(.., |process| fresh.iter().any(|parent| parent.pid.as_raw_pid() == process.parent))
-            .collect();
+        let is_below = |process: &Process| fresh.iter().any(|parent| parent.pid.as_raw_pid() == process.parent);
+        let next = rest.extract_if(.., |process| is_below(process) && enters(process)).collect();
         found.append(&mut fresh);
         fresh = next;
     }

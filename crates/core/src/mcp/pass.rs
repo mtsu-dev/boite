@@ -105,7 +105,7 @@ pub async fn answer(app: &'static App, thread: ThreadId, server: Server, request
     let is_said = |name: &str| SAID.contains(&name) || name.starts_with(PARAMETER);
     let headers = parts.headers.iter().filter(|(name, _)| is_said(name.as_str()));
     let headers = headers.map(|(name, value)| (name.clone(), value.clone())).collect();
-    let message = serde_json::from_str(&body).unwrap_or_default();
+    let message = api::json::read(&body).unwrap_or_default();
     let asked = Asked { method: parts.method, headers, body, message };
     let id = parts.headers.get(SESSION).and_then(|id| id.to_str().ok());
     let mut leave = Leave::new(app, thread, &server);
@@ -317,7 +317,7 @@ impl Relay {
 
 /// The version that a server chose in its answer to a greeting.
 fn learn(address: &Address, answer: &str) {
-    let answer = serde_json::from_str::<Value>(answer).unwrap_or_default();
+    let answer = api::json::read::<Value>(answer).unwrap_or_default();
     if let Some(version) = answer["result"]["protocolVersion"].as_str() {
         address.version.get_or_init(|| version.into());
     }

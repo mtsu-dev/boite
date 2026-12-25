@@ -226,7 +226,9 @@ pub fn begun(tx: &mut Tx, thread: ThreadId, text: String, label: Option<String>,
     if is_wake {
         woke(tx, thread)?;
     }
-    Ok(started(tx, turn.id)?.id)
+    let turn = started(tx, turn.id)?.id;
+    resume::note(tx, thread, |trouble| trouble.own = Some(turn))?;
+    Ok(turn)
 }
 
 /// The agent woke by itself, in a turn of its own or in the one that runs.

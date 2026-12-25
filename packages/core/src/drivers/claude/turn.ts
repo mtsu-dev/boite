@@ -253,6 +253,12 @@ export class ClaudeTurn extends TurnParts {
 
   get failed(): boolean { return this.#status === 'error'; }
 
+  /** Nothing is left of what the turn was opened to adopt: it ends done, no prompt sent, and the log says why. */
+  outputGone(): void {
+    this.ctx.diagnostic?.('info', 'Nothing is left of what the Claude CLI wrote by itself for this turn (its CLI ended, or an earlier turn took it): the turn ends with no prompt sent', { event: 'driver.wake.gone' });
+    this.settle();
+  }
+
   settle(): void {
     if (this.settled) return;
     this.settled = true;

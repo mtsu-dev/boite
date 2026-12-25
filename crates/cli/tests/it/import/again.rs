@@ -127,10 +127,15 @@ async fn what_went_on_in_both_is_told_in_its_order() {
     let said = async |core: &Core| core.messages(thread).await.iter().map(|one| words(&one.parts)).collect::<Vec<_>>();
     let mut core = Core::start(&folder).await;
     all_here(&folder).await;
-    for (number, there) in [(2000, "said there"), (3000, "and there again")] {
+    for (number, there) in [(2000, "said there"), (3000, "and there again"), (4000, "and once more")] {
         core.turn(thread, "said here").await;
         let mut all = said(&core).await;
         core.stop().await;
+        if number == 4000 {
+            // As one that was just taken out of the trash, whose core ended before what was kept beside it had come.
+            let marked = "UPDATE documents SET data = '2' WHERE id = ?1";
+            assert_eq!(folder.journal().execute(marked, [format!("imported:{thread}")]).unwrap(), 1);
+        }
         let before = Before::again(&folder);
         before.turn(thread, number, "done", there);
         before.set(thread, &format!("updated_at = {number}"));

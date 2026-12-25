@@ -99,7 +99,7 @@ impl Dsh {
     fn calls(&mut self, told: &Value, out: &mut Out) {
         let (tool_id, name) = (text(&told["callId"]), text(&told["name"]));
         // They come as the model wrote them, which is not always JSON.
-        let parsed = told["arguments"].as_str().and_then(|written| serde_json::from_str(written).ok());
+        let parsed = told["arguments"].as_str().and_then(|written| api::json::read(written).ok());
         let input: Value = parsed.unwrap_or_else(|| told["arguments"].clone());
         let summary = ["description", "command", "path", "file_path"].into_iter().map(|name| words(&input[name]));
         let summary = summary.filter(|_| self.session.sums_up).find(|said| !said.is_empty());
